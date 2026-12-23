@@ -270,6 +270,16 @@ describe("GameSetupPage — solo practice", () => {
     expect(screen.queryByText("Seat 0: deck rejected")).toBeNull();
   });
 
+  it("does not carry the reason over to the standard setup", async () => {
+    renderSetup("/setup?solo=1", { setupError: "Seat 0: deck rejected" });
+    expect(await screen.findByText("Seat 0: deck rejected")).toBeInTheDocument();
+
+    await userEvent.setup().click(screen.getByRole("link", { name: "Standard setup" }));
+
+    expect(await screen.findByText("AI opponent settings")).toBeInTheDocument();
+    expect(screen.queryByText("Seat 0: deck rejected")).toBeNull();
+  });
+
   it("restores the remembered setup when the player leaves solo practice on the same page", async () => {
     renderSetup("/setup?solo=1");
     await screen.findByRole("button", { name: "Start Practice" });
@@ -283,6 +293,12 @@ describe("GameSetupPage — solo practice", () => {
 });
 
 describe("GameSetupPage — without solo=1", () => {
+  it("shows why the last game did not start", async () => {
+    renderSetup("/setup", { setupError: "Seat 0: deck rejected" });
+
+    expect(await screen.findByText("Seat 0: deck rejected")).toBeInTheDocument();
+  });
+
   it("shows the standard setup in the remembered format", async () => {
     renderSetup("/setup");
 

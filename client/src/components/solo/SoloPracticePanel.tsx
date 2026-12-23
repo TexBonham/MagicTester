@@ -25,8 +25,8 @@ interface SoloPracticePanelProps {
 
 /**
  * Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, which cards
- * may not work, and Start. An unknown card blocks the start, as the engine would refuse the deck; an
- * unsupported card only warns.
+ * may not work, and Start. A deck that cannot be read blocks the start, and so does an unknown card, as
+ * the engine would refuse the deck; an unsupported card only warns.
  */
 export function SoloPracticePanel({
   deckName,
@@ -41,10 +41,12 @@ export function SoloPracticePanel({
   const { t } = useTranslation("game");
   const [opponents, setOpponents] = useState<SoloOpponentCount>(1);
   const checking = cardCheck?.status === "checking";
+  const unreadable = cardCheck?.status === "unreadable";
   const hasUnknownCards = cardCheck?.status === "checked" && cardCheck.unknownCards.length > 0;
   const mayPlayWrongly =
     cardCheck?.status === "failed" || (cardCheck?.status === "checked" && cardCheck.unsupportedCards.length > 0);
-  const cannotStart = deckName === null || deckProblem !== null || hasUnknownCards || checking || loading;
+  const cannotStart =
+    deckName === null || deckProblem !== null || unreadable || hasUnknownCards || checking || loading;
   const startLabel = checking
     ? t("solo.checkingCards")
     : mayPlayWrongly && !cannotStart

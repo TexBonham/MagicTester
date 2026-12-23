@@ -402,6 +402,8 @@ describe("local GameProvider resume with usable installed state", () => {
     expect(settled).toHaveBeenCalledExactlyOnceWith({ kind: "unposted" });
     await expect(invocation.mock.results[0]?.value).rejects.toThrow("Could not post resume");
     expect(onResumeReset).toHaveBeenCalledOnce();
+    // Starting over needs the player's deck, and no deck is saved here.
+    expect(onNoDeck).toHaveBeenCalledWith("Could not load deck. Try re-importing it.");
     const claim = currentEngineClaim();
     app.unmount();
     expect(currentEngineClaim()).toBe(claim);

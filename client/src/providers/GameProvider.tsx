@@ -2213,7 +2213,7 @@ export function GameProvider({
           onResumeResetRef.current?.(reason);
           clearGame(gameId);
           if (!localSelection.parsedDeck && !suppliesDeck && !randomPlayerDeck) {
-            onNoDeckRef.current?.();
+            onNoDeckRef.current?.(tRef.current("multiplayer:page.couldNotLoadDeck"));
             return;
           }
           let deckList: DeckListPayload;
@@ -2271,7 +2271,7 @@ export function GameProvider({
       }
 
       if (!localSelection.parsedDeck && !suppliesDeck && !randomPlayerDeck) {
-        onNoDeckRef.current?.();
+        onNoDeckRef.current?.(tRef.current("multiplayer:page.couldNotLoadDeck"));
         return;
       }
 
@@ -2439,7 +2439,7 @@ export function GameProvider({
         try {
           if (!nativeResume) {
             if (!localSelection.parsedDeck && !suppliesDeck && !randomPlayerDeck) {
-              onNoDeckRef.current?.();
+              onNoDeckRef.current?.(tRef.current("multiplayer:page.couldNotLoadDeck"));
               return;
             }
 

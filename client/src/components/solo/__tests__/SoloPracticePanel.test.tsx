@@ -150,6 +150,16 @@ describe("SoloPracticePanel — card check", () => {
     expect(onStart).toHaveBeenCalledOnce();
   });
 
+  it("cannot start with a deck that cannot be read, and says so", async () => {
+    const { onStart, start } = renderPanel({ cardCheck: { status: "unreadable" } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load deck. Try re-importing it.");
+    expect(start).toBeDisabled();
+    expect(start).toHaveTextContent("Start Practice");
+    await userEvent.click(start);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it("starts with a random deck, which cannot be checked first", () => {
     const { start } = renderPanel({ deckName: "Random Deck", cardCheck: { status: "random" } });
 

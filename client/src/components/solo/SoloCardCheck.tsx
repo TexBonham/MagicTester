@@ -13,13 +13,15 @@ interface SoloCardCheckProps {
 
 /** Which of the deck's cards are missing or may play wrongly. Card names and lines are the engine's text, shown as sent. */
 export function SoloCardCheck({ check, deckName, onEditDeck }: SoloCardCheckProps) {
-  const { t } = useTranslation("game");
+  const { t } = useTranslation(["game", "multiplayer"]);
 
   switch (check.status) {
     case "checking":
       return null;
     case "random":
       return <p className="text-xs leading-5 text-slate-400">{t("solo.cardCheck.random")}</p>;
+    case "unreadable":
+      return <SoloNotice>{t("multiplayer:page.couldNotLoadDeck")}</SoloNotice>;
     case "failed":
       return <SoloNotice>{t("solo.cardCheck.failed")}</SoloNotice>;
     case "checked":

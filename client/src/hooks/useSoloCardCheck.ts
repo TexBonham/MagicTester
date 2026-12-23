@@ -9,6 +9,8 @@ export type SoloCardCheckState =
   | { status: "checking" }
   /** The deck is drawn when the game starts, so there is nothing to check yet. */
   | { status: "random" }
+  /** The saved deck is gone or damaged, so no game can start with it. */
+  | { status: "unreadable" }
   /** No answer from the engine: the cards may or may not work. */
   | { status: "failed" }
   | {
@@ -21,11 +23,12 @@ export type SoloCardCheckState =
 
 const CHECKING: SoloCardCheckState = { status: "checking" };
 const RANDOM: SoloCardCheckState = { status: "random" };
+const UNREADABLE: SoloCardCheckState = { status: "unreadable" };
 const FAILED: SoloCardCheckState = { status: "failed" };
 
 async function checkSavedDeck(deckName: string): Promise<SoloCardCheckState> {
   const deck = loadSavedDeck(deckName);
-  if (!deck) return FAILED;
+  if (!deck) return UNREADABLE;
   try {
     const { unknown_cards, coverage } = await evaluateDeckCompatibility(deck, {
       selectedFormat: "Commander",

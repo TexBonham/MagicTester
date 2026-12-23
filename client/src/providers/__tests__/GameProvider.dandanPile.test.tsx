@@ -347,6 +347,22 @@ describe("GameProvider host-supplied pile routes", () => {
       expect(recorded.p2pHost[0].player.main_deck).toEqual(ACTIVE);
     });
 
+    it.each([
+      ["local", "gone", null],
+      ["local", "damaged", "{"],
+      ["native", "gone", null],
+      ["native", "damaged", "{"],
+    ])("a %s AI game says that its deck could not load when the saved deck is %s", async (engine, _, raw) => {
+      native.enabled = engine === "native";
+      if (raw === null) localStorage.removeItem(`${STORAGE_KEY_PREFIX}Active`);
+      else localStorage.setItem(`${STORAGE_KEY_PREFIX}Active`, raw);
+      const onNoDeck = renderRoute({ mode: "ai", formatConfig: config("Commander") });
+      await waitFor(() => expect(onNoDeck).toHaveBeenCalled());
+      expect(onNoDeck).toHaveBeenCalledExactlyOnceWith(NOT_LOADED);
+      expect(gameStoreState.initGame).not.toHaveBeenCalled();
+      expect(recorded.ws).toHaveLength(0);
+    });
+
     it("a P2P host with no active deck is told it has none", async () => {
       localStorage.removeItem(ACTIVE_DECK_KEY);
       const onNoDeck = renderRoute({ mode: "p2p-host", formatConfig: config("Standard") });

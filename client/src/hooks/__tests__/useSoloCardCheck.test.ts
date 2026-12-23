@@ -106,7 +106,6 @@ describe("useSoloCardCheck", () => {
     ["the engine fails", () => engine.checkDeckCompatibility.mockRejectedValue(new Error("card data missing"))],
     ["the result says nothing about support", () =>
       engine.checkDeckCompatibility.mockResolvedValue({ unknown_cards: [], coverage: null })],
-    ["the deck cannot be read", () => localStorage.setItem(`${STORAGE_KEY_PREFIX}Broken`, "{")],
   ])("reports a failed check, not a clean one, when %s", async (reason, arrange) => {
     saveDeck("Broken", { main: [{ name: reason, count: 99 }] });
     arrange();
@@ -114,6 +113,18 @@ describe("useSoloCardCheck", () => {
     const { result: check } = renderHook(() => useSoloCardCheck("Broken"));
 
     await waitFor(() => expect(check.current).toEqual({ status: "failed" }));
+  });
+
+  it.each([
+    ["damaged", () => localStorage.setItem(`${STORAGE_KEY_PREFIX}Lost`, "{")],
+    ["gone", () => localStorage.removeItem(`${STORAGE_KEY_PREFIX}Lost`)],
+  ])("tells a saved deck that is %s from a check that failed", async (_, arrange) => {
+    arrange();
+
+    const { result: check } = renderHook(() => useSoloCardCheck("Lost"));
+
+    await waitFor(() => expect(check.current).toEqual({ status: "unreadable" }));
+    expect(engine.checkDeckCompatibility).not.toHaveBeenCalled();
   });
 
   it("never answers for the previously chosen deck", async () => {

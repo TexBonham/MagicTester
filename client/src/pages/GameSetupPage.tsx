@@ -154,6 +154,12 @@ export function GameSetupPage() {
     const state = location.state as { setupError?: string } | null;
     return state?.setupError ?? null;
   });
+  // The reason is about a game of one kind; switching between solo practice and the standard setup drops it.
+  const [setupErrorSolo, setSetupErrorSolo] = useState(solo);
+  if (setupErrorSolo !== solo) {
+    setSetupErrorSolo(solo);
+    setSetupError(null);
+  }
 
   // Preferences (persisted)
   const lastFormat = usePreferencesStore((s) => s.lastFormat);
