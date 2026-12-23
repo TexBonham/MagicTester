@@ -1,5 +1,5 @@
 import { activateGameSleeve, activateOwnGameSleeve, type GameSleeveBindings } from "../services/gameSleeves";
-import { createContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -24,6 +24,7 @@ import {
   readFullTerminalResult,
 } from "../adapter/ws-adapter";
 import { audioManager } from "../audio/AudioManager";
+import { PASSIVE_DIFFICULTY } from "../constants/ai";
 import type { NativeAiSeat, WsAdapterEvent } from "../adapter/ws-adapter";
 import {
   ACTIVE_DECK_KEY,
@@ -47,7 +48,7 @@ import { pickRandomDeckCandidate } from "../services/randomDeckSelection";
 import { withCatalogSavedNames } from "../services/randomPoolSelection";
 import { cedhSeatProblem, pickAiSeatDecks, resolveRandomDrawPool } from "../services/aiRandomPool";
 import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from "../services/localAiSeatPlan";
-import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, soloDeckOf } from "../services/soloPractice";
+import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, soloDeckOf, soloOpponentSeats } from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
 import { CEDH_DIFFICULTY, effectiveAiDifficulty } from "../services/cedhLock";
@@ -119,7 +120,7 @@ import {
 } from "../stores/gameStore";
 import { currentEngineClaim } from "../stores/engineRecoveryGate";
 import type { AISeatBinding } from "../game/controllers/aiController";
-import { useMultiplayerStore } from "../stores/multiplayerStore";
+import { FORMAT_DEFAULTS, useMultiplayerStore } from "../stores/multiplayerStore";
 import { useMultiplayerDraftStore, type DraftMatchPodReturn } from "../stores/multiplayerDraftStore";
 import { isCoherentUnresolvedDraftStage, matchPayload } from "../stores/draftStore";
 import {
@@ -939,7 +940,7 @@ export function GameProvider({
   mode,
   difficulty,
   joinCode,
-  formatConfig,
+  formatConfig: givenFormatConfig,
   playerCount,
   matchConfig,
   firstPlayer,
@@ -950,7 +951,7 @@ export function GameProvider({
   serverUrl: originUrl,
   pile,
   launchDeck,
-  launchAiSeats,
+  launchAiSeats: givenAiSeats,
   freshAiLaunch = false,
   onWsEvent,
   onP2PEvent,
@@ -962,6 +963,16 @@ export function GameProvider({
   children,
 }: GameProviderProps) {
   const { t } = useTranslation(["game", "common", "draft", "multiplayer"]);
+
+  // Only solo practice plays at this difficulty, so the address alone tells its seats and format. It has to
+  // after a reload on the result screen of a continued game, whose record is gone, and in a tab whose
+  // record another tab's game has replaced.
+  const soloByAddress = mode === "ai" && difficulty === PASSIVE_DIFFICULTY;
+  const formatConfig = givenFormatConfig ?? (soloByAddress ? FORMAT_DEFAULTS.Commander : undefined);
+  const launchAiSeats = useMemo(
+    () => givenAiSeats ?? (soloByAddress ? soloOpponentSeats((playerCount ?? 2) - 1) : undefined),
+    [givenAiSeats, soloByAddress, playerCount],
+  );
 
   // Sync persistent gameplay preferences into engine-owned state so the
   // engine remains the single authority for priority recommendations.

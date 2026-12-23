@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AI_DIFFICULTIES } from "../../constants/ai";
@@ -9,7 +10,9 @@ import {
   resetSavedDeckLibraryForTests,
   uninstallWebLocks,
 } from "../../test/helpers/webLocks";
+import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import { commanderNames } from "../deckParser";
+import { isPracticeGame, loadCheckpoints, loadGame, markPracticeGame, saveActiveGame, saveCheckpoints, saveGame } from "../gamePersistence";
 import { launchedAiSeats, resolveLocalAiSeatPlan } from "../localAiSeatPlan";
 import {
   SOLO_OPPONENT_DECK,
@@ -91,6 +94,42 @@ describe("launchSoloPractice", () => {
 
     const { aiSeats, freshAiGameId } = navigate.mock.calls[0][1].state;
     expect(resolveLocalAiSeatPlan(freshAiGameId, 2, aiSeats)).toEqual([SOLO_SEAT]);
+  });
+
+  describe("over a game that was left unfinished", () => {
+    const board = gameStateFactory.withPlayers(0, 1).build();
+    async function leaveUnfinished(id: string) {
+      await saveGame(id, board);
+      await saveCheckpoints(id, [board]);
+      markPracticeGame(id);
+    }
+
+    it("removes that game when it was solo practice: nothing can open it any more", async () => {
+      launchSoloPractice(vi.fn(), 1);
+      const left = useGameStore.getState().gameId!;
+      await leaveUnfinished(left);
+
+      launchSoloPractice(vi.fn(), 2);
+      const started = useGameStore.getState().gameId!;
+      await saveGame(started, board);
+
+      await vi.waitFor(async () => expect(await loadGame(left)).toBeNull());
+      expect(await loadCheckpoints(left)).toEqual([]);
+      expect(isPracticeGame(left)).toBe(false);
+      expect(await loadGame(started)).not.toBeNull();
+      expect(loadActiveGame()?.id).toBe(started);
+    });
+
+    it("leaves any other game alone", async () => {
+      saveActiveGame({ id: "normal", mode: "ai", difficulty: "Medium", aiSeats: [{ difficulty: "Medium", deckId: "saved:Elves" }] });
+      await leaveUnfinished("normal");
+
+      launchSoloPractice(vi.fn(), 1);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(await loadGame("normal")).not.toBeNull();
+      expect(await loadCheckpoints("normal")).toHaveLength(1);
+    });
   });
 
   it("marks the chosen deck as played", async () => {

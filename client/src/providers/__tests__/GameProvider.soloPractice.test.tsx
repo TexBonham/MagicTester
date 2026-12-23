@@ -5,15 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION, STORAGE_KEY_PREFIX } from "../../constants/storage";
 import { buildLegalAiDeckCatalog, type AiDeckCandidate } from "../../services/aiDeckCatalog";
 import { loadActiveGame } from "../../services/gamePersistence";
-import { soloDeckOf, soloOpponentSeats } from "../../services/soloPractice";
+import { SOLO_OPPONENT_DECK, soloDeckOf, soloOpponentSeats } from "../../services/soloPractice";
 import { clearActiveGame, saveActiveGame, useGameStore } from "../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
 import { UNDECLARED_COMBO } from "../../types/bracketEstimate";
 import { GameProvider, type GameProviderProps } from "../GameProvider";
 
+const engine = vi.hoisted(() => ({ start: vi.fn() }));
 vi.mock("../../adapter/wasm-adapter", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../adapter/wasm-adapter")>(),
-  getSharedAdapter: () => buildEngineAdapterMock(),
+  getSharedAdapter: () => buildEngineAdapterMock(undefined, { initializeGame: engine.start }),
 }));
 vi.mock("../../services/aiDeckCatalog", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../services/aiDeckCatalog")>(),
@@ -29,6 +30,10 @@ const game = (props: Partial<GameProviderProps> & { gameId: string }) => (
   <GameProvider mode="ai" playerCount={3} {...props}><div /></GameProvider>
 );
 const solo = () => useGameStore.getState().soloPractice;
+
+beforeEach(() => {
+  engine.start.mockReset().mockResolvedValue({ events: [] });
+});
 
 describe("GameProvider marks the session as solo practice", () => {
   beforeEach(() => {
@@ -52,6 +57,12 @@ describe("GameProvider marks the session as solo practice", () => {
 
   it("from the seats a rematch was launched with, which has no stored record", () => {
     render(game({ gameId: "rematch", launchAiSeats: SOLO_SEATS }));
+    expect(solo()).toBe(true);
+  });
+
+  // After a reload on the result screen of a continued game, or in a tab whose record another tab's game replaced.
+  it("from the difficulty in the address, when neither the record nor the launch names the seats", () => {
+    render(game({ gameId: "reloaded", difficulty: "Passive" }));
     expect(solo()).toBe(true);
   });
 
@@ -80,6 +91,7 @@ describe("GameProvider keeps the deck a solo game was dealt", () => {
   const record = (id: string) => saveActiveGame({ id, mode: "ai", difficulty: "Passive", aiSeats: SOLO_SEATS });
 
   beforeEach(() => {
+    vi.mocked(buildLegalAiDeckCatalog).mockReset();
     localStorage.clear();
     localStorage.setItem(`${STORAGE_KEY_PREFIX}Dogs`, JSON.stringify(DOGS));
     localStorage.setItem(`${STORAGE_KEY_PREFIX}Goblins`, JSON.stringify(GOBLINS));
@@ -108,6 +120,22 @@ describe("GameProvider keeps the deck a solo game was dealt", () => {
     clearActiveGame();
 
     expect(soloDeckOf("continued")).toMatchObject({ name: "Dogs", parsedDeck: DOGS });
+  });
+
+  it("and starts such a game from its address alone, with nothing drawn from the deck catalog", async () => {
+    makeActive("Dogs");
+    render(game({ gameId: "reloaded", difficulty: "Passive" }));
+
+    await waitFor(() => expect(engine.start).toHaveBeenCalled());
+    const [decks, formatConfig, playerCount] = engine.start.mock.calls[0];
+    expect(decks).toMatchObject({
+      player: { commander: DOGS.commander },
+      opponent: { commander: SOLO_OPPONENT_DECK.commander },
+      ai_decks: [{ commander: SOLO_OPPONENT_DECK.commander }],
+      ai_difficulties: ["Passive", "Passive"],
+    });
+    expect([formatConfig?.format, playerCount]).toEqual(["Commander", 3]);
+    expect(buildLegalAiDeckCatalog).not.toHaveBeenCalled();
   });
 
   it("as the deck that was drawn, when the player asked for a random one", async () => {
