@@ -241,6 +241,83 @@ test("a reload in the middle of a game keeps the game and its three opponents", 
   expect(opponentBoards(after)).toEqual(opponentBoards(before).map(({ lands }) => ({ lands: lands + 1, others: 0 })));
 });
 
+/**
+ * Time every call the page makes to the engine, by kind, with its wait behind other calls, and the long tasks of the
+ * page itself. `waits` are the fixed waits, in milliseconds, that are taken out, each as a range.
+ */
+async function timePage(page: Page, waits: [number, number][] = []) {
+  await page.addInitScript((waits) => {
+    const watch = window as unknown as { spent: Record<string, [number, number]> };
+    watch.spent = {};
+    const add = (what: string, ms: number) => {
+      const entry = (watch.spent[what] ??= [0, 0]);
+      entry[0] += 1;
+      entry[1] += ms;
+    };
+    const sent = new WeakMap<Worker, Map<number, [string, number]>>();
+    const { postMessage } = Worker.prototype;
+    Worker.prototype.postMessage = function (this: Worker, message: { id?: number; type?: string }, transfer?: Transferable[]) {
+      if (typeof message?.id === "number") {
+        let open = sent.get(this);
+        if (!open) {
+          open = new Map();
+          sent.set(this, open);
+          this.addEventListener("message", ({ data }: MessageEvent<{ id?: number }>) => {
+            const call = open!.get(data.id ?? -1);
+            if (call) add(call[0], performance.now() - call[1]);
+            open!.delete(data.id ?? -1);
+          });
+        }
+        open.set(message.id, [message.type ?? "save", performance.now()]);
+      }
+      Reflect.apply(postMessage, this, transfer ? [message, transfer] : [message]);
+    } as typeof postMessage;
+    new PerformanceObserver((list) => { for (const { duration } of list.getEntries()) add("long tasks", duration); })
+      .observe({ type: "longtask" });
+    const { setTimeout } = window;
+    window.setTimeout = ((run: TimerHandler, ms = 0, ...args: unknown[]) => {
+      const out = waits.some(([from, to]) => ms >= from && ms <= to);
+      if (ms >= 100 && ms <= 1000) add(`wait of ${ms >= 500 && ms <= 900 ? "500-900" : ms} ms${out ? ", taken out" : ""}`, ms);
+      return setTimeout(run, out ? 0 : ms, ...args);
+    }) as typeof window.setTimeout;
+  }, waits);
+}
+
+/** What the page spent its time on since the last call, the most first. */
+const spent = (page: Page) => page.evaluate(() => {
+  const watch = window as unknown as { spent: Record<string, [number, number]> };
+  const all = Object.entries(watch.spent).sort(([, a], [, b]) => b[1] - a[1]);
+  watch.spent = {};
+  return all.slice(0, 9).map(([what, [count, ms]]) => `${what} ${count}x ${Math.round(ms)} ms`).join("; ");
+});
+
+// Before the fix: where a round's time goes, and what is left of it without the fixed waits.
+for (const [name, rounds, waits] of [
+  ["as it is", 1, []],
+  ["without thinking", 2, [[500, 900]]],
+  ["without thinking or the auto-pass beat", 2, [[500, 900], [200, 200]]],
+] as [string, number, [number, number][]][]) {
+  test(`measures a round of three opponents ${name}`, async ({ page }) => {
+    await timePage(page, waits);
+    await openHome(page, 1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await chooseDeck(page, "Dogs", DOGS);
+    await startSolo(page, 3);
+    for (let round = 1; round <= rounds; round += 1) {
+      await playLand(page);
+      await spent(page);
+      const from = Date.now();
+      await page.getByRole("button", { name: "End turn", exact: true }).click();
+      const { turn_number } = (await savedGame(page))!;
+      await expect.poll(async () => {
+        const state = await savedGame(page);
+        return isMyMainPhase(state) && state!.turn_number > turn_number;
+      }, { timeout: 100_000, intervals: [100] }).toBe(true);
+      saw(`round ${round}: ${((Date.now() - from) / 1000).toFixed(1)} s. ${await spent(page)}`);
+    }
+  });
+}
+
 test("Undo on an opponent's turn goes back to the player's last decision and stays there, with Auto-pass on", async ({ page }) => {
   await openHome(page, 1);
   await chooseDeck(page, "Dogs", DOGS);
