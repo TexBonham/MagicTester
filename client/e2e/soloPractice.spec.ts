@@ -6,7 +6,7 @@
 /// <reference lib="dom" />
 /// <reference lib="es2024.promise" />
 import { readFileSync } from "node:fs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import type { GameState, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
 import type { CardReport } from "../src/services/cardReports.ts";
 import { expectReach44 } from "./hitTargetReach";
@@ -63,12 +63,18 @@ async function chooseDeck(page: Page, name: string, list: string) {
 
 const gameId = (page: Page) => new URL(page.url()).pathname.split("/").at(-1)!;
 
-/** The engine's own record of the game on screen, as the app last saved it. */
-async function savedGame(page: Page, id = gameId(page)): Promise<GameState | undefined> {
-  const envelope = await page.evaluate(async (key) => {
+/** The turns of three opponents come before the player's next one, on a runner that draws without a graphics card. */
+const MY_TURN = 180_000;
+
+/**
+ * The engine's own record of a game, as the app last saved it, and of that only `part` where one is given: a whole
+ * game is several megabytes, and handing it to the test holds the page up for longer than a turn's step.
+ */
+async function readSave(page: Page, id: string, part?: "moment"): Promise<unknown> {
+  return page.evaluate(async ({ key, part }) => {
     // Opening a database that is not there would create it, empty, before the app does.
     if (!(await indexedDB.databases()).some(({ name }) => name === "phase-game-state")) return undefined;
-    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    const { promise, resolve, reject } = Promise.withResolvers<TrustedGameStateEnvelope | undefined>();
     const open = indexedDB.open("phase-game-state");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
@@ -77,10 +83,18 @@ async function savedGame(page: Page, id = gameId(page)): Promise<GameState | und
       request.onerror = () => reject(request.error);
       open.result.close();
     };
-    return promise;
-  }, `phase-game:${id}`);
-  return (envelope as TrustedGameStateEnvelope | undefined)?.state;
+    const state = (await promise)?.state;
+    if (!state || !part) return state;
+    const { turn_number, active_player, phase, waiting_for } = state;
+    return { turn_number, active_player, phase, waiting_for, permanents: state.battlefield.length };
+  }, { key: `phase-game:${id}`, part });
 }
+
+const savedGame = (page: Page, id = gameId(page)) => readSave(page, id) as Promise<GameState | undefined>;
+
+/** What to wait for in the game on screen. */
+type Moment = Pick<GameState, "turn_number" | "active_player" | "phase" | "waiting_for"> & { permanents: number };
+const moment = (page: Page) => readSave(page, gameId(page), "moment") as Promise<Moment | undefined>;
 
 const opponentIds = (state: GameState) => state.players.map(({ id }) => id).filter((id) => id !== PLAYER);
 const permanents = (state: GameState, controller: number) =>
@@ -101,7 +115,7 @@ const deck = (state: GameState) =>
 const saw = (text: string) => test.info().annotations.push({ type: "saw", description: text });
 
 const undo = (page: Page) => page.locator("[data-undo-button]");
-const isMyMainPhase = (state: GameState | undefined) =>
+const isMyMainPhase = (state: Moment | undefined) =>
   state?.active_player === PLAYER && state.phase === "PreCombatMain"
   && state.waiting_for.type === "Priority" && state.waiting_for.data.player === PLAYER;
 
@@ -149,9 +163,9 @@ async function keepHand(page: Page) {
 /** Wait for the player's own main phase, in the saved game and on the board, and give the saved game there. */
 async function myMainPhase(page: Page, afterTurn = 0): Promise<GameState> {
   await expect.poll(async () => {
-    const state = await savedGame(page);
-    return isMyMainPhase(state) && state!.turn_number > afterTurn;
-  }, { timeout: 60_000 }).toBe(true);
+    const now = await moment(page);
+    return isMyMainPhase(now) && now!.turn_number > afterTurn;
+  }, { timeout: MY_TURN, intervals: [500] }).toBe(true);
   // A continued game was saved in this phase before the page has loaded it.
   await expect(page.getByRole("button", { name: "End turn", exact: true })).toBeEnabled({ timeout: 60_000 });
   return (await savedGame(page))!;
@@ -166,7 +180,7 @@ async function startSolo(page: Page, opponents: 1 | 2 | 3, start = "Start Practi
 
 /** A land on every turn, too: a player who never plays one has a card to discard at the end of the turn. */
 async function playLand(page: Page) {
-  const lands = landCount((await savedGame(page))!, PLAYER) + 1;
+  const played = (await moment(page))!.permanents + 1;
   const card = page.locator("[data-hand-card]").first();
   for (let attempt = 1; ; attempt += 1) {
     // Rest on the card first, as a player does. It lifts under the pointer, and without animations it does so at once:
@@ -175,7 +189,7 @@ async function playLand(page: Page) {
     await page.waitForTimeout(400);
     await card.dblclick();
     try {
-      await expect.poll(async () => landCount((await savedGame(page))!, PLAYER), { timeout: 10_000 }).toBe(lands);
+      await expect.poll(async () => (await moment(page))!.permanents, { timeout: 10_000 }).toBe(played);
       return;
     } catch (error) {
       if (attempt === 3) throw error;
@@ -185,7 +199,7 @@ async function playLand(page: Page) {
 }
 
 async function endTurn(page: Page): Promise<GameState> {
-  const { turn_number } = (await savedGame(page))!;
+  const { turn_number } = (await moment(page))!;
   await page.getByRole("button", { name: "End turn", exact: true }).click();
   return myMainPhase(page, turn_number);
 }
@@ -241,19 +255,11 @@ test("a reload in the middle of a game keeps the game and its three opponents", 
   expect(opponentBoards(after)).toEqual(opponentBoards(before).map(({ lands }) => ({ lands: lands + 1, others: 0 })));
 });
 
-/**
- * Time every call the page makes to the engine, by kind, with its wait behind other calls, and the long tasks of the
- * page itself. `waits` are the fixed waits, in milliseconds, that are taken out, each as a range.
- */
-async function timePage(page: Page, waits: [number, number][] = []) {
-  await page.addInitScript((waits) => {
-    const watch = window as unknown as { spent: Record<string, [number, number]> };
-    watch.spent = {};
-    const add = (what: string, ms: number) => {
-      const entry = (watch.spent[what] ??= [0, 0]);
-      entry[0] += 1;
-      entry[1] += ms;
-    };
+/** Count the page's calls to the engine, by kind, and time each with its wait behind other calls. */
+async function timeEngineCalls(page: Page) {
+  await page.addInitScript(() => {
+    const calls: Record<string, [number, number]> = {};
+    Object.assign(window, { engineCalls: calls });
     const sent = new WeakMap<Worker, Map<number, [string, number]>>();
     const { postMessage } = Worker.prototype;
     Worker.prototype.postMessage = function (this: Worker, message: { id?: number; type?: string }, transfer?: Transferable[]) {
@@ -264,59 +270,56 @@ async function timePage(page: Page, waits: [number, number][] = []) {
           sent.set(this, open);
           this.addEventListener("message", ({ data }: MessageEvent<{ id?: number }>) => {
             const call = open!.get(data.id ?? -1);
-            if (call) add(call[0], performance.now() - call[1]);
+            if (!call) return;
             open!.delete(data.id ?? -1);
+            const total = (calls[call[0]] ??= [0, 0]);
+            total[0] += 1;
+            total[1] += performance.now() - call[1];
           });
         }
         open.set(message.id, [message.type ?? "save", performance.now()]);
       }
       Reflect.apply(postMessage, this, transfer ? [message, transfer] : [message]);
     } as typeof postMessage;
-    new PerformanceObserver((list) => { for (const { duration } of list.getEntries()) add("long tasks", duration); })
-      .observe({ type: "longtask" });
-    const { setTimeout } = window;
-    window.setTimeout = ((run: TimerHandler, ms = 0, ...args: unknown[]) => {
-      const out = waits.some(([from, to]) => ms >= from && ms <= to);
-      if (ms >= 100 && ms <= 1000) add(`wait of ${ms >= 500 && ms <= 900 ? "500-900" : ms} ms${out ? ", taken out" : ""}`, ms);
-      return setTimeout(run, out ? 0 : ms, ...args);
-    }) as typeof window.setTimeout;
-  }, waits);
-}
-
-/** What the page spent its time on since the last call, the most first. */
-const spent = (page: Page) => page.evaluate(() => {
-  const watch = window as unknown as { spent: Record<string, [number, number]> };
-  const all = Object.entries(watch.spent).sort(([, a], [, b]) => b[1] - a[1]);
-  watch.spent = {};
-  return all.slice(0, 9).map(([what, [count, ms]]) => `${what} ${count}x ${Math.round(ms)} ms`).join("; ");
-});
-
-// Before the fix: where a round's time goes, and what is left of it without the fixed waits.
-for (const [name, rounds, waits] of [
-  ["as it is", 1, []],
-  ["without thinking", 2, [[500, 900]]],
-  ["without thinking or the auto-pass beat", 2, [[500, 900], [200, 200]]],
-] as [string, number, [number, number][]][]) {
-  test(`measures a round of three opponents ${name}`, async ({ page }) => {
-    await timePage(page, waits);
-    await openHome(page, 1);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await chooseDeck(page, "Dogs", DOGS);
-    await startSolo(page, 3);
-    for (let round = 1; round <= rounds; round += 1) {
-      await playLand(page);
-      await spent(page);
-      const from = Date.now();
-      await page.getByRole("button", { name: "End turn", exact: true }).click();
-      const { turn_number } = (await savedGame(page))!;
-      await expect.poll(async () => {
-        const state = await savedGame(page);
-        return isMyMainPhase(state) && state!.turn_number > turn_number;
-      }, { timeout: 100_000, intervals: [100] }).toBe(true);
-      saw(`round ${round}: ${((Date.now() - from) / 1000).toFixed(1)} s. ${await spent(page)}`);
-    }
   });
 }
+
+/** Everything the page has done so far, in milliseconds: its main thread's work by kind, and its calls to the engine. */
+async function workDone(page: Page, chrome: CDPSession): Promise<Record<string, [number, number]>> {
+  const { metrics } = await chrome.send("Performance.getMetrics");
+  const seconds = (name: string) => metrics.find((metric) => metric.name === name)?.value ?? 0;
+  const calls = await page.evaluate(() => (window as unknown as { engineCalls: Record<string, [number, number]> }).engineCalls);
+  return {
+    "page busy": [1, seconds("TaskDuration") * 1000],
+    "of that script": [1, seconds("ScriptDuration") * 1000],
+    "of that style and layout": [1, (seconds("RecalcStyleDuration") + seconds("LayoutDuration")) * 1000],
+    ...calls,
+  };
+}
+
+test("three do-nothing opponents take their turns", async ({ page }) => {
+  await timeEngineCalls(page);
+  await openHome(page, 1);
+  await chooseDeck(page, "Dogs", DOGS);
+  await startSolo(page, 3);
+  const chrome = await page.context().newCDPSession(page);
+  await chrome.send("Performance.enable");
+  // As the other tests see the game, and with the animations that most players see.
+  for (const reducedMotion of ["reduce", "no-preference"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await playLand(page);
+    const before = await workDone(page, chrome);
+    const from = Date.now();
+    const after = await endTurn(page);
+    const seconds = (Date.now() - from) / 1000;
+    const spent = Object.entries(await workDone(page, chrome))
+      .map(([what, [count, ms]]) => [what, count - (before[what]?.[0] ?? 0), ms - (before[what]?.[1] ?? 0)] as const)
+      .filter(([, , ms]) => ms >= 50)
+      .map(([what, count, ms]) => `${what} ${count > 0 ? `${count}x ` : ""}${(ms / 1000).toFixed(1)} s`);
+    saw(`${seconds.toFixed(1)} s from End turn to the next main phase (motion: ${reducedMotion}). ${spent.join("; ")}`);
+    expect.soft(opponentBoards(after).map(({ others }) => others)).toEqual([0, 0, 0]);
+  }
+});
 
 test("Undo on an opponent's turn goes back to the player's last decision and stays there, with Auto-pass on", async ({ page }) => {
   await openHome(page, 1);
@@ -326,12 +329,12 @@ test("Undo on an opponent's turn goes back to the player's last decision and sta
   // Auto-pass ends the turn by itself, so the land was the last thing the player decided.
   await page.getByTestId("bar-mode-chip").filter({ visible: true }).click();
   await page.getByRole("menuitemradio", { name: /^Auto-pass/ }).click();
-  await expect.poll(async () => (await savedGame(page))!.active_player, { intervals: [50] }).not.toBe(PLAYER);
+  await expect.poll(async () => (await moment(page))!.active_player, { intervals: [100] }).not.toBe(PLAYER);
   await undo(page).click();
 
   const backAtDecision = async () => {
-    const state = await savedGame(page);
-    return state && { turn: state.turn_number, main: isMyMainPhase(state), board: state.battlefield.length };
+    const now = await moment(page);
+    return now && { turn: now.turn_number, main: isMyMainPhase(now), board: now.permanents };
   };
   const expected = { turn: decision.turn_number, main: true, board: decision.battlefield.length };
   await expect.poll(backAtDecision).toEqual(expected);
