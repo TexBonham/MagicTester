@@ -11,7 +11,8 @@
       "Medium": "普通",
       "Hard": "難しい",
       "VeryHard": "とても難しい",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "何もしない"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "AIと対戦",
       "titleSaved": "新しいAIマッチ",
       "description": "AIとソロ対戦します。フォーマット、デッキ、アーキタイプ、難易度を選択できます。"
+    },
+    "solo": {
+      "title": "ソロ練習",
+      "description": "土地をプレイするだけの対戦相手1〜3人を相手に、統率者デッキを練習できます。"
     },
     "online": {
       "title": "オンラインでプレイ",

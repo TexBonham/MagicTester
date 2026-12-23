@@ -1,3 +1,4 @@
+import { PASSIVE_DIFFICULTY } from "../../constants/ai";
 import { AI_BASE_DELAY_MS, AI_DELAY_VARIANCE_MS, PLAYER_ID } from "../../constants/game";
 import { getLocalGameBinding, isAuthorityRemote, useGameStore } from "../../stores/gameStore";
 import {
@@ -51,7 +52,7 @@ export interface AISeatBinding {
    * revoked.
    *
    * Absent for callers that do not configure per-seat opponents; such a seat is
-   * always heuristic.
+   * always heuristic. Ignored on a Passive seat, which is always heuristic too.
    */
   llmSeatIndex?: number;
 }
@@ -352,8 +353,13 @@ export function createAIController(config: AIControllerConfig): AIController {
   const difficultyByPlayerId = new Map(config.seats.map((s) => [s.playerId, s.difficulty]));
   // Only the INDEX is retained, never the profile: the lookup happens at
   // decision time so an edited or deleted profile takes effect immediately.
+  // A Passive seat keeps no index: only the engine knows how to do nothing, and
+  // a provider bound to that seat for normal games would play its cards.
   const llmSeatIndexByPlayerId = new Map(
-    config.seats.map((s) => [s.playerId, s.llmSeatIndex]),
+    config.seats.map((s) => [
+      s.playerId,
+      s.difficulty === PASSIVE_DIFFICULTY ? undefined : s.llmSeatIndex,
+    ]),
   );
   const aiPlayerIds = new Set(difficultyByPlayerId.keys());
   /** Aborts an in-flight LLM call whose decision is no longer current. */

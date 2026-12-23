@@ -40,12 +40,14 @@ import {
   candidateSeatDeck,
   submitCandidateSeatDeck,
   type AiDeckCandidate,
+  type AiDeckCatalogResult,
   type SeatDeclarations,
 } from "../services/aiDeckCatalog";
 import { pickRandomDeckCandidate } from "../services/randomDeckSelection";
 import { withCatalogSavedNames } from "../services/randomPoolSelection";
 import { cedhSeatProblem, pickAiSeatDecks, resolveRandomDrawPool } from "../services/aiRandomPool";
 import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from "../services/localAiSeatPlan";
+import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice } from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
 import { CEDH_DIFFICULTY, effectiveAiDifficulty } from "../services/cedhLock";
@@ -696,15 +698,23 @@ export async function buildLocalAiDeckList(
     humanPoolSelection,
     aiPoolSelection,
   } = usePreferencesStore.getState();
+  // Solo practice opponents play the built-in deck. The catalog serves every
+  // other seat and the player's own Random pick, so a table with neither skips
+  // it, and cannot fail for want of a legal AI deck.
+  const catalogSeats = seats.flatMap(({ deckId }, index) =>
+    deckId === SOLO_OPPONENT_DECK_ID ? [] : [{ deckId, index }]);
+  const needsCatalog = !deck || !isSoloPractice(seats);
   // The seat snapshot already maps table cEDH into each seat's difficulty, and
   // the engine's cEDH bracket gate fires per seat — so the table is cEDH
   // exactly when any seat plays at cEDH difficulty.
   const tableCedh = seats.some((seat) => seat.difficulty === CEDH_DIFFICULTY);
-  const catalog = await buildLegalAiDeckCatalog({
-    selectedFormat: formatConfig?.format,
-    selectedMatchType,
-  });
-  if (catalog.candidates.length === 0) {
+  const catalog: Pick<AiDeckCatalogResult, "candidates"> = needsCatalog
+    ? await buildLegalAiDeckCatalog({
+        selectedFormat: formatConfig?.format,
+        selectedMatchType,
+      })
+    : { candidates: [] };
+  if (needsCatalog && catalog.candidates.length === 0) {
     throw new Error(
       formatConfig?.format
         ? t("gameProvider.noLegalAiDecks.withFormat", { format: formatConfig.format })
@@ -716,7 +726,7 @@ export async function buildLocalAiDeckList(
   // (`restrictAiPoolByBracket`): Random seats draw from it, so a 1–3 filter
   // can never field a bracket-4+ deck. Pinned seats bypass the pool —
   // `pickAiSeatDecks` resolves explicit ids against the full catalog.
-  const requestedDeckIds = seats.map((seat) => seat.deckId);
+  const requestedDeckIds = catalogSeats.map((seat) => seat.deckId);
   // An empty pool means the table's bracket constraint excluded every legal
   // deck (the catalog itself is non-empty here). In cEDH mode the engine
   // rejects any non-bracket-5 deck at init (`validate_cedh_bracket`, gated
@@ -788,13 +798,20 @@ export async function buildLocalAiDeckList(
     poolSelection: aiPoolSelection,
     excludeIds,
   });
+  const pickBySeat = new Map(catalogSeats.map(({ index }, pick) => [index, picks[pick]]));
 
   const snapshot = captureSubmissionArtPreferences();
-  const [playerSubmitted, ...aiSubmitted] = await Promise.all([
-    submitParsedDeck(playerDeck, snapshot, presentation),
-    ...picks.map((candidate, index) => submitCandidateSeatDeck(candidate, snapshot, requestedDeckIds[index], (hashes) => {
+  const submitSeat = async ({ deckId }: LocalAiSeatPlan, index: number): Promise<ExpandedDeckWithTier> => {
+    // A seat without a catalog pick is a solo practice opponent.
+    const candidate = pickBySeat.get(index);
+    if (!candidate) return { ...await submitParsedDeck(SOLO_OPPONENT_DECK, snapshot), bracket_tier: null };
+    return submitCandidateSeatDeck(candidate, snapshot, deckId, (hashes) => {
       if (localSleeves) localSleeves[index + 1] = hashes;
-    })),
+    });
+  };
+  const [playerSubmitted, aiSubmitted] = await Promise.all([
+    submitParsedDeck(playerDeck, snapshot, presentation),
+    Promise.all(seats.map(submitSeat)),
   ]);
   // The opponent is PlayerId 1 and ai_decks starts at PlayerId 2. The
   // cEDH-mapped difficulties follow that same AI seat order.

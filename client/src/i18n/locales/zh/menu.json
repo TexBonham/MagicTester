@@ -11,7 +11,8 @@
       "Medium": "中等",
       "Hard": "困难",
       "VeryHard": "非常困难",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "不行动"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "与 AI 对战",
       "titleSaved": "新建 AI 对局",
       "description": "与 AI 对手进行单人对局——可选择赛制、套牌、原型和难度。"
+    },
+    "solo": {
+      "title": "单人练习",
+      "description": "用你的指挥官套牌对战一至三名只使用地牌的对手。"
     },
     "online": {
       "title": "在线对战",

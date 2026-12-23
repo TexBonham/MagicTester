@@ -1863,6 +1863,13 @@
       "localSaveFailed": "无法保存当前对局。"
     }
   },
+  "solo": {
+    "title": "单人练习",
+    "yourDeck": "你的套牌",
+    "opponents": "对手数量",
+    "opponentsNote": "对手每回合使用一张地牌，除此之外什么都不做，起始生命为 {{life}}。",
+    "start": "开始练习"
+  },
   "gameSetup": {
     "aiUnsupportedFormat": "{{format}}可用于开设多人对战房间，但尚不支持与 AI 的对局。",
     "bracketViolation": {

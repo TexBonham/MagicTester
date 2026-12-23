@@ -1502,6 +1502,13 @@
       "generic": "No legal AI decks are available for the selected format."
     }
   },
+  "solo": {
+    "title": "Solo Practice",
+    "yourDeck": "Your deck",
+    "opponents": "Opponents",
+    "opponentsNote": "They play a land each turn, do nothing else, and start at {{life}} life.",
+    "start": "Start Practice"
+  },
   "gameSetup": {
     "eyebrow": "Match Setup",
     "title": "Start a match.",

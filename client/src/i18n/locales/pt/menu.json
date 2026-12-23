@@ -11,7 +11,8 @@
       "Medium": "Médio",
       "Hard": "Difícil",
       "VeryHard": "Muito difícil",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Inativo"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Jogar contra IA",
       "titleSaved": "Nova Partida contra IA",
       "description": "Jogue uma partida solo contra um oponente de IA — escolha formato, deck, arquétipo e dificuldade."
+    },
+    "solo": {
+      "title": "Treino solo",
+      "description": "Jogue com seu deck de Commander contra um a três oponentes que só jogam terrenos."
     },
     "online": {
       "title": "Jogar Online",

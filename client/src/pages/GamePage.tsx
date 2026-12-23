@@ -56,6 +56,7 @@ import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { usePublishBoardInsets } from "../hooks/boardColumnInsets";
 import { isValidFinalView } from "../services/fullTerminalResult";
+import { soloOpponentSeats } from "../services/soloPractice";
 import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useIsCompactHeight } from "../hooks/useIsCompactHeight.ts";
@@ -219,6 +220,7 @@ import {
   seatSource,
   useGameStore,
 } from "../stores/gameStore.ts";
+import { PASSIVE_DIFFICULTY } from "../constants/ai";
 import { CONFIRM_ACTIVATION_GUARD_MS, PLAYER_ID } from "../constants/game";
 import { useAnimationStore } from "../stores/animationStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
@@ -4065,9 +4067,17 @@ export function GameOverScreen({
     // saved active-game record is keyed to the game id we are leaving — so a
     // custom starting life would revert to the format default here. Hand over
     // the config the engine actually played with, on the same router-state
-    // channel `GameSetupPage` uses to start a game.
+    // channel `GameSetupPage` uses to start a game. A solo game hands over its
+    // do-nothing opponents too: without them the new game would seat the
+    // opponents remembered for normal AI games.
     navigate(`/game/${newId}?${params.toString()}`, {
-      state: { formatConfig: gameState?.format_config, freshAiGameId: mode === "ai" ? newId : undefined },
+      state: {
+        formatConfig: gameState?.format_config,
+        freshAiGameId: mode === "ai" ? newId : undefined,
+        ...(difficulty === PASSIVE_DIFFICULTY && {
+          aiSeats: soloOpponentSeats(Number(searchParams.get("players") ?? 2) - 1),
+        }),
+      },
     });
   };
 

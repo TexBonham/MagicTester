@@ -17,6 +17,7 @@ import { loopDetectionModeToQuery } from "../game/loopDetectionMode";
 import { ScreenChrome } from "../components/chrome/ScreenChrome";
 import { AiOpponentConfig } from "../components/menu/AiOpponentConfig";
 import { HordeDeckSelector } from "../components/setup/HordeDeckSelector";
+import { SoloPracticePanel } from "../components/solo/SoloPracticePanel";
 import { hordeMinimumPlayers } from "../data/challengeDeckRegistry";
 import type { ChallengeDeck } from "../adapter/types";
 import {
@@ -54,6 +55,7 @@ import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useCardDataStore } from "../stores/cardDataStore";
 import { launchAiGame } from "../services/aiGameLaunch";
+import { launchSoloPractice } from "../services/soloPractice";
 import type { DeckCompatibilityResult } from "../services/deckCompatibility";
 import { DEFAULT_PILE_CHOICE, pileSourceParam, type PileChoice } from "../services/pileSource";
 
@@ -86,6 +88,9 @@ export function GameSetupPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
+  // `/setup?solo=1` sets up solo practice: always best-of-one Commander, with
+  // its own panel in place of the format, match and opponent settings.
+  const solo = searchParams.get("solo") === "1";
   useAudioContext("menu");
 
   // Warm the shared card DB on mount so deck compat checks below are instant.
@@ -159,9 +164,18 @@ export function GameSetupPage() {
   const hordeChallengeDeck = usePreferencesStore((s) => s.hordeChallengeDeck);
   const setHordeChallengeDeck = usePreferencesStore((s) => s.setHordeChallengeDeck);
 
-  // Restore last session on mount
+  // Restore last session on mount, and again when the page switches between
+  // solo practice and the standard setup.
   useEffect(() => {
     setActiveDeckName(localStorage.getItem(ACTIVE_DECK_KEY));
+
+    // Not `applyFormat`: that would remember Commander as the last-used format.
+    if (solo) {
+      setSelectedFormat("Commander");
+      setFormatConfig(FORMAT_DEFAULTS.Commander);
+      setMatchType("Bo1");
+      return;
+    }
 
     // Allow direct format entry via ?format= search param
     const fmtParam = searchParams.get("format") as GameFormat | null;
@@ -183,7 +197,7 @@ export function GameSetupPage() {
       fmt === "Horde" ? hordeMinimumPlayers(usePreferencesStore.getState().hordeChallengeDeck) : 0;
     setPlayerCount(Math.max(restoredCount, restoreFloor));
     setMatchType(restoredLastFormat ? lastMatchType : "Bo1");
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [solo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A picked archenemy seat strands when the table shrinks below it. Clamp to
   // the last seat (an AI seat in solo play), preserving the "someone else is
@@ -333,6 +347,9 @@ export function GameSetupPage() {
   const noDeckSelected = !suppliesDeck && !activeDeckName;
   const deckBlockedForSelectedFormat =
     !suppliesDeck && !isRandomDeckSelection(activeDeckName) && selectedCompat?.selected_format_compatible === false;
+  const deckProblem = deckBlockedForSelectedFormat
+    ? selectedCompat.selected_format_reasons[0] ?? t("gameSetup.deckNotLegal", { format: selectedFormat })
+    : null;
   // Horde: the AI seat plays the engine-supplied challenge deck (the Horde deck
   // is injected at game load), so — like a fixed-deck format — the user is not
   // required to provide a legal AI deck. Without this, the AI-deck catalog's
@@ -372,6 +389,18 @@ export function GameSetupPage() {
   );
   const colorPips = getDeckColorIdentityPips(selectedCompat?.color_identity ?? null);
 
+  const soloPanel = (
+    <MenuPanel className="px-4 py-4">
+      <SoloPracticePanel
+        deckName={randomDeckSelected ? t("gameSetup.deckPreview.randomTitle") : activeDeckName}
+        deckProblem={deckProblem}
+        startingLife={FORMAT_DEFAULTS.Commander.starting_life}
+        loading={cardDataLoading}
+        onStart={(opponents) => launchSoloPractice(navigate, opponents)}
+      />
+    </MenuPanel>
+  );
+
   return (
     <div className="menu-scene relative flex min-h-screen flex-col overflow-hidden">
       <MenuParticles />
@@ -383,9 +412,9 @@ export function GameSetupPage() {
 
       <MenuShell
         eyebrow={t("gameSetup.eyebrow")}
-        title={t("gameSetup.title")}
+        title={solo ? t("solo.title") : t("gameSetup.title")}
         layout="stacked"
-        aside={(() => {
+        aside={solo ? undefined : (() => {
           const meta = selectedFormat ? formatMetadata(selectedFormat) : null;
           const dotTone = meta ? GROUP_DOT_TONE[meta.group] : "bg-white/30";
           return (
@@ -457,7 +486,7 @@ export function GameSetupPage() {
 
           {/* Sidebar */}
           <div className="order-first md:sticky md:top-8 md:order-last md:self-start">
-            <MenuPanel className="flex flex-col gap-4 px-4 py-4">
+            {solo ? soloPanel : <MenuPanel className="flex flex-col gap-4 px-4 py-4">
               {/* Primary CTA — single dominant action on this page */}
               <button
                 onClick={handleStartAI}
@@ -560,10 +589,9 @@ export function GameSetupPage() {
                       )}
                     </div>
                   )}
-                  {deckBlockedForSelectedFormat && (
+                  {deckProblem && (
                     <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                      {selectedCompat.selected_format_reasons[0]
-                        ?? t("gameSetup.deckNotLegal", { format: selectedFormat })}
+                      {deckProblem}
                     </div>
                   )}
 
@@ -831,7 +859,7 @@ export function GameSetupPage() {
                 </div>
               )}
 
-            </MenuPanel>
+            </MenuPanel>}
           </div>
         </div>
       </MenuShell>

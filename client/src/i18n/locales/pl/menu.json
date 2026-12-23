@@ -11,7 +11,8 @@
       "Medium": "Średni",
       "Hard": "Trudny",
       "VeryHard": "Bardzo trudny",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Bezczynny"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Graj z AI",
       "titleSaved": "Nowy pojedynek z AI",
       "description": "Rozegraj samotny pojedynek przeciwko przeciwnikowi AI — wybierz format, talię, archetyp i poziom trudności."
+    },
+    "solo": {
+      "title": "Trening solo",
+      "description": "Zagraj swoją talią Commander przeciwko jednemu, dwóm lub trzem przeciwnikom, którzy tylko zagrywają lądy."
     },
     "online": {
       "title": "Graj online",

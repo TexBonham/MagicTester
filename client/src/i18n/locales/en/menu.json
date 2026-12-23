@@ -11,7 +11,8 @@
       "Medium": "Medium",
       "Hard": "Hard",
       "VeryHard": "Very Hard",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Do nothing"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Play vs AI",
       "titleSaved": "New AI Match",
       "description": "Play a solo match against an AI opponent — choose format, deck, archetype, and difficulty."
+    },
+    "solo": {
+      "title": "Solo Practice",
+      "description": "Play your Commander deck against one to three opponents who only play lands."
     },
     "online": {
       "title": "Play Online",

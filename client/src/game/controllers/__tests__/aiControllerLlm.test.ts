@@ -186,6 +186,32 @@ describe("LLM-driven AI seats", () => {
     controller.dispose();
   });
 
+  it("never asks a provider for a Passive seat, which the engine plays", async () => {
+    bindSeatToProvider();
+    const heuristic = proposal(PASS, "heuristic");
+    const getAiActionProposal = vi.fn(async () => heuristic);
+    const buildLlmDecisionRequest = vi.fn(async () => ({
+      fingerprint: "fp", optionCount: 2, request: HTTP_SPEC,
+    }));
+    storeState.adapter = {
+      getAiActionProposal,
+      buildLlmDecisionRequest,
+      getAiActionProposalFromLlmResponse: vi.fn(),
+    };
+
+    const controller = createAIController({
+      seats: [{ playerId: 1, difficulty: "Passive", llmSeatIndex: 0 }],
+    });
+    controller.start();
+    await runOnce();
+
+    expect(buildLlmDecisionRequest).not.toHaveBeenCalled();
+    expect(llmMocks.executeLlmRequest).not.toHaveBeenCalled();
+    expect(getAiActionProposal).toHaveBeenCalledWith("Passive", 1);
+    expect(dispatchMocks.dispatchAiActionProposal).toHaveBeenCalledWith(heuristic);
+    controller.dispose();
+  });
+
   it.each(["stop", "session replacement"])(
     "does not start provider or heuristic work after catalog settles on %s",
     async (invalidation) => {

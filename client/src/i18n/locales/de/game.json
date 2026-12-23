@@ -1461,6 +1461,13 @@
       "generic": "Für das gewählte Format sind keine legalen KI-Decks verfügbar."
     }
   },
+  "solo": {
+    "title": "Solo-Training",
+    "yourDeck": "Dein Deck",
+    "opponents": "Gegner",
+    "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun sonst nichts und beginnen mit {{life}} Lebenspunkten.",
+    "start": "Training starten"
+  },
   "gameSetup": {
     "eyebrow": "Partie-Einrichtung",
     "title": "Starte eine Partie.",

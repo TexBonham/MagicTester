@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { TileMotifLayer, type TileMotif } from "./TileMotif";
 
 /** Tonal accent for a menu action tile. Mirrors the design system's four-tone
- *  vocabulary (the home dashboard uses arcane/jade/ember for its three tiles). */
+ *  vocabulary (the home dashboard uses arcane/jade/ember for its tiles). */
 export type MenuTileTone = "arcane" | "jade" | "ember";
 
 interface ToneStyle {

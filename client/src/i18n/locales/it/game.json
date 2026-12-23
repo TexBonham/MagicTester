@@ -1461,6 +1461,13 @@
       "generic": "Nessun mazzo IA legale è disponibile per il formato selezionato."
     }
   },
+  "solo": {
+    "title": "Allenamento in solitaria",
+    "yourDeck": "Il tuo mazzo",
+    "opponents": "Avversari",
+    "opponentsNote": "Giocano una terra ogni turno, non fanno altro e iniziano con {{life}} punti vita.",
+    "start": "Avvia allenamento"
+  },
   "gameSetup": {
     "eyebrow": "Configurazione partita",
     "title": "Avvia una partita.",

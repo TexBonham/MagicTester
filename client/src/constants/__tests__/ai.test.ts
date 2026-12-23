@@ -10,6 +10,10 @@ describe("isAiDifficulty", () => {
     expect(isAiDifficulty("CEDH")).toBe(true);
   });
 
+  it("accepts the Passive value solo practice gives its opponents", () => {
+    expect(isAiDifficulty("Passive")).toBe(true);
+  });
+
   it("rejects strings outside the engine difficulty contract", () => {
     expect(isAiDifficulty("Impossible")).toBe(false);
     expect(isAiDifficulty("")).toBe(false);

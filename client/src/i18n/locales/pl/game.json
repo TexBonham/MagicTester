@@ -1461,6 +1461,13 @@
       "generic": "Brak dozwolonych talii AI dla wybranego formatu."
     }
   },
+  "solo": {
+    "title": "Trening solo",
+    "yourDeck": "Twoja talia",
+    "opponents": "Przeciwnicy",
+    "opponentsNote": "Co turę zagrywają jeden ląd, nie robią nic więcej i zaczynają z {{life}} punktami życia.",
+    "start": "Rozpocznij trening"
+  },
   "gameSetup": {
     "eyebrow": "Konfiguracja meczu",
     "title": "Rozpocznij mecz.",

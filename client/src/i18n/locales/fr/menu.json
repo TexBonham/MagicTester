@@ -11,7 +11,8 @@
       "Medium": "Moyen",
       "Hard": "Difficile",
       "VeryHard": "Très difficile",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Inactif"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Jouer contre l'IA",
       "titleSaved": "Nouveau match contre l'IA",
       "description": "Jouez un match en solo contre un adversaire IA — choisissez le format, le deck, l'archétype et la difficulté."
+    },
+    "solo": {
+      "title": "Entraînement en solo",
+      "description": "Jouez votre deck Commander contre un à trois adversaires qui ne font que poser des terrains."
     },
     "online": {
       "title": "Jouer en ligne",

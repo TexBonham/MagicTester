@@ -11,7 +11,8 @@
       "Medium": "Media",
       "Hard": "Difficile",
       "VeryHard": "Molto difficile",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Inattiva"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Gioca contro l'IA",
       "titleSaved": "Nuova partita contro l'IA",
       "description": "Gioca una partita in solitaria contro un avversario IA — scegli formato, mazzo, archetipo e difficoltà."
+    },
+    "solo": {
+      "title": "Allenamento in solitaria",
+      "description": "Gioca con il tuo mazzo Commander contro da uno a tre avversari che giocano solo terre."
     },
     "online": {
       "title": "Gioca online",

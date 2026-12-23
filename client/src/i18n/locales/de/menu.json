@@ -11,7 +11,8 @@
       "Medium": "Mittel",
       "Hard": "Schwer",
       "VeryHard": "Sehr schwer",
-      "CEDH": "cEDH"
+      "CEDH": "cEDH",
+      "Passive": "Untätig"
     }
   },
   "bracketFilter": {
@@ -33,6 +34,10 @@
       "title": "Gegen KI spielen",
       "titleSaved": "Neue KI-Partie",
       "description": "Spiele eine Solo-Partie gegen einen KI-Gegner — wähle Format, Deck, Archetyp und Schwierigkeit."
+    },
+    "solo": {
+      "title": "Solo-Training",
+      "description": "Spiele dein Commander-Deck gegen ein bis drei Gegner, die nur Länder spielen."
     },
     "online": {
       "title": "Online spielen",

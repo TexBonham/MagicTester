@@ -1461,6 +1461,13 @@
       "generic": "Nenhum deck de IA válido está disponível para o formato selecionado."
     }
   },
+  "solo": {
+    "title": "Treino solo",
+    "yourDeck": "Seu deck",
+    "opponents": "Oponentes",
+    "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada e começam com {{life}} pontos de vida.",
+    "start": "Iniciar treino"
+  },
   "gameSetup": {
     "eyebrow": "Configuração da Partida",
     "title": "Inicie uma partida.",
