@@ -7,6 +7,7 @@ import type { LocalCheckpoint, PersistedGameState } from "../../adapter/types";
 import { persistedGameStateView, supportsTurnRewind } from "../../adapter/types";
 import { audioManager } from "../../audio/AudioManager";
 import { deliverDebugRestoreResult, restoreDebugGameState, restoreGameState } from "../../game/dispatch";
+import { openCardReport } from "../../game/openCardReport";
 import { usePlayerId } from "../../hooks/usePlayerId";
 import { getSeatColor } from "../../hooks/useSeatColor";
 import {
@@ -213,7 +214,7 @@ export function DebugPanel({
   // open would hide the dialog behind it.
   const handleReportCard = useCallback(() => {
     useUiStore.getState().toggleDebugPanel();
-    useUiStore.getState().openCardReportDialog();
+    openCardReport();
   }, []);
 
   // Do not use `scrollIntoView()` here. The panel is rendered inside the

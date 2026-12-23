@@ -7,6 +7,8 @@ export interface CardReport {
   note: string;
   /** ISO time. */
   savedAt: string;
+  /** The commit that the app was built from: a later build may have the card right. */
+  build: string;
   /**
    * The engine's own exported game (`EngineAdapter.exportPersistenceState`), the form that undo and
    * saved games restore. Pasted into the home page's Load Game State, it opens the reported moment.

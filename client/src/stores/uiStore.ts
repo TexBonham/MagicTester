@@ -508,6 +508,8 @@ interface UiStoreState {
   cardReportDialogOpen: boolean;
   /** Whether solo practice's "This card is wrong" dialog is open. */
   wrongCardDialogOpen: boolean;
+  /** The card that dialog was opened for, when it was opened from a card. */
+  wrongCardObjectId: ObjectId | null;
   /** Object currently being "previewed" by a debug-panel control (e.g. an
    *  ObjectSelect dropdown option under the cursor). Drives a distinct,
    *  always-obvious highlight on the board permanent / player avatar that is
@@ -671,7 +673,8 @@ interface UiStoreActions {
   setGameMenuOpen: (open: boolean) => void;
   openCardReportDialog: () => void;
   closeCardReportDialog: () => void;
-  openWrongCardDialog: () => void;
+  /** Solo practice's dialog. `openCardReport` picks the dialog that the game has. */
+  openWrongCardDialog: (objectId?: ObjectId) => void;
   closeWrongCardDialog: () => void;
   /** Set or clear the debug-panel preview highlight for an object. */
   setDebugHighlightedObjectId: (id: ObjectId | null) => void;
@@ -778,6 +781,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   gameMenuOpen: false,
   cardReportDialogOpen: false,
   wrongCardDialogOpen: false,
+  wrongCardObjectId: null,
   debugHighlightedObjectId: null,
   debugHighlightedPlayerId: null,
   logPanelOpen: false,
@@ -1296,8 +1300,8 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setGameMenuOpen: (open) => set({ gameMenuOpen: open }),
   openCardReportDialog: () => set({ cardReportDialogOpen: true }),
   closeCardReportDialog: () => set({ cardReportDialogOpen: false }),
-  openWrongCardDialog: () => set({ wrongCardDialogOpen: true }),
-  closeWrongCardDialog: () => set({ wrongCardDialogOpen: false }),
+  openWrongCardDialog: (objectId) => set({ wrongCardDialogOpen: true, wrongCardObjectId: objectId ?? null }),
+  closeWrongCardDialog: () => set({ wrongCardDialogOpen: false, wrongCardObjectId: null }),
   // Engine-initiated visibility. Deliberately does NOT remember: the mount
   // seed and the game-over reveal both open the panel without the user asking,
   // and remembering those would re-open the log at the start of every game for

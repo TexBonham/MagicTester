@@ -1495,6 +1495,7 @@
     "wrongCard": {
       "title": "Diese Karte ist falsch",
       "subtitle": "Speichert die Karte und den jetzigen Spielstand, damit die Karte korrigiert werden kann.",
+      "hint": "Funktioniert eine Karte falsch? Wähle <flag>Diese Karte ist falsch</flag> im Solo-Menü. Die Karte und die Partie werden dann auf diesem Gerät gespeichert.",
       "card": "Karte",
       "filter": "Zum Filtern tippen",
       "noMatch": "Keine sichtbare Karte heißt so.",

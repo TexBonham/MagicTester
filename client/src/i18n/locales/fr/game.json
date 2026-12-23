@@ -1495,6 +1495,7 @@
     "wrongCard": {
       "title": "Cette carte est incorrecte",
       "subtitle": "Enregistre la carte et la partie dans son état actuel, pour que la carte puisse être corrigée.",
+      "hint": "Une carte fonctionne mal ? Choisissez <flag>Cette carte est incorrecte</flag> dans le menu Solo. La carte et la partie seront enregistrées sur cet appareil.",
       "card": "Carte",
       "filter": "Tapez pour filtrer",
       "noMatch": "Aucune carte visible ne porte ce nom.",

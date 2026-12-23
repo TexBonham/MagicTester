@@ -317,6 +317,7 @@ function CardReportRow({
     zone: obj.zone,
     supported,
     total,
+    objectId: obj.id,
   };
   const { status, report } = useCardReport(context);
 

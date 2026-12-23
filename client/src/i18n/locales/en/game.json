@@ -1536,6 +1536,7 @@
     "wrongCard": {
       "title": "This card is wrong",
       "subtitle": "Saves the card and the game as it stands now, so the card can be fixed.",
+      "hint": "Does a card work wrongly? Choose <flag>This card is wrong</flag> in the Solo menu. It saves the card and the game on this device.",
       "card": "Card",
       "filter": "Type to filter",
       "noMatch": "No card in sight has that name.",

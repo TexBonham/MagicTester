@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CardReportContext } from "../../../hooks/useCardReport.ts";
 import { trackEvent } from "../../../services/telemetry.ts";
+import { useGameStore } from "../../../stores/gameStore.ts";
+import { useUiStore } from "../../../stores/uiStore.ts";
 import { ReportCardButton } from "../ReportCardButton.tsx";
 
 // Telemetry is the boundary: each case decides whether the event was queued.
@@ -23,12 +25,15 @@ function reportContext(oracleId: string): CardReportContext {
     zone: "Battlefield",
     supported: 3,
     total: 4,
+    objectId: 12,
   };
 }
 
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  useGameStore.setState({ soloPractice: false });
+  useUiStore.setState({ wrongCardDialogOpen: false, inspectedObjectId: null });
 });
 
 // Regression tests for #11001: the button claimed "Reported" before telemetry
@@ -84,5 +89,18 @@ describe("ReportCardButton", () => {
     expect(tapped).toHaveTextContent("Not sent");
     expect(other).toHaveTextContent("Report a problem");
     expect(other).toBeEnabled();
+  });
+
+  it("opens solo practice's own dialog for the card, in place of the preview, and sends nothing", () => {
+    vi.mocked(trackEvent).mockReturnValue(true);
+    useGameStore.setState({ soloPractice: true });
+    useUiStore.setState({ inspectedObjectId: 12 });
+    render(<ReportCardButton className="text-[11px]" {...reportContext("oracle-solo")} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+
+    expect(useUiStore.getState()).toMatchObject({ wrongCardDialogOpen: true, wrongCardObjectId: 12, inspectedObjectId: null });
+    expect(trackEvent).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Report a problem" })).toBeEnabled();
   });
 });

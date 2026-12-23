@@ -129,6 +129,7 @@ import { CastingVariantModal } from "../components/modal/CastingVariantModal.tsx
 import { MiracleRevealModal } from "../components/modal/MiracleRevealModal.tsx";
 import { SpliceOfferModal } from "../components/modal/SpliceOfferModal.tsx";
 import { CardChoiceModal } from "../components/modal/CardChoiceModal.tsx";
+import { openCardReport } from "../game/openCardReport.ts";
 import { retryRefusedPreviews } from "../game/previewRetry.ts";
 import { ChoiceModal } from "../components/modal/ChoiceModal.tsx";
 import { OptionalEffectModalContent } from "../components/modal/OptionalEffectModal.tsx";
@@ -1299,7 +1300,7 @@ function GamePageContent({
   const dismissedFlowHelpNudge = usePreferencesStore((s) => s.dismissedFlowHelpNudge);
   const dismissedSandboxToolsNudge = usePreferencesStore((s) => s.dismissedSandboxToolsNudge);
   const dismissedReportCardNudge = usePreferencesStore((s) => s.dismissedReportCardNudge);
-  const cardReportDialogOpen = useUiStore((s) => s.cardReportDialogOpen);
+  const cardReportDialogOpen = useUiStore((s) => s.cardReportDialogOpen || s.wrongCardDialogOpen);
   const multiplayerBoardLayout = usePreferencesStore((s) => s.multiplayerBoardLayout);
   const setMultiplayerBoardLayout = usePreferencesStore((s) => s.setMultiplayerBoardLayout);
   const multiplayerSplitLayoutNudgeDismissed = usePreferencesStore(
@@ -2566,7 +2567,7 @@ function GamePageContent({
         debugClickModeButtonVisible={debugClickModeButtonVisible}
         onToggleDebugClickModeButtonVisible={toggleDebugClickModeButtonVisible}
         showReportCard={canReportCard}
-        onReportCardClick={() => useUiStore.getState().openCardReportDialog()}
+        onReportCardClick={() => openCardReport()}
       />
       {/* Share the viewport stacking order with arrow portals while keeping
           the board's paint containment and the overlay subtree mounted. */}
@@ -2737,7 +2738,7 @@ function GamePageContent({
               onToggleGameLog={() => useUiStore.getState().toggleLogPanel()}
               onToggleDebugLog={() => useUiStore.getState().toggleDebugPanel()}
               onReportCard={
-                canReportCard ? () => useUiStore.getState().openCardReportDialog() : undefined
+                canReportCard ? () => openCardReport() : undefined
               }
             />
           )}

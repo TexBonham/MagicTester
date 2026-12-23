@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { create } from "zustand";
 
-import type { Zone } from "../adapter/types.ts";
+import type { ObjectId, Zone } from "../adapter/types.ts";
 import { trackEvent } from "../services/telemetry.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 
@@ -18,6 +18,8 @@ export interface CardReportContext {
   /** Supported / total parsed items for the displayed face. */
   supported: number;
   total: number;
+  /** The card in the game. It is not sent: solo practice's own dialog starts from it. */
+  objectId: ObjectId;
 }
 
 /**

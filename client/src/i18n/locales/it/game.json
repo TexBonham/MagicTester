@@ -1495,6 +1495,7 @@
     "wrongCard": {
       "title": "Questa carta è sbagliata",
       "subtitle": "Salva la carta e la partita così com'è ora, in modo che la carta possa essere corretta.",
+      "hint": "Una carta funziona male? Scegli <flag>Questa carta è sbagliata</flag> nel menu Solo. La carta e la partita verranno salvate su questo dispositivo.",
       "card": "Carta",
       "filter": "Scrivi per filtrare",
       "noMatch": "Nessuna carta visibile ha questo nome.",

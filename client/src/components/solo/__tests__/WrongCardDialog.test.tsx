@@ -40,10 +40,10 @@ const BOARD = gameStateFactory
 
 const ENGINE_SAVE = '{"state":{"turn_number":7},"precast_shortcut_runtime":null}';
 
-function openDialog(exportPersistenceState = vi.fn(async () => ENGINE_SAVE)) {
+function openDialog(exportPersistenceState = vi.fn(async () => ENGINE_SAVE), objectId?: number) {
   setGameStoreForTest({ soloPractice: true, gameState: BOARD, adapter: buildEngineAdapterMock(BOARD, { exportPersistenceState }) });
   const view = render(<WrongCardDialog />);
-  act(() => useUiStore.getState().openWrongCardDialog());
+  act(() => useUiStore.getState().openWrongCardDialog(objectId));
   return view;
 }
 
@@ -54,7 +54,7 @@ const toasts = () => [...useMultiplayerStore.getState().toasts.values()].map(({ 
 const savedReports = async () => JSON.parse(await (await exportCardReports()).text()) as CardReport[];
 
 function stored(cardName: string): CardReport {
-  return { card: cardName, turn: 2, note: "", savedAt: "2026-12-20T08:00:00.000Z", state: ENGINE_SAVE };
+  return { card: cardName, turn: 2, note: "", savedAt: "2026-12-20T08:00:00.000Z", build: "0a1b2c3", state: ENGINE_SAVE };
 }
 
 /** What the browser does with a write it has no room for. */
@@ -119,6 +119,29 @@ describe("WrongCardDialog", () => {
     expect(screen.getByRole("radio", { name: "Sol Ring" })).toBeChecked();
   });
 
+  it("starts from the card it was opened for, whatever else is selected", () => {
+    act(() => useUiStore.setState({ selectedObjectId: 3 }));
+    openDialog(undefined, 4);
+
+    expect(screen.getByRole("radio", { name: "Brainstorm" })).toBeChecked();
+  });
+
+  it("offers the card it was opened for also when that is in a library, as during a search", () => {
+    openDialog(undefined, 6);
+
+    expect(screen.getByRole("radio", { name: "Island" })).toBeChecked();
+    expect(cardChoices()).toEqual(["Atraxa, Praetors' Voice", "Brainstorm", "Forest", "Island", "Sol Ring"]);
+  });
+
+  it("forgets that card when it is closed", async () => {
+    openDialog(undefined, 4);
+    act(() => useUiStore.getState().closeWrongCardDialog());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => useUiStore.getState().openWrongCardDialog());
+
+    for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
+  });
+
   it("saves the card, the note and the game as it stood when the dialog opened", async () => {
     let live = ENGINE_SAVE;
     openDialog(vi.fn(async () => live));
@@ -138,8 +161,10 @@ describe("WrongCardDialog", () => {
       turn: 7,
       note: "It drew four cards.",
       savedAt: expect.any(String),
+      build: __BUILD_HASH__,
       state: ENGINE_SAVE,
     });
+    expect(__BUILD_HASH__).toMatch(/./);
     expect(Date.parse(report.savedAt)).toBeGreaterThanOrEqual(before);
     expect(toasts()).toEqual(["Report saved: Brainstorm"]);
   });

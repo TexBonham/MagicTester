@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
 import { useEffect } from "react";
@@ -15,6 +15,7 @@ import * as persistence from "../../services/gamePersistence.ts";
 import { getGameStore } from "../../services/gamePersistenceStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
 import { keepSoloDeck, soloOpponentSeats } from "../../services/soloPractice.ts";
 import { useAppNotificationStore } from "../../stores/appToastStore.ts";
 import { UNDECLARED_COMBO } from "../../types/bracketEstimate.ts";
@@ -36,7 +37,9 @@ vi.mock("../../hooks/useCardDataMeta.ts", () => ({ useCardDataMeta: () => null, 
 vi.mock("../../components/board/BattlefieldBackground.tsx", () => ({ BattlefieldBackground: () => null }));
 vi.mock("../../components/board/GameBoard.tsx", () => ({ GameBoard: () => null }));
 vi.mock("../../components/stack/StackDisplay.tsx", () => ({ StackDisplay: () => null }));
-vi.mock("../../components/chrome/GameMenu.tsx", () => ({ GameMenu: () => null }));
+vi.mock("../../components/chrome/GameMenu.tsx", () => ({
+  GameMenu: ({ onReportCardClick }: { onReportCardClick: () => void }) => <button type="button" onClick={onReportCardClick}>Game menu: report</button>,
+}));
 
 const QUERY = "mode=ai&difficulty=Passive&format=Commander&players=4&match=bo1";
 
@@ -230,5 +233,61 @@ describe("GamePage solo toolbar", () => {
     // An autosave that was still on its way does not bring the old game back.
     await saveGame(oldGame, CHOOSING_HANDS);
     expect(await stored()).toBeUndefined();
+  });
+});
+
+// Every way to report a card that the board offers. Those that send a report to the project have nobody to send it to here.
+describe("GamePage card reports", () => {
+  const press = (name: string) => () => userEvent.click(screen.getByRole("button", { name }));
+  const WAYS: [string, () => Promise<unknown>][] = [
+    ["the flag in the game menu", press("Game menu: report")],
+    ["the board's own menu", async () => {
+      fireEvent.contextMenu(document.querySelector("[data-game-board-column]")!);
+      await userEvent.click(await screen.findByText("Report a card problem"));
+    }],
+    ["the debug panel", async () => {
+      act(() => useUiStore.getState().toggleDebugPanel());
+      await press("Report a Card")();
+    }],
+    ["the first-run hint", async () => {
+      act(() => usePreferencesStore.setState({
+        dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: false,
+      }));
+      await press("Report a Card")();
+    }],
+  ];
+  const wrongCard = () => screen.queryByRole("dialog", { name: "This card is wrong" });
+  const picker = () => screen.queryByRole("dialog", { name: "Report a card problem" });
+
+  beforeEach(() => act(() => usePreferencesStore.setState({ dismissedReportCardNudge: true })));
+  afterEach(() => act(() => useUiStore.setState({ debugPanelOpen: false, cardReportDialogOpen: false, wrongCardDialogOpen: false })));
+
+  it.each(WAYS)("solo practice keeps a report from %s on this computer", async (_way, report) => {
+    await openGame(ON_TURN_THREE);
+    await report();
+
+    expect(wrongCard()).toBeInTheDocument();
+    expect(picker()).toBeNull();
+  });
+
+  it.each(WAYS)("every other game opens the picker from %s", async (_way, report) => {
+    await openGame(ON_TURN_THREE, { soloPractice: false });
+    await report();
+
+    expect(picker()).toBeInTheDocument();
+    expect(wrongCard()).toBeNull();
+  });
+
+  it("the first-run hint names the Solo menu, and leaves while the dialog is open", async () => {
+    await openGame(ON_TURN_THREE);
+    act(() => usePreferencesStore.setState({
+      dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: false,
+    }));
+    const hint = () => document.querySelector("[data-rail-nudge=report]");
+    expect(hint()).toHaveTextContent("Does a card work wrongly? Choose This card is wrong in the Solo menu. It saves the card and the game on this device.");
+
+    act(() => useUiStore.getState().openWrongCardDialog());
+
+    expect(hint()).toBeNull();
   });
 });

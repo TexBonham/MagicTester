@@ -1,11 +1,14 @@
 import type { ParseKeys } from "i18next";
 import { useTranslation } from "react-i18next";
 
+import { openCardReport } from "../../game/openCardReport.ts";
 import {
   type CardReportContext,
   type CardReportStatus,
   useCardReport,
 } from "../../hooks/useCardReport.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
 
 // Re-exported for back-compat with existing importers (CardPreview.tsx). The
 // type's single source of truth is the hook module; keeping the re-export here
@@ -46,15 +49,24 @@ interface ReportCardButtonProps extends CardReportContext {
  * the mobile preview share one authority. A report telemetry dropped reads "Not
  * sent" and stays tappable: a later tap sends it once telemetry is back on.
  * Nothing retries on the player's behalf.
+ *
+ * In solo practice nothing is sent: a click closes the preview, which lies over
+ * the dialogs, and opens solo practice's own dialog with this card chosen.
  */
 export function ReportCardButton({ className, ...context }: ReportCardButtonProps) {
   const { t } = useTranslation("game");
-  const { status, report } = useCardReport(context);
+  const soloPractice = useGameStore((s) => s.soloPractice);
+  const sending = useCardReport(context);
+  const status = soloPractice ? "idle" : sending.status;
+  const openSoloDialog = () => {
+    useUiStore.getState().dismissPreview();
+    openCardReport(context.objectId);
+  };
 
   return (
     <button
       type="button"
-      onClick={report}
+      onClick={soloPractice ? openSoloDialog : sending.report}
       disabled={status === "sent"}
       className={`pointer-events-auto ${className} ${STATUS_COLOR_CLASS[status]}`}
     >

@@ -1495,6 +1495,7 @@
     "wrongCard": {
       "title": "Ta karta działa źle",
       "subtitle": "Zapisuje kartę i obecny stan gry, aby można było poprawić tę kartę.",
+      "hint": "Karta działa źle? Wybierz <flag>Ta karta działa źle</flag> w menu Solo. Karta i stan gry zostaną zapisane na tym urządzeniu.",
       "card": "Karta",
       "filter": "Wpisz, aby filtrować",
       "noMatch": "Żadna widoczna karta nie ma takiej nazwy.",

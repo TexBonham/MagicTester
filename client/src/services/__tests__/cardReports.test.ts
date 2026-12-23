@@ -11,7 +11,7 @@ async function reloaded(): Promise<typeof CardReports> {
 }
 
 function report(card: string, savedAt = "2026-12-22T10:00:00.000Z"): CardReport {
-  return { card, turn: 3, note: `${card} drew no card`, savedAt, state: `{"state":{"seen":"${card}"}}` };
+  return { card, turn: 3, note: `${card} drew no card`, savedAt, build: "0a1b2c3", state: `{"state":{"seen":"${card}"}}` };
 }
 
 async function exported(reports: typeof CardReports): Promise<CardReport[]> {

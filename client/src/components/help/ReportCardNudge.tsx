@@ -1,7 +1,8 @@
 import { Trans, useTranslation } from "react-i18next";
 
+import { openCardReport } from "../../game/openCardReport.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { useUiStore } from "../../stores/uiStore.ts";
 
 /**
  * First-run nudge that points out the card-report affordance (the red flag in
@@ -9,17 +10,19 @@ import { useUiStore } from "../../stores/uiStore.ts";
  * wrong so the parser/engine gap gets telemetry. Mirrors {@link SandboxToolsNudge}:
  * one-time, dismissible, persisted via `preferencesStore.dismissedReportCardNudge`,
  * and sequenced after the sandbox nudge so the first-run hints never stack.
+ *
+ * Solo practice sends nothing: there the hint names its own menu.
  */
 export function ReportCardNudge() {
-  const { t } = useTranslation();
-  const openCardReportDialog = useUiStore((s) => s.openCardReportDialog);
+  const { t } = useTranslation(["common", "game"]);
+  const soloPractice = useGameStore((s) => s.soloPractice);
   const setDismissed = usePreferencesStore((s) => s.setDismissedReportCardNudge);
 
   return (
     <div data-rail-nudge="report" className="max-w-[min(24rem,calc(100vw-1.25rem))] rounded-[18px] border border-rose-400/25 bg-slate-950/86 p-3 text-sm text-slate-100 shadow-[0_24px_64px_rgba(15,23,42,0.55)] backdrop-blur-xl">
       <p className="leading-5">
         <Trans
-          i18nKey="help.reportCardNudge.message"
+          i18nKey={soloPractice ? "game:solo.wrongCard.hint" : "help.reportCardNudge.message"}
           t={t}
           components={{
             flag: <span className="font-semibold text-rose-300" />,
@@ -38,7 +41,7 @@ export function ReportCardNudge() {
           type="button"
           onClick={() => {
             setDismissed(true);
-            openCardReportDialog();
+            openCardReport();
           }}
           className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-400"
         >

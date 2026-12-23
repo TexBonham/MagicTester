@@ -843,6 +843,7 @@ function CardPreviewInner({
           zone: obj.zone,
           supported: (reportItems ?? []).filter((item) => item.supported).length,
           total: (reportItems ?? []).length,
+          objectId: obj.id,
         }
       : undefined;
 

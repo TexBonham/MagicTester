@@ -58,21 +58,24 @@ function isInSight(gameState: GameState, object: GameObject): boolean {
   return object.zone !== "Library" && isObjectReportableToViewer(gameState, object, getPlayerId());
 }
 
-function cardsInSight(gameState: GameState): string[] {
+/** The names to choose from: every card in sight, and the one at hand. */
+function cardChoices(gameState: GameState, atHand: string | null): string[] {
   const names = new Set(
     Object.values(gameState.objects)
       .filter((object) => isInSight(gameState, object))
       .map((object) => reportIdentity(object).name),
   );
+  if (atHand !== null) names.add(atHand);
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-/** The card the player had selected or was looking at when they opened the dialog. */
+/** The card the dialog was opened for, or else the one the player had selected or was looking at. */
 function cardAtHand(gameState: GameState): string | null {
-  const { selectedObjectId, inspectedObjectId } = useUiStore.getState();
-  const id = selectedObjectId ?? inspectedObjectId;
+  const { wrongCardObjectId, selectedObjectId, inspectedObjectId } = useUiStore.getState();
+  const id = wrongCardObjectId ?? selectedObjectId ?? inspectedObjectId;
   const object = id === null ? undefined : gameState.objects[id];
-  return object && isInSight(gameState, object) ? reportIdentity(object).name : null;
+  // The dialog opens for a card from beside its picture, so the player sees that card wherever it is.
+  return object && (id === wrongCardObjectId || isInSight(gameState, object)) ? reportIdentity(object).name : null;
 }
 
 /** The game as it stands now. It plays on behind the dialog, so this is read when the dialog opens. */
@@ -91,7 +94,9 @@ function WrongCardForm({ onSaved }: { onSaved: () => void }) {
   const [moment, setMoment] = useState(captureMoment);
   const [{ cards, atHand }] = useState(() => {
     const { gameState } = useGameStore.getState();
-    return gameState ? { cards: cardsInSight(gameState), atHand: cardAtHand(gameState) } : { cards: [], atHand: null };
+    if (!gameState) return { cards: [], atHand: null };
+    const atHand = cardAtHand(gameState);
+    return { cards: cardChoices(gameState, atHand), atHand };
   });
   const [card, setCard] = useState(atHand);
   const [filter, setFilter] = useState("");
@@ -125,7 +130,8 @@ function WrongCardForm({ onSaved }: { onSaved: () => void }) {
         setMoment(captureMoment());
         throw error;
       });
-      await saveCardReport({ card, turn: moment.turn, note: note.trim(), savedAt: new Date().toISOString(), state });
+      const savedAt = new Date().toISOString();
+      await saveCardReport({ card, turn: moment.turn, note: note.trim(), savedAt, build: __BUILD_HASH__, state });
       useMultiplayerStore.getState().showToast(t("solo.wrongCard.saved", { card }));
       if (stillOpen()) onSaved();
     } catch (error) {

@@ -1495,6 +1495,7 @@
     "wrongCard": {
       "title": "Esta carta está mal",
       "subtitle": "Guarda la carta y la partida tal como está ahora, para poder corregir la carta.",
+      "hint": "¿Una carta funciona mal? Elige <flag>Esta carta está mal</flag> en el menú Solo. La carta y la partida se guardarán en este dispositivo.",
       "card": "Carta",
       "filter": "Escribe para filtrar",
       "noMatch": "Ninguna carta a la vista tiene ese nombre.",
