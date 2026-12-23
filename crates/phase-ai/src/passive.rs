@@ -79,6 +79,14 @@ pub fn choose_passive(state: &GameState, contract: &AiDecisionContract) -> Optio
                 }
             )
         }),
+        // Paying nothing is how "you may pay any amount" and a request to assist
+        // are refused. A minimum above zero makes the payment forced.
+        WaitingFor::PayAmountChoice { min: 0, .. } => {
+            issued(|action| matches!(action, GameAction::SubmitPayAmount { amount: 0 }))
+        }
+        WaitingFor::AssistPayment { .. } => {
+            issued(|action| matches!(action, GameAction::CommitAssistPayment { generic: 0 }))
+        }
         // Index 1 refuses in both prompts below. The kinds left out number
         // alternatives, one of which has to be taken.
         WaitingFor::OptionalCostChoice {
@@ -126,6 +134,7 @@ mod tests {
         ProhibitedActivity, QuantityExpr, RestrictionExpiry, RestrictionPlayerScope,
     };
     use engine::types::actions::{GameAction, MulliganChoice, UnlessCostBranch};
+    use engine::types::card_type::CoreType;
     use engine::types::game_state::{
         CastOfferKind, CastPaymentMode, GameState, MulliganDecisionEntry, MulliganDecisionPhase,
         ReplacementChoiceKind, ResolutionOptionalPaymentOption, WaitingFor,
@@ -520,6 +529,150 @@ mod tests {
         assert_eq!(treasures(runner.state()), 1);
     }
 
+    /// The bot (P1) at the payment prompt of the user's Minds Aglow: "Starting
+    /// with you, each player may pay any amount of mana. Each player draws X
+    /// cards, where X is the total amount of mana paid this way." The user has
+    /// paid 1, and the bot has three untapped Islands.
+    fn minds_aglow_asks_the_bot() -> GameRunner {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..2 {
+            scenario.add_basic_land(P0, ManaColor::Blue);
+        }
+        for _ in 0..3 {
+            scenario.add_basic_land(P1, ManaColor::Blue);
+        }
+        for player in [P0, P1] {
+            scenario.with_library_top(player, &["Card"; 8]);
+        }
+        let minds =
+            scenario.add_real_card(P0, "Minds Aglow", Zone::Hand, shared_integration_card_db());
+        let mut runner = scenario.build();
+        cast(&mut runner, minds);
+        for player in [P0, P1] {
+            advance_until(&mut runner, |state| {
+                matches!(state.waiting_for, WaitingFor::PayAmountChoice { .. })
+            });
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::PayAmountChoice { player: asked, min: 0, .. } if asked == player
+                ),
+                "reach guard: {player:?} is asked for any amount, got {:?}",
+                runner.state().waiting_for
+            );
+            if player == P0 {
+                runner
+                    .act(GameAction::SubmitPayAmount { amount: 1 })
+                    .expect("the user pays 1");
+            }
+        }
+        runner
+    }
+
+    fn cast(runner: &mut GameRunner, spell: ObjectId) {
+        let card_id = runner.state().objects[&spell].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: spell,
+                card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("the spell is announced");
+    }
+
+    fn untapped_lands(state: &GameState, player: PlayerId) -> usize {
+        state
+            .objects
+            .values()
+            .filter(|object| {
+                object.zone == Zone::Battlefield
+                    && object.controller == player
+                    && object.card_types.core_types.contains(&CoreType::Land)
+                    && !object.tapped
+            })
+            .count()
+    }
+
+    #[test]
+    fn pays_nothing_when_it_may_pay_any_amount() {
+        let mut runner = minds_aglow_asks_the_bot();
+        assert!(
+            issued(runner.state(), P1).contains(&GameAction::SubmitPayAmount { amount: 3 }),
+            "reach guard: the bot could pay 3"
+        );
+
+        let nothing = GameAction::SubmitPayAmount { amount: 0 };
+        assert_always_answers(runner.state(), P1, &nothing);
+        runner.act(nothing).expect("the bot pays nothing");
+        assert_eq!(untapped_lands(runner.state(), P1), 3);
+        for player in &runner.state().players {
+            assert_eq!(
+                player.hand.len(),
+                1,
+                "{:?} draws for the user's 1 alone",
+                player.id
+            );
+        }
+    }
+
+    /// With a minimum above zero the payment is forced, and still answered.
+    #[test]
+    fn pays_an_amount_it_is_forced_to_pay() {
+        let mut state = minds_aglow_asks_the_bot().state().clone();
+        if let WaitingFor::PayAmountChoice { min, .. } = &mut state.waiting_for {
+            *min = 2;
+        }
+        assert_eq!(
+            issued(&state, P1),
+            [2, 3].map(|amount| GameAction::SubmitPayAmount { amount }),
+            "reach guard: zero is not on offer"
+        );
+        assert_every_answer_is_accepted(&state, P1);
+    }
+
+    /// Play of the Game: "Assist (Another player can pay up to {6} of this
+    /// spell's cost.)" The user names the bot as the helper.
+    #[test]
+    fn pays_nothing_towards_a_spell_it_is_asked_to_assist() {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..8 {
+            scenario.add_basic_land(P0, ManaColor::White);
+        }
+        for _ in 0..6 {
+            scenario.add_basic_land(P1, ManaColor::White);
+        }
+        let spell = scenario.add_real_card(
+            P0,
+            "Play of the Game",
+            Zone::Hand,
+            shared_integration_card_db(),
+        );
+        let mut runner = scenario.build();
+        cast(&mut runner, spell);
+        runner
+            .act(GameAction::ChooseAssistPlayer { player: Some(P1) })
+            .expect("the user asks the bot to help");
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::AssistPayment { chosen: P1, .. }
+            ),
+            "reach guard: the bot is asked, got {:?}",
+            runner.state().waiting_for
+        );
+        GameRunner::from_state(runner.state().clone())
+            .act(GameAction::CommitAssistPayment { generic: 6 })
+            .expect("reach guard: the bot can afford the whole {6}");
+
+        let nothing = GameAction::CommitAssistPayment { generic: 0 };
+        assert_always_answers(runner.state(), P1, &nothing);
+        runner.act(nothing).expect("the bot pays nothing");
+        assert_eq!(untapped_lands(runner.state(), P1), 6);
+    }
+
     /// Prompts of the same yes/no kind that a small board does not reach.
     #[test]
     fn declines_the_other_optional_effect_prompts() {
@@ -591,15 +744,7 @@ mod tests {
             })
             .id();
         let mut runner = scenario.build();
-        let card_id = runner.state().objects[&spell].card_id;
-        runner
-            .act(GameAction::CastSpell {
-                object_id: spell,
-                card_id,
-                targets: vec![],
-                payment_mode: CastPaymentMode::Auto,
-            })
-            .expect("the spell is announced");
+        cast(&mut runner, spell);
         assert!(matches!(
             runner.state().waiting_for,
             WaitingFor::OptionalCostChoice { .. }
