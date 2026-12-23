@@ -4,7 +4,8 @@
 A workflow run's log can only be read by someone signed in to GitHub, its
 annotations by anyone. GitHub keeps ten of them for each step, so this prints
 one: the compiler errors, or the failed tests with their panic messages, or
-else the last lines of the output.
+else the last lines of the output. If it is stopped itself, as when the runner
+shuts down for lack of memory, it says that and how the machine stood.
 
 Usage: annotate_failure.py <title> <command> [argument ...]
 """
@@ -12,6 +13,8 @@ Usage: annotate_failure.py <title> <command> [argument ...]
 from __future__ import annotations
 
 import re
+import shutil
+import signal
 import subprocess
 import sys
 
@@ -54,6 +57,26 @@ def reason(output: str) -> str:
     return text if len(text) <= LIMIT else "[cut]\n" + text[-LIMIT:]
 
 
+def machine() -> str:
+    """What is left of the machine's memory, swap and disk."""
+    with open("/proc/meminfo", encoding="ascii") as file:
+        kib = {name: int(value.split()[0]) for name, value in (line.split(":") for line in file)}
+    memory = [f"{kib[name] / 1e6:.1f}" for name in ("MemAvailable", "MemTotal", "SwapFree", "SwapTotal")]
+    disk = shutil.disk_usage(".")
+    return (
+        f"Memory: {memory[0]} of {memory[1]} GB available, swap: {memory[2]} of {memory[3]} GB free, "
+        f"disk: {disk.free / 1e9:.1f} of {disk.total / 1e9:.1f} GB free"
+    )
+
+
+class Stopped(Exception):
+    """This script was told to stop."""
+
+
+def stop(number: int, _frame: object) -> None:
+    raise Stopped(signal.Signals(number).name)
+
+
 def escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -62,18 +85,28 @@ def main() -> int:
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     title, command = sys.argv[1], sys.argv[2:]
+    signal.signal(signal.SIGTERM, stop)
+    output: list[str] = []
+    stopped = ""
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
     ) as process:
-        output = []
-        for line in process.stdout or ():
-            print(line, end="", flush=True)
-            output.append(line)
-    if process.returncode:
+        try:
+            for line in process.stdout or ():
+                output.append(line)
+                print(line, end="", flush=True)
+            process.wait()
+        except Stopped as signal_name:
+            # What the machine had left counts now, before the command gives anything back.
+            stopped = f"Stopped from outside ({signal_name}). {machine()}\n\n"
+            process.kill()
+    if stopped or process.returncode:
         if output and not output[-1].endswith("\n"):
             print()  # An annotation has to start its own line.
         name = escape(title).replace(":", "%3A").replace(",", "%2C")
-        print(f"::error title={name}::{escape(reason(''.join(output)))}", flush=True)
+        print(f"::error title={name}::{escape(stopped + reason(''.join(output)))}", flush=True)
+    if stopped:
+        return 128 + signal.SIGTERM
     # A command that a signal killed has a negative code.
     return process.returncode if process.returncode >= 0 else 1
 

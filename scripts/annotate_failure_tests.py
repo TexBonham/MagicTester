@@ -108,6 +108,23 @@ class AnnotateFailure(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(annotation(result), "linking")
 
+    # A runner that shuts down, for lack of memory say, stops this script along with the command.
+    def test_says_so_when_it_is_stopped_itself(self) -> None:
+        child = "import os, time; print('linking', os.getpid(), flush=True); time.sleep(60)"
+        with subprocess.Popen(
+            [sys.executable, str(SCRIPT), "Engine: tests", sys.executable, "-c", child],
+            stdout=subprocess.PIPE, text=True,
+        ) as script:
+            first = script.stdout.readline()
+            script.terminate()
+            rest = script.communicate(timeout=20)[0]
+        self.assertEqual(script.returncode, 143)
+        text = annotation(subprocess.CompletedProcess([], 143, first + rest, ""))
+        self.assertTrue(text.startswith("Stopped from outside"), text)
+        self.assertRegex(text, r"Memory: \d+\.\d of \d+\.\d GB available, swap: ")
+        self.assertTrue(text.endswith(first.strip()), text)
+        self.assertFalse(Path(f"/proc/{first.split()[1]}").exists(), "the command still runs")
+
 
 if __name__ == "__main__":
     unittest.main()

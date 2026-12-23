@@ -36,6 +36,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - &add_swap
+        name: Add swap for the compiler
+        # Compiling the engine comes close to the runner's 16 GB of memory. As in
+        # ci.yml: the runners start with 86-89 GB of disk free, and each job here
+        # leaves more than 16 of them unused. The build may still fit without it.
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          free -h
+
+      # A runner without memory disappears in mid-step and gives no reason. Held
+      # 2.5 GB below the machine's memory, as in ci.yml, the build uses the swap,
+      # and beyond that the kernel kills a compiler, which leaves an annotation.
+      - name: Keep the runner its share of memory
+        continue-on-error: true
+        run: |
+          swapon --show | grep -q /swapfile-build
+          group=/sys/fs/cgroup/solo-build
+          sudo mkdir "$group"
+          awk '/^MemTotal:/ { printf "%d\n", ($2 - 2500000) * 1024 }' /proc/meminfo | sudo tee "$group/memory.max"
+          echo "BUILD_CGROUP=$group" >> "$GITHUB_ENV"
+
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           target: wasm32-unknown-unknown
@@ -75,7 +100,9 @@ jobs:
       # The app reads card data in the format of the engine it ships with, so
       # the two are built from the same commit.
       - name: Generate card data
-        run: ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
 
       - name: Save MTGJSON data
         if: ${{ steps.mtgjson-cache.outputs.cache-hit != 'true' }}
@@ -84,8 +111,24 @@ jobs:
           path: data/mtgjson
           key: mtgjson-full-${{ steps.mtgjson-key.outputs.suffix }}
 
+      # One job at a time: two modules are each linked with the whole engine in
+      # them, optimized as one piece. With more jobs both links run at once.
       - name: Build the app
-        run: ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
+
+      - name: Say how much memory the build needed
+        if: ${{ !cancelled() }}
+        run: |
+          swapped=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
+          killed=$(awk '$1 == "oom_kill" { print $2 }' "$BUILD_CGROUP/memory.events" 2> /dev/null || true)
+          text="Most swap in use: ${swapped:-unknown}. Processes killed for lack of memory: ${killed:-unknown}.
+          Now: $(free -m | awk 'NR > 1 { print $1, $3 " of " $2 " MB used," }' | tr '\n' ' ')disk $(df -h / | awk 'NR == 2 { print $4 " free of " $2 }')."
+          text=${text//%/%25}
+          echo "::notice title=Memory of the app build::${text//$'\n'/%0A}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -157,6 +200,8 @@ jobs:
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - *add_swap
 
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
