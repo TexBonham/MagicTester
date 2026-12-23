@@ -15,7 +15,6 @@ import { commitPresentationTail, discardPresentationTail } from "../animation/pr
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { audioManager } from "../audio/AudioManager";
-import { UNDOABLE_ACTIONS } from "../constants/game";
 import { debugLog } from "./debugLog";
 import { presentBatchOnce } from "./batchPresentation";
 import i18n from "../i18n";
@@ -54,6 +53,7 @@ import {
   type LocalReplacementSave,
   saveAuthoritativeGame,
 } from "../stores/gameStore";
+import { markPracticeGame } from "../services/gamePersistence";
 import { getOpponentDisplayName } from "../stores/multiplayerStore";
 import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { autoPassBoundaryCrossed, effectivePriorityPassingMode } from "../stores/effectivePriorityPassingMode";
@@ -61,6 +61,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
+import { isUndoable, sawHiddenCards } from "./undoPolicy";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
@@ -780,7 +781,7 @@ async function runAction(
   currentSnapshot = snapshot;
 
   // 2. Save undo history if applicable. Five conditions must hold:
-  //    a) Action is unrevealed-information (UNDOABLE_ACTIONS).
+  //    a) Undo takes back this type of action (`isUndoable`).
   //    b) Single-player — rewinding one client desyncs multiplayer.
   //    c) Stack is currently empty. Checkpoints exist only at stack-empty
   //       boundaries so undo always lands before the activation/trigger
@@ -788,9 +789,9 @@ async function runAction(
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
-  const { aiSeatIds } = useGameStore.getState();
+  const { aiSeatIds, soloPractice } = useGameStore.getState();
   const shouldSaveHistory =
-    UNDOABLE_ACTIONS.has(action.type) &&
+    isUndoable(action.type, soloPractice) &&
     !isAuthorityRemote(gameMode) &&
     !aiSeatIds.includes(actor) &&
     !automated;
@@ -1566,7 +1567,7 @@ export async function dispatchInteraction(
   submission: InteractionSubmission,
   actor: number = getPlayerId(),
 ): Promise<{ status: "applied" | "stale" }> {
-  const { adapter, gameState, gameMode, gameSessionGeneration, pendingUndoId } = useGameStore.getState();
+  const { adapter, gameState, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = useGameStore.getState();
   const engineRecovering = isEngineRecovering(useGameStore.getState());
   if (!adapter || !gameState || gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
     return { status: "stale" };
@@ -1588,8 +1589,10 @@ export async function dispatchInteraction(
   if (binding) {
     const before = binding.position ?? undefined;
     const witness: LocalMutationWitness = {};
+    // Solo practice runs only on this owned local path, so the branch below makes no checkpoint.
+    const captureBefore = isUndoable("Interaction", soloPractice);
     try {
-      const receipt = await submitLocalMutation(binding, { kind: "interaction", actor, submission }, false, undefined, witness);
+      const receipt = await submitLocalMutation(binding, { kind: "interaction", actor, submission }, captureBefore, undefined, witness);
       if (receipt.kind === "notApplied" && receipt.disposition === "lost" && witness.sentClaim !== undefined) {
         await handleOwnedLocalEngineFailure(localMutationRejection(receipt), binding, "interaction",
           false, witness.sentClaim, abandonForRecovery);
@@ -2199,6 +2202,9 @@ let latestUndoId = 0;
  * engine transports answer in call order, and the undo's commit takes their
  * log lines and checkpoints back.
  *
+ * In solo practice, an undo that goes back past cards the player had seen marks
+ * the game as practice, for good.
+ *
  * While `pendingUndoId` is set, no choice made on the board reaches the
  * engine: the store still shows the board being undone, so an action chosen
  * on it could land on the restored game, and a failed read after the restore
@@ -2231,16 +2237,22 @@ export async function undoLastAction(): Promise<void> {
   // pushed during the restore goes too.
   const commitRestoredBoard = (snapshot: EngineSnapshot) => {
     if (binding && snapshot.localPosition?.installation !== binding.installation) return;
-    const { logHistory } = useGameStore.getState();
-    const { binding: successor } = commitLocalGameSnapshot(adapter, snapshot, {
+    const left = useGameStore.getState();
+    const { logHistory } = left;
+    const marksPractice = left.soloPractice && left.gameState !== null
+      && (sawHiddenCards(left.gameState, snapshot.state)
+        || left.stateHistory.some(({ state, lookedSince }) => state === previous.state && lookedSince));
+    const { accepted, binding: successor } = commitLocalGameSnapshot(adapter, snapshot, {
       extraState: {
         events: [],
         rewindCount: store.rewindCount + 1,
         logHistory: logHistory.filter((entry) => entry.seq < previous.logSeq),
         stateHistory: stateHistory.slice(0, -1),
         restoredStackAutomation: null,
+        ...(marksPractice && { practiceMarked: true }),
       },
     }, stillOwnsUndo);
+    if (accepted && marksPractice && store.gameId) markPracticeGame(store.gameId);
     const position = snapshot.localPosition;
     if (successor && position) void captureOwnedLocalPosition(successor, position, !!store.gameId);
   };

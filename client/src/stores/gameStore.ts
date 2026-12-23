@@ -32,14 +32,15 @@ import type {
 } from "../adapter/types";
 import { actionRejectionError, AdapterError, AdapterErrorCode, LocalInstallationSuperseded, persistedGameStateView } from "../adapter/types";
 import type { ViewerInteraction } from "../adapter/generated/interaction";
-import { MAX_UNDO_HISTORY, PLAYER_ID, UNDOABLE_ACTIONS } from "../constants/game";
+import { MAX_UNDO_HISTORY, PLAYER_ID } from "../constants/game";
 import { presentBatchOnce } from "../game/batchPresentation";
 import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
+import { isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
-import { loadCheckpoints, loadGameForRecovery, saveAuthoritativeGame, saveAuthoritativeGameStrict, saveCheckpoints, saveOwnedLocalGame } from "../services/gamePersistence";
+import { isPracticeGame, loadCheckpoints, loadGameForRecovery, saveAuthoritativeGame, saveAuthoritativeGameStrict, saveCheckpoints, saveOwnedLocalGame } from "../services/gamePersistence";
 import { claimEngine, currentEngineClaim, isEngineRecovering, isStateLostError, recoverIfStateLost } from "./engineRecoveryGate";
 import { resetStackThroughput } from "../utils/stackThroughput";
 import { useAppNotificationStore } from "./appToastStore";
@@ -226,6 +227,8 @@ export interface UndoCheckpoint extends LocalCheckpoint {
    * below it.
    */
   logSeq: number;
+  /** Solo practice: set once the player has looked at library cards on a board after this one. */
+  lookedSince?: true;
 }
 
 /**
@@ -270,6 +273,12 @@ export interface PriorityModeRequest {
 interface GameStoreState {
   gameId: string | null;
   gameMode: GameMode | null;
+  /** Whether this is a solo practice game, one human against do-nothing opponents. Set by
+   * `GameProvider` as it sets the session up; it decides what undo takes back (`undoPolicy.ts`). */
+  soloPractice: boolean;
+  /** Whether an undo in this solo practice game went back past cards the player had seen. It stays
+   * set for the rest of the game, over a reload too (`markPracticeGame`). */
+  practiceMarked: boolean;
   /** Transport selected for the current solo-AI game. F.5 telemetry reads this
    * alongside `nativeEngineFallbackReason`; neither field drives game rules. */
   engineMode: "native" | "wasm" | null;
@@ -521,7 +530,7 @@ interface GameStoreActions {
       logEntries?: GameLogEntry[];
       /**
        * The trusted pre-action checkpoint this commit's action can be undone
-       * to. Pushed onto the undo ring (capped at `MAX_UNDO_HISTORY`) with the
+       * to. Pushed onto the undo ring (capped at `undoLimit`) with the
        * log position this commit's own entries start at. Applied even when the
        * pair is dropped if the checkpoint still belongs to the active game.
        */
@@ -1875,6 +1884,8 @@ async function seedResumedServerGame(
 const initialState: GameStoreState = {
   gameId: null,
   gameMode: null,
+  soloPractice: false,
+  practiceMarked: false,
   engineMode: null,
   nativeEngineFallbackReason: null,
   gameState: null,
@@ -2027,6 +2038,11 @@ export const useGameStore = create<GameStore>()(
           ...entry,
           seq: nextLogSeq++,
         }));
+        const looked = prev.soloPractice && !!opts?.events?.some(isLibraryLook);
+        const ring: UndoCheckpoint[] = [
+          ...(retired ? [] : prev.stateHistory),
+          ...checkpoints.map(({ checkpoint, logOffset }) => ({ ...checkpoint, logSeq: prev.nextLogSeq + logOffset })),
+        ].slice(-undoLimit(prev.soloPractice));
 
         return {
           // 1. The engine pair â€” gated.
@@ -2059,13 +2075,8 @@ export const useGameStore = create<GameStore>()(
                 nextLogSeq,
               }
             : {}),
-          ...(checkpoints.length || retired
-            ? {
-                stateHistory: [
-                  ...(retired ? [] : prev.stateHistory),
-                  ...checkpoints.map(({ checkpoint, logOffset }) => ({ ...checkpoint, logSeq: prev.nextLogSeq + logOffset })),
-                ].slice(-MAX_UNDO_HISTORY),
-              }
+          ...(checkpoints.length || retired || looked
+            ? { stateHistory: looked ? ring.map((checkpoint) => ({ ...checkpoint, lookedSince: true as const })) : ring }
             : {}),
           ...(addTurn || retired ? { turnCheckpoints: nextTurnCheckpoints } : {}),
           // 3. Site-specific fields last, so an init/resume/restore reset wins
@@ -2168,6 +2179,7 @@ export const useGameStore = create<GameStore>()(
           rewindTargets: [],
           startingContest,
           restoredStackAutomation: null,
+          practiceMarked: false,
         },
       }, admit, trusted);
       if (!accepted || (admit && !admit())) return "superseded";
@@ -2213,6 +2225,7 @@ export const useGameStore = create<GameStore>()(
               events: [], eventHistory: [], logHistory: [], nextLogSeq: 0, stateHistory: [],
               turnCheckpoints: scope ? savedCheckpoints.map((state) => ({ state, scope })) : [],
               rewindTargets: [], restoredStackAutomation: resumed?.presentation ?? null,
+              practiceMarked: isPracticeGame(gameId),
             },
           });
           if (!accepted) return "superseded";
@@ -2249,6 +2262,7 @@ export const useGameStore = create<GameStore>()(
             events: [], eventHistory: [], logHistory: [], nextLogSeq: 0,
             stateHistory: [], turnCheckpoints, rewindTargets: [],
             restoredStackAutomation: presentation,
+            practiceMarked: isPracticeGame(gameId),
           },
         }, admit, captured);
         if (!accepted || !admit()) return "superseded";
@@ -2287,7 +2301,7 @@ export const useGameStore = create<GameStore>()(
 
     dispatch: async (action) => {
       const submittedAction = applySpellPaymentPreference(action);
-      const { adapter, gameState, gameId, gameMode, gameSessionGeneration, pendingUndoId } = get();
+      const { adapter, gameState, gameId, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = get();
       if (!adapter || !gameState) {
         throw new Error("Game not initialized");
       }
@@ -2320,7 +2334,7 @@ export const useGameStore = create<GameStore>()(
       if (binding) {
         const before = binding.position ?? undefined;
         const actor = getPlayerId();
-        const captureBefore = UNDOABLE_ACTIONS.has(submittedAction.type);
+        const captureBefore = isUndoable(submittedAction.type, soloPractice);
         const witness: LocalMutationWitness = {};
         let receipt;
         try {
@@ -2360,7 +2374,7 @@ export const useGameStore = create<GameStore>()(
       }
 
       // Save current state for undo. Three conditions must hold:
-      // 1. Action type is in UNDOABLE_ACTIONS (no hidden-info leaks).
+      // 1. Undo takes back this type of action (`isUndoable`).
       // 2. Single-player mode â€” multiplayer sessions can't undo because
       //    rewinding this client's view would desync from the authoritative
       //    game state on the wire.
@@ -2368,7 +2382,7 @@ export const useGameStore = create<GameStore>()(
       //    so undo always lands the player before the most recent
       //    activation/trigger sequence, never mid-resolution.
       const shouldSaveHistory =
-        UNDOABLE_ACTIONS.has(submittedAction.type) &&
+        isUndoable(submittedAction.type, soloPractice) &&
         !isAuthorityRemote(gameMode) &&
         gameState.stack.length === 0;
 

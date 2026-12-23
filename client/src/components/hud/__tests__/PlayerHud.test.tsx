@@ -39,7 +39,9 @@ describe("PlayerHud", () => {
     // persist across tests in this file. Both are reset here, not only in
     // `afterEach`, so one spectator row cannot make every later seated row inert.
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
-    useGameStore.setState({ gameState: buildGameState(), gameMode: null, waitingFor: null });
+    useGameStore.setState({
+      gameState: buildGameState(), gameMode: null, waitingFor: null, soloPractice: false, practiceMarked: false,
+    });
   });
 
   afterEach(() => {
@@ -64,6 +66,20 @@ describe("PlayerHud", () => {
     expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
     expect(screen.getByText("Speed: 3")).toBeInTheDocument();
     expect(screen.queryByText("Speed")).toBeNull();
+  });
+
+  it("tags a solo practice game as practice once an undo went back past cards already seen", () => {
+    useGameStore.setState({ soloPractice: true, practiceMarked: false });
+    render(<PlayerHud />);
+    expect(screen.queryByText("Practice")).toBeNull();
+
+    act(() => useGameStore.setState({ practiceMarked: true }));
+    expect(screen.getByText("Practice")).toBeInTheDocument();
+    expect(screen.getByText("You undid a play after seeing hidden cards, so this game counts as practice.")).toHaveRole("tooltip");
+
+    // Another kind of game never shows it.
+    act(() => useGameStore.setState({ soloPractice: false }));
+    expect(screen.queryByText("Practice")).toBeNull();
   });
 
   it("hands its root to a ref and marks the Undo column for the action rail", () => {

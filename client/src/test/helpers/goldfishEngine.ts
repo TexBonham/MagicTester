@@ -1,0 +1,238 @@
+import { vi } from "vitest";
+
+import {
+  nextSnapshotSeq,
+  persistedGameStateView,
+  runLocalMutationInline,
+  type EngineAdapter,
+  type GameAction,
+  type GameEvent,
+  type GameObject,
+  type GameState,
+  type LegalActionsResult,
+  type LocalCaptureWire,
+  type LocalCheckpoint,
+  type LocalGamePosition,
+  type LocalMutationResult,
+  type PersistedGameState,
+  type SubmitResult,
+} from "../../adapter/types";
+import { buildEngineAdapterMock, mockLocalPosition } from "../factories/engineAdapterFactory";
+import { gameObjectFactory } from "../factories/gameObjectFactory";
+import { buildLegalActionsResult, buildStackEntry, gameStateFactory, waitingForFactory } from "../factories/gameStateFactory";
+
+export const HUMAN = 0;
+export const OPPONENT = 1;
+
+export const FOREST_IN_HAND = 10;
+export const BEARS = 11;
+export const LANDS = [1, 2] as const;
+export const CRYSTAL_BALL = 3;
+export const LIBRARY = [20, 21, 22, 23];
+const OPPONENT_LAND = 40;
+
+type Rules = (state: GameState, action: GameAction, actor: number) => { state: GameState; events?: GameEvent[] };
+
+function moved(state: GameState, id: number, changes: Partial<GameObject>): GameState["objects"] {
+  return { ...state.objects, [id]: { ...state.objects[id], ...changes } };
+}
+
+function withHuman(state: GameState, changes: Partial<GameState["players"][number]>): GameState["players"] {
+  return state.players.map((player) => (player.id === HUMAN ? { ...player, ...changes } : player));
+}
+
+function priorityTo(player: number): Pick<GameState, "waiting_for" | "priority_player"> {
+  return { waiting_for: waitingForFactory.priority(player).build(), priority_player: player };
+}
+
+/** Turn 3, the human's first main phase: two untapped Forests, and a Forest and Grizzly Bears in hand. */
+export function goldfishBoard(): GameState {
+  const card = (id: number, name: string, zone: GameObject["zone"], visible = true) =>
+    gameObjectFactory.withId(id).named(name).build({ zone, display_visible_to_viewer: visible });
+  return gameStateFactory
+    .withPlayers({ id: HUMAN, hand: [FOREST_IN_HAND, BEARS], library: [...LIBRARY] }, OPPONENT)
+    .withObjects(
+      ...LANDS.map((id) => card(id, "Forest", "Battlefield")),
+      card(CRYSTAL_BALL, "Crystal Ball", "Battlefield"),
+      card(FOREST_IN_HAND, "Forest", "Hand"),
+      card(BEARS, "Grizzly Bears", "Hand"),
+      ...LIBRARY.map((id) => card(id, "Hidden Card", "Library", false)),
+      { ...card(OPPONENT_LAND, "Hidden Card", "Hand", false), owner: OPPONENT, controller: OPPONENT },
+    )
+    .onTurn(3)
+    .activePlayer(HUMAN)
+    .priority(HUMAN)
+    .build();
+}
+
+/**
+ * As much of the rules as the solo undo tests play through: a land, a two-mana creature, an activated
+ * ability, and passes that resolve the stack or end the turn. The opponent plays a land and hands
+ * priority back in its end step; the human draws for the turn. Settings change nothing on the board.
+ */
+const goldfishRules: Rules = (state, action, actor) => {
+  const human = state.players[HUMAN];
+  switch (action.type) {
+    case "PlayLand": {
+      const id = action.data.object_id;
+      const next = {
+        ...state,
+        objects: moved(state, id, { zone: "Battlefield" }),
+        battlefield: [...state.battlefield, id],
+        players: withHuman(state, { hand: human.hand.filter((card) => card !== id) }),
+      };
+      return { state: actor === HUMAN ? next : { ...next, phase: "End", ...priorityTo(HUMAN) } };
+    }
+    case "CastSpell": {
+      const id = action.data.object_id;
+      const tapped = LANDS.reduce((objects, land) => ({ ...objects, [land]: { ...objects[land], tapped: true } }), state.objects);
+      return {
+        state: {
+          ...state,
+          objects: { ...tapped, [id]: { ...tapped[id], zone: "Stack" } },
+          stack: [buildStackEntry({ id, source_id: id })],
+          players: withHuman(state, { hand: human.hand.filter((card) => card !== id) }),
+        },
+      };
+    }
+    case "PassPriority": {
+      if (state.stack.length > 0) {
+        const id = state.stack[0].source_id;
+        return {
+          state: {
+            ...state,
+            objects: moved(state, id, { zone: "Battlefield" }),
+            battlefield: [...state.battlefield, id],
+            stack: [],
+          },
+        };
+      }
+      if (state.active_player === HUMAN) {
+        return { state: { ...state, turn_number: state.turn_number + 1, active_player: OPPONENT, ...priorityTo(OPPONENT) } };
+      }
+      const [drawn, ...library] = human.library;
+      return {
+        state: {
+          ...state,
+          turn_number: state.turn_number + 1,
+          active_player: HUMAN,
+          phase: "PreCombatMain",
+          objects: moved(state, drawn, { zone: "Hand", name: "Llanowar Elves", display_visible_to_viewer: true }),
+          players: withHuman(state, { hand: [...human.hand, drawn], library }),
+          ...priorityTo(HUMAN),
+        },
+      };
+    }
+    default:
+      return { state };
+  }
+};
+
+/** The engine recommends a pass wherever this player has nothing to decide: with a spell on the stack, or off their turn. */
+function legalResult(state: GameState): LegalActionsResult {
+  return buildLegalActionsResult({
+    autoPassRecommended: state.priority_player === HUMAN && (state.stack.length > 0 || state.active_player !== HUMAN),
+  });
+}
+
+/**
+ * A browser-local game as `WasmAdapter` serves one: one physical mutation at a time through the real
+ * `runLocalMutationInline`, which takes the checkpoint before the action and drops it when the stack is
+ * not empty. Only the rules are pretend.
+ */
+export function goldfishEngine(initial: GameState = goldfishBoard()) {
+  let live = initial;
+  let revision = 0;
+  const scripted: Rules[] = [];
+
+  const position = (): LocalGamePosition => ({ ...mockLocalPosition(live), position: `goldfish:${revision}` });
+  const become = (state: GameState) => {
+    live = state;
+    revision += 1;
+  };
+  const capture = (): LocalCaptureWire => ({
+    kind: "captured",
+    context: position(),
+    json: JSON.stringify({ state: live, precast_shortcut_runtime: null }),
+  });
+  const play = (action: GameAction, actor: number): { status: "applied"; result: SubmitResult } => {
+    const { state, events = [] } = (scripted.shift() ?? goldfishRules)(live, action, actor);
+    become(state);
+    return { status: "applied", result: { events, log_entries: [] } };
+  };
+
+  const mutateLocal = vi.fn<NonNullable<EngineAdapter["mutateLocal"]>>(async (request, admission) => {
+    if (!admission.admit()) throw new Error("the game moved on before this action was sent");
+    admission.posted();
+    const wire = runLocalMutationInline(request, {
+      position,
+      capture,
+      snapshot: (localPosition) => ({ state: live, legalResult: legalResult(live), localPosition }),
+      action: (actor, action) => play(action, actor),
+      // The one interaction these games send is an answer, whatever it says.
+      interaction: (actor) => play({ type: "ChooseOption", data: { choice: "answer" } }, actor),
+      proposal: ({ action, actor }) => play(action, actor),
+      contest: () => { throw new Error("a goldfish game has no contest"); },
+    });
+    let receipt: LocalMutationResult;
+    if (wire.kind === "notApplied") {
+      receipt = wire;
+    } else {
+      const { checkpoint, pair } = wire;
+      receipt = {
+        ...wire,
+        checkpoint: checkpoint?.kind === "captured" && checkpoint.context.scope
+          ? { state: JSON.parse(checkpoint.json) as PersistedGameState, scope: checkpoint.context.scope }
+          : undefined,
+        pair: pair?.kind === "read"
+          ? { kind: "read", snapshot: { ...pair.snapshot, state: live, seq: nextSnapshotSeq() } }
+          : pair,
+      };
+    }
+    admission.settled(receipt);
+    return receipt;
+  });
+
+  const snapshot = async () => ({
+    state: live, legalResult: legalResult(live), localPosition: position(), seq: nextSnapshotSeq(),
+  });
+  const adapter = buildEngineAdapterMock(initial, {
+    mutateLocal,
+    getSnapshot: vi.fn(snapshot),
+    captureLocalCheckpoint: vi.fn(async (expected?: string) => {
+      const { context, json } = capture() as Extract<LocalCaptureWire, { kind: "captured" }>;
+      if (expected !== undefined && expected !== context.position) return { kind: "stale" as const };
+      return { kind: "captured" as const, context, state: JSON.parse(json) as PersistedGameState };
+    }),
+    undoToCheckpoint: vi.fn(async ({ state }: LocalCheckpoint) => {
+      become(persistedGameStateView(JSON.parse(JSON.stringify(state)) as PersistedGameState));
+      return { status: "restored" as const };
+    }),
+    resumeLocalGame: vi.fn(async (saved: PersistedGameState | null) => {
+      if (saved) become(persistedGameStateView(saved));
+      return {
+        kind: "installed" as const,
+        result: {
+          snapshot: await snapshot(),
+          presentation: { outcome: "noop" as const, automatedResolutionCount: 0, omittedEventCount: 0, logEntries: [] },
+          eligible: [],
+          persistence: { kind: "skipped" as const },
+        },
+      };
+    }),
+    getAiActionProposal: vi.fn(async () => (live.priority_player === OPPONENT ? {
+      token: `land-${revision}`,
+      semanticOwner: OPPONENT,
+      actor: OPPONENT,
+      action: { type: "PlayLand" as const, data: { object_id: OPPONENT_LAND, card_id: OPPONENT_LAND } },
+    } : null)),
+  });
+
+  return {
+    adapter,
+    /** The next action does this instead of what the rules say. */
+    scriptNext: (rules: Rules) => { scripted.push(rules); },
+    /** The game the engine holds, whatever the store shows. */
+    live: () => live,
+  };
+}

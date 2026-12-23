@@ -16,7 +16,7 @@ export const BASIC_LAND_NAMES = new Set([
   "Snow-Covered Forest",
 ]);
 
-/** Action types that don't reveal hidden information and are safe to undo. */
+/** Action types that undo takes back outside solo practice; `game/undoPolicy.ts` is what callers ask. */
 export const UNDOABLE_ACTIONS = new Set([
   "PassPriority",
   "DeclareAttackers",
@@ -24,7 +24,7 @@ export const UNDOABLE_ACTIONS = new Set([
   "ActivateAbility",
 ]);
 
-/** Maximum number of undo history entries. */
+/** Undo steps kept outside solo practice (`undoLimit`), and debug turn checkpoints kept in every mode. */
 export const MAX_UNDO_HISTORY = 5;
 
 /** Player ID for the human player (always player 0). */

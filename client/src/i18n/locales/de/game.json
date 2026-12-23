@@ -1480,6 +1480,10 @@
       "unknown_other": "Diese Karten sind nicht in der Kartenliste. Korrigiere oder entferne sie in deinem Deck, um zu starten.",
       "failed": "Die Karten in diesem Deck konnten nicht geprüft werden. Einige funktionieren möglicherweise nicht richtig.",
       "random": "Das Deck wird erst beim Start ausgewählt, daher können seine Karten vorher nicht geprüft werden."
+    },
+    "practiceMark": {
+      "label": "Training",
+      "reason": "Du hast einen Spielzug rückgängig gemacht, nachdem du verborgene Karten gesehen hattest. Daher zählt diese Partie als Training."
     }
   },
   "gameSetup": {

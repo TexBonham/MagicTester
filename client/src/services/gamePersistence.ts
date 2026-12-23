@@ -22,7 +22,7 @@ import { ACTIVE_GAME_CHANGED_EVENT, notifyActiveGameChange } from "./activeGameC
 import type { P2PSessionKey } from "./p2pSession";
 import type { DraftRoomHostAdmission } from "../network/draftProtocol";
 import { isValidP2PTerminalResult, loadP2PTerminalResult, type P2PTerminalResult } from "./p2pTerminalResult";
-import { ACTIVE_GAME_KEY, GAME_CHECKPOINTS_PREFIX, GAME_KEY_PREFIX } from "../constants/storage";
+import { ACTIVE_GAME_KEY, GAME_CHECKPOINTS_PREFIX, GAME_KEY_PREFIX, PRACTICE_GAME_PREFIX } from "../constants/storage";
 import { getGameStore, isTerminalPersistedState } from "./gamePersistenceStore";
 import type { SaveReply, SaveRequest } from "./gamePersistenceWorker";
 
@@ -559,6 +559,18 @@ export function markConceded(gameId: string): void {
   }
 }
 
+/**
+ * Remember, over a reload, that an undo in this solo practice game went back past cards the player had
+ * seen. Kept by game id rather than on the active pointer, which a rematch never gets.
+ */
+export function markPracticeGame(gameId: string): void {
+  try { localStorage.setItem(PRACTICE_GAME_PREFIX + gameId, "1"); } catch { /* storage denied */ }
+}
+
+export function isPracticeGame(gameId: string): boolean {
+  try { return localStorage.getItem(PRACTICE_GAME_PREFIX + gameId) === "1"; } catch { return false; }
+}
+
 export class GameDiscarded extends Error {}
 
 async function wasConceded(gameId: string): Promise<boolean> {
@@ -644,6 +656,7 @@ export async function clearGameStrict(gameId: string): Promise<void> {
   for (const storage of ["localStorage", "sessionStorage"] as const) {
     try { window[storage].removeItem(discardKey(gameId)); } catch { /* storage denied */ }
   }
+  try { localStorage.removeItem(PRACTICE_GAME_PREFIX + gameId); } catch { /* storage denied */ }
   if (!ownsActiveGame(gameId, pointer)) return;
   if (await hasTerminalCleanup(gameId)) return;
   if (ownsActiveGame(gameId, pointer)) clearActiveGame();

@@ -1480,6 +1480,10 @@
       "unknown_other": "Ces cartes ne sont pas dans la liste des cartes. Corrigez-les ou retirez-les de votre deck pour commencer.",
       "failed": "Les cartes de ce deck n'ont pas pu être vérifiées. Certaines pourraient ne pas fonctionner correctement.",
       "random": "Le deck est choisi au démarrage : ses cartes ne peuvent donc pas être vérifiées avant."
+    },
+    "practiceMark": {
+      "label": "Entraînement",
+      "reason": "Vous avez annulé une action après avoir vu des cartes cachées : cette partie compte donc comme un entraînement."
     }
   },
   "gameSetup": {

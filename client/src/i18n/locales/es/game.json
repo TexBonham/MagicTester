@@ -1480,6 +1480,10 @@
       "unknown_other": "Estas cartas no están en la lista de cartas. Corrígelas o quítalas de tu mazo para empezar.",
       "failed": "No se han podido comprobar las cartas de este mazo. Es posible que algunas no funcionen correctamente.",
       "random": "El mazo se elige al empezar, así que sus cartas no se pueden comprobar antes."
+    },
+    "practiceMark": {
+      "label": "Práctica",
+      "reason": "Has deshecho una jugada después de ver cartas ocultas, así que esta partida cuenta como práctica."
     }
   },
   "gameSetup": {

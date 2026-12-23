@@ -1480,6 +1480,10 @@
       "unknown_other": "Tych kart nie ma na liście kart. Popraw je lub usuń ze swojej talii, aby rozpocząć.",
       "failed": "Nie udało się sprawdzić kart w tej talii. Niektóre mogą nie działać poprawnie.",
       "random": "Talia zostanie wybrana dopiero przy rozpoczęciu, więc jej kart nie można wcześniej sprawdzić."
+    },
+    "practiceMark": {
+      "label": "Trening",
+      "reason": "Cofnięto zagranie po zobaczeniu ukrytych kart, więc ta gra liczy się jako trening."
     }
   },
   "gameSetup": {

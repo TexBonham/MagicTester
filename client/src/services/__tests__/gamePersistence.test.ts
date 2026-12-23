@@ -32,8 +32,10 @@ import {
   clearGameStrict,
   clearNativeSoloSession,
   clearOnlineSession,
+  isPracticeGame,
   listFullTerminalCleanupStrict,
   markNativeSoloSessionTerminal,
+  markPracticeGame,
   loadGame,
   loadFullTerminalCleanupStrict,
   loadGameStrict,
@@ -358,6 +360,17 @@ describe("game persistence", () => {
     finish();
     await pending;
     expect(localStorage.getItem(ACTIVE_GAME_KEY)).toBeNull();
+  });
+
+  it("keeps a practice mark for its own game, until that game is cleared", async () => {
+    markPracticeGame("target");
+    expect(isPracticeGame("target")).toBe(true);
+    expect(isPracticeGame("other")).toBe(false);
+
+    await clearGameStrict("other");
+    expect(isPracticeGame("target")).toBe(true);
+    await clearGameStrict("target");
+    expect(isPracticeGame("target")).toBe(false);
   });
 
   it("propagates a strict read error and distinguishes missing from migrated state", async () => {

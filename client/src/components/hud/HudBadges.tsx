@@ -247,6 +247,16 @@ export function EnduringStoryBadge({ touch }: BadgeTouchProps) {
   );
 }
 
+/** Solo practice: an undo went back past cards the player had seen. The tooltip says so. */
+export function PracticeBadge({ touch }: BadgeTouchProps) {
+  const { t } = useTranslation("game");
+  return (
+    <BadgeTip text={t("solo.practiceMark.reason")} touch={touch}>
+      <StatusBadge label={t("solo.practiceMark.label")} tone="amber" />
+    </BadgeTip>
+  );
+}
+
 interface DungeonBadgeProps {
   /** Engine projection of where the venture marker sits
    *  (`DerivedViews.dungeon_rooms`). The room's name and printed effect are

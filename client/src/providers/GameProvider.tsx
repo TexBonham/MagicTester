@@ -1078,6 +1078,10 @@ export function GameProvider({
       && canAttemptNativeEngine(usePreferencesStore.getState().nativeEngineEnabled)
       && nativeEngineKey !== null;
     setGameMode(mode);
+    // Decided here, once for the session: the stored record of the seats is cleared when the game ends.
+    useGameStore.setState({
+      soloPractice: mode === "ai" && isSoloPractice(launchedAiSeats(gameId, launchAiSeats) ?? []),
+    });
     setEngineMode(mode === "ai" ? (shouldUseNativeAi ? null : "wasm") : null);
 
     const isOnline = mode === "online" || mode === "spectate";
@@ -2376,6 +2380,8 @@ export function GameProvider({
             spellCosts: {},
             stateHistory: [],
             turnCheckpoints: [],
+            soloPractice: false,
+            practiceMarked: false,
             localPosition: undefined,
           });
         });

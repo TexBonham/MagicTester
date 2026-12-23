@@ -45,6 +45,9 @@ export const GAME_KEY_PREFIX = "phase-game:";
 /** Prefix for per-game debug checkpoints. Full key: `${GAME_CHECKPOINTS_PREFIX}${gameId}` */
 export const GAME_CHECKPOINTS_PREFIX = "phase-game-checkpoints:";
 
+/** Prefix marking a solo practice game whose player undid past hidden cards. Full key: `${PRACTICE_GAME_PREFIX}${gameId}` */
+export const PRACTICE_GAME_PREFIX = "phase-practice:";
+
 /** Key for the active game metadata (id, mode, difficulty) */
 export const ACTIVE_GAME_KEY = "phase-active-game";
 

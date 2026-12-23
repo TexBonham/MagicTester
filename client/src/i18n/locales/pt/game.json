@@ -1480,6 +1480,10 @@
       "unknown_other": "Estas cartas não estão na lista de cartas. Corrija-as ou remova-as do seu deck para começar.",
       "failed": "Não foi possível verificar as cartas deste deck. Algumas podem não funcionar corretamente.",
       "random": "O deck é escolhido ao iniciar, então as cartas dele não podem ser verificadas antes."
+    },
+    "practiceMark": {
+      "label": "Treino",
+      "reason": "Você desfez uma jogada depois de ver cartas ocultas, então esta partida conta como treino."
     }
   },
   "gameSetup": {

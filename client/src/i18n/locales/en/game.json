@@ -1521,6 +1521,10 @@
       "unknown_other": "These cards aren't in the card list. Fix or remove them in your deck to start.",
       "failed": "The cards in this deck couldn't be checked. Some may not work correctly.",
       "random": "The deck is picked when you start, so its cards can't be checked first."
+    },
+    "practiceMark": {
+      "label": "Practice",
+      "reason": "You undid a play after seeing hidden cards, so this game counts as practice."
     }
   },
   "gameSetup": {
