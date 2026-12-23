@@ -35469,6 +35469,9 @@ const MAX_UNTAP_WITNESS_SCOPE_WORK: usize = 4096;
 
 type UntapWitnessMemoKey = (u64, usize, PlayerId, ObjectId, Option<usize>, u64);
 
+/// The tapped state of every battlefield permanent and the mana in the pool.
+type UntapWitnessSignature = (Vec<(u64, bool)>, Vec<(String, usize)>);
+
 #[derive(Default)]
 struct UntapWitnessSearchContext {
     depth: u32,
@@ -35767,7 +35770,7 @@ fn manual_activation_untap_window_witness_inner(
     let mut frontier = vec![UntapWitnessNode::new(state.clone(), &goal, 0)];
     let mut fewest_taps_to_go = usize::MAX;
     let mut oldest_turn = false;
-    while let Some(best) = (0..frontier.len()).min_by_key(|&index| frontier[index].rank()) {
+    while let Some(best) = next_untap_witness_node(&frontier) {
         // A board that needs fewer taps than any before it is expanded at once,
         // so a cost with many targets is reached in as many steps as it needs
         // taps. Otherwise every other expansion takes the board that has waited
@@ -35805,8 +35808,7 @@ fn manual_activation_untap_window_witness_inner(
                 node.activations + 1,
             ));
             if frontier.len() > MAX_WITNESS_CANDIDATES {
-                if let Some(worst) = (0..frontier.len()).max_by_key(|&index| frontier[index].rank())
-                {
+                if let Some(worst) = last_untap_witness_node(&frontier) {
                     frontier.remove(worst);
                 }
             }
@@ -36009,6 +36011,18 @@ impl UntapWitnessNode {
             std::cmp::Reverse(self.pool),
         )
     }
+}
+
+/// The board to expand first.
+#[expect(clippy::disallowed_methods, reason = "witness search order")]
+fn next_untap_witness_node(frontier: &[UntapWitnessNode]) -> Option<usize> {
+    (0..frontier.len()).min_by_key(|&index| frontier[index].rank())
+}
+
+/// The board to drop when there are too many.
+#[expect(clippy::disallowed_methods, reason = "witness search order")]
+fn last_untap_witness_node(frontier: &[UntapWitnessNode]) -> Option<usize> {
+    (0..frontier.len()).max_by_key(|&index| frontier[index].rank())
 }
 
 impl UntapWitnessGoal<'_> {
@@ -36478,7 +36492,9 @@ fn witness_most_mana_added(
             paying(colors)
         }),
         ManaProduction::ChoiceAmongCombinations { options } => {
-            options.iter().map(|combination| paying(combination)).max()
+            #[expect(clippy::disallowed_methods, reason = "mana capacity search")]
+            let most = options.iter().map(|combination| paying(combination)).max();
+            most
         }
         ManaProduction::DistinctColorsAmongPermanents { .. } => Some(offered()),
         ManaProduction::AnyProduceableBy {
@@ -37303,10 +37319,7 @@ fn witness_shard_accepts_mana_type(shard: ManaCostShard, mana_type: ManaType) ->
 /// every battlefield permanent plus the player's pool counts. Mana is counted
 /// per color and spend restriction: mana that cannot pay for an activation is
 /// not the same as mana of that color that can.
-fn witness_state_signature(
-    state: &GameState,
-    player: PlayerId,
-) -> (Vec<(u64, bool)>, Vec<(String, usize)>) {
+fn witness_state_signature(state: &GameState, player: PlayerId) -> UntapWitnessSignature {
     let mut tapped: Vec<(u64, bool)> = state
         .battlefield
         .iter()
