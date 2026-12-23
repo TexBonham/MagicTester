@@ -5045,6 +5045,141 @@ fn halo_fountain_wide_board_with_creature_tappers_stays_within_the_refresh_allow
     );
 }
 
+/// A Signet costs mana, so a land may have to feed it by hand and no source can
+/// be left to the payment. Once the taps are made, a white mana too few must
+/// still be refused without trying every set of lands. The board one attack
+/// later is the same question with four of five white mana.
+#[test]
+fn halo_fountain_mana_shortfall_beside_a_signet_is_refused_cheaply() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    scenario.add_artifact_from_oracle(P0, "Sol Ring", SOL_RING_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Selesnya Signet", SELESNYA_SIGNET_ORACLE);
+    let (offered, requested) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, false, false], "the Signet adds one {{W}}");
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    let halo = add_halo(&mut scenario);
+    let attackers = add_token_creatures(&mut scenario, &[("Soldier", 14)]);
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
+    scenario.add_artifact_from_oracle(P0, "Selesnya Signet", SELESNYA_SIGNET_ORACLE);
+    let mut runner = scenario.build();
+    for attacker in attackers {
+        tap(&mut runner, attacker);
+    }
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(
+        offered,
+        [true, true, false],
+        "three Plains and the Signet add four {{W}} of five"
+    );
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+}
+
+/// Counting a shortfall must count a source as often as it can be used.
+/// Phyrexian Altar has no `{T}`: once both elves are tapped, two Soldiers give
+/// {W}{W}, and the elves are untapped.
+#[test]
+fn halo_fountain_shortfall_counts_a_repeatable_source_more_than_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_artifact_from_oracle(P0, "Phyrexian Altar", PHYREXIAN_ALTAR_ORACLE);
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    add_token_creatures(&mut scenario, &[("Soldier", 2)]);
+    let (offered, _) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+}
+
+/// Only two of these creatures can become tapped in the window, whatever the
+/// Altar sacrifices, so the 15-target cost is refused without a search. Beside
+/// Springleaf Drum a third can, and that is enough once twelve are tapped.
+#[test]
+fn halo_fountain_counts_the_taps_an_altar_or_a_drum_leaves() {
+    let board = |tapped_soldiers: usize, artifact: (&str, &str)| {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let halo = add_halo(&mut scenario);
+        scenario.add_artifact_from_oracle(P0, artifact.0, artifact.1);
+        for _ in 0..2 {
+            scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+        }
+        let attackers = add_token_creatures(&mut scenario, &[("Warrior", tapped_soldiers)]);
+        add_token_creatures(&mut scenario, &[("Soldier", 20)]);
+        for _ in 0..5 {
+            scenario.add_basic_land(P0, ManaColor::White);
+        }
+        let mut runner = scenario.build();
+        for attacker in attackers {
+            tap(&mut runner, attacker);
+        }
+        (runner, halo)
+    };
+    let altar = ("Phyrexian Altar", PHYREXIAN_ALTAR_ORACLE);
+    let drum = ("Springleaf Drum", SPRINGLEAF_DRUM_ORACLE);
+
+    for (tapped_soldiers, artifact, fifteen) in [
+        (12, altar, false),
+        (13, altar, true),
+        (11, drum, false),
+        (12, drum, true),
+    ] {
+        let (runner, halo) = board(tapped_soldiers, artifact);
+        let (offered, requested) = halo_offers_with_work(&runner, halo);
+        assert_eq!(
+            offered,
+            [true, true, fifteen],
+            "{tapped_soldiers} tapped, {}",
+            artifact.0
+        );
+        assert!(
+            requested <= WIDE_BOARD_WITNESS_WORK as u64,
+            "{tapped_soldiers} tapped, {}: {requested}",
+            artifact.0
+        );
+    }
+}
+
+/// The payment uses a source once, but Wild Cantor under Cryptolith Rite adds
+/// mana twice: tapped, then sacrificed. With fourteen Soldiers tapped, the last
+/// one is the fifteenth target and the Cantor and two Plains pay {W}{W}{W}{W}.
+#[test]
+fn halo_fountain_window_taps_and_sacrifices_the_same_creature() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+    let attackers = add_token_creatures(&mut scenario, &[("Soldier", 14)]);
+    add_token_creatures(&mut scenario, &[("Soldier", 1)]);
+    scenario.add_creature_from_oracle(P0, "Wild Cantor", 1, 1, WILD_CANTOR_ORACLE);
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
+    let mut runner = scenario.build();
+    for attacker in attackers {
+        tap(&mut runner, attacker);
+    }
+    flush_layers(runner.state_mut());
+    assert!(offers(&runner, halo, 2));
+}
+
 /// Sacrificing a creature for mana does not stop it from being tapped for mana
 /// first: with Phyrexian Altar, Avacyn's Pilgrim pays {W}{W} alone while two
 /// tapped creatures stay to be untapped. Leaving the Pilgrim's own mana to the
@@ -5122,4 +5257,61 @@ fn crackleburr_q_window_can_recolor_an_untap_target() {
         offers(&runner, crackleburr, 1),
         "Wickermaw becomes blue in the window and is the second tapped blue creature"
     );
+}
+
+/// The same recoloring after the window's last plain target is tapped: Princess
+/// Lucrezia is the first tapped blue creature, and only then does Wickermaw
+/// become the second. No untapped creature is left to tap on that board, which
+/// must not end the search.
+#[test]
+fn crackleburr_q_window_recolors_after_the_last_tap() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let crackleburr = add_crackleburr(&mut scenario);
+    let wickermaw = scenario
+        .add_creature_from_oracle(P0, "Foraging Wickermaw", 1, 3, FORAGING_WICKERMAW_ORACLE)
+        .id();
+    scenario
+        .add_creature_from_oracle(P0, "Princess Lucrezia", 5, 4, PRINCESS_LUCREZIA_ORACLE)
+        .with_color(vec![ManaColor::Blue]);
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    scenario.add_creature(P1, "Return Me", 2, 2);
+    let mut runner = scenario.build();
+    for id in [crackleburr, wickermaw] {
+        tap(&mut runner, id);
+    }
+    assert!(offers(&runner, crackleburr, 1));
+}
+
+/// Wickermaw has to add {U} although the cost only takes {R}: the color it
+/// becomes matters, not what the mana pays for.
+#[test]
+fn untap_cost_window_chooses_a_color_the_cost_cannot_use() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Test Fountain",
+            "{R}, {T}, Untap two tapped blue creatures you control: Draw a card.",
+        )
+        .id();
+    let blue = add_blue_creature(&mut scenario, "Tapped Blue");
+    let wickermaw = scenario
+        .add_creature_from_oracle(P0, "Foraging Wickermaw", 1, 3, FORAGING_WICKERMAW_ORACLE)
+        .id();
+    scenario
+        .add_creature_from_oracle(P0, "Princess Lucrezia", 5, 4, PRINCESS_LUCREZIA_ORACLE)
+        .with_color(vec![ManaColor::Blue])
+        .with_summoning_sickness();
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
+    let mut runner = scenario.build();
+    for id in [blue, wickermaw] {
+        tap(&mut runner, id);
+    }
+    assert!(offers(&runner, fountain, 0));
 }
