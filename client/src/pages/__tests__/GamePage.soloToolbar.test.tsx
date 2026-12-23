@@ -2,12 +2,15 @@ import "fake-indexeddb/auto";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
+import { get } from "idb-keyval";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import type { GameState } from "../../adapter/types.ts";
+import { GAME_KEY_PREFIX } from "../../constants/storage.ts";
 import { FORMAT_DEFAULTS, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { loadActiveGame, loadGame, saveActiveGame, saveGame } from "../../services/gamePersistence.ts";
+import { getGameStore } from "../../services/gamePersistenceStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { soloOpponentSeats } from "../../services/soloPractice.ts";
@@ -164,10 +167,11 @@ describe("GamePage solo toolbar", () => {
       aiSeats: soloOpponentSeats(3),
       formatConfig: CHOOSING_HANDS.format_config,
     });
-    const stillSaved = () => loadGame(oldGame).catch(() => null);
-    await waitFor(async () => expect(await stillSaved()).toBeNull());
+    // Read from the store itself: `loadGame` would finish an unfinished clean-up.
+    const stored = () => get(GAME_KEY_PREFIX + oldGame, getGameStore());
+    await waitFor(async () => expect(await stored()).toBeUndefined());
     // An autosave that was still on its way does not bring the old game back.
     await saveGame(oldGame, CHOOSING_HANDS);
-    expect(await stillSaved()).toBeNull();
+    expect(await stored()).toBeUndefined();
   });
 });
