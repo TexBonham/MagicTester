@@ -37,7 +37,7 @@ import { presentBatchOnce } from "../game/batchPresentation";
 import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
-import { isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
+import { isCancelledCast, isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
 import { isPracticeGame, loadCheckpoints, loadGameForRecovery, saveAuthoritativeGame, saveAuthoritativeGameStrict, saveCheckpoints, saveOwnedLocalGame } from "../services/gamePersistence";
@@ -329,6 +329,9 @@ interface GameStoreState {
   viewerInteraction: ViewerInteraction | null;
   /** Undo ring: engine-authored trusted checkpoints, never screen projections. */
   stateHistory: UndoCheckpoint[];
+  /** Solo practice: `stateHistory` as the last undo left it. While it is still that array, the player
+   * has not played since, and nothing passes for them (`gameLoopController`). Null before any undo. */
+  ringAfterUndo: UndoCheckpoint[] | null;
   /**
    * The undo in flight, from the moment `undoLastAction` begins it, before its
    * first await, until its board is committed or its failure handled; `null`
@@ -1274,6 +1277,12 @@ export async function captureOwnedLocalPosition(
   }
 }
 
+/** Actions the engine has finished whose board the store does not show yet: one still animating, say. */
+export function undeliveredLocalMutations(binding: LocalGameBinding): OwnedLocalReceipt[] {
+  return binding.delivery.flatMap(({ outcome }) =>
+    typeof outcome === "object" && outcome.kind === "completed" ? [outcome] : []);
+}
+
 interface LocalDeliveryBatch {
   count: number;
   receipts: OwnedLocalReceipt[];
@@ -1907,6 +1916,7 @@ const initialState: GameStoreState = {
   stuckDiagnostic: null,
   viewerInteraction: null,
   stateHistory: [],
+  ringAfterUndo: null,
   pendingUndoId: null,
   engineRecoverySession: null,
   engineRecoveryClaim: null,
@@ -2038,11 +2048,16 @@ export const useGameStore = create<GameStore>()(
           ...entry,
           seq: nextLogSeq++,
         }));
-        const looked = prev.soloPractice && !!opts?.events?.some(isLibraryLook);
-        const ring: UndoCheckpoint[] = [
+        let ring: UndoCheckpoint[] = [
           ...(retired ? [] : prev.stateHistory),
           ...checkpoints.map(({ checkpoint, logOffset }) => ({ ...checkpoint, logSeq: prev.nextLogSeq + logOffset })),
         ].slice(-undoLimit(prev.soloPractice));
+        // A cancelled cast leaves nothing to take back. If it began on an empty stack, it made the
+        // newest step: none followed while the spell was on the stack.
+        const castCancelled = prev.soloPractice && snapshot.state.stack.length === 0 && !!opts?.events?.some(isCancelledCast);
+        if (castCancelled) ring = ring.slice(0, -1);
+        const looked = prev.soloPractice && !!opts?.events?.some(isLibraryLook);
+        if (looked) ring = ring.map((checkpoint) => ({ ...checkpoint, lookedSince: true }));
 
         return {
           // 1. The engine pair â€” gated.
@@ -2075,9 +2090,7 @@ export const useGameStore = create<GameStore>()(
                 nextLogSeq,
               }
             : {}),
-          ...(checkpoints.length || retired || looked
-            ? { stateHistory: looked ? ring.map((checkpoint) => ({ ...checkpoint, lookedSince: true as const })) : ring }
-            : {}),
+          ...(checkpoints.length || retired || castCancelled || looked ? { stateHistory: ring } : {}),
           ...(addTurn || retired ? { turnCheckpoints: nextTurnCheckpoints } : {}),
           // 3. Site-specific fields last, so an init/resume/restore reset wins
           //    over the history append above.
@@ -2380,7 +2393,9 @@ export const useGameStore = create<GameStore>()(
       //    game state on the wire.
       // 3. Stack is empty. Checkpoints exist only at stack-empty boundaries
       //    so undo always lands the player before the most recent
-      //    activation/trigger sequence, never mid-resolution.
+      //    activation/trigger sequence. In solo practice that includes a
+      //    choice made while a spell resolves: the engine takes the spell off
+      //    the stack first.
       const shouldSaveHistory =
         isUndoable(submittedAction.type, soloPractice) &&
         !isAuthorityRemote(gameMode) &&

@@ -5,15 +5,18 @@ import { MAX_UNDO_HISTORY, PLAYER_ID, UNDOABLE_ACTIONS } from "../constants/game
 const SOLO_UNDO_HISTORY = 20;
 
 /**
- * What even solo practice does not count as a play: conceding, sandbox edits, and settings. The app
- * sends its settings again on every board an undo restores (`useGameplayPreferencesSync`), so a step
- * for one would bring the next undo back to the board it left.
+ * What even solo practice does not count as a play: conceding, sandbox edits, what the app reports by
+ * its own clock, backing out of a play, and settings (the engine's `is_actor_scoped_preference`). The
+ * app sends its settings again on every board an undo restores (`useGameplayPreferencesSync`), so a
+ * step for one would bring the next undo back to the board it left.
  */
 const NOT_A_PLAY: ReadonlySet<string> = new Set<GameAction["type"]>([
   "Concede",
   "Debug",
   "GrantDebugPermission",
   "RevokeDebugPermission",
+  "SayPhrase",
+  "CancelCast",
   "SetPhaseStops",
   "SetPriorityPassingMode",
   "UnAction",
@@ -55,6 +58,11 @@ export function sawHiddenCards(from: GameState, to: GameState): boolean {
   const { library } = to.players[PLAYER_ID];
   return from.players[PLAYER_ID].library.length !== library.length
     || library.some((id) => isVisible(from, id) && !isVisible(to, id));
+}
+
+/** Whether the event says the player backed out of casting a spell. */
+export function isCancelledCast(event: GameEvent): boolean {
+  return event.type === "SpellCastCancelled" && event.data.player_id === PLAYER_ID;
 }
 
 /**

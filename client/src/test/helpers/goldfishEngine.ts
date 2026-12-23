@@ -68,7 +68,8 @@ export function goldfishBoard(): GameState {
 /**
  * As much of the rules as the solo undo tests play through: a land, a two-mana creature, an activated
  * ability, and passes that resolve the stack or end the turn. The opponent plays a land and hands
- * priority back in its end step; the human draws for the turn. Settings change nothing on the board.
+ * priority back in its end step; the human draws for the turn, which ends their Auto-pass. Of the
+ * settings, only the priority mode is kept.
  */
 const goldfishRules: Rules = (state, action, actor) => {
   const human = state.players[HUMAN];
@@ -112,28 +113,25 @@ const goldfishRules: Rules = (state, action, actor) => {
       }
       const [drawn, ...library] = human.library;
       return {
+        events: [{ type: "ZoneChanged", data: { object_id: drawn, from: "Library", to: "Hand" } }],
         state: {
           ...state,
           turn_number: state.turn_number + 1,
           active_player: HUMAN,
           phase: "PreCombatMain",
+          priority_passing_modes: {},
           objects: moved(state, drawn, { zone: "Hand", name: "Llanowar Elves", display_visible_to_viewer: true }),
           players: withHuman(state, { hand: [...human.hand, drawn], library }),
           ...priorityTo(HUMAN),
         },
       };
     }
+    case "SetPriorityPassingMode":
+      return { state: { ...state, priority_passing_modes: { ...state.priority_passing_modes, [actor]: action.data.mode } } };
     default:
       return { state };
   }
 };
-
-/** The engine recommends a pass wherever this player has nothing to decide: with a spell on the stack, or off their turn. */
-function legalResult(state: GameState): LegalActionsResult {
-  return buildLegalActionsResult({
-    autoPassRecommended: state.priority_player === HUMAN && (state.stack.length > 0 || state.active_player !== HUMAN),
-  });
-}
 
 /**
  * A browser-local game as `WasmAdapter` serves one: one physical mutation at a time through the real
@@ -143,7 +141,14 @@ function legalResult(state: GameState): LegalActionsResult {
 export function goldfishEngine(initial: GameState = goldfishBoard()) {
   let live = initial;
   let revision = 0;
+  let passesEverywhere = false;
   const scripted: Rules[] = [];
+
+  /** A pass is recommended on Auto-pass, and wherever the player has nothing to decide: with a spell on the stack, or off their turn. */
+  const legalResult = (state: GameState): LegalActionsResult => buildLegalActionsResult({
+    autoPassRecommended: state.priority_player === HUMAN && (passesEverywhere || state.stack.length > 0
+      || state.active_player !== HUMAN || state.priority_passing_modes?.[HUMAN] === "AutoPass"),
+  });
 
   const position = (): LocalGamePosition => ({ ...mockLocalPosition(live), position: `goldfish:${revision}` });
   const become = (state: GameState) => {
@@ -198,14 +203,17 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
   });
   const adapter = buildEngineAdapterMock(initial, {
     mutateLocal,
+    submitAction: vi.fn(async (action: GameAction, actor: number) => play(action, actor).result),
     getSnapshot: vi.fn(snapshot),
     captureLocalCheckpoint: vi.fn(async (expected?: string) => {
       const { context, json } = capture() as Extract<LocalCaptureWire, { kind: "captured" }>;
       if (expected !== undefined && expected !== context.position) return { kind: "stale" as const };
       return { kind: "captured" as const, context, state: JSON.parse(json) as PersistedGameState };
     }),
+    // As the engine's rewind does, this keeps the live priority modes (`carry_priority_preferences_from`).
     undoToCheckpoint: vi.fn(async ({ state }: LocalCheckpoint) => {
-      become(persistedGameStateView(JSON.parse(JSON.stringify(state)) as PersistedGameState));
+      const restored = persistedGameStateView(JSON.parse(JSON.stringify(state)) as PersistedGameState);
+      become({ ...restored, priority_passing_modes: live.priority_passing_modes });
       return { status: "restored" as const };
     }),
     resumeLocalGame: vi.fn(async (saved: PersistedGameState | null) => {
@@ -233,6 +241,8 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     mutateLocal,
     /** The next action does this instead of what the rules say. */
     scriptNext: (rules: Rules) => { scripted.push(rules); },
+    /** From the next board on, a pass is recommended at every decision, as after the player gives up their stops. */
+    recommendPassEverywhere: () => { passesEverywhere = true; },
     /** The game the engine holds, whatever the store shows. */
     live: () => live,
   };

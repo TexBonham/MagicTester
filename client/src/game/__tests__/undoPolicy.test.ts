@@ -39,7 +39,9 @@ describe("isUndoable", () => {
     "SetReplacementAutoChoice",
     "SetTriggerOrderTemplate",
     "ReorderHand",
-  ])("does not count the setting %s as a play", (type) => {
+    "SayPhrase",
+    "CancelCast",
+  ])("does not count %s as a play", (type) => {
     expect(isUndoable(type, true)).toBe(false);
   });
 });

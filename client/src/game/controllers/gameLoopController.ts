@@ -92,6 +92,8 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
       !active ||
       store.gameMode === "spectate" ||
       store.pendingUndoId != null ||
+      // An undo in solo practice hands the decision back to the player, whatever their settings say now.
+      (store.ringAfterUndo != null && store.stateHistory === store.ringAfterUndo) ||
       !waitingFor ||
       waitingFor.type !== "Priority" ||
       !gameState ||

@@ -24,6 +24,8 @@ import {
   OPPONENT,
   goldfishEngine,
 } from "../../test/helpers/goldfishEngine";
+import { waitingForFactory } from "../../test/factories/gameStateFactory";
+import { effectivePriorityPassingMode, selectPriorityMode } from "../effectivePriorityPassingMode";
 import { useGameStore } from "../gameStore";
 import { usePreferencesStore } from "../preferencesStore";
 
@@ -131,6 +133,58 @@ describe("taking back plays in solo practice", () => {
     expect(tappedLands()).toEqual([]);
   });
 
+  it("takes back a choice made while a spell resolves, since the engine takes the spell off the stack first", async () => {
+    await startGame();
+    await dispatchAction(CAST_BEARS);
+    // A tutor: the pass that resolves it asks for a card, and the answer puts one in hand.
+    engine.scriptNext((state) => ({
+      state: { ...state, stack: [], waiting_for: waitingForFactory.searchChoice({ player: HUMAN, cards: LIBRARY }).build() },
+    }));
+    await dispatchAction(PASS);
+    engine.scriptNext((state) => ({ state: { ...state, turn_number: 9 } }));
+    await dispatchAction({ type: "SelectCards", data: { cards: [LIBRARY[0]] } });
+    expect(board().turn_number).toBe(9);
+
+    await undoLastAction();
+    expect(board()).toMatchObject({ turn_number: 3, waiting_for: { type: "SearchChoice" } });
+    await undoLastAction();
+    expect(hand()).toEqual([FOREST_IN_HAND, BEARS]);
+  });
+
+  /** The engine takes the newest spell off the stack and says so. */
+  function cancelCast(): Promise<void> {
+    // The card flies back to the hand, which is not what these are about.
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    engine.scriptNext((state) => ({
+      state: { ...state, stack: state.stack.slice(0, -1), players: board().players },
+      events: [{ type: "SpellCastCancelled", data: { player_id: HUMAN, object_id: BEARS, returned_to: "Hand" } }],
+    }));
+    return dispatchAction({ type: "CancelCast" });
+  }
+
+  it("leaves no step for a cast that was cancelled", async () => {
+    await startGame();
+    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(CAST_BEARS);
+    expect(steps()).toBe(2);
+    await cancelCast();
+    expect(steps()).toBe(1);
+
+    await undoLastAction();
+    expect(hand()).toEqual([FOREST_IN_HAND, BEARS]);
+  });
+
+  it("keeps the step of the spell below a cancelled one", async () => {
+    await startGame();
+    await dispatchAction(CAST_BEARS);
+    engine.scriptNext((state) => ({ state: { ...state, stack: [...state.stack, ...state.stack] } }));
+    await dispatchAction({ type: "CastSpell", data: { object_id: 99, card_id: 99, targets: [] } });
+    await cancelCast();
+
+    expect(board().stack).toHaveLength(1);
+    expect(steps()).toBe(1);
+  });
+
   it("takes back an answer to an engine-authored prompt", async () => {
     await startGame();
     const answer = { interactionId: "prompt", response: { type: "number", data: { value: 1 } } } as InteractionSubmission;
@@ -200,6 +254,83 @@ describe("undo while the game plays on by itself", () => {
     expect(engine.live()).toEqual(decision);
   });
 
+  it.each(["Standard", "SkipLowUseWindows", "FullControl"] as const)(
+    "ends an Auto-pass picked over %s, so the game does not pass the decision again",
+    async (saved) => {
+      usePreferencesStore.setState({ priorityPassingMode: saved });
+      await startGame();
+      startLoop();
+      renderHook(() => useGameplayPreferencesSync());
+      await wait(0);
+      await dispatchAction(PLAY_FOREST);
+      selectPriorityMode("AutoPass");
+      await wait(300);
+      expect(board().active_player).toBe(OPPONENT);
+
+      await undoLastAction();
+      await wait(10_000);
+      expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+      expect(hand()).toEqual([FOREST_IN_HAND, BEARS]);
+      expect(effectivePriorityPassingMode()).toBe(saved);
+      expect(engine.live().priority_passing_modes?.[HUMAN]).toBe(saved);
+      expect(usePreferencesStore.getState().priorityPassingMode).toBe(saved);
+
+      // The turn is the player's again: playing on does not run it to its end.
+      await dispatchAction(PLAY_FOREST);
+      await wait(10_000);
+      expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+    },
+  );
+
+  it("leaves Auto-pass on outside solo practice, as undo did before", async () => {
+    await startGame({ solo: false });
+    await dispatchAction(PASS);
+    await dispatchAction({ type: "SetPriorityPassingMode", data: { mode: "AutoPass", boundary: 0 } });
+
+    await undoLastAction();
+    expect(board().turn_number).toBe(3);
+    expect(effectivePriorityPassingMode()).toBe("AutoPass");
+    expect(useGameStore.getState().ringAfterUndo).toBeNull();
+  });
+
+  it("drops an Auto-pass picked before the undo that is still waiting to be sent", async () => {
+    await startGame();
+    startLoop();
+    renderHook(() => useGameplayPreferencesSync());
+    await wait(0);
+    await dispatchAction(PLAY_FOREST);
+    // A play still animating holds up another setting, and the pick waits behind that.
+    engine.scriptNext((state) => ({ state, events: [{ type: "LifeChanged", data: { player_id: HUMAN, amount: -1 } }] }));
+    void dispatchAction(USE_CRYSTAL_BALL);
+    await wait(0);
+    usePreferencesStore.setState({ phaseStops: [{ phase: "End", scope: "AllTurns" }] });
+    selectPriorityMode("AutoPass");
+    expect(useGameStore.getState().priorityModeRequest).toMatchObject({ mode: "AutoPass", sent: false });
+
+    await undoLastAction();
+    await wait(10_000);
+    expect(hand()).toEqual([FOREST_IN_HAND, BEARS]);
+    expect(effectivePriorityPassingMode()).toBe("Standard");
+    await dispatchAction(PLAY_FOREST);
+    await wait(10_000);
+    expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+  });
+
+  it("waits for the player after an undo even where their settings now pass, and passes again once they play", async () => {
+    await startGame();
+    startLoop();
+    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(PASS);
+    engine.recommendPassEverywhere();
+    await undoLastAction();
+    await wait(10_000);
+    expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+
+    await dispatchAction(CAST_BEARS);
+    await wait(400);
+    expect(board().battlefield).toContain(BEARS);
+  });
+
   it("steps back one play for each press, although the app sends its settings again after every undo", async () => {
     await startGame();
     renderHook(() => useGameplayPreferencesSync());
@@ -230,7 +361,7 @@ describe("the practice mark", () => {
   async function playToNextDraw(): Promise<void> {
     startLoop();
     await dispatchAction(PASS);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(board()).toMatchObject({ turn_number: 5, active_player: HUMAN });
     expect(hand()).toContain(LIBRARY[0]);
   }
@@ -274,6 +405,36 @@ describe("the practice mark", () => {
 
     await undoLastAction();
     expect(marked()).toBe(true);
+  });
+
+  it("is set by an undo pressed while the drawn card is still on its way to the hand", async () => {
+    await startGame();
+    startLoop();
+    await dispatchAction(PASS);
+    await vi.advanceTimersByTimeAsync(750);
+    // The engine has drawn; the store still shows the board before it.
+    expect(engine.live().turn_number).toBe(5);
+    expect(board().turn_number).toBe(4);
+
+    await undoLastAction();
+    expect(board().turn_number).toBe(3);
+    expect(marked()).toBe(true);
+  });
+
+  it("is set by an undo pressed while a finished search is still being shown", async () => {
+    await startGame();
+    await dispatchAction(PLAY_FOREST);
+    engine.scriptNext((state) => ({
+      state, events: [searched, { type: "LifeChanged", data: { player_id: HUMAN, amount: -1 } }],
+    }));
+    const search = dispatchAction(USE_CRYSTAL_BALL);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(steps()).toBe(1);
+
+    await undoLastAction();
+    expect(marked()).toBe(true);
+    await vi.runAllTimersAsync();
+    await search;
   });
 
   it("is not set outside solo practice", async () => {

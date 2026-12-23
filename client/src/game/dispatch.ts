@@ -33,6 +33,7 @@ import {
   isAuthorityRemote,
   isLocalGameBindingCurrent,
   localMutationRejection,
+  localMutationSidecars,
   localMutationWasPublished,
   localReplacementSaveDelivery,
   nextGameSessionGeneration,
@@ -45,12 +46,14 @@ import {
   retireLocalGameBinding,
   retryLocalMutationRead,
   submitLocalMutation,
+  undeliveredLocalMutations,
   useGameStore,
   waitForLocalPublication,
   watchLocalMutationPublication,
   type LocalGameBinding,
   type LocalMutationWitness,
   type LocalReplacementSave,
+  type UndoCheckpoint,
   saveAuthoritativeGame,
 } from "../stores/gameStore";
 import { markPracticeGame } from "../services/gamePersistence";
@@ -61,7 +64,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
-import { isUndoable, sawHiddenCards } from "./undoPolicy";
+import { isLibraryLook, isUndoable, sawHiddenCards } from "./undoPolicy";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
@@ -785,7 +788,9 @@ async function runAction(
   //    b) Single-player — rewinding one client desyncs multiplayer.
   //    c) Stack is currently empty. Checkpoints exist only at stack-empty
   //       boundaries so undo always lands before the activation/trigger
-  //       sequence that put things on the stack, never mid-resolution.
+  //       sequence that put things on the stack. In solo practice that
+  //       includes a choice made while a spell resolves: the engine takes the
+  //       spell off the stack first.
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
@@ -2175,6 +2180,23 @@ async function restoreGameStateInternal(
   }
 }
 
+/**
+ * Whether going back to `restored` goes back past library cards the player has seen: on the board
+ * shown, or on one the engine has already produced, whose cards are flying in before the store shows it.
+ */
+function undoesSeenCards(
+  binding: LocalGameBinding | undefined,
+  previous: UndoCheckpoint,
+  restored: GameState,
+): boolean {
+  const { gameState, stateHistory } = useGameStore.getState();
+  const undelivered = binding ? undeliveredLocalMutations(binding) : [];
+  const boards = [gameState, ...undelivered.map(({ pair }) => (pair?.kind === "read" ? pair.snapshot.state : null))];
+  return boards.some((board) => board !== null && sawHiddenCards(board, restored))
+    || stateHistory.some(({ state, lookedSince }) => state === previous.state && lookedSince)
+    || undelivered.some((receipt) => localMutationSidecars(receipt)?.events.some(isLibraryLook));
+}
+
 /** Numbers each undo begun, across games, so an undo clears only its own `pendingUndoId`. */
 let latestUndoId = 0;
 
@@ -2203,7 +2225,9 @@ let latestUndoId = 0;
  * log lines and checkpoints back.
  *
  * In solo practice, an undo that goes back past cards the player had seen marks
- * the game as practice, for good.
+ * the game as practice, for good. It also ends a live Auto-pass, which the
+ * engine keeps over a rewind, and no automatic pass follows it until the player
+ * plays (`ringAfterUndo`): the decision it returns to is theirs again.
  *
  * While `pendingUndoId` is set, no choice made on the board reaches the
  * engine: the store still shows the board being undone, so an action chosen
@@ -2221,7 +2245,7 @@ let latestUndoId = 0;
 export async function undoLastAction(): Promise<void> {
   const store = useGameStore.getState();
   if (!canUndo(store)) return;
-  const { adapter, stateHistory } = store;
+  const { adapter, stateHistory, soloPractice } = store;
   const session: BoundGameSession = { adapter, generation: store.gameSessionGeneration };
   const binding = getLocalGameBinding();
   if (adapter.mutateLocal && !binding) return;
@@ -2237,19 +2261,20 @@ export async function undoLastAction(): Promise<void> {
   // pushed during the restore goes too.
   const commitRestoredBoard = (snapshot: EngineSnapshot) => {
     if (binding && snapshot.localPosition?.installation !== binding.installation) return;
-    const left = useGameStore.getState();
-    const { logHistory } = left;
-    const marksPractice = left.soloPractice && left.gameState !== null
-      && (sawHiddenCards(left.gameState, snapshot.state)
-        || left.stateHistory.some(({ state, lookedSince }) => state === previous.state && lookedSince));
+    const { logHistory, priorityModeRequest } = useGameStore.getState();
+    const marksPractice = soloPractice && undoesSeenCards(binding, previous, snapshot.state);
+    const ring = stateHistory.slice(0, -1);
     const { accepted, binding: successor } = commitLocalGameSnapshot(adapter, snapshot, {
       extraState: {
         events: [],
         rewindCount: store.rewindCount + 1,
         logHistory: logHistory.filter((entry) => entry.seq < previous.logSeq),
-        stateHistory: stateHistory.slice(0, -1),
+        stateHistory: ring,
         restoredStackAutomation: null,
+        ringAfterUndo: soloPractice ? ring : null,
         ...(marksPractice && { practiceMarked: true }),
+        // An Auto-pass picked on the board just left, and not sent yet, goes with it.
+        ...(soloPractice && priorityModeRequest?.mode === "AutoPass" && { priorityModeRequest: null }),
       },
     }, stillOwnsUndo);
     if (accepted && marksPractice && store.gameId) markPracticeGame(store.gameId);
@@ -2295,6 +2320,13 @@ export async function undoLastAction(): Promise<void> {
     let snapshot: EngineSnapshot;
     try {
       snapshot = await adapter.getSnapshot();
+      const player = getPlayerId();
+      if (soloPractice && stillOwnsUndo() && snapshot.state.priority_passing_modes?.[player] === "AutoPass") {
+        // Sent here, before any play can reach the engine: a play made on Auto-pass runs the turn on.
+        const mode = usePreferencesStore.getState().priorityPassingMode;
+        await adapter.submitAction({ type: "SetPriorityPassingMode", data: { mode } }, player);
+        snapshot = await adapter.getSnapshot();
+      }
     } catch (err) {
       // The engine holds the restored game, so the rewound history goes with
       // its board, once that board can be read.
