@@ -13,3 +13,5 @@
 
 # Windows runs batch files with its own line endings.
 *.bat  text eol=crlf
+# Shipped in the Windows download.
+packaging/solo/README.txt  text eol=crlf

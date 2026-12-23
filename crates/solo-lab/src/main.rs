@@ -54,17 +54,23 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // `localhost`, not 127.0.0.1: the browser keeps saved decks per address, so
     // the app must always open under the same one.
     let url = format!("http://localhost:{}/", args.port);
-    let started = start(args.port).await.map_err(|error| match error.kind() {
-        io::ErrorKind::AddrInUse => format!(
-            "Another program is using port {}. Close it, or add --port with a different number.",
-            args.port
-        ),
-        _ => format!("Could not start on port {}: {error}", args.port),
-    })?;
-    if args.open {
+    let started = start(args.port, &args.dir)
+        .await
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::AddrInUse => format!(
+                "Another program is using port {}. Close that program, then start this one again.",
+                args.port
+            ),
+            _ => format!("Could not start on port {}: {error}", args.port),
+        })?;
+    if args.open && !matches!(started, Started::OtherBuildRunning) {
         open_in_browser(&url);
     }
     match started {
+        Started::OtherBuildRunning => Err(
+            "An older copy is still running. Close its window, then start this one again."
+                .to_owned(),
+        ),
         Started::AlreadyRunning => {
             println!("The simulator is already running at {url}");
             Ok(())
