@@ -230,6 +230,7 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
 
   return {
     adapter,
+    mutateLocal,
     /** The next action does this instead of what the rules say. */
     scriptNext: (rules: Rules) => { scripted.push(rules); },
     /** The game the engine holds, whatever the store shows. */

@@ -207,7 +207,7 @@ describe("undo while the game plays on by itself", () => {
     expect(steps()).toBe(0);
     await dispatchAction(PLAY_FOREST);
     await dispatchAction(CAST_BEARS);
-    const settingsSent = () => engine.adapter.mutateLocal.mock.calls
+    const settingsSent = () => engine.mutateLocal.mock.calls
       .filter(([{ command }]) => command.kind === "action" && command.action.type === "SetPhaseStops").length;
     const sentBefore = settingsSent();
 
