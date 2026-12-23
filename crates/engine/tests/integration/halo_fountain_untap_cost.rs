@@ -95,6 +95,9 @@ const BEASTCALLER_SAVANT_ORACLE: &str =
 const RELIC_OF_LEGENDS_ORACLE: &str = "{T}: Add one mana of any color.\nTap an untapped legendary creature you control: Add one mana of any color.";
 const SELESNYA_SIGNET_ORACLE: &str = "{1}, {T}: Add {G}{W}.";
 const FORAGING_WICKERMAW_ORACLE: &str = "When this creature enters, surveil 1. (Look at the top card of your library. You may put it into your graveyard.)\n{1}: Add one mana of any color. This creature becomes that color until end of turn. Activate only once each turn.";
+const SKYSHROUD_ELF_ORACLE: &str = "{T}: Add {G}.\n{1}: Add {R} or {W}.";
+const CAVERN_OF_SOULS_ORACLE: &str = "As this land enters, choose a creature type.\n{T}: Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a creature spell of the chosen type, and that spell can't be countered.";
+const BLACK_MANA_BATTERY_ORACLE: &str = "{2}, {T}: Put a charge counter on this artifact.\n{T}, Remove any number of charge counters from this artifact: Add {B}, then add an additional {B} for each charge counter removed this way.";
 const ASHNODS_ALTAR_ORACLE: &str = "Sacrifice a creature: Add {C}{C}.";
 const FAEBURROW_ELDER_ORACLE: &str = "Vigilance\nThis creature gets +1/+1 for each color among permanents you control.\n{T}: For each color among permanents you control, add one mana of that color.";
 const ANGER_ORACLE: &str = "Haste\nAs long as this card is in your graveyard and you control a Mountain, creatures you control have haste.";
@@ -4341,7 +4344,7 @@ fn halo_fountain_mana_creature_witness_search_stays_within_shared_budget() {
     scenario.at_phase(Phase::PreCombatMain);
     add_halo(&mut scenario);
     for _ in 0..4 {
-        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+        scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
     }
     let runner = scenario.build();
 
@@ -5060,10 +5063,180 @@ fn halo_fountain_wide_board_with_creature_tappers_stays_within_the_refresh_allow
     );
 }
 
-/// A land may have to feed a Signet by hand, so every land stays a choice. Once
-/// the taps are made, a white mana too few must
-/// still be refused without trying every set of lands. The board one attack
-/// later is the same question with four of five white mana.
+/// Idle lands must not hide a payment. The first tap that comes to mind is a
+/// dead end on both boards, and a search that stayed with it would try every set
+/// of the lands before another first tap got its turn.
+///
+/// - Only the Drum and the Settlement add {W}, and each has to tap an elf.
+/// - Skyshroud Elf has to turn {G} into {W} before Birds of Paradise is tapped.
+#[test]
+fn halo_fountain_window_leaves_a_dead_end_beside_many_lands() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    scenario.add_artifact_from_oracle(P0, "Springleaf Drum", SPRINGLEAF_DRUM_ORACLE);
+    scenario.add_land_from_oracle(
+        P0,
+        "Holdout Settlement",
+        "{T}: Add {C}.\n{T}, Tap an untapped creature you control: Add one mana of any color.",
+    );
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let halo = add_halo(&mut scenario);
+    let (offered, requested) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Skyshroud Elf", 1, 1, SKYSHROUD_ELF_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Birds of Paradise", 0, 1, BIRDS_OF_PARADISE_ORACLE);
+    for _ in 0..8 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let halo = add_halo(&mut scenario);
+    let (offered, requested) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+}
+
+/// White mana that may not be spent on an activation counts as supply, so the
+/// shortfall count cannot refuse these boards. The lands are left to the payment
+/// instead, which knows the restriction.
+#[test]
+fn halo_fountain_restricted_white_mana_beside_many_lands_is_refused_cheaply() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_creature_from_oracle(P0, "Beastcaller Savant", 1, 1, BEASTCALLER_SAVANT_ORACLE);
+    for _ in 0..8 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let (offered, requested) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [false; 3]);
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    let cavern = scenario
+        .add_land_from_oracle(P0, "Cavern of Souls", CAVERN_OF_SOULS_ORACLE)
+        .id();
+    scenario.add_basic_land(P0, ManaColor::White);
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    for _ in 0..8 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&cavern)
+        .unwrap()
+        .chosen_attributes
+        .push(ChosenAttribute::CreatureType("Elf".to_string()));
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(offered, [true, false, false], "only the Plains pays {{W}}");
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+}
+
+/// Three Signets add three white mana and never five, whatever feeds them. That
+/// is refused before the first tap, not after every way to tap sixteen elves.
+#[test]
+fn halo_fountain_mana_shortfall_beside_three_signets_is_refused_cheaply() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    for _ in 0..16 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    for _ in 0..3 {
+        scenario.add_artifact_from_oracle(P0, "Selesnya Signet", SELESNYA_SIGNET_ORACLE);
+    }
+    let (offered, requested) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+}
+
+/// Relic of Legends' second ability has no `{T}`, so it can tap both creatures
+/// that have no mana ability of their own.
+#[test]
+fn halo_fountain_counts_a_tapper_without_a_tap_symbol_more_than_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_artifact_from_oracle(P0, "Relic of Legends", RELIC_OF_LEGENDS_ORACLE);
+    for name in ["Isamaru, Hound of Konda", "Yargle, Glutton of Urborg"] {
+        scenario.add_creature(P0, name, 2, 2).as_legendary();
+    }
+    let (offered, _) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+}
+
+/// Under Cryptolith Rite, Apprentice Wizard has "{T}: Add one mana" beside its
+/// own "{U}, {T}: Add {C}{C}{C}". Tapping it first for one mana would lose the
+/// {C}{C}{C} that pays {3}, so it is not a creature to tap first at no loss.
+#[test]
+fn untap_cost_window_keeps_a_creature_with_a_better_tap_ability() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = add_test_fountain(&mut scenario, "{3}");
+    scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Apprentice Wizard", 0, 1, APPRENTICE_WIZARD_ORACLE);
+    add_token_creatures(&mut scenario, &[("Soldier", 1)]);
+    let mut runner = scenario.build();
+    flush_layers(runner.state_mut());
+    assert!(offers(&runner, fountain, 0));
+}
+
+/// The shortfall count reads only symbols that one color pays, and only
+/// productions it can bound.
+#[test]
+fn untap_cost_shortfall_is_not_counted_for_mana_it_cannot_bound() {
+    // Two {G} pay {2/W} although no source adds {W}.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = add_test_fountain(&mut scenario, "{2/W}");
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    assert!(offers(&scenario.build(), fountain, 0), "{{2/W}}");
+
+    // Black Mana Battery adds {B}, then one more for each counter removed.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = add_test_fountain(&mut scenario, "{B}{B}");
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    let battery = scenario
+        .add_artifact_from_oracle(P0, "Black Mana Battery", BLACK_MANA_BATTERY_ORACLE)
+        .id();
+    scenario.with_counter(battery, parse_counter_type("charge"), 2);
+    assert!(offers(&scenario.build(), fountain, 0), "Black Mana Battery");
+
+    // A Plains is tapped for {W} and then sacrificed for another.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_enchantment_from_oracle(
+        P0,
+        "Squandered Resources",
+        "Sacrifice a land: Add one mana of any type the sacrificed land could produce.",
+    );
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    scenario.add_basic_land(P0, ManaColor::White);
+    assert!(offers(&scenario.build(), halo, 1), "Squandered Resources");
+}
+
+/// A land may have to feed a Signet by hand, so every land stays a choice. A
+/// white mana too few must still be refused without trying every set of lands.
+/// The board one attack later is the same question with four of five white mana.
 #[test]
 fn halo_fountain_mana_shortfall_beside_a_signet_is_refused_cheaply() {
     let mut scenario = GameScenario::new();
@@ -5263,13 +5436,7 @@ fn halo_fountain_window_converts_mana_before_tapping_the_next_creature() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let halo = add_halo(&mut scenario);
-    scenario.add_creature_from_oracle(
-        P0,
-        "Skyshroud Elf",
-        1,
-        1,
-        "{T}: Add {G}.\n{1}: Add {R} or {W}.",
-    );
+    scenario.add_creature_from_oracle(P0, "Skyshroud Elf", 1, 1, SKYSHROUD_ELF_ORACLE);
     scenario.add_creature_from_oracle(P0, "Birds of Paradise", 0, 1, BIRDS_OF_PARADISE_ORACLE);
     let (offered, _) = halo_offers_with_work(&scenario.build(), halo);
     assert_eq!(offered, [true, true, false]);
