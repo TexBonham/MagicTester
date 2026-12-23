@@ -1,7 +1,8 @@
 name: Solo build
 
 # Builds phase-solo-windows.zip: the web app, its card data and solo-lab.exe,
-# ready to unzip and run on a Windows computer. Needs no secrets.
+# ready to unzip and run on a Windows computer, once the engine's tests and a
+# solo game in the built app have passed. Needs no secrets.
 on:
   push:
     branches: [solo]
@@ -71,7 +72,7 @@ jobs:
       # The app reads card data in the format of the engine it ships with, so
       # the two are built from the same commit.
       - name: Generate card data
-        run: ./scripts/gen-card-data.sh
+        run: ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
 
       - name: Save MTGJSON data
         if: ${{ steps.mtgjson-cache.outputs.cache-hit != 'true' }}
@@ -81,7 +82,7 @@ jobs:
           key: mtgjson-full-${{ steps.mtgjson-key.outputs.suffix }}
 
       - name: Build the app
-        run: ./scripts/build-selfhost-web.sh
+        run: ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -113,9 +114,91 @@ jobs:
           path: target/release/solo-lab.exe
           retention-days: 3
 
+  browser-test:
+    name: Solo game in the built app
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-web
+          path: client/dist
+
+      # Headless shell only: the runner image has the libraries it needs.
+      - name: Install Chromium
+        run: pnpm exec playwright install --only-shell chromium
+        working-directory: client
+
+      - name: Play solo games
+        env:
+          SOLO_APP_CARDS: "1"
+        run: pnpm test:e2e --config playwright.solo.config.ts
+        working-directory: client
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: solo-browser-test
+          path: client/test-results
+          retention-days: 3
+
+  engine-test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Engine unit tests
+            command: cargo test --locked -p phase-engine --lib
+          # The one integration target this branch adds tests to.
+          - name: Engine integration tests
+            command: cargo test --locked -p phase-engine --test integration_3
+          - name: AI tests
+            command: cargo test --locked -p phase-ai --lib
+          # The integration targets first, on their own, as in ci.yml: beside the
+          # library's tests they need more memory than the runner has.
+          - name: Clippy (engine)
+            command: >-
+              bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
+              && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
+          - name: Clippy (AI)
+            command: cargo clippy --locked -p phase-ai --all-targets -- -D warnings
+    env:
+      CARGO_INCREMENTAL: "0"
+      # Two engine compilers at once fit in the runner's 16 GB, four do not.
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache-shared-key: rust-solo-engine
+
+      - name: ${{ matrix.name }}
+        run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
+
   package:
     name: phase-solo-windows
-    needs: [web, windows]
+    needs: [web, windows, browser-test, engine-test]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
