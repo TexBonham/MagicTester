@@ -36213,6 +36213,7 @@ impl UntapWitnessGoal<'_> {
                     *id == src && def.cost.as_ref().is_some_and(witness_cost_taps_source)
                 })
                 .peekable();
+            // Blightsoil Druid also pays 1 life, which another source may need.
             own_taps.peek().is_some()
                 && own_taps.all(|(_, _, def)| matches!(def.cost, Some(AbilityCost::Tap)))
                 && helps(src)
@@ -36438,6 +36439,7 @@ fn witness_payment_can_activate(def: &AbilityDefinition) -> bool {
         && !witness_resolution_can_change_permanents(def)
         && (witness_cost_taps_source(cost) || witness_cost_sacrifices_source(cost))
         && !witness_cost_has(cost, |node| match node {
+            // A precaution: no board is known that needs this line.
             AbilityCost::Mana { .. } => true,
             AbilityCost::RemoveCounter { count, .. } => {
                 crate::types::ability::is_chosen_remove_counter_cost_count(*count)

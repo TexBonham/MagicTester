@@ -5178,9 +5178,9 @@ fn halo_fountain_counts_a_tapper_without_a_tap_symbol_more_than_once() {
     assert_eq!(offered, [true, true, false]);
 }
 
+/// A creature that is tapped first can be tapped with any of its abilities.
 /// Under Cryptolith Rite, Apprentice Wizard has "{T}: Add one mana" beside its
-/// own "{U}, {T}: Add {C}{C}{C}". Tapping it first for one mana would lose the
-/// {C}{C}{C} that pays {3}, so it is not a creature to tap first at no loss.
+/// own "{U}, {T}: Add {C}{C}{C}", and only the second one pays {3} here.
 #[test]
 fn untap_cost_window_keeps_a_creature_with_a_better_tap_ability() {
     let mut scenario = GameScenario::new();
@@ -5192,6 +5192,67 @@ fn untap_cost_window_keeps_a_creature_with_a_better_tap_ability() {
     let mut runner = scenario.build();
     flush_layers(runner.state_mut());
     assert!(offers(&runner, fountain, 0));
+}
+
+/// Blightsoil Druid's {T} ability also costs 1 life, so it is not tapped first
+/// as if that were free. At 1 life the elf has to be tapped instead, because
+/// only Horizon Canopy adds {W} and it needs that life.
+#[test]
+fn halo_fountain_window_saves_the_last_life_for_the_white_source() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_life(P0, 1);
+    let halo = add_halo(&mut scenario);
+    scenario.add_creature_from_oracle(P0, "Blightsoil Druid", 1, 2, "{T}, Pay 1 life: Add {G}.");
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    scenario.add_land_from_oracle(
+        P0,
+        "Horizon Canopy",
+        "{T}, Pay 1 life: Add {G} or {W}.\n{1}, {T}, Sacrifice this land: Draw a card.",
+    );
+    assert!(offers(&scenario.build(), halo, 0));
+}
+
+/// The automatic payment plans Key to the Archive as one mana, so {W}{U} from it
+/// has to be made in the window.
+#[test]
+fn untap_cost_window_makes_two_colors_with_one_artifact() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Test Fountain",
+            "{W}{U}, {T}, Untap two tapped creatures you control: Draw a card.",
+        )
+        .id();
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    scenario.add_artifact_from_oracle(
+        P0,
+        "Key to the Archive",
+        "{T}: Add two mana in any combination of colors.",
+    );
+    let soldier = scenario.add_creature(P0, "Soldier", 1, 1).id();
+    let mut runner = scenario.build();
+    tap(&mut runner, soldier);
+    assert!(offers(&runner, fountain, 0));
+}
+
+/// The automatic payment might sacrifice the tapped Wild Cantor, which the cost
+/// has to untap. In the window the untapped one is sacrificed.
+#[test]
+fn halo_fountain_window_sacrifices_the_creature_the_cost_does_not_need() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    let tapped_cantor = scenario
+        .add_creature_from_oracle(P0, "Wild Cantor", 1, 1, WILD_CANTOR_ORACLE)
+        .id();
+    scenario.add_creature_from_oracle(P0, "Wild Cantor", 1, 1, WILD_CANTOR_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
+    let mut runner = scenario.build();
+    tap(&mut runner, tapped_cantor);
+    assert!(offers(&runner, halo, 1));
 }
 
 /// The shortfall count reads only symbols that one color pays, and only
