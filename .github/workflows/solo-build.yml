@@ -116,6 +116,9 @@ jobs:
       - name: Build the app
         env:
           CARGO_BUILD_JOBS: "1"
+          # Node sizes its heap by the memory it sees. Below the limit set above
+          # that gives 2 GB, and type-checking the app takes up to 4.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
           # The app's service worker keeps the card data under its name, so a new
@@ -228,6 +231,8 @@ jobs:
         include:
           - name: App type check
             command: pnpm run type-check
+            # It takes up to 4 GB, where Node stops by itself on this runner.
+            node-options: --max-old-space-size=6144
           # Errors only: the warnings would fill the annotation.
           - name: App lint
             command: pnpm run lint --quiet
@@ -251,6 +256,8 @@ jobs:
         working-directory: client
 
       - name: ${{ matrix.name }}
+        env:
+          NODE_OPTIONS: ${{ matrix.node-options }}
         run: ../scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
         working-directory: client
 
