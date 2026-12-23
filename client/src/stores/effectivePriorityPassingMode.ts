@@ -108,6 +108,8 @@ export function selectPriorityMode(mode: PriorityPassingMode): void {
     || Boolean(priorityModeRequest && priorityModeRequest.generation === gameSessionGeneration);
   if (mode !== "AutoPass") usePreferencesStore.getState().setPriorityPassingMode(mode);
   useGameStore.setState({
+    // An undo in solo practice holds the automatic passes back until the player says how to go on.
+    undoHold: null,
     ...(priorityPick ? { priorityPick } : {}),
     ...(request
       ? {

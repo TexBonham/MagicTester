@@ -2227,7 +2227,8 @@ let latestUndoId = 0;
  * In solo practice, an undo that goes back past cards the player had seen marks
  * the game as practice, for good. It also ends a live Auto-pass, which the
  * engine keeps over a rewind, and no automatic pass follows it until the player
- * plays (`ringAfterUndo`): the decision it returns to is theirs again.
+ * plays or picks a passing mode (`undoHold`): the decision it returns to is
+ * theirs again.
  *
  * While `pendingUndoId` is set, no choice made on the board reaches the
  * engine: the store still shows the board being undone, so an action chosen
@@ -2271,7 +2272,7 @@ export async function undoLastAction(): Promise<void> {
         logHistory: logHistory.filter((entry) => entry.seq < previous.logSeq),
         stateHistory: ring,
         restoredStackAutomation: null,
-        ringAfterUndo: soloPractice ? ring : null,
+        undoHold: soloPractice ? store.gameSessionGeneration : null,
         ...(marksPractice && { practiceMarked: true }),
         // An Auto-pass picked on the board just left, and not sent yet, goes with it.
         ...(soloPractice && priorityModeRequest?.mode === "AutoPass" && { priorityModeRequest: null }),

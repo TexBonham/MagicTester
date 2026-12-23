@@ -289,7 +289,7 @@ describe("undo while the game plays on by itself", () => {
     await undoLastAction();
     expect(board().turn_number).toBe(3);
     expect(effectivePriorityPassingMode()).toBe("AutoPass");
-    expect(useGameStore.getState().ringAfterUndo).toBeNull();
+    expect(useGameStore.getState().undoHold).toBeNull();
   });
 
   it("drops an Auto-pass picked before the undo that is still waiting to be sent", async () => {
@@ -328,6 +328,68 @@ describe("undo while the game plays on by itself", () => {
     await dispatchAction(CAST_BEARS);
     await wait(400);
     expect(board().battlefield).toContain(BEARS);
+  });
+
+  it("passes at once with an Auto-pass picked right after the undo", async () => {
+    await startGame();
+    startLoop();
+    renderHook(() => useGameplayPreferencesSync());
+    await wait(0);
+    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(PASS);
+    await undoLastAction();
+    await wait(1_000);
+    expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+
+    selectPriorityMode("AutoPass");
+    await wait(1_000);
+
+    expect(board()).not.toMatchObject({ turn_number: 3, active_player: HUMAN });
+  });
+
+  it("passes by the player's own settings again once they pick a passing mode", async () => {
+    await startGame();
+    startLoop();
+    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(PASS);
+    engine.recommendPassEverywhere();
+    await undoLastAction();
+    await wait(1_000);
+    expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+
+    selectPriorityMode("SkipLowUseWindows");
+    await wait(1_000);
+
+    expect(board()).not.toMatchObject({ turn_number: 3, active_player: HUMAN });
+  });
+
+  it("does not hold back the next game, as after New shuffle", async () => {
+    await startGame();
+    await dispatchAction(PLAY_FOREST);
+    await undoLastAction();
+
+    await startGame();
+    engine.recommendPassEverywhere();
+    startLoop();
+    // Any news of the engine makes the loop look again.
+    await dispatchAction({ type: "SetPhaseStops", data: { stops: [] } });
+    await wait(1_000);
+
+    expect(board()).not.toMatchObject({ turn_number: 3, active_player: HUMAN });
+  });
+
+  it("keeps no step of the ring that the player has played on from", async () => {
+    await startGame();
+    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(CAST_BEARS);
+    await dispatchAction(USE_CRYSTAL_BALL);
+    const [first] = useGameStore.getState().stateHistory;
+    await undoLastAction();
+    await dispatchAction(USE_CRYSTAL_BALL);
+
+    const holdsFirst = Object.entries(useGameStore.getState())
+      .filter(([, value]) => Array.isArray(value) && value.includes(first)).map(([name]) => name);
+    expect(holdsFirst).toEqual(["stateHistory"]);
   });
 
   it("steps back one play for each press, although the app sends its settings again after every undo", async () => {

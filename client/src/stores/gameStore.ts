@@ -329,9 +329,9 @@ interface GameStoreState {
   viewerInteraction: ViewerInteraction | null;
   /** Undo ring: engine-authored trusted checkpoints, never screen projections. */
   stateHistory: UndoCheckpoint[];
-  /** Solo practice: `stateHistory` as the last undo left it. While it is still that array, the player
-   * has not played since, and nothing passes for them (`gameLoopController`). Null before any undo. */
-  ringAfterUndo: UndoCheckpoint[] | null;
+  /** Solo practice: set by an undo, to the `gameSessionGeneration` it happened in. Until the player plays
+   * or picks a passing mode, nothing passes for them in that session (`gameLoopController`). */
+  undoHold: number | null;
   /**
    * The undo in flight, from the moment `undoLastAction` begins it, before its
    * first await, until its board is committed or its failure handled; `null`
@@ -1916,7 +1916,7 @@ const initialState: GameStoreState = {
   stuckDiagnostic: null,
   viewerInteraction: null,
   stateHistory: [],
-  ringAfterUndo: null,
+  undoHold: null,
   pendingUndoId: null,
   engineRecoverySession: null,
   engineRecoveryClaim: null,
@@ -2090,7 +2090,7 @@ export const useGameStore = create<GameStore>()(
                 nextLogSeq,
               }
             : {}),
-          ...(checkpoints.length || retired || castCancelled || looked ? { stateHistory: ring } : {}),
+          ...(checkpoints.length || retired || castCancelled || looked ? { stateHistory: ring, undoHold: null } : {}),
           ...(addTurn || retired ? { turnCheckpoints: nextTurnCheckpoints } : {}),
           // 3. Site-specific fields last, so an init/resume/restore reset wins
           //    over the history append above.
