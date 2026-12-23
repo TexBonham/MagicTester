@@ -54,6 +54,8 @@ interface AttackTargetPickerProps {
    */
   validTargetsByAttacker?: Record<string, AttackTarget[]>;
   selectedAttackers: ObjectId[];
+  /** How often the opener was pressed. Another press brings back a dialog that was moved aside. */
+  requests?: number;
   /**
    * The control that opened the picker. Cancel returns focus here even when the
    * activation never focused it (Safari does not focus a button on click);
@@ -103,6 +105,7 @@ export function AttackTargetPicker({
   validTargets,
   validTargetsByAttacker,
   selectedAttackers,
+  requests,
   openerRef,
   onConfirm,
   onCancel,
@@ -146,6 +149,10 @@ export function AttackTargetPicker({
       if (opener !== null && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, [openerRef]);
+  useLayoutEffect(() => {
+    setPeeked(false);
+    dialogRef.current?.focus({ preventScroll: true });
+  }, [requests]);
 
   const setAttackTargetAssignments = useUiStore(s => s.setAttackTargetAssignments);
   // These remain the player's draft, never inferred legality. Publishing the

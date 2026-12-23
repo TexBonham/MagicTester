@@ -18,6 +18,7 @@ import {
   buildPriorityWaitingFor,
   buildStackEntry,
 } from "../../../test/factories/gameStateFactory.ts";
+import { buildObjectMap, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 import { ActionButton } from "../ActionButton";
 
@@ -720,6 +721,96 @@ describe("ActionButton", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     expect(elsewhere).toHaveFocus();
+  });
+
+  describe("the attack target dialog after it was moved aside", () => {
+    const one = { type: "Player", data: 1 } as const;
+    const two = { type: "Player", data: 2 } as const;
+    const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+    const restoreTab = () => screen.queryByRole("button", { name: "Restore dialog" });
+
+    /** Attackers 100 and 101 are aimed at the first and the second opponent, and the dialog is aside. */
+    function aimAndMoveAside() {
+      const wf: WaitingFor = {
+        type: "DeclareAttackers",
+        data: {
+          player: 0,
+          valid_attacker_ids: [100, 101, 102],
+          valid_attack_targets: [one, two],
+          valid_attack_targets_by_attacker: { "100": [one, two], "101": [one, two], "102": [one, two] },
+        },
+      };
+      useGameStore.setState({
+        gameState: {
+          ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {},
+          players: buildPlayers([0, 1, 2]), seat_order: [0, 1, 2],
+          objects: buildObjectMap(...[100, 101, 102].map((id) => gameObjectFactory.withId(id).named("Goblin").creature(1, 1).ownedBy(0).build())),
+        },
+        waitingFor: wf,
+        legalActions: [],
+      });
+      useUiStore.setState({ selectedAttackers: [100, 101], blockerAssignments: new Map() });
+      vi.mocked(dispatchAction).mockClear();
+      render(<ActionButton />);
+      press("Confirm Attackers (2)");
+      press("Distribute");
+      press("Even Split All");
+      press("Move dialog out of the way");
+      expect(restoreTab()).toBeInTheDocument();
+    }
+
+    it("comes back on Confirm Attackers, every time, with the targets already chosen", () => {
+      aimAndMoveAside();
+
+      for (let time = 0; time < 2; time += 1) {
+        press("Confirm Attackers (2)");
+        expect(restoreTab()).not.toBeInTheDocument();
+        expect(screen.getByRole("dialog", { name: "Choose Attack Target" })).toHaveFocus();
+        expect(dispatchAction).not.toHaveBeenCalled();
+        if (time === 0) press("Move dialog out of the way");
+      }
+
+      press("Declare 2 Attackers");
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+        type: "DeclareAttackers", data: { attacks: [[100, one], [101, two]] },
+      });
+    });
+
+    it("comes back with the attackers selected now, and sends no other", () => {
+      aimAndMoveAside();
+      act(() => {
+        useUiStore.getState().toggleAttacker(100);
+        useUiStore.getState().toggleAttacker(102);
+      });
+
+      press("Confirm Attackers (2)");
+
+      expect(restoreTab()).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Assign 1 more" })).toBeDisabled();
+      press("Even Split All");
+      press("Declare 2 Attackers");
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+        type: "DeclareAttackers", data: { attacks: [[101, one], [102, two]] },
+      });
+    });
+
+    it.each([
+      ["Clear Attackers", () => press("Clear Attackers")],
+      ["deselecting the last attacker", () => act(() => useUiStore.setState({ selectedAttackers: [] }))],
+    ])("closes on %s, and the next attack starts without targets", (_, clear) => {
+      aimAndMoveAside();
+
+      clear();
+
+      expect(screen.queryByRole("dialog", { name: "Choose Attack Target" })).not.toBeInTheDocument();
+      expect(restoreTab()).not.toBeInTheDocument();
+      act(() => useUiStore.getState().toggleAttacker(100));
+      expect(screen.queryByRole("dialog", { name: "Choose Attack Target" })).not.toBeInTheDocument();
+      press("Confirm Attackers (1)");
+      press("Distribute");
+      expect(screen.getByRole("button", { name: "Assign 1 more" })).toBeDisabled();
+      expect(dispatchAction).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps a selected attacker with empty engine support unsubmitted", () => {

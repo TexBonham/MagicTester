@@ -174,8 +174,12 @@ export function ActionButton() {
   const [skipArmed, setSkipArmed] = useState<"attackers" | "blockers" | null>(null);
   const skipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Attack target picker visibility (multiplayer)
-  const [showTargetPicker, setShowTargetPicker] = useState(false);
+  // Attack target picker (multiplayer): how often it was asked for since it last closed, 0 while
+  // it is closed. Asking again brings back a dialog that the player moved aside.
+  const [targetPickerRequests, setTargetPickerRequests] = useState(0);
+  // With no attacker left to aim it closes: brought back, it would offer to declare none, and
+  // attackers selected later would open it by themselves.
+  if (targetPickerRequests > 0 && selectedAttackers.length === 0) setTargetPickerRequests(0);
   // The picker returns focus here on Cancel even when Safari's pointer
   // activation left the button unfocused.
   const confirmAttackersRef = useRef<HTMLButtonElement>(null);
@@ -277,7 +281,7 @@ export function ActionButton() {
 
   function handleConfirmAttackers() {
     if (isMultiTarget) {
-      setShowTargetPicker(true);
+      setTargetPickerRequests((requests) => requests + 1);
       return;
     }
     const attacks = buildAttacks(
@@ -290,7 +294,7 @@ export function ActionButton() {
       // selectable targets. Keep the complete selection in the picker rather
       // than silently sending a shortened declaration; only the engine decides
       // whether an eventual full declaration is accepted.
-      setShowTargetPicker(true);
+      setTargetPickerRequests((requests) => requests + 1);
       return;
     }
     dispatchAction({
@@ -300,7 +304,7 @@ export function ActionButton() {
   }
 
   function handleTargetPickerConfirm(attacks: [ObjectId, AttackTarget][]) {
-    setShowTargetPicker(false);
+    setTargetPickerRequests(0);
     dispatchAction({ type: "DeclareAttackers", data: { attacks } });
   }
 
@@ -627,14 +631,15 @@ export function ActionButton() {
         </div>
       )}
 
-      {showTargetPicker && (
+      {targetPickerRequests > 0 && (
         <AttackTargetPicker
           validTargets={validAttackTargets}
           validTargetsByAttacker={validAttackTargetsByAttacker}
           selectedAttackers={selectedAttackers}
+          requests={targetPickerRequests}
           openerRef={confirmAttackersRef}
           onConfirm={handleTargetPickerConfirm}
-          onCancel={() => setShowTargetPicker(false)}
+          onCancel={() => setTargetPickerRequests(0)}
         />
       )}
     </>
