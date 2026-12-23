@@ -1,5 +1,6 @@
 import { act, createRef } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState, TargetRef, WaitingFor } from "../../../adapter/types.ts";
@@ -70,7 +71,8 @@ describe("PlayerHud", () => {
 
   it("tags a solo practice game as practice once an undo went back past cards already seen", () => {
     useGameStore.setState({ soloPractice: true, practiceMarked: false });
-    render(<PlayerHud />);
+    // Solo practice adds the Solo chip, which can start another game.
+    render(<PlayerHud />, { wrapper: MemoryRouter });
     expect(screen.queryByText("Practice")).toBeNull();
 
     act(() => useGameStore.setState({ practiceMarked: true }));

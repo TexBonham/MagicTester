@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Treino solo",
+    "menu": "Solo",
     "yourDeck": "Seu deck",
     "opponents": "Oponentes",
     "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada e começam com {{life}} pontos de vida.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Embaralhar de novo",
       "title": "Recomeçar com o deck embaralhado de novo?",
-      "message": "Esta partida termina aqui e não poderá ser continuada."
+      "message": "Esta partida termina aqui e não poderá ser continuada.",
+      "failed": "Não foi possível descartar a partida anterior, então nenhuma nova começou. Toque em “Embaralhar de novo” outra vez."
     },
     "wrongCard": {
       "title": "Esta carta está errada",

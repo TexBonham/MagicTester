@@ -41,15 +41,16 @@ const BOARD = gameStateFactory
 const ENGINE_SAVE = '{"state":{"turn_number":7},"precast_shortcut_runtime":null}';
 
 function openDialog(exportPersistenceState = vi.fn(async () => ENGINE_SAVE)) {
-  setGameStoreForTest({ gameState: BOARD, adapter: buildEngineAdapterMock(BOARD, { exportPersistenceState }) });
-  render(<WrongCardDialog />);
+  setGameStoreForTest({ soloPractice: true, gameState: BOARD, adapter: buildEngineAdapterMock(BOARD, { exportPersistenceState }) });
+  const view = render(<WrongCardDialog />);
   act(() => useUiStore.getState().openWrongCardDialog());
-  return { exportPersistenceState };
+  return view;
 }
 
 const cardChoices = () => screen.getAllByRole("radio").map((radio) => radio.closest("label")!.textContent);
 const note = () => screen.getByRole("textbox", { name: "What went wrong? (optional)" });
 const save = () => screen.getByRole("button", { name: "Save report" });
+const toasts = () => [...useMultiplayerStore.getState().toasts.values()].map(({ message }) => message);
 const savedReports = async () => JSON.parse(await (await exportCardReports()).text()) as CardReport[];
 
 function stored(cardName: string): CardReport {
@@ -140,8 +141,7 @@ describe("WrongCardDialog", () => {
       state: ENGINE_SAVE,
     });
     expect(Date.parse(report.savedAt)).toBeGreaterThanOrEqual(before);
-    expect([...useMultiplayerStore.getState().toasts.values()].map(({ message }) => message))
-      .toEqual(["Report saved: Brainstorm"]);
+    expect(toasts()).toEqual(["Report saved: Brainstorm"]);
   });
 
   it("needs no note", async () => {
@@ -199,6 +199,50 @@ describe("WrongCardDialog", () => {
     await userEvent.click(save());
 
     await waitFor(async () => expect(await savedReports()).toMatchObject([{ card: "Forest", state: ENGINE_SAVE }]));
+  });
+
+  it("tells of a failed save even when the dialog was closed meanwhile", async () => {
+    let fail!: (error: Error) => void;
+    openDialog(vi.fn(() => new Promise<string>((_, reject) => { fail = reject; })));
+    await userEvent.click(screen.getByRole("radio", { name: "Forest" }));
+    await userEvent.click(save());
+    await userEvent.click(screen.getAllByRole("button", { name: "Close This card is wrong" })[0]);
+
+    act(() => fail(new Error("engine gone")));
+
+    await waitFor(() => expect(toasts()).toEqual(["The report wasn't saved. Try again."]));
+  });
+
+  it("leaves a dialog opened again alone when an earlier save finishes", async () => {
+    let finish!: (json: string) => void;
+    openDialog(vi.fn(async () => ENGINE_SAVE).mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; })));
+    await userEvent.click(screen.getByRole("radio", { name: "Forest" }));
+    await userEvent.click(save());
+    await userEvent.click(screen.getAllByRole("button", { name: "Close This card is wrong" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => useUiStore.getState().openWrongCardDialog());
+
+    act(() => finish(ENGINE_SAVE));
+
+    await waitFor(() => expect(toasts()).toEqual(["Report saved: Forest"]));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("does not come back in the next game when the page was left with it open", () => {
+    const { unmount } = openDialog();
+    unmount();
+
+    render(<WrongCardDialog />);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows only in solo practice", async () => {
+    openDialog();
+
+    act(() => useGameStore.setState({ soloPractice: false }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("downloads every report as one file", async () => {

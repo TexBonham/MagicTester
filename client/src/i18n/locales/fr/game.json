@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Entraînement en solo",
+    "menu": "Solo",
     "yourDeck": "Votre deck",
     "opponents": "Adversaires",
     "opponentsNote": "Ils posent un terrain à chaque tour, ne font rien d'autre et commencent à {{life}} points de vie.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Mélanger à nouveau",
       "title": "Recommencer avec un nouveau mélange ?",
-      "message": "Cette partie s'arrête ici et ne pourra pas être reprise."
+      "message": "Cette partie s'arrête ici et ne pourra pas être reprise.",
+      "failed": "L'ancienne partie n'a pas pu être supprimée : aucune nouvelle partie n'a été lancée. Appuyez à nouveau sur « Mélanger à nouveau »."
     },
     "wrongCard": {
       "title": "Cette carte est incorrecte",

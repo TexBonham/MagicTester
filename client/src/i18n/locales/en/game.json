@@ -1504,6 +1504,7 @@
   },
   "solo": {
     "title": "Solo Practice",
+    "menu": "Solo",
     "yourDeck": "Your deck",
     "opponents": "Opponents",
     "opponentsNote": "They play a land each turn, do nothing else, and start at {{life}} life.",
@@ -1529,7 +1530,8 @@
     "newShuffle": {
       "button": "New shuffle",
       "title": "Start over with a new shuffle?",
-      "message": "This game ends here and can't be continued."
+      "message": "This game ends here and can't be continued.",
+      "failed": "The old game couldn't be cleared, so no new one was started. Press New shuffle again."
     },
     "wrongCard": {
       "title": "This card is wrong",

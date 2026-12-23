@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MotionGlobalConfig } from "framer-motion";
+import { useEffect } from "react";
 import { get } from "idb-keyval";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -9,14 +10,20 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import type { GameState } from "../../adapter/types.ts";
 import { GAME_KEY_PREFIX } from "../../constants/storage.ts";
 import { FORMAT_DEFAULTS, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
-import { loadActiveGame, loadGame, saveActiveGame, saveGame } from "../../services/gamePersistence.ts";
+import type { LaunchDeckSnapshot } from "../../services/deckSubmission.ts";
+import * as persistence from "../../services/gamePersistence.ts";
 import { getGameStore } from "../../services/gamePersistenceStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { soloOpponentSeats } from "../../services/soloPractice.ts";
+import { keepSoloDeck, soloOpponentSeats } from "../../services/soloPractice.ts";
+import { useAppNotificationStore } from "../../stores/appToastStore.ts";
+import { UNDECLARED_COMBO } from "../../types/bracketEstimate.ts";
+import { ACTIVE_DECK_KEY, STORAGE_KEY_PREFIX } from "../../constants/storage.ts";
 import { gameStateFactory } from "../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../test/helpers/gameStoreHelpers.ts";
 import { GamePage } from "../GamePage.tsx";
+
+const { loadActiveGame, loadGame, saveActiveGame, saveGame } = persistence;
 
 vi.mock("../../providers/GameProvider.tsx", () => ({
   GameProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -49,9 +56,21 @@ const CHOOSING_HANDS = gameStateFactory
 
 /** A fresh id for each test: a game that was thrown away stays gone, whatever is saved under its id later. */
 let oldGame: string;
+/** The deck this game was dealt, and another one the player has made active since. */
+const DEALT: LaunchDeckSnapshot = {
+  name: "Dogs",
+  parsedDeck: { main: [{ name: "Plains", count: 99 }], sideboard: [], commander: ["Isamaru, Hound of Konda"] },
+  bracket: null,
+  combo: UNDECLARED_COMBO,
+  presentation: {},
+};
+const ACTIVE_NOW = { main: [{ name: "Mountain", count: 99 }], sideboard: [], commander: ["Krenko, Mob Boss"] };
+
 let route: ReturnType<typeof useLocation>;
 function RouteProbe() {
-  route = useLocation();
+  const location = useLocation();
+  // After the commit: until then the page on screen, and its buttons, belong to the game before.
+  useEffect(() => { route = location; }, [location]);
   return null;
 }
 
@@ -59,6 +78,9 @@ async function openGame(gameState: GameState, { soloPractice = true } = {}) {
   oldGame = crypto.randomUUID();
   await saveGame(oldGame, gameState);
   saveActiveGame({ id: oldGame, mode: "ai", difficulty: "Passive", aiSeats: soloOpponentSeats(3) });
+  keepSoloDeck(oldGame, DEALT);
+  localStorage.setItem(`${STORAGE_KEY_PREFIX}Goblins`, JSON.stringify(ACTIVE_NOW));
+  localStorage.setItem(ACTIVE_DECK_KEY, "Goblins");
   setGameStoreForTest({ gameId: oldGame, gameMode: "ai", gameState, soloPractice });
   render(
     <MemoryRouter initialEntries={[`/game/${oldGame}?${QUERY}`]}>
@@ -70,14 +92,22 @@ async function openGame(gameState: GameState, { soloPractice = true } = {}) {
   );
 }
 
-/** The game on screen after New shuffle: another id, and everything else as it was. */
-function newGameId(): string {
-  const [, id] = /^\/game\/(.+)$/.exec(route.pathname)!;
-  expect(id).not.toBe(oldGame);
-  return id;
+const gameOnScreen = () => /^\/game\/(.+)$/.exec(route.pathname)![1];
+
+/** The game on screen after New shuffle: it has another id. */
+async function newGameId(before = oldGame): Promise<string> {
+  await waitFor(() => expect(gameOnScreen()).not.toBe(before));
+  return gameOnScreen();
 }
 
-const newShuffle = () => screen.getByRole("button", { name: "New shuffle" });
+/** The board's Solo menu. The opening-hand panel, which covers the board, has a button of its own. */
+async function pressNewShuffle() {
+  // One chip for each layout of the board; the style sheet, which no test loads, shows one of them.
+  await userEvent.click(screen.getAllByRole("button", { name: "Solo" })[0]);
+  await userEvent.click(screen.getByRole("menuitem", { name: "New shuffle" }));
+}
+const openingHand = () => screen.getByRole("dialog", { name: "Review your opening hand" });
+const shuffleOpeningHand = () => userEvent.click(within(openingHand()).getByRole("button", { name: "New shuffle" }));
 
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
@@ -92,6 +122,8 @@ beforeEach(() => {
 afterEach(() => {
   MotionGlobalConfig.skipAnimations = false;
   cleanup();
+  vi.restoreAllMocks();
+  useAppNotificationStore.getState().clearNotification();
   act(() => useGameStore.getState().reset());
 });
 
@@ -99,77 +131,90 @@ describe("GamePage solo toolbar", () => {
   it("is not offered outside solo practice", async () => {
     await openGame(ON_TURN_THREE, { soloPractice: false });
 
-    expect(screen.queryByRole("button", { name: "New shuffle" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "This card is wrong" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Solo" })).toBeNull();
   });
 
   it("shuffles again at once, with the same deck and settings, while the opening hand is chosen", async () => {
     await openGame(CHOOSING_HANDS);
-    const panel = screen.getByRole("dialog", { name: "Review your opening hand" });
 
-    await userEvent.click(within(panel).getByRole("button", { name: "New shuffle" }));
+    await shuffleOpeningHand();
 
-    const id = newGameId();
+    const id = await newGameId();
     expect(route.search).toBe(`?${QUERY}`);
     expect(route.state).toEqual({
       formatConfig: CHOOSING_HANDS.format_config,
       freshAiGameId: id,
       aiSeats: soloOpponentSeats(3),
+      launchDeck: DEALT,
     });
   });
 
-  it("can be pressed again and again", async () => {
+  it("can be pressed again and again, and stays with the deck", async () => {
     await openGame(CHOOSING_HANDS);
-    const ids = new Set<string>();
+    const ids = [oldGame];
 
     for (let press = 0; press < 3; press += 1) {
-      await userEvent.click(screen.getAllByRole("button", { name: "New shuffle" })[0]);
-      ids.add(newGameId());
+      await shuffleOpeningHand();
+      ids.push(await newGameId(ids.at(-1)));
+      expect(route.state.launchDeck).toEqual(DEALT);
     }
 
-    expect(ids.size).toBe(3);
+    expect(new Set(ids).size).toBe(4);
   });
 
   it("asks first once the game is under way", async () => {
     await openGame(ON_TURN_THREE);
 
-    await userEvent.click(newShuffle());
-    const question = screen.getByRole("alertdialog");
-    expect(route.pathname).toBe(`/game/${oldGame}`);
-    await userEvent.click(within(question).getByRole("button", { name: "Cancel" }));
-
-    expect(route.pathname).toBe(`/game/${oldGame}`);
+    await pressNewShuffle();
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    expect(gameOnScreen()).toBe(oldGame);
     expect(await loadGame(oldGame)).not.toBeNull();
 
-    await userEvent.click(newShuffle());
+    await pressNewShuffle();
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "New shuffle" }));
 
-    newGameId();
+    await newGameId();
   });
 
   it("does not ask when the game has already ended", async () => {
     await openGame({ ...ON_TURN_THREE, waiting_for: { type: "GameOver", data: { winner: 0 } } });
 
-    await userEvent.click(newShuffle());
+    await pressNewShuffle();
 
-    newGameId();
+    await newGameId();
+  });
+
+  it("stays in the game and says so when the old game cannot be cleared", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await openGame(CHOOSING_HANDS);
+    vi.spyOn(IDBObjectStore.prototype, "delete").mockImplementation(() => {
+      throw new DOMException("", "UnknownError");
+    });
+
+    await shuffleOpeningHand();
+
+    await waitFor(() => expect(useAppNotificationStore.getState().notification?.title)
+      .toBe("The old game couldn't be cleared, so no new one was started. Press New shuffle again."));
+    expect(gameOnScreen()).toBe(oldGame);
   });
 
   it("leaves the new game to continue from the home page, not the unfinished one", async () => {
     await openGame(CHOOSING_HANDS);
 
-    await userEvent.click(screen.getAllByRole("button", { name: "New shuffle" })[0]);
+    await shuffleOpeningHand();
 
+    const id = await newGameId();
     expect(loadActiveGame()).toEqual({
-      id: newGameId(),
+      id,
       mode: "ai",
       difficulty: "Passive",
       aiSeats: soloOpponentSeats(3),
       formatConfig: CHOOSING_HANDS.format_config,
+      launchDeck: DEALT,
     });
     // Read from the store itself: `loadGame` would finish an unfinished clean-up.
     const stored = () => get(GAME_KEY_PREFIX + oldGame, getGameStore());
-    await waitFor(async () => expect(await stored()).toBeUndefined());
+    expect(await stored()).toBeUndefined();
     // An autosave that was still on its way does not bring the old game back.
     await saveGame(oldGame, CHOOSING_HANDS);
     expect(await stored()).toBeUndefined();

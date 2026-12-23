@@ -1,14 +1,23 @@
-import { cleanup, render } from "@testing-library/react";
+import "fake-indexeddb/auto";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { soloOpponentSeats } from "../../services/soloPractice";
+import { ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION, STORAGE_KEY_PREFIX } from "../../constants/storage";
+import { buildLegalAiDeckCatalog, type AiDeckCandidate } from "../../services/aiDeckCatalog";
+import { loadActiveGame } from "../../services/gamePersistence";
+import { soloDeckOf, soloOpponentSeats } from "../../services/soloPractice";
 import { clearActiveGame, saveActiveGame, useGameStore } from "../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
+import { UNDECLARED_COMBO } from "../../types/bracketEstimate";
 import { GameProvider, type GameProviderProps } from "../GameProvider";
 
 vi.mock("../../adapter/wasm-adapter", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../adapter/wasm-adapter")>(),
   getSharedAdapter: () => buildEngineAdapterMock(),
+}));
+vi.mock("../../services/aiDeckCatalog", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../services/aiDeckCatalog")>(),
+  buildLegalAiDeckCatalog: vi.fn(),
 }));
 vi.mock("../../audio/AudioManager", () => ({ audioManager: { setContext: vi.fn() } }));
 vi.mock("../../hooks/useGameplayPreferencesSync", () => ({ useGameplayPreferencesSync: () => {} }));
@@ -55,5 +64,70 @@ describe("GameProvider marks the session as solo practice", () => {
   it("not for a game with no AI seats", () => {
     render(game({ gameId: "hotseat", mode: "local" }));
     expect(solo()).toBe(false);
+  });
+});
+
+describe("GameProvider keeps the deck a solo game was dealt", () => {
+  const deck = (commander: string, land: string) => ({ main: [{ name: land, count: 99 }], sideboard: [], commander: [commander] });
+  const DOGS = deck("Isamaru, Hound of Konda", "Plains");
+  const GOBLINS = deck("Krenko, Mob Boss", "Mountain");
+  const ELVES = deck("Ezuri, Renegade Leader", "Forest");
+  const candidate = (name: string, parsed: typeof ELVES) => ({
+    id: `saved:${name}`, name, source: { type: "saved" }, deck: parsed,
+    coveragePct: null, archetype: null, bracket: null, declaredBracket: 3, comboDeclaration: UNDECLARED_COMBO,
+  }) as AiDeckCandidate;
+  const makeActive = (name: string) => localStorage.setItem(ACTIVE_DECK_KEY, name);
+  const record = (id: string) => saveActiveGame({ id, mode: "ai", difficulty: "Passive", aiSeats: SOLO_SEATS });
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Dogs`, JSON.stringify(DOGS));
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Goblins`, JSON.stringify(GOBLINS));
+    useGameStore.getState().reset();
+  });
+  afterEach(cleanup);
+
+  it("with the game's record, whatever deck is made active afterwards", async () => {
+    record("dogs");
+    makeActive("Dogs");
+    render(game({ gameId: "dogs" }));
+    await waitFor(() => expect(loadActiveGame()?.launchDeck).toMatchObject({ name: "Dogs", parsedDeck: DOGS }));
+
+    makeActive("Goblins");
+    expect(soloDeckOf("dogs")).toMatchObject({ name: "Dogs", parsedDeck: DOGS });
+  });
+
+  it("still knows it at the end of a continued game, when the record is gone", () => {
+    saveActiveGame({
+      id: "continued", mode: "ai", difficulty: "Passive", aiSeats: SOLO_SEATS,
+      launchDeck: { name: "Dogs", parsedDeck: DOGS, bracket: null, combo: UNDECLARED_COMBO, presentation: {} },
+    });
+    makeActive("Goblins");
+    render(game({ gameId: "continued" }));
+
+    clearActiveGame();
+
+    expect(soloDeckOf("continued")).toMatchObject({ name: "Dogs", parsedDeck: DOGS });
+  });
+
+  it("as the deck that was drawn, when the player asked for a random one", async () => {
+    vi.mocked(buildLegalAiDeckCatalog).mockResolvedValue({ candidates: [candidate("Elves", ELVES)], allCandidates: [] });
+    record("random");
+    makeActive(RANDOM_DECK_SELECTION);
+    render(game({ gameId: "random" }));
+
+    await waitFor(() => expect(soloDeckOf("random")).toMatchObject({ name: "Elves", parsedDeck: ELVES, bracket: 3 }));
+  });
+
+  it("but not for a normal AI game", async () => {
+    vi.mocked(buildLegalAiDeckCatalog).mockResolvedValue({ candidates: [candidate("Elves", ELVES)], allCandidates: [] });
+    saveActiveGame({ id: "normal", mode: "ai", difficulty: "Medium", aiSeats: NORMAL_SEATS });
+    makeActive("Dogs");
+    render(game({ gameId: "normal" }));
+    await waitFor(() => expect(buildLegalAiDeckCatalog).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(soloDeckOf("normal")).toBeUndefined();
+    expect(loadActiveGame()).not.toHaveProperty("launchDeck");
   });
 });

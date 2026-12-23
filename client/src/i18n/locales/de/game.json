@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Solo-Training",
+    "menu": "Solo",
     "yourDeck": "Dein Deck",
     "opponents": "Gegner",
     "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun sonst nichts und beginnen mit {{life}} Lebenspunkten.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Neu mischen",
       "title": "Mit neu gemischtem Deck von vorn beginnen?",
-      "message": "Diese Partie endet hier und kann nicht fortgesetzt werden."
+      "message": "Diese Partie endet hier und kann nicht fortgesetzt werden.",
+      "failed": "Die alte Partie konnte nicht verworfen werden, daher wurde keine neue gestartet. Wähle noch einmal „Neu mischen“."
     },
     "wrongCard": {
       "title": "Diese Karte ist falsch",

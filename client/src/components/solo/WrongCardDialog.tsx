@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject, GameState } from "../../adapter/types";
@@ -10,9 +10,12 @@ import {
   saveCardReport,
 } from "../../services/cardReports";
 import { downloadBlob } from "../../services/fileDownload";
+import { getPlayerId } from "../../hooks/usePlayerId";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
 import { useUiStore } from "../../stores/uiStore";
+import { isObjectReportableToViewer } from "../../viewmodel/gameStateView";
+import { reportIdentity } from "../../viewmodel/reportIdentity";
 import { menuButtonClass } from "../menu/buttonStyles";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ModalPanelShell } from "../ui/ModalPanelShell";
@@ -28,8 +31,11 @@ export function WrongCardDialog({
   returnFocusRef?: RefObject<HTMLElement | SVGElement | null>;
 }) {
   const { t } = useTranslation("game");
-  const open = useUiStore((s) => s.wrongCardDialogOpen);
+  const soloPractice = useGameStore((s) => s.soloPractice);
+  const open = useUiStore((s) => s.wrongCardDialogOpen) && soloPractice;
   const close = useUiStore((s) => s.closeWrongCardDialog);
+  // Left open, it must not come back in the next game.
+  useEffect(() => close, [close]);
 
   return (
     <ModalPanelShell
@@ -47,18 +53,17 @@ export function WrongCardDialog({
   );
 }
 
-/** An emblem's own name is only "Emblem"; the card that made it is the one to fix. */
-function cardName(object: GameObject): string {
-  return object.emblem_source?.name ?? object.name;
-}
-
-/** The engine says which objects this player may see; cards on a library are not in play for a report. */
-function isInSight(object: GameObject | undefined): object is GameObject {
-  return object !== undefined && object.zone !== "Library" && object.display_visible_to_viewer === true;
+/** Whether the player sees this card in the game. A library is not a place they look at. */
+function isInSight(gameState: GameState, object: GameObject): boolean {
+  return object.zone !== "Library" && isObjectReportableToViewer(gameState, object, getPlayerId());
 }
 
 function cardsInSight(gameState: GameState): string[] {
-  const names = new Set(Object.values(gameState.objects).filter(isInSight).map(cardName));
+  const names = new Set(
+    Object.values(gameState.objects)
+      .filter((object) => isInSight(gameState, object))
+      .map((object) => reportIdentity(object).name),
+  );
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
@@ -67,7 +72,7 @@ function cardAtHand(gameState: GameState): string | null {
   const { selectedObjectId, inspectedObjectId } = useUiStore.getState();
   const id = selectedObjectId ?? inspectedObjectId;
   const object = id === null ? undefined : gameState.objects[id];
-  return isInSight(object) ? cardName(object) : null;
+  return object && isInSight(gameState, object) ? reportIdentity(object).name : null;
 }
 
 /** The game as it stands now. It plays on behind the dialog, so this is read when the dialog opens. */
@@ -99,6 +104,14 @@ function WrongCardForm({ onSaved }: { onSaved: () => void }) {
   const countReports = useCallback(() => countCardReports().then(setReportCount, () => {}), []);
   useEffect(() => void countReports(), [countReports]);
 
+  // The player may close the dialog, or close it and open it again, while a report is being saved.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const stillOpen = () => mounted.current && useUiStore.getState().wrongCardDialogOpen;
+
   const query = filter.trim().toLowerCase();
   // The chosen card stays in the list, so the player always sees what they are about to report.
   const shown = cards.filter((name) => name === card || name.toLowerCase().includes(query));
@@ -114,8 +127,12 @@ function WrongCardForm({ onSaved }: { onSaved: () => void }) {
       });
       await saveCardReport({ card, turn: moment.turn, note: note.trim(), savedAt: new Date().toISOString(), state });
       useMultiplayerStore.getState().showToast(t("solo.wrongCard.saved", { card }));
-      onSaved();
+      if (stillOpen()) onSaved();
     } catch (error) {
+      if (!stillOpen()) {
+        useMultiplayerStore.getState().showToast(t("solo.wrongCard.saveFailed"));
+        return;
+      }
       setProblem(isStorageFull(error) ? "storageFull" : "saveFailed");
       setSaving(false);
     }

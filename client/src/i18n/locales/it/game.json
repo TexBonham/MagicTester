@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Allenamento in solitaria",
+    "menu": "Solo",
     "yourDeck": "Il tuo mazzo",
     "opponents": "Avversari",
     "opponentsNote": "Giocano una terra ogni turno, non fanno altro e iniziano con {{life}} punti vita.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Rimescola",
       "title": "Ricominciare con un nuovo mescolamento?",
-      "message": "Questa partita finisce qui e non potrà essere ripresa."
+      "message": "Questa partita finisce qui e non potrà essere ripresa.",
+      "failed": "Non è stato possibile eliminare la vecchia partita, quindi non ne è iniziata una nuova. Premi di nuovo «Rimescola»."
     },
     "wrongCard": {
       "title": "Questa carta è sbagliata",

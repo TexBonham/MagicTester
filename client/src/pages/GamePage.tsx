@@ -1486,7 +1486,7 @@ function GamePageContent({
   // would no longer hold its controls; the saved scale is left alone.
   const [railMaxScale, setRailMaxScale] = useState(Infinity);
   const playerHud = useMemo(
-    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} soloToolbar={<SoloToolbar />} />,
+    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
     [sideControlsHost, railMaxScale],
   );
 
@@ -2449,7 +2449,11 @@ function GamePageContent({
                 <MobilePhaseChip compact />
                 {isMobile && <PriorityModeChip />}
               </div>
-              <HandBadge className="w-full" />
+              {/* The row above reaches the action column on a narrow phone, so the Solo chip goes here. */}
+              <div data-tap-through className="flex items-center gap-1.5">
+                <HandBadge className="min-w-0 grow" />
+                <SoloToolbar />
+              </div>
               <DayNightBadge />
             </div>
             {/* With nothing to summarize the row takes no gap on a phone either. */}
@@ -2499,6 +2503,7 @@ function GamePageContent({
                 {!slimBar && !isMobile && (
                   <div className="flex justify-end">
                     <PriorityModeChip />
+                    <SoloToolbar />
                   </div>
                 )}
                 <ActionButton />
@@ -3235,9 +3240,9 @@ interface MulliganPanelProps {
   dealing?: boolean;
 }
 
-/** In the corner of the panel's header, so a solo player can shuffle again before the hand is even dealt out. */
-const MULLIGAN_NEW_SHUFFLE_CLASS =
-  "phone-hit absolute right-3 top-2 flex items-center gap-1.5 rounded-[10px] border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/8 hover:text-white lg:right-7 lg:top-3";
+/** The look of the panel's Mulligan button. */
+const NEW_SHUFFLE_CLASS =
+  "rounded-[10px] border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/8 hover:text-white touch-phone:min-h-11 lg:min-h-11 lg:rounded-[16px] lg:px-5 lg:py-3 lg:text-base";
 
 function MulliganPanel({
   eyebrow,
@@ -3305,12 +3310,13 @@ function MulliganPanel({
               <div inert={dealing} className="flex flex-1 flex-col px-2 py-2 lg:px-5 lg:py-5 [@media(min-width:640px)]:pr-[1.75rem] [@media(min-width:640px)]:pointer-coarse:pr-[max(36px,1.75rem_+_8px)]">{children}</div>
 
               {footer && (
-                <div inert={dealing} className="border-t border-white/10 bg-black/15 px-3 py-2 lg:px-6 lg:py-4">
-                  {footer}
+                <div className="flex flex-wrap items-center gap-2 border-t border-white/10 bg-black/15 px-3 py-2 lg:gap-3 lg:px-6 lg:py-4">
+                  {/* Outside the inert part: a solo player can shuffle again before the hand has been dealt out. */}
+                  {soloPractice && <NewShuffleButton className={NEW_SHUFFLE_CLASS} />}
+                  <div inert={dealing} className="grow">{footer}</div>
                 </div>
               )}
             </div>
-            {soloPractice && <NewShuffleButton className={MULLIGAN_NEW_SHUFFLE_CLASS} />}
             <PeekTab
               direction={isNarrow ? "bottom" : "right"}
               placement="mulligan"

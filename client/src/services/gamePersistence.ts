@@ -19,6 +19,7 @@ import {
 } from "./multiplayerSession";
 import { sameFullSessionKey } from "./fullSessionKey";
 import { ACTIVE_GAME_CHANGED_EVENT, notifyActiveGameChange } from "./activeGameChange";
+import type { LaunchDeckSnapshot } from "./deckSubmission";
 import type { P2PSessionKey } from "./p2pSession";
 import type { DraftRoomHostAdmission } from "../network/draftProtocol";
 import { isValidP2PTerminalResult, loadP2PTerminalResult, type P2PTerminalResult } from "./p2pTerminalResult";
@@ -87,6 +88,8 @@ export interface ActiveGameMeta {
   pile?: string;
   /** The launch URL's `first` param; absent = random. */
   first?: "play" | "draw";
+  /** The deck a solo practice game was dealt, for a new shuffle of the same deck (`services/soloPractice`). */
+  launchDeck?: LaunchDeckSnapshot;
 }
 
 /**

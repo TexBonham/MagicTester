@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Trening solo",
+    "menu": "Solo",
     "yourDeck": "Twoja talia",
     "opponents": "Przeciwnicy",
     "opponentsNote": "Co turę zagrywają jeden ląd, nie robią nic więcej i zaczynają z {{life}} punktami życia.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Przetasuj od nowa",
       "title": "Zacząć od nowa z przetasowaną talią?",
-      "message": "Ta gra się zakończy i nie będzie można do niej wrócić."
+      "message": "Ta gra się zakończy i nie będzie można do niej wrócić.",
+      "failed": "Nie udało się usunąć poprzedniej gry, więc nowa się nie rozpoczęła. Naciśnij ponownie „Przetasuj od nowa”."
     },
     "wrongCard": {
       "title": "Ta karta działa źle",

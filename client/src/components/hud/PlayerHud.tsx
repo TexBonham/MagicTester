@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useLayoutEffect, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -41,8 +41,6 @@ interface PlayerHudProps {
   sideControlsHost?: HTMLDivElement | null;
   /** The cap on the rail's drawn scale, which the docked buttons counter. */
   railMaxScale?: number;
-  /** Solo practice's buttons, shown beside Undo. */
-  soloToolbar?: ReactNode;
 }
 
 /** The narrowest slot, in HUD px, whose widest bar leaves the side buttons their
@@ -112,7 +110,7 @@ function useMovableNode(target: HTMLElement | null | undefined) {
   return node;
 }
 
-export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity, soloToolbar }: PlayerHudProps) {
+export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
@@ -264,7 +262,6 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity, solo
       }`}
     >
       <SandboxLifeCorrection />
-      {soloToolbar}
       <UndoButton />
     </div>
   );

@@ -47,7 +47,7 @@ import { pickRandomDeckCandidate } from "../services/randomDeckSelection";
 import { withCatalogSavedNames } from "../services/randomPoolSelection";
 import { cedhSeatProblem, pickAiSeatDecks, resolveRandomDrawPool } from "../services/aiRandomPool";
 import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from "../services/localAiSeatPlan";
-import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice } from "../services/soloPractice";
+import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, soloDeckOf } from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
 import { CEDH_DIFFICULTY, effectiveAiDifficulty } from "../services/cedhLock";
@@ -591,6 +591,8 @@ export async function buildLocalAiDeckList(
   seats: readonly LocalAiSeatPlan[],
   launchDeck?: LaunchDeckSnapshot,
   localSleeves?: GameSleeveBindings,
+  /** Told which deck was drawn for the player's Random pick. */
+  onPlayerPick?: (pick: AiDeckCandidate) => void,
 ): Promise<DeckListPayload> {
   const presentation = launchDeck?.presentation ?? (deck && !(formatConfig && formatSuppliesDeck(formatConfig.format))
     ? captureActiveDeckSleeve()
@@ -785,6 +787,7 @@ export async function buildLocalAiDeckList(
     playerDeck = playerPick.deck;
     playerDeclarations = candidateDeclarations(playerPick);
     excludeIds.add(playerPick.id);
+    onPlayerPick?.(playerPick);
   }
 
   const picks = pickAiSeatDecks({
@@ -1079,9 +1082,11 @@ export function GameProvider({
       && nativeEngineKey !== null;
     setGameMode(mode);
     // Decided here, once for the session: the stored record of the seats is cleared when the game ends.
-    useGameStore.setState({
-      soloPractice: mode === "ai" && isSoloPractice(launchedAiSeats(gameId, launchAiSeats) ?? []),
-    });
+    const soloPractice = mode === "ai" && isSoloPractice(launchedAiSeats(gameId, launchAiSeats) ?? []);
+    useGameStore.setState({ soloPractice });
+    // So is the record of its deck, which a new shuffle or a rematch deals again.
+    const ownDeck = launchDeck ?? (soloPractice ? soloDeckOf(gameId) : undefined);
+    if (soloPractice && ownDeck) keepSoloDeck(gameId, ownDeck);
     setEngineMode(mode === "ai" ? (shouldUseNativeAi ? null : "wasm") : null);
 
     const isOnline = mode === "online" || mode === "spectate";
@@ -1944,11 +1949,11 @@ export function GameProvider({
       };
     }
 
-    const activeDeckName = launchDeck ? launchDeck.name : localStorage.getItem(ACTIVE_DECK_KEY);
+    const activeDeckName = ownDeck ? ownDeck.name : localStorage.getItem(ACTIVE_DECK_KEY);
     const randomPlayerDeck = isRandomDeckSelection(activeDeckName);
     const suppliesDeck = formatConfig ? formatSuppliesDeck(formatConfig.format) : false;
     const suppliedPile = pileSourceFromParam(pile);
-    const localSelection = launchDeck ?? (suppliesDeck
+    const localSelection = ownDeck ?? (suppliesDeck
       ? captureLaunchDeck(suppliedPile.type === "SavedDeck" ? suppliedPile.name : null, null)
       : {
           name: activeDeckName,
@@ -1960,6 +1965,7 @@ export function GameProvider({
     activateGameSleeve(gameId);
     const buildLocalDeckList = async () => {
       const localSleeves: GameSleeveBindings = { 0: localSelection.localSleeve };
+      let dealtDeck: LaunchDeckSnapshot = localSelection;
       const list = await buildLocalAiDeckList(
         tRef.current,
         randomPlayerDeck ? null : (localSelection.parsedDeck ?? EMPTY_PARSED_DECK),
@@ -1972,8 +1978,14 @@ export function GameProvider({
         resolveLocalAiSeatPlan(gameId, playerCount ?? 2, launchAiSeats),
         localSelection,
         localSleeves,
+        ({ name, deck, declaredBracket, comboDeclaration }) => {
+          dealtDeck = { ...localSelection, name, parsedDeck: deck, bracket: declaredBracket, combo: comboDeclaration };
+        },
       );
-      if (!cancelled) activateGameSleeve(gameId, localSleeves);
+      if (!cancelled) {
+        activateGameSleeve(gameId, localSleeves);
+        if (soloPractice) keepSoloDeck(gameId, dealtDeck);
+      }
       return list;
     };
 

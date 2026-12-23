@@ -8,6 +8,7 @@ import { PriorityModeChip } from "../controls/PriorityModeChip.tsx";
 import { HandBadge } from "../hand/HandBadge.tsx";
 import { DayNightBadge } from "../hud/HudBadges.tsx";
 import { TurnStatusLine } from "../hud/TurnStatusLine.tsx";
+import { SoloToolbar } from "../solo/SoloToolbar.tsx";
 import { MayTriggerAutoChoiceList } from "./MayTriggerAutoChoiceList.tsx";
 import { PriorityYieldList } from "./PriorityYieldList.tsx";
 
@@ -59,11 +60,13 @@ export function ActionRailStatusRow({ playerHud }: ActionRailStatusRowProps) {
         <>
           <MobilePhaseChip compact />
           <PriorityModeChip />
+          <SoloToolbar />
         </>
       ) : (
         <div data-tap-through className="flex shrink-0 items-center gap-1.5 lg:hidden">
           <MobilePhaseChip compact={isMobile} />
           {isMobile && <PriorityModeChip />}
+          {isMobile && <SoloToolbar />}
         </div>
       )}
       {/* One width on the desktop, so a longer name moves no chip. */}

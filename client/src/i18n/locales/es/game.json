@@ -1463,6 +1463,7 @@
   },
   "solo": {
     "title": "Práctica en solitario",
+    "menu": "Solo",
     "yourDeck": "Tu mazo",
     "opponents": "Oponentes",
     "opponentsNote": "Juegan una tierra cada turno, no hacen nada más y empiezan con {{life}} vidas.",
@@ -1488,7 +1489,8 @@
     "newShuffle": {
       "button": "Barajar de nuevo",
       "title": "¿Empezar de nuevo con otra mezcla?",
-      "message": "Esta partida termina aquí y no se podrá continuar."
+      "message": "Esta partida termina aquí y no se podrá continuar.",
+      "failed": "No se ha podido descartar la partida anterior, así que no se ha empezado otra. Pulsa «Barajar de nuevo» otra vez."
     },
     "wrongCard": {
       "title": "Esta carta está mal",

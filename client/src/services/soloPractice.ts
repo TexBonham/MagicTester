@@ -5,7 +5,8 @@ import { ACTIVE_DECK_KEY, isRandomDeckSelection, touchDeckPlayed } from "../cons
 import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
 import { launchAiGame } from "./aiGameLaunch";
 import type { ParsedDeck } from "./deckParser";
-import type { AiSeatMeta } from "./gamePersistence";
+import type { LaunchDeckSnapshot } from "./deckSubmission";
+import { loadActiveGame, saveActiveGame, type AiSeatMeta } from "./gamePersistence";
 import { withSavedDeckLibraryOrSkip } from "./savedDeckTransaction";
 
 /** Marks an AI seat that plays `SOLO_OPPONENT_DECK` instead of a deck from the catalog. */
@@ -38,6 +39,27 @@ export function soloOpponentSeats(opponents: number): AiSeatMeta[] {
 /** Whether these AI seats, as launched or as planned, are those of a solo practice game. */
 export function isSoloPractice(seats: readonly Pick<AiSeatMeta, "deckId">[]): boolean {
   return seats.length > 0 && seats.every((seat) => seat.deckId === SOLO_OPPONENT_DECK_ID);
+}
+
+// The game's record is cleared when the game ends, and its deck is needed after that, for a rematch.
+let dealt: { gameId: string; deck: LaunchDeckSnapshot } | undefined;
+
+/**
+ * Remember the deck this solo game was dealt, here and in the game's record. The active deck cannot
+ * stand in for it: a Random pick is drawn again at each start, and the player can make another deck
+ * active before they continue this game.
+ */
+export function keepSoloDeck(gameId: string, deck: LaunchDeckSnapshot): void {
+  dealt = { gameId, deck };
+  const active = loadActiveGame();
+  if (active?.id === gameId) saveActiveGame({ ...active, launchDeck: deck });
+}
+
+/** The deck this solo game was dealt, when it is known. */
+export function soloDeckOf(gameId: string): LaunchDeckSnapshot | undefined {
+  if (dealt?.gameId === gameId) return dealt.deck;
+  const active = loadActiveGame();
+  return active?.id === gameId ? active.launchDeck : undefined;
 }
 
 /**

@@ -82,6 +82,23 @@ describe("card reports", () => {
     expect(await exported(reports)).toEqual([report("Sol Ring")]);
   });
 
+  it("opens the storage again after the browser refused to open it once", async () => {
+    const reports = await reloaded();
+    vi.spyOn(indexedDB, "open").mockImplementationOnce(() => {
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => {
+        Object.defineProperty(request, "error", { value: new DOMException("", "UnknownError") });
+        request.onerror?.(new Event("error"));
+      });
+      return request;
+    });
+
+    await expect(reports.saveCardReport(report("Sol Ring"))).rejects.toThrow();
+    await reports.saveCardReport(report("Sol Ring"));
+
+    expect(await reports.countCardReports()).toBe(1);
+  });
+
   it("does not take another failure for a full storage", async () => {
     const reports = await reloaded();
     expect(reports.isStorageFull(new DOMException("", "InvalidStateError"))).toBe(false);

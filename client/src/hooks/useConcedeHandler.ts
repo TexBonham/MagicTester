@@ -95,10 +95,12 @@ function releaseCommanderPodState(): void {
 
 const leaving = new Set<string>();
 
-function discardFailed(error: unknown): void {
+type DiscardFailedMessage = "game:gameProvider.toasts.concedeDiscardFailed" | "game:solo.newShuffle.failed";
+
+function discardFailed(error: unknown, message: DiscardFailedMessage = "game:gameProvider.toasts.concedeDiscardFailed"): void {
   console.error("[useConcedeHandler] could not discard the saved game:", error);
   useAppNotificationStore.getState().showNotification({
-    title: i18n.t("game:gameProvider.toasts.concedeDiscardFailed"), description: "",
+    title: i18n.t(message), description: "",
   });
 }
 
@@ -114,7 +116,7 @@ function useExitOwner(gameId: string | null) {
 }
 
 /** Result and board-review exits finish a failed discard without conceding twice. */
-export function useExitAfterConcede(gameId: string | null) {
+export function useExitAfterConcede(gameId: string | null, failedMessage?: DiscardFailedMessage) {
   const owner = useExitOwner(gameId);
   return (exit: () => void) => {
     if (gameId && leaving.has(gameId)) return;
@@ -123,7 +125,7 @@ export function useExitAfterConcede(gameId: string | null) {
     leaving.add(gameId);
     void clearGameStrict(gameId).then(() => {
       if (current && !current.signal.aborted) exit();
-    }, discardFailed).finally(() => leaving.delete(gameId));
+    }, (error: unknown) => discardFailed(error, failedMessage)).finally(() => leaving.delete(gameId));
   };
 }
 

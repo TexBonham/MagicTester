@@ -19,6 +19,7 @@ import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { PhaseBarTiles, PhaseCurrentTile, PhaseTickTrack, PHASE_TILE_ORDER } from "../controls/PhaseStopBar.tsx";
 import { PriorityModeChip } from "../controls/PriorityModeChip.tsx";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
+import { SoloToolbar } from "../solo/SoloToolbar.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 import {
   HUD_ACTIVE_TURN_CLASSES,
@@ -580,6 +581,7 @@ export function PlayerBar({
         )}
         <div className={`ml-auto flex shrink-0 items-center ${tight ? "touch-tablet:pl-0.5" : ""}`}>
           <PriorityModeChip />
+          <SoloToolbar />
         </div>
         </div>
       </div>

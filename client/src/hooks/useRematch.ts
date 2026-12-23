@@ -1,14 +1,15 @@
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { PASSIVE_DIFFICULTY } from "../constants/ai";
 import { loopDetectionModeToQuery } from "../game/loopDetectionMode";
-import { soloOpponentSeats } from "../services/soloPractice";
+import { keepSoloDeck, soloDeckOf, soloOpponentSeats } from "../services/soloPractice";
 import { saveActiveGame, useGameStore } from "../stores/gameStore";
 
 /** Starts the game on this route again, with the same setup, under a new game id. */
 export function useRematch(mode: string | null): () => void {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { id: gameId } = useParams<{ id: string }>();
 
   return () => {
     const { gameState } = useGameStore.getState();
@@ -33,13 +34,18 @@ export function useRematch(mode: string | null): () => void {
       else params.delete("loop");
     }
     const formatConfig = gameState?.format_config;
-    // A solo game hands over its do-nothing opponents: without them the new
-    // game would seat the opponents remembered for normal AI games. It also
-    // takes over the resume pointer, so the home page continues the new game.
+    // A solo game hands over its do-nothing opponents and the deck it was
+    // dealt: without them the new game would seat the opponents remembered for
+    // normal AI games and deal whichever deck is active now. It also takes over
+    // the resume pointer, so the home page continues the new game.
     const soloSeats = difficulty === PASSIVE_DIFFICULTY
       ? soloOpponentSeats(Number(searchParams.get("players") ?? 2) - 1)
       : undefined;
-    if (soloSeats) saveActiveGame({ id: newId, mode: "ai", difficulty, aiSeats: soloSeats, formatConfig });
+    const launchDeck = soloSeats && gameId ? soloDeckOf(gameId) : undefined;
+    if (soloSeats) {
+      saveActiveGame({ id: newId, mode: "ai", difficulty, aiSeats: soloSeats, formatConfig });
+      if (launchDeck) keepSoloDeck(newId, launchDeck);
+    }
     // `format` names the format but carries none of its edited knobs, and the
     // saved active-game record is keyed to the game id we are leaving — so a
     // custom starting life would revert to the format default here. Hand over
@@ -50,6 +56,7 @@ export function useRematch(mode: string | null): () => void {
         formatConfig,
         freshAiGameId: mode === "ai" ? newId : undefined,
         ...(soloSeats && { aiSeats: soloSeats }),
+        ...(launchDeck && { launchDeck }),
       },
     });
   };
