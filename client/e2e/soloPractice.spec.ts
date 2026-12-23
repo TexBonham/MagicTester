@@ -5,6 +5,7 @@
 // The decks are a one-mana commander and basic lands, so every opening hand can play a land and cast a spell.
 /// <reference lib="dom" />
 /// <reference lib="es2024.promise" />
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import type { GameState, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
@@ -27,6 +28,9 @@ function cardDatabase(): Record<string, unknown> {
   return cards;
 }
 
+/** The app's card data: under its own name for each content in the solo download, under one name in a plain build. */
+const CARD_DATA = /\/card-data(-[0-9a-f]{16})?\.json$/;
+
 const DOGS = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains";
 const DOGS_WITH_UNSUPPORTED = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n1 Planar Nexus\n98 Plains";
 const PLAYER = 0;
@@ -37,7 +41,7 @@ async function openHome(page: Page, animationSpeedMultiplier = 0) {
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   if (!process.env.SOLO_APP_CARDS) {
     const cards = cardDatabase();
-    await page.route("**/card-data.json", (route) => route.fulfill({ json: cards }));
+    await page.route(CARD_DATA, (route) => route.fulfill({ json: cards }));
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript((animationSpeedMultiplier) => {
@@ -534,5 +538,38 @@ test.describe("in a browser that allows service workers", () => {
     await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.scope), { timeout: 30_000 })
       .toBe(new URL("/", page.url()).href);
     expect(pageErrors.filter((text) => text.includes("Service worker"))).toEqual([]);
+  });
+
+  // The service worker keeps the card data for a month and does not ask for it again.
+  test("the app takes its own card data, whatever the download before it left in the browser", async ({ page }) => {
+    test.skip(!process.env.SOLO_APP_CARDS, "Only the solo download is built with card data.");
+    const asked: string[] = [];
+    page.on("request", (request) => { if (CARD_DATA.test(request.url())) asked.push(new URL(request.url()).pathname); });
+    const kept = () => page.evaluate(async () => (await (await caches.open("card-database")).keys()).length);
+    await openHome(page);
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null), { timeout: 60_000 }).toBe(true);
+    await page.reload();
+    await expect.poll(kept, { timeout: 60_000 }).toBe(1);
+
+    // As the first download left it, whose card data had one name for good, and as a later one does.
+    const older = JSON.stringify({ forest: { name: "Forest" } });
+    const olderNames = ["/card-data.json", `/card-data-${createHash("sha256").update(older).digest("hex").slice(0, 16)}.json`];
+    await page.evaluate(async ({ older, olderNames }) => {
+      const cache = await caches.open("card-database");
+      for (const request of await cache.keys()) await cache.delete(request);
+      for (const name of olderNames) await cache.put(name, new Response(older, { headers: { "Content-Type": "application/json" } }));
+    }, { older, olderNames });
+    asked.length = 0;
+    await page.reload();
+    await expect.poll(() => asked.length, { timeout: 60_000 }).toBeGreaterThan(0);
+
+    const received = await page.evaluate(async (name) => {
+      const digest = await crypto.subtle.digest("SHA-256", await (await fetch(name)).arrayBuffer());
+      return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    }, asked[0]);
+    const inTheDownload = createHash("sha256").update(readFileSync(new URL(`../dist${asked[0]}`, import.meta.url))).digest("hex");
+    expect(received).toBe(inTheDownload);
+    // Named after its content, so what this download leaves in the browser is not taken for the next one's either.
+    expect(asked[0]).toBe(`/card-data-${inTheDownload.slice(0, 16)}.json`);
   });
 });

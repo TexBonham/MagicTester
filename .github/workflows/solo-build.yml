@@ -118,6 +118,14 @@ jobs:
           CARGO_BUILD_JOBS: "1"
         run: |
           [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          # The app's service worker keeps the card data under its name, so a new
+          # download needs a new name. The build then drops the copy without one.
+          cards=(client/public/card-data-????????????????.json)
+          if [ "${#cards[@]}" -ne 1 ] || [ ! -s "${cards[0]}" ]; then
+            echo "::error title=App build::Expected one card-data-<hash>.json, found: ${cards[*]}"
+            exit 1
+          fi
+          export CARD_DATA_URL="/$(basename "${cards[0]}")"
           ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
 
       - name: Say how much memory the build needed
@@ -231,7 +239,8 @@ jobs:
       - name: Add the starter and licenses
         run: |
           cp packaging/solo/start.bat LICENSE-MIT LICENSE-APACHE NOTICE phase-solo/
-          for f in start.bat solo-lab.exe LICENSE-MIT LICENSE-APACHE NOTICE app/index.html app/card-data.json; do
+          cards=(phase-solo/app/card-data-????????????????.json)
+          for f in start.bat solo-lab.exe LICENSE-MIT LICENSE-APACHE NOTICE app/index.html "app/$(basename "${cards[0]}")"; do
             test -s "phase-solo/$f" || { echo "::error::$f is missing from the package"; exit 1; }
           done
 
