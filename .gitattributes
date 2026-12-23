@@ -10,3 +10,6 @@
 *.tsx  text eol=lf
 *.js   text eol=lf
 *.sh   text eol=lf
+
+# Windows runs batch files with its own line endings.
+*.bat  text eol=crlf

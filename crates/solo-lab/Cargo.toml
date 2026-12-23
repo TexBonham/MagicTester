@@ -1,0 +1,21 @@
+[package]
+name = "solo-lab"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Serves the phase.rs web app on your own computer for solo deck testing"
+
+[[bin]]
+name = "solo-lab"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time", "fs"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
