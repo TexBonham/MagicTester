@@ -37,7 +37,7 @@ use crate::combat_ai::{
     choose_attackers_with_targets_with_profile_and_deadline_and_threat, choose_blocker_declaration,
     AttackTargetingContext, CombatLookahead,
 };
-use crate::config::{AiConfig, PlannerMode, ThreatAwareness};
+use crate::config::{AiConfig, AiDifficulty, PlannerMode, ThreatAwareness};
 use crate::context::AiContext;
 use crate::eval;
 use crate::features::DeckFeatures;
@@ -250,6 +250,7 @@ fn lowest_value_issued_sacrifice<'a>(
 /// Choose the best action for the AI player given the current game state.
 ///
 /// - For 0 or 1 legal actions, returns immediately.
+/// - For Passive, refuses whatever can be refused and otherwise acts as VeryEasy.
 /// - For DeclareAttackers/DeclareBlockers, delegates to combat AI.
 /// - For VeryEasy/Easy (search disabled), uses heuristic scoring + softmax.
 /// - For Medium+ (search enabled), uses beam-ordered frontier search with rollout-backed leaves.
@@ -354,6 +355,13 @@ fn choose_action_with_session_inner(
             .flatten(),
         action,
     };
+    // Ahead of every other answer: the shortcuts below include some that pay or
+    // cast for the seat.
+    if config.difficulty == AiDifficulty::Passive {
+        if let Some(action) = crate::passive::choose_passive(state, contract) {
+            return direct(Some(action));
+        }
+    }
     // `AiDecisionContract` holds the finite domain the action boundary accepts.
     // A heuristic's pick is usable only if the engine's enumerator issued it —
     // `build_decision_context` states the rule: "the tactical layer must receive

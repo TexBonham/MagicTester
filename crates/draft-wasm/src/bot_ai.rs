@@ -144,7 +144,7 @@ pub fn bot_pick(
     }
 
     match difficulty {
-        AiDifficulty::VeryEasy => rng.random_range(0..pack.len()),
+        AiDifficulty::Passive | AiDifficulty::VeryEasy => rng.random_range(0..pack.len()),
         AiDifficulty::Easy => pick_by_rarity(pack),
         AiDifficulty::Medium | AiDifficulty::Hard => {
             pick_by_evaluation(pack, prior_picks, card_db, enhancement, shape, false)
@@ -870,13 +870,14 @@ mod tests {
     use engine::types::triggers::TriggerMode;
     use engine::types::zones::Zone;
 
-    /// The six `AiDifficulty` rungs, in declaration order.
+    /// The seven `AiDifficulty` rungs, in declaration order.
     ///
     /// Hand-written, with [`rung_index`] as the wildcard-free `match` that makes
-    /// a seventh rung an `E0004` right beside it -- the `DraftKind::ALL` idiom.
+    /// an eighth rung an `E0004` right beside it -- the `DraftKind::ALL` idiom.
     /// Every no-cheating test folds this array rather than naming `Medium`, so
     /// none of them can go narrow when the ladder grows.
-    const ALL_RUNGS: [AiDifficulty; 6] = [
+    const ALL_RUNGS: [AiDifficulty; 7] = [
+        AiDifficulty::Passive,
         AiDifficulty::VeryEasy,
         AiDifficulty::Easy,
         AiDifficulty::Medium,
@@ -887,12 +888,13 @@ mod tests {
 
     fn rung_index(difficulty: AiDifficulty) -> usize {
         match difficulty {
-            AiDifficulty::VeryEasy => 0,
-            AiDifficulty::Easy => 1,
-            AiDifficulty::Medium => 2,
-            AiDifficulty::Hard => 3,
-            AiDifficulty::VeryHard => 4,
-            AiDifficulty::CEDH => 5,
+            AiDifficulty::Passive => 0,
+            AiDifficulty::VeryEasy => 1,
+            AiDifficulty::Easy => 2,
+            AiDifficulty::Medium => 3,
+            AiDifficulty::Hard => 4,
+            AiDifficulty::VeryHard => 5,
+            AiDifficulty::CEDH => 6,
         }
     }
 

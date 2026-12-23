@@ -42,7 +42,7 @@ pub struct DraftPickRequest {
 fn oracle_budget(difficulty: AiDifficulty) -> usize {
     match difficulty {
         // A brand-new drafter picks off the picture and the rarity.
-        AiDifficulty::VeryEasy => 0,
+        AiDifficulty::Passive | AiDifficulty::VeryEasy => 0,
         AiDifficulty::Easy => 160,
         AiDifficulty::Medium => 280,
         AiDifficulty::Hard | AiDifficulty::VeryHard | AiDifficulty::CEDH => 420,
@@ -713,6 +713,7 @@ mod tests {
 
     #[test]
     fn the_lowest_difficulty_drafts_without_oracle_text() {
+        assert_eq!(oracle_budget(AiDifficulty::Passive), 0);
         assert_eq!(oracle_budget(AiDifficulty::VeryEasy), 0);
         assert!(oracle_budget(AiDifficulty::VeryHard) > 0);
     }

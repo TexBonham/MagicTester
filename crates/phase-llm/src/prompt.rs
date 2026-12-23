@@ -85,7 +85,7 @@ pub struct LlmChoice {
 /// asked to reason over.
 pub fn difficulty_brief(difficulty: AiDifficulty) -> &'static str {
     match difficulty {
-        AiDifficulty::VeryEasy => {
+        AiDifficulty::Passive | AiDifficulty::VeryEasy => {
             "You are a brand-new player who has just learned the rules. Play the \
              first reasonable-looking option. Do not plan ahead, do not count \
              your opponent's open mana, and do not hold cards back for later \
@@ -144,7 +144,7 @@ pub fn difficulty_brief(difficulty: AiDifficulty) -> &'static str {
 /// older into one line per turn, as summarized cycles are.
 pub fn history_budget(difficulty: AiDifficulty) -> HistoryBudget {
     let (summarized_cycles, current_cycle_entries) = match difficulty {
-        AiDifficulty::VeryEasy => (0, 0),
+        AiDifficulty::Passive | AiDifficulty::VeryEasy => (0, 0),
         AiDifficulty::Easy => (0, 10),
         AiDifficulty::Medium => (1, 25),
         AiDifficulty::Hard => (2, 40),

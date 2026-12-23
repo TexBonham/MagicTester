@@ -42,6 +42,10 @@ pub enum ThreatAwareness {
 /// AI difficulty level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AiDifficulty {
+    /// A goldfish for solo practice: plays its land each turn and otherwise does
+    /// nothing (see [`crate::passive`]). What it cannot decline it answers as
+    /// `VeryEasy`, whose every setting it shares.
+    Passive,
     VeryEasy,
     Easy,
     Medium,
@@ -72,9 +76,12 @@ enum PodScaling {
 impl AiDifficulty {
     fn pod_scaling(self) -> PodScaling {
         match self {
-            Self::VeryEasy | Self::Easy | Self::Medium | Self::Hard | Self::VeryHard => {
-                PodScaling::ScaleWithSeats
-            }
+            Self::Passive
+            | Self::VeryEasy
+            | Self::Easy
+            | Self::Medium
+            | Self::Hard
+            | Self::VeryHard => PodScaling::ScaleWithSeats,
             // The CEDH doc says "Bypasses 4-player paranoid scaling"; the preset's
             // depth 3 / 96 nodes was authored against a four-seat table.
             Self::CEDH => PodScaling::PodCalibrated,
@@ -115,6 +122,7 @@ impl AiDifficulty {
         // Trim first: transport boundaries (config files, CLI args via ai_duel)
         // may carry surrounding whitespace.
         match label.trim().to_lowercase().as_str() {
+            "passive" => AiDifficulty::Passive,
             "veryeasy" => AiDifficulty::VeryEasy,
             "easy" => AiDifficulty::Easy,
             "medium" => AiDifficulty::Medium,
@@ -141,8 +149,9 @@ impl AiDifficulty {
 /// match over all `AiDifficulty` variants — which fails to compile if a variant
 /// is added — asserting each variant's name appears here and round-trips
 /// (enum → list → enum).
-pub const ACCEPTED_DIFFICULTY_LABELS: &[&str] =
-    &["VeryEasy", "Easy", "Medium", "Hard", "VeryHard", "CEDH"];
+pub const ACCEPTED_DIFFICULTY_LABELS: &[&str] = &[
+    "Passive", "VeryEasy", "Easy", "Medium", "Hard", "VeryHard", "CEDH",
+];
 
 /// Platform the AI runs on (affects budget constraints).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1418,7 +1427,8 @@ pub struct AiConfig {
     pub profile: AiProfile,
     /// Whether the AI plans multi-action plays within a turn before scoring
     /// single candidates — today, the certified lethal burn-line search
-    /// (`crate::reach`). Off only for the near-random `VeryEasy` preset.
+    /// (`crate::reach`). Off only for the near-random `VeryEasy` preset
+    /// and `Passive`, which copies it.
     pub play_lookahead: bool,
     pub combat_lookahead: bool,
     pub search: SearchConfig,
@@ -1439,11 +1449,12 @@ impl Default for AiConfig {
 
 /// Create an AI configuration for the given difficulty and platform.
 ///
-/// Six presets scale from random play (VeryEasy) to competitive Commander (CEDH).
+/// Six presets scale from random play (VeryEasy) to competitive Commander (CEDH);
+/// `Passive` takes `VeryEasy`'s for the few decisions it does not decline.
 /// WASM platform reduces search budgets to fit within browser constraints.
 pub fn create_config(difficulty: AiDifficulty, platform: Platform) -> AiConfig {
     let (temperature, profile, play_lookahead, combat_lookahead, search) = match difficulty {
-        AiDifficulty::VeryEasy => (
+        AiDifficulty::Passive | AiDifficulty::VeryEasy => (
             4.0,
             AiProfile {
                 risk_tolerance: 0.9,
@@ -1867,6 +1878,7 @@ mod tests {
         // experiment/measurement knob only — the ensemble machinery is covered by
         // search.rs ensemble tests, which set K manually.
         for diff in [
+            AiDifficulty::Passive,
             AiDifficulty::VeryEasy,
             AiDifficulty::Easy,
             AiDifficulty::Medium,
@@ -1896,6 +1908,7 @@ mod tests {
     #[test]
     fn all_difficulties_have_valid_configs() {
         let difficulties = [
+            AiDifficulty::Passive,
             AiDifficulty::VeryEasy,
             AiDifficulty::Easy,
             AiDifficulty::Medium,
@@ -1979,6 +1992,7 @@ mod tests {
     #[test]
     fn ai_difficulty_serde_roundtrips() {
         for diff in [
+            AiDifficulty::Passive,
             AiDifficulty::VeryEasy,
             AiDifficulty::Easy,
             AiDifficulty::Medium,
@@ -2020,6 +2034,35 @@ mod tests {
     }
 
     #[test]
+    fn from_label_maps_passive() {
+        for label in ["Passive", "passive", " Passive "] {
+            assert_eq!(AiDifficulty::from_label(label), AiDifficulty::Passive);
+        }
+    }
+
+    #[test]
+    fn passive_is_the_lowest_level_and_copies_every_very_easy_setting() {
+        assert!(AiDifficulty::Passive < AiDifficulty::VeryEasy);
+        for platform in [Platform::Native, Platform::Wasm] {
+            for players in [2, 4, 6] {
+                let passive = create_config_for_players(AiDifficulty::Passive, platform, players);
+                assert_eq!(passive.difficulty, AiDifficulty::Passive);
+                let renamed = AiConfig {
+                    difficulty: AiDifficulty::VeryEasy,
+                    ..passive
+                };
+                let very_easy =
+                    create_config_for_players(AiDifficulty::VeryEasy, platform, players);
+                assert_eq!(
+                    format!("{renamed:?}"),
+                    format!("{very_easy:?}"),
+                    "{platform:?}/{players}p"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn accepted_difficulty_labels_round_trip_through_from_label() {
         for label in ACCEPTED_DIFFICULTY_LABELS {
             assert_eq!(
@@ -2041,6 +2084,7 @@ mod tests {
         // forces a new variant into it except that final length check failing.
         fn label_of(d: AiDifficulty) -> &'static str {
             match d {
+                AiDifficulty::Passive => "Passive",
                 AiDifficulty::VeryEasy => "VeryEasy",
                 AiDifficulty::Easy => "Easy",
                 AiDifficulty::Medium => "Medium",
@@ -2050,6 +2094,7 @@ mod tests {
             }
         }
         let all = [
+            AiDifficulty::Passive,
             AiDifficulty::VeryEasy,
             AiDifficulty::Easy,
             AiDifficulty::Medium,
@@ -2153,7 +2198,7 @@ mod tests {
         );
     }
 
-    /// Pod separation is NOT the 1v1 separation. At 4 seats VeryEasy and Easy remain
+    /// Pod separation is NOT the 1v1 separation. At 4 seats Passive, VeryEasy and Easy remain
     /// search-disabled, so their caps are moot; the three search-enabled ScaleWithSeats
     /// rungs collapse to one depth/branching/rollout-depth shape distinguished only by
     /// node budget, while PodCalibrated CEDH keeps a full extra ply and 2.3x the nodes.
@@ -2162,6 +2207,7 @@ mod tests {
     #[test]
     fn pod_scaling_collapses_every_scaled_rung_to_one_shape() {
         let expected = [
+            (AiDifficulty::Passive, (0, 0, 4, 0)),
             (AiDifficulty::VeryEasy, (0, 0, 4, 0)),
             (AiDifficulty::Easy, (0, 0, 4, 0)),
             (AiDifficulty::Medium, (2, 16, 4, 1)),
@@ -2201,6 +2247,7 @@ mod tests {
         assert_eq!(
             disabled_scaled,
             [
+                (AiDifficulty::Passive, (0, 0, 4, 0)),
                 (AiDifficulty::VeryEasy, (0, 0, 4, 0)),
                 (AiDifficulty::Easy, (0, 0, 4, 0)),
             ]

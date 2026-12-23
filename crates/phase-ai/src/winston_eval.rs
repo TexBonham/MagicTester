@@ -513,7 +513,7 @@ pub enum WinstonStrategy {
 }
 
 impl WinstonStrategy {
-    /// The difficulty ladder. Exhaustive over all six `AiDifficulty` rungs with
+    /// The difficulty ladder. Exhaustive over every `AiDifficulty` rung with
     /// no wildcard, so adding a rung is a compile error here rather than a silent
     /// downgrade.
     ///
@@ -522,7 +522,7 @@ impl WinstonStrategy {
     /// the hidden state".
     pub fn for_difficulty(difficulty: AiDifficulty) -> Self {
         match difficulty {
-            AiDifficulty::VeryEasy => Self::FirstLegal,
+            AiDifficulty::Passive | AiDifficulty::VeryEasy => Self::FirstLegal,
             AiDifficulty::Easy => Self::Scored(Box::new(WinstonWeights::denial_only())),
             AiDifficulty::Medium => Self::Scored(Box::new(WinstonWeights::baseline())),
             AiDifficulty::Hard => Self::Scored(Box::new(WinstonWeights::sharp())),
@@ -1416,17 +1416,19 @@ mod tests {
         assert_eq!(draft_progress(0, 0, 0), 0.0);
     }
 
-    /// The ladder is exhaustive over all six rungs, and `Easy` is the denial
+    /// The ladder is exhaustive over every rung, and `Easy` is the denial
     /// half of principle 3 alone — a parameterization, not a third strategy
     /// variant.
     #[test]
     fn the_difficulty_ladder_parameterizes_one_scored_strategy() {
         use AiDifficulty::*;
 
-        assert_eq!(
-            WinstonStrategy::for_difficulty(VeryEasy),
-            WinstonStrategy::FirstLegal
-        );
+        for rung in [Passive, VeryEasy] {
+            assert_eq!(
+                WinstonStrategy::for_difficulty(rung),
+                WinstonStrategy::FirstLegal
+            );
+        }
         for (rung, expected) in [
             (Easy, WinstonWeights::denial_only()),
             (Medium, WinstonWeights::baseline()),

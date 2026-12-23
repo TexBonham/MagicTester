@@ -184,9 +184,9 @@ const ONE_OPTION_INSTRUCTION: &str = "Choose exactly one option by its number.";
 fn render_options(difficulty: AiDifficulty) -> GameRenderOptions {
     GameRenderOptions {
         history: history_budget(difficulty),
-        include_oracle_text: !matches!(difficulty, AiDifficulty::VeryEasy),
+        include_oracle_text: !matches!(difficulty, AiDifficulty::Passive | AiDifficulty::VeryEasy),
         oracle_text_budget: match difficulty {
-            AiDifficulty::VeryEasy | AiDifficulty::Easy => 160,
+            AiDifficulty::Passive | AiDifficulty::VeryEasy | AiDifficulty::Easy => 160,
             AiDifficulty::Medium => 240,
             AiDifficulty::Hard | AiDifficulty::VeryHard | AiDifficulty::CEDH => 400,
         },
@@ -4770,9 +4770,11 @@ mod tests {
 
     #[test]
     fn the_lowest_difficulty_sees_no_history_and_no_oracle_text() {
-        let options = render_options(AiDifficulty::VeryEasy);
-        assert_eq!(options.history.current_cycle_entries, 0);
-        assert!(!options.include_oracle_text);
+        for difficulty in [AiDifficulty::Passive, AiDifficulty::VeryEasy] {
+            let options = render_options(difficulty);
+            assert_eq!(options.history.current_cycle_entries, 0);
+            assert!(!options.include_oracle_text);
+        }
         assert!(render_options(AiDifficulty::VeryHard).include_oracle_text);
     }
 
@@ -5224,6 +5226,7 @@ mod tests {
     #[test]
     fn only_a_difficulty_that_reaches_earlier_turns_may_use_a_thread() {
         for (difficulty, allowed) in [
+            (AiDifficulty::Passive, false),
             (AiDifficulty::VeryEasy, false),
             (AiDifficulty::Easy, false),
             (AiDifficulty::Medium, true),

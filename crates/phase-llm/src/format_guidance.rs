@@ -306,7 +306,7 @@ fn format_facts(state: &GameState, viewer: PlayerId) -> String {
 pub fn game_format_brief(state: &GameState, viewer: PlayerId, difficulty: AiDifficulty) -> String {
     let config = &state.format_config;
     let facts = format_facts(state, viewer);
-    if matches!(difficulty, AiDifficulty::VeryEasy) {
+    if matches!(difficulty, AiDifficulty::Passive | AiDifficulty::VeryEasy) {
         return format!("FORMAT: {facts}");
     }
     let mut strategy = match format_strategy(config.format) {
@@ -372,7 +372,7 @@ mod draft {
         view: &draft_core::view::DraftPlayerView,
         difficulty: AiDifficulty,
     ) -> String {
-        if matches!(difficulty, AiDifficulty::VeryEasy) {
+        if matches!(difficulty, AiDifficulty::Passive | AiDifficulty::VeryEasy) {
             return String::new();
         }
         // This brief belongs to a current-pack pick. Sealed deckbuilding and
@@ -567,13 +567,15 @@ mod tests {
 
     #[test]
     fn the_lowest_difficulty_gets_facts_but_no_strategy() {
-        let very_easy_brief = brief(FormatConfig::modern(), AiDifficulty::VeryEasy);
-        assert!(very_easy_brief.contains("Modern"), "{very_easy_brief}");
-        assert!(!very_easy_brief.contains(MODERN), "{very_easy_brief}");
-        assert!(
-            !very_easy_brief.contains(UNIVERSAL_PRINCIPLES),
-            "{very_easy_brief}"
-        );
+        for difficulty in [AiDifficulty::Passive, AiDifficulty::VeryEasy] {
+            let brief = brief(FormatConfig::modern(), difficulty);
+            assert!(brief.contains("Modern"), "{difficulty:?}: {brief}");
+            assert!(!brief.contains(MODERN), "{difficulty:?}: {brief}");
+            assert!(
+                !brief.contains(UNIVERSAL_PRINCIPLES),
+                "{difficulty:?}: {brief}"
+            );
+        }
         for difficulty in DIFFICULTIES.into_iter().skip(1) {
             let brief = brief(FormatConfig::modern(), difficulty);
             assert!(brief.contains(MODERN), "{difficulty:?}: {brief}");
