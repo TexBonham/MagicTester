@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Treino",
       "reason": "Você desfez uma jogada depois de ver cartas ocultas, então esta partida conta como treino."
+    },
+    "newShuffle": {
+      "button": "Embaralhar de novo",
+      "title": "Recomeçar com o deck embaralhado de novo?",
+      "message": "Esta partida termina aqui e não poderá ser continuada."
+    },
+    "wrongCard": {
+      "title": "Esta carta está errada",
+      "subtitle": "Salva a carta e a partida como está agora, para que a carta possa ser corrigida.",
+      "card": "Carta",
+      "filter": "Digite para filtrar",
+      "noMatch": "Nenhuma carta à vista tem esse nome.",
+      "note": "O que deu errado? (opcional)",
+      "save": "Salvar relato",
+      "saving": "Salvando…",
+      "saved": "Relato salvo: {{card}}",
+      "saveFailed": "O relato não foi salvo. Tente de novo.",
+      "storageFull": "O navegador não tem mais espaço de armazenamento, então o relato não foi salvo. Sua anotação continua aqui.",
+      "makeRoom": "Para abrir espaço, baixe todos os relatos, exclua-os e salve de novo.",
+      "downloadAll": "Baixar todos os relatos ({{count}})",
+      "downloadFailed": "Não foi possível baixar os relatos. Tente de novo.",
+      "deleteAll": "Excluir todos",
+      "deleteTitle": "Excluir todos os relatos?",
+      "deleteMessage": "Todos os relatos salvos serão excluídos para sempre. Baixe-os antes, se ainda precisar deles.",
+      "deleteFailed": "Não foi possível excluir os relatos. Tente de novo."
     }
   },
   "gameSetup": {

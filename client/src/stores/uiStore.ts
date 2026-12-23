@@ -506,6 +506,8 @@ interface UiStoreState {
   /** Whether the "Report a card problem" picker dialog is open. A plain boolean
    *  open-flag, mirroring the sandbox-tools / help-sheet open patterns. */
   cardReportDialogOpen: boolean;
+  /** Whether solo practice's "This card is wrong" dialog is open. */
+  wrongCardDialogOpen: boolean;
   /** Object currently being "previewed" by a debug-panel control (e.g. an
    *  ObjectSelect dropdown option under the cursor). Drives a distinct,
    *  always-obvious highlight on the board permanent / player avatar that is
@@ -669,6 +671,8 @@ interface UiStoreActions {
   setGameMenuOpen: (open: boolean) => void;
   openCardReportDialog: () => void;
   closeCardReportDialog: () => void;
+  openWrongCardDialog: () => void;
+  closeWrongCardDialog: () => void;
   /** Set or clear the debug-panel preview highlight for an object. */
   setDebugHighlightedObjectId: (id: ObjectId | null) => void;
   /** Set or clear the debug-panel preview highlight for a player. */
@@ -773,6 +777,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   helpSheetOpen: false,
   gameMenuOpen: false,
   cardReportDialogOpen: false,
+  wrongCardDialogOpen: false,
   debugHighlightedObjectId: null,
   debugHighlightedPlayerId: null,
   logPanelOpen: false,
@@ -1291,6 +1296,8 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setGameMenuOpen: (open) => set({ gameMenuOpen: open }),
   openCardReportDialog: () => set({ cardReportDialogOpen: true }),
   closeCardReportDialog: () => set({ cardReportDialogOpen: false }),
+  openWrongCardDialog: () => set({ wrongCardDialogOpen: true }),
+  closeWrongCardDialog: () => set({ wrongCardDialogOpen: false }),
   // Engine-initiated visibility. Deliberately does NOT remember: the mount
   // seed and the game-over reveal both open the panel without the user asking,
   // and remembering those would re-open the log at the start of every game for

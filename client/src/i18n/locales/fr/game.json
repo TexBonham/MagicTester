@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Entraînement",
       "reason": "Vous avez annulé une action après avoir vu des cartes cachées : cette partie compte donc comme un entraînement."
+    },
+    "newShuffle": {
+      "button": "Mélanger à nouveau",
+      "title": "Recommencer avec un nouveau mélange ?",
+      "message": "Cette partie s'arrête ici et ne pourra pas être reprise."
+    },
+    "wrongCard": {
+      "title": "Cette carte est incorrecte",
+      "subtitle": "Enregistre la carte et la partie dans son état actuel, pour que la carte puisse être corrigée.",
+      "card": "Carte",
+      "filter": "Tapez pour filtrer",
+      "noMatch": "Aucune carte visible ne porte ce nom.",
+      "note": "Qu'est-ce qui n'a pas fonctionné ? (facultatif)",
+      "save": "Enregistrer le signalement",
+      "saving": "Enregistrement…",
+      "saved": "Signalement enregistré : {{card}}",
+      "saveFailed": "Le signalement n'a pas été enregistré. Réessayez.",
+      "storageFull": "Le navigateur n'a plus d'espace de stockage : le signalement n'a pas été enregistré. Votre note est toujours là.",
+      "makeRoom": "Pour libérer de la place, téléchargez tous les signalements, supprimez-les, puis enregistrez à nouveau.",
+      "downloadAll": "Télécharger tous les signalements ({{count}})",
+      "downloadFailed": "Les signalements n'ont pas pu être téléchargés. Réessayez.",
+      "deleteAll": "Tout supprimer",
+      "deleteTitle": "Supprimer tous les signalements ?",
+      "deleteMessage": "Tous les signalements enregistrés seront définitivement supprimés. Téléchargez-les d'abord si vous en avez encore besoin.",
+      "deleteFailed": "Les signalements n'ont pas pu être supprimés. Réessayez."
     }
   },
   "gameSetup": {

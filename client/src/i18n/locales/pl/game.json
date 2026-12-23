@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Trening",
       "reason": "Cofnięto zagranie po zobaczeniu ukrytych kart, więc ta gra liczy się jako trening."
+    },
+    "newShuffle": {
+      "button": "Przetasuj od nowa",
+      "title": "Zacząć od nowa z przetasowaną talią?",
+      "message": "Ta gra się zakończy i nie będzie można do niej wrócić."
+    },
+    "wrongCard": {
+      "title": "Ta karta działa źle",
+      "subtitle": "Zapisuje kartę i obecny stan gry, aby można było poprawić tę kartę.",
+      "card": "Karta",
+      "filter": "Wpisz, aby filtrować",
+      "noMatch": "Żadna widoczna karta nie ma takiej nazwy.",
+      "note": "Co poszło nie tak? (opcjonalnie)",
+      "save": "Zapisz zgłoszenie",
+      "saving": "Zapisywanie…",
+      "saved": "Zapisano zgłoszenie: {{card}}",
+      "saveFailed": "Zgłoszenie nie zostało zapisane. Spróbuj ponownie.",
+      "storageFull": "W przeglądarce zabrakło miejsca, więc zgłoszenie nie zostało zapisane. Twoja notatka nadal tu jest.",
+      "makeRoom": "Aby zwolnić miejsce, pobierz wszystkie zgłoszenia, usuń je i zapisz ponownie.",
+      "downloadAll": "Pobierz wszystkie zgłoszenia ({{count}})",
+      "downloadFailed": "Nie udało się pobrać zgłoszeń. Spróbuj ponownie.",
+      "deleteAll": "Usuń wszystkie",
+      "deleteTitle": "Usunąć wszystkie zgłoszenia?",
+      "deleteMessage": "Wszystkie zapisane zgłoszenia zostaną trwale usunięte. Pobierz je wcześniej, jeśli nadal ich potrzebujesz.",
+      "deleteFailed": "Nie udało się usunąć zgłoszeń. Spróbuj ponownie."
     }
   },
   "gameSetup": {

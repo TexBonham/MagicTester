@@ -56,7 +56,6 @@ import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { usePublishBoardInsets } from "../hooks/boardColumnInsets";
 import { isValidFinalView } from "../services/fullTerminalResult";
-import { soloOpponentSeats } from "../services/soloPractice";
 import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useIsCompactHeight } from "../hooks/useIsCompactHeight.ts";
@@ -80,7 +79,7 @@ import { DiceRollOverlay } from "../components/animation/DiceRollOverlay.tsx";
 import { UnActionsHost } from "../components/unactions/UnActionsHost.tsx";
 import { ScryOutcomeOverlay } from "../components/animation/ScryOutcomeOverlay.tsx";
 import { flashStartingPlayerContest } from "../game/diceContest.ts";
-import { loopDetectionModeFromQuery, loopDetectionModeToQuery } from "../game/loopDetectionMode.ts";
+import { loopDetectionModeFromQuery } from "../game/loopDetectionMode.ts";
 import { BattlefieldBackground } from "../components/board/BattlefieldBackground.tsx";
 import { BoardContextMenu } from "../components/board/BoardContextMenu.tsx";
 import { DebugCardContextMenu } from "../components/chrome/DebugCardContextMenu.tsx";
@@ -242,6 +241,9 @@ import { assertNever } from "../utils/assertNever.ts";
 import { SpectatorChrome } from "../components/spectator/SpectatorChrome.tsx";
 import { useSpectatorMode } from "../hooks/useSpectatorMode.ts";
 import { useExitAfterConcede } from "../hooks/useConcedeHandler.ts";
+import { useRematch } from "../hooks/useRematch.ts";
+import { NewShuffleButton, SoloToolbar } from "../components/solo/SoloToolbar.tsx";
+import { WrongCardDialog } from "../components/solo/WrongCardDialog.tsx";
 import { GameProvider } from "../providers/GameProvider.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../hooks/usePlayerId.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../viewmodel/abilityBlockReason.ts";
@@ -1484,7 +1486,7 @@ function GamePageContent({
   // would no longer hold its controls; the saved scale is left alone.
   const [railMaxScale, setRailMaxScale] = useState(Infinity);
   const playerHud = useMemo(
-    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
+    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} soloToolbar={<SoloToolbar />} />,
     [sideControlsHost, railMaxScale],
   );
 
@@ -2567,6 +2569,7 @@ function GamePageContent({
         <div ref={overlayRootRef} className="game-no-select text-white" style={gamePageStyle}>
           <HelpSheet />
           <CardReportDialog returnFocusRef={gameMenuTriggerRef} />
+          <WrongCardDialog returnFocusRef={gameMenuTriggerRef} />
 
           {/* The page's toast surface, not an online-only one: solo games raise
               toasts too (the native-engine fallback notice). Only online games get
@@ -3232,6 +3235,10 @@ interface MulliganPanelProps {
   dealing?: boolean;
 }
 
+/** In the corner of the panel's header, so a solo player can shuffle again before the hand is even dealt out. */
+const MULLIGAN_NEW_SHUFFLE_CLASS =
+  "phone-hit absolute right-3 top-2 flex items-center gap-1.5 rounded-[10px] border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/8 hover:text-white lg:right-7 lg:top-3";
+
 function MulliganPanel({
   eyebrow,
   title,
@@ -3246,6 +3253,7 @@ function MulliganPanel({
   // muscle-memory to engine dialogs, via the shared slide math + tab components.
   const { peeked, togglePeek, setPeeked, isNarrow, slideTransform } = useModalPeek();
   const titleId = useId();
+  const soloPractice = useGameStore((s) => s.soloPractice);
 
   return (
     <>
@@ -3302,6 +3310,7 @@ function MulliganPanel({
                 </div>
               )}
             </div>
+            {soloPractice && <NewShuffleButton className={MULLIGAN_NEW_SHUFFLE_CLASS} />}
             <PeekTab
               direction={isNarrow ? "bottom" : "right"}
               placement="mulligan"
@@ -3919,7 +3928,6 @@ export function GameOverScreen({
   const { t } = useTranslation("game");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const difficulty = searchParams.get("difficulty") ?? "Medium";
   const gameState = useGameStore((s) => s.gameState);
   const players = gameState?.players;
   const [buttonsVisible, setButtonsVisible] = useState(false);
@@ -4045,43 +4053,7 @@ export function GameOverScreen({
       });
   }, [isDraftPodMatch, resultRecorded, winner, seatKnown]);
 
-  const handleRematch = () => {
-    const newId = crypto.randomUUID();
-    // Preserve the original launch configuration (format, players,
-    // first, source, draftId, …) by copying the current URL's searchParams.
-    // Only drop params that are bound to this specific game instance — the
-    // P2P join code and per-room name don't apply to a fresh game.
-    const params = new URLSearchParams(searchParams);
-    params.delete("code");
-    params.delete("roomName");
-    if (mode) params.set("mode", mode);
-    params.set("difficulty", difficulty);
-    // A resumed game's URL carries no `match` or `loop`; the engine's config is
-    // what this game ran with.
-    const matchConfig = gameState?.match_config;
-    if (matchConfig) {
-      params.set("match", matchConfig.match_type.toLowerCase());
-      const loop = loopDetectionModeToQuery(matchConfig.loop_detection ?? { type: "Off" });
-      if (loop) params.set("loop", loop);
-      else params.delete("loop");
-    }
-    // `format` names the format but carries none of its edited knobs, and the
-    // saved active-game record is keyed to the game id we are leaving — so a
-    // custom starting life would revert to the format default here. Hand over
-    // the config the engine actually played with, on the same router-state
-    // channel `GameSetupPage` uses to start a game. A solo game hands over its
-    // do-nothing opponents too: without them the new game would seat the
-    // opponents remembered for normal AI games.
-    navigate(`/game/${newId}?${params.toString()}`, {
-      state: {
-        formatConfig: gameState?.format_config,
-        freshAiGameId: mode === "ai" ? newId : undefined,
-        ...(difficulty === PASSIVE_DIFFICULTY && {
-          aiSeats: soloOpponentSeats(Number(searchParams.get("players") ?? 2) - 1),
-        }),
-      },
-    });
-  };
+  const handleRematch = useRematch(mode);
 
   const handleBackToDraft = () => {
     navigate("/draft/quick?resume=1");

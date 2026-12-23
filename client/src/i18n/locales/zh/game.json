@@ -1886,6 +1886,31 @@
     "practiceMark": {
       "label": "练习",
       "reason": "你在看到隐藏的牌之后撤销了操作，因此本局游戏视为练习。"
+    },
+    "newShuffle": {
+      "button": "重新洗牌",
+      "title": "重新洗牌并从头开始？",
+      "message": "本局游戏将在此结束，无法继续。"
+    },
+    "wrongCard": {
+      "title": "这张牌有问题",
+      "subtitle": "保存这张牌和当前的游戏状态，以便修正这张牌。",
+      "card": "牌",
+      "filter": "输入以筛选",
+      "noMatch": "看得见的牌中没有这个名称。",
+      "note": "出了什么问题？（可选）",
+      "save": "保存报告",
+      "saving": "正在保存…",
+      "saved": "报告已保存：{{card}}",
+      "saveFailed": "报告未能保存。请重试。",
+      "storageFull": "浏览器的存储空间已满，报告未能保存。你填写的说明仍在这里。",
+      "makeRoom": "要腾出空间，请先下载所有报告，将其删除，然后再次保存。",
+      "downloadAll": "下载所有报告（{{count}}）",
+      "downloadFailed": "无法下载报告。请重试。",
+      "deleteAll": "全部删除",
+      "deleteTitle": "删除所有报告？",
+      "deleteMessage": "所有已保存的报告都将被永久删除。如果还需要，请先下载。",
+      "deleteFailed": "无法删除报告。请重试。"
     }
   },
   "gameSetup": {

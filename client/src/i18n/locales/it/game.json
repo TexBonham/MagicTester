@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Allenamento",
       "reason": "Hai annullato una giocata dopo aver visto carte nascoste, quindi questa partita conta come allenamento."
+    },
+    "newShuffle": {
+      "button": "Rimescola",
+      "title": "Ricominciare con un nuovo mescolamento?",
+      "message": "Questa partita finisce qui e non potrà essere ripresa."
+    },
+    "wrongCard": {
+      "title": "Questa carta è sbagliata",
+      "subtitle": "Salva la carta e la partita così com'è ora, in modo che la carta possa essere corretta.",
+      "card": "Carta",
+      "filter": "Scrivi per filtrare",
+      "noMatch": "Nessuna carta visibile ha questo nome.",
+      "note": "Che cosa non ha funzionato? (facoltativo)",
+      "save": "Salva segnalazione",
+      "saving": "Salvataggio…",
+      "saved": "Segnalazione salvata: {{card}}",
+      "saveFailed": "La segnalazione non è stata salvata. Riprova.",
+      "storageFull": "Il browser non ha più spazio di archiviazione, quindi la segnalazione non è stata salvata. La tua nota è ancora qui.",
+      "makeRoom": "Per fare spazio, scarica tutte le segnalazioni, eliminale e poi salva di nuovo.",
+      "downloadAll": "Scarica tutte le segnalazioni ({{count}})",
+      "downloadFailed": "Non è stato possibile scaricare le segnalazioni. Riprova.",
+      "deleteAll": "Elimina tutte",
+      "deleteTitle": "Eliminare tutte le segnalazioni?",
+      "deleteMessage": "Tutte le segnalazioni salvate verranno eliminate definitivamente. Scaricale prima, se ti servono ancora.",
+      "deleteFailed": "Non è stato possibile eliminare le segnalazioni. Riprova."
     }
   },
   "gameSetup": {

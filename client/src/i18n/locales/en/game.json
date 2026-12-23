@@ -1525,6 +1525,31 @@
     "practiceMark": {
       "label": "Practice",
       "reason": "You undid a play after seeing hidden cards, so this game counts as practice."
+    },
+    "newShuffle": {
+      "button": "New shuffle",
+      "title": "Start over with a new shuffle?",
+      "message": "This game ends here and can't be continued."
+    },
+    "wrongCard": {
+      "title": "This card is wrong",
+      "subtitle": "Saves the card and the game as it stands now, so the card can be fixed.",
+      "card": "Card",
+      "filter": "Type to filter",
+      "noMatch": "No card in sight has that name.",
+      "note": "What went wrong? (optional)",
+      "save": "Save report",
+      "saving": "Saving…",
+      "saved": "Report saved: {{card}}",
+      "saveFailed": "The report wasn't saved. Try again.",
+      "storageFull": "The browser has no storage space left, so the report wasn't saved. Your note is still here.",
+      "makeRoom": "To make room, download all reports, delete them, then save again.",
+      "downloadAll": "Download all reports ({{count}})",
+      "downloadFailed": "The reports couldn't be downloaded. Try again.",
+      "deleteAll": "Delete all",
+      "deleteTitle": "Delete all reports?",
+      "deleteMessage": "Every saved report is deleted for good. Download them first if you still need them.",
+      "deleteFailed": "The reports couldn't be deleted. Try again."
     }
   },
   "gameSetup": {

@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Práctica",
       "reason": "Has deshecho una jugada después de ver cartas ocultas, así que esta partida cuenta como práctica."
+    },
+    "newShuffle": {
+      "button": "Barajar de nuevo",
+      "title": "¿Empezar de nuevo con otra mezcla?",
+      "message": "Esta partida termina aquí y no se podrá continuar."
+    },
+    "wrongCard": {
+      "title": "Esta carta está mal",
+      "subtitle": "Guarda la carta y la partida tal como está ahora, para poder corregir la carta.",
+      "card": "Carta",
+      "filter": "Escribe para filtrar",
+      "noMatch": "Ninguna carta a la vista tiene ese nombre.",
+      "note": "¿Qué ha fallado? (opcional)",
+      "save": "Guardar informe",
+      "saving": "Guardando…",
+      "saved": "Informe guardado: {{card}}",
+      "saveFailed": "El informe no se ha guardado. Inténtalo de nuevo.",
+      "storageFull": "Al navegador no le queda espacio de almacenamiento, así que el informe no se ha guardado. Tu nota sigue aquí.",
+      "makeRoom": "Para hacer sitio, descarga todos los informes, elimínalos y vuelve a guardar.",
+      "downloadAll": "Descargar todos los informes ({{count}})",
+      "downloadFailed": "No se han podido descargar los informes. Inténtalo de nuevo.",
+      "deleteAll": "Eliminar todos",
+      "deleteTitle": "¿Eliminar todos los informes?",
+      "deleteMessage": "Todos los informes guardados se eliminarán para siempre. Descárgalos antes si aún los necesitas.",
+      "deleteFailed": "No se han podido eliminar los informes. Inténtalo de nuevo."
     }
   },
   "gameSetup": {

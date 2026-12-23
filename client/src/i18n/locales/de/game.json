@@ -1484,6 +1484,31 @@
     "practiceMark": {
       "label": "Training",
       "reason": "Du hast einen Spielzug rückgängig gemacht, nachdem du verborgene Karten gesehen hattest. Daher zählt diese Partie als Training."
+    },
+    "newShuffle": {
+      "button": "Neu mischen",
+      "title": "Mit neu gemischtem Deck von vorn beginnen?",
+      "message": "Diese Partie endet hier und kann nicht fortgesetzt werden."
+    },
+    "wrongCard": {
+      "title": "Diese Karte ist falsch",
+      "subtitle": "Speichert die Karte und den jetzigen Spielstand, damit die Karte korrigiert werden kann.",
+      "card": "Karte",
+      "filter": "Zum Filtern tippen",
+      "noMatch": "Keine sichtbare Karte heißt so.",
+      "note": "Was ist schiefgelaufen? (optional)",
+      "save": "Meldung speichern",
+      "saving": "Wird gespeichert…",
+      "saved": "Meldung gespeichert: {{card}}",
+      "saveFailed": "Die Meldung wurde nicht gespeichert. Versuche es noch einmal.",
+      "storageFull": "Der Browser hat keinen Speicherplatz mehr, daher wurde die Meldung nicht gespeichert. Deine Notiz ist noch da.",
+      "makeRoom": "Um Platz zu schaffen, lade alle Meldungen herunter, lösche sie und speichere dann erneut.",
+      "downloadAll": "Alle Meldungen herunterladen ({{count}})",
+      "downloadFailed": "Die Meldungen konnten nicht heruntergeladen werden. Versuche es noch einmal.",
+      "deleteAll": "Alle löschen",
+      "deleteTitle": "Alle Meldungen löschen?",
+      "deleteMessage": "Alle gespeicherten Meldungen werden endgültig gelöscht. Lade sie vorher herunter, falls du sie noch brauchst.",
+      "deleteFailed": "Die Meldungen konnten nicht gelöscht werden. Versuche es noch einmal."
     }
   },
   "gameSetup": {
