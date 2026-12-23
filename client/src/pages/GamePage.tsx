@@ -2450,7 +2450,7 @@ function GamePageContent({
                 {isMobile && <PriorityModeChip />}
               </div>
               {/* The row above reaches the action column on a narrow phone, so the Solo chip goes here. */}
-              <div data-tap-through className="flex items-center gap-1.5">
+              <div data-tap-through className="flex items-center gap-1.5 empty:hidden">
                 <HandBadge className="min-w-0 grow" />
                 <SoloToolbar />
               </div>
