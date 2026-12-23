@@ -45,8 +45,8 @@ use engine::game::layers::flush_layers;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{
-    AbilityCost, ControllerRef, ObjectSelectionCardinality, TapCreaturesRequirement,
-    TapStateChange, TargetFilter, TargetRef, TypeFilter,
+    AbilityCost, ChosenAttribute, ControllerRef, ObjectSelectionCardinality,
+    TapCreaturesRequirement, TapStateChange, TargetFilter, TargetRef, TypeFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::counter::{parse_counter_type, CounterType};
@@ -95,6 +95,8 @@ const BEASTCALLER_SAVANT_ORACLE: &str =
 const RELIC_OF_LEGENDS_ORACLE: &str = "{T}: Add one mana of any color.\nTap an untapped legendary creature you control: Add one mana of any color.";
 const SELESNYA_SIGNET_ORACLE: &str = "{1}, {T}: Add {G}{W}.";
 const FORAGING_WICKERMAW_ORACLE: &str = "When this creature enters, surveil 1. (Look at the top card of your library. You may put it into your graveyard.)\n{1}: Add one mana of any color. This creature becomes that color until end of turn. Activate only once each turn.";
+const ANGER_ORACLE: &str = "Haste\nAs long as this card is in your graveyard and you control a Mountain, creatures you control have haste.";
+const CAGED_SUN_ORACLE: &str = "As this artifact enters, choose a color.\nCreatures you control of the chosen color get +1/+1.\nWhenever a land's ability causes you to add one or more mana of the chosen color, add an additional one mana of that color.";
 const ORDER_OF_WHITECLAY_ORACLE: &str = "{1}{W}{W}, {Q}: Return target creature card with mana value 3 or less from your graveyard to the battlefield. ({Q} is the untap symbol.)";
 
 fn white_mana(n: usize) -> Vec<ManaUnit> {
@@ -4246,8 +4248,8 @@ fn halo_fountain_manual_window_uses_hand_mana_ability_for_untap_route() {
 
 /// Perf regression for the untap-cost witness: Halo Fountain on a board with
 /// many non-creature mana lands cannot produce a new tapped creature, so the
-/// cheap precheck must skip the BFS and neither one refresh nor a repeated
-/// refresh may clone a whole state per mana source. The same bounded scope
+/// tap count must end the search at its first board and neither one refresh nor
+/// a repeated refresh may clone a whole state per mana source. The same bounded scope
 /// covers the direct candidate-validation path and the `activation_block_reasons`
 /// display read-out, which both reach the witness outside `legal_actions`.
 #[test]
@@ -4281,7 +4283,7 @@ fn halo_fountain_many_lands_witness_work_is_bounded() {
     let second_delta = engine::game::perf_counters::snapshot().state_clone_for_legality - mid;
     assert!(
         first_delta <= 16,
-        "a non-creature mana board must be rejected by the witness precheck, not BFS clones: {first_delta}"
+        "a non-creature mana board must be refused by the tap count, not by cloning states: {first_delta}"
     );
     assert!(
         second_delta <= 16,
@@ -4321,7 +4323,7 @@ fn halo_fountain_many_lands_witness_work_is_bounded() {
     );
 }
 
-/// CR 601.2g: a board whose mana creatures pass the witness precheck actually
+/// CR 601.2g: a board whose mana creatures can be tapped for the cost actually
 /// enters the bounded search for more than one Halo ability. One refresh (and
 /// a second refresh) must install one shared witness scope whose admitted work
 /// stays within the test-scoped budget while attempted work exceeds it.
@@ -4357,7 +4359,7 @@ fn halo_fountain_mana_creature_witness_search_stays_within_shared_budget() {
     );
     assert!(
         spent_delta > 0,
-        "reach-guard: the mana-creature board must pass the precheck and charge admitted witness work"
+        "reach-guard: the mana-creature board must be searched and charge admitted witness work"
     );
     assert!(
         requested_delta > TEST_BUDGET as u64,
@@ -4600,7 +4602,7 @@ fn order_of_whiteclay_q_mana_cost_manual_window_can_tap_source() {
 /// 15-target ability is still offered as a Manual activation when fifteen
 /// untapped Avacyn's Pilgrims can tap for the mana window, and the complete
 /// production path wins the game. The bounded-work many-lands test above stays
-/// green because the cheap precheck rejects that board before any search.
+/// green because the tap count refuses that board before any activation.
 #[test]
 fn halo_fountain_manual_fifteen_untapped_mana_creatures_offered_and_completes() {
     let mut scenario = GameScenario::new();
@@ -5257,6 +5259,96 @@ fn crackleburr_q_window_can_recolor_an_untap_target() {
         offers(&runner, crackleburr, 1),
         "Wickermaw becomes blue in the window and is the second tapped blue creature"
     );
+}
+
+/// Haste can start inside the window: sacrificing Anger to Phyrexian Altar gives
+/// the two summoning-sick Pilgrims haste, and they tap for {W}{W}.
+#[test]
+fn halo_fountain_window_counts_creatures_that_can_gain_haste() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_artifact_from_oracle(P0, "Phyrexian Altar", PHYREXIAN_ALTAR_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Anger", 2, 2, ANGER_ORACLE);
+    for _ in 0..2 {
+        scenario
+            .add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE)
+            .with_summoning_sickness();
+    }
+    scenario.add_basic_land(P0, ManaColor::Red);
+    let (offered, _) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+}
+
+/// The payment uses a source once, but Tooth of Ramos adds {W} when tapped and
+/// {W} again when sacrificed, so it cannot be left to the payment.
+#[test]
+fn halo_fountain_window_uses_tooth_of_ramos_twice() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_artifact_from_oracle(
+        P0,
+        "Tooth of Ramos",
+        "{T}: Add {W}.\nSacrifice this artifact: Add {W}.",
+    );
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    let (offered, _) = halo_offers_with_work(&scenario.build(), halo);
+    assert_eq!(offered, [true, true, false]);
+}
+
+/// Caged Sun adds {W} whenever a land adds {W}: two Plains make four and the
+/// Signet, fed by Llanowar Elves, the fifth.
+#[test]
+fn halo_fountain_shortfall_counts_mana_added_by_a_trigger() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    let halo = add_halo(&mut scenario);
+    let sun = scenario
+        .add_artifact_from_oracle(P0, "Caged Sun", CAGED_SUN_ORACLE)
+        .id();
+    let attackers = add_token_creatures(&mut scenario, &[("Soldier", 14)]);
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
+    scenario.add_artifact_from_oracle(P0, "Selesnya Signet", SELESNYA_SIGNET_ORACLE);
+    let mut runner = scenario.build();
+    for attacker in attackers {
+        tap(&mut runner, attacker);
+    }
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&sun)
+        .unwrap()
+        .chosen_attributes
+        .push(ChosenAttribute::Color(ManaColor::White));
+    flush_layers(runner.state_mut());
+    let (offered, _) = halo_offers_with_work(&runner, halo);
+    assert_eq!(offered, [true; 3]);
+}
+
+/// Paying {Q} removes a stun counter and leaves Crackleburr tapped, so the one
+/// tap Springleaf Drum gives it serves both the {Q} and the untap cost.
+#[test]
+fn crackleburr_q_stunned_source_needs_one_tap_for_both_costs() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let crackleburr = add_crackleburr(&mut scenario);
+    scenario.with_counter(crackleburr, CounterType::Stun, 1);
+    let merfolk = add_merfolk_of_the_pearl_trident(&mut scenario);
+    scenario.add_artifact_from_oracle(P0, "Springleaf Drum", SPRINGLEAF_DRUM_ORACLE);
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    scenario.add_creature(P1, "Return Me", 2, 2);
+    let mut runner = scenario.build();
+    tap(&mut runner, merfolk);
+    assert!(!tapped(runner.state(), crackleburr));
+    assert!(offers(&runner, crackleburr, 1));
 }
 
 /// The same recoloring after the window's last plain target is tapped: Princess

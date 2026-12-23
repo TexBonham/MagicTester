@@ -36035,7 +36035,22 @@ impl UntapWitnessGoal<'_> {
                 filter,
             ))
         });
-        for_untap_leg + usize::from(self.source_must_tap(state))
+        if !self.source_must_tap(state) {
+            return for_untap_leg;
+        }
+        // Paying `{Q}` removes a stun counter and leaves the source tapped, so
+        // that one tap can also make it a permanent the cost untaps.
+        let source_counts_twice = state.objects.get(&self.source_id).is_some_and(|source| {
+            source
+                .counters(Reader::Outside)
+                .get(&CounterType::Stun)
+                .is_some_and(|&count| count > 0)
+        }) && self.untap_leg_permanents(state).contains(&self.source_id);
+        if source_counts_twice {
+            for_untap_leg.max(1)
+        } else {
+            for_untap_leg + 1
+        }
     }
 
     /// Permanents matching the untap leg, tapped or not.
@@ -36081,15 +36096,38 @@ impl UntapWitnessGoal<'_> {
     ///   may have to feed that cost first.
     fn moves(&self, state: &GameState) -> Vec<(ObjectId, usize, AbilityDefinition)> {
         let mut abilities = witness_mana_ability_candidates(state, self.player);
-        // A source that cannot pay its `{T}` now cannot affect the others.
-        abilities.retain(|(src, _, def)| {
-            !def.cost.as_ref().is_some_and(witness_cost_taps_source)
-                || witness_source_can_tap(state, *src)
+        // A `{T}` that cannot be paid now is left out. Nothing in the window
+        // untaps a source, but giving up another object can end its summoning
+        // sickness: Anger grants haste from the graveyard.
+        let mut summoning_sick = Vec::new();
+        abilities.retain(|ability| {
+            let (src, _, def) = ability;
+            if !def.cost.as_ref().is_some_and(witness_cost_taps_source) {
+                return true;
+            }
+            let sick = state.objects.get(src).is_some_and(|source| {
+                super::restrictions::summoning_sick_for_tap_ability(state, source)
+            });
+            let can_tap = witness_source_can_tap(state, *src);
+            if sick && can_tap {
+                summoning_sick.push(ability.clone());
+            }
+            can_tap && !sick
         });
+        let independent = abilities.iter().all(|(_, _, def)| {
+            def.cost
+                .as_ref()
+                .is_some_and(witness_cost_is_self_contained)
+        });
+        if !independent {
+            abilities.append(&mut summoning_sick);
+        }
         let taps_to_go = self.taps_to_go(state);
         let leg_permanents = self.untap_leg_permanents(state);
         // Both refusals read what the permanents are now, so neither holds
-        // while an activation could change that.
+        // while an activation could change that. Not covered: a continuous
+        // effect whose condition the window itself meets, such as The Warring
+        // Triad becoming a creature at eight cards in the graveyard.
         if !abilities
             .iter()
             .any(|(_, _, def)| witness_resolution_can_change_permanents(def))
@@ -36103,17 +36141,22 @@ impl UntapWitnessGoal<'_> {
                 return Vec::new();
             }
         }
-        let independent = abilities.iter().all(|(_, _, def)| {
-            def.cost
-                .as_ref()
-                .is_some_and(witness_cost_is_self_contained)
-        });
         let payment_covers_the_rest = independent
             && abilities.iter().all(|(src, _, def)| {
+                let cost = def.cost.as_ref();
+                let sacrifices_source = cost.is_some_and(witness_cost_sacrifices_source);
+                let taps_source = cost.is_some_and(witness_cost_taps_source);
+                // The payment might sacrifice a creature the cost untaps, and it
+                // uses a source once: Tooth of Ramos can be tapped and then
+                // sacrificed.
+                let has_another_use = || {
+                    abilities.iter().any(|(id, _, other)| {
+                        id == src && other.cost.as_ref().is_some_and(witness_cost_taps_source)
+                    })
+                };
                 witness_payment_can_activate(def)
-                    // The payment might sacrifice a creature the cost untaps.
-                    && !(leg_permanents.contains(src)
-                        && def.cost.as_ref().is_some_and(witness_cost_sacrifices_source))
+                    && !(sacrifices_source
+                        && (leg_permanents.contains(src) || (!taps_source && has_another_use())))
             });
         let gates = super::mana_abilities::ManaActivationGates::compute_for(
             state,
@@ -36159,8 +36202,8 @@ impl UntapWitnessGoal<'_> {
         abilities
     }
 
-    /// The most permanents the cost needs tapped that the window could still
-    /// tap. Each has to be tapped for its own mana ability or by an ability
+    /// CR 601.2g + CR 701.26b: the most permanents the cost needs tapped that
+    /// the window could still tap. Each has to be tapped for its own mana ability or by an ability
     /// that taps other permanents. One of those with a `{T}` of its own is used
     /// once, unless something could untap it.
     fn most_taps(
@@ -36207,7 +36250,7 @@ impl UntapWitnessGoal<'_> {
             .min(tapping_themselves.len() + tapped_by_others)
     }
 
-    /// Whether some colored symbol of the cost is certain to go unpaid: the
+    /// CR 601.2g: whether some colored symbol of the cost is certain to go unpaid: the
     /// pool, and every source used as often as it can be, add too little mana
     /// that pays it. Counts each symbol by itself and ignores what the sources
     /// cost, so it can miss a shortage but never invents one. A source that can
@@ -36234,7 +36277,10 @@ impl UntapWitnessGoal<'_> {
             )
             .is_some()
             || super::replacement::produced_mana_may_be_replaced(state)
-            || !super::mana_sources::taps_for_mana_trigger_sources(state).is_empty()
+            || witness_has_trigger(
+                state,
+                crate::types::triggers::trigger_mode_observes_mana_event,
+            )
         {
             return false;
         }
@@ -36295,6 +36341,19 @@ impl UntapWitnessGoal<'_> {
         }
         symbols
     }
+}
+
+/// Whether a permanent has a triggered ability whose mode satisfies `pred`.
+fn witness_has_trigger(
+    state: &GameState,
+    pred: impl Fn(&crate::types::triggers::TriggerMode) -> bool,
+) -> bool {
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .flat_map(|object| object.trigger_definitions.iter_all())
+        .any(|entry| pred(&entry.definition.mode))
 }
 
 fn witness_cost_has(cost: &AbilityCost, pred: impl Fn(&AbilityCost) -> bool) -> bool {
@@ -36400,8 +36459,8 @@ fn witness_most_mana_added(
             .filter(|&color| pays(super::mana_sources::mana_color_to_type(color)))
             .count()
     };
-    // What these offer now is the most they will offer: it depends on
-    // permanents, and the window can only use those up.
+    // What the productions below offer now is the most they will offer: it is
+    // fixed, or it depends on permanents, and the window only uses those up.
     let offered = || {
         super::mana_sources::mana_options_from_production(state, player, source, produced)
             .into_iter()
@@ -36431,13 +36490,15 @@ fn witness_most_mana_added(
         | ManaProduction::AnyCombination { count, .. }
         | ManaProduction::ChosenColor { count, .. }
         | ManaProduction::AnyProduceableBy { count, .. }
-        | ManaProduction::AnyInCommandersColorIdentity { count, .. }
-        | ManaProduction::AnyOneColorAmongPermanents { count, .. } => match (offered(), count) {
+        | ManaProduction::AnyInCommandersColorIdentity { count, .. } => match (offered(), count) {
             (0, _) => Some(0),
             (_, QuantityExpr::Fixed { value }) => usize::try_from(*value).ok(),
             _ => None,
         },
-        ManaProduction::NotedType { .. }
+        // Colors can also be read from a graveyard (Corrupted Grafstone), which
+        // the window can fill.
+        ManaProduction::AnyOneColorAmongPermanents { .. }
+        | ManaProduction::NotedType { .. }
         | ManaProduction::ChoiceAmongExiledColors { .. }
         | ManaProduction::AnyCombinationOfObjectColors { .. }
         | ManaProduction::TriggerEventManaType => None,
@@ -36480,13 +36541,11 @@ fn witness_resolution_can_change_permanents(def: &AbilityDefinition) -> bool {
             .any(witness_resolution_can_change_permanents)
 }
 
-/// Whether `id` could pay a `{T}` in its own mana ability's cost.
+/// Whether `id` could pay a `{T}` in its own mana ability's cost, summoning
+/// sickness aside.
 fn witness_source_can_tap(state: &GameState, id: ObjectId) -> bool {
-    state.objects.get(&id).is_some_and(|object| {
-        !object.tapped
-            && !super::restrictions::object_cant_tap(state, id)
-            && !super::restrictions::summoning_sick_for_tap_ability(state, object)
-    })
+    state.objects.get(&id).is_some_and(|object| !object.tapped)
+        && !super::restrictions::object_cant_tap(state, id)
 }
 
 /// Activates each move once on a copy of `witness`, settles its prompts and
@@ -36498,6 +36557,13 @@ fn manual_activation_untap_witness_successors(
 ) -> Vec<GameState> {
     let mut successors = Vec::new();
     let payable_symbols = goal.payable_symbols(witness);
+    // Caged Sun adds more when the chosen color is added.
+    let color_sets_amount = witness_has_trigger(witness, |mode| {
+        matches!(
+            mode,
+            crate::types::triggers::TriggerMode::ManaAbilityProduced
+        )
+    });
     for (src, index, def) in goal.moves(witness) {
         if successors.len() >= max_successors || !witness_scope_charge(2) {
             break;
@@ -36507,7 +36573,8 @@ fn manual_activation_untap_witness_successors(
             payable_symbols: &payable_symbols,
             // The color can matter beyond what it pays for: the source may
             // become that color, and the amount may depend on it.
-            try_every_color: witness_resolution_can_change_permanents(&def)
+            try_every_color: color_sets_amount
+                || witness_resolution_can_change_permanents(&def)
                 || matches!(&*def.effect, Effect::Mana { produced, .. }
                     if super::effects::mana::any_one_color_count_reads_choice(produced)),
         };
