@@ -48,6 +48,7 @@ import {
 } from "../constants/storage";
 import { withSavedDeckLibraryOrSkip } from "../services/savedDeckTransaction";
 import { useCardImage } from "../hooks/useCardImage";
+import { useSoloCardCheck } from "../hooks/useSoloCardCheck";
 import { BRACKET_LABEL } from "../types/bracket";
 import { effectiveAiDifficulty, isDeckCedhLegal } from "../services/cedhLock";
 import { canAttemptNativeEngine } from "../services/nativeEngine";
@@ -258,7 +259,9 @@ export function GameSetupPage() {
   const handleSelectDeck = useCallback((name: string) => {
     setActiveDeckName(name);
     localStorage.setItem(ACTIVE_DECK_KEY, name);
-  }, []);
+    // A solo start fails over the deck, so the reason goes with the deck it was about.
+    if (solo) setSetupError(null);
+  }, [solo]);
 
   const handleEditDeck = useCallback(
     (name: string) => {
@@ -389,13 +392,22 @@ export function GameSetupPage() {
   );
   const colorPips = getDeckColorIdentityPips(selectedCompat?.color_identity ?? null);
 
+  const soloCardCheck = useSoloCardCheck(solo ? activeDeckName : null);
+  // The standard panel's `noLegalAiDecks`, for the one solo deck that comes from the catalog.
+  const noLegalRandomDeck =
+    randomDeckSelected && !aiCatalog.loading && aiCatalog.candidates.length === 0;
   const soloPanel = (
     <MenuPanel className="px-4 py-4">
       <SoloPracticePanel
         deckName={randomDeckSelected ? t("gameSetup.deckPreview.randomTitle") : activeDeckName}
-        deckProblem={deckProblem}
+        deckProblem={
+          noLegalRandomDeck ? t("gameSetup.noLegalAiDecks.withFormat", { format: "Commander" }) : deckProblem
+        }
+        cardCheck={soloCardCheck}
+        setupError={setupError}
         startingLife={FORMAT_DEFAULTS.Commander.starting_life}
         loading={cardDataLoading}
+        onEditDeck={() => activeDeckName && handleEditDeck(activeDeckName)}
         onStart={(opponents) => launchSoloPractice(navigate, opponents)}
       />
     </MenuPanel>

@@ -187,6 +187,8 @@ const FOUR_FORM_STEMS: ReadonlyArray<{ ns: string; stem: string }> = [
   { ns: "game.json", stem: "stack.moreTargets" },
   { ns: "game.json", stem: "stack.paidColorsSpent" },
   { ns: "game.json", stem: "lifeTotal.creaturesLeft" },
+  { ns: "game.json", stem: "solo.cardCheck.unsupported" },
+  { ns: "game.json", stem: "solo.cardCheck.unknown" },
   { ns: "draft.json", stem: "intro.quantity.packsOpened" },
   { ns: "draft.json", stem: "intro.quantity.cardsContained" },
   { ns: "draft.json", stem: "intro.quantity.packSizeEntry" },

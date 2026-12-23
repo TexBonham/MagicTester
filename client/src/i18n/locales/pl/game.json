@@ -1466,7 +1466,21 @@
     "yourDeck": "Twoja talia",
     "opponents": "Przeciwnicy",
     "opponentsNote": "Co turę zagrywają jeden ląd, nie robią nic więcej i zaczynają z {{life}} punktami życia.",
-    "start": "Rozpocznij trening"
+    "start": "Rozpocznij trening",
+    "checkingCards": "Sprawdzanie kart…",
+    "playAnyway": "Graj mimo to",
+    "cardCheck": {
+      "unsupported_one": "{{count}} karta może nie działać poprawnie",
+      "unsupported_few": "{{count}} karty mogą nie działać poprawnie",
+      "unsupported_many": "{{count}} kart może nie działać poprawnie",
+      "unsupported_other": "{{count}} karty może nie działać poprawnie",
+      "unknown_one": "Tej karty nie ma na liście kart. Popraw ją lub usuń ze swojej talii, aby rozpocząć.",
+      "unknown_few": "Tych kart nie ma na liście kart. Popraw je lub usuń ze swojej talii, aby rozpocząć.",
+      "unknown_many": "Tych kart nie ma na liście kart. Popraw je lub usuń ze swojej talii, aby rozpocząć.",
+      "unknown_other": "Tych kart nie ma na liście kart. Popraw je lub usuń ze swojej talii, aby rozpocząć.",
+      "failed": "Nie udało się sprawdzić kart w tej talii. Niektóre mogą nie działać poprawnie.",
+      "random": "Talia zostanie wybrana dopiero przy rozpoczęciu, więc jej kart nie można wcześniej sprawdzić."
+    }
   },
   "gameSetup": {
     "eyebrow": "Konfiguracja meczu",

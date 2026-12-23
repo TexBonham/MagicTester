@@ -1,35 +1,60 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { SoloCardCheckState } from "../../hooks/useSoloCardCheck";
 import { SOLO_OPPONENT_COUNTS, type SoloOpponentCount } from "../../services/soloPractice";
 import { menuButtonClass } from "../menu/buttonStyles";
+import { SoloCardCheck, SoloNotice } from "./SoloCardCheck";
 
 interface SoloPracticePanelProps {
   /** The chosen deck's display name, or null when none is chosen. */
   deckName: string | null;
   /** Why the chosen deck cannot be played, ready to show; null when it can. */
   deckProblem: string | null;
+  /** What is known about whether the deck's cards work; null when no deck is chosen. */
+  cardCheck: SoloCardCheckState | null;
+  /** Why the last solo game did not start, ready to show; null when none failed. */
+  setupError: string | null;
   /** Each player's starting life in the format. */
   startingLife: number;
   /** True while card data loads. */
   loading: boolean;
+  onEditDeck: () => void;
   onStart: (opponents: SoloOpponentCount) => void;
 }
 
-/** Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, and Start. */
+/**
+ * Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, which cards
+ * may not work, and Start. An unknown card blocks the start, as the engine would refuse the deck; an
+ * unsupported card only warns.
+ */
 export function SoloPracticePanel({
   deckName,
   deckProblem,
+  cardCheck,
+  setupError,
   startingLife,
   loading,
+  onEditDeck,
   onStart,
 }: SoloPracticePanelProps) {
   const { t } = useTranslation("game");
   const [opponents, setOpponents] = useState<SoloOpponentCount>(1);
-  const cannotStart = deckName === null || deckProblem !== null || loading;
+  const checking = cardCheck?.status === "checking";
+  const hasUnknownCards = cardCheck?.status === "checked" && cardCheck.unknownCards.length > 0;
+  const mayPlayWrongly =
+    cardCheck?.status === "failed" || (cardCheck?.status === "checked" && cardCheck.unsupportedCards.length > 0);
+  const cannotStart = deckName === null || deckProblem !== null || hasUnknownCards || checking || loading;
+  const startLabel = checking
+    ? t("solo.checkingCards")
+    : mayPlayWrongly && !cannotStart
+      ? t("solo.playAnyway")
+      : t("solo.start");
 
   return (
     <div className="flex flex-col gap-4">
+      {setupError && <SoloNotice>{setupError}</SoloNotice>}
+
       <div>
         <span className="text-xs text-slate-400">{t("solo.yourDeck")}</span>
         {deckName === null ? (
@@ -39,12 +64,10 @@ export function SoloPracticePanel({
             {deckName}
           </h3>
         )}
-        {deckProblem && (
-          <div
-            role="alert"
-            className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
-          >
-            {deckProblem}
+        {/* The engine's first reason against a deck with unknown cards is those cards, named below. */}
+        {deckProblem && !hasUnknownCards && (
+          <div className="mt-3">
+            <SoloNotice>{deckProblem}</SoloNotice>
           </div>
         )}
       </div>
@@ -78,6 +101,10 @@ export function SoloPracticePanel({
         </p>
       </div>
 
+      {deckName !== null && cardCheck && (
+        <SoloCardCheck check={cardCheck} deckName={deckName} onEditDeck={onEditDeck} />
+      )}
+
       <button
         type="button"
         onClick={() => onStart(opponents)}
@@ -89,7 +116,7 @@ export function SoloPracticePanel({
           className: "w-full px-6 text-center",
         })}
       >
-        {t("solo.start")}
+        {startLabel}
       </button>
     </div>
   );

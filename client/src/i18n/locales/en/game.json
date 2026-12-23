@@ -1507,7 +1507,21 @@
     "yourDeck": "Your deck",
     "opponents": "Opponents",
     "opponentsNote": "They play a land each turn, do nothing else, and start at {{life}} life.",
-    "start": "Start Practice"
+    "start": "Start Practice",
+    "checkingCards": "Checking cards…",
+    "playAnyway": "Play anyway",
+    "cardCheck": {
+      "unsupported_one": "{{count}} card may not work correctly",
+      "unsupported_few": "{{count}} cards may not work correctly",
+      "unsupported_many": "{{count}} cards may not work correctly",
+      "unsupported_other": "{{count}} cards may not work correctly",
+      "unknown_one": "This card isn't in the card list. Fix or remove it in your deck to start.",
+      "unknown_few": "These cards aren't in the card list. Fix or remove them in your deck to start.",
+      "unknown_many": "These cards aren't in the card list. Fix or remove them in your deck to start.",
+      "unknown_other": "These cards aren't in the card list. Fix or remove them in your deck to start.",
+      "failed": "The cards in this deck couldn't be checked. Some may not work correctly.",
+      "random": "The deck is picked when you start, so its cards can't be checked first."
+    }
   },
   "gameSetup": {
     "eyebrow": "Match Setup",

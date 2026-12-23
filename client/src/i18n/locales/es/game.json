@@ -1466,7 +1466,21 @@
     "yourDeck": "Tu mazo",
     "opponents": "Oponentes",
     "opponentsNote": "Juegan una tierra cada turno, no hacen nada más y empiezan con {{life}} vidas.",
-    "start": "Empezar práctica"
+    "start": "Empezar práctica",
+    "checkingCards": "Comprobando cartas…",
+    "playAnyway": "Jugar de todos modos",
+    "cardCheck": {
+      "unsupported_one": "Es posible que {{count}} carta no funcione correctamente",
+      "unsupported_few": "Es posible que {{count}} cartas no funcionen correctamente",
+      "unsupported_many": "Es posible que {{count}} cartas no funcionen correctamente",
+      "unsupported_other": "Es posible que {{count}} cartas no funcionen correctamente",
+      "unknown_one": "Esta carta no está en la lista de cartas. Corrígela o quítala de tu mazo para empezar.",
+      "unknown_few": "Estas cartas no están en la lista de cartas. Corrígelas o quítalas de tu mazo para empezar.",
+      "unknown_many": "Estas cartas no están en la lista de cartas. Corrígelas o quítalas de tu mazo para empezar.",
+      "unknown_other": "Estas cartas no están en la lista de cartas. Corrígelas o quítalas de tu mazo para empezar.",
+      "failed": "No se han podido comprobar las cartas de este mazo. Es posible que algunas no funcionen correctamente.",
+      "random": "El mazo se elige al empezar, así que sus cartas no se pueden comprobar antes."
+    }
   },
   "gameSetup": {
     "eyebrow": "Configuración de la partida",

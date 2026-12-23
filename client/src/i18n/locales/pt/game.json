@@ -1466,7 +1466,21 @@
     "yourDeck": "Seu deck",
     "opponents": "Oponentes",
     "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada e começam com {{life}} pontos de vida.",
-    "start": "Iniciar treino"
+    "start": "Iniciar treino",
+    "checkingCards": "Verificando cartas…",
+    "playAnyway": "Jogar mesmo assim",
+    "cardCheck": {
+      "unsupported_one": "{{count}} carta pode não funcionar corretamente",
+      "unsupported_few": "{{count}} cartas podem não funcionar corretamente",
+      "unsupported_many": "{{count}} cartas podem não funcionar corretamente",
+      "unsupported_other": "{{count}} cartas podem não funcionar corretamente",
+      "unknown_one": "Esta carta não está na lista de cartas. Corrija-a ou remova-a do seu deck para começar.",
+      "unknown_few": "Estas cartas não estão na lista de cartas. Corrija-as ou remova-as do seu deck para começar.",
+      "unknown_many": "Estas cartas não estão na lista de cartas. Corrija-as ou remova-as do seu deck para começar.",
+      "unknown_other": "Estas cartas não estão na lista de cartas. Corrija-as ou remova-as do seu deck para começar.",
+      "failed": "Não foi possível verificar as cartas deste deck. Algumas podem não funcionar corretamente.",
+      "random": "O deck é escolhido ao iniciar, então as cartas dele não podem ser verificadas antes."
+    }
   },
   "gameSetup": {
     "eyebrow": "Configuração da Partida",

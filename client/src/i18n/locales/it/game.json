@@ -1466,7 +1466,21 @@
     "yourDeck": "Il tuo mazzo",
     "opponents": "Avversari",
     "opponentsNote": "Giocano una terra ogni turno, non fanno altro e iniziano con {{life}} punti vita.",
-    "start": "Avvia allenamento"
+    "start": "Avvia allenamento",
+    "checkingCards": "Verifica delle carte…",
+    "playAnyway": "Gioca comunque",
+    "cardCheck": {
+      "unsupported_one": "{{count}} carta potrebbe non funzionare correttamente",
+      "unsupported_few": "{{count}} carte potrebbero non funzionare correttamente",
+      "unsupported_many": "{{count}} carte potrebbero non funzionare correttamente",
+      "unsupported_other": "{{count}} carte potrebbero non funzionare correttamente",
+      "unknown_one": "Questa carta non è nell'elenco delle carte. Correggila o rimuovila dal tuo mazzo per iniziare.",
+      "unknown_few": "Queste carte non sono nell'elenco delle carte. Correggile o rimuovile dal tuo mazzo per iniziare.",
+      "unknown_many": "Queste carte non sono nell'elenco delle carte. Correggile o rimuovile dal tuo mazzo per iniziare.",
+      "unknown_other": "Queste carte non sono nell'elenco delle carte. Correggile o rimuovile dal tuo mazzo per iniziare.",
+      "failed": "Non è stato possibile verificare le carte di questo mazzo. Alcune potrebbero non funzionare correttamente.",
+      "random": "Il mazzo viene scelto all'avvio, quindi le sue carte non possono essere verificate prima."
+    }
   },
   "gameSetup": {
     "eyebrow": "Configurazione partita",

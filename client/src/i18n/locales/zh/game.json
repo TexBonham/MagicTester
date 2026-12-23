@@ -1868,7 +1868,21 @@
     "yourDeck": "你的套牌",
     "opponents": "对手数量",
     "opponentsNote": "对手每回合使用一张地牌，除此之外什么都不做，起始生命为 {{life}}。",
-    "start": "开始练习"
+    "start": "开始练习",
+    "checkingCards": "正在检查套牌中的牌…",
+    "playAnyway": "仍然开始",
+    "cardCheck": {
+      "unsupported_one": "{{count}} 张牌可能无法正常运作",
+      "unsupported_few": "{{count}} 张牌可能无法正常运作",
+      "unsupported_many": "{{count}} 张牌可能无法正常运作",
+      "unsupported_other": "{{count}} 张牌可能无法正常运作",
+      "unknown_one": "以下牌不在卡牌列表中。请在你的套牌中修正或移除后再开始。",
+      "unknown_few": "以下牌不在卡牌列表中。请在你的套牌中修正或移除后再开始。",
+      "unknown_many": "以下牌不在卡牌列表中。请在你的套牌中修正或移除后再开始。",
+      "unknown_other": "以下牌不在卡牌列表中。请在你的套牌中修正或移除后再开始。",
+      "failed": "无法检查此套牌中的牌。部分牌可能无法正常运作。",
+      "random": "套牌会在开始时选出，因此无法提前检查其中的牌。"
+    }
   },
   "gameSetup": {
     "aiUnsupportedFormat": "{{format}}可用于开设多人对战房间，但尚不支持与 AI 的对局。",

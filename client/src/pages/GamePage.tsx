@@ -914,11 +914,13 @@ export function GamePage() {
         setBracketViolationError(reason);
         return;
       }
-      navigate("/setup", { state: { setupError: reason } });
+      navigate(difficulty === PASSIVE_DIFFICULTY ? "/setup?solo=1" : "/setup", {
+        state: { setupError: reason },
+      });
       return;
     }
     navigate("/");
-  }, [navigate, sourceParam, draftIdParam]);
+  }, [navigate, sourceParam, draftIdParam, difficulty]);
 
   const handleCardDataMissing = useCallback(() => {
     setShowCardDataMissing(true);

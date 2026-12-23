@@ -1466,7 +1466,21 @@
     "yourDeck": "Votre deck",
     "opponents": "Adversaires",
     "opponentsNote": "Ils posent un terrain à chaque tour, ne font rien d'autre et commencent à {{life}} points de vie.",
-    "start": "Démarrer l'entraînement"
+    "start": "Démarrer l'entraînement",
+    "checkingCards": "Vérification des cartes…",
+    "playAnyway": "Jouer quand même",
+    "cardCheck": {
+      "unsupported_one": "{{count}} carte pourrait ne pas fonctionner correctement",
+      "unsupported_few": "{{count}} cartes pourraient ne pas fonctionner correctement",
+      "unsupported_many": "{{count}} cartes pourraient ne pas fonctionner correctement",
+      "unsupported_other": "{{count}} cartes pourraient ne pas fonctionner correctement",
+      "unknown_one": "Cette carte n'est pas dans la liste des cartes. Corrigez-la ou retirez-la de votre deck pour commencer.",
+      "unknown_few": "Ces cartes ne sont pas dans la liste des cartes. Corrigez-les ou retirez-les de votre deck pour commencer.",
+      "unknown_many": "Ces cartes ne sont pas dans la liste des cartes. Corrigez-les ou retirez-les de votre deck pour commencer.",
+      "unknown_other": "Ces cartes ne sont pas dans la liste des cartes. Corrigez-les ou retirez-les de votre deck pour commencer.",
+      "failed": "Les cartes de ce deck n'ont pas pu être vérifiées. Certaines pourraient ne pas fonctionner correctement.",
+      "random": "Le deck est choisi au démarrage : ses cartes ne peuvent donc pas être vérifiées avant."
+    }
   },
   "gameSetup": {
     "eyebrow": "Configuration du match",

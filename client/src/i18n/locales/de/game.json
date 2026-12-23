@@ -1466,7 +1466,21 @@
     "yourDeck": "Dein Deck",
     "opponents": "Gegner",
     "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun sonst nichts und beginnen mit {{life}} Lebenspunkten.",
-    "start": "Training starten"
+    "start": "Training starten",
+    "checkingCards": "Karten werden geprüft…",
+    "playAnyway": "Trotzdem spielen",
+    "cardCheck": {
+      "unsupported_one": "{{count}} Karte funktioniert möglicherweise nicht richtig",
+      "unsupported_few": "{{count}} Karten funktionieren möglicherweise nicht richtig",
+      "unsupported_many": "{{count}} Karten funktionieren möglicherweise nicht richtig",
+      "unsupported_other": "{{count}} Karten funktionieren möglicherweise nicht richtig",
+      "unknown_one": "Diese Karte ist nicht in der Kartenliste. Korrigiere oder entferne sie in deinem Deck, um zu starten.",
+      "unknown_few": "Diese Karten sind nicht in der Kartenliste. Korrigiere oder entferne sie in deinem Deck, um zu starten.",
+      "unknown_many": "Diese Karten sind nicht in der Kartenliste. Korrigiere oder entferne sie in deinem Deck, um zu starten.",
+      "unknown_other": "Diese Karten sind nicht in der Kartenliste. Korrigiere oder entferne sie in deinem Deck, um zu starten.",
+      "failed": "Die Karten in diesem Deck konnten nicht geprüft werden. Einige funktionieren möglicherweise nicht richtig.",
+      "random": "Das Deck wird erst beim Start ausgewählt, daher können seine Karten vorher nicht geprüft werden."
+    }
   },
   "gameSetup": {
     "eyebrow": "Partie-Einrichtung",
