@@ -35453,11 +35453,19 @@ fn untap_leg_eligible_count(
 /// untap-cost mana-window witness query in one legal-action computation. The
 /// offer loop, early affordability gate, and Manual verdict ask the same
 /// question repeatedly; without a shared budget each Halo Fountain ability
-/// could run its own whole-state-clone BFS on every refresh. One unit charges
-/// a bounded slice of expansion/successor/settle/probe work; the allowance is
-/// sized so a full 15-target witness (2048 expansions against 15 mana sources)
-/// can still complete, while the cheap precheck keeps ordinary boards at zero.
-const MAX_UNTAP_WITNESS_SCOPE_WORK: usize = 2048 * 128;
+/// could run its own whole-state-clone search on every refresh. One unit charges
+/// a bounded slice of expansion/successor/settle/probe work, about a sixth of
+/// one simulated activation.
+///
+/// This is a backstop. A 15-target cost paid from fifteen untapped mana
+/// creatures takes about 160 units however many creatures there are, and a cost
+/// the window cannot pay takes fewer. Only a board where a mana ability pays
+/// with other objects (Springleaf Drum, Phyrexian Altar) or costs mana can use
+/// the allowance up, and then the ability is not offered: with dozens of
+/// creatures beside a Springleaf Drum, a 15-target cost that still needs more
+/// than about ten taps is refused although it can be paid. Tapping some of the
+/// creatures for mana first brings the offer back.
+const MAX_UNTAP_WITNESS_SCOPE_WORK: usize = 4096;
 
 type UntapWitnessMemoKey = (u64, usize, PlayerId, ObjectId, Option<usize>, u64);
 
@@ -35648,16 +35656,12 @@ fn manual_activation_untap_window_witness_inner(
     ability_index: Option<usize>,
     cost: &AbilityCost,
 ) -> Option<GameState> {
-    const MAX_WITNESS_FRONTIER: usize = 32;
-    const MAX_WITNESS_CANDIDATES: usize = MAX_WITNESS_FRONTIER * 8;
     // CR 601.2g: a legal mana-ability window route can need intermediate
     // steps that do not yet add an untap-eligible tapped permanent (tap a
     // source for mana, then pay that mana to tap a mana-cost tapper), so the
-    // search is bounded by total expanded states rather than by untap count.
-    // 2048 expansions allow 64 full 32-state frontier layers, enough for a
-    // 15-target cost whose targets each need a source-tap and tapper activation
-    // (30 transitions) plus color/mana setup, while bounding worst-case cost.
-    const MAX_WITNESS_STATE_EXPANSIONS: usize = 2048;
+    // search is bounded by its work budget rather than by untap count. This
+    // bounds the boards it holds at once.
+    const MAX_WITNESS_CANDIDATES: usize = 256;
 
     let mana_cost = activation_mana_component(cost);
     if mana_cost.is_without_paying_mana() {
@@ -35751,93 +35755,62 @@ fn manual_activation_untap_window_witness_inner(
     if let Some(board) = reached(state) {
         return Some(board);
     }
-    if !witness_mana_window_can_create_target(
-        state,
+    let goal = UntapWitnessGoal {
         player,
         source_id,
+        ability_index,
         cost,
-        untap_leg.map(|(_, filter)| filter),
-    ) {
-        return None;
-    }
-    let mut frontier = vec![state.clone()];
-    let mut seen = HashSet::new();
-    seen.insert(witness_state_signature(state, player));
-    let mut expansions = 0usize;
-    while expansions < MAX_WITNESS_STATE_EXPANSIONS && !frontier.is_empty() {
-        let mut next_frontier = Vec::new();
-        let mut layer_seen = HashSet::new();
-        for witness in &frontier {
-            if expansions >= MAX_WITNESS_STATE_EXPANSIONS {
-                break;
+        mana_cost: &mana_cost,
+        untap_leg,
+    };
+    let mut seen = HashSet::from([witness_state_signature(state, player)]);
+    let mut frontier = vec![UntapWitnessNode::new(state.clone(), &goal, 0)];
+    let mut fewest_taps_to_go = usize::MAX;
+    let mut oldest_turn = false;
+    while let Some(best) = (0..frontier.len()).min_by_key(|&index| frontier[index].rank()) {
+        // A board that needs fewer taps than any before it is expanded at once,
+        // so a cost with many targets is reached in as many steps as it needs
+        // taps. Otherwise every other expansion takes the board that has waited
+        // longest, so one unlucky early choice cannot starve the alternatives.
+        let next = if frontier[best].taps_to_go < fewest_taps_to_go {
+            best
+        } else {
+            oldest_turn = !oldest_turn;
+            if oldest_turn {
+                0
+            } else {
+                best
             }
-            expansions += 1;
+        };
+        let node = frontier.remove(next);
+        fewest_taps_to_go = fewest_taps_to_go.min(node.taps_to_go);
+        if !witness_scope_charge(1) {
+            return None;
+        }
+        for successor in
+            manual_activation_untap_witness_successors(&node.board, &goal, MAX_WITNESS_CANDIDATES)
+        {
             if !witness_scope_charge(1) {
                 return None;
             }
-            if let Some(board) = reached(witness) {
+            if let Some(board) = reached(&successor) {
                 return Some(board);
             }
-            let successor_cap = MAX_WITNESS_CANDIDATES;
-            for successor in manual_activation_untap_witness_successors(
-                witness,
-                player,
-                source_id,
-                ability_index,
-                untap_leg.map(|(_, filter)| filter),
-                requires_untap_symbol(cost),
-                &mana_cost,
-                successor_cap,
-            ) {
-                if !witness_scope_charge(1) {
-                    return None;
-                }
-                if let Some(board) = reached(&successor) {
-                    return Some(board);
-                }
-                let signature = witness_state_signature(&successor, player);
-                if seen.contains(&signature)
-                    || !layer_seen.insert(signature)
-                    || next_frontier.len() >= MAX_WITNESS_CANDIDATES
+            if !seen.insert(witness_state_signature(&successor, player)) {
+                continue;
+            }
+            frontier.push(UntapWitnessNode::new(
+                successor,
+                &goal,
+                node.activations + 1,
+            ));
+            if frontier.len() > MAX_WITNESS_CANDIDATES {
+                if let Some(worst) = (0..frontier.len()).max_by_key(|&index| frontier[index].rank())
                 {
-                    continue;
+                    frontier.remove(worst);
                 }
-                next_frontier.push(successor);
             }
         }
-        if next_frontier.is_empty() {
-            return None;
-        }
-        // Prefer states that have already tapped more matching permanents and
-        // produced more mana, so the bounded frontier keeps the promising routes.
-        next_frontier.sort_by_key(|witness| {
-            let tapped = match untap_leg {
-                Some((_, filter)) => untap_leg_eligible_count(
-                    witness,
-                    player,
-                    source_id,
-                    ability_index,
-                    cost,
-                    filter,
-                ),
-                None => usize::from(
-                    witness
-                        .objects
-                        .get(&source_id)
-                        .is_some_and(|object| object.tapped),
-                ),
-            };
-            let mana = witness
-                .players
-                .get(player.0 as usize)
-                .map_or(0, |player_state| player_state.mana_pool.total());
-            (std::cmp::Reverse(tapped), std::cmp::Reverse(mana))
-        });
-        next_frontier.truncate(MAX_WITNESS_FRONTIER);
-        for witness in &next_frontier {
-            seen.insert(witness_state_signature(witness, player));
-        }
-        frontier = next_frontier;
     }
     None
 }
@@ -36046,44 +36019,304 @@ fn witness_mana_window_can_create_target(
     false
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The activation an untap-cost witness search judges.
+#[derive(Clone, Copy)]
+struct UntapWitnessGoal<'a> {
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &'a AbilityCost,
+    mana_cost: &'a ManaCost,
+    /// The Untap-direction `TapCreatures` leg; `None` when only `{Q}` is unmet.
+    untap_leg: Option<(usize, &'a TargetFilter)>,
+}
+
+/// One board of the witness search.
+struct UntapWitnessNode {
+    board: GameState,
+    /// Permanents still to be tapped before the cost can be paid.
+    taps_to_go: usize,
+    activations: usize,
+    pool: usize,
+}
+
+impl UntapWitnessNode {
+    fn new(board: GameState, goal: &UntapWitnessGoal<'_>, activations: usize) -> Self {
+        let taps_to_go = goal.taps_to_go(&board);
+        let pool = board
+            .players
+            .get(goal.player.0 as usize)
+            .map_or(0, |player| player.mana_pool.total());
+        Self {
+            board,
+            taps_to_go,
+            activations,
+            pool,
+        }
+    }
+
+    /// Lowest first: fewest taps to go, then fewest activations, then most mana.
+    fn rank(&self) -> (usize, usize, std::cmp::Reverse<usize>) {
+        (
+            self.taps_to_go,
+            self.activations,
+            std::cmp::Reverse(self.pool),
+        )
+    }
+}
+
+impl UntapWitnessGoal<'_> {
+    fn filter(&self) -> Option<&TargetFilter> {
+        self.untap_leg.map(|(_, filter)| filter)
+    }
+
+    fn source_must_tap(&self, state: &GameState) -> bool {
+        requires_untap_symbol(self.cost)
+            && state
+                .objects
+                .get(&self.source_id)
+                .is_some_and(|source| !source.tapped)
+    }
+
+    fn taps_to_go(&self, state: &GameState) -> usize {
+        let for_untap_leg = self.untap_leg.map_or(0, |(count, filter)| {
+            count.saturating_sub(untap_leg_eligible_count(
+                state,
+                self.player,
+                self.source_id,
+                self.ability_index,
+                self.cost,
+                filter,
+            ))
+        });
+        for_untap_leg + usize::from(self.source_must_tap(state))
+    }
+
+    /// Permanents matching the untap leg, tapped or not.
+    fn untap_leg_permanents(&self, state: &GameState) -> Vec<ObjectId> {
+        self.filter().map_or_else(Vec::new, |filter| {
+            tap_creature_cost_candidates(
+                state,
+                self.player,
+                self.source_id,
+                activated_ability_granting_object(state, self.source_id, self.ability_index),
+                self.cost,
+                filter,
+                TapStateChange::Untap,
+            )
+        })
+    }
+
+    /// Whether tapping `id` brings the cost closer to being paid.
+    fn is_tap_target(&self, state: &GameState, id: ObjectId, leg_permanents: &[ObjectId]) -> bool {
+        let untapped = state.objects.get(&id).is_some_and(|object| !object.tapped);
+        if id == self.source_id {
+            return self.source_must_tap(state);
+        }
+        untapped
+            && leg_permanents.contains(&id)
+            && !super::replacement::untap_would_be_prevented(state, id)
+    }
+
+    /// The activations worth simulating from `state`.
+    ///
+    /// Two of them are left out when that cannot hide a payment. Both rest on
+    /// no mana ability paying with an object other than its own source, so that
+    /// no activation can need another permanent untapped or on the battlefield:
+    ///
+    /// - A creature the cost could untap is tapped first, by itself. A plan
+    ///   that taps it later, in the window or in the payment, still works with
+    ///   that tap moved to the front, and a plan that never taps it still works
+    ///   with one more tapped creature and more mana.
+    /// - Sources that tap nothing the cost needs are left to the payment, which
+    ///   taps them itself once the window closes. That needs every ability to
+    ///   be one the payment can use, and none to cost mana, because a source
+    ///   may have to feed that cost first.
+    fn moves(&self, state: &GameState) -> Vec<(ObjectId, usize, AbilityDefinition)> {
+        let taps_to_go = self.taps_to_go(state);
+        if taps_to_go > 0
+            && !witness_mana_window_can_create_target(
+                state,
+                self.player,
+                self.source_id,
+                self.cost,
+                self.filter(),
+            )
+        {
+            return Vec::new();
+        }
+        let leg_permanents = self.untap_leg_permanents(state);
+        let mut abilities = witness_mana_ability_candidates(state, self.player);
+        // A source that cannot pay its `{T}` now cannot affect the others.
+        abilities.retain(|(src, _, def)| {
+            !def.cost.as_ref().is_some_and(witness_cost_taps_source)
+                || witness_source_can_tap(state, *src)
+        });
+        let independent = abilities.iter().all(|(_, _, def)| {
+            def.cost
+                .as_ref()
+                .is_some_and(witness_cost_is_self_contained)
+        });
+        let payment_covers_the_rest = independent
+            && abilities.iter().all(|(src, _, def)| {
+                witness_payment_can_activate(def)
+                    // The payment might sacrifice a creature the cost untaps.
+                    && !(leg_permanents.contains(src)
+                        && def.cost.as_ref().is_some_and(witness_cost_sacrifices))
+            });
+        let gates = super::mana_abilities::ManaActivationGates::compute_for(
+            state,
+            super::mana_abilities::ManaActivationPurpose::Explicit,
+        );
+        abilities.retain(|(src, index, def)| {
+            super::mana_abilities::can_activate_mana_ability_now_gated(
+                state,
+                self.player,
+                *src,
+                *index,
+                def,
+                &gates,
+            ) && super::mana_sources::activation_condition_satisfied(
+                state,
+                self.player,
+                *src,
+                *index,
+                def,
+            )
+        });
+        if !independent {
+            return abilities;
+        }
+        let helps =
+            |src: ObjectId| taps_to_go > 0 && self.is_tap_target(state, src, &leg_permanents);
+        let free_tap = abilities.iter().map(|(src, _, _)| *src).find(|&src| {
+            let mut own_taps = abilities
+                .iter()
+                .filter(|(id, _, def)| {
+                    *id == src && def.cost.as_ref().is_some_and(witness_cost_taps_source)
+                })
+                .peekable();
+            own_taps.peek().is_some()
+                && own_taps.all(|(_, _, def)| matches!(def.cost, Some(AbilityCost::Tap)))
+                && helps(src)
+        });
+        if let Some(target) = free_tap {
+            abilities.retain(|(src, _, _)| *src == target);
+        } else if payment_covers_the_rest {
+            abilities.retain(|(src, _, _)| helps(*src));
+        }
+        abilities
+    }
+
+    /// The colored and special symbols the window's mana could pay: the
+    /// activation's own and those in the player's mana abilities' costs.
+    fn payable_symbols(&self, state: &GameState) -> Vec<ManaCostShard> {
+        let mut symbols: Vec<ManaCostShard> = Vec::new();
+        let abilities = witness_mana_ability_candidates(state, self.player);
+        for cost in std::iter::once(self.mana_cost).chain(
+            abilities
+                .iter()
+                .filter_map(|(_, _, def)| super::mana_abilities::mana_sub_cost_of(&def.cost)),
+        ) {
+            if let ManaCost::Cost { shards, .. } = cost {
+                for &symbol in shards {
+                    if !symbols.contains(&symbol) {
+                        symbols.push(symbol);
+                    }
+                }
+            }
+        }
+        symbols
+    }
+}
+
+fn witness_cost_has(cost: &AbilityCost, pred: impl Fn(&AbilityCost) -> bool) -> bool {
+    let mut found = false;
+    cost.for_each_cost_node(&mut |node| found |= pred(node));
+    found
+}
+
+fn witness_cost_taps_source(cost: &AbilityCost) -> bool {
+    witness_cost_has(cost, |node| matches!(node, AbilityCost::Tap))
+}
+
+fn witness_cost_sacrifices(cost: &AbilityCost) -> bool {
+    witness_cost_has(cost, |node| matches!(node, AbilityCost::Sacrifice(_)))
+}
+
+/// Whether paying `cost` takes nothing but mana, the player's life or energy,
+/// and the ability's own source. Every cost not named here counts as taking
+/// more.
+fn witness_cost_is_self_contained(cost: &AbilityCost) -> bool {
+    !witness_cost_has(cost, |node| match node {
+        AbilityCost::Composite { .. }
+        | AbilityCost::Tap
+        | AbilityCost::Mana { .. }
+        | AbilityCost::PayLife { .. }
+        | AbilityCost::PayEnergy { .. }
+        | AbilityCost::RemoveCounter { target: None, .. } => false,
+        AbilityCost::Sacrifice(sacrifice) => sacrifice.target != TargetFilter::SelfRef,
+        _ => true,
+    })
+}
+
+/// Whether the automatic payment can get out of this self-contained mana
+/// ability everything the window could: it costs no mana, and involves no
+/// amount or combination for the player to choose.
+fn witness_payment_can_activate(def: &AbilityDefinition) -> bool {
+    let Some(cost) = def.cost.as_ref() else {
+        return false;
+    };
+    matches!(&*def.effect, Effect::Mana { produced, .. }
+        if !matches!(produced, crate::types::ability::ManaProduction::AnyCombination { .. }))
+        && (witness_cost_taps_source(cost) || witness_cost_sacrifices(cost))
+        && !witness_cost_has(cost, |node| match node {
+            AbilityCost::Mana { .. } => true,
+            AbilityCost::RemoveCounter { count, .. } => {
+                crate::types::ability::is_chosen_remove_counter_cost_count(*count)
+            }
+            _ => false,
+        })
+}
+
+/// Whether `id` could pay a `{T}` in its own mana ability's cost.
+fn witness_source_can_tap(state: &GameState, id: ObjectId) -> bool {
+    state.objects.get(&id).is_some_and(|object| {
+        !object.tapped
+            && !super::restrictions::object_cant_tap(state, id)
+            && !super::restrictions::summoning_sick_for_tap_ability(state, object)
+    })
+}
+
+/// Activates each move once on a copy of `witness`, settles its prompts and
+/// returns the boards that result.
 fn manual_activation_untap_witness_successors(
     witness: &GameState,
-    player: PlayerId,
-    outer_source: ObjectId,
-    outer_ability_index: Option<usize>,
-    outer_filter: Option<&TargetFilter>,
-    outer_requires_untap_symbol: bool,
-    mana_cost: &ManaCost,
+    goal: &UntapWitnessGoal<'_>,
     max_successors: usize,
 ) -> Vec<GameState> {
     let mut successors = Vec::new();
-    let gates = super::mana_abilities::ManaActivationGates::compute_for(
-        witness,
-        super::mana_abilities::ManaActivationPurpose::Explicit,
-    );
-    for (src, index, def) in witness_mana_ability_candidates(witness, player) {
-        if successors.len() >= max_successors {
+    let payable_symbols = goal.payable_symbols(witness);
+    for (src, index, def) in goal.moves(witness) {
+        if successors.len() >= max_successors || !witness_scope_charge(2) {
             break;
         }
-        if !super::mana_abilities::can_activate_mana_ability_now_gated(
-            witness, player, src, index, &def, &gates,
-        ) {
-            continue;
-        }
-        if !super::mana_sources::activation_condition_satisfied(witness, player, src, index, &def) {
-            continue;
-        }
-        if !witness_scope_charge(2) {
-            break;
-        }
+        let demand = WitnessColorDemand {
+            activation: goal.mana_cost,
+            payable_symbols: &payable_symbols,
+            // The color can matter beyond what it pays for: a rider may read it
+            // (Foraging Wickermaw becomes that color), and the amount may.
+            try_every_color: def.sub_ability.is_some()
+                || matches!(&*def.effect, Effect::Mana { produced, .. }
+                    if super::effects::mana::any_one_color_count_reads_choice(produced)),
+        };
         crate::game::perf_counters::record_state_clone_for_legality();
         let mut next = witness.clone();
         let mut events = Vec::new();
         let Ok(waiting) = super::mana_abilities::activate_mana_ability(
             &mut next,
             src,
-            player,
+            goal.player,
             index,
             &def,
             &mut events,
@@ -36096,12 +36329,12 @@ fn manual_activation_untap_witness_successors(
         settle_witness_mana_ability(
             next,
             waiting,
-            player,
-            outer_source,
-            outer_ability_index,
-            outer_filter,
-            outer_requires_untap_symbol,
-            mana_cost,
+            goal.player,
+            goal.source_id,
+            goal.ability_index,
+            goal.filter(),
+            requires_untap_symbol(goal.cost),
+            &demand,
             4,
             &mut settled,
         );
@@ -36142,7 +36375,7 @@ fn settle_witness_mana_ability(
     outer_ability_index: Option<usize>,
     outer_filter: Option<&TargetFilter>,
     outer_requires_untap_symbol: bool,
-    mana_cost: &ManaCost,
+    demand: &WitnessColorDemand,
     depth: u8,
     out: &mut Vec<GameState>,
 ) {
@@ -36235,7 +36468,7 @@ fn settle_witness_mana_ability(
                     outer_ability_index,
                     outer_filter,
                     outer_requires_untap_symbol,
-                    mana_cost,
+                    demand,
                     depth - 1,
                     out,
                 );
@@ -36305,7 +36538,7 @@ fn settle_witness_mana_ability(
                     outer_ability_index,
                     outer_filter,
                     outer_requires_untap_symbol,
-                    mana_cost,
+                    demand,
                     depth - 1,
                     out,
                 );
@@ -36346,7 +36579,7 @@ fn settle_witness_mana_ability(
                     outer_ability_index,
                     outer_filter,
                     outer_requires_untap_symbol,
-                    mana_cost,
+                    demand,
                     depth - 1,
                     out,
                 );
@@ -36387,7 +36620,7 @@ fn settle_witness_mana_ability(
                     outer_ability_index,
                     outer_filter,
                     outer_requires_untap_symbol,
-                    mana_cost,
+                    demand,
                     depth - 1,
                     out,
                 );
@@ -36435,7 +36668,7 @@ fn settle_witness_mana_ability(
                 outer_ability_index,
                 outer_filter,
                 outer_requires_untap_symbol,
-                mana_cost,
+                demand,
                 depth - 1,
                 out,
             );
@@ -36474,7 +36707,7 @@ fn settle_witness_mana_ability(
                 outer_ability_index,
                 outer_filter,
                 outer_requires_untap_symbol,
-                mana_cost,
+                demand,
                 depth - 1,
                 out,
             );
@@ -36509,7 +36742,7 @@ fn settle_witness_mana_ability(
                 outer_ability_index,
                 outer_filter,
                 outer_requires_untap_symbol,
-                mana_cost,
+                demand,
                 depth - 1,
                 out,
             );
@@ -36547,7 +36780,7 @@ fn settle_witness_mana_ability(
                 outer_ability_index,
                 outer_filter,
                 outer_requires_untap_symbol,
-                mana_cost,
+                demand,
                 depth - 1,
                 out,
             );
@@ -36557,7 +36790,7 @@ fn settle_witness_mana_ability(
             context: ManaChoiceContext::ManaAbility(pending),
             ..
         } => {
-            for mana_choice in witness_mana_choices(&choice, mana_cost) {
+            for mana_choice in witness_mana_choices(&choice, demand) {
                 let mut next = state.clone();
                 let mut events = Vec::new();
                 let Ok(next_waiting) = super::mana_abilities::handle_choose_mana_color(
@@ -36577,7 +36810,7 @@ fn settle_witness_mana_ability(
                     outer_ability_index,
                     outer_filter,
                     outer_requires_untap_symbol,
-                    mana_cost,
+                    demand,
                     depth - 1,
                     out,
                 );
@@ -36639,35 +36872,75 @@ fn witness_object_selection_branches(
     selections
 }
 
-/// CR 106.4 + CR 601.2g: legal mana-choice answers for one simulated witness
-/// mana ability. Cost-useful answers are tried first; all other legal answers
-/// follow because the produced mana may pay another mana ability's cost inside
-/// the same window (Phyrexian Altar's {U} paying Apprentice Wizard), and
-/// tapping the source is itself the CR 601.2g action the witness needs even
-/// when its color is unused by the outer activation cost.
-fn witness_mana_choices(prompt: &ManaChoicePrompt, mana_cost: &ManaCost) -> Vec<ManaChoice> {
-    match prompt {
-        ManaChoicePrompt::SingleColor { options } => {
-            let mut colors: Vec<ManaType> = Vec::new();
+/// What a window source's mana could go to, which decides the colors worth
+/// choosing when the source offers several.
+struct WitnessColorDemand<'a> {
+    /// The mana component being paid; colors it accepts are tried first.
+    activation: &'a ManaCost,
+    /// [`UntapWitnessGoal::payable_symbols`].
+    payable_symbols: &'a [ManaCostShard],
+    try_every_color: bool,
+}
+
+impl WitnessColorDemand<'_> {
+    /// The distinct `options` worth choosing, useful ones first. A color is
+    /// left out when another option pays for everything it pays for: every
+    /// color pays generic mana, so only the symbols tell them apart.
+    fn colors_to_try(&self, options: &[ManaType]) -> Vec<ManaType> {
+        let mut colors: Vec<ManaType> = Vec::new();
+        for useful in [true, false] {
             for &color in options {
-                if witness_mana_cost_accepts_mana_type(mana_cost, color) && !colors.contains(&color)
+                if witness_mana_cost_accepts_mana_type(self.activation, color) == useful
+                    && !colors.contains(&color)
                 {
                     colors.push(color);
                 }
             }
-            for &color in options {
-                if !colors.contains(&color) {
-                    colors.push(color);
-                }
-            }
-            colors.into_iter().map(ManaChoice::SingleColor).collect()
         }
+        if self.try_every_color {
+            return colors;
+        }
+        let covers = |color: ManaType, other: ManaType| {
+            self.payable_symbols.iter().all(|&shard| {
+                !witness_shard_accepts_mana_type(shard, other)
+                    || witness_shard_accepts_mana_type(shard, color)
+            })
+        };
+        colors
+            .iter()
+            .enumerate()
+            .filter(|&(index, &color)| {
+                !colors.iter().enumerate().any(|(at, &other)| {
+                    at != index && covers(other, color) && (at < index || !covers(color, other))
+                })
+            })
+            .map(|(_, &color)| color)
+            .collect()
+    }
+}
+
+/// CR 106.4 + CR 601.2g: legal mana-choice answers for one simulated witness
+/// mana ability. Cost-useful answers are tried first; the other answers that
+/// could pay for something else follow because the produced mana may pay another
+/// mana ability's cost inside the same window (Phyrexian Altar's {U} paying
+/// Apprentice Wizard), and tapping the source is itself the CR 601.2g action
+/// the witness needs even when its color is unused by the outer activation cost.
+fn witness_mana_choices(
+    prompt: &ManaChoicePrompt,
+    demand: &WitnessColorDemand<'_>,
+) -> Vec<ManaChoice> {
+    match prompt {
+        ManaChoicePrompt::SingleColor { options } => demand
+            .colors_to_try(options)
+            .into_iter()
+            .map(ManaChoice::SingleColor)
+            .collect(),
         ManaChoicePrompt::Combination { options } => {
             let mut combos: Vec<Vec<ManaType>> = Vec::new();
             for combo in options {
                 if combo
                     .iter()
-                    .any(|&color| witness_mana_cost_accepts_mana_type(mana_cost, color))
+                    .any(|&color| witness_mana_cost_accepts_mana_type(demand.activation, color))
                     && !combos.contains(combo)
                 {
                     combos.push(combo.clone());
@@ -36681,19 +36954,14 @@ fn witness_mana_choices(prompt: &ManaChoicePrompt, mana_cost: &ManaCost) -> Vec<
             combos.into_iter().map(ManaChoice::Combination).collect()
         }
         ManaChoicePrompt::AnyCombination { count, options } => {
-            if *count == 0 || options.is_empty() {
+            let colors = demand.colors_to_try(options);
+            if *count == 0 || colors.is_empty() {
                 return Vec::new();
             }
-            let mut distinct_options: Vec<ManaType> = Vec::new();
-            for &color in options {
-                if !distinct_options.contains(&color) {
-                    distinct_options.push(color);
-                }
-            }
-            let accepted: Vec<ManaType> = distinct_options
+            let accepted: Vec<ManaType> = colors
                 .iter()
                 .copied()
-                .filter(|&color| witness_mana_cost_accepts_mana_type(mana_cost, color))
+                .filter(|&color| witness_mana_cost_accepts_mana_type(demand.activation, color))
                 .collect();
             let mut combos: Vec<Vec<ManaType>> = Vec::new();
             for &color in &accepted {
@@ -36710,17 +36978,16 @@ fn witness_mana_choices(prompt: &ManaChoicePrompt, mana_cost: &ManaCost) -> Vec<
                     combos.push(mixed);
                 }
             }
-            // Homogeneous legal combinations for every option keep off-cost
-            // colors (e.g. a Wizard's {U}) reachable as intermediate mana; the
-            // first option is the arbitrary fallback when no color is useful.
-            for &color in &distinct_options {
+            // Homogeneous legal combinations keep off-cost colors (e.g. a
+            // Wizard's {U}) reachable as intermediate mana.
+            for &color in &colors {
                 let combo = vec![color; *count];
                 if !combos.contains(&combo) {
                     combos.push(combo);
                 }
             }
             let mixed_all: Vec<ManaType> = (0..*count)
-                .map(|slot| distinct_options[slot % distinct_options.len()])
+                .map(|slot| colors[slot % colors.len()])
                 .collect();
             if !combos.contains(&mixed_all) {
                 combos.push(mixed_all);
@@ -36733,60 +37000,60 @@ fn witness_mana_choices(prompt: &ManaChoicePrompt, mana_cost: &ManaCost) -> Vec<
 /// CR 106.4 + CR 601.2g: whether a simulated mana ability's produced color can
 /// pay any part of the activation's mana component.
 fn witness_mana_cost_accepts_mana_type(mana_cost: &ManaCost, mana_type: ManaType) -> bool {
-    use super::mana_payment::ShardRequirement;
     let ManaCost::Cost { shards, generic } = mana_cost else {
         return true;
     };
-    if *generic > 0 {
-        return true;
+    *generic > 0
+        || shards
+            .iter()
+            .any(|&shard| witness_shard_accepts_mana_type(shard, mana_type))
+}
+
+fn witness_shard_accepts_mana_type(shard: ManaCostShard, mana_type: ManaType) -> bool {
+    use super::mana_payment::ShardRequirement;
+    match super::mana_payment::shard_to_mana_type(shard) {
+        ShardRequirement::Single(needed) | ShardRequirement::Phyrexian(needed) => {
+            mana_type == needed
+        }
+        ShardRequirement::Hybrid(first, second)
+        | ShardRequirement::HybridPhyrexian(first, second) => {
+            mana_type == first || mana_type == second
+        }
+        ShardRequirement::TwoGenericHybrid(needed)
+        | ShardRequirement::TwoGenericHybridPhyrexian(needed) => {
+            mana_type == needed || mana_type == ManaType::Colorless
+        }
+        ShardRequirement::ColorlessHybrid(needed) => {
+            mana_type == ManaType::Colorless || mana_type == needed
+        }
+        ShardRequirement::TwoOrMoreColorSource => mana_type != ManaType::Colorless,
+        ShardRequirement::Snow | ShardRequirement::X => true,
     }
-    shards.iter().any(
-        |&shard| match super::mana_payment::shard_to_mana_type(shard) {
-            ShardRequirement::Single(needed) | ShardRequirement::Phyrexian(needed) => {
-                mana_type == needed
-            }
-            ShardRequirement::Hybrid(first, second)
-            | ShardRequirement::HybridPhyrexian(first, second) => {
-                mana_type == first || mana_type == second
-            }
-            ShardRequirement::TwoGenericHybrid(needed)
-            | ShardRequirement::TwoGenericHybridPhyrexian(needed) => {
-                mana_type == needed || mana_type == ManaType::Colorless
-            }
-            ShardRequirement::ColorlessHybrid(needed) => {
-                mana_type == ManaType::Colorless || mana_type == needed
-            }
-            ShardRequirement::TwoOrMoreColorSource => mana_type != ManaType::Colorless,
-            ShardRequirement::Snow | ShardRequirement::X => true,
-        },
-    )
 }
 
 /// CR 601.2g: bounded witness-frontier deduplication key — the tapped state of
-/// every battlefield permanent plus the player's pool counts.
-fn witness_state_signature(state: &GameState, player: PlayerId) -> (Vec<(u64, bool)>, Vec<u32>) {
+/// every battlefield permanent plus the player's pool counts. Mana is counted
+/// per color and spend restriction: mana that cannot pay for an activation is
+/// not the same as mana of that color that can.
+fn witness_state_signature(
+    state: &GameState,
+    player: PlayerId,
+) -> (Vec<(u64, bool)>, Vec<(String, usize)>) {
     let mut tapped: Vec<(u64, bool)> = state
         .battlefield
         .iter()
         .filter_map(|id| state.objects.get(id).map(|object| (id.0, object.tapped)))
         .collect();
     tapped.sort_unstable_by_key(|(id, _)| *id);
-    let mut pool = Vec::with_capacity(6);
+    let mut pool: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     if let Some(player_state) = state.players.get(player.0 as usize) {
-        for mana_type in [
-            ManaType::White,
-            ManaType::Blue,
-            ManaType::Black,
-            ManaType::Red,
-            ManaType::Green,
-            ManaType::Colorless,
-        ] {
-            pool.push(
-                u32::try_from(player_state.mana_pool.count_color(mana_type)).unwrap_or(u32::MAX),
-            );
+        for (shape, count) in player_state.mana_pool.shapes() {
+            *pool
+                .entry(format!("{:?} {:?}", shape.color, shape.restrictions))
+                .or_default() += count;
         }
     }
-    (tapped, pool)
+    (tapped, pool.into_iter().collect())
 }
 
 /// CR 601.2g + CR 701.26b: whether a manual activation's verdict can defer to

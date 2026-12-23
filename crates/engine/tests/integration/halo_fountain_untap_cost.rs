@@ -87,6 +87,14 @@ const BENTHIC_ORACLE: &str =
 const ENSOUL_ARTIFACT_ORACLE: &str = "Enchant artifact\nEnchanted artifact is a creature with base power and toughness 5/5 in addition to its other types.";
 const ELVISH_SPIRIT_GUIDE_ORACLE: &str = "Exile this card from your hand: Add {G}.";
 const NECRA_DISCIPLE_ORACLE: &str = "{G}, {T}: Add one mana of any color.\n{W}, {T}: Prevent the next 1 damage that would be dealt to any target this turn.";
+const CRYPTOLITH_RITE_ORACLE: &str =
+    "Creatures you control have \"{T}: Add one mana of any color.\"";
+const BIRDS_OF_PARADISE_ORACLE: &str = "Flying\n{T}: Add one mana of any color.";
+const BEASTCALLER_SAVANT_ORACLE: &str =
+    "Haste\n{T}: Add one mana of any color. Spend this mana only to cast a creature spell.";
+const RELIC_OF_LEGENDS_ORACLE: &str = "{T}: Add one mana of any color.\nTap an untapped legendary creature you control: Add one mana of any color.";
+const SELESNYA_SIGNET_ORACLE: &str = "{1}, {T}: Add {G}{W}.";
+const FORAGING_WICKERMAW_ORACLE: &str = "When this creature enters, surveil 1. (Look at the top card of your library. You may put it into your graveyard.)\n{1}: Add one mana of any color. This creature becomes that color until end of turn. Activate only once each turn.";
 const ORDER_OF_WHITECLAY_ORACLE: &str = "{1}{W}{W}, {Q}: Return target creature card with mana value 3 or less from your graveyard to the battlefield. ({Q} is the untap symbol.)";
 
 fn white_mana(n: usize) -> Vec<ManaUnit> {
@@ -4699,5 +4707,419 @@ fn halo_fountain_manual_fifteen_untapped_mana_creatures_offered_and_completes() 
     assert!(
         pilgrims.iter().all(|id| !tapped(runner.state(), *id)),
         "all fifteen Pilgrims untapped as the cost"
+    );
+}
+
+// ── Wide boards: the witness search's work is bounded and its verdict exact ──
+
+/// The most witness work one refresh of a wide board may ask for. The search
+/// this replaced asked for tens of thousands of units on these boards.
+const WIDE_BOARD_WITNESS_WORK: usize = 512;
+
+/// Runs `action` with the wide-board allowance and returns its result with the
+/// witness work it asked for, which can exceed the allowance.
+fn with_wide_board_allowance<R>(action: impl FnOnce() -> R) -> (R, u64) {
+    let before = engine::game::perf_counters::untap_witness_scope_work_requested();
+    let result = engine::game::casting::with_untap_witness_scope_work_budget(
+        WIDE_BOARD_WITNESS_WORK,
+        action,
+    );
+    let requested = engine::game::perf_counters::untap_witness_scope_work_requested() - before;
+    (result, requested)
+}
+
+/// The Halo Fountain abilities one refresh offers, with the work it asked for.
+fn halo_offers_with_work(runner: &GameRunner, halo: ObjectId) -> ([bool; 3], u64) {
+    let (actions, requested) = with_wide_board_allowance(|| legal_actions(runner.state()));
+    let offered = [0, 1, 2].map(|index| {
+        actions.iter().any(|action| {
+            matches!(
+                action,
+                GameAction::ActivateAbility { source_id, ability_index, .. }
+                    if *source_id == halo && *ability_index == index
+            )
+        })
+    });
+    (offered, requested)
+}
+
+/// Runs of same-named creatures, as a token deck makes them.
+fn add_token_creatures(scenario: &mut GameScenario, groups: &[(&str, usize)]) -> Vec<ObjectId> {
+    let mut tokens = Vec::new();
+    for &(name, count) in groups {
+        for _ in 0..count {
+            tokens.push(scenario.add_creature(P0, name, 1, 1).id());
+        }
+    }
+    tokens
+}
+
+/// Lands and mana artifacts beside the creatures, each its own kind of source.
+fn add_varied_mana_base(scenario: &mut GameScenario) {
+    for color in [ManaColor::Green, ManaColor::White] {
+        for _ in 0..3 {
+            scenario.add_basic_land(P0, color);
+        }
+    }
+    scenario.add_land_from_oracle(P0, "Savannah", "{T}: Add {G} or {W}.");
+    scenario.add_land_from_oracle(
+        P0,
+        "Brushland",
+        "{T}: Add {C}.\n{T}: Add {G} or {W}. This land deals 1 damage to you.",
+    );
+    scenario.add_artifact_from_oracle(P0, "Sol Ring", SOL_RING_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Selesnya Signet", SELESNYA_SIGNET_ORACLE);
+}
+
+/// The board that hung a game: Cryptolith Rite makes every creature a mana
+/// source needing a color choice, twelve creatures are tapped and the
+/// 15-target ability needs three more. The search built every order and color
+/// of those three taps out of dozens of alike creatures.
+#[test]
+fn halo_fountain_wide_board_of_creature_mana_sources_stays_within_work_limit() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+    let attackers = add_token_creatures(&mut scenario, &[("Warrior", 6), ("Bird", 6)]);
+    add_token_creatures(
+        &mut scenario,
+        &[("Soldier", 20), ("Saproling", 10), ("Horse", 8)],
+    );
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
+    let mut runner = scenario.build();
+    for attacker in attackers {
+        tap(&mut runner, attacker);
+    }
+    flush_layers(runner.state_mut());
+
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(
+        offered, [true; 3],
+        "twelve tapped creatures and untapped Rite creatures pay all three costs"
+    );
+    assert!(
+        requested <= WIDE_BOARD_WITNESS_WORK as u64,
+        "one refresh must not search every order of alike sources: {requested}"
+    );
+    let (repeated, repeated_requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!((repeated, repeated_requested), (offered, requested));
+}
+
+/// All fifteen taps can come from the window, with lands and rocks in play.
+#[test]
+fn halo_fountain_wide_untapped_creature_mana_board_offers_fifteen_target_ability() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+    add_token_creatures(&mut scenario, &[("Soldier", 20), ("Saproling", 10)]);
+    add_varied_mana_base(&mut scenario);
+    let mut runner = scenario.build();
+    flush_layers(runner.state_mut());
+
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(offered, [true; 3]);
+    assert!(
+        requested <= WIDE_BOARD_WITNESS_WORK as u64,
+        "fifteen taps must be found directly: {requested}"
+    );
+}
+
+/// Truly unpayable, wide: enough creatures for the 15-target ability, but only
+/// three of them can become tapped in the window.
+#[test]
+fn halo_fountain_wide_board_without_enough_tappable_creatures_is_refused_cheaply() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    add_token_creatures(&mut scenario, &[("Soldier", 20), ("Saproling", 10)]);
+    for _ in 0..2 {
+        scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    }
+    scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
+    add_varied_mana_base(&mut scenario);
+    let mut runner = scenario.build();
+
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(
+        offered,
+        [true, true, false],
+        "three mana creatures pay the one- and two-target costs, never fifteen"
+    );
+    assert!(
+        requested <= WIDE_BOARD_WITNESS_WORK as u64,
+        "an unreachable count must not be searched: {requested}"
+    );
+    assert!(
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: halo,
+                ability_index: 2,
+                payment_mode: CastPaymentMode::Manual,
+            })
+            .is_err(),
+        "enforcement agrees with the offer"
+    );
+}
+
+/// Truly unpayable, wide: creatures to tap and untap, but no white mana. The
+/// same board with one white source pays, so the refusal is about the mana.
+#[test]
+fn halo_fountain_wide_board_without_white_mana_is_refused_cheaply() {
+    let board = |white_creature: bool| {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let halo = add_halo(&mut scenario);
+        for _ in 0..8 {
+            scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+            scenario.add_creature_from_oracle(P0, "Elvish Mystic", 1, 1, LLANOWAR_ELVES_ORACLE);
+        }
+        for color in [ManaColor::Green, ManaColor::Blue, ManaColor::Red] {
+            for _ in 0..3 {
+                scenario.add_basic_land(P0, color);
+            }
+        }
+        scenario.add_artifact_from_oracle(P0, "Sol Ring", SOL_RING_ORACLE);
+        if white_creature {
+            scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
+        }
+        (scenario.build(), halo)
+    };
+
+    let (runner, halo) = board(false);
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(offered, [false; 3], "nothing here adds white mana");
+    assert!(
+        requested <= WIDE_BOARD_WITNESS_WORK as u64,
+        "the refusal must not search every way to tap green sources: {requested}"
+    );
+
+    let (runner, halo) = board(true);
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(
+        offered,
+        [true, false, false],
+        "one white mana pays only {{W}}"
+    );
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+}
+
+/// A color choice decides the payment: Birds of Paradise is the only white
+/// source, and the window must tap it for {W} on a board of green sources. The
+/// complete production path then pays with it.
+#[test]
+fn halo_fountain_wide_board_payable_only_through_a_color_choice() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    add_token_creatures(&mut scenario, &[("Soldier", 12)]);
+    let birds = scenario
+        .add_creature_from_oracle(P0, "Birds of Paradise", 0, 1, BIRDS_OF_PARADISE_ORACLE)
+        .id();
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mut runner = scenario.build();
+
+    let (offered, requested) = halo_offers_with_work(&runner, halo);
+    assert_eq!(offered, [true, false, false]);
+    assert!(requested <= WIDE_BOARD_WITNESS_WORK as u64, "{requested}");
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: halo,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Manual,
+        })
+        .expect("manual Halo activation opens its mana window");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: birds,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("tap Birds of Paradise in the window");
+    runner
+        .act(GameAction::ChooseManaColor {
+            choice: ManaChoice::SingleColor(ManaType::White),
+            count: 1,
+        })
+        .expect("choose white");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("finalize the manual mana payment");
+    runner
+        .act(GameAction::SelectCards { cards: vec![birds] })
+        .expect("untap Birds of Paradise for the cost");
+    resolve_priority(&mut runner);
+    assert_eq!(citizen_count(&runner), 1);
+    assert!(!tapped(runner.state(), birds));
+}
+
+/// Tapping a creature for its own mana is not always free: Springleaf Drum is
+/// the only white source and Llanowar Elves the only creature it can tap, so a
+/// search that taps the Elves for {G} first must still find the Drum route.
+#[test]
+fn halo_fountain_window_keeps_the_only_creature_for_springleaf_drum() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Springleaf Drum", SPRINGLEAF_DRUM_ORACLE);
+    let runner = scenario.build();
+
+    let (offered, _) = halo_offers_with_work(&runner, halo);
+    assert_eq!(
+        offered,
+        [true, false, false],
+        "the Drum taps the Elves for {{W}} and the cost untaps them"
+    );
+}
+
+/// Two abilities of one creature add mana of the same color, but only one of
+/// them adds mana that can pay for an activated ability (Beastcaller Savant
+/// under Cryptolith Rite), so the two results are different boards.
+#[test]
+fn halo_fountain_window_tells_restricted_mana_from_unrestricted_mana() {
+    let board = |with_rite: bool| {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let halo = add_halo(&mut scenario);
+        for _ in 0..2 {
+            scenario.add_creature_from_oracle(
+                P0,
+                "Beastcaller Savant",
+                1,
+                1,
+                BEASTCALLER_SAVANT_ORACLE,
+            );
+        }
+        if with_rite {
+            scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+        }
+        let mut runner = scenario.build();
+        flush_layers(runner.state_mut());
+        (runner, halo)
+    };
+
+    let (runner, halo) = board(true);
+    assert_eq!(halo_offers_with_work(&runner, halo).0, [true, true, false]);
+    let (runner, halo) = board(false);
+    assert_eq!(
+        halo_offers_with_work(&runner, halo).0,
+        [false; 3],
+        "mana only for creature spells pays no activation cost"
+    );
+}
+
+/// A wide board whose tappers take any creature: Springleaf Drum and Relic of
+/// Legends beside Cryptolith Rite. Here the order of taps can matter, so every
+/// one is tried, and the refresh stays inside its real allowance.
+#[test]
+fn halo_fountain_wide_board_with_creature_tappers_stays_within_the_refresh_allowance() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_enchantment_from_oracle(P0, "Cryptolith Rite", CRYPTOLITH_RITE_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Springleaf Drum", SPRINGLEAF_DRUM_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Relic of Legends", RELIC_OF_LEGENDS_ORACLE);
+    let attackers = add_token_creatures(&mut scenario, &[("Warrior", 12)]);
+    add_token_creatures(&mut scenario, &[("Soldier", 20), ("Saproling", 10)]);
+    let mut runner = scenario.build();
+    for attacker in attackers {
+        tap(&mut runner, attacker);
+    }
+    flush_layers(runner.state_mut());
+
+    let before = engine::game::perf_counters::untap_witness_scope_work_requested();
+    assert!(
+        offers(&runner, halo, 2),
+        "three more taps pay the 15-target cost"
+    );
+    let requested = engine::game::perf_counters::untap_witness_scope_work_requested() - before;
+    assert!(
+        requested <= engine::game::casting::untap_witness_scope_work_budget(),
+        "{requested}"
+    );
+}
+
+/// Sacrificing a creature for mana does not stop it from being tapped for mana
+/// first: with Phyrexian Altar, Avacyn's Pilgrim pays {W}{W} alone while two
+/// tapped creatures stay to be untapped. Leaving the Pilgrim's own mana to the
+/// payment would hide that.
+#[test]
+fn halo_fountain_window_taps_a_creature_before_sacrificing_it() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let halo = add_halo(&mut scenario);
+    scenario.add_artifact_from_oracle(P0, "Phyrexian Altar", PHYREXIAN_ALTAR_ORACLE);
+    scenario.add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE);
+    let tapped_soldier = scenario.add_creature(P0, "Soldier", 1, 1).id();
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    let mut runner = scenario.build();
+    tap(&mut runner, tapped_soldier);
+    assert!(
+        offers(&runner, halo, 1),
+        "tap the Elves to untap them, tap and sacrifice the Pilgrim for {{W}}{{W}}"
+    );
+}
+
+/// The automatic payment cannot feed a Signet from the mana the window left in
+/// the pool, so the window has to. Llanowar Elves' {G} pays for Azorius
+/// Signet's {W}{U} and Island pays the rest of {1}{W}{U}.
+#[test]
+fn untap_cost_window_feeds_a_signet_from_a_creatures_mana() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fountain = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Test Fountain",
+            "{1}{W}{U}, {T}, Untap two tapped creatures you control: Draw a card.",
+        )
+        .id();
+    let pilgrim = scenario
+        .add_creature_from_oracle(P0, "Avacyn's Pilgrim", 1, 1, AVACYN_PILGRIM_ORACLE)
+        .id();
+    scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, LLANOWAR_ELVES_ORACLE);
+    scenario.add_artifact_from_oracle(P0, "Azorius Signet", "{1}, {T}: Add {W}{U}.");
+    scenario.add_basic_land(P0, ManaColor::Blue);
+    let mut runner = scenario.build();
+    tap(&mut runner, pilgrim);
+    assert!(offers(&runner, fountain, 0));
+}
+
+/// A mana ability can change which permanents the cost may untap: Foraging
+/// Wickermaw becomes the color it adds, so a tapped Wickermaw can be the second
+/// tapped blue creature Crackleburr needs. A count of today's blue creatures
+/// must not rule that out.
+#[test]
+fn crackleburr_q_window_can_recolor_an_untap_target() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let crackleburr = add_crackleburr(&mut scenario);
+    let blue = add_blue_creature(&mut scenario, "Tapped Blue");
+    let wickermaw = scenario
+        .add_creature_from_oracle(P0, "Foraging Wickermaw", 1, 3, FORAGING_WICKERMAW_ORACLE)
+        .id();
+    // An untapped blue mana creature, so the window has something to tap.
+    scenario
+        .add_creature_from_oracle(P0, "Princess Lucrezia", 5, 4, PRINCESS_LUCREZIA_ORACLE)
+        .with_color(vec![ManaColor::Blue])
+        .with_summoning_sickness();
+    for _ in 0..3 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    scenario.add_creature(P1, "Return Me", 2, 2);
+    let mut runner = scenario.build();
+    for id in [crackleburr, blue, wickermaw] {
+        tap(&mut runner, id);
+    }
+
+    assert!(
+        offers(&runner, crackleburr, 1),
+        "Wickermaw becomes blue in the window and is the second tapped blue creature"
     );
 }
