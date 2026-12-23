@@ -97,6 +97,9 @@ const opponentBoards = (state: GameState) => opponentIds(state).map((id) => {
 const deck = (state: GameState) =>
   Object.values(state.objects).filter(({ owner }) => owner === PLAYER).map(({ name }) => name).sort();
 
+/** What is no fault but worth knowing: it goes into the run's summary. */
+const saw = (text: string) => test.info().annotations.push({ type: "saw", description: text });
+
 const undo = (page: Page) => page.locator("[data-undo-button]");
 const isMyMainPhase = (state: GameState | undefined) =>
   state?.active_player === PLAYER && state.phase === "PreCombatMain"
@@ -116,20 +119,41 @@ test.afterEach(async ({ page }, testInfo) => {
     turn: state.turn_number, active: state.active_player, phase: state.phase, waitingFor: state.waiting_for,
     stack: state.stack.length, permanents: state.players.map(({ id }) => permanents(state, id).map(({ name }) => name)),
   };
-  const errors = pageErrors.filter((text) => !text.includes("net::ERR_FAILED")).slice(-8);
-  await testInfo.attach("game", { body: JSON.stringify({ url: page.url(), game, errors }, null, 1), contentType: "application/json" });
+  // Playwright blocks service workers by answering a registration with nothing, which the app then reports.
+  const errors = pageErrors.filter((text) => !/net::ERR_FAILED|Service worker registration failed/.test(text)).slice(-8);
+  await testInfo.attach("game", { body: JSON.stringify({ url: page.url(), errors, game }), contentType: "application/json" });
 });
 
-async function keepHand(page: Page) {
-  await page.getByRole("button", { name: "Keep Hand", exact: true }).click({ timeout: 60_000 });
+/**
+ * Go through what the game shows before the opening hand, and give the hand's panel. Who begins is random: the roll
+ * waits for a click (it is left out when animations are off), and a player who wins it is asked who takes the first turn.
+ */
+async function openingHand(page: Page): Promise<Locator> {
+  const panel = page.getByRole("dialog", { name: "Review your opening hand" });
+  const questions = [page.getByRole("button", { name: /^(Click|Tap) to continue$/ }), page.getByRole("button", { name: /^Play First/ })];
+  await expect(async () => {
+    for (const answer of questions) {
+      if (!(await answer.isVisible())) continue;
+      await answer.click({ timeout: 2000 });
+      await expect(answer).toBeHidden();
+    }
+    await expect(panel.getByRole("button", { name: "Keep Hand", exact: true })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 60_000 });
+  return panel;
 }
 
-/** Wait for the player's own main phase and give the saved game there. */
+async function keepHand(page: Page) {
+  await (await openingHand(page)).getByRole("button", { name: "Keep Hand", exact: true }).click();
+}
+
+/** Wait for the player's own main phase, in the saved game and on the board, and give the saved game there. */
 async function myMainPhase(page: Page, afterTurn = 0): Promise<GameState> {
   await expect.poll(async () => {
     const state = await savedGame(page);
     return isMyMainPhase(state) && state!.turn_number > afterTurn;
   }, { timeout: 60_000 }).toBe(true);
+  // A continued game was saved in this phase before the page has loaded it.
+  await expect(page.getByRole("button", { name: "End turn", exact: true })).toBeEnabled({ timeout: 60_000 });
   return (await savedGame(page))!;
 }
 
@@ -142,9 +166,22 @@ async function startSolo(page: Page, opponents: 1 | 2 | 3, start = "Start Practi
 
 /** A land on every turn, too: a player who never plays one has a card to discard at the end of the turn. */
 async function playLand(page: Page) {
-  const before = (await savedGame(page))!;
-  await page.locator("[data-hand-card]").first().dblclick();
-  await expect.poll(async () => landCount((await savedGame(page))!, PLAYER)).toBe(landCount(before, PLAYER) + 1);
+  const lands = landCount((await savedGame(page))!, PLAYER) + 1;
+  const card = page.locator("[data-hand-card]").first();
+  for (let attempt = 1; ; attempt += 1) {
+    // Rest on the card first, as a player does. It lifts under the pointer, and without animations it does so at once:
+    // the second click of a double-click that arrives together with the pointer would miss it.
+    await card.hover();
+    await page.waitForTimeout(400);
+    await card.dblclick();
+    try {
+      await expect.poll(async () => landCount((await savedGame(page))!, PLAYER), { timeout: 10_000 }).toBe(lands);
+      return;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      saw(`double-click ${attempt} on a hand card played no land`);
+    }
+  }
 }
 
 async function endTurn(page: Page): Promise<GameState> {
@@ -174,6 +211,7 @@ test("plays a land and a spell, takes the spell back, and passes three turns", a
     state = await endTurn(page);
   }
 
+  saw(turnsBefore ? "the opponent went first" : "the player went first");
   // A land for each turn it has had, and it had one more if it went first.
   expect(turnsBefore).toBeLessThanOrEqual(1);
   expect(opponentBoards(state)).toEqual([{ lands: turnsBefore + 3, others: 0 }]);
@@ -192,10 +230,10 @@ test("a reload in the middle of a game keeps the game and its three opponents", 
   await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 60_000 });
   expect(page.url()).toBe(url);
   const resumed = await myMainPhase(page);
-  expect(resumed.turn_number).toBe(before.turn_number);
-  expect(resumed.players.map(({ id, hand, library, life }) => ({ id, hand, library, life })))
+  expect.soft(resumed.turn_number).toBe(before.turn_number);
+  expect.soft(resumed.players.map(({ id, hand, library, life }) => ({ id, hand, library, life })))
     .toEqual(before.players.map(({ id, hand, library, life }) => ({ id, hand, library, life })));
-  expect([...resumed.battlefield].sort()).toEqual([...before.battlefield].sort());
+  expect.soft([...resumed.battlefield].sort()).toEqual([...before.battlefield].sort());
 
   // The opponents still do what they did: a land each turn, and nothing else.
   await playLand(page);
@@ -252,8 +290,7 @@ test("New shuffle deals the same deck again, at once over the opening hand and a
   const ids = [];
 
   for (let press = 0; press < 2; press += 1) {
-    const panel = page.getByRole("dialog", { name: "Review your opening hand" });
-    await expect(panel.getByRole("button", { name: "Keep Hand", exact: true })).toBeVisible({ timeout: 60_000 });
+    const panel = await openingHand(page);
     ids.push(gameId(page));
     await panel.getByRole("button", { name: "New shuffle", exact: true }).click();
     await expect.poll(() => gameId(page)).not.toBe(ids.at(-1));
@@ -272,13 +309,13 @@ test("New shuffle deals the same deck again, at once over the opening hand and a
   await keepHand(page);
   const second = await myMainPhase(page);
 
-  expect(new Set([...ids, gameId(page)]).size).toBe(4);
-  expect(deck(second)).toEqual(deck(first));
-  expect(deck(second)).toHaveLength(100);
-  expect(opponentIds(second)).toEqual(opponentIds(first));
-  expect(permanents(second, PLAYER)).toEqual([]);
+  expect.soft(new Set([...ids, gameId(page)]).size).toBe(4);
+  expect.soft(deck(second)).toEqual(deck(first));
+  expect.soft(deck(second)).toHaveLength(100);
+  expect.soft(opponentIds(second)).toEqual(opponentIds(first));
+  expect.soft(permanents(second, PLAYER)).toEqual([]);
   // The games left behind are gone, and the home page continues the last one.
-  for (const id of ids) await expect.poll(() => savedGame(page, id)).toBeUndefined();
+  for (const id of ids) await expect.soft.poll(() => savedGame(page, id)).toBeUndefined();
   const current = gameId(page);
   await page.goto("/");
   await page.getByRole("button", { name: /Resume Game/ }).click();
@@ -305,7 +342,7 @@ test("New shuffle keeps the game's own deck after another deck was made active",
   await keepHand(page);
 
   const second = await myMainPhase(page);
-  expect(deck(second)).toEqual(deck(first));
+  expect.soft(deck(second)).toEqual(deck(first));
   expect(deck(second)).not.toContain("Planar Nexus");
 });
 
@@ -330,14 +367,14 @@ test("a wrong-card report survives a reload, downloads, and opens the reported m
   await endTurn(page);
 
   await page.reload();
-  await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 60_000 });
+  await myMainPhase(page);
   await chooseInSoloMenu(page, "This card is wrong");
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     reportDialog(page).getByRole("button", { name: "Download all reports (1)", exact: true }).click(),
   ]);
   const reports = JSON.parse(readFileSync(await download.path(), "utf8")) as CardReport[];
-  expect(reports).toMatchObject([{ card: "Isamaru, Hound of Konda", note: "It should cost more.", turn: reported.turn_number }]);
+  expect.soft(reports).toMatchObject([{ card: "Isamaru, Hound of Konda", note: "It should cost more.", turn: reported.turn_number }]);
 
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
@@ -345,7 +382,9 @@ test("a wrong-card report survives a reload, downloads, and opens the reported m
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 60_000 });
   const reopened = await myMainPhase(page);
-  expect(reopened.turn_number).toBe(reported.turn_number);
+  const chips = await page.getByRole("button", { name: "Solo", exact: true }).count();
+  saw(`a loaded report opens as ${new URL(page.url()).search}, with ${chips ? "the" : "no"} Solo menu`);
+  expect.soft(reopened.turn_number).toBe(reported.turn_number);
   expect(permanents(reopened, PLAYER).map(({ name }) => name)).toEqual(["Plains"]);
 });
 
@@ -357,10 +396,12 @@ test("a full storage is said, and deleting the reports makes room", async ({ pag
   const browser = await page.context().newCDPSession(page);
   const { origin } = new URL(page.url());
   await browser.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: 1024 });
+  // Chrome goes on with the free space it measured last, for up to half a minute.
+  await page.waitForTimeout(35_000);
 
   const dialog = await reportCard(page, "Isamaru, Hound of Konda", "second");
   await expect(dialog.getByRole("alert")).toContainText("no storage space left");
-  await expect(dialog.getByRole("textbox", { name: /What went wrong/ })).toHaveValue("second");
+  await expect.soft(dialog.getByRole("textbox", { name: /What went wrong/ })).toHaveValue("second");
   await dialog.getByRole("button", { name: "Delete all", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete all", exact: true }).click();
   await expect(dialog.getByRole("button", { name: /Download all reports/ })).toBeHidden();
@@ -396,10 +437,22 @@ for (const [width, height, hasTouch] of [[390, 844, true], [1280, 720, false]] a
       await chooseDeck(page, "Dogs", DOGS);
       await startSolo(page, 3);
       const chip = page.getByRole("button", { name: "Solo", exact: true }).filter({ visible: true });
-      await expect.poll(() => chipNeighbours(chip)).toEqual({ covered: [], onTop: true, onScreen: true });
+      await page.screenshot({ path: test.info().outputPath("board.png") });
+      await expect.soft.poll(() => chipNeighbours(chip)).toEqual({ covered: [], onTop: true, onScreen: true });
       if (hasTouch) await expectReach44(chip);
       await chip.click();
       for (const item of await page.getByRole("menuitem").all()) await expect(item).toBeInViewport({ ratio: 1 });
     });
   });
 }
+
+test.describe("in a browser that allows service workers", () => {
+  // The other tests block them, which the app reports as a registration that failed.
+  test.use({ serviceWorkers: "allow" });
+  test("the app registers its own", async ({ page }) => {
+    await openHome(page);
+    await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.scope), { timeout: 30_000 })
+      .toBe(new URL("/", page.url()).href);
+    expect(pageErrors.filter((text) => text.includes("Service worker"))).toEqual([]);
+  });
+});

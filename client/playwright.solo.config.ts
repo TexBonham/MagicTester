@@ -13,7 +13,9 @@ export default defineConfig({
   ...base,
   testMatch: /soloPractice\.spec\.ts$/,
   webServer: preview,
+  // Whole games, with up to three opponents' turns between the player's own.
+  timeout: 240_000,
   // A control that never appears is named after 15 seconds, not when the whole test runs out of time.
   use: { ...base.use, actionTimeout: 15_000 },
-  reporter: process.env.CI ? [["list"], ["github"], ["./e2e/pageAnnotations.ts"]] : "list",
+  reporter: process.env.CI ? [["list"], ["./e2e/pageAnnotations.ts"]] : "list",
 });
