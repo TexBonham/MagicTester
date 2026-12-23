@@ -140,6 +140,7 @@ async function startSolo(page: Page, opponents: 1 | 2 | 3, start = "Start Practi
   return myMainPhase(page);
 }
 
+/** A land on every turn, too: a player who never plays one has a card to discard at the end of the turn. */
 async function playLand(page: Page) {
   const before = (await savedGame(page))!;
   await page.locator("[data-hand-card]").first().dblclick();
@@ -159,8 +160,7 @@ test("plays a land and a spell, takes the spell back, and passes three turns", a
   const turnsBefore = opponentBoards(state)[0].lands;
 
   await playLand(page);
-  const commander = page.getByRole("button", { name: /Isamaru, Hound of Konda/ }).first();
-  await commander.dblclick();
+  await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
   await expect.poll(async () => permanents((await savedGame(page))!, PLAYER).map(({ name }) => name).sort())
     .toEqual(["Isamaru, Hound of Konda", "Plains"]);
 
@@ -168,7 +168,11 @@ test("plays a land and a spell, takes the spell back, and passes three turns", a
   await expect.poll(async () => permanents((await savedGame(page))!, PLAYER).map(({ name, tapped }) => ({ name, tapped })))
     .toEqual([{ name: "Plains", tapped: false }]);
 
-  for (let turn = 0; turn < 3; turn += 1) state = await endTurn(page);
+  state = await endTurn(page);
+  for (let turn = 1; turn < 3; turn += 1) {
+    await playLand(page);
+    state = await endTurn(page);
+  }
 
   // A land for each turn it has had, and it had one more if it went first.
   expect(turnsBefore).toBeLessThanOrEqual(1);
@@ -194,6 +198,7 @@ test("a reload in the middle of a game keeps the game and its three opponents", 
   expect([...resumed.battlefield].sort()).toEqual([...before.battlefield].sort());
 
   // The opponents still do what they did: a land each turn, and nothing else.
+  await playLand(page);
   const after = await endTurn(page);
   expect(opponentBoards(after)).toEqual(opponentBoards(before).map(({ lands }) => ({ lands: lands + 1, others: 0 })));
 });
@@ -201,13 +206,11 @@ test("a reload in the middle of a game keeps the game and its three opponents", 
 test("Undo on an opponent's turn goes back to the player's last decision and stays there, with Auto-pass on", async ({ page }) => {
   await openHome(page, 1);
   await chooseDeck(page, "Dogs", DOGS);
-  await startSolo(page, 3);
+  const decision = await startSolo(page, 3);
+  await playLand(page);
+  // Auto-pass ends the turn by itself, so the land was the last thing the player decided.
   await page.getByTestId("bar-mode-chip").filter({ visible: true }).click();
   await page.getByRole("menuitemradio", { name: /^Auto-pass/ }).click();
-  await playLand(page);
-  const decision = (await savedGame(page))!;
-
-  await page.getByRole("button", { name: "End turn", exact: true }).click();
   await expect.poll(async () => (await savedGame(page))!.active_player, { intervals: [50] }).not.toBe(PLAYER);
   await undo(page).click();
 
