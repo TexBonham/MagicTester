@@ -134,6 +134,18 @@ describe("GamePage solo toolbar", () => {
     expect(screen.queryByRole("button", { name: "Solo" })).toBeNull();
   });
 
+  // Until then nothing says that a game is under way or which format it has, so New shuffle would not ask first.
+  it("is not offered while a continued game is still loading", async () => {
+    await openGame(ON_TURN_THREE);
+    act(() => useGameStore.setState({ gameState: null, waitingFor: null }));
+    expect(screen.queryByRole("button", { name: "Solo" })).toBeNull();
+
+    act(() => useGameStore.setState({ gameState: ON_TURN_THREE, waitingFor: ON_TURN_THREE.waiting_for }));
+    await pressNewShuffle();
+
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
   it("shuffles again at once, with the same deck and settings, while the opening hand is chosen", async () => {
     await openGame(CHOOSING_HANDS);
 

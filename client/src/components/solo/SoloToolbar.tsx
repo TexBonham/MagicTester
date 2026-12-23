@@ -36,10 +36,13 @@ export function NewShuffleButton({ className }: { className: string }) {
   );
 }
 
-/** Solo practice's own actions, behind one chip among the board's status and mode chips. */
+/**
+ * Solo practice's own actions, behind one chip among the board's status and mode chips.
+ * It waits for the game: the page is marked as solo practice while a continued game still loads.
+ */
 export function SoloToolbar() {
-  const soloPractice = useGameStore((s) => s.soloPractice);
-  return soloPractice ? <SoloMenu /> : null;
+  const offered = useGameStore((s) => s.soloPractice && s.gameState !== null);
+  return offered ? <SoloMenu /> : null;
 }
 
 function SoloMenu() {
