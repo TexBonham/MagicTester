@@ -1,0 +1,103 @@
+name: Solo browser test
+
+# Plays solo practice games in the built app. Solo build calls this for the app
+# it has just built. A push that changes only the test runs it on the newest app
+# that Solo build has made for the branch, which takes minutes instead of an hour.
+on:
+  push:
+    branches: [solo]
+    paths:
+      - 'client/e2e/**'
+      - 'client/playwright.solo.config.ts'
+      - '.github/workflows/solo-browser-test.yml'
+  workflow_call:
+    inputs:
+      app-from-this-run:
+        description: Test the solo-web artifact of the calling run, not the newest one.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+# A newer push replaces an older one's test. A test inside Solo build is that
+# run's own, and neither cancels a test on its own nor is cancelled by one.
+concurrency:
+  group: solo-browser-test-${{ inputs.app-from-this-run && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  play:
+    name: Solo game in the built app
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - name: Take the app that this run built
+        if: ${{ inputs.app-from-this-run }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-web
+          path: client/dist
+
+      - name: Find the newest built app
+        id: newest
+        if: ${{ !inputs.app-from-this-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=solo-web&per_page=100" --jq '
+            [.artifacts[] | select(.expired == false and .workflow_run.head_branch == "solo")]
+            | max_by(.created_at) | select(. != null) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')
+          if [ -z "$newest" ]; then
+            echo "::error title=No built app::No run of Solo build on the branch solo still has its app. Start one, then run this again."
+            exit 1
+          fi
+          read -r run sha <<< "$newest"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Take the newest built app
+        if: ${{ !inputs.app-from-this-run }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-web
+          path: client/dist
+          run-id: ${{ steps.newest.outputs.run }}
+          github-token: ${{ github.token }}
+
+      # Headless shell only: the runner image has the libraries it needs.
+      - name: Install Chromium
+        run: pnpm exec playwright install --only-shell chromium
+        working-directory: client
+
+      - name: Play solo games
+        env:
+          SOLO_APP_CARDS: "1"
+          SOLO_APP_BUILD: ${{ steps.newest.outputs.sha || github.sha }}
+        run: pnpm test:e2e --config playwright.solo.config.ts
+        working-directory: client
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # Also after a success: it holds pictures of the board. Not after a run that was cancelled.
+        if: ${{ !cancelled() }}
+        with:
+          name: solo-browser-test
+          path: client/test-results
+          retention-days: 3

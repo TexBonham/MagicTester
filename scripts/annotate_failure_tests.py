@@ -88,10 +88,16 @@ class AnnotateFailure(unittest.TestCase):
         text = annotation(run("".join(f"line {i}\n" for i in range(100)), 2))
         self.assertTrue(text.startswith("line 60\n") and text.endswith("line 99"), text)
 
-    def test_cuts_a_very_long_reason(self) -> None:
-        text = annotation(run("x" * 50_000, 1))
-        self.assertLess(len(text), 6100)
-        self.assertTrue(text.endswith("[cut]"))
+    # GitHub itself cuts at 4096 characters, always at the end.
+    def test_keeps_the_end_of_very_long_output(self) -> None:
+        text = annotation(run("x" * 50_000 + " the cause", 1))
+        self.assertLessEqual(len(text), 4096)
+        self.assertTrue(text.startswith("[cut]") and text.endswith(" the cause"), text[-40:])
+
+    def test_keeps_the_start_of_a_long_list_of_errors(self) -> None:
+        text = annotation(run("".join(f"error: number {i} {'x' * 200}\n\n" for i in range(100)), 101))
+        self.assertLessEqual(len(text), 4096)
+        self.assertTrue(text.startswith("error: number 0 ") and text.endswith("[cut]"), text[-40:])
 
     def test_reports_a_command_that_a_signal_killed(self) -> None:
         child = "import os, signal; print('linking', flush=True); os.kill(os.getpid(), signal.SIGKILL)"

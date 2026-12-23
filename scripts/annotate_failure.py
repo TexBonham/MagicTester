@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-LIMIT = 6000
+LIMIT = 4000  # GitHub cuts an annotation at 4096 characters.
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -47,9 +47,11 @@ def failed_tests(lines: list[str]) -> list[str]:
 
 def reason(output: str) -> str:
     lines = ANSI.sub("", output).splitlines()
-    parts = failed_tests(lines) or compiler_errors(lines) or ["\n".join(lines[-40:])]
-    text = "\n\n".join(parts)
-    return text if len(text) <= LIMIT else text[:LIMIT] + "\n[cut]"
+    if parts := failed_tests(lines) or compiler_errors(lines):
+        text = "\n\n".join(parts)
+        return text if len(text) <= LIMIT else text[:LIMIT] + "\n[cut]"
+    text = "\n".join(lines[-40:])
+    return text if len(text) <= LIMIT else "[cut]\n" + text[-LIMIT:]
 
 
 def escape(text: str) -> str:
