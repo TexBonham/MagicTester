@@ -739,12 +739,17 @@ export function createAIController(config: AIControllerConfig): AIController {
     const isMulligan =
       waitingForType === "MulliganDecision" ||
       waitingForType === "OpeningHandBottomCards";
+    // Nor does a Passive seat think. It passes in every phase of every turn, and
+    // solo practice has up to three of them: a pause each time added up to a
+    // minute between two turns of the player. A land it plays still shows, since
+    // the dispatch animates it as any other.
+    const pauses = !isMulligan && difficulty !== PASSIVE_DIFFICULTY;
     // Stack pressure scales only the artificial humanization delay; it never
     // owns or skips the AI decision. Rate-driven pressure keeps low-depth,
     // high-churn loops from paying a full 500–900ms beat on every cycle
     // (Rapid → ~75ms).
     const stackLen = gameState?.stack?.length ?? 0;
-    const baseDelay = isMulligan ? 0 : AI_BASE_DELAY_MS + Math.random() * AI_DELAY_VARIANCE_MS;
+    const baseDelay = pauses ? AI_BASE_DELAY_MS + Math.random() * AI_DELAY_VARIANCE_MS : 0;
     const delay = Math.round(baseDelay * pressureMultiplier(effectiveStackPressure(stackLen)));
     timeoutId = setTimeout(async () => {
       timeoutId = null;

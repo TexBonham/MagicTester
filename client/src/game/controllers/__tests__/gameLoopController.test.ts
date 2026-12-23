@@ -20,6 +20,7 @@ let storeState: {
   waitingFor: WaitingFor | null;
   gameState: GameState | null;
   autoPassRecommended: boolean;
+  soloPractice?: boolean;
 };
 let waitingForSubscriber: (() => void) | null = null;
 /** Every store subscriber, the stale-state watchdog's included. */
@@ -257,6 +258,49 @@ describe("gameLoopController auto-pass authorization", () => {
     // Zero multiplier collapses the beat to 0ms but must still dispatch the pass.
     await vi.advanceTimersByTimeAsync(0);
     expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
+    controller.dispose();
+  });
+
+  // Up to three do-nothing opponents give the player a window in every phase of their turns.
+  it.each([
+    ["at once on an opponent's turn in solo practice", true, 1, 0],
+    ["after the beat on the player's own turn in solo practice", true, 0, 200],
+    ["after the beat on an opponent's turn in any other game", false, 1, 200],
+  ])("passes %s", async (_when, soloPractice, activePlayer, beat) => {
+    const waitingFor = priority(0);
+    storeState = {
+      waitingFor,
+      gameState: { ...stateFor(waitingFor, 0), active_player: activePlayer },
+      autoPassRecommended: true,
+      soloPractice,
+    };
+    const controller = createGameLoopController({ mode: "local" });
+
+    controller.start();
+    if (beat > 0) {
+      await vi.advanceTimersByTimeAsync(beat - 1);
+      expect(dispatchAction).not.toHaveBeenCalled();
+    }
+    await vi.advanceTimersByTimeAsync(beat > 0 ? 1 : 0);
+
+    expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
+    controller.dispose();
+  });
+
+  it("holds a window the engine keeps for the player on an opponent's turn in solo practice", async () => {
+    const waitingFor = priority(0);
+    storeState = {
+      waitingFor,
+      gameState: { ...stateFor(waitingFor, 0), active_player: 1 },
+      autoPassRecommended: false,
+      soloPractice: true,
+    };
+    const controller = createGameLoopController({ mode: "local" });
+
+    controller.start();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(dispatchAction).not.toHaveBeenCalled();
     controller.dispose();
   });
 

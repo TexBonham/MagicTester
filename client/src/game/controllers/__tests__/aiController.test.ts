@@ -142,6 +142,25 @@ describe("AI proposal controller", () => {
     controller.dispose();
   });
 
+  it.each([
+    ["at once for a do-nothing seat, which weighs nothing", "Passive", 0],
+    ["after the thinking pause for any other seat", "Medium", 900],
+  ])("answers %s", async (_when, difficulty, pause) => {
+    storeState.adapter = { getAiActionProposal: vi.fn(async () => proposal(PASS)) };
+    dispatchAiActionProposal.mockResolvedValue({ status: "applied" });
+    const controller = createAIController({ seats: [{ playerId: 1, difficulty }] });
+
+    controller.start();
+    if (pause > 0) {
+      await vi.advanceTimersByTimeAsync(pause - 1);
+      expect(dispatchAiActionProposal).not.toHaveBeenCalled();
+    }
+    await vi.advanceTimersByTimeAsync(pause > 0 ? 1 : 0);
+
+    expect(dispatchAiActionProposal).toHaveBeenCalled();
+    controller.dispose();
+  });
+
   it("drives an AI teammate while priority is parked on the local representative (CR 805.5a)", async () => {
     const issued = proposal(PASS);
     const getAiActionProposal = vi.fn(async () => issued);

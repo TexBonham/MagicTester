@@ -145,11 +145,16 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     // the pressure scaling (re-read here, like scheduleDiceAdvance, so a live
     // slider change applies to the next beat); 0 = immediate pass (0ms beat) but
     // the pass still dispatches — we never skip it, only its wait.
-    const stackLen = useGameStore.getState().gameState?.stack?.length ?? 0;
+    const { gameState, soloPractice } = useGameStore.getState();
+    const stackLen = gameState?.stack?.length ?? 0;
     const speed = usePreferencesStore.getState().animationSpeedMultiplier;
-    const beat = Math.max(atLeast, Math.round(
+    // A do-nothing opponent's turn has nothing to watch between its phases, and
+    // there are up to three such turns in a row. Which windows are passed at all
+    // is decided above, by the engine and the player's settings, as ever.
+    const watched = !(soloPractice && gameState && gameState.active_player !== getPlayerId());
+    const beat = Math.max(atLeast, watched ? Math.round(
       AUTO_PASS_BEAT_MS * pressureMultiplier(effectiveStackPressure(stackLen)) * speed,
-    ));
+    ) : 0);
     autoPassTimeout = setTimeout(() => {
       autoPassTimeout = null;
       if (!active) return;

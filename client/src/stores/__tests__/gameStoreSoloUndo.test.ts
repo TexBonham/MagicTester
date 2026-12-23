@@ -73,8 +73,6 @@ const marked = () => useGameStore.getState().practiceMarked;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  // The AI seat's shortest wait, 500 ms.
-  vi.spyOn(Math, "random").mockReturnValue(0);
   localStorage.clear();
   usePreferencesStore.setState({ animationSpeedMultiplier: 1, priorityPassingMode: "Standard", phaseStops: [] });
   abandonPendingDispatches();
@@ -230,18 +228,19 @@ describe("undo while the game plays on by itself", () => {
   const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
   it.each([
-    ["before the opponent acts", 0],
-    ["after the opponent's play", 500],
-  ])("returns to the player's last decision %s, and stays there", async (_when, elapsed) => {
+    ["before the opponent acts", "PreCombatMain"],
+    ["after the opponent's play", "End"],
+  ])("returns to the player's last decision %s, and stays there", async (_when, phase) => {
     await startGame();
     startLoop();
     renderHook(() => useGameplayPreferencesSync());
     await wait(0);
     await dispatchAction(PLAY_FOREST);
     await dispatchAction(PASS);
-    await wait(elapsed);
+    // A do-nothing opponent acts as soon as it is let.
+    if (phase === "End") await wait(0);
     expect(board().active_player).toBe(OPPONENT);
-    expect(board().phase).toBe(elapsed === 0 ? "PreCombatMain" : "End");
+    expect(board().phase).toBe(phase);
 
     await undoLastAction();
     const decision = board();
@@ -411,7 +410,7 @@ describe("the practice mark", () => {
     await startGame();
     startLoop();
     await dispatchAction(PASS);
-    await vi.advanceTimersByTimeAsync(750);
+    await vi.advanceTimersByTimeAsync(50);
     // The engine has drawn; the store still shows the board before it.
     expect(engine.live().turn_number).toBe(5);
     expect(board().turn_number).toBe(4);
