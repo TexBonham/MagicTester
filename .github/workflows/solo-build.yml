@@ -8,6 +8,8 @@ on:
     paths:
       - 'client/**'
       - 'crates/**'
+      - '.cargo/**'
+      - 'data-files.json'
       - 'packaging/solo/**'
       - 'scripts/**'
       - 'Cargo.*'
@@ -47,11 +49,11 @@ jobs:
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 9
+          package_json_file: client/package.json
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
 
@@ -97,6 +99,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           cache-shared-key: rust-solo-windows
+          # Puts the C runtime inside the program, so it also starts on a
+          # computer that never had Visual C++ installed.
+          rustflags: "-D warnings -C target-feature=+crt-static"
 
       - run: cargo test --locked -p solo-lab
 

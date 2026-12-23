@@ -31,8 +31,9 @@ pub enum Started {
     AlreadyRunning,
 }
 
-/// Serves `dir` with the same routing and caching as the project's own web
-/// image (`client/deploy/phase-web/nginx.conf`).
+/// Serves `dir` with the caching of the project's own web image
+/// (`client/deploy/phase-web/nginx.conf`). Routing differs in one way: a
+/// missing file is a 404 here, where that image answers with the app page.
 pub fn app_router(dir: PathBuf) -> Router {
     let index = dir.join("index.html");
     let page = move |request: Request| app_page(index.clone(), request);
