@@ -1,12 +1,12 @@
-import { act, cleanup, render, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 
-import { DialogSurfaceCtx } from "../../components/modal/dialogSurface.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { DIALOG_PROMPTS, dialogPromptState } from "../../test/fixtures/dialogPrompts.ts";
+import { setWindowSize } from "../../test/helpers/windowSize.ts";
 import { GamePage } from "../GamePage.tsx";
 
 vi.mock("../../providers/GameProvider.tsx", () => ({
@@ -17,6 +17,7 @@ vi.mock("../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => vi.fn(
 vi.mock("../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
   dispatchResolveAll: vi.fn(),
+  undoLastAction: vi.fn(),
   processRemoteUpdate: vi.fn(),
   restoreGameState: vi.fn(),
   currentSnapshot: new Map(),
@@ -43,8 +44,10 @@ function escapes(root: Element): string[] {
     .map((element) => `<${element.tagName.toLowerCase()} class="${element.getAttribute("class")}" style="${element.getAttribute("style") ?? ""}">`);
 }
 
-describe("every prompt of the game page, drawn in a box", () => {
+describe("every prompt of the game page, in the table view", () => {
+  let restoreWindow: () => void;
   beforeEach(() => {
+    restoreWindow = setWindowSize(1536, 864);
     act(() => {
       useMultiplayerStore.setState({ playerNames: new Map(), isSpectator: false, actionPending: false });
       useUiStore.setState({ pendingAbilityChoice: null, enchantmentsDialogPlayer: null, schemesDialogOpen: false, selectedCardIds: [] });
@@ -52,13 +55,18 @@ describe("every prompt of the game page, drawn in a box", () => {
   });
   afterEach(() => {
     cleanup();
-    act(() => useGameStore.getState().reset());
+    act(() => {
+      restoreWindow();
+      useGameStore.getState().reset();
+      useGameStore.setState({ soloPractice: false });
+    });
   });
 
   it.each(DIALOG_PROMPTS.map((prompt) => [prompt.name, prompt] as const))("%s", (_name, prompt) => {
     act(() => {
       useGameStore.setState({
         gameMode: "ai",
+        soloPractice: true,
         gameState: dialogPromptState(prompt),
         waitingFor: prompt.waitingFor,
         legalActions: prompt.legalActions ?? [],
@@ -68,15 +76,17 @@ describe("every prompt of the game page, drawn in a box", () => {
       if (prompt.ui) useUiStore.setState(prompt.ui);
     });
     render(
-      <DialogSurfaceCtx value="box">
-        <MemoryRouter initialEntries={["/game/box?mode=ai"]}>
-          <Routes><Route path="/game/:id" element={<GamePage />} /></Routes>
-        </MemoryRouter>
-      </DialogSurfaceCtx>,
+      <MemoryRouter initialEntries={["/game/box?mode=ai"]}>
+        <Routes><Route path="/game/:id" element={<GamePage />} /></Routes>
+      </MemoryRouter>,
     );
 
-    const box = document.querySelector<HTMLElement>("[data-dialog-surface='box']");
-    expect(box, "the host draws the prompt in place").not.toBeNull();
+    const decisionBox = screen.getByRole("region", { name: "Your decision" });
+    const box = decisionBox.querySelector<HTMLElement>("[data-dialog-surface='box']");
+    expect(box, "the decision box holds the prompt").not.toBeNull();
+    // Only the last of several is shown.
+    expect(box!.childElementCount).toBe(1);
+    expect(decisionBox.querySelector("[data-table-decision]"), "and nothing else asks").toBeNull();
     expect(within(box!).getAllByRole("button", { name: prompt.main }).length).toBeGreaterThan(0);
     expect(escapes(box!).join("\n")).toBe("");
     // A card it shows can be read in the preview. (A scheme stands beside its own text.)

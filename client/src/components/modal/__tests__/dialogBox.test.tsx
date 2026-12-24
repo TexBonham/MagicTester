@@ -13,7 +13,7 @@ import { ChoiceHeaderConfirm, ChoiceOverlay, ScrollableCardStrip } from "../Choi
 import { DialogHost } from "../DialogHost.tsx";
 import { DialogShell } from "../DialogShell.tsx";
 import { PromptStrip, PromptTitle } from "../PromptStrip.tsx";
-import { DIALOG_BOX_CARDS, DialogSurfaceCtx } from "../dialogSurface.ts";
+import { DIALOG_BOX_CARDS, DialogSurfaceCtx, type DialogSurface } from "../dialogSurface.ts";
 import { ReorderCardItem } from "../reorder/ReorderCardItem.tsx";
 import { ReorderableCardStrip } from "../reorder/ReorderableCardStrip.tsx";
 import { moveReorderItem } from "../reorder/useReorderList.ts";
@@ -35,14 +35,40 @@ describe("prompts in a box", () => {
     });
   });
 
-  it("the host draws them in place, and what enters stands there at once", () => {
-    inBox(<motion.p initial={{ opacity: 0, y: 60 }} animate={{ opacity: 1, y: 0 }}>Choose</motion.p>);
+  const Entering = () => <motion.p initial={{ opacity: 0, y: 60 }} animate={{ opacity: 1, y: 0 }}>Choose</motion.p>;
+  it.each([
+    ["a dialog", <DialogShell key="dialog" title="Pay"><Entering /></DialogShell>],
+    ["a card choice", <ChoiceOverlay key="choice" title="Pay"><Entering /></ChoiceOverlay>],
+    ["a strip", <PromptStrip key="strip" stripClassName="" panelClassName=""><Entering /></PromptStrip>],
+  ])("the host draws them in place, and what enters in %s stands there at once", (_, prompt) => {
+    const { container } = inBox(prompt);
 
     const entering = screen.getByText("Choose");
-    expect(entering.parentElement).toHaveAttribute("data-dialog-surface", "box");
+    expect(container.firstElementChild).toHaveAttribute("data-dialog-surface", "box");
+    expect(container.firstElementChild).toContainElement(entering);
     expect(entering.style.opacity).toBe("1");
     expect(entering.style.transform).toBe("none");
     expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("the host keeps its prompts, and what was entered in them, when it moves between the board and a box", () => {
+    function Amount() {
+      const [amount, setAmount] = useState(0);
+      return <DialogShell title="Pay"><button onClick={() => setAmount(amount + 1)}>{`Pay ${amount}`}</button></DialogShell>;
+    }
+    const page = (surface: DialogSurface) => (
+      <DialogSurfaceCtx value={surface}><DialogHost><Amount /></DialogHost></DialogSurfaceCtx>
+    );
+    const { rerender } = render(page("overlay"));
+    fireEvent.click(screen.getByRole("button", { name: "Pay 0" }));
+
+    rerender(page("box"));
+    expect(document.querySelector("[data-dialog-surface='box']")).toContainElement(screen.getByRole("button", { name: "Pay 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pay 1" }));
+
+    rerender(page("overlay"));
+    expect(document.querySelector("[data-dialog-surface]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pay 2" })).toBeInTheDocument();
   });
 
   describe("DialogShell", () => {

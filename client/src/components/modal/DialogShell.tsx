@@ -15,6 +15,7 @@ import type { ObjectId } from "../../adapter/types.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { FocusScope } from "../ui/FocusScope.tsx";
+import { BoxFrame } from "./BoxFrame.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { useDialogSurface } from "./dialogSurface.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
@@ -116,7 +117,7 @@ const BODY_CLASS = "relative min-h-11 flex-1 overflow-y-auto overflow-x-hidden t
 
 /** The frame of a dialog: a window over the board, or the content of a box (`DialogSurfaceCtx`). */
 export function DialogShell(props: DialogShellProps) {
-  return useDialogSurface() === "box" ? <DialogBox {...props} /> : <DialogWindow {...props} />;
+  return useDialogSurface() === "box" ? <BoxFrame><DialogBox {...props} /></BoxFrame> : <DialogWindow {...props} />;
 }
 
 /** Esc-to-close: standard modal contract, for a dialog that can be dismissed. */

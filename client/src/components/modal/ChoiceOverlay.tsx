@@ -8,6 +8,7 @@ import { menuButtonClass } from "../menu/buttonStyles.ts";
 import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { BoxFrame } from "./BoxFrame.tsx";
 import { DialogBoxHeader, PeekButton } from "./DialogShell.tsx";
 import { DIALOG_BOX_CARDS, useDialogSurface } from "./dialogSurface.ts";
 import type { ObjectId } from "../../adapter/types.ts";
@@ -108,7 +109,7 @@ type ChoiceOverlayProps = {
 
 /** The frame of a card choice: a wide window over the board, or the content of a box (`DialogSurfaceCtx`). */
 export function ChoiceOverlay(props: ChoiceOverlayProps) {
-  return useDialogSurface() === "box" ? <ChoiceBox {...props} /> : <ChoiceWindow {...props} />;
+  return useDialogSurface() === "box" ? <BoxFrame><ChoiceBox {...props} /></BoxFrame> : <ChoiceWindow {...props} />;
 }
 
 /**

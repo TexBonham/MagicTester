@@ -6,6 +6,7 @@ import { selectPriorityMode, useEffectivePriorityPassingMode } from "../../store
 import { PRIORITY_PASSING_MODES } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
+import { TOOL_BUTTON, type ToolLook } from "../table/tableTheme.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { PRIORITY_MODE_ICONS } from "./priorityModeIcons.tsx";
 
@@ -37,6 +38,12 @@ function navigateModes(event: KeyboardEvent<HTMLDivElement>): void {
 const CHIP = "group relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300";
 const FACE = "pointer-events-none absolute inset-y-2 flex w-7 items-center justify-center rounded-[7px] border transition-colors";
 
+const DROP = (
+  <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" className="h-4 w-4">
+    <path d="M12 3c4 5 6.5 8 6.5 11.5a6.5 6.5 0 0 1-13 0C5.5 11 8 8 12 3Z" />
+  </svg>
+);
+
 function visibleModeTrigger(): HTMLButtonElement | null {
   return Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="bar-mode-chip"]'))
     .find((button) => button.getClientRects().length > 0) ?? null;
@@ -52,7 +59,7 @@ function focusReplacementTrigger(): void {
  * the saved base mode, or Auto-pass while it is live in the engine or on its way
  * there; not the rendered/perspective seat. Manual mana
  * remains a per-game override, never a change to the saved payment preference. */
-export function PriorityModeChip() {
+export function PriorityModeChip({ look = "chip" }: { look?: ToolLook }) {
   const { t } = useTranslation("game");
   const spectating = useSpectatorMode();
   const mode = useEffectivePriorityPassingMode();
@@ -66,12 +73,13 @@ export function PriorityModeChip() {
 
   if (spectating) return null;
 
+  const tool = look === "tool";
   const Icon = PRIORITY_MODE_ICONS[mode];
   const current = t(`priorityControl.${mode}`);
   const label = `${t("priorityControl.label")}: ${current}`;
 
   return (
-    <div data-testid="priority-mode-chips" className="flex shrink-0 items-center">
+    <div data-testid="priority-mode-chips" className={`flex shrink-0 items-center ${tool ? "gap-1.5" : ""}`}>
       <PopoverMenu
         ariaLabel={t("priorityControl.label")}
         menuWidthPx={304}
@@ -79,6 +87,7 @@ export function PriorityModeChip() {
         ownsActivationKeys
         focusWhenTriggerHidden={visibleModeTrigger}
         returnFocus={focusReplacementTrigger}
+        panelClassName={tool ? "table-menu" : undefined}
         renderTrigger={({ ref, open, toggle }) => (
           <button
             ref={ref}
@@ -98,13 +107,15 @@ export function PriorityModeChip() {
                 if (!open) toggle(event);
               }
             }}
-            className={CHIP}
+            className={tool ? TOOL_BUTTON : CHIP}
           >
-            <span aria-hidden className={`${FACE} left-[15px] pointer-coarse:left-[14px] ${mode === "FullControl"
-              ? "border-amber-300/55 bg-amber-950/85 text-amber-100"
-              : "border-indigo-300/45 bg-indigo-900/70 text-white"}`}>
-              <Icon className="h-4 w-4" />
-            </span>
+            {tool ? <Icon className="h-4 w-4" /> : (
+              <span aria-hidden className={`${FACE} left-[15px] pointer-coarse:left-[14px] ${mode === "FullControl"
+                ? "border-amber-300/55 bg-amber-950/85 text-amber-100"
+                : "border-indigo-300/45 bg-indigo-900/70 text-white"}`}>
+                <Icon className="h-4 w-4" />
+              </span>
+            )}
           </button>
         )}
       >
@@ -165,15 +176,15 @@ export function PriorityModeChip() {
         aria-pressed={manual}
         onClick={toggleManual}
         onKeyDown={keepActivationKeys}
-        className={CHIP}
+        className={tool ? `group relative ${TOOL_BUTTON} aria-pressed:bg-table-ink aria-pressed:text-table-page` : CHIP}
       >
-        <span aria-hidden className={`${FACE} left-px pointer-coarse:left-[2px] ${manual
-          ? "border-cyan-300/55 bg-cyan-500/25 text-cyan-100"
-          : "border-white/10 bg-slate-950/90 text-slate-400 group-hover:text-white"}`}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" className="h-4 w-4">
-            <path d="M12 3c4 5 6.5 8 6.5 11.5a6.5 6.5 0 0 1-13 0C5.5 11 8 8 12 3Z" />
-          </svg>
-        </span>
+        {tool ? DROP : (
+          <span aria-hidden className={`${FACE} left-px pointer-coarse:left-[2px] ${manual
+            ? "border-cyan-300/55 bg-cyan-500/25 text-cyan-100"
+            : "border-white/10 bg-slate-950/90 text-slate-400 group-hover:text-white"}`}>
+            {DROP}
+          </span>
+        )}
         <GameplayTooltip id={manualDescriptionId}>{t("mana.manualManaTooltip")}</GameplayTooltip>
       </button>
     </div>

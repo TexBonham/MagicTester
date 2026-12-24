@@ -26,6 +26,8 @@ import type { ViewZone } from "./ZoneButton.tsx";
 import { SIDE_GAP, SIDE_WIDTH, TILE_WIDTH, tableSizes, type TableRoom, type TableSizes } from "./tableDensity.ts";
 
 interface TableViewProps {
+  /** Where the page draws its prompts, for the decision box. */
+  prompts: ReactNode;
   /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
   menu: ReactNode;
   onViewZone: ViewZone;
@@ -43,7 +45,7 @@ const NO_PILES: readonly number[] = [0, 0, 0, 0];
  * pointed at, the decision, the stack and the log, always in the same place. GamePage draws it in place of the classic
  * board, never along with it.
  */
-export function TableView({ menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
+export function TableView({ prompts, menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
   const loaded = useGameStore((s) => s.gameState !== null);
@@ -82,7 +84,7 @@ export function TableView({ menu, onViewZone, connectionLost = false, bannerHeig
         style={{ width: SIDE_WIDTH }}
       >
         <TablePreview density={sizes.density} />
-        <DecisionBox menu={menu} connectionLost={connectionLost} />
+        <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />
         <TableStack />
         <TableLog />
       </aside>
@@ -147,9 +149,12 @@ function isFromOwnButton({ currentTarget, target }: SyntheticEvent<HTMLElement>)
   return target instanceof Element && currentTarget.contains(target) && target.closest("button") !== null;
 }
 
-/** Enter and Space on a button press that button, and don't also pass or end the turn. */
+/** Enter and Space on a button press that button, once for as long as the key is held, and don't also pass or end the
+ *  turn. */
 function keepPressLocal(event: KeyboardEvent<HTMLElement>): void {
-  if (isFromOwnButton(event)) keepActivationKeysLocal(event);
+  if (!isFromOwnButton(event)) return;
+  keepActivationKeysLocal(event);
+  if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 /** A click with the mouse gives no button the focus: the next Space passes, and doesn't press a button again. */

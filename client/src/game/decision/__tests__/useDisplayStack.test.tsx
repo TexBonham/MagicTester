@@ -94,6 +94,7 @@ describe("useDisplayStack", () => {
         controller: { id: 1, name: "Opp 2" },
         kind: { type: "Spell" },
         targets: ["Omnath, Locus of Mana", "You"],
+        targetRefs: [{ Object: 500 }, { Player: 0 }],
         choice: null,
       },
       {
@@ -101,6 +102,7 @@ describe("useDisplayStack", () => {
         controller: { id: 0, name: "You" },
         kind: { type: "Ability", label: "Triggered ability", description: "Create a token that's a copy of Scute Swarm." },
         targets: [],
+        targetRefs: [],
         choice: null,
       },
     ]);

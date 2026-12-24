@@ -49,3 +49,6 @@ export const FOCUS_RING = "focus-visible:outline-2 focus-visible:-outline-offset
 /** A button in the line of tools at the end of the decision box. */
 export const TOOL_BUTTON =
   `flex h-8 flex-none cursor-pointer items-center justify-center rounded-md border border-table-outline px-2.5 text-[13px] font-medium text-table-ink hover:bg-white/5 ${FOCUS_RING}`;
+
+/** How a control that both views have is drawn: as a chip among the classic board's others, or as such a tool. */
+export type ToolLook = "chip" | "tool";

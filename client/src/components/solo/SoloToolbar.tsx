@@ -10,7 +10,7 @@ import { useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
 import { PopoverMenu, popoverMenuItemClass } from "../menu/PopoverMenu";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { TOOL_BUTTON } from "../table/tableTheme";
+import { TOOL_BUTTON, type ToolLook } from "../table/tableTheme";
 import { useSoloViewSwitch } from "../table/useSoloView";
 import { SoloEventsDialog } from "./SoloEventsDialog";
 
@@ -43,15 +43,12 @@ export function NewShuffleButton({ className }: { className: string }) {
  * Solo practice's own actions, behind one chip among the board's status and mode chips.
  * It waits for the game: the page is marked as solo practice while a continued game still loads.
  */
-export function SoloToolbar({ look = "chip" }: { look?: SoloMenuLook }) {
+export function SoloToolbar({ look = "chip" }: { look?: ToolLook }) {
   const offered = useGameStore((s) => s.soloPractice && s.gameState !== null);
   return offered ? <SoloMenu look={look} /> : null;
 }
 
-/** A chip like the classic board's others, or a button in the table view's line of tools. */
-type SoloMenuLook = "chip" | "tool";
-
-function SoloMenu({ look }: { look: SoloMenuLook }) {
+function SoloMenu({ look }: { look: ToolLook }) {
   const { t } = useTranslation("game");
   const viewSwitch = useSoloViewSwitch();
   const newShuffle = useNewShuffle();

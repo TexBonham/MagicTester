@@ -170,6 +170,8 @@ import { CipherEncodeChoiceModalContent } from "../components/modal/CipherEncode
 import { ContestOverlay } from "../components/contest/ContestOverlay.tsx";
 import { useContestStore } from "../stores/contestStore.ts";
 import { DialogHost, isClickThroughWaitingFor } from "../components/modal/DialogHost.tsx";
+import { DialogSurfaceCtx } from "../components/modal/dialogSurface.ts";
+import { PromptPlace, usePromptElement } from "../components/modal/promptPlace.tsx";
 import { PromptActions, PromptStrip, PromptTitle } from "../components/modal/PromptStrip.tsx";
 import { PermanentTypeSlotModal } from "../components/modal/PermanentTypeSlotModal.tsx";
 import { StackDisplay } from "../components/stack/StackDisplay.tsx";
@@ -1179,6 +1181,8 @@ function GamePageContent({
   const view = useSoloView();
   const classicBoard = view === "classic";
   useKeepPicksAcross(view);
+  // The prompts lie over the classic board, and stand in the table's decision box.
+  const promptElement = usePromptElement();
   // The board paints its table wash into this background layer, behind the
   // hand row and every rail, instead of inside the battlefield row (which
   // stacks above the hand). A callback ref re-renders once when it mounts.
@@ -2203,6 +2207,7 @@ function GamePageContent({
 
       {!classicBoard && (
         <TableView
+          prompts={<PromptPlace element={promptElement} />}
           menu={gameMenu}
           onViewZone={handleViewZone}
           connectionLost={isReconnecting}
@@ -2779,10 +2784,10 @@ function GamePageContent({
           {/* Committed triggered-ability tags on their battlefield sources */}
           {classicBoard && <TriggerTagLayer />}
           {/* Multi-card top-of-library reveal (CR 701.20b), e.g. Lead the Stampede */}
-          <RevealOverlay />
+          {classicBoard && <RevealOverlay />}
           <TurnBanner />
           <DiceRollOverlay />
-          <ScryOutcomeOverlay />
+          {classicBoard && <ScryOutcomeOverlay />}
           <UnActionsHost />
 
           {classicBoard && <>
@@ -2811,6 +2816,9 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
+          {classicBoard && <PromptPlace element={promptElement} />}
+          {createPortal(
+          <DialogSurfaceCtx value={classicBoard ? "overlay" : "box"}>
           <DialogHost>
             {waitingFor != null &&
               isClickThroughWaitingFor(waitingFor, objects) &&
@@ -2960,6 +2968,9 @@ function GamePageContent({
                 <ActivationCostOneOfChoiceModal />
               )}
           </DialogHost>
+          </DialogSurfaceCtx>,
+          promptElement,
+          )}
 
           {/* Graveyard/exile viewer mounts after DialogHost so its z-[60] shell
               paints above prompt overlays (issue #2387: retrace / graveyard cast). */}

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import type { ReactNode } from "react";
 
+import { BoxFrame } from "./BoxFrame.tsx";
 import { DialogBoxHeader } from "./DialogShell.tsx";
 import { useDialogSurface } from "./dialogSurface.ts";
 
@@ -19,7 +20,11 @@ interface PromptStripProps {
  */
 export function PromptStrip({ stripClassName, panelClassName, entrance = "slide", children }: PromptStripProps) {
   if (useDialogSurface() === "box") {
-    return <div className="flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden thin-scrollbar [&>p]:text-left">{children}</div>;
+    return (
+      <BoxFrame>
+        <div className="flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden thin-scrollbar [&>p]:text-left">{children}</div>
+      </BoxFrame>
+    );
   }
   const panel = <div className={panelClassName}>{children}</div>;
   if (entrance === "none") return <div className={stripClassName}>{panel}</div>;

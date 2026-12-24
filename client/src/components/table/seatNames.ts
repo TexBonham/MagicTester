@@ -9,9 +9,10 @@ import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
 
 /**
  * What the table view calls a player: "You", or "Opponent 1" and so on, in the order of play after you. The classic
- * board names players by their commander, which is the same card for every opponent in solo practice.
+ * board names players by their commander, which is the same card for every opponent in solo practice. Short is "Opp. 1",
+ * for a card with little room.
  */
-export function useSeatNames(): (playerId: PlayerId) => string {
+export function useSeatNames(length: "full" | "short" = "full"): (playerId: PlayerId) => string {
   const { t } = useTranslation("game");
   const me = usePlayerId();
   // Those who are out keep their number.
@@ -19,7 +20,7 @@ export function useSeatNames(): (playerId: PlayerId) => string {
   return useCallback(
     (playerId) => playerId === me
       ? t("player.you")
-      : t("solo.table.opponent", { number: opponents.indexOf(playerId) + 1 }),
-    [me, opponents, t],
+      : t(length === "full" ? "solo.table.opponent" : "solo.table.opponentShort", { number: opponents.indexOf(playerId) + 1 }),
+    [length, me, opponents, t],
   );
 }
