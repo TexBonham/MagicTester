@@ -9568,9 +9568,9 @@ pub fn attacker_declaration_pending_for(state: &GameState, obj_id: ObjectId) -> 
         .any(|restriction| team_attacker_eligible(state, obj_id, &gates, &active_team, restriction))
 }
 
-/// `player`'s creatures that `attacker_declaration_pending_for` admits, in
-/// ascending order. `None` when `player`'s side makes no attack declaration any
-/// more this turn.
+/// `player`'s creatures that `attacker_declaration_pending_for` admits, without
+/// the detained ones, in ascending order. `None` when `player`'s side makes no
+/// attack declaration any more this turn.
 pub(crate) fn creatures_that_could_attack(
     state: &GameState,
     player: PlayerId,
@@ -9581,7 +9581,7 @@ pub(crate) fn creatures_that_could_attack(
         return None;
     }
     let gates = CombatStaticGates::compute(state);
-    Some(creatures_of(state, player, |creature| {
+    Some(declarable_creatures_of(state, player, |creature| {
         pending.iter().any(|restriction| {
             permanent_attacker_eligible(state, creature, &gates, &active_team, *restriction)
         })
@@ -9593,7 +9593,7 @@ pub(crate) fn creatures_that_could_attack(
 /// block depends on the attackers.
 pub(crate) fn creatures_that_could_block(state: &GameState, player: PlayerId) -> Vec<ObjectId> {
     let cant_block = collect_blocker_restriction_statics(state);
-    creatures_of(state, player, |creature| {
+    declarable_creatures_of(state, player, |creature| {
         creature.is_phased_in()
             && is_potential_blocker(creature)
             && !blocker_has_cant_block_static_from_precomputed(state, creature.id, &cant_block)
@@ -9601,8 +9601,10 @@ pub(crate) fn creatures_that_could_block(state: &GameState, player: PlayerId) ->
 }
 
 /// The creatures on the battlefield under `player`'s control that pass `test`,
-/// in ascending order.
-fn creatures_of(
+/// in ascending order. A detained creature can be declared neither as an attacker
+/// nor as a blocker, so it is never among them; the validators check that apart
+/// from the tests that callers pass here.
+fn declarable_creatures_of(
     state: &GameState,
     player: PlayerId,
     test: impl Fn(&GameObject) -> bool,
@@ -9614,6 +9616,7 @@ fn creatures_of(
         .filter(|object| {
             object.controller == player
                 && object.card_types.core_types.contains(&CoreType::Creature)
+                && object.detained_by.is_empty()
                 && test(object)
         })
         .map(|object| object.id)
