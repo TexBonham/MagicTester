@@ -374,6 +374,24 @@
   --color-surface-wash: rgba(255, 255, 255, 0.04);
   --color-surface-modal: rgba(11, 16, 32, 0.96);
 
+  /* ---- The table view of solo games (components/table) → bg-table-panel, text-table-soft, font-table, …
+         Grounds: the page, a panel, every second row, a step of the turn bar, and the two that go with an
+         edge. Every ink can be read on every ground (tableTheme.test.ts). ---- */
+  --font-table: "IBM Plex Sans", system-ui, sans-serif;
+  --font-table-card: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --color-table-page: #11151a;
+  --color-table-panel: #1b222a;
+  --color-table-row: #171d23;
+  --color-table-step: #222a33;
+  --color-table-aimed-ground: #17303f;
+  --color-table-attack-ground: #33241d;
+  --color-table-ink: #e9edf1;
+  --color-table-soft: #c3ccd5;
+  --color-table-step-ink: #b4bec8;
+  --color-table-quiet: #a3aeba;
+  --color-table-hairline: #2b343e;
+  --color-table-outline: #55616e;
+
   /* ---- Radii → rounded-card/panel/row/chip/tile/badge (pill = rounded-full) ---- */
   --radius-card: 10px;
   --radius-panel: 14px;
