@@ -434,8 +434,8 @@ fn payable(
     })
 }
 
-/// What automatic payment does with a cost: `paid` as an ability's cost, and
-/// the spell that has it.
+/// What automatic payment does with a cost: whether it pays that cost for an
+/// ability, and how it pays for the spell that has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Automatic {
     ability: bool,

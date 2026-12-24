@@ -4815,9 +4815,9 @@ fn spend_any_eligible(
             ];
             // CR 601.2h + CR 118.10: When a `demand` is supplied, deprioritize
             // colors whose every available unit the outer cost needs or the hand
-            // would like — but only SOFTLY. The check is multiplicity-aware: spending one unit
-            // of color `i` would dip into the outer cost's reserve iff the live
-            // eligible count is no greater than the demanded count
+            // would like — but only SOFTLY. The check is multiplicity-aware:
+            // spending one unit of color `i` would dip into the outer cost's reserve
+            // iff the live eligible count is no greater than the demanded count
             // (`count <= demand[i]`); a surplus unit (`count > demand[i]`) is free
             // to spend (CR 118.10: a reserved unit can't also fund this pip, but a
             // surplus one isn't reserved). Colorless / unmapped colors are never
@@ -4826,8 +4826,9 @@ fn spend_any_eligible(
             // (`ColorsToKeep::taken_by_spending`), then least-available. When EVERY
             // eligible color would dip (no surplus anywhere) `best` still selects
             // one — never returns `None` while payable mana exists (CR 601.2h
-            // forbids leaving a payable cost unpaid). `demand == None` => predicate false for all =>
-            // byte-identical to the pre-demand least-available ordering.
+            // forbids leaving a payable cost unpaid). `demand == None` => nothing is
+            // taken from anyone => byte-identical to the pre-demand least-available
+            // ordering.
             let mut best: Option<(ManaType, (bool, bool), usize)> = None;
             for &color in &colors {
                 let count = eligible_color_count(pool, color, Some(ctx));
@@ -5482,31 +5483,32 @@ mod tests {
                 generic: 0,
             },
         ];
-        // The pool, {W} and {U} that the outer cost needs, {W} and {U} that the
-        // hand would like, and the color to spend.
-        let rows: [(&[ManaType], [u32; 2], [u32; 2], ManaType); 6] = [
-            (&[White, Blue], [2, 0], [0, 9], Blue),
-            (&[White, Blue], [0, 2], [9, 0], White),
-            (&[White, Blue], [0, 0], [1, 0], Blue),
-            (&[White, Blue], [0, 0], [0, 1], White),
-            (&[White, Blue], [1, 1], [1, 0], Blue),
+        // What to keep, as [white, blue]: for the outer cost, for the hand.
+        let keep =
+            |[outer_white, outer_blue]: [u32; 2], [hand_white, hand_blue]: [u32; 2]| ColorsToKeep {
+                outer_cost: [outer_white, outer_blue, 0, 0, 0],
+                hand: [hand_white, hand_blue, 0, 0, 0],
+            };
+        // The pool, what to keep of it, and the color to spend.
+        let rows = [
+            (vec![White, Blue], keep([2, 0], [0, 9]), Blue),
+            (vec![White, Blue], keep([0, 2], [9, 0]), White),
+            (vec![White, Blue], keep([0, 0], [1, 0]), Blue),
+            (vec![White, Blue], keep([0, 0], [0, 1]), White),
+            (vec![White, Blue], keep([1, 1], [1, 0]), Blue),
             // One white mana is more than the outer cost needs; blue is not.
-            (&[White, White, White, Blue], [2, 1], [9, 0], White),
+            (vec![White, White, White, Blue], keep([2, 1], [9, 0]), White),
         ];
         for cost in &costs {
-            for (colors, outer_cost, hand, spent) in rows {
+            for (colors, keep, spent) in &rows {
                 let pool: ManaPool = colors
                     .iter()
                     .map(|&color| ManaUnit::new(color, ObjectId(0), false, Vec::new()))
                     .collect();
-                let wubrg = |[white, blue]: [u32; 2]| [white, blue, 0, 0, 0];
                 let (units, _) = select_mana_payment_with_life_budget(
                     &pool,
                     cost,
-                    Some(&ColorsToKeep {
-                        outer_cost: wubrg(outer_cost),
-                        hand: wubrg(hand),
-                    }),
+                    Some(keep),
                     Some(&PaymentContext::Effect),
                     None,
                     None,
@@ -5517,8 +5519,8 @@ mod tests {
                 .expect("the pool covers one mana");
                 assert_eq!(
                     units.iter().map(|unit| unit.color).collect::<Vec<_>>(),
-                    [spent],
-                    "{cost:?} from {colors:?}, outer cost needs {outer_cost:?}, hand wants {hand:?}"
+                    [*spent],
+                    "{cost:?} from {colors:?}, {keep:?}"
                 );
             }
         }
