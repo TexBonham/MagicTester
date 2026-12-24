@@ -251,6 +251,14 @@ async function playFromHand(page: Page, id: number) {
   return () => card.dblclick();
 }
 
+/** A button of the corner panel. It drops a press while its words are still changing, which a player waits out. */
+async function corner(page: Page, name: string | RegExp): Promise<Locator> {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect(button).toBeEnabled();
+  await page.waitForTimeout(800);
+  return button;
+}
+
 const NEXT_MAIN: Goal = { kind: "button", says: "Go to (Combat|Attackers)$" };
 const SECOND_MAIN: Goal = { kind: "button", says: "Go to (End Step|Next Turn)$" };
 
@@ -287,12 +295,12 @@ async function playLand(page: Page, action: string, tokens: number, times = TIME
 }
 
 async function attack(page: Page) {
-  await page.getByRole("button", { name: /^Go to (Combat|Attackers)/ }).click();
+  await (await corner(page, /^Go to (Combat|Attackers)/)).click();
   const declaring = (state: GameState) => state.waiting_for.type === "DeclareAttackers";
   await gameWhere(page, "the declaration of attackers", declaring);
   await repeat(page, "declare 18 attackers", async (time) => {
-    await page.getByRole("button", { name: "Attack with All", exact: true }).click();
-    await page.getByRole("button", { name: "Confirm Attackers (18)", exact: true }).click();
+    await (await corner(page, "Attack with All")).click();
+    await (await corner(page, "Confirm Attackers (18)")).click();
     const target = page.getByRole("dialog", { name: "Choose Attack Target" }).getByRole("button", { name: /^Attack .+ with 18 creatures$/ }).first();
     await time(SECOND_MAIN, () => target.click());
     await takeBack(page, "the declaration of attackers", declaring);
@@ -302,7 +310,8 @@ async function attack(page: Page) {
 
 async function passTurns(page: Page) {
   await repeat(page, "pass the turn", async (time) => {
-    await time(NEXT_MAIN, () => page.getByRole("button", { name: "End turn", exact: true }).click());
+    const endTurn = await corner(page, "End turn");
+    await time(NEXT_MAIN, () => endTurn.click());
     await gameWhere(page, "the next main phase", inMain);
   });
 }
@@ -338,7 +347,7 @@ async function longGame(page: Page) {
     await commonBoard(page, panel);
     await createCards(page, panel, "Scute Swarm", "Battlefield", 34, true);
   });
-  await page.getByRole("button", { name: "End turn", exact: true }).click();
+  await (await corner(page, "End turn")).click();
   await gameWhere(page, "the second turn", (now) => inMain(now) && now.players[PLAYER].turns_taken === 2);
   // What came last turn can attack: the 6 Plants, the 6 Wurms and 6 of the Scute Swarms. The other 28 are tapped.
   await tapCreatures(page, "Scute Swarm", 28);
@@ -413,5 +422,6 @@ test("a profile", async ({ page, browser }) => {
   const bears = inHand((await savedGame(page))!, "Grizzly Bears");
   const cast = await playFromHand(page, bears);
   await under("cast a creature", () => timeAction(page, { kind: "onBattlefield", id: bears }, cast, "dblclick"));
-  await under("pass the turn", () => timeAction(page, NEXT_MAIN, () => page.getByRole("button", { name: "End turn", exact: true }).click()));
+  const endTurn = await corner(page, "End turn");
+  await under("pass the turn", () => timeAction(page, NEXT_MAIN, () => endTurn.click()));
 });
