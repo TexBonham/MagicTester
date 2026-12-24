@@ -2659,6 +2659,12 @@ struct AttackerRestriction<'a> {
 }
 
 impl<'a> AttackerRestriction<'a> {
+    /// Every creature may attack: the turn's own combat phase.
+    const NONE: Self = Self {
+        filter: None,
+        source: None,
+    };
+
     /// The restriction of the combat phase in progress, or none outside one.
     fn current(state: &'a GameState) -> Self {
         Self {
@@ -9459,13 +9465,18 @@ pub fn is_on_attacking_team(state: &GameState, player: PlayerId) -> bool {
 /// action, and CR 508.2 gives priority only afterwards, so a creature not chosen
 /// then cannot join the combat in progress — CR 506.4 lists the ways a permanent
 /// leaves combat and has no counterpart for joining one late.
+///
+/// While a phase or step that an effect added is in progress, what the turn goes
+/// back to afterwards is a further arm of `pending_attack_declarations`.
 fn declaration_pending_at_current_phase(state: &GameState) -> bool {
     match state.phase {
         // CR 500.1 + CR 506.1: the declare-attackers step of this turn's combat
-        // phase is still ahead.
-        Phase::Untap | Phase::Upkeep | Phase::Draw | Phase::PreCombatMain | Phase::BeginCombat => {
-            true
+        // phase is still ahead. A step of these that an effect added can come
+        // after that combat phase, so it says nothing by itself.
+        Phase::Untap | Phase::Upkeep | Phase::Draw | Phase::PreCombatMain => {
+            state.extra_phase_resume.is_empty()
         }
+        Phase::BeginCombat => true,
         // CR 508.1 + CR 508.2: the declaration is the step's first act and priority follows it, so the step is pending only while the engine waits for that declaration.
         // CR 508.1h: an unpaid attack tax leaves the declaration in progress.
         Phase::DeclareAttackers => matches!(
@@ -9485,21 +9496,54 @@ fn declaration_pending_at_current_phase(state: &GameState) -> bool {
     }
 }
 
-/// CR 500.8 + CR 508.1 + CR 508.1c: whether `obj_id` could still be declared as
-/// an attacker at some declare-attackers step this turn that has not happened
-/// yet.
+/// CR 500.8 + CR 508.1 + CR 508.1c: every attack declaration of this turn that is
+/// being made or has not happened yet, each as the attacker restriction it is
+/// made under:
 ///
-/// Each pending declaration carries its own CR 508.1c attacker restriction, so
-/// the CR 508.1a per-creature test is applied INSIDE each one rather than once
-/// outside all of them:
-///
-/// * the declare-attackers step of the phase the turn is at, under the
-///   restriction of the combat in progress; and
+/// * the declare-attackers step of the phase the turn is at, or of the combat
+///   phase that an added step interrupted, under the restriction of the combat
+///   in progress;
+/// * the turn's own combat phase, when a phase or step that an effect added
+///   before it is in progress (Aggravated Assault in the first main phase); and
 /// * each combat phase already on `state.extra_phases`, under the restriction
 ///   that entry carries. `turns.rs` copies that restriction into
 ///   `state.current_combat_attacker_restriction` only when the phase begins, so
 ///   a query made before then must read it from the entry (pinned by
 ///   `attacker_declaration_pending_for_reads_each_scheduled_combats_own_restriction`).
+fn pending_attack_declarations(state: &GameState) -> Vec<AttackerRestriction<'_>> {
+    // The first added unit in progress was added to the turn's own phases, a
+    // later one inside the unit before it.
+    let added_units = &state.extra_phase_resume;
+    let in_combat_in_progress = declaration_pending_at_current_phase(state)
+        || added_units
+            .iter()
+            .any(|unit| unit.anchor == Phase::BeginCombat);
+    let in_own_combat_after_added_unit = added_units.first().is_some_and(|unit| {
+        matches!(
+            unit.anchor,
+            Phase::Untap | Phase::Upkeep | Phase::Draw | Phase::PreCombatMain
+        )
+    });
+    let scheduled = state
+        .extra_phases
+        .iter()
+        .filter(|extra| extra.segment == TurnSegment::Phase(PhaseGroup::Combat))
+        .map(AttackerRestriction::scheduled);
+    in_combat_in_progress
+        .then(|| AttackerRestriction::current(state))
+        .into_iter()
+        .chain(in_own_combat_after_added_unit.then_some(AttackerRestriction::NONE))
+        .chain(scheduled)
+        .collect()
+}
+
+/// CR 500.8 + CR 508.1 + CR 508.1c: whether `obj_id` could still be declared as
+/// an attacker at some declare-attackers step this turn that has not happened
+/// yet.
+///
+/// Each pending declaration carries its own CR 508.1c attacker restriction, so
+/// the CR 508.1a per-creature test is applied INSIDE each one of
+/// `pending_attack_declarations` rather than once outside all of them.
 ///
 /// This is the lifecycle question `get_valid_attacker_ids` does not answer: that
 /// helper applies CR 508.1a's per-creature restrictions to the whole team
@@ -9519,27 +9563,9 @@ pub fn attacker_declaration_pending_for(state: &GameState, obj_id: ObjectId) -> 
     // `get_valid_attacker_ids` does for its list.
     let gates = CombatStaticGates::compute(state);
     let active_team = active_attacking_team(state);
-    if declaration_pending_at_current_phase(state)
-        && team_attacker_eligible(
-            state,
-            obj_id,
-            &gates,
-            &active_team,
-            AttackerRestriction::current(state),
-        )
-    {
-        return true;
-    }
-    state.extra_phases.iter().any(|extra| {
-        extra.segment == TurnSegment::Phase(PhaseGroup::Combat)
-            && team_attacker_eligible(
-                state,
-                obj_id,
-                &gates,
-                &active_team,
-                AttackerRestriction::scheduled(extra),
-            )
-    })
+    pending_attack_declarations(state)
+        .into_iter()
+        .any(|restriction| team_attacker_eligible(state, obj_id, &gates, &active_team, restriction))
 }
 
 /// CR 508.1a + CR 805.10a: eligible attacker ids for the whole attacking team,
@@ -23007,6 +23033,98 @@ mod tests {
         });
 
         assert!(attacker_declaration_pending_for(&state, plain));
+    }
+
+    /// While a phase or step that an effect added is in progress, the declarations
+    /// still ahead are read from where the turn goes back to, each under the
+    /// restriction it will be made under. The live restriction admits only land
+    /// creatures, so `plain` separates it from an unrestricted declaration.
+    #[test]
+    fn attacker_declaration_pending_for_sees_the_combat_the_turn_goes_back_to() {
+        use crate::types::ability::{TypeFilter, TypedFilter};
+        use crate::types::game_state::InsertedPhaseResume;
+
+        let combat = TurnSegment::Phase(PhaseGroup::Combat);
+        let added_upkeep = TurnSegment::Step(Phase::Upkeep);
+        for (added_units, phase, plain_pending, land_pending) in [
+            // A combat phase added after the first main phase, past its own
+            // declaration: the turn's own combat follows, unrestricted.
+            (
+                vec![(Phase::PreCombatMain, combat)],
+                Phase::DeclareBlockers,
+                true,
+                true,
+            ),
+            // The same after the second main phase: no combat follows.
+            (
+                vec![(Phase::PostCombatMain, combat)],
+                Phase::DeclareBlockers,
+                false,
+                false,
+            ),
+            // A beginning phase added after the second main phase.
+            (
+                vec![(
+                    Phase::PostCombatMain,
+                    TurnSegment::Phase(PhaseGroup::Beginning),
+                )],
+                Phase::Upkeep,
+                false,
+                false,
+            ),
+            // A second upkeep step in the turn's own beginning phase.
+            (
+                vec![(Phase::Upkeep, added_upkeep)],
+                Phase::Upkeep,
+                true,
+                true,
+            ),
+            // An upkeep step added to a combat phase that itself was added after
+            // the second main phase: that combat goes on under its restriction.
+            (
+                vec![
+                    (Phase::PostCombatMain, combat),
+                    (Phase::BeginCombat, added_upkeep),
+                ],
+                Phase::Upkeep,
+                false,
+                true,
+            ),
+        ] {
+            let mut state = setup();
+            let source = create_creature(&mut state, PlayerId(0), "Source", 3, 3);
+            let plain = create_creature(&mut state, PlayerId(0), "Plain", 2, 2);
+            let land_creature = create_creature(&mut state, PlayerId(0), "Land Creature", 2, 2);
+            state
+                .objects
+                .get_mut(&land_creature)
+                .unwrap()
+                .card_types
+                .core_types
+                .push(CoreType::Land);
+            state.phase = phase;
+            state.current_combat_attacker_restriction = Some(TargetFilter::Typed(
+                TypedFilter::land().with_type(TypeFilter::Creature),
+            ));
+            state.current_combat_attacker_restriction_source = Some(source);
+            state.extra_phase_resume = added_units
+                .iter()
+                .map(|&(anchor, segment)| InsertedPhaseResume {
+                    anchor,
+                    segment,
+                    entry: ExtraPhaseId::default(),
+                })
+                .collect();
+
+            assert_eq!(
+                (
+                    attacker_declaration_pending_for(&state, plain),
+                    attacker_declaration_pending_for(&state, land_creature),
+                ),
+                (plain_pending, land_pending),
+                "in {phase:?} of {added_units:?}"
+            );
+        }
     }
 
     #[test]
