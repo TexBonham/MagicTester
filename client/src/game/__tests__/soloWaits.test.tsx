@@ -405,8 +405,11 @@ describe("what one action sets off in solo practice", () => {
     await startGame({ withLoop: true });
     const heard = listen();
     const tokens: number[] = [];
+    const shownAt: number[] = [];
     const stop = useGameStore.subscribe(({ gameState }, previous) => {
-      if (gameState && gameState !== previous.gameState) tokens.push(tokensOn(gameState));
+      if (!gameState || gameState === previous.gameState) return;
+      tokens.push(tokensOn(gameState));
+      shownAt.push(performance.now());
     });
     landfallNext();
     for (let index = 0; index < SWARMS; index += 1) resolvesTokenNext(index);
@@ -416,9 +419,11 @@ describe("what one action sets off in solo practice", () => {
     stop();
 
     expect(elapsed).toBeLessThanOrEqual(500);
-    // Still a chain to watch, not a jump.
-    expect(elapsed).toBeGreaterThan(200);
     expect(tokens).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    // Still a chain to watch: the tokens come one after another, about as far apart each time.
+    const gaps = shownAt.slice(1).map((at, index) => at - shownAt[index]);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(50);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(90);
     expect(heard.filter((kind) => kind === "TokenCreated")).toHaveLength(SWARMS);
     expect(heard[0]).toBe("LandPlayed");
   });
