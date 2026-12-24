@@ -148,22 +148,26 @@ fn compare(label: &str, state: &GameState, filtered: &GameState, viewer: PlayerI
 
 /// Every seat and a spectator, each on the full state (as the local app asks)
 /// and, for whoever may answer, on the state filtered for them (as the
-/// peer-to-peer host asks).
-fn compare_every_viewer(label: &str, state: &GameState) {
+/// peer-to-peer host asks). Returns the most listings that one result took.
+fn compare_every_viewer(label: &str, state: &GameState) -> u64 {
     let state = ready(state);
     let submitters = authorized_submitters(&state);
+    let mut listings = 0;
     for viewer in state
         .players
         .iter()
         .map(|player| player.id)
         .chain([SPECTATOR])
     {
-        compare(label, &state, &state, viewer);
+        let work = compare(label, &state, &state, viewer);
+        listings = listings.max(work.shared.passes.listings);
         if submitters.contains(&viewer) {
             let filtered = filter_state_for_viewer(&state, viewer);
-            compare(label, &state, &filtered, viewer);
+            let work = compare(label, &state, &filtered, viewer);
+            listings = listings.max(work.shared.passes.listings);
         }
     }
+    listings
 }
 
 /// A small repeatable random sequence.
@@ -477,6 +481,7 @@ fn saved_game(path: &Path) -> Option<GameState> {
         })
 }
 
+/// In each of them one player decides, and one listing answers for everything.
 #[test]
 fn shared_listing_is_the_separate_one_on_every_saved_game() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -492,7 +497,8 @@ fn shared_listing_is_the_separate_one_on_every_saved_game() {
             continue;
         };
         let name = path.file_name().expect("a file").to_string_lossy();
-        compare_every_viewer(&name, &state);
+        let listings = compare_every_viewer(&name, &state);
+        assert!(listings <= 1, "{name} took {listings} listings");
         compared += 1;
     }
     assert!(
