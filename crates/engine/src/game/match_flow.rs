@@ -226,6 +226,7 @@ fn deck_payload_from_current_pools(state: &GameState) -> Result<DeckPayload, Str
         // changed between games, so re-validation is unnecessary.
         ai_difficulties: vec![],
         booster_pack_pool: state.booster_pack_pool.as_deref().cloned(),
+        scheduled_events: super::scheduled_events::rearmed_events(state),
     })
 }
 
@@ -2698,6 +2699,54 @@ mod tests {
         assert_eq!(
             payload.ai_decks[0].estimated_bracket_tier,
             Some(CommanderBracketTier::Core)
+        );
+    }
+
+    /// Solo practice: the next game of a match brings the same events again.
+    #[test]
+    fn scheduled_events_start_over_in_the_next_game() {
+        use crate::types::actions::AlternativeCastDecision;
+        use crate::types::game_state::{DebugCardEntrySource, OutsideGameFaces};
+        use crate::types::identifiers::ObjectId;
+        use crate::types::scheduled_event::{EventAim, EventStage, ScheduledEvent};
+
+        let mut state = GameState::new_two_player(42);
+        state.deck_pools = (0..2u8)
+            .map(|seat| PlayerDeckPool {
+                player: PlayerId(seat),
+                ..Default::default()
+            })
+            .collect();
+        state.scheduled_events.push_back(ScheduledEvent {
+            after_turn: 3,
+            aim: EventAim::Commander,
+            card: std::sync::Arc::new(DebugCardEntrySource {
+                face: basic_land("Plains"),
+                back_face: None,
+                outside_game_faces: OutsideGameFaces::default(),
+            }),
+            stage: EventStage::Played {
+                caster: PlayerId(1),
+                card: ObjectId(9),
+                cast: AlternativeCastDecision::Normal,
+                x: 3,
+                turn: 3,
+            },
+        });
+
+        let payload = deck_payload_from_current_pools(&state).expect("both seats have a pool");
+        let mut next = GameState::new(state.format_config.clone(), 2, 42);
+        load_next_game_decks(&mut next, &payload, &state.deck_pools);
+
+        assert_eq!(next.scheduled_events.len(), 1);
+        let event = &next.scheduled_events[0];
+        assert_eq!((event.after_turn, event.aim), (3, EventAim::Commander));
+        assert_eq!(event.card, state.scheduled_events[0].card);
+        assert_eq!(
+            event.stage,
+            EventStage::Waiting {
+                last_tried_turn: None
+            }
         );
     }
 

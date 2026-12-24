@@ -23,6 +23,7 @@ pub mod proposed_event;
 pub mod replay;
 pub mod resolution;
 pub mod resolved_commands;
+pub mod scheduled_event;
 pub mod sleeve;
 pub mod un_actions;
 

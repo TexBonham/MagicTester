@@ -22,10 +22,12 @@ use crate::types::game_state::{GameState, OutsideGameCardUse, PlayerDeckPool};
 use crate::types::identifiers::CardId;
 use crate::types::mana::{ManaColor, ManaCost};
 use crate::types::player::PlayerId;
+use crate::types::scheduled_event::{ScheduledEvent, ScheduledEventRequest};
 use crate::types::zones::Zone;
 
 use super::deck_validation::pregame_chosen_colors;
 use super::printed_cards::apply_card_face_to_object;
+use super::scheduled_events::resolve_events;
 use super::zones::create_object;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,6 +237,9 @@ pub struct DeckPayload {
     /// seat is cEDH and validation is skipped — safe backward-compat default.
     #[serde(default)]
     pub ai_difficulties: Vec<String>,
+    /// Solo practice: the scheduled events, each with its card resolved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scheduled_events: Vec<ScheduledEvent>,
 }
 
 /// Lightweight deck format using card names only.
@@ -407,6 +412,9 @@ pub struct DeckList {
         deserialize_with = "deserialize_draft_set_codes"
     )]
     pub draft_set_codes: Vec<String>,
+    /// Solo practice: the events the player scheduled (`game::scheduled_events`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scheduled_events: Vec<ScheduledEventRequest>,
 }
 
 /// Accept the three spellings a draft's contained sets reach a deck payload in:
@@ -1405,6 +1413,7 @@ fn estimate_tier_for_seat(
 /// field deserialize with `None`.
 pub fn resolve_deck_list(db: &CardDatabase, combos: &ComboTable, list: &DeckList) -> DeckPayload {
     assemble_deck_payload(
+        db,
         list,
         resolve_seat_deck_list(db, combos, &list.player, "player"),
         resolve_seat_deck_list(db, combos, &list.opponent, "opponent"),
@@ -1443,10 +1452,11 @@ pub fn resolve_deck_list_with_accepted_registrations(
         .enumerate()
         .map(|(index, deck)| resolve(index + 2, deck, &format!("ai_{index}")))
         .collect::<Result<_, _>>()?;
-    Ok(assemble_deck_payload(list, player, opponent, ai_decks))
+    Ok(assemble_deck_payload(db, list, player, opponent, ai_decks))
 }
 
 fn assemble_deck_payload(
+    db: &CardDatabase,
     list: &DeckList,
     player: PlayerDeckPayload,
     opponent: PlayerDeckPayload,
@@ -1458,6 +1468,7 @@ fn assemble_deck_payload(
         ai_decks,
         ai_difficulties: list.ai_difficulties.clone(),
         booster_pack_pool: list.booster_pack_pool.clone(),
+        scheduled_events: resolve_events(db, &list.scheduled_events),
     }
 }
 
@@ -1725,6 +1736,7 @@ fn dandan_pile_payload(
             .collect(),
         ai_difficulties: submitted.ai_difficulties.clone(),
         booster_pack_pool: submitted.booster_pack_pool.clone(),
+        scheduled_events: submitted.scheduled_events.clone(),
     }
 }
 
@@ -1741,6 +1753,7 @@ fn momir_fixed_deck_payload(db: &CardDatabase, submitted: &DeckPayload) -> DeckP
         ai_decks: submitted.ai_decks.iter().map(|_| fixed_seat()).collect(),
         ai_difficulties: submitted.ai_difficulties.clone(),
         booster_pack_pool: submitted.booster_pack_pool.clone(),
+        scheduled_events: submitted.scheduled_events.clone(),
     }
 }
 
@@ -2632,6 +2645,7 @@ fn load_decks(state: &mut GameState, payload: &DeckPayload, registration: Regist
     }
     state.booster_pack_pool = payload.booster_pack_pool.clone().map(Arc::new);
     state.booster_shelf = Arc::default();
+    state.scheduled_events = payload.scheduled_events.iter().cloned().collect();
     state.deck_pools.clear();
     state.outside_game_cards_brought_in.clear();
     state.sideboard_submitted.clear();
@@ -4752,6 +4766,7 @@ mod tests {
             ai_decks: vec![],
             ai_difficulties: vec![],
             booster_pack_pool: None,
+            scheduled_events: Vec::new(),
         };
 
         load_deck_into_state(&mut state, &payload);

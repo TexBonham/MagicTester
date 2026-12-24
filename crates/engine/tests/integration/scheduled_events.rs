@@ -1,0 +1,710 @@
+//! Scheduled events: after a turn the player picked, an opponent is dealt a real card and
+//! exactly its cost in mana (`engine::game::scheduled_events`). A practice tool, not a rule.
+
+use std::borrow::Cow;
+
+use engine::ai_support::ai_decision_state;
+use engine::database::{CardDatabase, ComboTable};
+use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, DeckList};
+use engine::game::derived_views::{
+    derive_filtered_views, derive_views, EventStatus, ScheduledEventView, ScheduledEventsView,
+};
+use engine::game::filter_state_for_viewer;
+use engine::game::scenario::{GameRunner, GameScenario};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::scheduled_events::{
+    check_event_card, event_of, resolve_events, unplayable_event_cards, EventCardCheck,
+};
+use engine::types::actions::{AlternativeCastDecision, GameAction};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::scheduled_event::{EventAim, EventStage, ScheduledEventRequest};
+use engine::types::zones::Zone;
+
+use super::support::{restore, save, shared_card_db};
+
+const P0: PlayerId = PlayerId(0);
+const P1: PlayerId = PlayerId(1);
+const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
+
+const NEVER_TRIED: EventStage = EventStage::Waiting {
+    last_tried_turn: None,
+};
+
+fn db() -> &'static CardDatabase {
+    shared_card_db().expect("the committed card fixture is present")
+}
+
+fn event(after_turn: u32, card: &str, aim: EventAim) -> ScheduledEventRequest {
+    ScheduledEventRequest {
+        after_turn,
+        card: card.to_string(),
+        aim,
+    }
+}
+
+/// `P0`'s first turn, in its main phase, with a library for the turns a test plays.
+fn table(players: u8) -> GameScenario {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), players, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in 0..players {
+        scenario.with_library_top(PlayerId(player), &["Filler"; 12]);
+    }
+    scenario
+}
+
+fn start(scenario: GameScenario, events: &[ScheduledEventRequest]) -> GameRunner {
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.players[0].turns_taken = 1;
+    state.scheduled_events = resolve_events(db(), events).into_iter().collect();
+    assert_eq!(state.scheduled_events.len(), events.len());
+    assert!(!state.debug_mode, "events don't need the debug mode");
+    runner
+}
+
+/// Everyone passes and nobody attacks until `done`; a commander that dies goes home.
+fn pass_until(runner: &mut GameRunner, done: impl Fn(&GameState) -> bool) {
+    for _ in 0..400 {
+        if done(runner.state()) {
+            return;
+        }
+        let action = match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: Vec::new(),
+                bands: Vec::new(),
+            },
+            WaitingFor::CommanderZoneChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        runner.act(action).expect("the default answer is legal");
+    }
+    panic!("never got there: {:?}", runner.state().waiting_for);
+}
+
+/// Play on to the next time `player` can act in its own first main phase.
+fn to_main_phase_of(runner: &mut GameRunner, player: PlayerId) {
+    if runner.state().active_player == player {
+        pass_until(runner, |state| state.active_player != player);
+    }
+    pass_until(runner, |state| {
+        state.active_player == player
+            && state.phase == Phase::PreCombatMain
+            && state.waiting_for == WaitingFor::Priority { player }
+    });
+}
+
+fn stage(runner: &GameRunner, index: usize) -> EventStage {
+    runner.state().scheduled_events[index].stage.clone()
+}
+
+/// The dealt event at `index`: its caster, card and how to cast it.
+fn dealt(runner: &GameRunner, index: usize) -> (PlayerId, ObjectId, AlternativeCastDecision, u32) {
+    match stage(runner, index) {
+        EventStage::Dealt {
+            caster,
+            card,
+            cast,
+            x,
+            ..
+        } => (caster, card, cast, x),
+        other => panic!("event {index} is not dealt: {other:?}"),
+    }
+}
+
+fn tried_this_turn(runner: &GameRunner) -> EventStage {
+    EventStage::Waiting {
+        last_tried_turn: Some(runner.state().turn_number),
+    }
+}
+
+fn holds(state: &GameState, player: PlayerId, card: &str) -> bool {
+    state.players[player.0 as usize]
+        .hand
+        .iter()
+        .any(|id| state.objects[id].name == card)
+}
+
+fn pool(state: &GameState, player: PlayerId) -> Vec<ManaType> {
+    let mut colors: Vec<_> = state.players[player.0 as usize]
+        .mana_pool
+        .units()
+        .map(|unit| unit.color)
+        .collect();
+    colors.sort_unstable();
+    colors
+}
+
+/// `count` of each listed type, in the order `pool` reports.
+fn mana(parts: &[(ManaType, usize)]) -> Vec<ManaType> {
+    let mut colors: Vec<_> = parts
+        .iter()
+        .flat_map(|&(color, count)| std::iter::repeat_n(color, count))
+        .collect();
+    colors.sort_unstable();
+    colors
+}
+
+fn add_mana(runner: &mut GameRunner, player: PlayerId, color: ManaType) {
+    runner
+        .state_mut()
+        .add_mana_to_pool(player, ManaUnit::new(color, ObjectId(0), false, Vec::new()))
+        .expect("the player is in the game");
+}
+
+fn announce(runner: &mut GameRunner, card: ObjectId) {
+    let card_id = runner.state().objects[&card].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("the dealt card can be cast with the dealt mana");
+}
+
+#[test]
+fn after_turn_counts_the_players_own_turns() {
+    let mut runner = start(table(2), &[event(2, "Wrath of God", EventAim::BestTarget)]);
+
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(runner.state().players[0].turns_taken, 1);
+    assert_eq!(stage(&runner, 0), NEVER_TRIED);
+    assert!(!holds(runner.state(), P1, "Wrath of God"));
+    assert!(pool(runner.state(), P1).is_empty());
+
+    to_main_phase_of(&mut runner, P0);
+    assert_eq!(runner.state().players[0].turns_taken, 2);
+    assert_eq!(stage(&runner, 0), NEVER_TRIED, "the turn is not over yet");
+
+    to_main_phase_of(&mut runner, P1);
+    let (caster, card, cast, _) = dealt(&runner, 0);
+    assert_eq!(caster, P1);
+    assert_eq!(cast, AlternativeCastDecision::Normal);
+    let state = runner.state();
+    assert_eq!(state.objects[&card].name, "Wrath of God");
+    assert_eq!(state.objects[&card].owner, P1);
+    assert!(state.players[1].hand.contains(&card));
+    assert_eq!(
+        pool(state, P1),
+        mana(&[(ManaType::White, 2), (ManaType::Colorless, 2)])
+    );
+    assert_eq!(event_of(state, card), Some(&state.scheduled_events[0]));
+}
+
+#[test]
+fn the_mana_follows_the_real_cost() {
+    let deal = |card: &str, aim: EventAim| {
+        let mut scenario = table(2);
+        scenario.add_real_card(P0, "Thalia, Guardian of Thraben", Zone::Battlefield, db());
+        scenario.add_creature(P0, "Captain", 2, 2).commander();
+        let mut runner = start(scenario, &[event(1, card, aim)]);
+        to_main_phase_of(&mut runner, P1);
+        runner
+    };
+
+    let wrath = deal("Wrath of God", EventAim::BestTarget);
+    assert_eq!(
+        pool(wrath.state(), P1),
+        mana(&[(ManaType::White, 2), (ManaType::Colorless, 3)])
+    );
+
+    let mut rift = deal("Cyclonic Rift", EventAim::BestTarget);
+    let (_, card, cast, _) = dealt(&rift, 0);
+    assert_eq!(cast, AlternativeCastDecision::Alternative);
+    assert_eq!(
+        pool(rift.state(), P1),
+        mana(&[(ManaType::Blue, 1), (ManaType::Colorless, 7)])
+    );
+    let outcome = rift.cast(card).alternative_cast(cast).resolve();
+    assert!(pool(outcome.state(), P1).is_empty(), "exactly the cost");
+    assert!(holds(outcome.state(), P0, "Thalia, Guardian of Thraben"));
+
+    let rift = deal("Cyclonic Rift", EventAim::Commander);
+    assert_eq!(dealt(&rift, 0).2, AlternativeCastDecision::Normal);
+    assert_eq!(
+        pool(rift.state(), P1),
+        mana(&[(ManaType::Blue, 1), (ManaType::Colorless, 2)])
+    );
+}
+
+#[test]
+fn x_grows_with_the_turn() {
+    let deal = |card: &str, after_turn: u32| {
+        let mut runner = start(table(2), &[event(after_turn, card, EventAim::BestTarget)]);
+        runner.state_mut().players[0].turns_taken = after_turn;
+        to_main_phase_of(&mut runner, P1);
+        let x = dealt(&runner, 0).3;
+        (x, pool(runner.state(), P1).len())
+    };
+
+    assert_eq!(
+        deal("Blaze", 7),
+        (6, 7),
+        "seven mana, one of it for the red"
+    );
+    assert_eq!(deal("Blaze", 1), (1, 2), "never less than one");
+    assert_eq!(deal("Toxic Deluge", 7), (7, 3), "X is not in the mana cost");
+    // "Spend only black mana on X": the mana for X must be able to pay for it.
+    let mut runner = start(
+        table(2),
+        &[event(7, "Consume Spirit", EventAim::BestTarget)],
+    );
+    runner.state_mut().players[0].turns_taken = 7;
+    to_main_phase_of(&mut runner, P1);
+    let (_, card, _, x) = dealt(&runner, 0);
+    let outcome = runner.cast(card).x(x).target_player(P0).resolve();
+    assert_eq!(outcome.life_delta(P0), -5);
+    assert!(pool(outcome.state(), P1).is_empty());
+}
+
+#[test]
+fn snow_costs_get_snow_mana() {
+    let mut runner = start(table(2), &[event(1, "Icehide Golem", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    let (_, card, _, _) = dealt(&runner, 0);
+    let outcome = runner.cast(card).resolve();
+    assert_eq!(outcome.zone_of(card), Zone::Battlefield);
+    assert!(pool(outcome.state(), P1).is_empty());
+}
+
+#[test]
+fn it_waits_for_the_commander() {
+    let mut scenario = table(2);
+    let commander = scenario.add_real_card(P0, "Isamaru, Hound of Konda", Zone::Hand, db());
+    scenario.with_commander(commander);
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let mut runner = start(
+        scenario,
+        &[event(1, "Swords to Plowshares", EventAim::Commander)],
+    );
+
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    assert!(!holds(runner.state(), P1, "Swords to Plowshares"));
+    assert!(pool(runner.state(), P1).is_empty());
+
+    to_main_phase_of(&mut runner, P0);
+    add_mana(&mut runner, P0, ManaType::White);
+    runner.cast(commander).resolve();
+    assert!(runner.state().battlefield.contains(&commander));
+
+    to_main_phase_of(&mut runner, P1);
+    dealt(&runner, 0);
+    assert_eq!(pool(runner.state(), P1), mana(&[(ManaType::White, 1)]));
+}
+
+#[test]
+fn it_waits_for_a_hexproof_commander() {
+    let mut scenario = table(2);
+    scenario
+        .add_creature(P0, "Captain", 2, 2)
+        .commander()
+        .hexproof();
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    let mut runner = start(
+        scenario,
+        &[event(1, "Swords to Plowshares", EventAim::Commander)],
+    );
+
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    assert!(!holds(runner.state(), P1, "Swords to Plowshares"));
+    assert!(pool(runner.state(), P1).is_empty());
+}
+
+#[test]
+fn it_waits_for_something_of_the_players() {
+    let mut scenario = table(2);
+    scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db());
+    let mut runner = start(
+        scenario,
+        &[event(1, "Swords to Plowshares", EventAim::BestTarget)],
+    );
+
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(
+        stage(&runner, 0),
+        tried_this_turn(&runner),
+        "the opponent's own creature is no reason to cast it"
+    );
+}
+
+#[test]
+fn an_uncast_card_goes_away() {
+    let mut scenario = table(2);
+    // The mana would otherwise leave by itself, with or without the engine's help.
+    scenario.add_real_card(P0, "Upwelling", Zone::Battlefield, db());
+    let mut runner = start(scenario, &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    let (_, card, _, _) = dealt(&runner, 0);
+    add_mana(&mut runner, P1, ManaType::White);
+
+    runner.act(GameAction::PassPriority).expect("P1 passes");
+    assert_eq!(dealt(&runner, 0).1, card, "still the main phase");
+    pass_until(&mut runner, |state| state.phase == Phase::BeginCombat);
+
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    let state = runner.state();
+    assert!(!state.objects.contains_key(&card));
+    assert!(!holds(state, P1, "Wrath of God"));
+    assert_eq!(
+        pool(state, P1),
+        mana(&[(ManaType::White, 1)]),
+        "only the opponent's own mana stays"
+    );
+    assert_eq!(event_of(state, card), None);
+
+    to_main_phase_of(&mut runner, P1);
+    assert_ne!(dealt(&runner, 0).1, card, "dealt again, as a new card");
+}
+
+#[test]
+fn events_of_one_turn_come_in_order() {
+    let mut scenario = table(2);
+    let commander = scenario.add_real_card(P0, "Isamaru, Hound of Konda", Zone::Battlefield, db());
+    let mut runner = start(
+        scenario,
+        &[
+            event(1, "Wrath of God", EventAim::BestTarget),
+            event(1, "Swords to Plowshares", EventAim::Commander),
+        ],
+    );
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&commander)
+        .expect("the commander exists")
+        .is_commander = true;
+
+    to_main_phase_of(&mut runner, P1);
+    let (_, wrath, cast, x) = dealt(&runner, 0);
+    assert_eq!(stage(&runner, 1), NEVER_TRIED);
+
+    announce(&mut runner, wrath);
+    assert_eq!(runner.state().stack.len(), 1);
+    assert_eq!(
+        stage(&runner, 0),
+        EventStage::Played {
+            caster: P1,
+            card: wrath,
+            cast,
+            x,
+            turn: 1
+        }
+    );
+    assert_eq!(
+        event_of(runner.state(), wrath).map(|e| e.after_turn),
+        Some(1)
+    );
+    assert!(pool(runner.state(), P1).is_empty());
+    assert_eq!(stage(&runner, 1), NEVER_TRIED, "one at a time");
+    assert!(!holds(runner.state(), P1, "Swords to Plowshares"));
+
+    pass_until(&mut runner, |state| {
+        state.stack.is_empty() && state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+    assert_eq!(runner.state().objects[&commander].zone, Zone::Command);
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    assert_eq!(stage(&runner, 1), tried_this_turn(&runner));
+
+    to_main_phase_of(&mut runner, P1);
+    assert!(
+        matches!(stage(&runner, 0), EventStage::Played { turn: 1, .. }),
+        "an event comes once"
+    );
+}
+
+#[test]
+fn a_waiting_event_does_not_hold_up_the_next() {
+    let mut runner = start(
+        table(2),
+        &[
+            event(1, "Swords to Plowshares", EventAim::Commander),
+            event(1, "Wrath of God", EventAim::BestTarget),
+        ],
+    );
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    let (_, card, _, _) = dealt(&runner, 1);
+    assert_eq!(runner.state().objects[&card].name, "Wrath of God");
+}
+
+#[test]
+fn the_next_opponent_casts() {
+    let mut runner = start(table(4), &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(dealt(&runner, 0).0, P1);
+
+    let mut scenario = table(4);
+    let commander = scenario
+        .add_creature(P0, "Captain", 2, 2)
+        .commander()
+        .hexproof()
+        .id();
+    let mut runner = start(
+        scenario,
+        &[event(1, "Swords to Plowshares", EventAim::Commander)],
+    );
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+
+    let state = runner.state_mut();
+    let captain = state.objects.get_mut(&commander).expect("still there");
+    captain.keywords.clear();
+    captain.base_keywords = Default::default();
+    state.layers_dirty.mark_full();
+    pass_until(&mut runner, |state| state.phase == Phase::End);
+    assert!(
+        matches!(stage(&runner, 0), EventStage::Waiting { .. }),
+        "one try a turn"
+    );
+
+    to_main_phase_of(&mut runner, P2);
+    assert_eq!(dealt(&runner, 0).0, P2);
+}
+
+#[test]
+fn an_event_outlives_its_caster() {
+    let mut runner = start(table(4), &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(dealt(&runner, 0).0, P1);
+
+    runner
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("a player can always concede");
+    assert!(matches!(stage(&runner, 0), EventStage::Waiting { .. }));
+
+    to_main_phase_of(&mut runner, P2);
+    assert_eq!(dealt(&runner, 0).0, P2);
+}
+
+#[test]
+fn events_survive_a_save() {
+    let mut runner = start(table(2), &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    let mut restored = GameRunner::from_state(restore(&save(&runner)).expect("the save loads"));
+    assert_eq!(
+        restored.state().scheduled_events,
+        runner.state().scheduled_events
+    );
+
+    to_main_phase_of(&mut restored, P1);
+    let (_, card, _, _) = dealt(&restored, 0);
+    assert_eq!(restored.state().objects[&card].name, "Wrath of God");
+
+    // Saved with the card already dealt, it is not dealt a second time.
+    to_main_phase_of(&mut runner, P1);
+    let mut restored = GameRunner::from_state(restore(&save(&runner)).expect("the save loads"));
+    assert_eq!(stage(&restored, 0), stage(&runner, 0));
+    let card = dealt(&restored, 0).1;
+    announce(&mut restored, card);
+    assert!(matches!(stage(&restored, 0), EventStage::Played { .. }));
+    assert!(!holds(restored.state(), P1, "Wrath of God"));
+}
+
+#[test]
+fn only_the_view_reaches_the_app() {
+    let mut runner = start(
+        table(2),
+        &[
+            event(1, "Swords to Plowshares", EventAim::Commander),
+            event(1, "Wrath of God", EventAim::BestTarget),
+            event(5, "Naturalize", EventAim::BestTarget),
+        ],
+    );
+    to_main_phase_of(&mut runner, P1);
+    let wrath = dealt(&runner, 1).1;
+    announce(&mut runner, wrath);
+    let state = runner.state();
+
+    for viewer in [P0, P1] {
+        assert!(filter_state_for_viewer(state, viewer)
+            .scheduled_events
+            .is_empty());
+    }
+
+    let view = |after_turn, card: &str, aim, status| ScheduledEventView {
+        after_turn,
+        card_name: card.to_string(),
+        aim,
+        status,
+    };
+    let expected = ScheduledEventsView {
+        own_turn: 1,
+        events: vec![
+            view(
+                1,
+                "Swords to Plowshares",
+                EventAim::Commander,
+                EventStatus::Retrying,
+            ),
+            view(
+                1,
+                "Wrath of God",
+                EventAim::BestTarget,
+                EventStatus::Played { turn: 1 },
+            ),
+            view(5, "Naturalize", EventAim::BestTarget, EventStatus::Waiting),
+        ],
+    };
+    assert_eq!(
+        derive_views(state, Some(P0)).scheduled_events.as_ref(),
+        Some(&expected)
+    );
+    assert_eq!(derive_views(state, Some(P1)).scheduled_events, None);
+    assert_eq!(derive_views(state, None).scheduled_events, None);
+    // The app gets the view next to a state that no longer holds the events.
+    let filtered = filter_state_for_viewer(state, P0);
+    assert_eq!(
+        derive_filtered_views(state, &filtered, Some(P0)).scheduled_events,
+        Some(expected)
+    );
+}
+
+#[test]
+fn the_bot_does_not_see_waiting_events() {
+    let mut runner = start(
+        table(2),
+        &[
+            event(1, "Wrath of God", EventAim::BestTarget),
+            event(1, "Blaze", EventAim::BestTarget),
+            event(5, "Naturalize", EventAim::BestTarget),
+        ],
+    );
+    assert!(ai_decision_state(runner.state())
+        .scheduled_events
+        .is_empty());
+
+    to_main_phase_of(&mut runner, P1);
+    let wrath = dealt(&runner, 0).1;
+    announce(&mut runner, wrath);
+    pass_until(&mut runner, |state| {
+        state.stack.is_empty() && state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+
+    let state = runner.state();
+    let seen = ai_decision_state(state);
+    assert_eq!(seen.scheduled_events.len(), 2);
+    assert!(matches!(
+        seen.scheduled_events[0].stage,
+        EventStage::Played { .. }
+    ));
+    assert!(matches!(
+        seen.scheduled_events[1].stage,
+        EventStage::Dealt { .. }
+    ));
+    assert_eq!(state.scheduled_events.len(), 3, "the game keeps them all");
+}
+
+#[test]
+fn a_game_without_events_saves_as_before() {
+    let quiet = start(table(2), &[]);
+    assert_eq!(save(&quiet)["state"].get("scheduled_events"), None);
+    assert!(matches!(ai_decision_state(quiet.state()), Cow::Borrowed(_)));
+    assert_eq!(derive_views(quiet.state(), Some(P0)).scheduled_events, None);
+
+    let eventful = start(table(2), &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    assert!(save(&eventful)["state"].get("scheduled_events").is_some());
+}
+
+#[test]
+fn events_come_with_the_deck_list() {
+    let list = DeckList {
+        scheduled_events: vec![
+            event(3, "Wrath of God", EventAim::BestTarget),
+            event(4, "Rath of God", EventAim::BestTarget),
+            event(5, "Swords to Plowshares", EventAim::Commander),
+        ],
+        ..DeckList::default()
+    };
+    let payload = resolve_deck_list(db(), &ComboTable::default(), &list);
+    let mut state = GameState::new(FormatConfig::commander(), 2, 42);
+    load_and_hydrate_decks(&mut state, &payload, Some(db()));
+
+    let loaded: Vec<_> = state
+        .scheduled_events
+        .iter()
+        .map(|event| (event.after_turn, event.card.face.name.as_str(), event.aim))
+        .collect();
+    assert_eq!(
+        loaded,
+        [
+            (3, "Wrath of God", EventAim::BestTarget),
+            (5, "Swords to Plowshares", EventAim::Commander),
+        ]
+    );
+    assert!(state
+        .scheduled_events
+        .iter()
+        .all(|event| event.stage == NEVER_TRIED));
+}
+
+#[test]
+fn event_cards_are_checked() {
+    let check = |name: &str| check_event_card(db(), name);
+    assert_eq!(check("Wrath of God"), EventCardCheck::Ready);
+    assert_eq!(check("Swords to Plowshares"), EventCardCheck::Ready);
+    assert_eq!(check("Naturalize"), EventCardCheck::Ready);
+    assert_eq!(
+        check("Black Lotus"),
+        EventCardCheck::Ready,
+        "free is a cost"
+    );
+    assert_eq!(check("Bojuka Bog"), EventCardCheck::CannotBeCast);
+    assert_eq!(check("Living End"), EventCardCheck::CannotBeCast);
+    assert_eq!(check("Rath of God"), EventCardCheck::Unknown);
+    assert_eq!(check("Temporal Aperture"), EventCardCheck::MayPlayWrongly);
+    for name in [
+        "Counterspell",
+        "Mana Leak",
+        "Swan Song",
+        "Twincast",
+        // Its counter is not the first instruction the engine reads.
+        "Geistlight Snare",
+    ] {
+        assert_eq!(check(name), EventCardCheck::OnlyAnswersSpells, "{name}");
+    }
+    assert_eq!(
+        check("Izzet Charm"),
+        EventCardCheck::Ready,
+        "its other modes need no spell"
+    );
+
+    let requests = [
+        "Wrath of God",
+        "Rath of God",
+        "Bojuka Bog",
+        "Temporal Aperture",
+        "Counterspell",
+    ]
+    .map(|name| event(3, name, EventAim::BestTarget));
+    assert_eq!(
+        unplayable_event_cards(db(), &requests),
+        ["Rath of God", "Bojuka Bog", "Counterspell"]
+    );
+}
+
+/// The player's seat never casts an event, whoever the turn belongs to.
+#[test]
+fn the_player_is_never_the_caster() {
+    let mut runner = start(
+        table(4),
+        &[event(1, "Swords to Plowshares", EventAim::Commander)],
+    );
+    for player in [P1, P2, P3] {
+        to_main_phase_of(&mut runner, player);
+        assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    }
+    let last_try = stage(&runner, 0);
+    to_main_phase_of(&mut runner, P0);
+    assert_eq!(stage(&runner, 0), last_try);
+}

@@ -201,6 +201,7 @@ pub mod sba;
 pub mod scenario;
 #[cfg(any(test, feature = "test-support"))]
 pub mod scenario_db;
+pub mod scheduled_events;
 pub(crate) mod scoped_unless_poll;
 pub mod specialize;
 pub mod speed;

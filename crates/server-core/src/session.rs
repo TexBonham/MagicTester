@@ -1561,6 +1561,8 @@ impl GameSession {
                 // Default to empty so old clients without ai_difficulties
                 // deserialize safely.
                 ai_difficulties: vec![],
+                // Scheduled events belong to local solo games only.
+                scheduled_events: Vec::new(),
             },
             Some(&**db),
         );

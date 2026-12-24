@@ -3730,6 +3730,9 @@ fn finish_action_boundary_with_lifecycle(
     // pool that a spend during this action depleted, before public state is
     // finalized and the next affordability probe runs. No-op when none flagged.
     super::mana_payment::refill_infinite_mana(state);
+    // Solo practice: the auto-pass drive is over and the next decision is known, so
+    // a scheduled event can be dealt to the opponent that is about to make it.
+    super::scheduled_events::advance(state);
     remember_public_reveals(state, &result.events, journal_start);
     // Targeted public-state dirty marking over the full accumulated event set
     // (the auto-pass loop appends events). `finalize_public_state` is the only
@@ -11873,6 +11876,7 @@ pub(crate) fn resume_stack_resolution_session_runner(
             take_and_restore_stack_resolution_session(state);
         }
         super::mana_payment::refill_infinite_mana(state);
+        super::scheduled_events::advance(state);
         remember_public_reveals(state, &result.events, journal_start);
         mark_public_state_from_events(state, &result.events);
         finalize_action_rules_state(state, &mut result.events);

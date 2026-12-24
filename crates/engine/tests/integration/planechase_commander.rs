@@ -59,6 +59,7 @@ fn load_four_seat_game() -> GameState {
             ai_decks: vec![edh_seat("General Two"), edh_seat("General Three")],
             ai_difficulties: Vec::new(),
             booster_pack_pool: None,
+            scheduled_events: Vec::new(),
         },
     );
     state

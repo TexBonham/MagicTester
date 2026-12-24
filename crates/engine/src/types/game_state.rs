@@ -41192,6 +41192,10 @@ declare_game_state! {
     /// honest. Empty for every non-boss-deck game.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub baxter_set_aside: Vec<ObjectId>,
+    /// Solo practice: the events the player scheduled before the game, in list
+    /// order (`game::scheduled_events`). Empty in every other game.
+    #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+    pub scheduled_events: im::Vector<crate::types::scheduled_event::ScheduledEvent>,
     /// CR 725: The initiative designation (like monarch — one player at a time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initiative: Option<PlayerId>,
@@ -51899,6 +51903,7 @@ impl GameState {
             boss_deck: im::Vector::new(),
             boss_stage: 0,
             baxter_set_aside: Vec::new(),
+            scheduled_events: im::Vector::new(),
             initiative: None,
             combat_prevention_tally: None,
             damage_batch_ledger: None,
@@ -56626,6 +56631,7 @@ impl GameState {
             boss_deck: _,
             boss_stage: _,
             baxter_set_aside: _,
+            scheduled_events: _,
             initiative: _,
             combat_prevention_tally: _,
             damage_batch_ledger: _,
@@ -58122,6 +58128,8 @@ fn _gamestate_partition_is_total(s: &GameState) {
         boss_deck: _,
         boss_stage: _,
         baxter_set_aside: _,
+        // Compared: an event only moves with a turn or a cast, never inside a loop.
+        scheduled_events: _,
         initiative: _,
         combat_prevention_tally: _,
         damage_batch_ledger: _,
@@ -58810,6 +58818,7 @@ impl PartialEq for GameState {
             && self.boss_deck == other.boss_deck
             && self.boss_stage == other.boss_stage
             && self.baxter_set_aside == other.baxter_set_aside
+            && self.scheduled_events == other.scheduled_events
             // Preserve every raw/ranked ledger conjunct above; add only the
             // current-producer relation after cheap mismatches have refused.
             && active_trigger_ledger_bindings_equal(self, other, |_| true)

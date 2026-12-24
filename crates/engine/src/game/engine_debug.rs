@@ -1606,7 +1606,7 @@ fn drain_debug_card_entries(
     }
 }
 
-fn materialize_debug_card(
+pub(super) fn materialize_debug_card(
     state: &mut GameState,
     source: &DebugCardEntrySource,
     owner: PlayerId,

@@ -34,6 +34,7 @@ use crate::game::effects::token::materialize_catalog_token_payload;
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::{AttachTarget, DisplaySource, GameObject, ObjectIncarnationRefExt};
 use crate::game::players::{poison_loss_measure, PoisonLossScope};
+use crate::game::scheduled_events;
 use crate::game::stack::{
     effective_stack_ability, stack_display_controller, stack_display_groups,
     stack_display_groups_revealing, stack_revealed_card_names, StackDisplayGroup,
@@ -67,6 +68,7 @@ use crate::types::keywords::{Keyword, KeywordKind};
 use crate::types::layers::Layer;
 use crate::types::mana::{ManaCost, ManaPipId, ManaPool, PaymentContext};
 use crate::types::player::PlayerId;
+use crate::types::scheduled_event::{EventAim, EventStage};
 use crate::types::statics::{StaticMode, StaticModeKind};
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -748,6 +750,37 @@ pub enum TurnOwner {
 pub struct TurnView {
     /// Required nullable field; absent pregame turn is a different state.
     pub owner: Option<TurnOwner>,
+}
+
+/// Solo practice: the player's scheduled events and how far their own turns are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledEventsView {
+    /// The number of the player's own latest turn.
+    pub own_turn: u32,
+    /// In list order.
+    pub events: Vec<ScheduledEventView>,
+}
+
+/// One scheduled event as its player sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledEventView {
+    pub after_turn: u32,
+    pub card_name: String,
+    pub aim: EventAim,
+    pub status: EventStatus,
+}
+
+/// How far a scheduled event has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum EventStatus {
+    /// Still to come, or in an opponent's hand right now.
+    Waiting,
+    /// Its turn is over, but the card couldn't be cast or had nothing to hit.
+    /// The next opponent tries again.
+    Retrying,
+    /// Cast, or gone from the opponent's hand, by the player's own turn `turn`.
+    Played { turn: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2295,6 +2328,11 @@ pub struct DerivedViews {
     /// draw, and between games of a match. Viewer-independent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub game_winners: Vec<PlayerId>,
+
+    /// Solo practice: the scheduled events, for the player who scheduled them.
+    /// Omitted for every other viewer and in a game without events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_events: Option<ScheduledEventsView>,
 }
 
 /// CR 701.20a + CR 701.20e: The face assignment and unindexed display of the chooser's piles.
@@ -3503,6 +3541,7 @@ fn derive_views_with_authority(
         },
         teammates: teammate_seats(state),
         game_winners: crate::game::elimination::game_winners(authority),
+        scheduled_events: scheduled_events_view(authority, viewer),
         ..DerivedViews::default()
     };
 
@@ -4007,6 +4046,40 @@ fn mana_values(state: &GameState) -> BTreeMap<ObjectId, u32> {
         .map(|(id, object)| (*id, object.effective_mana_value()))
         .filter(|(_, mana_value)| *mana_value > 0)
         .collect()
+}
+
+/// The scheduled events for the player who made them; `None` for anyone else
+/// and in a game without events.
+fn scheduled_events_view(
+    authority: &GameState,
+    viewer: Option<PlayerId>,
+) -> Option<ScheduledEventsView> {
+    if viewer != Some(scheduled_events::PLAYER) || authority.scheduled_events.is_empty() {
+        return None;
+    }
+    let events = authority
+        .scheduled_events
+        .iter()
+        .map(|event| ScheduledEventView {
+            after_turn: event.after_turn,
+            card_name: event.card.face.name.clone(),
+            aim: event.aim,
+            status: match event.stage {
+                EventStage::Waiting {
+                    last_tried_turn: Some(_),
+                } => EventStatus::Retrying,
+                EventStage::Waiting {
+                    last_tried_turn: None,
+                }
+                | EventStage::Dealt { .. } => EventStatus::Waiting,
+                EventStage::Played { turn, .. } => EventStatus::Played { turn },
+            },
+        })
+        .collect();
+    Some(ScheduledEventsView {
+        own_turn: scheduled_events::own_turn(authority),
+        events,
+    })
 }
 
 /// The viewer's own touch receipt, if it is still current and visible to them.

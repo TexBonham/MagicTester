@@ -111,6 +111,7 @@ mod sba_replacement_choices_are_asked_in_apnap_order;
 mod sba_simultaneous_death_consults_every_replacement;
 mod scarab_god_regression;
 mod scarblade_malice_delayed_dies_762;
+mod scheduled_events;
 mod scholarship_sponsor;
 mod scoped_unless_choose_all_then_act;
 mod scoped_unless_payer_per_iteration;

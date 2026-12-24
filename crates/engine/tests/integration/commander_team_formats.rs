@@ -198,6 +198,7 @@ fn thgc_load_places_all_four_commanders() {
         ai_decks: vec![edh_seat("General B0"), edh_seat("General B1")],
         ai_difficulties: Vec::new(),
         booster_pack_pool: None,
+        scheduled_events: Vec::new(),
     };
     load_deck_into_state(&mut state, &payload);
 
@@ -228,6 +229,7 @@ fn archc_load_places_commanders_and_scheme_deck() {
         ai_decks: vec![edh_seat("Hero Two"), edh_seat("Hero Three")],
         ai_difficulties: Vec::new(),
         booster_pack_pool: None,
+        scheduled_events: Vec::new(),
     };
     load_deck_into_state(&mut state, &payload);
 
@@ -324,6 +326,7 @@ fn archc_setup_holds_at_three_and_six_seats() {
             ai_decks: hero_seats[1..].to_vec(),
             ai_difficulties: Vec::new(),
             booster_pack_pool: None,
+            scheduled_events: Vec::new(),
         };
         load_deck_into_state(&mut state, &payload);
 
@@ -355,6 +358,7 @@ fn archc_precombat_main_sets_scheme_in_motion() {
             ai_decks: vec![edh_seat("Hero Two"), edh_seat("Hero Three")],
             ai_difficulties: Vec::new(),
             booster_pack_pool: None,
+            scheduled_events: Vec::new(),
         },
     );
     assert_eq!(state.scheme_deck.len(), 10);

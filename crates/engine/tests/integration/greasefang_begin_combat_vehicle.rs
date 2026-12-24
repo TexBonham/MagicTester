@@ -779,6 +779,7 @@ fn changeling_in_graveyard_is_not_targetable_as_vehicle_with_kindred_vehicle_in_
             },
             ai_decks: Vec::new(),
             ai_difficulties: Vec::new(),
+            scheduled_events: Vec::new(),
         };
         let mut state = GameState::new_two_player(9134);
         load_deck_into_state(&mut state, &payload);

@@ -17,13 +17,17 @@ use super::{
 /// CR 805.10d: teammates' blocks are judged as one combined block. While a
 /// block split is staged, the live state doesn't hold the teammate's chosen
 /// block, so a declaration judged on it can be one the engine must reject.
-/// Decide on the staged state instead. Every other state is returned as is.
+/// Decide on the staged state instead.
+///
+/// A scheduled event still to come is left out: no seat knows about it. Every
+/// other state is returned as is.
 pub fn ai_decision_state(state: &GameState) -> Cow<'_, GameState> {
-    if crate::game::payment_transaction::is_block_split_staged(state) {
+    let decided = if crate::game::payment_transaction::is_block_split_staged(state) {
         Cow::Owned(crate::game::payment_transaction::project(state))
     } else {
         Cow::Borrowed(state)
-    }
+    };
+    crate::game::scheduled_events::without_waiting_events(decided)
 }
 
 #[derive(Debug, Clone)]
