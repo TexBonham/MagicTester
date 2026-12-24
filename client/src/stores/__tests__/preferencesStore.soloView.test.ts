@@ -50,7 +50,9 @@ describe("the animation speed while animations are stopped", () => {
 
     stopAnimations();
     expect(speeds()).toEqual({ inUse: 0, setting: 0.5 });
-    expect(stored().state.animationSpeedMultiplier).toBe(0.5);
+    // Any other setting that is saved meanwhile stores all of them.
+    store.getState().setCardSize("large");
+    expect(stored().state).toMatchObject({ animationSpeedMultiplier: 0.5, cardSize: "large" });
     expect(stored().state).not.toHaveProperty("keptAnimationSpeed");
 
     resumeAnimations();
@@ -84,22 +86,35 @@ describe("the animation speed while animations are stopped", () => {
     expect(speeds()).toEqual({ inUse: 0.75, setting: 0.75 });
   });
 
-  // The write throws after the value is set, and the table view stops the animations while it is being drawn.
+  // A write stores every setting as this tab knows it, and a tab doesn't hear what another one saves.
+  it("leaves alone what another tab saved, before and after", async () => {
+    vi.resetModules();
+    const { usePreferencesStore: otherTab } = await import("../preferencesStore");
+    otherTab.getState().setCardSize("large");
+    otherTab.getState().setSoloView("classic");
+    otherTab.getState().setAnimationSpeedMultiplier(0.25);
+    const saved = stored();
+    expect(saved.state).toMatchObject({ animationSpeedMultiplier: 0.25, cardSize: "large", soloView: "classic" });
+
+    stopAnimations();
+    expect(stored()).toEqual(saved);
+    resumeAnimations();
+    expect(stored()).toEqual(saved);
+  });
+
+  // The table view stops the animations while it is being drawn, and a write that finds no room throws.
   it("is stopped and resumed although the browser has no storage space left", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     setAnimationSpeedMultiplier(0.5);
     const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new DOMException("", "QuotaExceededError");
     });
     try {
-      expect(stopAnimations).not.toThrow();
+      stopAnimations();
       expect(speeds()).toEqual({ inUse: 0, setting: 0.5 });
-      expect(resumeAnimations).not.toThrow();
+      resumeAnimations();
       expect(speeds()).toEqual({ inUse: 0.5, setting: 0.5 });
-      expect(full).toHaveBeenCalled();
     } finally {
       full.mockRestore();
-      warn.mockRestore();
     }
   });
 

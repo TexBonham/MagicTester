@@ -1,5 +1,5 @@
 import { readProfileSleeve, type ProfileSleeve } from "../services/sleeves.ts";
-import { create } from "zustand";
+import { create, type StateCreator, type StoreApi } from "zustand";
 import { persist } from "zustand/middleware";
 
 import type {
@@ -589,7 +589,7 @@ interface PreferencesActions {
   /** The player's own animation speed while a view without animations has `animationSpeedMultiplier` at 0, and null
    *  otherwise. Read the setting through `animationSpeedSetting`. Not persisted. */
   keptAnimationSpeed: number | null;
-  /** Play no animations until `resumeAnimations`, without changing the player's setting. */
+  /** Play no animations until `resumeAnimations`, without changing the player's setting or writing the storage. */
   stopAnimations: () => void;
   resumeAnimations: () => void;
   setPacingMultiplier: (category: PacingCategory, multiplier: number) => void;
@@ -749,8 +749,21 @@ function speedSetTo({ keptAnimationSpeed }: AnimationSpeeds, speed: number): Ani
     : { animationSpeedMultiplier: 0, keptAnimationSpeed: speed };
 }
 
-export const usePreferencesStore = create<PreferencesState & PreferencesActions>()(
-  persist(
+type PreferencesStore = PreferencesState & PreferencesActions;
+type PreferencesCreator = StateCreator<PreferencesStore, [], [["zustand/persist", unknown]]>;
+
+/**
+ * Hands the persisted store its own setter from before `persist` wraps it, for what holds in this tab only. Every other
+ * setter writes all preferences as this tab knows them, over what another tab has saved since.
+ */
+function withUnstoredSet(
+  creator: (setUnstored: StoreApi<PreferencesStore>["setState"]) => PreferencesCreator,
+): PreferencesCreator {
+  return (set, get, api) => creator(set)(set, get, api);
+}
+
+export const usePreferencesStore = create<PreferencesStore>()(
+  withUnstoredSet((setUnstored) => persist(
     (set) => ({
       ...buildDefaultPreferences(),
 
@@ -775,24 +788,12 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       setAnimationSpeedMultiplier: (multiplier) =>
         set((state) => speedSetTo(state, clamp(multiplier, ANIMATION_SPEED_MIN, ANIMATION_SPEED_MAX))),
       keptAnimationSpeed: null,
-      // Neither changes what is stored, but the store is written all the same, and a full one throws after the value is
-      // set. A view does both while it is being drawn, which must not fail for that.
-      stopAnimations: () => {
-        try {
-          set((state) => state.keptAnimationSpeed !== null
-            ? state
-            : { animationSpeedMultiplier: 0, keptAnimationSpeed: state.animationSpeedMultiplier });
-        } catch (error) {
-          console.warn("[preferences] could not store the unchanged animation speed", error);
-        }
-      },
-      resumeAnimations: () => {
-        try {
-          set((state) => ({ animationSpeedMultiplier: animationSpeedSetting(state), keptAnimationSpeed: null }));
-        } catch (error) {
-          console.warn("[preferences] could not store the unchanged animation speed", error);
-        }
-      },
+      stopAnimations: () =>
+        setUnstored((state) => state.keptAnimationSpeed !== null
+          ? state
+          : { animationSpeedMultiplier: 0, keptAnimationSpeed: state.animationSpeedMultiplier }),
+      resumeAnimations: () =>
+        setUnstored((state) => ({ animationSpeedMultiplier: animationSpeedSetting(state), keptAnimationSpeed: null })),
       setPacingMultiplier: (category, multiplier) =>
         set((state) => ({
           pacingMultipliers: {
@@ -1440,5 +1441,5 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
         };
       },
     },
-  ),
+  )),
 );

@@ -7,6 +7,7 @@ import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts"
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { usePhaseStopCycle } from "../controls/PhaseStopBar.tsx";
+import { DayNightBadge } from "../hud/HudBadges.tsx";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 
@@ -37,7 +38,7 @@ const STOP_TEXT = {
   OpponentsTurns: "phaseStop.scopeOpponentsTurns",
 } as const satisfies Record<PhaseStopScope, ParseKeys<"game">>;
 
-/** Whose turn it is and which step, and the steps in which the game stops for the player. */
+/** Whose turn it is, day or night in a game that has them, which step, and where the game stops for the player. */
 export const TurnBar = memo(function TurnBar() {
   const { t } = useTranslation("game");
   // The engine names whose turn it is from the first turn on, not during the opening hands.
@@ -47,8 +48,9 @@ export const TurnBar = memo(function TurnBar() {
   const viewersTurn = useGameStore((s) => s.gameState?.active_player === viewer);
   return (
     <nav aria-label={t("solo.table.turn.title")} className="flex h-10 flex-none items-stretch gap-3.5">
-      <div className="flex w-44 flex-none items-center text-base/[1.35] font-semibold max-[1400px]:w-36">
-        {begun ? <TurnName /> : t("solo.table.turn.none")}
+      <div className="flex w-44 flex-none items-center gap-2 text-base/[1.35] font-semibold max-[1400px]:w-36">
+        <span className="min-w-0">{begun ? <TurnName /> : t("solo.table.turn.none")}</span>
+        <DayNightBadge />
       </div>
       <ol className="grid min-w-0 flex-1 grid-cols-9 gap-[3px]">
         {STEPS.map((step) => (

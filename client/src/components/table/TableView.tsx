@@ -2,6 +2,7 @@ import "./tableFonts.ts";
 
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode,
+  type SyntheticEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -31,6 +32,10 @@ interface TableViewProps {
   /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
   menu: ReactNode;
   onViewZone: ViewZone;
+  /** The engine doesn't answer: nothing can be played, and only the menus take input. */
+  connectionLost?: boolean;
+  /** Room for a banner at the top of the page, in px. */
+  bannerHeight?: number;
 }
 
 /** Until the rows have said how many piles they hold: four rows, each on one line. */
@@ -41,7 +46,7 @@ const NO_PILES: readonly number[] = [0, 0, 0, 0];
  * pointed at, the decision, the stack and the log, always in the same place. GamePage draws it in place of the classic
  * board, never along with it.
  */
-export function TableView({ menu, onViewZone }: TableViewProps) {
+export function TableView({ menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
   const loaded = useGameStore((s) => s.gameState !== null);
@@ -51,8 +56,8 @@ export function TableView({ menu, onViewZone }: TableViewProps) {
   const [ownPiles, setOwnPiles] = usePileCounts(NO_PILES);
   const [openPiles, setOpenPiles] = usePileCounts([]);
   const sizes = useMemo(
-    () => tableSizes(room, [...ownPiles, ...openPiles], opponents),
-    [openPiles, opponents, ownPiles, room],
+    () => tableSizes({ ...room, height: room.height - bannerHeight }, [...ownPiles, ...openPiles], opponents),
+    [bannerHeight, openPiles, opponents, ownPiles, room],
   );
   return (
     <div
@@ -61,11 +66,11 @@ export function TableView({ menu, onViewZone }: TableViewProps) {
       data-tile-picture={tilePicture(sizes)}
       onKeyDown={keepPressLocal}
       onMouseDown={giveNoFocus}
-      style={cssSizes(sizes, room)}
+      style={cssSizes(sizes, room, bannerHeight)}
       className="flex h-full w-full overflow-hidden bg-table-page font-table text-sm/[1.35] text-table-ink"
     >
       <TableBoard>
-        <main className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
+        <main inert={connectionLost} className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
           {loaded ? (
             <>
               <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
@@ -82,7 +87,7 @@ export function TableView({ menu, onViewZone }: TableViewProps) {
           style={{ width: SIDE_WIDTH }}
         >
           <TablePreview density={sizes.density} />
-          <DecisionBox menu={menu} />
+          <DecisionBox menu={menu} connectionLost={connectionLost} />
           <TableStack />
           <TableLog />
         </aside>
@@ -125,10 +130,10 @@ function usePileCounts(initial: readonly number[]): [readonly number[], (piles: 
   return [piles, put];
 }
 
-function cssSizes(sizes: TableSizes, room: TableRoom): CSSProperties {
+function cssSizes(sizes: TableSizes, room: TableRoom, bannerHeight: number): CSSProperties {
   const px = (value: number) => `${value}px`;
   return {
-    padding: sizes.page,
+    padding: `${sizes.page + bannerHeight}px ${sizes.page}px ${sizes.page}px`,
     gap: SIDE_GAP,
     "--table-line": px(sizes.line),
     "--table-line-gap": px(sizes.lineGap),
@@ -146,17 +151,23 @@ function cssSizes(sizes: TableSizes, room: TableRoom): CSSProperties {
   } as CSSProperties;
 }
 
+/** Whether an event comes from a button of the table. React passes on those of a dialog too that was opened from here
+ *  and is drawn elsewhere on the page: they are the dialog's own. */
+function isFromOwnButton({ currentTarget, target }: SyntheticEvent<HTMLElement>): boolean {
+  return target instanceof Element && currentTarget.contains(target) && target.closest("button") !== null;
+}
+
 /** Enter and Space on a button press that button, once for as long as the key is held, and don't also pass or end the
  *  turn. */
 function keepPressLocal(event: KeyboardEvent<HTMLElement>): void {
-  if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+  if (!isFromOwnButton(event)) return;
   keepActivationKeysLocal(event);
   if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 /** A click with the mouse gives no button the focus: the next Space passes, and doesn't press a button again. */
 function giveNoFocus(event: MouseEvent<HTMLElement>): void {
-  if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+  if (!isFromOwnButton(event)) return;
   event.preventDefault();
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
