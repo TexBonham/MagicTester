@@ -113,8 +113,8 @@ impl EventCast {
     }
 }
 
-/// Cast the event card in the seat's hand, or pass if that cast was taken back:
-/// it would be taken back again.
+/// Cast the event card in the seat's hand. If the engine refuses that, or the
+/// cast was taken back before, pass: the event waits for the next turn.
 fn cast_dealt_card(state: &GameState, contract: &AiDecisionContract) -> Option<GameAction> {
     let dealt = state
         .scheduled_events
@@ -126,10 +126,14 @@ fn cast_dealt_card(state: &GameState, contract: &AiDecisionContract) -> Option<G
             EventStage::Waiting { .. } | EventStage::Played { .. } => None,
         })?;
     let taken_back = state.cancelled_casts.contains(&dealt);
-    issued(contract, |action| match action {
-        GameAction::PassPriority => taken_back,
-        GameAction::CastSpell { object_id, .. } => !taken_back && *object_id == dealt,
-        _ => false,
+    accepted(state, contract, |action| {
+        matches!(action, GameAction::CastSpell { object_id, .. }
+            if *object_id == dealt && !taken_back)
+    })
+    .or_else(|| {
+        accepted(state, contract, |action| {
+            *action == GameAction::PassPriority
+        })
     })
 }
 
@@ -169,47 +173,59 @@ fn resolving_card(state: &GameState) -> Option<ObjectId> {
     }
 }
 
-/// The answer the event itself settles, if it does.
+/// The answer the event itself settles, if it does and the engine accepts it.
 fn settled_answer(
     state: &GameState,
     contract: &AiDecisionContract,
     event: &EventCast,
 ) -> Option<GameAction> {
-    let wanted = match &state.waiting_for {
+    let exactly = |wanted: GameAction| accepted(state, contract, |action| *action == wanted);
+    match &state.waiting_for {
         WaitingFor::CastOffer {
             kind: CastOfferKind::Adventure { .. },
             ..
-        } => GameAction::ChooseAdventureFace {
+        } => exactly(GameAction::ChooseAdventureFace {
             creature: event.face == EventFace::Front,
-        },
-        WaitingFor::ModalFaceChoice { .. } => GameAction::ChooseModalFace {
+        }),
+        WaitingFor::ModalFaceChoice { .. } => exactly(GameAction::ChooseModalFace {
             back_face: event.face == EventFace::Other,
-        },
+        }),
+        // Then the other way: the bot has a rule for Evoke that doesn't check
+        // whether the engine accepts its answer.
         WaitingFor::AlternativeCastChoice { .. } => {
-            GameAction::ChooseAlternativeCast { choice: event.cast }
+            exactly(GameAction::ChooseAlternativeCast { choice: event.cast }).or_else(|| {
+                accepted(state, contract, |action| {
+                    matches!(action, GameAction::ChooseAlternativeCast { .. })
+                })
+            })
         }
-        WaitingFor::ChooseXValue { max, .. } => GameAction::ChooseX {
-            value: event.x.min(*max),
-        },
-        WaitingFor::ModeChoice { .. } => return every_mode(state, contract, event),
+        // The highest X up to the event's.
+        WaitingFor::ChooseXValue { min, max, .. } => (*min..=event.x.min(*max))
+            .rev()
+            .find_map(|value| exactly(GameAction::ChooseX { value })),
+        WaitingFor::ModeChoice { .. } => every_mode(state, contract, event),
         WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
-            return best_target(state, contract, event)
+            best_target(state, contract, event)
         }
-        _ => return None,
-    };
-    issued(contract, |action| *action == wanted)
+        _ => None,
+    }
 }
 
-fn issued(
+/// The first wanted answer that the engine accepts. The contract can list one
+/// that is refused, such as an X that makes the spell illegal. The seat would
+/// give it again on every retry, and the game would stop there.
+fn accepted(
+    state: &GameState,
     contract: &AiDecisionContract,
     is_wanted: impl Fn(&GameAction) -> bool,
 ) -> Option<GameAction> {
+    let legality = FilterPipeline::default_pipeline();
     contract
         .candidates
         .iter()
-        .map(|candidate| &candidate.action)
-        .find(|action| is_wanted(action))
-        .cloned()
+        .filter(|candidate| is_wanted(&candidate.action))
+        .find(|candidate| legality.accepts(state, candidate))
+        .map(|candidate| candidate.action.clone())
 }
 
 /// All modes at once, if the card allows it and none of them has a target.
@@ -222,22 +238,17 @@ fn every_mode(
     if reach.is_empty() || reach.iter().any(|reach| *reach != Reach::Untargeted) {
         return None;
     }
-    let legality = FilterPipeline::default_pipeline();
-    contract
-        .candidates
-        .iter()
-        .find(|candidate| {
-            matches!(&candidate.action, GameAction::SelectModes { indices }
-                if (0..reach.len()).all(|mode| indices.contains(&mode)))
-                && legality.accepts(state, candidate)
-        })
-        .map(|candidate| candidate.action.clone())
+    accepted(state, contract, |action| {
+        matches!(action, GameAction::SelectModes { indices }
+            if (0..reach.len()).all(|mode| indices.contains(&mode)))
+    })
 }
 
 /// How much a target is worth to an event, from the least to the most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TargetWorth {
-    /// The caster, or something of its own.
+    /// The caster, something of its own, or an ability on the stack, which is no
+    /// object.
     Own,
     /// Another opponent, or something of theirs.
     Bystander,
@@ -253,10 +264,10 @@ impl TargetWorth {
     fn of(state: &GameState, target: &TargetRef, aim: EventAim, caster: PlayerId) -> Self {
         let (controller, object) = match target {
             TargetRef::Player(player) => (*player, None),
-            TargetRef::Object(id) => {
-                let object = &state.objects[id];
-                (object.controller, Some(object))
-            }
+            TargetRef::Object(id) => match state.objects.get(id) {
+                Some(object) => (object.controller, Some(object)),
+                None => return Self::Own,
+            },
         };
         if aim == EventAim::Commander
             && object.is_some_and(|object| is_players_commander(state, &object.id))
@@ -297,15 +308,21 @@ fn best_target(
         )),
         _ => None,
     };
-    contract
+    let mut targets: Vec<_> = contract
         .candidates
         .iter()
-        .filter_map(|candidate| Some((worth(&candidate.action)?, &candidate.action)))
+        .filter_map(|candidate| Some((worth(&candidate.action)?, candidate)))
         .filter(|(worth, _)| *worth > TargetWorth::Own)
-        .max_by_key(|(worth, _)| *worth)
-        .map(|(_, action)| action.clone())
+        .collect();
+    targets.sort_by_key(|(worth, _)| *worth);
+    let legality = FilterPipeline::default_pipeline();
+    targets
+        .into_iter()
+        .rev()
+        .find(|(_, candidate)| legality.accepts(state, candidate))
+        .map(|(_, candidate)| candidate.action.clone())
         .or_else(|| {
-            issued(contract, |action| {
+            accepted(state, contract, |action| {
                 matches!(action, GameAction::ChooseTarget { target: None })
             })
         })
@@ -373,6 +390,7 @@ mod tests {
     use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
     use engine::game::scenario_db::GameScenarioDbExt;
     use engine::game::scheduled_events::resolve_events;
+    use engine::types::ability::TargetRef;
     use engine::types::actions::GameAction;
     use engine::types::card_type::CoreType;
     use engine::types::format::FormatConfig;
@@ -388,7 +406,7 @@ mod tests {
     use rand::rngs::SmallRng;
     use rand::SeedableRng;
 
-    use super::{choose_scheduled, ScheduledChoice};
+    use super::{choose_scheduled, ScheduledChoice, TargetWorth};
     use crate::auto_play::{run_ai_actions_bounded_headless, AiActionsStop};
     use crate::config::{
         create_config, AiConfig, AiDifficulty, Platform, ACCEPTED_DIFFICULTY_LABELS,
@@ -725,6 +743,69 @@ mod tests {
         assert_eq!(life, 35, "X is paid in life");
     }
 
+    /// Play on to the choice of X, where the engine lists `x` but refuses it.
+    fn to_an_x_that_is_refused(runner: &mut GameRunner, x: u32) {
+        play_until(runner, |state| {
+            matches!(state.waiting_for, WaitingFor::ChooseXValue { .. })
+        });
+        let state = runner.state();
+        assert!(
+            matches!(event_stage(state), EventStage::Dealt { x: dealt, .. } if *dealt == x),
+            "the event asks for {x}: {:?}",
+            event_stage(state)
+        );
+        let refused = GameAction::ChooseX { value: x };
+        assert!(AiDecisionContract::issue(state, P1).contains_action(state, &refused));
+        GameRunner::from_state(state.clone())
+            .act(refused)
+            .expect_err("the engine refuses it");
+    }
+
+    /// Void Winnower: "Your opponents can't cast spells with even mana values." With X = 4 the
+    /// mana value of The Meathook Massacre is 6. Rats' Feast: "Exile X target cards from a
+    /// single graveyard." There are three cards, but not in one graveyard.
+    #[test]
+    fn it_takes_the_next_lower_x_when_the_engine_refuses_one() {
+        let mut scenario = table();
+        permanent(&mut scenario, P0, "Void Winnower");
+        let walls = [3, 4].map(|toughness| scenario.add_creature(P0, "Wall", 0, toughness).id());
+        let mut runner = start(scenario, 6, "The Meathook Massacre", EventAim::BestTarget);
+        to_an_x_that_is_refused(&mut runner, 4);
+        let_it_resolve(&mut runner);
+        assert_eq!(
+            zones(&runner, walls),
+            [Zone::Graveyard, Zone::Battlefield],
+            "X is 3"
+        );
+        assert_eq!(floating_mana(&runner), 0);
+
+        let mut scenario = table();
+        let buried = [P0, P0, P1]
+            .map(|player| scenario.add_real_card(player, "Grizzly Bears", Zone::Graveyard, db()));
+        let mut runner = start(scenario, 4, "Rats' Feast", EventAim::BestTarget);
+        to_an_x_that_is_refused(&mut runner, 3);
+        let_it_resolve(&mut runner);
+        assert_eq!(
+            zones(&runner, buried),
+            [Zone::Exile, Zone::Exile, Zone::Graveyard],
+            "X is 2"
+        );
+    }
+
+    #[test]
+    fn an_ability_on_the_stack_is_worth_the_least() {
+        let runner = table().build();
+        let ability = ObjectId(u64::MAX);
+        assert!(!runner.state().objects.contains_key(&ability));
+        let worth = TargetWorth::of(
+            runner.state(),
+            &TargetRef::Object(ability),
+            EventAim::BestTarget,
+            P1,
+        );
+        assert_eq!(worth, TargetWorth::Own);
+    }
+
     /// Manic Vandal: "When this creature enters, destroy target artifact." Fiend Hunter: "When
     /// this creature enters, you may exile another target creature." The do-nothing opponent
     /// says no to every other "you may".
@@ -926,7 +1007,7 @@ mod tests {
 
     /// At the opponent's first priority with the card in hand.
     #[test]
-    fn every_level_casts_it_unless_the_cast_was_taken_back() {
+    fn every_level_casts_it_unless_the_cast_is_refused_or_was_taken_back() {
         let mut scenario = table();
         permanent(&mut scenario, P0, "Grizzly Bears");
         scenario.add_land_to_hand(P1, "Plains").as_basic();
@@ -949,10 +1030,14 @@ mod tests {
         }
         assert!(matches!(choice(&state, P0), ScheduledChoice::NotAnEvent));
 
+        let mut without_mana = state.clone();
+        without_mana.players[1].mana_pool.clear();
         state.cancelled_casts.push(card);
-        assert!(matches!(
-            choice(&state, P1),
-            ScheduledChoice::Answer(GameAction::PassPriority)
-        ));
+        for state in [&without_mana, &state] {
+            assert!(matches!(
+                choice(state, P1),
+                ScheduledChoice::Answer(GameAction::PassPriority)
+            ));
+        }
     }
 }
