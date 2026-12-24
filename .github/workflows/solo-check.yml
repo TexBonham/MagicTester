@@ -1,0 +1,105 @@
+name: Solo check
+
+# The tests of Solo build without the download: for work in progress on a
+# branch named check/..., all of them side by side, in about ten minutes.
+on:
+  push:
+    branches: ['check/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: solo-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Engine unit tests
+            command: cargo test --locked -p phase-engine --lib
+          - name: Engine integration 1
+            command: cargo test --locked -p phase-engine --test integration
+          - name: Engine integration 2
+            command: cargo test --locked -p phase-engine --test integration_2
+          - name: Engine integration 3
+            command: cargo test --locked -p phase-engine --test integration_3
+          - name: Engine integration 4
+            command: cargo test --locked -p phase-engine --test integration_4
+          - name: Engine integration 5
+            command: cargo test --locked -p phase-engine --test integration_5
+          - name: AI tests
+            command: cargo test --locked -p phase-ai --lib
+          - name: Bridge and server compile
+            command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
+          - name: Clippy (engine)
+            command: >-
+              bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
+              && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
+          - name: Clippy (AI)
+            command: cargo clippy --locked -p phase-ai -p engine-wasm --all-targets -- -D warnings
+    env:
+      CARGO_INCREMENTAL: "0"
+      # Two engine compilers at once fit in the runner's 16 GB, four do not.
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Add swap for the compiler
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache-shared-key: rust-solo-engine
+
+      - name: ${{ matrix.name }}
+        run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
+
+  client:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: App type check
+            command: pnpm run type-check
+            node-options: --max-old-space-size=6144
+          - name: App lint
+            command: pnpm run lint --quiet
+          - name: App tests
+            command: pnpm run test --run --coverage.enabled=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - name: ${{ matrix.name }}
+        env:
+          NODE_OPTIONS: ${{ matrix.node-options }}
+        run: ../scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
+        working-directory: client
