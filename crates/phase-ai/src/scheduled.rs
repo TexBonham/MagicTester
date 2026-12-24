@@ -13,7 +13,6 @@ use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastOfferKind, GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::keywords::Keyword;
 use engine::types::player::PlayerId;
 use engine::types::scheduled_event::{EventAim, EventFace, EventStage, EventTiming};
 
@@ -234,18 +233,14 @@ fn accepted(
         .map(|candidate| candidate.action.clone())
 }
 
-/// All modes at once, if the card allows it, none of them has a target and the
-/// event pays for all.
+/// All modes at once, if the card allows it and none of them has a target.
 fn every_mode(
     state: &GameState,
     contract: &AiDecisionContract,
     event: &EventCast,
 ) -> Option<GameAction> {
     let reach = mode_reach(state, event.card);
-    if reach.is_empty()
-        || reach.iter().any(|reach| *reach != Reach::Untargeted)
-        || pays_for_one_mode(state, event.card)
-    {
+    if reach.is_empty() || reach.iter().any(|reach| *reach != Reach::Untargeted) {
         return None;
     }
     accepted(state, contract, |action| {
@@ -363,17 +358,6 @@ fn has_the_target_it_pays_for(state: &GameState, card: ObjectId) -> bool {
             .is_some_and(|object| object.strive_cost.is_some())
 }
 
-/// Whether each mode of the spell after the first costs more (Escalate). As with
-/// targets, the event pays for one.
-fn pays_for_one_mode(state: &GameState, card: ObjectId) -> bool {
-    state.objects.get(&card).is_some_and(|object| {
-        object
-            .keywords
-            .iter()
-            .any(|keyword| matches!(keyword, Keyword::Escalate(_)))
-    })
-}
-
 /// What an event leaves to the Medium bot: useful modes, and answers that go
 /// through with the spell. Taking the spell back, or choosing none of its modes,
 /// stays only if the engine accepts nothing else: without any answer the game
@@ -402,7 +386,7 @@ fn open_answers(state: &GameState, contract: &AiDecisionContract) -> AiDecisionC
 /// Drop the choices with more modes that can't hit what the event of `card` is
 /// aimed at than the card forces, usually none. An event about the commander or
 /// about the spell it answers also needs a mode that can hit it, if the card has
-/// one, and so does an event that pays for a single mode.
+/// one.
 fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<CandidateAction>) {
     let reach = mode_reach(state, card);
     let modes = |candidate: &CandidateAction, wanted: Reach| match &candidate.action {
@@ -417,14 +401,7 @@ fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<C
     let has_one_mark = event_of(state, card).is_some_and(|event| {
         event.aim == EventAim::Commander || event.timing == EventTiming::InResponse
     });
-    let has_one_mode = pays_for_one_mode(state, card);
-    if has_one_mode {
-        candidates.retain(|candidate| match &candidate.action {
-            GameAction::SelectModes { indices } => indices.len() <= 1,
-            _ => true,
-        });
-    }
-    if (has_one_mark || has_one_mode) && reach.contains(&Reach::Hits) {
+    if has_one_mark && reach.contains(&Reach::Hits) {
         candidates.retain(|candidate| modes(candidate, Reach::Hits) != Some(0));
     }
     let fewest = candidates
