@@ -1475,17 +1475,20 @@
         "boardWipe": "Barrer la mesa",
         "removeCommander": "Eliminar a mi comandante",
         "destroyArtifactOrEnchantment": "Destruir un artefacto o encantamiento",
+        "counterCommander": "Contrarrestar a mi comandante",
+        "counterNextSpell": "Contrarrestar mi próximo hechizo",
         "other": "Otra cosa"
       },
       "card": "Carta",
       "remove": "Quitar evento",
       "add": "Añadir evento",
-      "note": "El siguiente oponente lanza la carta en su turno. Si no hay nada que elegir como objetivo, lo vuelve a intentar cada turno. Nunca usa las demás habilidades de la carta.",
+      "note": "El siguiente oponente lanza la carta en su turno. Si no hay nada que elegir como objetivo, lo vuelve a intentar cada turno. Nunca usa las demás habilidades de la carta. Un contrahechizo se lanza, en cambio, en respuesta a tu hechizo; con el turno 0, desde el inicio de la partida.",
       "check": {
         "empty": "Indica una carta.",
         "unknown": "Ninguna carta se llama así.",
         "cannotBeCast": "Esta carta no se puede lanzar, así que no puede ser un evento.",
         "onlyAnswersSpells": "Esta carta solo responde a un hechizo, así que no puede ser un evento.",
+        "cannotAnswerSpells": "Esta carta no puede responder a un hechizo.",
         "mayPlayWrongly": "Es posible que esta carta no funcione correctamente.",
         "failed": "No se ha podido comprobar esta carta. Es posible que no funcione correctamente."
       }
@@ -1495,9 +1498,12 @@
       "ownTurn": "Este es tu turno {{turn}}",
       "beforeFirstTurn": "Tu primer turno aún no ha llegado",
       "event": "Después de tu turno {{turn}}: {{card}}",
+      "counterCommander": "Después de tu turno {{turn}}: {{card}} a tu comandante",
+      "counterNextSpell": "Después de tu turno {{turn}}: {{card}} a tu próximo hechizo",
       "waiting": "Pendiente",
       "retrying": "Aún no se ha podido lanzar, se volverá a intentar",
-      "played": "Lanzada después de tu turno {{turn}}"
+      "played": "Lanzada después de tu turno {{turn}}",
+      "answered": "Lanzada en respuesta a tu hechizo (tu turno {{turn}})"
     },
     "start": "Empezar práctica",
     "checkingCards": "Comprobando cartas…",

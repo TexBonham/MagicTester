@@ -1475,17 +1475,20 @@
         "boardWipe": "Pulire il campo",
         "removeCommander": "Rimuovere il mio comandante",
         "destroyArtifactOrEnchantment": "Distruggere un artefatto o incantesimo",
+        "counterCommander": "Neutralizzare il mio comandante",
+        "counterNextSpell": "Neutralizzare la mia prossima magia",
         "other": "Qualcos'altro"
       },
       "card": "Carta",
       "remove": "Rimuovi evento",
       "add": "Aggiungi evento",
-      "note": "L'avversario successivo lancia la carta nel suo turno. Se non c'è nulla da bersagliare, riprova ogni turno. Non usa mai le altre abilità della carta.",
+      "note": "L'avversario successivo lancia la carta nel suo turno. Se non c'è nulla da bersagliare, riprova ogni turno. Non usa mai le altre abilità della carta. Una contromagia viene invece lanciata in risposta alla tua magia; con il turno 0, dall'inizio della partita.",
       "check": {
         "empty": "Indica una carta.",
         "unknown": "Nessuna carta ha questo nome.",
         "cannotBeCast": "Questa carta non può essere lanciata, quindi non può essere un evento.",
         "onlyAnswersSpells": "Questa carta risponde solo a una magia, quindi non può essere un evento.",
+        "cannotAnswerSpells": "Questa carta non può rispondere a una magia.",
         "mayPlayWrongly": "Questa carta potrebbe non funzionare correttamente.",
         "failed": "Non è stato possibile verificare questa carta. Potrebbe non funzionare correttamente."
       }
@@ -1495,9 +1498,12 @@
       "ownTurn": "Questo è il tuo turno {{turn}}",
       "beforeFirstTurn": "Il tuo primo turno deve ancora arrivare",
       "event": "Dopo il tuo turno {{turn}}: {{card}}",
+      "counterCommander": "Dopo il tuo turno {{turn}}: {{card}} sul tuo comandante",
+      "counterNextSpell": "Dopo il tuo turno {{turn}}: {{card}} sulla tua prossima magia",
       "waiting": "In attesa",
       "retrying": "Non è stato ancora possibile lanciarla, ci sarà un altro tentativo",
-      "played": "Lanciata dopo il tuo turno {{turn}}"
+      "played": "Lanciata dopo il tuo turno {{turn}}",
+      "answered": "Lanciata in risposta alla tua magia (il tuo turno {{turn}})"
     },
     "start": "Avvia allenamento",
     "checkingCards": "Verifica delle carte…",

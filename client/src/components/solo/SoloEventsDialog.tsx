@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
-import type { EventStatus } from "../../adapter/types";
+import type { EventStatus, ScheduledEventView } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { ModalPanelShell } from "../ui/ModalPanelShell";
 
@@ -11,14 +11,23 @@ const STATUS_CLASS = {
   Played: "text-emerald-300",
 } as const satisfies Record<EventStatus["type"], string>;
 
-function statusText(t: TFunction<"game">, status: EventStatus): string {
+function eventText(t: TFunction<"game">, { after_turn: turn, card_name: card, aim, timing }: ScheduledEventView): string {
+  if (timing !== "InResponse") return t("solo.eventList.event", { turn, card });
+  return aim === "Commander"
+    ? t("solo.eventList.counterCommander", { turn, card })
+    : t("solo.eventList.counterNextSpell", { turn, card });
+}
+
+function statusText(t: TFunction<"game">, { status, timing }: ScheduledEventView): string {
   switch (status.type) {
     case "Waiting":
       return t("solo.eventList.waiting");
     case "Retrying":
       return t("solo.eventList.retrying");
     case "Played":
-      return t("solo.eventList.played", { turn: status.turn });
+      return timing === "InResponse"
+        ? t("solo.eventList.answered", { turn: status.turn })
+        : t("solo.eventList.played", { turn: status.turn });
   }
 }
 
@@ -45,10 +54,8 @@ export function SoloEventsDialog({ open, onClose }: { open: boolean; onClose: ()
         {/* By position: the list never changes during a game, and two events can be the same. */}
         {scheduled.events.map((event, index) => (
           <li key={index} className="flex flex-col gap-1 py-3">
-            <span className="text-sm text-white">
-              {t("solo.eventList.event", { turn: event.after_turn, card: event.card_name })}
-            </span>
-            <span className={`text-xs ${STATUS_CLASS[event.status.type]}`}>{statusText(t, event.status)}</span>
+            <span className="text-sm text-white">{eventText(t, event)}</span>
+            <span className={`text-xs ${STATUS_CLASS[event.status.type]}`}>{statusText(t, event)}</span>
           </li>
         ))}
       </ul>

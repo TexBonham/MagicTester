@@ -25,7 +25,23 @@ describe("useSoloEventChecks", () => {
 
     expect(result.current).toEqual(["Checking", "Checking"]);
     await waitFor(() => expect(result.current).toEqual(["Ready", "CannotBeCast"]));
-    expect(engine.query).toHaveBeenCalledWith("checkScheduledEventCard", "Wrath of God");
+    expect(engine.query).toHaveBeenCalledWith("checkScheduledEventCard", "Wrath of God", "OwnTurn");
+  });
+
+  it("asks anew about a card that is to answer a spell", async () => {
+    engine.query.mockImplementation(async (_, __, timing) => (timing === "InResponse" ? "Ready" : "OnlyAnswersSpells"));
+    const own: SoloEvent = { kind: "other", afterTurn: 5, card: "Counterspell" };
+    const { result, rerender } = renderHook(({ events }) => useSoloEventChecks(events), { initialProps: { events: [own] } });
+    await waitFor(() => expect(result.current).toEqual(["OnlyAnswersSpells"]));
+
+    rerender({ events: [{ ...own, kind: "counterCommander" }, own, { ...own, kind: "counterNextSpell" }] });
+
+    expect(result.current).toEqual(["Checking", "OnlyAnswersSpells", "Checking"]);
+    await waitFor(() => expect(result.current).toEqual(["Ready", "OnlyAnswersSpells", "Ready"]));
+    expect(engine.query.mock.calls).toEqual([
+      ["checkScheduledEventCard", "Counterspell", "OwnTurn"],
+      ["checkScheduledEventCard", "Counterspell", "InResponse"],
+    ]);
   });
 
   it("has nothing to ask while no card is named", () => {
@@ -89,7 +105,7 @@ describe("useSoloEventChecks", () => {
       expect(new Set([...seen, ...result.current])).toEqual(new Set(["Checking"]));
 
       await pass(1);
-      expect(engine.query.mock.calls).toEqual([["checkScheduledEventCard", "Wrath"]]);
+      expect(engine.query.mock.calls).toEqual([["checkScheduledEventCard", "Wrath", "OwnTurn"]]);
       expect(result.current).toEqual(["Ready"]);
     });
 

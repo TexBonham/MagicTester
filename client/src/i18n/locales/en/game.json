@@ -1516,17 +1516,20 @@
         "boardWipe": "Board wipe",
         "removeCommander": "Remove my commander",
         "destroyArtifactOrEnchantment": "Destroy an artifact or enchantment",
+        "counterCommander": "Counter my commander",
+        "counterNextSpell": "Counter my next spell",
         "other": "Something else"
       },
       "card": "Card",
       "remove": "Remove event",
       "add": "Add event",
-      "note": "The next opponent casts the card on its turn. If there is nothing to target, it tries again each turn. It never uses the card's other abilities.",
+      "note": "The next opponent casts the card on its turn. If there is nothing to target, it tries again each turn. It never uses the card's other abilities. A counterspell is cast in answer to your spell instead; with turn 0, from the start of the game.",
       "check": {
         "empty": "Name a card.",
         "unknown": "No card has this name.",
         "cannotBeCast": "This card can't be cast, so it can't be an event.",
         "onlyAnswersSpells": "This card only answers a spell, so it can't be an event.",
+        "cannotAnswerSpells": "This card can't answer a spell.",
         "mayPlayWrongly": "This card may not work correctly.",
         "failed": "This card couldn't be checked. It may not work correctly."
       }
@@ -1536,9 +1539,12 @@
       "ownTurn": "This is your turn {{turn}}",
       "beforeFirstTurn": "Your first turn is still to come",
       "event": "After your turn {{turn}}: {{card}}",
+      "counterCommander": "After your turn {{turn}}: {{card}} on your commander",
+      "counterNextSpell": "After your turn {{turn}}: {{card}} on your next spell",
       "waiting": "Waiting",
       "retrying": "Couldn't be cast yet, tries again",
-      "played": "Cast after your turn {{turn}}"
+      "played": "Cast after your turn {{turn}}",
+      "answered": "Cast in answer to your spell (your turn {{turn}})"
     },
     "start": "Start Practice",
     "checkingCards": "Checking cards…",

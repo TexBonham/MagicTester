@@ -14,7 +14,7 @@
 import type * as EngineWasm from "@wasm/engine";
 
 import type { DeckEntry, ExpandedDeck } from "../services/deckParser";
-import type { AmountAssignmentControls, ChallengeDeck, EventCardCheck, FormatConfig, GameFormat } from "./types";
+import type { AmountAssignmentControls, ChallengeDeck, EventCardCheck, EventTiming, FormatConfig, GameFormat } from "./types";
 
 /**
  * CR 903.5a: does a request's main deck already CONTAIN the designated
@@ -106,7 +106,8 @@ export const ENGINE_QUERIES = {
   },
   checkScheduledEventCard: {
     needsCardDb: true,
-    run: (engine: EngineModule, name: string): EventCardCheck => engine.check_scheduled_event_card(name),
+    run: (engine: EngineModule, name: string, timing: EventTiming): EventCardCheck =>
+      engine.check_scheduled_event_card(name, timing),
   },
   maxDeckCopies: {
     needsCardDb: true,

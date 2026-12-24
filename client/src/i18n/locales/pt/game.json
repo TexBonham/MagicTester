@@ -1475,17 +1475,20 @@
         "boardWipe": "Limpar a mesa",
         "removeCommander": "Remover meu comandante",
         "destroyArtifactOrEnchantment": "Destruir um artefato ou encantamento",
+        "counterCommander": "Anular meu comandante",
+        "counterNextSpell": "Anular minha próxima mágica",
         "other": "Outra coisa"
       },
       "card": "Carta",
       "remove": "Remover evento",
       "add": "Adicionar evento",
-      "note": "O próximo oponente conjura a carta no turno dele. Se não houver nada para ser alvo, ele tenta de novo a cada turno. Ele nunca usa as outras habilidades da carta.",
+      "note": "O próximo oponente conjura a carta no turno dele. Se não houver nada para ser alvo, ele tenta de novo a cada turno. Ele nunca usa as outras habilidades da carta. Já uma contramágica é conjurada em resposta à sua mágica; com o turno 0, desde o início do jogo.",
       "check": {
         "empty": "Informe uma carta.",
         "unknown": "Nenhuma carta tem este nome.",
         "cannotBeCast": "Esta carta não pode ser conjurada, então não pode ser um evento.",
         "onlyAnswersSpells": "Esta carta só responde a uma mágica, então não pode ser um evento.",
+        "cannotAnswerSpells": "Esta carta não pode responder a uma mágica.",
         "mayPlayWrongly": "Esta carta pode não funcionar corretamente.",
         "failed": "Não foi possível verificar esta carta. Ela pode não funcionar corretamente."
       }
@@ -1495,9 +1498,12 @@
       "ownTurn": "Este é o seu turno {{turn}}",
       "beforeFirstTurn": "Seu primeiro turno ainda não chegou",
       "event": "Depois do seu turno {{turn}}: {{card}}",
+      "counterCommander": "Depois do seu turno {{turn}}: {{card}} no seu comandante",
+      "counterNextSpell": "Depois do seu turno {{turn}}: {{card}} na sua próxima mágica",
       "waiting": "Aguardando",
       "retrying": "Ainda não pôde ser conjurada, haverá outra tentativa",
-      "played": "Conjurada depois do seu turno {{turn}}"
+      "played": "Conjurada depois do seu turno {{turn}}",
+      "answered": "Conjurada em resposta à sua mágica (seu turno {{turn}})"
     },
     "start": "Iniciar treino",
     "checkingCards": "Verificando cartas…",

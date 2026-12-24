@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { EventCardCheck } from "../adapter/types";
 import { checkScheduledEventCard } from "../services/engineRuntime";
-import type { SoloEvent } from "../services/soloEvents";
+import { SOLO_EVENT_TIMINGS, type SoloEvent } from "../services/soloEvents";
 
 /** What is known, before a solo game, about the card of one event. */
 export type SoloEventCheck =
@@ -17,8 +17,15 @@ export type SoloEventCheck =
 /** How long the list has to stay as it is before the engine is asked: a name in the middle of being typed is no card. */
 const SETTLED_MS = 300;
 
+/** What the engine is asked about an event: its card, and when that is cast. Null while no card is named. */
+function questionOf({ kind, card }: SoloEvent) {
+  const name = card.trim();
+  const timing = SOLO_EVENT_TIMINGS[kind];
+  return name ? { name, timing, key: `${timing} ${name}` } : null;
+}
+
 /**
- * The engine's check of each event's card, in the order of `events`. It is asked once about each name,
+ * The engine's check of each event's card, in the order of `events`. It is asked once about each name and timing,
  * and again at the next change of the list if it gave no answer.
  */
 export function useSoloEventChecks(events: readonly SoloEvent[]): SoloEventCheck[] {
@@ -27,23 +34,24 @@ export function useSoloEventChecks(events: readonly SoloEvent[]): SoloEventCheck
 
   useEffect(() => {
     const settled = setTimeout(() => {
-      for (const { card } of events) {
-        const name = card.trim();
-        if (!name || asked.current.has(name)) continue;
-        asked.current.add(name);
-        void checkScheduledEventCard(name)
+      for (const event of events) {
+        const question = questionOf(event);
+        if (!question || asked.current.has(question.key)) continue;
+        const { name, timing, key } = question;
+        asked.current.add(key);
+        void checkScheduledEventCard(name, timing)
           .catch((): SoloEventCheck => {
-            asked.current.delete(name);
+            asked.current.delete(key);
             return "Failed";
           })
-          .then((answer) => setAnswers((known) => new Map(known).set(name, answer)));
+          .then((answer) => setAnswers((known) => new Map(known).set(key, answer)));
       }
     }, SETTLED_MS);
     return () => clearTimeout(settled);
   }, [events]);
 
-  return events.map(({ card }) => {
-    const name = card.trim();
-    return name ? answers.get(name) ?? "Checking" : "Empty";
+  return events.map((event) => {
+    const question = questionOf(event);
+    return question ? answers.get(question.key) ?? "Checking" : "Empty";
   });
 }

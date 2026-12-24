@@ -5031,6 +5031,12 @@ export interface UnlessDrawCostView {
 export type EventAim = "BestTarget" | "Commander";
 
 /**
+ * When the opponent casts the card of a scheduled event: on its own turn, or in answer to a spell of the player's,
+ * which is then what the event is meant to hit. Mirrors `engine::types::scheduled_event::EventTiming`.
+ */
+export type EventTiming = "OwnTurn" | "InResponse";
+
+/**
  * One event of a solo game, in the deck payload that starts it. Mirrors
  * `engine::types::scheduled_event::ScheduledEventRequest`.
  */
@@ -5039,6 +5045,8 @@ export interface ScheduledEventRequest {
   after_turn: number;
   card: string;
   aim: EventAim;
+  /** Left out for the opponent's own turn. */
+  timing?: EventTiming;
 }
 
 /**
@@ -5050,7 +5058,8 @@ export type EventCardCheck =
   | "MayPlayWrongly"
   | "Unknown"
   | "CannotBeCast"
-  | "OnlyAnswersSpells";
+  | "OnlyAnswersSpells"
+  | "CannotAnswerSpells";
 
 /** How far a scheduled event has come. Mirrors `engine::game::derived_views::EventStatus`. */
 export type EventStatus =
@@ -5066,6 +5075,8 @@ export interface ScheduledEventView {
   after_turn: number;
   card_name: string;
   aim: EventAim;
+  /** Left out for the opponent's own turn. */
+  timing?: EventTiming;
   status: EventStatus;
 }
 
