@@ -1487,8 +1487,8 @@
         "empty": "Informe uma carta.",
         "unknown": "Nenhuma carta tem este nome.",
         "cannotBeCast": "Esta carta não pode ser conjurada, então não pode ser um evento.",
-        "onlyAnswersSpells": "Esta carta só responde a uma mágica, então não pode ser um evento.",
-        "cannotAnswerSpells": "Esta carta não pode responder a uma mágica.",
+        "onlyAnswersSpells": "Esta carta só responde a uma mágica. Escolha “Anular minha próxima mágica” para ela.",
+        "cannotAnswerSpells": "Esta carta não pode ser usada aqui para anular uma mágica.",
         "mayPlayWrongly": "Esta carta pode não funcionar corretamente.",
         "failed": "Não foi possível verificar esta carta. Ela pode não funcionar corretamente."
       }

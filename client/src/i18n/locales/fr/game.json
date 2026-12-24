@@ -1487,8 +1487,8 @@
         "empty": "Indiquez une carte.",
         "unknown": "Aucune carte ne porte ce nom.",
         "cannotBeCast": "Cette carte ne peut pas être lancée, elle ne peut donc pas être un événement.",
-        "onlyAnswersSpells": "Cette carte ne fait que répondre à un sort, elle ne peut donc pas être un événement.",
-        "cannotAnswerSpells": "Cette carte ne peut pas répondre à un sort.",
+        "onlyAnswersSpells": "Cette carte ne fait que répondre à un sort. Choisissez « Contrecarrer mon prochain sort » pour elle.",
+        "cannotAnswerSpells": "Cette carte ne peut pas servir ici à contrecarrer un sort.",
         "mayPlayWrongly": "Cette carte pourrait ne pas fonctionner correctement.",
         "failed": "Cette carte n'a pas pu être vérifiée. Elle pourrait ne pas fonctionner correctement."
       }

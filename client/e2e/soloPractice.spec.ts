@@ -647,14 +647,21 @@ test("an opponent counters the commander, which can go back to the command zone"
   await playLand(page);
   await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
 
-  // Whether the game waits for a click over a spell that the player cannot answer is not what this test is about.
+  // The game stops at the opponent's spell, although the player has no answer to it, until they pass by hand.
+  await expect.poll(async () => {
+    const { events, stack, waiting_for } = (await moment(page))!;
+    return { events, stack, waiting_for };
+  }, { message: "an opponent answers the commander, and the game stops for the player", timeout: 60_000 }).toEqual({
+    events: ["Played"], stack: [COMMANDER, "Counterspell"], waiting_for: { type: "Priority", data: { player: PLAYER } },
+  });
+  const atSpell = await moment(page);
+  // A window that the app passes by itself can be saved too, but it is over at once.
+  await page.waitForTimeout(2000);
+  expect(await moment(page), "the game waits at Counterspell until the player passes").toEqual(atSpell);
+  await page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).click();
+
   const question = page.getByTestId("commander-zone-choice-dialog");
-  const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true });
-  await expect(async () => {
-    if (await resolve.isVisible()) await resolve.click({ timeout: 1000 });
-    await expect(question).toContainText(COMMANDER, { timeout: 1000 });
-  }, "an opponent counters the commander").toPass({ timeout: 60_000 });
-  expect((await moment(page))!.events).toEqual(["Played"]);
+  await expect(question).toContainText(COMMANDER);
   await question.getByRole("button", { name: "Command Zone", exact: true }).click();
 
   await expect.poll(async () => Object.values((await savedGame(page))!.objects).filter(({ name }) => name === COMMANDER)
