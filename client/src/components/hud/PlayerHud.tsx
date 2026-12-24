@@ -1,8 +1,9 @@
-import { useCallback, useLayoutEffect, useState, type Ref } from "react";
+import { useLayoutEffect, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
-import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePlayerTarget } from "../../game/board/usePlayerTarget.ts";
+import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -14,7 +15,6 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
-import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
 import { UndoButton } from "../board/UndoButton.tsx";
@@ -134,8 +134,6 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const showMatchScore = useGameStore((s) => s.gameState?.match_config?.match_type === "Bo3");
   const stormCount = useGameStore((s) => s.gameState?.derived?.storm_count ?? 0);
   const showPracticeMark = useGameStore((s) => s.soloPractice && s.practiceMarked);
-  const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
   const isMobile = useIsMobile();
   // The query the stacked row's CSS reads (`lg:flex`), so its tick shows only where the row does.
   const stackedRowShown = useMediaQuery("(width >= 64rem)");
@@ -146,22 +144,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const { model: lifeBarModelForSeat } = useLifeBarModel(playerId);
   const compact = isMobile || isCompactHeight;
 
-  const canActForWaitingState = useCanActForWaitingState();
-  // CR 115.1: the engine's legal set can name this seat. `getWaitingForPlayerChoiceIds`
-  // is the single WaitingFor -> choosable-PlayerId authority every seat-rendering
-  // surface reads, so a new player-targetable prompt lights this HUD up without a
-  // per-variant branch here. The hook resolves the REAL seat (may this client
-  // answer?); `playerId` is the RENDERED seat (did the engine name it?). CR 723:
-  // under a turn-control effect these are different players, and both questions
-  // still have to be answered.
-  const isValidTarget =
-    canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
-
-  const handleTargetClick = useCallback(() => {
-    if (isValidTarget) {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
-    }
-  }, [isValidTarget, dispatch, playerId]);
+  const playerTarget = usePlayerTarget(playerId);
+  const isValidTarget = playerTarget !== null;
 
   const hudTone = isValidTarget ? "lime" : isMyTurn ? "emerald" : "neutral";
   // The plate becomes a button that targets this player while it is a valid
@@ -182,7 +166,7 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const savedRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
   const railScale = Math.min(savedRailScale, railMaxScale);
   const label = getPlayerDisplayName(playerId, playerId);
-  const targetClick = isValidTarget ? handleTargetClick : undefined;
+  const targetClick = playerTarget?.choose;
   // The turn-owner line is the only part of the bar that can be empty before a
   // game state exists; the bar itself never mounts then (PlayerArea gates it).
   const step = stepText ?? { step: "", phase: undefined, turn: "", tone: "text-slate-300" };
