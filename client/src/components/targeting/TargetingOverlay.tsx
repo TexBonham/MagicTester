@@ -208,7 +208,7 @@ function TargetingBox() {
     <DialogShell
       title={<RichLabel text={prompt.text} />}
       footer={(confirm || cancel || skip || prompt.keep.length > 0) && (
-        <div className="flex flex-wrap gap-2 [&>button]:min-h-12 [&>button]:flex-1 [&>button]:text-base">
+        <div className="flex">
           {confirm && (
             <button
               type="button"
@@ -258,7 +258,7 @@ function TargetingBox() {
   );
 }
 
-const BOX_BUTTON = "rounded-lg px-3 py-2 font-semibold text-white transition";
+const BOX_BUTTON = "rounded-lg font-semibold text-white transition";
 
 function TargetingBar({ boardRef, playerHud }: TargetingOverlayProps) {
   const { t } = useTranslation("game");

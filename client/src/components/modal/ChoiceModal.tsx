@@ -9,6 +9,7 @@ import { RichLabel } from "../mana/RichLabel.tsx";
 import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { DialogShell } from "./DialogShell.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 
 export interface ChoiceStepView {
@@ -203,6 +204,7 @@ export function ChoiceModal({
   // A chooser that is peeked away is hidden and inert; a stray
   // activation (assistive tech, a host that ignores `inert`) must not commit.
   const peek = useOptionalDialogPeek();
+  const surface = useDialogSurface();
   const hiddenByPeek = peek?.peeked === true;
 
   // The control that had focus when the chooser opened, kept for as long as the
@@ -383,7 +385,7 @@ export function ChoiceModal({
     </button>
   ));
   const resolvedLayout: ChoiceModalLayout =
-    layout === "columns" && preview != null ? "columns" : "stacked";
+    layout === "columns" && preview != null && surface !== "box" ? "columns" : "stacked";
   const styles = LAYOUT_STYLES[resolvedLayout];
 
   return (

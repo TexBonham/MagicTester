@@ -8,6 +8,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { AttachmentFan } from "../../board/AttachmentFan.tsx";
+import { ChoiceModal } from "../ChoiceModal.tsx";
 import { ChoiceHeaderConfirm, ChoiceOverlay, ScrollableCardStrip } from "../ChoiceOverlay.tsx";
 import { DialogHost } from "../DialogHost.tsx";
 import { DialogShell } from "../DialogShell.tsx";
@@ -94,6 +95,14 @@ describe("prompts in a box", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       await waitFor(() => expect(screen.getByRole("button", { name: "Opener" })).toHaveFocus());
     });
+  });
+
+  it("a choice with a card beside its options has one column", () => {
+    inBox(
+      <ChoiceModal title="Pay?" layout="columns" previewContent={<p>Card</p>} options={[{ id: "yes", label: "Yes" }]} onChoose={vi.fn()} />,
+    );
+    expect(screen.getByText("Card")).toBeInTheDocument();
+    expect(document.querySelector(".grid-cols-2")).toBeNull();
   });
 
   describe("ChoiceOverlay", () => {
