@@ -67,6 +67,9 @@ it("offers no game log where nothing opens one", async () => {
   show();
   await userEvent.click(button());
   expect(screen.queryByRole("button", { name: /game log/i })).toBeNull();
+  // Nor a heading for layouts that aren't there.
+  expect(screen.queryByText("View")).toBeNull();
+  expect(screen.getByText("Tools")).toBeInTheDocument();
 
   cleanup();
   useUiStore.setState({ gameMenuOpen: false });

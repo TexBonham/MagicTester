@@ -42,8 +42,9 @@ export const EDGE: Record<"usable" | "aimed" | "attacking", string> = {
   attacking: "#ff9a6b",
 };
 
-/** The ring of the button that has the keyboard's focus. */
-export const FOCUS_RING = "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white";
+/** The ring of the button that has the keyboard's focus: inside the button, where no scrolled area cuts it off, and in
+ *  the color of its text, which can be read on every ground. */
+export const FOCUS_RING = "outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current";
 
 /** A button in the line of tools at the end of the decision box. */
 export const TOOL_BUTTON =

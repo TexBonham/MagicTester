@@ -11,7 +11,7 @@ import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGr
 import { shortName, usePlayerFacts } from "./playerFacts.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
-import { ZoneButton, type ViewZone } from "./ZoneButton.tsx";
+import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
 const MANA_DOT: Record<ManaType, string> = {
   White: "#efe6c2",
@@ -35,7 +35,7 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
     <>
       <span className="font-semibold">{name}</span>
       <span className="flex items-baseline gap-1.5">
-        <strong data-life-total={playerId} className="text-[22px]/none font-semibold tabular-nums">{life}</strong>
+        <strong data-life-total={playerId} className="text-[22px]/[1.35] font-semibold tabular-nums">{life}</strong>
         <span className="text-[13px] text-table-quiet">{lifeWord}</span>
       </span>
     </>
@@ -45,7 +45,7 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
       aria-label={name}
       data-player-hud={playerId}
       data-testid={`player-area-${playerId}`}
-      className="flex h-(--table-line) flex-none items-center gap-6 whitespace-nowrap rounded-md bg-table-panel px-3"
+      className="thin-scrollbar flex h-(--table-line) flex-none items-center gap-6 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md bg-table-panel px-3 max-[1400px]:gap-3.5"
     >
       {target ? (
         <button
@@ -53,7 +53,7 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
           onClick={target.choose}
           aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
           style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
-          className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 ${FOCUS_RING}`}
+          className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md max-[1400px]:gap-3.5 bg-table-aimed-ground px-3 ${FOCUS_RING}`}
         >
           {nameAndLife}
           <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
@@ -62,10 +62,12 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
       <Mana playerId={playerId} />
       {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
       <span className="flex-1" />
-      <div className="flex h-full items-stretch">
-        <ZoneButton zone="library" playerId={playerId} onViewZone={onViewZone} className="px-3" />
-        <ZoneButton zone="graveyard" playerId={playerId} onViewZone={onViewZone} className="px-3" />
-        <ZoneButton zone="exile" playerId={playerId} onViewZone={onViewZone} className="px-3" />
+      <div className="-mr-3 flex h-full items-stretch max-[1400px]:-mr-1.5">
+        {ZONES.map((zone) => (
+          <ZoneButton
+            key={zone} zone={zone} playerId={playerId} onViewZone={onViewZone} className="px-3 max-[1400px]:px-1.5"
+          />
+        ))}
       </div>
       <Commanders playerId={playerId} />
     </section>

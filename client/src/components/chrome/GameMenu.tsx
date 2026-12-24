@@ -148,6 +148,7 @@ export function GameMenu({
   onReportCardClick,
 }: GameMenuProps) {
   const { t } = useTranslation();
+  const { t: tGame } = useTranslation("game");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // In the UI store rather than local state so page chrome painted above the
@@ -227,7 +228,7 @@ export function GameMenu({
           aria-expanded={open}
           className={TOOL_BUTTON}
         >
-          {t("game:solo.table.menu")}
+          {tGame("solo.table.menu")}
         </button>
       ) : <div className="game-scaled-chrome flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200/45 bg-slate-950/84 shadow-[0_8px_22px_rgba(0,0,0,0.32),0_0_14px_rgba(34,211,238,0.22)] backdrop-blur-md">
         <button
@@ -277,7 +278,8 @@ export function GameMenu({
             {isOnlineMode && <ConnectionDot />}
             {inline && <EngineModeBadge />}
           </div>
-          <MenuSectionLabel label={t("gameMenu.sections.view")} />
+          {/* The table view has one layout, so nothing to choose here. */}
+          {!inline && <MenuSectionLabel label={t("gameMenu.sections.view")} />}
           {multiplayerBoardLayout && onToggleMultiplayerBoardLayout && (
             <MenuButton
               label={boardLayoutToggleTitle}
@@ -320,7 +322,7 @@ export function GameMenu({
                 </div>
               </div>
             )}
-          <div className="my-1 border-t border-gray-700/70" />
+          {!inline && <div className="my-1 border-t border-gray-700/70" />}
           <MenuSectionLabel label={t("gameMenu.sections.tools")} />
           {showReportCard && onReportCardClick && (
             <MenuButton

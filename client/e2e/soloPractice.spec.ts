@@ -53,7 +53,7 @@ async function openHome(page: Page, animationSpeedMultiplier = 0, phaseStops: Ph
     Object.defineProperty(window, "showSaveFilePicker", { value: undefined });
     if (localStorage.getItem("phase-preferences")) return;
     localStorage.setItem("phase-preferences", JSON.stringify({ version: 43, state: {
-      language: "en", nativeEngineEnabled: false, animationSpeedMultiplier, phaseStops,
+      language: "en", nativeEngineEnabled: false, animationSpeedMultiplier, phaseStops, soloView: "classic",
       masterVolume: 0, sfxVolume: 0, musicVolume: 0,
     } }));
   }, { animationSpeedMultiplier, phaseStops });

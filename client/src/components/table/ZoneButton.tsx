@@ -6,7 +6,8 @@ import { getPlayerZoneIds } from "../../viewmodel/gameStateView.ts";
 import { useChoosableIds } from "./choosable.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 
-export type TableZone = "library" | "graveyard" | "exile";
+export const ZONES = ["library", "graveyard", "exile"] as const;
+export type TableZone = (typeof ZONES)[number];
 /** Opens the window with a player's cards in that zone. The button gets the focus back when it closes. */
 export type ViewZone = (zone: TableZone, playerId: PlayerId, launcher?: HTMLButtonElement) => void;
 

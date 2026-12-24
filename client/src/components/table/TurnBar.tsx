@@ -47,7 +47,7 @@ export const TurnBar = memo(function TurnBar() {
   const viewersTurn = useGameStore((s) => s.gameState?.active_player === viewer);
   return (
     <nav aria-label={t("solo.table.turn.title")} className="flex h-10 flex-none items-stretch gap-3.5">
-      <div className="flex w-44 flex-none items-center text-base/tight font-semibold">
+      <div className="flex w-44 flex-none items-center text-base/[1.35] font-semibold max-[1400px]:w-36">
         {begun ? <TurnName /> : t("solo.table.turn.none")}
       </div>
       <ol className="grid min-w-0 flex-1 grid-cols-9 gap-[3px]">
@@ -84,7 +84,7 @@ function StepTile({ step, now, viewersTurn }: StepTileProps) {
   const name = t(`solo.table.steps.${step.name}`);
   const color = !viewersTurn ? EDGE.aimed : COMBAT.has(step.name) ? EDGE.attacking : EDGE.usable;
   const look = {
-    className: `relative flex min-w-0 flex-1 items-center justify-center rounded px-1 text-center text-[13px]/[1.1] [overflow-wrap:anywhere] ${
+    className: `relative flex min-w-0 flex-1 items-center justify-center rounded px-0.5 text-center text-[13px]/[1.1] hyphens-auto [overflow-wrap:anywhere] max-[1400px]:font-table-card ${
       now ? "font-semibold text-table-page" : "bg-table-step font-medium text-table-step-ink"
     }`,
     style: now ? { background: color } : undefined,

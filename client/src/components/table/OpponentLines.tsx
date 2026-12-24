@@ -21,9 +21,8 @@ import { boardSummary, opponentPiles } from "./opponentBoard.ts";
 import { usePlayerFacts } from "./playerFacts.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
-import { ZoneButton, type TableZone, type ViewZone } from "./ZoneButton.tsx";
+import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
-const ZONES: readonly TableZone[] = ["library", "graveyard", "exile"];
 /** The three zone buttons of an open row stand where this many cards would. */
 const ZONES_TAKE_TILES = 2;
 
@@ -158,7 +157,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
       >
         <span className={NAME}>{name}</span>
         <span className="flex min-w-[74px] items-baseline gap-1.5">
-          <strong data-life-total={playerId} className="text-xl font-semibold tabular-nums">{life}</strong>
+          <strong data-life-total={playerId} className="text-xl/[1.35] font-semibold tabular-nums">{life}</strong>
           <span className="text-[13px] text-table-quiet">{t("solo.table.life")}</span>
         </span>
         <span className="min-w-[62px] text-table-soft">{hand}</span>
