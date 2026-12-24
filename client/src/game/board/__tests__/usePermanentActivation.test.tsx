@@ -17,7 +17,7 @@ import {
   buildPlayers,
   buildPriorityWaitingFor,
   buildTargetSelectionProgress,
-  buildTargetSelectionWaitingFor,
+  targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers.ts";
 import { applyBlockClick } from "../../choiceDraft.ts";
@@ -45,7 +45,7 @@ function seed(waitingFor: WaitingFor) {
     objects: buildObjectMap(
       { ...bear, attachments: [BLADE] },
       { ...blade, attached_to: { type: "Object", data: BEAR } },
-      gameObjectFactory.withId(SOURCE).named("Altar").artifact().build(),
+      gameObjectFactory.withId(SOURCE).named("Altar").artifact().inGraveyard().build(),
       ...PILE.map((id) => gameObjectFactory.withId(id).named("Goblin").creature(1, 1).onBattlefield().build()),
     ),
     battlefield: [BEAR, BLADE, ...PILE],
@@ -181,6 +181,7 @@ describe("usePermanentActivation: the steps of a click in their order", () => {
     useUiStore.setState({ combatMode: "attackers" });
     const result = bear();
 
+    expect(result.current.boardChoice).toBeNull();
     expect(result.current.can).toBe("choose");
     act(() => result.current.activate());
     expect(ui().selectedCardIds).toEqual([BEAR]);
@@ -422,9 +423,10 @@ describe("usePermanentActivation on a pile", () => {
   });
 
   it.each<[string, WaitingFor, GameAction]>([
-    ["target", buildTargetSelectionWaitingFor({
-      data: { player: 0, selection: buildTargetSelectionProgress({ current_legal_targets: [{ Object: PILE[3] }, { Object: PILE[5] }] }) },
-    }), { type: "ChooseTarget", data: { target: { Object: PILE[3] } } }],
+    ["target", targetSelectionWaitingForFactory
+      .withData({ selection: buildTargetSelectionProgress({ current_legal_targets: [{ Object: PILE[3] }, { Object: PILE[5] }] }) })
+      .forPlayer(0)
+      .build(), { type: "ChooseTarget", data: { target: { Object: PILE[3] } } }],
     ["choose", {
       type: "EffectZoneChoice",
       data: {

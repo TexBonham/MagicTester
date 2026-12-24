@@ -11,7 +11,7 @@ import {
   buildPlayers,
   buildPriorityWaitingFor,
   buildTargetSelectionProgress,
-  buildTargetSelectionWaitingFor,
+  targetSelectionWaitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers.ts";
 import { useBoardInteractionValue } from "../useBoardInteractionValue.ts";
@@ -48,7 +48,21 @@ describe("useBoardInteractionValue", () => {
 
   it("names what can be used and what gives mana while the player has priority", () => {
     const ability: GameAction = { type: "ActivateAbility", data: { source_id: BEAR, ability_index: 0 } };
-    const mana: GameAction = { type: "TapLandForMana", data: { object_id: FOREST } };
+    const mana: GameAction = {
+      type: "TapLandForMana",
+      data: {
+        selection: {
+          source: { object_id: FOREST, incarnation: 0 },
+          ability_index: null,
+          mana_type: "Green",
+          output: { type: "Concrete", data: "Green" },
+          atomic_combination: null,
+          restrictions: [],
+          penalty: "None",
+          taps_for_mana: [],
+        },
+      },
+    };
     board(buildPriorityWaitingFor());
     useGameStore.setState({ legalActionsByObject: { [BEAR]: [ability], [FOREST]: [mana] } });
 
@@ -57,9 +71,10 @@ describe("useBoardInteractionValue", () => {
   });
 
   it("names the legal targets of the player who is asked, and none for the others", () => {
-    const ask = (player: number) => buildTargetSelectionWaitingFor({
-      data: { player, selection: buildTargetSelectionProgress({ current_legal_targets: [{ Object: DEER }, { Player: 1 }] }) },
-    });
+    const ask = (player: number) => targetSelectionWaitingForFactory
+      .withData({ selection: buildTargetSelectionProgress({ current_legal_targets: [{ Object: DEER }, { Player: 1 }] }) })
+      .forPlayer(player)
+      .build();
     board(ask(0));
     const result = value();
     expect([...result.current.validTargetObjectIds]).toEqual([DEER]);
@@ -81,8 +96,13 @@ describe("useBoardInteractionValue", () => {
         ],
         blocker_assignments: {},
         blocker_to_attacker: {},
+        blockers_declared_by: [],
+        pending_blocker_declaration_events: [],
         damage_assignments: {},
         first_strike_done: false,
+        damage_step_index: null,
+        pending_damage: [],
+        regular_damage_done: false,
       },
     }));
     expect([...result.current.validAttackerIds]).toEqual([]);
