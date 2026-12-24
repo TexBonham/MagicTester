@@ -20,7 +20,7 @@ interface Stack { names: string[]; ms: number; wasm: boolean }
 
 /** A Rust name without the compiler's hash and without what its generics stand for. */
 function short(name: string): string {
-  let text = name.replace(/::h[0-9a-f]{16}$/, "");
+  let text = name.replace(/::h[0-9a-f]{16}$/, "").replace(/\[[0-9a-f]{12,16}\]/g, "");
   for (let before = ""; before !== text;) {
     before = text;
     text = text.replace(/(::)?<(?![^<>]* as )[^<>]*>/g, "");
@@ -68,6 +68,9 @@ const list = (title: string, entries: [string, number][], total: number, count: 
   [`${title}:`, ...entries.slice(0, count).filter(([, ms]) => ms >= total * 0.01).map(([name, ms]) => `  ${(100 * ms / total).toFixed(1)}% ${name}`)];
 
 const WRITES_JSON = /serde_json|[Ss]erializ|serde::ser|_serde::/;
+const PARSES = /^(JSON\.parse|decode|decodeText|getStringFromWasm0|__wbg_parse_\w+)$/;
+/** The way from the worker's JavaScript into the engine and back. */
+const PASSAGE = /shim$|^js-to-wasm|^wasm-to-js|^module\.|^\(no name\)|^\(root\)$|^wasm-function/;
 const MEMORY = /malloc|calloc|realloc|dealloc|^free$|memcpy|memmove|memset|memcmp|(^|:)drop_in_place/;
 const ENTRY = /^(submit_action|submit_interaction_js|submit_ai_action_proposal|get_ai_action_proposal|get_game_state|get_legal_actions_for_viewer_js|capture_local_checkpoint)$/;
 
@@ -79,14 +82,14 @@ function describe(name: string, { page, engine }: Record<"page" | "engine", Stac
   for (const [entry, ms] of entries.filter(([, each]) => each >= inEngine * 0.02)) {
     const under = engine.filter(({ names }) => (names.find((each) => ENTRY.test(each)) ?? "outside the engine's functions") === entry);
     const json = under.filter(({ names }) => names.some((each) => WRITES_JSON.test(each)));
-    const parse = under.filter(({ names, wasm }) => names.at(-1) === "parse" || !wasm);
+    const parse = under.filter(({ names, wasm }) => !wasm || names.some((each) => PARSES.test(each)));
     const rest = under.filter((stack) => !json.includes(stack) && !parse.includes(stack));
-    lines.push(`-- ${entry}: ${(100 * ms / inEngine).toFixed(1)}% of the worker. Of it writing JSON ${(100 * all(json) / ms).toFixed(0)}%, JavaScript (parsing) ${(100 * all(parse) / ms).toFixed(0)}%, the rest ${(100 * all(rest) / ms).toFixed(0)}%, and in all of it memory ${(100 * all(under.filter(({ names }) => MEMORY.test(names.at(-1)!))) / ms).toFixed(0)}%`);
-    lines.push(...list("  the rest, with what each calls", sums(rest, ({ names }) => names.slice(names.indexOf(entry) + 1)), ms, 14));
+    lines.push(`-- ${entry}: ${(100 * ms / inEngine).toFixed(1)}% of the worker. Of it writing JSON ${(100 * all(json) / ms).toFixed(0)}%, parsing it in JavaScript ${(100 * all(parse) / ms).toFixed(0)}%, the rest ${(100 * all(rest) / ms).toFixed(0)}%, and in all of it memory ${(100 * all(under.filter(({ names }) => MEMORY.test(names.at(-1)!))) / ms).toFixed(0)}%`);
+    lines.push(...list("  the rest, with what each calls", sums(rest, ({ names }) => names.slice(names.indexOf(entry) + 1).filter((each) => !PASSAGE.test(each))), ms, 24));
   }
   lines.push(...list("Engine, each function by itself", sums(engine, ({ names }) => [names.at(-1)!]), inEngine, 25));
-  lines.push(...list("Page, each function by itself", sums(page, ({ names }) => [names.at(-1)!]), inPage, 25));
-  lines.push(...list("Page, with what each calls", sums(page, ({ names }) => names), inPage, 60));
+  lines.push(...list("Page, each function by itself", sums(page, ({ names }) => [names.at(-1)!]), inPage, 20));
+  lines.push(...list("Page, with what each calls", sums(page, ({ names }) => names), inPage, 40));
   return lines;
 }
 

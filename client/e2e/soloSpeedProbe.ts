@@ -1,6 +1,6 @@
 // What soloSpeed.spec.ts puts into the app's page and into its workers to see where an action's time goes. It adds
-// a clock around calls that the app makes anyway: a message to a worker, a call into the engine, a JSON.parse. The app
-// itself is the built one, unchanged, so two builds are timed by the same clock.
+// a clock around calls that the app makes anyway: a message to a worker, a call into the engine, a JSON.parse. It also
+// fixes the seed of the shuffle. The app itself is the built one, unchanged, so two builds are timed by the same clock.
 /// <reference lib="dom" />
 import type { Page } from "@playwright/test";
 
@@ -211,8 +211,10 @@ function pageProbe() {
   });
   const { postMessage } = Worker.prototype;
   Worker.prototype.postMessage = function (this: Worker, message: {
-    id?: unknown; type?: string; request?: { command?: { kind?: string; actor?: number; action?: { type?: string }; proposal?: { actor?: number; action?: { type?: string } } } };
+    id?: unknown; type?: string; seed?: number; request?: { command?: { kind?: string; actor?: number; action?: { type?: string }; proposal?: { actor?: number; action?: { type?: string } } } };
   }, transfer?: Transferable[]) {
+    // The same shuffle for every build: what is in the hand decides how long the engine looks for legal actions.
+    if (message?.type === "initializeGame") message.seed = 20_261_223;
     if (message?.id !== undefined) {
       const command = message.request?.command;
       const { actor, action } = command?.proposal ?? command ?? {};

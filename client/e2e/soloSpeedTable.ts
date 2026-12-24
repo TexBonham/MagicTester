@@ -29,7 +29,7 @@ export interface Measured {
   action: string;
   /** The app's animation speed: 1 is the default, 0 is off. */
   speed: number;
-  /** Not counted: the first of its kind after the page was loaded. */
+  /** Not counted: the first of its kind. */
   warmUp: boolean;
   permanents: number;
   total: number;
@@ -155,15 +155,13 @@ function table({ app, machine, setup, measured }: Results): { title: string; hea
   const kinds = Map.groupBy(measured, ({ action, speed }) => `${action}, animations ${speed ? "on" : "off"}`);
   return {
     title: app,
-    head: ["action", "seconds", "of", "from-to", "first", "steps", "1st answer", "after", "permanents", "MB", ...SHARES],
+    head: ["action", "seconds", "first", "each", "steps", "1st answer", "after", "permanents", "MB", ...SHARES],
     lines: [...kinds].map(([kind, all]) => {
       const counted = all.filter(({ warmUp }) => !warmUp);
       const runs = counted.length ? counted : all;
       const middle = median(runs);
-      const totals = runs.map(({ total }) => total);
       return [
-        kind, seconds(middle.total), String(counted.length), `${seconds(Math.min(...totals))}-${seconds(Math.max(...totals))}`,
-        seconds(all[0].total), String(middle.steps), seconds(middle.firstAnswer), seconds(middle.tail),
+        kind, seconds(middle.total), counted.length ? seconds(all[0].total) : "-", runs.map(({ total }) => seconds(total)).join(" "), String(middle.steps), seconds(middle.firstAnswer), seconds(middle.tail),
         String(middle.permanents), (middle.boardSize / 1e6).toFixed(1), ...SHARES.map((share) => seconds(middle.shares[share])),
       ];
     }),
@@ -210,7 +208,7 @@ function main(folder: string): void {
   markdown.push(
     "Seconds from the click until the board shows the result and takes the next click: the median run and its shares, which add up to it.", "",
     ...SHARES.map((share) => `- **${share}**: ${MEANING[share]}`),
-    "- **first**: the first of its kind after the page was loaded, not counted. **after**: the engine's worker went on for so long",
+    "- **first**: the first of its kind, not counted. **each**: those that count, in their order. **after**: the engine's worker went on for so long",
   );
   print(markdown);
 }

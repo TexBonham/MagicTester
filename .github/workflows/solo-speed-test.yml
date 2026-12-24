@@ -27,14 +27,18 @@ env:
 
 jobs:
   time:
-    name: Time ${{ matrix.game }}, ${{ matrix.app }}
+    name: Time ${{ matrix.game }}, ${{ matrix.app }}${{ matrix.flags && ', ' }}${{ matrix.flags }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        game: [a long game, a land drop]
-        app: [speed, speed-o2]
+        include:
+          - { game: a long game, app: speed }
+          - { game: a land drop, app: speed }
+          # The browser compiles a WASM function quickly at first, and well only when it has run for a while. With this
+          # it does so at once: what the engine could do at best.
+          - { game: a long game, app: speed, flags: --no-liftoff }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -76,6 +80,7 @@ jobs:
       - name: Time it
         env:
           GAME: ${{ matrix.game }}
+          SPEED_JS_FLAGS: ${{ matrix.flags }}
           SPEED_WHOLE_SWARM: "1"
         run: |
           failed=0
@@ -108,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [size]
+        app: [speed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

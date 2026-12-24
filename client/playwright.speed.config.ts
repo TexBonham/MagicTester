@@ -15,5 +15,9 @@ export default defineConfig({
   webServer: { ...preview!, command: `${preview!.command} --outDir ${process.env.SPEED_DIST ?? "dist"}` },
   timeout: 3_600_000,
   retries: 0,
-  use: { ...solo.use, trace: "off", video: "off", screenshot: "off" },
+  use: {
+    ...solo.use, trace: "off", video: "off", screenshot: "off",
+    // Settings of the browser's JavaScript and WASM compilers, to see what they do to the engine.
+    launchOptions: { args: process.env.SPEED_JS_FLAGS ? [`--js-flags=${process.env.SPEED_JS_FLAGS}`] : [] },
+  },
 });

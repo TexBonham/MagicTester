@@ -19,7 +19,7 @@ import { measure, type Measured, type Results } from "./soloSpeedTable";
 
 const APP = process.env.SPEED_APP ?? "app";
 const PLAYER = 0;
-/** After one of each kind that does not count, because the page and the engine are still being compiled. */
+/** After one of each kind that does not count, because the browser may still be compiling what it needs. */
 const TIMES = 3;
 
 const DECK = `Commander
@@ -186,15 +186,19 @@ async function tapCreatures(page: Page, name: string, count: number) {
 }
 
 let speed = 0;
-/** The app's setting for the speed of animations. A reload continues the game with it. */
+/** The speed of animations, by the slider in the app's settings. The page stays, as the player's does through a long game. */
 async function setSpeed(page: Page, multiplier: 0 | 1) {
   speed = multiplier;
-  await page.evaluate((animationSpeedMultiplier) => {
-    const preferences = JSON.parse(localStorage.getItem("phase-preferences")!);
-    preferences.state.animationSpeedMultiplier = animationSpeedMultiplier;
-    localStorage.setItem("phase-preferences", JSON.stringify(preferences));
-  }, multiplier);
-  await reload(page);
+  await page.getByRole("button", { name: "Game menu", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Pacing", exact: true }).click();
+  // To the right is faster, and all the way to the right is off.
+  const slider = page.getByRole("slider", { name: "Animation Speed", exact: true });
+  await slider.fill(String(2 - multiplier));
+  await page.keyboard.press("Escape");
+  await expect(slider).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences")!).state.animationSpeedMultiplier)).toBe(multiplier);
+  await untilQuiet(page);
 }
 async function reload(page: Page) {
   await page.reload();
