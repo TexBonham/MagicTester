@@ -737,7 +737,6 @@ fn untap_search_work<T>(list: impl FnOnce() -> T) -> (T, usize) {
 fn compare_at_many_allowances(label: &str, state: &GameState) -> bool {
     let state = ready(state);
     let (full, needed) = untap_search_work(|| legal_actions_for_viewer(&state, P0).0);
-    println!("{label}: {needed} units of work");
     assert!(
         (1..untap_witness_scope_work_budget() as usize).contains(&needed),
         "{label}: a search that ends by itself, not {needed} units of work"
@@ -757,9 +756,10 @@ fn compare_at_many_allowances(label: &str, state: &GameState) -> bool {
         with_untap_witness_scope_work_budget(allowance, || {
             let label = format!("{label}, allowance {allowance} of {needed}");
             let work = compare(&label, &state, &state, P0);
-            // Work left over is what tells a listing that nothing was cut short.
-            let listings = if allowance > needed { 1 } else { 3 };
-            assert_eq!(work.shared.passes.listings, listings, "{label}");
+            // Work left over is what tells that nothing was cut short; without
+            // it the interaction lists for itself, as the separate way does.
+            let lists_for_itself = work.shared.passes == work.separate.passes;
+            assert_eq!(lists_for_itself, allowance <= needed, "{label}");
             let decision = derive_viewer_decision(&state, &state, P0);
             assert!(submit_every_choice(&label, &state, P0, &decision) > 1);
             left_out |= decision.actions.len() < full.len();

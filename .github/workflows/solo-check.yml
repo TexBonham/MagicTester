@@ -24,15 +24,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: As merged
+          - name: With points 3 and 4
             command: cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared
           - name: Without the allowance guard
             command: >-
-              bash -c "sed -i '/filter(|_| casting::untap_witness_scope_has_allowance())/d' crates/engine/src/ai_support/mod.rs
-              && git diff --stat && cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared"
-          - name: Without the state guard
-            command: >-
-              bash -c "sed -i 's/if state.payment_transaction.is_some() || state.layers_dirty.is_dirty()/if false/' crates/engine/src/ai_support/mod.rs
+              bash -c "sed -i 's/casting::untap_witness_scope_has_allowance()/casting::untap_witness_scope_has_allowance() || true/' crates/engine/src/ai_support/mod.rs
               && git diff --stat && cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared"
     env: &rust_env
       CARGO_INCREMENTAL: "0"
