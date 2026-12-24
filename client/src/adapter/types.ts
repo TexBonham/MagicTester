@@ -5849,12 +5849,19 @@ export type LocalSnapshotPair = Pick<EngineSnapshot, "legalResult" | "localPosit
   state: GameState | ClientGameStateEnvelope;
 };
 
+/**
+ * Whether an engine call may pass for the player: wherever the engine recommends it, or nowhere, for
+ * a reason only the page knows. Mirrors `PlayerPasses` in engine-wasm.
+ */
+export type PlayerPasses = "whereRecommended" | "held";
+
 /** One physical mutation of the browser-local engine. */
 export type LocalMutationCommand =
   | { kind: "action"; actor: PlayerId; action: GameAction }
   | { kind: "proposal"; proposal: AiActionProposal }
   | { kind: "interaction"; actor: PlayerId; submission: InteractionSubmission }
-  | { kind: "contest"; nowMs: number; aiPlayers: PlayerId[]; awayPlayers: PlayerId[]; clicks: ContestClickInput[] };
+  | { kind: "contest"; nowMs: number; aiPlayers: PlayerId[]; awayPlayers: PlayerId[]; clicks: ContestClickInput[] }
+  | { kind: "seats"; seats: PlayerId[]; playerPasses: PlayerPasses };
 
 export interface LocalMutationRequest {
   command: LocalMutationCommand;
@@ -5894,6 +5901,7 @@ interface LocalMutationEngine {
   interaction(actor: PlayerId, submission: InteractionSubmission): unknown;
   proposal(proposal: AiActionProposal): AiProposalSubmission;
   contest(command: Extract<LocalMutationCommand, { kind: "contest" }>): unknown;
+  seats(command: Extract<LocalMutationCommand, { kind: "seats" }>): AiProposalSubmission;
 }
 
 function mutationMessage(error: unknown): string {
@@ -5950,6 +5958,9 @@ export function runLocalMutationInline(
       break;
     case "proposal":
       outcome = engine.proposal(command.proposal);
+      break;
+    case "seats":
+      outcome = engine.seats(command);
       break;
     case "contest": {
       const result = engine.contest(command);

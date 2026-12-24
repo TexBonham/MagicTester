@@ -2414,6 +2414,8 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
           contest: (command) => wasm.drive_contest_js(
             command.nowMs, Uint8Array.from(command.aiPlayers), Uint8Array.from(command.awayPlayers), command.clicks,
           ),
+          seats: ({ seats, playerPasses }) =>
+            wasm.play_passive_seats(Uint8Array.from(seats), playerPasses) as AiProposalSubmission,
         });
       }),
 

@@ -11,6 +11,15 @@ import type { AnimationStep } from "./types";
 import { HIT_LANDING_TIMEOUT_MS, stepLandings } from "./stepLandings";
 import { cancelDrawTails, cancelPresentationTails } from "./presentationTail.ts";
 
+/** How long one action's presentation may take. */
+export interface PlayLimit {
+  /** What its steps are quickened to last together, never slowed. At 0 it is shown as at Instant,
+   *  unless it takes no time of its own: a flight that starts only as the board commits. */
+  fitMs: number;
+  /** When it is ended, as by `finish()`, although a slow page has not shown it all. */
+  endMs?: number;
+}
+
 /** One action's presentation, as the dispatcher hands it to the Director. */
 export interface DirectorInput {
   /** Normalized steps for this action, in play order. */
@@ -20,6 +29,8 @@ export interface DirectorInput {
   /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
   state: GameState;
   legalActionsByObject?: LegalActionsResult["legalActionsByObject"];
+  /** Without one it takes the time that the speed preference and the stack's pressure give it. */
+  limit?: PlayLimit;
 }
 
 /** Per-category longest waits the overlay showed for a step, so the Director
@@ -38,6 +49,9 @@ export interface Director {
   play(input: DirectorInput): Promise<void>;
   /** End the current beat now, or settle the whole queue at once. Skipped beats play no SFX. */
   skip(scope: "block" | "all"): void;
+  /** End what still plays. Every sound still to come is heard now, in order, each kind once.
+   *  Returns whether anything was playing. */
+  finish(): boolean;
   /**
    * Apply the one pace presentation runs at: speed preference × stack pressure.
    * The clock keeps the active beat's timer and uses this from the next arm.
@@ -406,25 +420,31 @@ function waitForRun(runId: number): Promise<void> {
   });
 }
 
+/** `pace`, or the faster one at which `steps` last `fitMs` together. */
+function paceWithin(pace: number, steps: readonly AnimationStep[], fitMs: number): number {
+  const lengthMs = steps.reduce((sum, { duration }) => sum + duration, 0);
+  return lengthMs * pace > fitMs ? fitMs / lengthMs : pace;
+}
+
 function setPace(pace: number): void {
   useAnimationStore.getState().setPace(Math.max(0, pace));
 }
 
 async function play(input: DirectorInput): Promise<void> {
-  const { steps, snapshotSeq, state } = input;
+  const { steps, snapshotSeq, state, limit } = input;
   if (steps.length === 0) return;
   // A hidden tab queues nothing: no steps, no SFX, no timers.
   if (isDocumentHidden()) return;
 
-  const pace = directorPace(
-    usePreferencesStore.getState().animationSpeedMultiplier,
-    state.stack.length,
-  );
+  const unlimited = directorPace(usePreferencesStore.getState().animationSpeedMultiplier, state.stack.length);
+  const pace = paceWithin(unlimited, steps, limit?.fitMs ?? Infinity);
 
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is
     // not published: nothing is presented, so there is no run to pace.
-    for (const step of steps) audioManager.playSfxForStep(step.effects);
+    // Where only the limit leaves no time, equal sounds are one, as in `finish()`.
+    if (unlimited > 0) audioManager.playSfxForStep(steps.flatMap(({ effects }) => effects));
+    else for (const step of steps) audioManager.playSfxForStep(step.effects);
     return;
   }
 
@@ -433,7 +453,11 @@ async function play(input: DirectorInput): Promise<void> {
   useAnimationStore.getState().setAnimationNewState(state, input.legalActionsByObject);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
+  const end = limit?.endMs === undefined ? undefined : setTimeout(() => {
+    if (hasRun(useAnimationStore.getState(), runId)) finish();
+  }, limit.endMs);
   await waitForRun(runId);
+  clearTimeout(end);
 }
 
 // Skip and abandon drop the steps while the overlay and the VFX layer may still
@@ -448,6 +472,22 @@ function skip(scope: "block" | "all"): void {
   }
 }
 
+// The active step has sounded when it began, except its draws still to fly, which the clock sounds
+// as the step leaves, and its hits still to land, whose presenter is cut off here.
+function finish(): boolean {
+  const { activeStep, queue } = useAnimationStore.getState();
+  if (!activeStep) return false;
+  const landings = stepLandings(activeStep.effects);
+  const unheard = [
+    { ...activeStep, effects: activeStep.effects.filter((effect) => landings.isPending(effect)) },
+    ...queue,
+  ].flatMap(({ runId, effects }) => (runId === undefined ? [] : effects));
+  cancelPresentationTails();
+  useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
+  audioManager.playSfxForStep(unheard);
+  return true;
+}
+
 // An abandoned action never commits, so its flights must not wait for it.
 function abandon(): void {
   cancelPresentationTails();
@@ -457,4 +497,4 @@ function abandon(): void {
   store.clearQueue({ keepFlightVeils: true });
 }
 
-export const director: Director = { play, skip, setPace, attachPresenter, presented, quietCuesEnded, abandon };
+export const director: Director = { play, skip, finish, setPace, attachPresenter, presented, quietCuesEnded, abandon };

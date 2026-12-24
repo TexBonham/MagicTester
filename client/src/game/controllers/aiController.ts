@@ -24,6 +24,7 @@ import {
 import { debugLog } from "../debugLog";
 import { abandonPendingDispatches, dispatchAiActionProposal, isDispatchIdle, processRemoteUpdate } from "../dispatch";
 import { attemptStateRehydrate, handleOwnedLocalEngineFailure, isEnginePanic, notifyEngineLost, routePanic } from "../engineRecovery";
+import { canPlayPassiveSeats, passiveSeatsOf, playPassiveSeats } from "../passiveSeats";
 import { stateFingerprint } from "../staleStateWatchdog";
 import { currentEngineClaim, isEngineRecovering } from "../../stores/engineRecoveryGate";
 import type { OpponentController } from "./types";
@@ -362,6 +363,7 @@ export function createAIController(config: AIControllerConfig): AIController {
     ]),
   );
   const aiPlayerIds = new Set(difficultyByPlayerId.keys());
+  const passiveSeats = passiveSeatsOf(config.seats);
   /** Aborts an in-flight LLM call whose decision is no longer current. */
   let llmAbort: AbortController | null = null;
   /** Consecutive LLM failures per seat, reset by the first success. */
@@ -625,7 +627,21 @@ export function createAIController(config: AIControllerConfig): AIController {
       return;
     }
 
+    if (passiveSeats && !useTacticalFallback && canPlayPassiveSeats()) {
+      scheduleSeats(passiveSeats, beginAttempt(state, waitingPlayerId));
+      return;
+    }
     scheduleAction(waitingPlayerId, useTacticalFallback);
+  }
+
+  /** One engine call for this decision and those after it. A decision it leaves open is taken by `scheduleAction`. */
+  function scheduleSeats(seats: number[], attempt: AIAttempt) {
+    timeoutId = setTimeout(async () => {
+      timeoutId = null;
+      if (isAttemptCurrent(attempt)) await playPassiveSeats(seats);
+      if (finishAttempt(attempt) && active
+        && useGameStore.getState().gameSessionGeneration === attempt.gameSessionGeneration) checkAndSchedule();
+    }, 0);
   }
 
   function scheduleAction(playerId: number, useTacticalFallback: boolean) {

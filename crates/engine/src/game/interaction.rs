@@ -4,14 +4,17 @@
 //! remains the exposed authority until its separately reviewed cutover.
 
 use crate::game::object_reads::Reader;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ai_support::{
-    validated_candidate_actions_for_semantic_owner, ActionMetadata, CandidateAction,
-    FilterPipeline, TacticalClass,
+    list_decision_for_viewer, stuck_decision_diagnostic_for_listing,
+    validated_candidate_actions_for_semantic_owner, viewer_pass_recommendation_with_reason,
+    ActionMetadata, CandidateAction, DecisionListing, FilterPipeline, StuckDecisionDiagnostic,
+    TacticalClass, ViewerListing,
 };
 use crate::analysis::decision_template::{
     declaration_conforms, recorded_answer, AnnouncementSubject, DecisionGroupKey, DecisionKind,
@@ -6023,11 +6026,9 @@ fn pass_choice_id(interaction: &InteractionId, state: &GameState) -> Interaction
 }
 
 /// The viewer's legal priority pass, independent of the bounded choice list.
-/// Called only for a viewer with a pass destination.
-pub(super) fn pass_submission(
-    state: &GameState,
-    viewer: PlayerId,
-) -> Option<InteractionSubmission> {
+/// Called only for a viewer with a pass destination, or by a host that passes
+/// for the viewer without showing them the board, at a priority window.
+pub fn pass_submission(state: &GameState, viewer: PlayerId) -> Option<InteractionSubmission> {
     let slot = state.active_interaction_slots.iter().find(|slot| {
         let owner = PlayerId(slot.semantic_owner);
         super::priority::pass_offered(state, owner)
@@ -7934,11 +7935,49 @@ fn action_surfaces(
     surfaces
 }
 
+/// One slot's exact candidates, worked out when first asked for and shared by
+/// the slot's opportunity and its attachment fans.
+struct SlotCandidates<'a> {
+    state: &'a GameState,
+    semantic_owner: PlayerId,
+    listing: Option<&'a DecisionListing>,
+    listed: OnceCell<Result<Vec<CandidateAction>, InteractionReasonCode>>,
+}
+
+impl<'a> SlotCandidates<'a> {
+    fn new(
+        state: &'a GameState,
+        slot: &ActiveInteractionSlot,
+        listing: Option<&'a DecisionListing>,
+    ) -> Self {
+        Self {
+            state,
+            semantic_owner: PlayerId(slot.semantic_owner),
+            listing,
+            listed: OnceCell::new(),
+        }
+    }
+
+    fn get(&self) -> Result<&[CandidateAction], InteractionReasonCode> {
+        self.listed
+            .get_or_init(|| actor_candidates(self.state, self.semantic_owner, self.listing))
+            .as_deref()
+            .map_err(|reason| *reason)
+    }
+}
+
+/// The candidates a human may answer with. `listing`, a listing of `state`,
+/// saves enumerating them again when it was made for `semantic_owner`.
 fn actor_candidates(
     state: &GameState,
     semantic_owner: PlayerId,
+    listing: Option<&DecisionListing>,
 ) -> Result<Vec<CandidateAction>, InteractionReasonCode> {
-    let mut candidates = validated_candidate_actions_for_semantic_owner(state, semantic_owner);
+    let listing = listing.filter(|listing| listing.owner() == semantic_owner);
+    let mut candidates = match listing {
+        Some(listing) => listing.candidates().to_vec(),
+        None => validated_candidate_actions_for_semantic_owner(state, semantic_owner),
+    };
     if candidates.len() > MAX_INTERACTION_LIST_LEN {
         return Err(InteractionReasonCode::PayloadTooLarge);
     }
@@ -7955,8 +7994,12 @@ fn actor_candidates(
         _ => crate::ai_support::mana_action_player(state) == Some(semantic_owner),
     };
     if offers_mana {
-        let mana_actions =
-            super::mana_sources::mana_actions_for_player(state, semantic_owner, EXPLICIT_MANA);
+        let mana_actions = match listing {
+            Some(listing) => listing.mana_actions().to_vec(),
+            None => {
+                super::mana_sources::mana_actions_for_player(state, semantic_owner, EXPLICIT_MANA)
+            }
+        };
         let undo_actions = super::mana_sources::undoable_mana_taps(state, semantic_owner)
             .into_iter()
             .map(|object_id| GameAction::UntapLandForMana { object_id });
@@ -7998,6 +8041,8 @@ fn actor_candidates(
         // CR 601.2g: manual payment is a distinct human declaration path. Validate each
         // sibling independently through the canonical reducer-backed legality pipeline;
         // never infer its legality merely from the corresponding Auto candidate.
+        #[cfg(feature = "test-support")]
+        super::perf_counters::record_manual_payment_trial();
         if !pipeline.accepts(state, &candidate) {
             continue;
         }
@@ -9173,6 +9218,7 @@ fn opportunity_for_slot(
     filtered_state: &GameState,
     viewer: PlayerId,
     slot: &ActiveInteractionSlot,
+    candidates: &SlotCandidates<'_>,
 ) -> (InteractionOpportunity, InteractionAvailability) {
     let semantic_owner = PlayerId(slot.semantic_owner);
     match human_response_model(&filtered_state.waiting_for, semantic_owner) {
@@ -10087,12 +10133,11 @@ fn opportunity_for_slot(
             )
         }
         HumanResponseModel::ExactCandidates(AuditedExactCandidates) => {
-            let candidates =
-                match actor_candidates(authoritative_state, PlayerId(slot.semantic_owner)) {
-                    Ok(candidates) => candidates,
-                    Err(_) => return payload_too_large_opportunity(&slot.interaction_id),
-                };
-            let choices = exact_choices(&slot.interaction_id, &candidates, filtered_state);
+            let candidates = match candidates.get() {
+                Ok(candidates) => candidates,
+                Err(_) => return payload_too_large_opportunity(&slot.interaction_id),
+            };
+            let choices = exact_choices(&slot.interaction_id, candidates, filtered_state);
             let opportunity = InteractionOpportunity {
                 interaction_id: slot.interaction_id.clone(),
                 response: InteractionOpportunityResponse::ExactChoices { choices },
@@ -10130,15 +10175,70 @@ fn opportunity_for_slot(
                         ),
                     })
             });
-            let availability = availability_for_candidates(
-                &candidates,
-                only_escape,
-                &slot.interaction_id,
-                witness,
-            );
+            let availability =
+                availability_for_candidates(candidates, only_escape, &slot.interaction_id, witness);
             (opportunity, availability)
         }
     }
+}
+
+/// Everything the engine publishes about the current decision for one viewer:
+/// the legal actions, what they cost and which object each belongs to, whether
+/// to pass automatically, and the interaction projection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewerDecision {
+    pub actions: Vec<GameAction>,
+    pub spell_costs: HashMap<ObjectId, ManaCost>,
+    pub legal_actions_by_object: HashMap<ObjectId, Vec<GameAction>>,
+    pub auto_pass_recommended: bool,
+    pub stuck_diagnostic: Option<StuckDecisionDiagnostic>,
+    pub interaction: ViewerInteraction,
+}
+
+/// Derive [`ViewerDecision`] for `viewer` from one listing of the legal
+/// actions. As in [`derive_viewer_interaction`], what the viewer may do is read
+/// only from `authoritative_state`, and every presentation surface only from
+/// `filtered_state`.
+///
+/// Callers flush the layers first. A state the listing cannot answer the
+/// interaction for (unflushed layers, a payment being replayed, a decision
+/// several players share) is listed separately for it, with the same result.
+pub fn derive_viewer_decision(
+    authoritative_state: &GameState,
+    filtered_state: &GameState,
+    viewer: PlayerId,
+) -> ViewerDecision {
+    let ViewerListing {
+        legal: (actions, spell_costs, legal_actions_by_object),
+        enumerated,
+        listing,
+    } = list_decision_for_viewer(authoritative_state, viewer);
+    let pass_recommendation =
+        viewer_pass_recommendation_with_reason(authoritative_state, viewer, Some(&actions));
+    let interaction = viewer_interaction(
+        authoritative_state,
+        filtered_state,
+        viewer,
+        listing.as_ref().map(|listing| ListedDecision {
+            listing,
+            pass_recommendation,
+        }),
+    );
+    ViewerDecision {
+        actions,
+        spell_costs,
+        legal_actions_by_object,
+        auto_pass_recommended: pass_recommendation.0,
+        stuck_diagnostic: stuck_decision_diagnostic_for_listing(authoritative_state, enumerated),
+        interaction,
+    }
+}
+
+/// A listing of the decision and the pass recommendation read from it, both for
+/// the very state and viewer an interaction is derived for.
+struct ListedDecision<'a> {
+    listing: &'a DecisionListing,
+    pass_recommendation: (bool, Option<ObjectId>),
 }
 
 /// Build an actor-scoped, viewer-safe interaction projection. Authorization and
@@ -10148,6 +10248,17 @@ pub fn derive_viewer_interaction(
     authoritative_state: &GameState,
     filtered_state: &GameState,
     viewer: PlayerId,
+) -> ViewerInteraction {
+    viewer_interaction(authoritative_state, filtered_state, viewer, None)
+}
+
+/// [`derive_viewer_interaction`], reading the legal actions and the pass
+/// recommendation from `listed` where the caller has them.
+fn viewer_interaction(
+    authoritative_state: &GameState,
+    filtered_state: &GameState,
+    viewer: PlayerId,
+    listed: Option<ListedDecision<'_>>,
 ) -> ViewerInteraction {
     debug_assert_interaction_consistency(authoritative_state);
     // Membership follows visibility, so it is built before any authorization,
@@ -10311,8 +10422,18 @@ pub fn derive_viewer_interaction(
         reason: InteractionReasonCode::NoLegalResponse,
     };
     for slot in slots {
-        let (mut opportunity, mut slot_availability) =
-            opportunity_for_slot(authoritative_state, filtered_state, viewer, slot);
+        let candidates = SlotCandidates::new(
+            authoritative_state,
+            slot,
+            listed.as_ref().map(|listed| listed.listing),
+        );
+        let (mut opportunity, mut slot_availability) = opportunity_for_slot(
+            authoritative_state,
+            filtered_state,
+            viewer,
+            slot,
+            &candidates,
+        );
         let opportunity_is_bounded = bound_outbound_opportunity(&opportunity).is_ok();
         if !opportunity_is_bounded {
             (opportunity, slot_availability) = payload_too_large_opportunity(&slot.interaction_id);
@@ -10327,6 +10448,7 @@ pub fn derive_viewer_interaction(
                 authoritative_state,
                 filtered_state,
                 slot,
+                &candidates,
             ));
         }
         if matches!(
@@ -10350,12 +10472,10 @@ pub fn derive_viewer_interaction(
     });
     // CR 117.3d: the recommendation and the object a reaction-aware Pass turn
     // is held for come from one evaluation of the authoritative state.
-    let (auto_pass_recommended, pass_turn_response_to) =
-        crate::ai_support::viewer_pass_recommendation_with_reason(
-            authoritative_state,
-            viewer,
-            None,
-        );
+    let (auto_pass_recommended, pass_turn_response_to) = match listed {
+        Some(listed) => listed.pass_recommendation,
+        None => viewer_pass_recommendation_with_reason(authoritative_state, viewer, None),
+    };
     finalize_viewer_interaction(
         ViewerInteraction {
             waiting_for_kind: kind,
@@ -10419,6 +10539,7 @@ fn attachment_fans_for_slot(
     authoritative_state: &GameState,
     filtered_state: &GameState,
     slot: &ActiveInteractionSlot,
+    candidates: &SlotCandidates<'_>,
 ) -> BTreeMap<u64, InteractionAttachmentFan> {
     let semantic_owner = PlayerId(slot.semantic_owner);
     let model = human_response_model(&filtered_state.waiting_for, semantic_owner);
@@ -10469,26 +10590,25 @@ fn attachment_fans_for_slot(
                 })
                 .collect::<Vec<_>>()
         }
-        HumanResponseModel::ExactCandidates(AuditedExactCandidates) => {
-            actor_candidates(authoritative_state, semantic_owner)
-                .unwrap_or_default()
-                .into_iter()
-                .enumerate()
-                .filter_map(|(index, candidate)| {
-                    candidate.action.source_object().map(|object_id| {
-                        (
-                            object_id,
-                            exact_choice_id(
-                                &slot.interaction_id,
-                                index,
-                                &candidate.action,
-                                authoritative_state,
-                            ),
-                        )
-                    })
+        HumanResponseModel::ExactCandidates(AuditedExactCandidates) => candidates
+            .get()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                candidate.action.source_object().map(|object_id| {
+                    (
+                        object_id,
+                        exact_choice_id(
+                            &slot.interaction_id,
+                            index,
+                            &candidate.action,
+                            authoritative_state,
+                        ),
+                    )
                 })
-                .collect()
-        }
+            })
+            .collect(),
         HumanResponseModel::Terminal
         | HumanResponseModel::AssignAmounts
         | HumanResponseModel::AmountAssignments
@@ -13005,7 +13125,7 @@ fn materialize_response(
         }
         return Ok((GameAction::PassPriority, InteractionProgress::default()));
     }
-    let candidates = actor_candidates(authoritative_state, semantic_owner)?;
+    let candidates = actor_candidates(authoritative_state, semantic_owner, None)?;
     let action = candidates
         .iter()
         .enumerate()

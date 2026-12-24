@@ -35582,6 +35582,13 @@ pub(crate) fn with_untap_witness_search_scope<R>(action: impl FnOnce() -> R) -> 
     action()
 }
 
+/// CR 601.2g: whether the enclosing witness scope still has work left, so that
+/// none of its answers so far was cut short for want of it (a refused charge
+/// takes what is left).
+pub(crate) fn untap_witness_scope_has_allowance() -> bool {
+    UNTAP_WITNESS_SEARCH.with(|context| context.borrow().remaining_work > 0)
+}
+
 fn witness_scope_charge(work: usize) -> bool {
     UNTAP_WITNESS_SEARCH.with(|context| {
         let mut context = context.borrow_mut();

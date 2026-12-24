@@ -30,6 +30,7 @@ import init, {
   get_ai_action_proposal_from_scores_with_diagnostics,
   get_ai_scored_candidates,
   submit_ai_action_proposal,
+  play_passive_seats,
   buildLlmDecisionRequest,
   getAiActionProposalFromLlmResponse,
   llmProviderCatalog,
@@ -920,6 +921,7 @@ self.onmessage = async (e: MessageEvent<EngineRequest>) => {
           contest: (command) => drive_contest_js(
             command.nowMs, Uint8Array.from(command.aiPlayers), Uint8Array.from(command.awayPlayers), command.clicks,
           ),
+          seats: ({ seats, playerPasses }) => play_passive_seats(Uint8Array.from(seats), playerPasses) as AiProposalSubmission,
         }));
         break;
       }

@@ -86,6 +86,8 @@ client/coverage/
 
 # Browser test output (Playwright run state and failure traces)
 client/test-results/
+client/speed-results/
+client/apps/
 
 # Downloaded card data (keep JSON data for CI)
 data/*

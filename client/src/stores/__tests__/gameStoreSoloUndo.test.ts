@@ -228,21 +228,22 @@ describe("undo while the game plays on by itself", () => {
   const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
   it.each([
-    ["before the opponent acts", "PreCombatMain"],
-    ["after the opponent's play", "End"],
-  ])("returns to the player's last decision %s, and stays there", async (_when, phase) => {
+    ["before the opponent acts", 4],
+    ["after the opponent's turn", 5],
+  ])("returns to the player's last decision %s, and stays there", async (_when, turn) => {
     await startGame();
     startLoop();
     renderHook(() => useGameplayPreferencesSync());
     await wait(0);
     await dispatchAction(PLAY_FOREST);
     await dispatchAction(PASS);
-    // A do-nothing opponent acts as soon as it is let.
-    if (phase === "End") await wait(0);
-    expect(board().active_player).toBe(OPPONENT);
-    expect(board().phase).toBe(phase);
+    // A do-nothing opponent acts as soon as it is let, and the player's own windows pass by themselves.
+    if (turn === 5) await wait(1_000);
+    expect(board().turn_number).toBe(turn);
 
     await undoLastAction();
+    // The app sends its settings again.
+    await wait(100);
     const decision = board();
     expect(decision).toMatchObject({ turn_number: 3, active_player: HUMAN, priority_player: HUMAN });
     expect(decision.battlefield).toContain(FOREST_IN_HAND);
@@ -263,8 +264,8 @@ describe("undo while the game plays on by itself", () => {
       await wait(0);
       await dispatchAction(PLAY_FOREST);
       selectPriorityMode("AutoPass");
-      await wait(300);
-      expect(board().active_player).toBe(OPPONENT);
+      await wait(1_000);
+      expect(board().turn_number).toBe(5);
 
       await undoLastAction();
       await wait(10_000);

@@ -1,3 +1,4 @@
+import type { GameState } from "../../adapter/types";
 import { getPlayerId } from "../../hooks/usePlayerId";
 import { effectivePriorityPassingMode } from "../../stores/effectivePriorityPassingMode";
 import { useGameStore } from "../../stores/gameStore";
@@ -9,6 +10,8 @@ import { currentPass, needsBoundPass } from "../../viewmodel/passAdmission";
 import { shouldAutoPass } from "../autoPass";
 import { isAutomaticPassHeld } from "../automaticPassHold";
 import { dispatchAction } from "../dispatch";
+import { canPlayPassiveSeats, passiveSeatsOf, playPassiveSeats } from "../passiveSeats";
+import { isQuickPace } from "../quickWait";
 import { createAIController, type AISeatBinding } from "./aiController";
 import { createStaleStateWatchdog } from "../staleStateWatchdog";
 import type { OpponentController } from "./types";
@@ -41,6 +44,12 @@ export interface GameLoopController {
  */
 const MAX_AUTO_PASS_ATTEMPTS = 3;
 
+/** Whether the next thing to resolve is a triggered ability of the player's own. */
+function resolvesOwnTrigger({ stack }: GameState): boolean {
+  const next = stack.at(-1);
+  return next?.kind.type === "TriggeredAbility" && next.controller === getPlayerId();
+}
+
 export function createGameLoopController(config: GameLoopConfig): GameLoopController {
   // Publish the AI seat bindings to the store so telemetry `game_end` can
   // classify `winner_kind`. Only local "ai" mode starts client-side AI
@@ -55,6 +64,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
   const aiSeatIds =
     config.mode === "ai" ? (config.aiSeats?.map((seat) => seat.playerId) ?? []) : [];
   useGameStore.setState({ aiSeatIds });
+  const passiveSeats = config.mode === "ai" ? passiveSeatsOf(config.aiSeats ?? []) : null;
 
   let active = false;
   let opponentController: OpponentController | null = null;
@@ -148,13 +158,17 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     const { gameState, soloPractice } = useGameStore.getState();
     const stackLen = gameState?.stack?.length ?? 0;
     const speed = usePreferencesStore.getState().animationSpeedMultiplier;
-    // A do-nothing opponent's turn has nothing to watch between its phases, and
-    // there are up to three such turns in a row. Which windows are passed at all
-    // is decided above, by the engine and the player's settings, as ever.
-    const watched = !(soloPractice && gameState && gameState.active_player !== getPlayerId());
-    const beat = Math.max(atLeast, watched ? Math.round(
+    // In solo practice the beat falls away where there is nothing to watch in it.
+    // A do-nothing opponent's turn has nothing between its phases, and there are up
+    // to three such turns in a row. The player's own triggers show what they do as
+    // each resolves. And at the quick pace the short wait after an action is for
+    // what it causes, not for pauses. Which windows are passed at all is decided
+    // above, by the engine and the player's settings, as ever.
+    const unwatched = soloPractice && gameState !== null && (isQuickPace(soloPractice)
+      || gameState.active_player !== getPlayerId() || resolvesOwnTrigger(gameState));
+    const beat = Math.max(atLeast, unwatched ? 0 : Math.round(
       AUTO_PASS_BEAT_MS * pressureMultiplier(effectiveStackPressure(stackLen)) * speed,
-    ) : 0);
+    ));
     autoPassTimeout = setTimeout(() => {
       autoPassTimeout = null;
       if (!active) return;
@@ -177,12 +191,16 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
       // escapes as an unhandled rejection: a P2P guest sitting in auto-pass now
       // rejects on `action_rejected` / `action_failed` / host disconnect AND on
       // the guest adapter's submission timeout (`SUBMISSION_TIMEOUT_MS`).
-      void dispatchAction({ type: "PassPriority" }, getPlayerId(), {
-        automated: true,
-        onCardGestureDrop: () => {
-          if (offered === key && attempts > 0) attempts -= 1;
-        },
-      })
+      const pass = passiveSeats && canPlayPassiveSeats()
+        // The opponents' passes after this one come with it.
+        ? playPassiveSeats(passiveSeats)
+        : dispatchAction({ type: "PassPriority" }, getPlayerId(), {
+          automated: true,
+          onCardGestureDrop: () => {
+            if (offered === key && attempts > 0) attempts -= 1;
+          },
+        });
+      void pass
         .catch(() => undefined)
         .finally(() => {
           submitting = false;

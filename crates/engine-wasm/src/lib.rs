@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use engine::ai_support::{
-    apply_ai_action_proposal, auto_pass_recommended, auto_pass_recommended_for_viewer,
-    end_continuous_effect_offers, legal_actions_for_viewer, legal_actions_full, AiDecisionContract,
-    AiProposalApplication,
+    apply_ai_action_proposal, auto_pass_recommended, end_continuous_effect_offers,
+    legal_actions_full, AiDecisionContract, AiProposalApplication,
 };
 use engine::analysis::deck_signals::{deck_signals, DeckSignals};
 use engine::database::legality::{any_ai_difficulty_is_cedh, validate_cedh_bracket};
@@ -88,6 +87,8 @@ use phase_ai::pod_selection::{
     PodSelectionRequest, TierEnforcement, TierSet,
 };
 use seat_reducer::types::{DeckChoice, DeckResolver, ReducerCtx, SeatMutation, SeatState};
+
+mod passive_seats;
 
 /// Enrich local diagnostic receipts with names already known to the engine.
 /// This remains at the WASM boundary: AI ranking stays state-agnostic, while
@@ -5113,8 +5114,24 @@ struct ViewerTransitionSnapshot<'a> {
 }
 
 fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> LegalActionsResult {
-    let (actions, spell_costs, legal_actions_by_object) = legal_actions_for_viewer(state, viewer);
-    let auto_pass_recommended = auto_pass_recommended_for_viewer(state, viewer, &actions);
+    legal_actions_result(state, state, viewer)
+}
+
+/// The viewer's legal-action result, its presentation read from `filtered`. The
+/// engine derives every part of it from one listing of the legal actions.
+fn legal_actions_result(
+    state: &GameState,
+    filtered: &GameState,
+    viewer: PlayerId,
+) -> LegalActionsResult {
+    let engine::game::interaction::ViewerDecision {
+        actions,
+        spell_costs,
+        legal_actions_by_object,
+        auto_pass_recommended,
+        stuck_diagnostic,
+        interaction: viewer_interaction,
+    } = engine::game::interaction::derive_viewer_decision(state, filtered, viewer);
     let end_continuous_effect_offers = end_continuous_effect_offers(&actions);
     let mana_payment_shortcut_actions =
         engine::ai_support::mana_payment_shortcut_actions(state, &legal_actions_by_object);
@@ -5128,14 +5145,12 @@ fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> Legal
             engine::game::interaction::object_action_payloads(&legal_actions_by_object),
         ),
         // CR 117.1: viewer-scoped sibling — empty for a viewer without action
-        // authority, mirroring `legal_actions_for_viewer` above.
+        // authority, mirroring the viewer's legal actions above.
         activation_block_reasons: object_id_record(
             engine::ai_support::activation_block_reasons_for_viewer(state, viewer),
         ),
-        stuck_diagnostic: engine::ai_support::stuck_decision_diagnostic(state),
-        viewer_interaction: engine::game::interaction::derive_viewer_interaction(
-            state, state, viewer,
-        ),
+        stuck_diagnostic,
+        viewer_interaction,
     }
 }
 
@@ -5144,9 +5159,7 @@ fn viewer_snapshot<'a>(
     filtered: &'a GameState,
     viewer: PlayerId,
 ) -> ViewerSnapshot<'a> {
-    let legal = legal_actions_result_for_viewer(state, viewer);
-    let viewer_interaction =
-        engine::game::interaction::derive_viewer_interaction(state, filtered, viewer);
+    let legal = legal_actions_result(state, filtered, viewer);
     ViewerSnapshot {
         state: engine::game::derived_views::ClientGameStateRef::wrap_filtered(
             state,
@@ -5161,7 +5174,7 @@ fn viewer_snapshot<'a>(
         legal_actions_by_object: legal.legal_actions_by_object,
         activation_block_reasons: legal.activation_block_reasons,
         stuck_diagnostic: legal.stuck_diagnostic,
-        viewer_interaction,
+        viewer_interaction: legal.viewer_interaction,
     }
 }
 
@@ -11719,32 +11732,41 @@ pub fn clear_replay_playback() {
 pub fn get_ai_action_proposal(difficulty: &str, player_id: u8) -> Result<JsValue, JsValue> {
     let ai_difficulty = AiDifficulty::from_label(difficulty);
     with_state_mut(|state| {
-        engine::game::layers::flush_layers(state);
-        // The caller identifies the AI configuration to use, but never the
-        // decision slot. The live prompt is the sole authority for semantic
-        // ownership; this matters when control effects make its authorized
-        // submitter a different player.
-        let Some(semantic_owner) = ai_semantic_owner(state, PlayerId(player_id)) else {
-            return Ok(JsValue::NULL);
-        };
-        let contract = AiDecisionContract::issue(state, semantic_owner);
-        let config =
-            create_config_for_players(ai_difficulty, Platform::Wasm, state.players.len() as u8);
-        let mut rng = rand::rng();
-        let session = ai_session_for(state);
-        let Some(action) =
-            choose_action_with_issued_contract(state, &config, &mut rng, &session, &contract)
+        let Some((contract, action)) =
+            choose_ai_action(state, ai_difficulty, PlayerId(player_id), &mut rand::rng())
         else {
             return Ok(JsValue::NULL);
         };
 
         Ok(mint_ai_action_proposal(
             state,
-            semantic_owner,
+            contract.semantic_owner,
             contract,
             action,
         ))
     })?
+}
+
+/// The action the AI at `difficulty` chooses for `requested_ai`'s decision, and
+/// the contract it was issued under. `None` where that seat has no decision, or
+/// the chooser no answer to it.
+fn choose_ai_action(
+    state: &mut GameState,
+    difficulty: AiDifficulty,
+    requested_ai: PlayerId,
+    rng: &mut impl Rng,
+) -> Option<(AiDecisionContract, GameAction)> {
+    engine::game::layers::flush_layers(state);
+    // The caller identifies the AI configuration to use, but never the
+    // decision slot. The live prompt is the sole authority for semantic
+    // ownership; this matters when control effects make its authorized
+    // submitter a different player.
+    let semantic_owner = ai_semantic_owner(state, requested_ai)?;
+    let contract = AiDecisionContract::issue(state, semantic_owner);
+    let config = create_config_for_players(difficulty, Platform::Wasm, state.players.len() as u8);
+    let session = ai_session_for(state);
+    let action = choose_action_with_issued_contract(state, &config, rng, &session, &contract)?;
+    Some((contract, action))
 }
 
 /// Mint a proposal using the existing tactical floor without entering

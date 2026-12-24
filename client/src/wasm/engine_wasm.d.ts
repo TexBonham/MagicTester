@@ -723,6 +723,18 @@ export function pending_takeback_js(): any;
 export function ping(): string;
 
 /**
+ * Play the steps of the do-nothing `seats`, and the player's recommended
+ * passes, until there is something for the player to see or to decide.
+ *
+ * Returns the outcome of one submission, like [`super::submit_ai_action_proposal`]:
+ * `applied` with the events and log entries of all steps in order, `stale`
+ * where there was nothing to play, or `rejected` where the first step was
+ * refused. A step that fails later leaves the steps before it standing, and
+ * the next call starts at it. Local games only.
+ */
+export function play_passive_seats(seats: Uint8Array, player_passes: any): any;
+
+/**
  * Issue #5468: non-mutating dry-run of `action` for `actor`. Runs the action on
  * a throwaway clone (the live `GAME_STATE` is never touched) and returns the
  * PUBLIC deltas — life-total changes, public-zone object transitions, created
@@ -1085,6 +1097,7 @@ export interface InitOutput {
     readonly maxDeckCopies: (a: number, b: number, c: any) => any;
     readonly pending_takeback_js: () => any;
     readonly ping: () => [number, number];
+    readonly play_passive_seats: (a: number, b: number, c: any) => any;
     readonly preview_action_js: (a: number, b: any) => any;
     readonly preview_interaction_js: (a: number, b: any) => any;
     readonly preview_mana_payment_js: (a: number, b: any) => any;

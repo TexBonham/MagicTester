@@ -1,9 +1,12 @@
 import { vi } from "vitest";
 
 import {
+  AdapterError,
+  AdapterErrorCode,
   nextSnapshotSeq,
   persistedGameStateView,
   runLocalMutationInline,
+  type AiProposalSubmission,
   type EngineAdapter,
   type GameAction,
   type GameEvent,
@@ -13,6 +16,7 @@ import {
   type LocalCaptureWire,
   type LocalCheckpoint,
   type LocalGamePosition,
+  type LocalMutationCommand,
   type LocalMutationResult,
   type PersistedGameState,
   type SubmitResult,
@@ -133,6 +137,9 @@ const goldfishRules: Rules = (state, action, actor) => {
   }
 };
 
+/** Installations so far: like the engine's, each new or restored game has its own. */
+let installations = 0;
+
 /**
  * A browser-local game as `WasmAdapter` serves one: one physical mutation at a time through the real
  * `runLocalMutationInline`, which takes the checkpoint before the action and drops it when the stack is
@@ -140,19 +147,29 @@ const goldfishRules: Rules = (state, action, actor) => {
  */
 export function goldfishEngine(initial: GameState = goldfishBoard()) {
   let live = initial;
+  let installation = "";
+  const install = () => {
+    installations += 1;
+    installation = `goldfish-${installations}`;
+  };
+  install();
+  let crashed = false;
   let revision = 0;
   let passesEverywhere = false;
+  let offered: GameAction[] = [];
   const scripted: Rules[] = [];
 
   /** A pass is recommended on Auto-pass, and wherever the player has nothing to decide: with a spell on the stack, or off their turn. */
   const legalResult = (state: GameState): LegalActionsResult => buildLegalActionsResult({
+    actions: offered,
     autoPassRecommended: state.priority_player === HUMAN && (passesEverywhere || state.stack.length > 0
       || state.active_player !== HUMAN || state.priority_passing_modes?.[HUMAN] === "AutoPass"),
   });
 
-  const position = (): LocalGamePosition => ({ ...mockLocalPosition(live), position: `goldfish:${revision}` });
+  const position = (): LocalGamePosition => ({ ...mockLocalPosition(live, installation), position: `${installation}:${revision}` });
+  /** Each board has a prompt object of its own, as the boards the real engine sends do. */
   const become = (state: GameState) => {
-    live = state;
+    live = { ...state, waiting_for: structuredClone(state.waiting_for) };
     revision += 1;
   };
   const capture = (): LocalCaptureWire => ({
@@ -166,10 +183,43 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     return { status: "applied", result: { events, log_entries: [] } };
   };
 
+  const opponentsLand = { type: "PlayLand" as const, data: { object_id: OPPONENT_LAND, card_id: OPPONENT_LAND } };
+
+  /**
+   * `play_passive_seats` with these rules: the opponent's play, and the player's recommended passes,
+   * until the stack changes, the player has to decide, or their own turn has come.
+   */
+  const playSeats = (
+    { seats, playerPasses }: Extract<LocalMutationCommand, { kind: "seats" }>,
+  ): AiProposalSubmission => {
+    const beganOnTurn = live.turn_number;
+    const played: SubmitResult[] = [];
+    const nextAction = (): GameAction | null => {
+      if (seats.includes(live.priority_player)) return opponentsLand;
+      const ownTurnCame = live.active_player === HUMAN && live.turn_number !== beganOnTurn;
+      return playerPasses === "whereRecommended" && !ownTurnCame && legalResult(live).autoPassRecommended
+        ? { type: "PassPriority" } : null;
+    };
+    for (let action = nextAction(); action; action = nextAction()) {
+      const { stack } = live;
+      played.push(play(action, live.priority_player).result);
+      if (live.stack.length !== stack.length) break;
+    }
+    return played.length === 0 ? { status: "stale", reason: "nothing_to_play" } : {
+      status: "applied",
+      result: { events: played.flatMap(({ events }) => events), log_entries: played.flatMap(({ log_entries }) => log_entries ?? []) },
+    };
+  };
+  const passiveSeats = vi.fn(playSeats);
+
+  /** What a request waits for before it reaches the engine: nothing, or the answer to the one before it. */
+  let busy: Promise<void> = Promise.resolve();
+
   const mutateLocal = vi.fn<NonNullable<EngineAdapter["mutateLocal"]>>(async (request, admission) => {
     if (!admission.admit()) throw new Error("the game moved on before this action was sent");
     admission.posted();
-    const wire = runLocalMutationInline(request, {
+    await busy;
+    const run = () => runLocalMutationInline(request, {
       position,
       capture,
       snapshot: (localPosition) => ({ state: live, legalResult: legalResult(live), localPosition }),
@@ -178,7 +228,15 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
       interaction: (actor) => play({ type: "ChooseOption", data: { choice: "answer" } }, actor),
       proposal: ({ action, actor }) => play(action, actor),
       contest: () => { throw new Error("a goldfish game has no contest"); },
+      seats: passiveSeats,
     });
+    let wire: ReturnType<typeof run>;
+    try {
+      wire = run();
+    } catch (error) {
+      admission.failed(true);
+      throw error;
+    }
     let receipt: LocalMutationResult;
     if (wire.kind === "notApplied") {
       receipt = wire;
@@ -212,12 +270,17 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     }),
     // As the engine's rewind does, this keeps the live priority modes (`carry_priority_preferences_from`).
     undoToCheckpoint: vi.fn(async ({ state }: LocalCheckpoint) => {
+      await busy;
       const restored = persistedGameStateView(JSON.parse(JSON.stringify(state)) as PersistedGameState);
       become({ ...restored, priority_passing_modes: live.priority_passing_modes });
       return { status: "restored" as const };
     }),
+    // Without a saved game this only asks for the live one, which a crash has lost.
     resumeLocalGame: vi.fn(async (saved: PersistedGameState | null) => {
-      if (saved) become(persistedGameStateView(saved));
+      if (!saved) return crashed ? { kind: "failed" as const } : { kind: "current" as const, snapshot: await snapshot() };
+      crashed = false;
+      install();
+      become(persistedGameStateView(saved));
       return {
         kind: "installed" as const,
         result: {
@@ -232,15 +295,32 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
       token: `land-${revision}`,
       semanticOwner: OPPONENT,
       actor: OPPONENT,
-      action: { type: "PlayLand" as const, data: { object_id: OPPONENT_LAND, card_id: OPPONENT_LAND } },
+      action: opponentsLand,
     } : null)),
   });
 
   return {
     adapter,
     mutateLocal,
+    /** The engine's side of a call for the do-nothing opponents. */
+    passiveSeats,
+    /** The engine crashes: use it as its answer. The live game is lost until a saved one is put back. */
+    crash: (): never => {
+      crashed = true;
+      throw new AdapterError(AdapterErrorCode.ENGINE_PANIC, "The engine crashed", true, "a panic message");
+    },
+    /** Change the engine's game, inside an answer that a test gives for it. */
+    become: (change: (state: GameState) => GameState) => { become(change(live)); },
+    /** The engine is at work until the returned function is called; what is sent meanwhile waits for it, in order. */
+    keepBusy: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      busy = promise;
+      return resolve;
+    },
     /** The next action does this instead of what the rules say. */
     scriptNext: (rules: Rules) => { scripted.push(rules); },
+    /** From the next board on, these are the player's legal actions. */
+    offer: (...actions: GameAction[]) => { offered = actions; },
     /** From the next board on, a pass is recommended at every decision, as after the player gives up their stops. */
     recommendPassEverywhere: () => { passesEverywhere = true; },
     /** The game the engine holds, whatever the store shows. */
