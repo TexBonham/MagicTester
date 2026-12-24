@@ -17,14 +17,19 @@ use engine::game::scheduled_events::{
     check_event_card, event_of, mode_reach, resolve_events, unplayable_event_cards, EventCardCheck,
     Reach,
 };
-use engine::types::actions::{AlternativeCastDecision, GameAction};
+use engine::types::ability::TargetRef;
+use engine::types::actions::{AlternativeCastDecision, GameAction, ResolveAllScope};
 use engine::types::format::FormatConfig;
-use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::game_state::{
+    AutoPassRequest, CastPaymentMode, GameState, StackEntryKind, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
-use engine::types::scheduled_event::{EventAim, EventFace, EventStage, ScheduledEventRequest};
+use engine::types::scheduled_event::{
+    EventAim, EventFace, EventStage, EventTiming, ScheduledEventRequest,
+};
 use engine::types::zones::Zone;
 
 use super::support::{restore, save, shared_card_db};
@@ -47,6 +52,15 @@ fn event(after_turn: u32, card: &str, aim: EventAim) -> ScheduledEventRequest {
         after_turn,
         card: card.to_string(),
         aim,
+        timing: EventTiming::OwnTurn,
+    }
+}
+
+/// An event that answers a spell of the player's: their commander, or the next one.
+fn answer(after_turn: u32, card: &str, aim: EventAim) -> ScheduledEventRequest {
+    ScheduledEventRequest {
+        timing: EventTiming::InResponse,
+        ..event(after_turn, card, aim)
     }
 }
 
@@ -651,6 +665,7 @@ fn events_of_one_turn_come_in_order() {
             face: EventFace::Front,
             cast,
             x,
+            answers: None,
             turn: 1
         }
     );
@@ -788,6 +803,7 @@ fn only_the_view_reaches_the_app() {
         after_turn,
         card_name: card.to_string(),
         aim,
+        timing: EventTiming::OwnTurn,
         status,
     };
     let expected = ScheduledEventsView {
@@ -902,7 +918,7 @@ fn events_come_with_the_deck_list() {
 
 #[test]
 fn event_cards_are_checked() {
-    let check = |name: &str| check_event_card(db(), name);
+    let check = |name: &str| check_event_card(db(), name, EventTiming::OwnTurn);
     assert_eq!(check("Wrath of God"), EventCardCheck::Ready);
     assert_eq!(check("Swords to Plowshares"), EventCardCheck::Ready);
     assert_eq!(check("Naturalize"), EventCardCheck::Ready);
@@ -959,4 +975,405 @@ fn the_player_is_never_the_caster() {
     let last_try = stage(&runner, 0);
     to_main_phase_of(&mut runner, P0);
     assert_eq!(stage(&runner, 0), last_try);
+}
+
+/// `P1` holds priority, and what is on top of the stack is not for the event to answer.
+fn assert_draws_nothing(runner: &GameRunner, what: &str) {
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P1 },
+        "{what}"
+    );
+    assert!(!runner.state().stack.is_empty(), "{what}");
+    assert_eq!(stage(runner, 0), NEVER_TRIED, "{what}");
+}
+
+fn pass(runner: &mut GameRunner) {
+    runner
+        .act(GameAction::PassPriority)
+        .expect("whoever has priority can pass");
+}
+
+/// The player casts `spell`, which has no choices to make, and passes.
+fn cast_and_pass(runner: &mut GameRunner, spell: ObjectId) {
+    runner.cast(spell).commit();
+    pass(runner);
+}
+
+fn until_resolved(runner: &mut GameRunner) {
+    pass_until(runner, |state| {
+        state.stack.is_empty() && matches!(state.waiting_for, WaitingFor::Priority { .. })
+    });
+}
+
+/// The spell a dealt or played event answers.
+fn answered(runner: &GameRunner, index: usize) -> Option<ObjectId> {
+    match stage(runner, index) {
+        EventStage::Dealt { answers, .. } | EventStage::Played { answers, .. } => answers,
+        EventStage::Waiting { .. } => None,
+    }
+}
+
+/// `P0`'s first turn, with its one-mana commander still to be cast and one Plains.
+fn commander_to_cast(players: u8) -> (GameScenario, ObjectId) {
+    let mut scenario = table(players);
+    let commander = scenario.add_real_card(P0, "Isamaru, Hound of Konda", Zone::Hand, db());
+    scenario.with_commander(commander);
+    scenario.add_basic_land(P0, ManaColor::White);
+    (scenario, commander)
+}
+
+#[test]
+fn a_counterspell_waits_for_the_commander() {
+    let (mut scenario, commander) = commander_to_cast(2);
+    let memnite = scenario.add_real_card(P0, "Memnite", Zone::Hand, db());
+    let mut runner = start(scenario, &[answer(1, "Counterspell", EventAim::Commander)]);
+
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), NEVER_TRIED, "not on its own turn");
+    to_main_phase_of(&mut runner, P0);
+    assert_eq!(runner.state().players[0].turns_taken, 2);
+    cast_and_pass(&mut runner, memnite);
+    assert_draws_nothing(&runner, "another spell");
+    until_resolved(&mut runner);
+    assert!(runner.state().battlefield.contains(&memnite));
+
+    cast_and_pass(&mut runner, commander);
+    let (caster, card, cast, _) = dealt(&runner, 0);
+    assert_eq!((caster, cast), (P1, AlternativeCastDecision::Normal));
+    assert_eq!(answered(&runner, 0), Some(commander));
+    assert_eq!(runner.state().objects[&card].name, "Counterspell");
+    assert_eq!(pool(runner.state(), P1), mana(&[(ManaType::Blue, 2)]));
+
+    announce(&mut runner, card);
+    assert_eq!(answered(&runner, 0), Some(commander));
+    assert!(pool(runner.state(), P1).is_empty());
+    let view = derive_views(runner.state(), Some(P0))
+        .scheduled_events
+        .expect("the player sees the events");
+    assert_eq!(
+        view.events,
+        [ScheduledEventView {
+            after_turn: 1,
+            card_name: "Counterspell".to_string(),
+            aim: EventAim::Commander,
+            timing: EventTiming::InResponse,
+            status: EventStatus::Played { turn: 2 },
+        }]
+    );
+}
+
+#[test]
+fn it_is_not_early() {
+    let on_turn_one = |after_turn| {
+        let (scenario, commander) = commander_to_cast(2);
+        let events = [answer(after_turn, "Counterspell", EventAim::Commander)];
+        let mut runner = start(scenario, &events);
+        cast_and_pass(&mut runner, commander);
+        runner
+    };
+    assert_draws_nothing(&on_turn_one(1), "the turn is not over yet");
+    dealt(&on_turn_one(0), 0);
+}
+
+#[test]
+fn it_answers_the_next_spell() {
+    let mut scenario = table(2);
+    let land = scenario.add_land_to_hand(P0, "Plains").as_basic().id();
+    let pyromancer = scenario.add_real_card(P0, "Prodigal Pyromancer", Zone::Battlefield, db());
+    let spells =
+        ["Memnite", "Ornithopter"].map(|card| scenario.add_real_card(P0, card, Zone::Hand, db()));
+    let mut runner = start(scenario, &[answer(0, "Counterspell", EventAim::BestTarget)]);
+
+    let card_id = runner.state().objects[&land].card_id;
+    for action in [
+        GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        },
+        GameAction::ActivateAbility {
+            source_id: pyromancer,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        },
+        GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P1)),
+        },
+    ] {
+        runner.act(action).expect("a land and an ability");
+    }
+    pass(&mut runner);
+    assert_draws_nothing(&runner, "an ability");
+    until_resolved(&mut runner);
+
+    cast_and_pass(&mut runner, spells[0]);
+    let card = dealt(&runner, 0).1;
+    announce(&mut runner, card);
+    until_resolved(&mut runner);
+    assert_eq!(runner.state().objects[&spells[0]].zone, Zone::Graveyard);
+
+    let played = stage(&runner, 0);
+    cast_and_pass(&mut runner, spells[1]);
+    assert_eq!(runner.state().stack.len(), 1);
+    assert_eq!(stage(&runner, 0), played, "one spell only");
+    assert!(!holds(runner.state(), P1, "Counterspell"));
+}
+
+/// A failed try does not hold back a later spell of the same turn.
+#[test]
+fn a_card_that_cannot_target_it_waits() {
+    let (scenario, commander) = commander_to_cast(2);
+    let mut runner = start(scenario, &[answer(0, "Negate", EventAim::Commander)]);
+    cast_and_pass(&mut runner, commander);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    assert!(!holds(runner.state(), P1, "Negate"));
+    assert!(pool(runner.state(), P1).is_empty());
+
+    let mut scenario = table(2);
+    let memnite = scenario.add_real_card(P0, "Memnite", Zone::Hand, db());
+    let ring = scenario.add_real_card(P0, "Sol Ring", Zone::Hand, db());
+    scenario.add_basic_land(P0, ManaColor::White);
+    let mut runner = start(scenario, &[answer(0, "Negate", EventAim::BestTarget)]);
+    cast_and_pass(&mut runner, memnite);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    until_resolved(&mut runner);
+    cast_and_pass(&mut runner, ring);
+    dealt(&runner, 0);
+    assert_eq!(answered(&runner, 0), Some(ring));
+}
+
+/// Guttersnipe: "Whenever you cast an instant or sorcery spell, this creature deals 2 damage to
+/// each opponent."
+#[test]
+fn triggers_go_first() {
+    let mut scenario = table(2);
+    scenario.add_real_card(P0, "Guttersnipe", Zone::Battlefield, db());
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+    scenario.add_basic_land(P0, ManaColor::Red);
+    let mut runner = start(scenario, &[answer(0, "Counterspell", EventAim::BestTarget)]);
+    runner.cast(bolt).target_player(P1).commit();
+    pass(&mut runner);
+    assert_eq!(runner.state().stack.len(), 2);
+    assert_draws_nothing(&runner, "the trigger is above the spell");
+
+    pass_until(&mut runner, |state| {
+        state.stack.len() == 1 && state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+    dealt(&runner, 0);
+    assert_eq!(answered(&runner, 0), Some(bolt));
+}
+
+/// Empty the Warrens has storm: its copy goes above it, and nobody cast that one.
+#[test]
+fn a_copy_of_a_spell_draws_nothing() {
+    let mut scenario = table(2);
+    let memnite = scenario.add_real_card(P0, "Memnite", Zone::Hand, db());
+    let warrens = scenario.add_real_card(P0, "Empty the Warrens", Zone::Hand, db());
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
+    let mut runner = start(scenario, &[]);
+    runner.cast(memnite).resolve();
+    let events = [answer(0, "Counterspell", EventAim::BestTarget)];
+    runner.state_mut().scheduled_events = resolve_events(db(), &events).into_iter().collect();
+
+    runner.cast(warrens).commit();
+    pass_until(&mut runner, |state| {
+        state.stack.len() == 2
+            && state
+                .stack
+                .iter()
+                .all(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+            && state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+    assert_draws_nothing(&runner, "a copy");
+    pass_until(&mut runner, |state| {
+        state.stack.len() == 1 && state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+    dealt(&runner, 0);
+    assert_eq!(answered(&runner, 0), Some(warrens));
+}
+
+/// Three opponents, and the player casts on the second one's turn: that one has priority before
+/// the opponent whose turn comes after the player's.
+#[test]
+fn the_next_opponent_in_turn_order_answers() {
+    let mut scenario = table(4);
+    scenario.add_real_card(P0, "Guttersnipe", Zone::Battlefield, db());
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+    scenario.add_basic_land(P0, ManaColor::Red);
+    let mut runner = start(scenario, &[answer(1, "Counterspell", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P2);
+    pass_until(&mut runner, |state| {
+        state.waiting_for == WaitingFor::Priority { player: P0 }
+    });
+    runner.cast(bolt).target_player(P3).commit();
+    for player in [P2, P3] {
+        pass_until(&mut runner, |state| {
+            state.stack.len() == 1 && state.waiting_for == WaitingFor::Priority { player }
+        });
+        assert_eq!(stage(&runner, 0), NEVER_TRIED);
+    }
+    pass_until(&mut runner, |state| {
+        state.waiting_for == WaitingFor::Priority { player: P1 }
+    });
+    assert_eq!(dealt(&runner, 0).0, P1);
+}
+
+/// On the opponent's own turn it has priority again after the spell: the card is gone by then.
+#[test]
+fn an_uncast_answer_goes_away() {
+    let mut scenario = table(2);
+    scenario.add_real_card(P0, "Upwelling", Zone::Battlefield, db());
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+    scenario.add_basic_land(P0, ManaColor::Red);
+    let mut runner = start(scenario, &[answer(1, "Counterspell", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    pass(&mut runner);
+    runner.cast(bolt).target_player(P1).commit();
+    pass(&mut runner);
+    let card = dealt(&runner, 0).1;
+
+    pass(&mut runner);
+    let state = runner.state();
+    assert!(state.stack.is_empty());
+    assert_eq!(state.waiting_for, WaitingFor::Priority { player: P1 });
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+    assert!(!state.objects.contains_key(&card));
+    assert!(pool(state, P1).is_empty());
+}
+
+/// "Resolve all" and "until the stack is empty" pass for an opponent that has nothing to do,
+/// which the one about to be dealt a card only seems to be.
+#[test]
+fn passing_over_the_whole_stack_does_not_skip_it() {
+    for everything in [
+        GameAction::BeginResolveAll {
+            max_resolutions: 0,
+            scope: ResolveAllScope::Own,
+        },
+        GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilStackEmpty,
+        },
+    ] {
+        let (scenario, commander) = commander_to_cast(4);
+        let mut runner = start(scenario, &[answer(0, "Counterspell", EventAim::Commander)]);
+        runner.cast(commander).commit();
+        runner
+            .act(everything.clone())
+            .expect("the player can pass over the stack");
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P1 },
+            "{everything:?}"
+        );
+        let card = dealt(&runner, 0).1;
+        announce(&mut runner, card);
+        pass_until(&mut runner, |state| {
+            state.waiting_for == WaitingFor::Priority { player: P0 }
+        });
+        assert_eq!(runner.state().stack.len(), 2, "the player can answer it");
+    }
+}
+
+/// Trial // Error: only the second half counters a spell, and only a multicolored one.
+#[test]
+fn the_other_half_of_a_card_can_be_the_answer() {
+    let against = |card: &str, colors: &[ManaColor]| {
+        let mut scenario = table(2);
+        let spell = scenario.add_real_card(P0, card, Zone::Hand, db());
+        for color in colors {
+            scenario.add_basic_land(P0, *color);
+        }
+        let mut runner = start(scenario, &[answer(0, "Trial", EventAim::BestTarget)]);
+        runner.cast(spell).target_player(P1).commit();
+        pass(&mut runner);
+        runner
+    };
+    let runner = against("Lightning Bolt", &[ManaColor::Red]);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+
+    let runner = against("Lightning Helix", &[ManaColor::Red, ManaColor::White]);
+    assert_eq!(dealt_face(&runner, 0), EventFace::Other);
+    assert_eq!(
+        pool(runner.state(), P1),
+        mana(&[(ManaType::Blue, 1), (ManaType::Black, 1)])
+    );
+}
+
+#[test]
+fn cards_are_checked_for_their_timing() {
+    use EventCardCheck::{CannotAnswerSpells, CannotBeCast, MayPlayWrongly, Ready, Unknown};
+    let expected = [
+        ("Counterspell", Ready),
+        ("Mana Leak", Ready),
+        ("Negate", Ready),
+        // One of its modes counters a spell.
+        ("Cryptic Command", Ready),
+        // "Return target spell or creature to its owner's hand."
+        ("Unsubstantiate", Ready),
+        // It answers a spell, but the engine doesn't know all of its discounts.
+        ("Geistlight Snare", MayPlayWrongly),
+        ("Wrath of God", CannotAnswerSpells),
+        ("Swords to Plowshares", CannotAnswerSpells),
+        // It counters an ability.
+        ("Stifle", CannotAnswerSpells),
+        ("Rath of God", Unknown),
+        ("Bojuka Bog", CannotBeCast),
+    ];
+    let checked =
+        expected.map(|(name, _)| (name, check_event_card(db(), name, EventTiming::InResponse)));
+    assert_eq!(checked, expected);
+
+    let requests = ["Counterspell", "Wrath of God"].map(|card| {
+        [
+            event(3, card, EventAim::BestTarget),
+            answer(3, card, EventAim::BestTarget),
+        ]
+    });
+    assert_eq!(
+        unplayable_event_cards(db(), requests.as_flattened()),
+        ["Counterspell", "Wrath of God"],
+        "each in one of its two rows"
+    );
+}
+
+/// The timing and the answered spell are saved, and left out for an event on its own turn.
+#[test]
+fn the_timing_is_saved() {
+    let own = event(3, "Wrath of God", EventAim::BestTarget);
+    let json = serde_json::json!({ "after_turn": 3, "card": "Wrath of God", "aim": "BestTarget" });
+    assert_eq!(serde_json::to_value(&own).unwrap(), json);
+    assert_eq!(
+        serde_json::from_value::<ScheduledEventRequest>(json).unwrap(),
+        own
+    );
+    let counter = answer(0, "Counterspell", EventAim::Commander);
+    let json = serde_json::json!({
+        "after_turn": 0, "card": "Counterspell", "aim": "Commander", "timing": "InResponse"
+    });
+    assert_eq!(serde_json::to_value(&counter).unwrap(), json);
+    assert_eq!(
+        serde_json::from_value::<ScheduledEventRequest>(json).unwrap(),
+        counter
+    );
+
+    let mut runner = start(table(2), &[event(1, "Wrath of God", EventAim::BestTarget)]);
+    to_main_phase_of(&mut runner, P1);
+    let saved = serde_json::to_value(&runner.state().scheduled_events[0]).unwrap();
+    assert_eq!(saved["stage"]["type"], "Dealt");
+    assert_eq!(saved.get("timing"), None);
+    assert_eq!(saved["stage"].get("answers"), None);
+
+    let (scenario, commander) = commander_to_cast(2);
+    let mut runner = start(scenario, &[counter]);
+    cast_and_pass(&mut runner, commander);
+    let mut restored = GameRunner::from_state(restore(&save(&runner)).expect("the save loads"));
+    assert_eq!(
+        restored.state().scheduled_events,
+        runner.state().scheduled_events
+    );
+    let card = dealt(&restored, 0).1;
+    announce(&mut restored, card);
+    assert!(matches!(stage(&restored, 0), EventStage::Played { .. }));
 }

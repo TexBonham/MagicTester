@@ -2708,7 +2708,9 @@ mod tests {
         use crate::types::actions::AlternativeCastDecision;
         use crate::types::game_state::{DebugCardEntrySource, OutsideGameFaces};
         use crate::types::identifiers::ObjectId;
-        use crate::types::scheduled_event::{EventAim, EventFace, EventStage, ScheduledEvent};
+        use crate::types::scheduled_event::{
+            EventAim, EventFace, EventStage, EventTiming, ScheduledEvent,
+        };
 
         let mut state = GameState::new_two_player(42);
         state.deck_pools = (0..2u8)
@@ -2720,6 +2722,7 @@ mod tests {
         state.scheduled_events.push_back(ScheduledEvent {
             after_turn: 3,
             aim: EventAim::Commander,
+            timing: EventTiming::InResponse,
             card: std::sync::Arc::new(DebugCardEntrySource {
                 face: basic_land("Plains"),
                 back_face: None,
@@ -2731,6 +2734,7 @@ mod tests {
                 face: EventFace::Front,
                 cast: AlternativeCastDecision::Normal,
                 x: 3,
+                answers: Some(ObjectId(8)),
                 turn: 3,
             },
         });
@@ -2741,7 +2745,10 @@ mod tests {
 
         assert_eq!(next.scheduled_events.len(), 1);
         let event = &next.scheduled_events[0];
-        assert_eq!((event.after_turn, event.aim), (3, EventAim::Commander));
+        assert_eq!(
+            (event.after_turn, event.aim, event.timing),
+            (3, EventAim::Commander, EventTiming::InResponse)
+        );
         assert_eq!(event.card, state.scheduled_events[0].card);
         assert_eq!(
             event.stage,

@@ -75,6 +75,7 @@ use engine::types::interaction::{
 };
 use engine::types::mana::ManaCost;
 use engine::types::match_config::{MatchConfig, MatchType};
+use engine::types::scheduled_event::EventTiming;
 use engine::types::{
     ActionRejection, ActionRejectionCode, GameAction, GameState, PlayerId, ReplayHeader, ReplayLog,
 };
@@ -1637,10 +1638,13 @@ pub fn canonical_card_names(names: JsValue) -> Result<JsValue, JsValue> {
     })
 }
 
-/// Whether the named card can be a scheduled event of a solo game: an
-/// `EventCardCheck` as a plain string. Errors if the card database is not loaded.
+/// Whether the named card can be a scheduled event of a solo game that comes at
+/// `timing`, an `EventTiming`: an `EventCardCheck` as a plain string. Errors if
+/// the card database is not loaded or there is no such timing.
 #[wasm_bindgen]
-pub fn check_scheduled_event_card(name: &str) -> Result<JsValue, JsValue> {
+pub fn check_scheduled_event_card(name: &str, timing: JsValue) -> Result<JsValue, JsValue> {
+    let timing: EventTiming = serde_wasm_bindgen::from_value(timing)
+        .map_err(|e| JsValue::from_str(&format!("Invalid event timing: {e}")))?;
     CARD_DB.with(|cell| {
         let db = cell.borrow();
         let Some(db) = db.as_ref() else {
@@ -1648,7 +1652,7 @@ pub fn check_scheduled_event_card(name: &str) -> Result<JsValue, JsValue> {
                 "Card database not loaded. Call load_card_database first.",
             ));
         };
-        Ok(to_js(&check_event_card(db, name)))
+        Ok(to_js(&check_event_card(db, name, timing)))
     })
 }
 
@@ -16084,7 +16088,7 @@ mod deck_list_seat_validation_tests {
         let db = CardDatabase::from_integration_fixture_typing_faces_on_read().unwrap();
         let previous = CARD_DB.with(|cell| cell.replace(Some(Arc::new(db))));
         clear_game_state();
-        let initialize = |event_cards: &[&str]| {
+        let initialize = |timing: EventTiming, event_cards: &[&str]| {
             let seat = || seat_with_commander(n_plains(99), "Isamaru, Hound of Konda");
             initialize_game_inner(
                 Some(Ok(DeckList {
@@ -16094,6 +16098,7 @@ mod deck_list_seat_validation_tests {
                             after_turn: 7,
                             card: card.to_string(),
                             aim: EventAim::BestTarget,
+                            timing,
                         })
                         .collect(),
                     ..two_seat_list(seat(), seat())
@@ -16109,7 +16114,8 @@ mod deck_list_seat_validation_tests {
             )
         };
 
-        let error = initialize(&["Wrath of God", "Rath of God", "Bojuka Bog", "Counterspell"])
+        let cards = ["Wrath of God", "Rath of God", "Bojuka Bog", "Counterspell"];
+        let error = initialize(EventTiming::OwnTurn, &cards)
             .expect_err("three of the four can never be cast as events");
         assert_eq!(
             error["reasons"],
@@ -16120,12 +16126,25 @@ mod deck_list_seat_validation_tests {
             ])
         );
         assert!(!game_state_present());
-
-        initialize(&["Wrath of God"]).expect("a card that can be cast starts the game");
+        let error = initialize(EventTiming::InResponse, &["Counterspell", "Wrath of God"])
+            .expect_err("a board wipe can't answer a spell");
         assert_eq!(
-            with_installed_state(|state| state.scheduled_events.len()),
-            Ok(1)
+            error["reasons"],
+            serde_json::json!(["Can't be an event: Wrath of God"])
         );
+        assert!(!game_state_present());
+
+        for (timing, card) in [
+            (EventTiming::OwnTurn, "Wrath of God"),
+            (EventTiming::InResponse, "Counterspell"),
+        ] {
+            initialize(timing, &[card]).expect("a card that can be cast starts the game");
+            assert_eq!(
+                with_installed_state(|state| state.scheduled_events[0].timing),
+                Ok(timing)
+            );
+            clear_game_state();
+        }
         clear_game_state();
         CARD_DB.with(|cell| *cell.borrow_mut() = previous);
     }

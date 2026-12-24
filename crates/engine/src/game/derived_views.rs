@@ -68,7 +68,7 @@ use crate::types::keywords::{Keyword, KeywordKind};
 use crate::types::layers::Layer;
 use crate::types::mana::{ManaCost, ManaPipId, ManaPool, PaymentContext};
 use crate::types::player::PlayerId;
-use crate::types::scheduled_event::{EventAim, EventStage};
+use crate::types::scheduled_event::{EventAim, EventStage, EventTiming};
 use crate::types::statics::{StaticMode, StaticModeKind};
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -767,6 +767,8 @@ pub struct ScheduledEventView {
     pub after_turn: u32,
     pub card_name: String,
     pub aim: EventAim,
+    #[serde(default, skip_serializing_if = "EventTiming::is_own_turn")]
+    pub timing: EventTiming,
     pub status: EventStatus,
 }
 
@@ -4064,6 +4066,7 @@ fn scheduled_events_view(
             after_turn: event.after_turn,
             card_name: event.card.face.name.clone(),
             aim: event.aim,
+            timing: event.timing,
             status: match event.stage {
                 EventStage::Waiting {
                     last_tried_turn: Some(_),

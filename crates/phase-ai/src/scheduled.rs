@@ -2,9 +2,9 @@
 //!
 //! `engine::game::scheduled_events` puts a real card in an opponent's hand, with
 //! the mana to cast it. That is a practice tool, not a rule of Magic, and so is
-//! this: the opponent casts the card at once and aims it at the player. Whatever
-//! the event leaves open is up to the Medium bot, also for an opponent that
-//! otherwise does nothing.
+//! this: the opponent casts the card at once and aims it at the player, or at the
+//! player's spell that it answers. Whatever the event leaves open is up to the
+//! Medium bot, also for an opponent that otherwise does nothing.
 
 use engine::ai_support::{AiDecisionContract, CandidateAction, FilterPipeline};
 use engine::game::scheduled_events::{event_of, is_players_commander, mode_reach, Reach, PLAYER};
@@ -14,7 +14,7 @@ use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastOfferKind, GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::player::PlayerId;
-use engine::types::scheduled_event::{EventAim, EventFace, EventStage};
+use engine::types::scheduled_event::{EventAim, EventFace, EventStage, EventTiming};
 
 use crate::config::{create_config_for_players, AiConfig, AiDifficulty, Platform};
 
@@ -81,6 +81,8 @@ struct EventCast {
     face: EventFace,
     cast: AlternativeCastDecision,
     x: u32,
+    /// The player's spell it answers.
+    answers: Option<ObjectId>,
 }
 
 impl EventCast {
@@ -94,6 +96,7 @@ impl EventCast {
                 face,
                 cast,
                 x,
+                answers,
                 ..
             }
             | EventStage::Played {
@@ -101,6 +104,7 @@ impl EventCast {
                 face,
                 cast,
                 x,
+                answers,
                 ..
             } => (caster == seat).then_some(Self {
                 card,
@@ -108,13 +112,14 @@ impl EventCast {
                 face,
                 cast,
                 x,
+                answers,
             }),
         }
     }
 }
 
 /// Cast the event card in the seat's hand. If the engine refuses that, or the
-/// cast was taken back before, pass: the event waits for the next turn.
+/// cast was taken back before, pass: the event waits for its next moment.
 fn cast_dealt_card(state: &GameState, contract: &AiDecisionContract) -> Option<GameAction> {
     let dealt = state
         .scheduled_events
@@ -258,6 +263,8 @@ enum TargetWorth {
     PlayersNonland(u32),
     /// Only for an event about the commander.
     PlayersCommander,
+    /// Only for an event that answers it.
+    AnsweredSpell,
 }
 
 impl TargetWorth {
@@ -298,6 +305,9 @@ fn best_target(
     event: &EventCast,
 ) -> Option<GameAction> {
     let worth = |action: &GameAction| match action {
+        GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(id)),
+        } if event.answers == Some(*id) => Some(TargetWorth::AnsweredSpell),
         GameAction::ChooseTarget {
             target: Some(target),
         } => Some(TargetWorth::of(
@@ -354,8 +364,9 @@ fn open_answers(state: &GameState, contract: &AiDecisionContract) -> AiDecisionC
 }
 
 /// Drop the choices with more modes that can't hit what the event of `card` is
-/// aimed at than the card forces, usually none. An event about the commander
-/// also needs a mode that can hit it, if the card has one.
+/// aimed at than the card forces, usually none. An event about the commander or
+/// about the spell it answers also needs a mode that can hit it, if the card has
+/// one.
 fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<CandidateAction>) {
     let reach = mode_reach(state, card);
     let modes = |candidate: &CandidateAction, wanted: Reach| match &candidate.action {
@@ -367,9 +378,10 @@ fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<C
         ),
         _ => None,
     };
-    let is_about_the_commander =
-        event_of(state, card).is_some_and(|event| event.aim == EventAim::Commander);
-    if is_about_the_commander && reach.contains(&Reach::Hits) {
+    let has_one_mark = event_of(state, card).is_some_and(|event| {
+        event.aim == EventAim::Commander || event.timing == EventTiming::InResponse
+    });
+    if has_one_mark && reach.contains(&Reach::Hits) {
         candidates.retain(|candidate| modes(candidate, Reach::Hits) != Some(0));
     }
     let fewest = candidates
@@ -401,7 +413,9 @@ mod tests {
     use engine::types::mana::ManaColor;
     use engine::types::phase::Phase;
     use engine::types::player::PlayerId;
-    use engine::types::scheduled_event::{EventAim, EventStage, ScheduledEventRequest};
+    use engine::types::scheduled_event::{
+        EventAim, EventStage, EventTiming, ScheduledEventRequest,
+    };
     use engine::types::zones::Zone;
     use rand::rngs::SmallRng;
     use rand::SeedableRng;
@@ -426,12 +440,16 @@ mod tests {
         create_config(difficulty, Platform::Native).into_measurement(SEED)
     }
 
-    /// The player's main phase, with cards to draw for both.
+    /// The player's main phase against one opponent, with cards to draw for both.
     fn table() -> GameScenario {
-        let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 2, 42);
+        table_of(2)
+    }
+
+    fn table_of(players: u8) -> GameScenario {
+        let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), players, 42);
         scenario.at_phase(Phase::PreCombatMain);
-        for player in [P0, P1] {
-            scenario.with_library_top(player, &["Filler"; 12]);
+        for player in 0..players {
+            scenario.with_library_top(PlayerId(player), &["Filler"; 12]);
         }
         scenario
     }
@@ -448,24 +466,50 @@ mod tests {
 
     /// The board on the player's turn `after_turn`, with `card` to come right after it.
     fn start(scenario: GameScenario, after_turn: u32, card: &str, aim: EventAim) -> GameRunner {
-        let mut runner = scenario.build();
         let request = ScheduledEventRequest {
             after_turn,
             card: card.to_string(),
             aim,
+            timing: EventTiming::OwnTurn,
         };
+        start_with(scenario, after_turn, request)
+    }
+
+    /// The board on the player's first turn, with `card` to answer a spell from then on.
+    fn start_to_answer(scenario: GameScenario, card: &str, aim: EventAim) -> GameRunner {
+        let request = ScheduledEventRequest {
+            after_turn: 0,
+            card: card.to_string(),
+            aim,
+            timing: EventTiming::InResponse,
+        };
+        start_with(scenario, 1, request)
+    }
+
+    fn start_with(
+        scenario: GameScenario,
+        own_turn: u32,
+        request: ScheduledEventRequest,
+    ) -> GameRunner {
+        let mut runner = scenario.build();
         let state = runner.state_mut();
-        state.players[0].turns_taken = after_turn;
-        state.scheduled_events = resolve_events(db(), &[request]).into_iter().collect();
-        assert_eq!(state.scheduled_events.len(), 1, "{card} is in the fixture");
+        state.players[0].turns_taken = own_turn;
+        state.scheduled_events = resolve_events(db(), std::slice::from_ref(&request))
+            .into_iter()
+            .collect();
+        assert_eq!(state.scheduled_events.len(), 1, "{request:?}: no such card");
         runner
     }
 
-    /// Play on until `done`, looking after every action. The opponent is the do-nothing bot;
+    /// Play on until `done`, looking after every action. The opponents are the do-nothing bot;
     /// the player passes, declares nothing and leaves a commander where it went.
     fn play_until(runner: &mut GameRunner, done: impl Fn(&GameState) -> bool) {
-        let bots = HashSet::from([P1]);
-        let configs = HashMap::from([(P1, config(AiDifficulty::Passive))]);
+        let opponents = runner.state().players.iter().map(|player| player.id);
+        let bots: HashSet<_> = opponents.filter(|player| *player != P0).collect();
+        let configs = bots
+            .iter()
+            .map(|bot| (*bot, config(AiDifficulty::Passive)))
+            .collect::<HashMap<_, _>>();
         let session = AiSession::arc_from_game(runner.state());
         let mut rng = SmallRng::seed_from_u64(SEED);
         for _ in 0..400 {
@@ -1039,5 +1083,202 @@ mod tests {
                 ScheduledChoice::Answer(GameAction::PassPriority)
             ));
         }
+    }
+
+    /// The board with the one-mana commander in the command zone, and a Plains to cast it.
+    fn commander_to_cast(players: u8) -> (GameScenario, ObjectId) {
+        let mut scenario = table_of(players);
+        let commander = scenario.add_real_card(P0, "Isamaru, Hound of Konda", Zone::Hand, db());
+        scenario.with_commander(commander);
+        lands(&mut scenario, P0, ManaColor::White, 1);
+        (scenario, commander)
+    }
+
+    /// Play on to the moment the player can respond to the answer, and return its card.
+    fn to_the_answer(runner: &mut GameRunner, spell: ObjectId) -> ObjectId {
+        play_until(runner, |state| {
+            matches!(event_stage(state), EventStage::Played { .. })
+                && state.waiting_for == WaitingFor::Priority { player: P0 }
+        });
+        let state = runner.state();
+        match event_stage(state) {
+            EventStage::Played { card, answers, .. } => {
+                assert_eq!(*answers, Some(spell));
+                assert_eq!(state.stack.back().map(|entry| entry.source_id), Some(*card));
+                *card
+            }
+            other => unreachable!("just checked: {other:?}"),
+        }
+    }
+
+    fn until_the_stack_is_empty(runner: &mut GameRunner) {
+        play_until(runner, |state| {
+            state.stack.is_empty() && state.waiting_for == WaitingFor::Priority { player: P0 }
+        });
+    }
+
+    #[test]
+    fn it_counters_the_commander() {
+        let (mut scenario, commander) = commander_to_cast(2);
+        lands(&mut scenario, P1, ManaColor::Blue, 3);
+        let mut runner = start_to_answer(scenario, "Counterspell", EventAim::Commander);
+        runner.cast(commander).commit();
+
+        let counterspell = to_the_answer(&mut runner, commander);
+        assert_eq!(floating_mana(&runner), 0);
+        assert_eq!(untapped_lands(&runner, P1), 3);
+        play_until(&mut runner, |state| {
+            matches!(state.waiting_for, WaitingFor::CommanderZoneChoice { .. })
+        });
+        assert_eq!(
+            zones(&runner, [commander, counterspell]),
+            [Zone::Graveyard, Zone::Graveyard]
+        );
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("the player takes it back");
+        assert_eq!(zone(&runner, commander), Zone::Command);
+    }
+
+    #[test]
+    fn the_player_can_counter_the_counterspell() {
+        let (mut scenario, commander) = commander_to_cast(2);
+        lands(&mut scenario, P0, ManaColor::Blue, 2);
+        let own = scenario.add_real_card(P0, "Counterspell", Zone::Hand, db());
+        let mut runner = start_to_answer(scenario, "Counterspell", EventAim::Commander);
+        runner.cast(commander).commit();
+
+        let counterspell = to_the_answer(&mut runner, commander);
+        runner.cast(own).target_object(counterspell).commit();
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(
+            zones(&runner, [commander, counterspell, own]),
+            [Zone::Battlefield, Zone::Graveyard, Zone::Graveyard]
+        );
+        assert!(matches!(
+            event_stage(runner.state()),
+            EventStage::Played { .. }
+        ));
+    }
+
+    /// Carnage Tyrant: "This spell can't be countered."
+    #[test]
+    fn a_spell_that_cannot_be_countered_uses_the_event_up() {
+        let mut scenario = table();
+        lands(&mut scenario, P0, ManaColor::Green, 6);
+        let tyrant = scenario.add_real_card(P0, "Carnage Tyrant", Zone::Hand, db());
+        let memnite = scenario.add_real_card(P0, "Memnite", Zone::Hand, db());
+        let mut runner = start_to_answer(scenario, "Counterspell", EventAim::BestTarget);
+        runner.cast(tyrant).commit();
+
+        let counterspell = to_the_answer(&mut runner, tyrant);
+        until_the_stack_is_empty(&mut runner);
+        runner.cast(memnite).commit();
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(
+            zones(&runner, [tyrant, counterspell, memnite]),
+            [Zone::Battlefield, Zone::Graveyard, Zone::Battlefield]
+        );
+    }
+
+    #[test]
+    fn only_one_of_three_opponents_answers() {
+        let (scenario, commander) = commander_to_cast(4);
+        let mut runner = start_to_answer(scenario, "Counterspell", EventAim::Commander);
+        runner.cast(commander).commit();
+
+        let counterspell = to_the_answer(&mut runner, commander);
+        assert_eq!(runner.state().stack.len(), 2);
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(zone(&runner, commander), Zone::Graveyard);
+        let copies: Vec<_> = runner
+            .state()
+            .objects
+            .values()
+            .filter(|object| object.name == "Counterspell")
+            .map(|object| (object.id, object.owner))
+            .collect();
+        assert_eq!(copies, [(counterspell, P1)]);
+    }
+
+    /// The player casts Opt while their own Time Stop, which costs six, waits below it.
+    #[test]
+    fn it_targets_the_spell_it_answers() {
+        let mut scenario = table();
+        lands(&mut scenario, P0, ManaColor::Blue, 7);
+        let [time_stop, opt] =
+            ["Time Stop", "Opt"].map(|card| scenario.add_real_card(P0, card, Zone::Hand, db()));
+        let mut runner = start_to_answer(scenario, "Counterspell", EventAim::BestTarget);
+        runner.cast(time_stop).commit();
+        runner.cast(opt).commit();
+
+        to_the_answer(&mut runner, opt);
+        play_until(&mut runner, |state| state.stack.len() == 1);
+        assert_eq!(
+            zones(&runner, [time_stop, opt]),
+            [Zone::Stack, Zone::Graveyard]
+        );
+    }
+
+    /// Spite // Malice asks which half to cast before the cast has begun.
+    #[test]
+    fn the_answer_stays_while_its_face_is_chosen() {
+        let mut scenario = table();
+        lands(&mut scenario, P0, ManaColor::Blue, 1);
+        lands(&mut scenario, P1, ManaColor::Black, 4);
+        permanent(&mut scenario, P0, "Grizzly Bears");
+        let opt = scenario.add_real_card(P0, "Opt", Zone::Hand, db());
+        let mut runner = start_to_answer(scenario, "Spite", EventAim::BestTarget);
+        runner.cast(opt).commit();
+
+        play_until(&mut runner, |state| {
+            matches!(state.waiting_for, WaitingFor::ModalFaceChoice { .. })
+        });
+        assert!(matches!(
+            event_stage(runner.state()),
+            EventStage::Dealt { .. }
+        ));
+        to_the_answer(&mut runner, opt);
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(zone(&runner, opt), Zone::Graveyard);
+        assert_eq!(untapped_lands(&runner, P1), 4);
+        assert_eq!(runner.battlefield_count(P0), 2, "nothing was destroyed");
+    }
+
+    /// Cryptic Command, "choose two": counter a spell, return a permanent to its owner's hand,
+    /// tap the creatures, or draw a card.
+    #[test]
+    fn an_answer_takes_the_mode_that_can_hit_the_spell() {
+        let mut scenario = table();
+        permanent(&mut scenario, P0, "Grizzly Bears");
+        let memnite = scenario.add_real_card(P0, "Memnite", Zone::Hand, db());
+        let mut runner = start_to_answer(scenario, "Cryptic Command", EventAim::BestTarget);
+        runner.cast(memnite).commit();
+        play_until(&mut runner, |state| {
+            matches!(state.waiting_for, WaitingFor::ModeChoice { .. })
+        });
+        let ScheduledChoice::OrdinaryBot(open) = choice(runner.state(), P1) else {
+            panic!("the bot chooses the modes");
+        };
+        let modes: Vec<_> = open
+            .candidates
+            .iter()
+            .map(|candidate| &candidate.action)
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                &GameAction::SelectModes {
+                    indices: vec![0, 2]
+                },
+                &GameAction::SelectModes {
+                    indices: vec![0, 3]
+                },
+            ]
+        );
+
+        to_the_answer(&mut runner, memnite);
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(zone(&runner, memnite), Zone::Graveyard);
     }
 }
