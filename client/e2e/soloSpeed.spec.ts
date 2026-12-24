@@ -321,6 +321,9 @@ async function passTurns(page: Page) {
   });
 }
 
+// playwright.config.ts takes every spec in this folder, and its app is built without card data.
+test.skip(!process.env.SPEED_APP, "Times a finished solo app: SPEED_APP names it, with playwright.speed.config.ts.");
+
 const pageErrors: string[] = [];
 test.beforeEach(({ page }) => {
   measured = [];
