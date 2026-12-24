@@ -31,10 +31,16 @@ build_wasm_crates() {
   fi
 }
 
-# Bind one compiled WASM crate for the web, then optimize it under release.
+# Bind one compiled WASM crate for the web, then optimize it as its profile asks:
+# release for size, solo for speed, the development profiles not at all.
 bind_wasm_crate() {
   local PACKAGE="$1"
   local OUT_NAME="$2"
+  local LEVEL=""
+  case "$PROFILE" in
+    release) LEVEL=-Oz ;;
+    solo) LEVEL=-O3 ;;
+  esac
 
   wasm-bindgen \
     --target web \
@@ -42,9 +48,9 @@ bind_wasm_crate() {
     --out-name "$OUT_NAME" \
     "$TARGET_DIR/wasm32-unknown-unknown/$PROFILE/${PACKAGE//-/_}.wasm"
 
-  if [ "$PROFILE" = "release" ] && command -v wasm-opt &> /dev/null; then
-    echo "Optimizing $OUT_NAME..."
-    wasm-opt -Oz --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int \
+  if [ -n "$LEVEL" ] && command -v wasm-opt &> /dev/null; then
+    echo "Optimizing $OUT_NAME ($LEVEL)..."
+    wasm-opt "$LEVEL" --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int \
       "$WASM_OUT/${OUT_NAME}_bg.wasm" \
       -o "$WASM_OUT/${OUT_NAME}_bg.wasm"
   fi
