@@ -22,6 +22,7 @@ use super::effects::{bind_scoped_seat, player_scope_members};
 use super::mana_sources;
 use super::players;
 use super::precast_copy_shortcut;
+use super::scheduled_events;
 use super::targeting::{object_targets, resolve_event_context_target_for_event_or_state};
 use super::turn_control;
 use super::turns;
@@ -698,6 +699,29 @@ pub(crate) fn auto_pass_interrupted(state: &GameState, player: PlayerId) -> bool
     state.priority_passing_interrupted(turn_control::authorized_submitter_for_player(state, player))
 }
 
+/// Whether `top` is the spell of a scheduled event cast against `player`. The
+/// player practises answering it, so no preference or older request may pass
+/// this window: the spell would resolve unseen. Solo practice, not a rule. Only
+/// the spell itself counts, not a trigger of the permanent it becomes.
+pub(crate) fn is_event_spell_against(
+    state: &GameState,
+    player: PlayerId,
+    top: &StackEntry,
+) -> bool {
+    player == scheduled_events::PLAYER
+        && top.controller != player
+        && matches!(top.kind, StackEntryKind::Spell { .. })
+        && scheduled_events::event_of(state, top.source_id).is_some()
+}
+
+/// [`is_event_spell_against`] for the top of the stack.
+pub(crate) fn event_spell_on_top(state: &GameState, player: PlayerId) -> bool {
+    state
+        .stack
+        .back()
+        .is_some_and(|top| is_event_spell_against(state, player, top))
+}
+
 /// The standing `AutoPass` answer for one priority window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandingAutoPass {
@@ -709,8 +733,9 @@ pub(crate) enum StandingAutoPass {
 
 /// CR 117.3d: AutoPass yields ordinary priority, even with playable cards and
 /// even over an opponent's new spell or ability. Only a CR 732.2c precast copy
-/// shortcut (a pass that is not legal, `pass_priority_legality`) or a legacy
-/// latch restored from an older record holds the window. It outranks a live
+/// shortcut (a pass that is not legal, `pass_priority_legality`), a legacy
+/// latch restored from an older record or the spell of a scheduled event
+/// (`is_event_spell_against`) holds the window. It outranks a live
 /// stack-resolution session and a bounded Pass turn request of the same seat
 /// (`engine::priority_auto_pass_decision`, `engine::select_auto_pass_drive`);
 /// required choices are separate prompts, never priority passes. `None` leaves
@@ -725,6 +750,7 @@ pub(crate) fn auto_pass_standing(state: &GameState, player: PlayerId) -> Option<
         if auto_pass_interrupted(state, player)
             || precast_copy_shortcut::blocks_pass(state, player)
             || state.precast_shortcut_runtime.materializing
+            || event_spell_on_top(state, player)
         {
             StandingAutoPass::Holds
         } else {
@@ -756,7 +782,8 @@ pub(crate) enum StandingPriorityPass {
     /// (a sorcery-speed spell after a karoo returns itself) is not castable now,
     /// so no castability test here can tell.
     ///
-    /// Opponent objects are not covered; they fall to the ladder.
+    /// An opponent's object is covered only as the spell of a scheduled event
+    /// (`is_event_spell_against`); the others fall to the ladder.
     Held,
     /// No standing answer; the window needs a fresh decision.
     Undecided,
@@ -779,6 +806,7 @@ pub(crate) fn standing_priority_pass(
     match window_top {
         // CR 117.3d: a yield is a pre-committed pass.
         Some(top) if state.is_priority_yielded(player, top) => StandingPriorityPass::Granted,
+        Some(top) if is_event_spell_against(state, player, top) => StandingPriorityPass::Held,
         // An own object on top is the ladder's MTGA-parity standing pass (it
         // outranks castability, see `auto_pass_recommended`): whatever the
         // player could do now, they can still do once it resolves — except
@@ -798,7 +826,8 @@ pub(crate) fn standing_priority_pass(
 }
 
 /// CR 117.1d + CR 605.3a: whether resolving `top` closes off a mana activation
-/// `player` can make now, the two reasons [`StandingPriorityPass::Held`] names.
+/// `player` can make now, the two mana reasons [`StandingPriorityPass::Held`]
+/// names.
 fn resolution_forecloses_mana_activation(
     state: &GameState,
     player: PlayerId,

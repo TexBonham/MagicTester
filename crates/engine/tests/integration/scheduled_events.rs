@@ -691,6 +691,381 @@ fn a_waiting_event_does_not_hold_up_the_next() {
     assert_eq!(runner.state().objects[&card].name, "Wrath of God");
 }
 
+/// The player's priority while the spell of an event is on top of the stack: whatever the
+/// player ordered before, the spell does not resolve unseen.
+mod the_players_window {
+    use engine::ai_support::{
+        auto_pass_recommended_for_viewer, flat_priority_actions, AiDecisionContract,
+    };
+    use engine::game::engine::{apply_verified_ai_priority_pass, select_priority_passing_mode};
+    use engine::game::interaction::{bind_interaction_authority, derive_viewer_interaction};
+    use engine::types::actions::ResolveAllScope;
+    use engine::types::game_state::{
+        AutoPassMode, AutoPassRequest, FirstPass, PriorityPassingMode, StackEntryKind,
+        StackResolutionPolicy, TurnBoundary,
+    };
+    use engine::types::interaction::InteractionSessionId;
+
+    use super::*;
+
+    /// What the player could answer the spell with.
+    #[derive(Debug, Clone, Copy)]
+    enum Hand {
+        Empty,
+        LightningBolt,
+    }
+
+    const PASS_UNLESS_RESPONSE: Order = Order::Request(AutoPassRequest::UntilTurnBoundary {
+        until: TurnBoundary::EndOfCurrentTurn,
+        first_pass: FirstPass::UnlessResponse,
+    });
+
+    /// What the player ordered while the opponent's turn began.
+    #[derive(Debug, Clone, Copy)]
+    enum Order {
+        Nothing,
+        Request(AutoPassRequest),
+        Mode(PriorityPassingMode),
+    }
+
+    impl Order {
+        const ALL: [Self; 6] = [
+            Self::Nothing,
+            Self::Request(AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::MyNextTurnStart,
+                first_pass: FirstPass::Unconditional,
+            }),
+            Self::Request(AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: FirstPass::Unconditional,
+            }),
+            PASS_UNLESS_RESPONSE,
+            Self::Mode(PriorityPassingMode::SkipLowUseWindows),
+            Self::Mode(PriorityPassingMode::AutoPass),
+        ];
+
+        fn give(self, runner: &mut GameRunner) {
+            match self {
+                Self::Nothing => {}
+                Self::Request(mode) => {
+                    runner
+                        .act(GameAction::SetAutoPass { mode })
+                        .expect("the player holds priority");
+                }
+                Self::Mode(mode) => {
+                    select_priority_passing_mode(runner.state_mut(), P0, mode)
+                        .expect("a player can always set a mode");
+                }
+            }
+        }
+    }
+
+    fn swords() -> ScheduledEventRequest {
+        event(1, "Swords to Plowshares", EventAim::BestTarget)
+    }
+
+    /// The opponent has cast Swords to Plowshares at the player's only creature.
+    struct Strike {
+        runner: GameRunner,
+        swords: ObjectId,
+        bears: ObjectId,
+    }
+
+    /// One opponent if it is `P1` who casts, else three. An event dealt to an earlier one is not
+    /// cast and comes to the next. Without an event for it, `caster` has its own copy of the card.
+    fn strike(
+        caster: PlayerId,
+        events: &[ScheduledEventRequest],
+        hand: Hand,
+        order: Order,
+    ) -> Strike {
+        let mut scenario = table(if caster == P1 { 2 } else { 4 });
+        let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+        match hand {
+            Hand::Empty => {}
+            Hand::LightningBolt => {
+                scenario.add_basic_land(P0, ManaColor::Red);
+                scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db());
+            }
+        }
+        let own_copy = (!events.contains(&swords())).then(|| {
+            scenario.add_basic_land(caster, ManaColor::White);
+            scenario.add_real_card(caster, "Swords to Plowshares", Zone::Hand, db())
+        });
+        let mut runner = start(scenario, events);
+        pass_until(&mut runner, |state| {
+            state.active_player == caster
+                && state.phase == Phase::Upkeep
+                && state.waiting_for == WaitingFor::Priority { player: P0 }
+        });
+        order.give(&mut runner);
+        pass_until(&mut runner, |state| {
+            state.active_player == caster
+                && state.phase == Phase::PreCombatMain
+                && state.waiting_for == WaitingFor::Priority { player: caster }
+        });
+        let swords = own_copy.unwrap_or_else(|| dealt(&runner, 0).1);
+        announce(&mut runner, swords);
+        assert_eq!(runner.state().stack.len(), 1);
+        Strike {
+            runner,
+            swords,
+            bears,
+        }
+    }
+
+    /// The opponent passes over the stack as the app's bots do.
+    fn bot_passes(runner: &mut GameRunner, seat: PlayerId) {
+        let contract = AiDecisionContract::issue(runner.state(), seat);
+        apply_verified_ai_priority_pass(
+            runner.state_mut(),
+            seat,
+            &contract,
+            GameAction::PassPriority,
+        )
+        .expect("the bot passes");
+    }
+
+    /// Whether the app is told to pass `seat`'s window at once.
+    fn passes_by_itself(state: &GameState, seat: PlayerId) -> bool {
+        auto_pass_recommended_for_viewer(state, seat, &flat_priority_actions(state))
+    }
+
+    /// `spell` is on top of the stack, and the player has to pass by hand.
+    fn is_held_over(state: &GameState, spell: ObjectId) -> bool {
+        state.waiting_for == WaitingFor::Priority { player: P0 }
+            && state.stack.back().map(|top| top.source_id) == Some(spell)
+            && !passes_by_itself(state, P0)
+    }
+
+    #[test]
+    fn it_is_held_until_the_player_passes_by_hand() {
+        for hand in [Hand::Empty, Hand::LightningBolt] {
+            for order in Order::ALL {
+                let Strike {
+                    mut runner,
+                    swords,
+                    bears,
+                } = strike(P1, &[swords()], hand, order);
+                bot_passes(&mut runner, P1);
+                assert!(
+                    is_held_over(runner.state(), swords),
+                    "{hand:?}, {order:?}: {:?}",
+                    runner.state().waiting_for
+                );
+
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("the player passes");
+                assert_eq!(
+                    runner.state().objects[&bears].zone,
+                    Zone::Exile,
+                    "{hand:?}, {order:?}: one pass is enough"
+                );
+            }
+        }
+    }
+
+    /// The app then shows the player's priority instead of the running request.
+    #[test]
+    fn a_stopped_pass_turn_names_the_spell() {
+        for hand in [Hand::Empty, Hand::LightningBolt] {
+            let Strike {
+                mut runner, swords, ..
+            } = strike(P1, &[swords()], hand, PASS_UNLESS_RESPONSE);
+            bot_passes(&mut runner, P1);
+            assert!(
+                runner.state().auto_pass.contains_key(&P0),
+                "the request goes on after the spell"
+            );
+            let _ = bind_interaction_authority(
+                runner.state_mut(),
+                InteractionSessionId("scheduled-events".to_string()),
+            );
+            let state = runner.state();
+            let view = derive_viewer_interaction(state, &filter_state_for_viewer(state, P0), P0);
+            assert_eq!(view.pass_turn_response_to, Some(swords.0), "{hand:?}");
+        }
+    }
+
+    #[test]
+    fn an_ordinary_spell_is_passed_as_before() {
+        let later = event(9, "Naturalize", EventAim::BestTarget);
+        for events in [Vec::new(), vec![later]] {
+            for order in Order::ALL {
+                let Strike {
+                    mut runner, bears, ..
+                } = strike(P1, &events, Hand::Empty, order);
+                bot_passes(&mut runner, P1);
+                let state = runner.state();
+                assert!(
+                    state.objects[&bears].zone == Zone::Exile || passes_by_itself(state, P0),
+                    "{order:?} with {} events",
+                    events.len()
+                );
+            }
+        }
+    }
+
+    /// "Resolve all" and "resolve this", given while the spell is there to be seen.
+    #[test]
+    fn an_order_given_over_the_spell_resolves_it() {
+        for action in [
+            GameAction::SetAutoPass {
+                mode: AutoPassRequest::UntilStackEmpty,
+            },
+            GameAction::BeginResolveAll {
+                max_resolutions: 1,
+                scope: ResolveAllScope::Own,
+            },
+        ] {
+            let Strike {
+                mut runner,
+                swords,
+                bears,
+            } = strike(P1, &[swords()], Hand::Empty, Order::Nothing);
+            bot_passes(&mut runner, P1);
+            assert!(is_held_over(runner.state(), swords));
+            runner
+                .act(action.clone())
+                .expect("the player holds priority");
+            assert_eq!(
+                runner.state().objects[&bears].zone,
+                Zone::Exile,
+                "{action:?}"
+            );
+        }
+    }
+
+    /// The request was made over another stack that was just as high.
+    #[test]
+    fn a_request_older_than_the_spell_does_not_resolve_it() {
+        let Strike {
+            mut runner, swords, ..
+        } = strike(P1, &[swords()], Hand::Empty, Order::Nothing);
+        runner.state_mut().auto_pass.insert(
+            P0,
+            AutoPassMode::UntilStackEmpty {
+                initial_stack_len: 1,
+                policy: StackResolutionPolicy::Committed,
+            },
+        );
+        runner.act(GameAction::PassPriority).expect("P1 passes");
+        assert!(is_held_over(runner.state(), swords));
+        assert!(!runner.state().auto_pass.contains_key(&P0), "it is over");
+    }
+
+    /// The second of three opponents casts, so the first passes after the player.
+    #[test]
+    fn the_opponents_pass_by_themselves() {
+        let Strike {
+            mut runner,
+            swords,
+            bears,
+        } = strike(P2, &[swords()], Hand::Empty, Order::Nothing);
+        let opponent_passes = |runner: &mut GameRunner, opponent: PlayerId| {
+            let state = runner.state();
+            assert_eq!(state.waiting_for, WaitingFor::Priority { player: opponent });
+            assert!(passes_by_itself(state, opponent), "{opponent:?}");
+            bot_passes(runner, opponent);
+        };
+        opponent_passes(&mut runner, P2);
+        opponent_passes(&mut runner, P3);
+        assert!(is_held_over(runner.state(), swords));
+
+        runner
+            .act(GameAction::PassPriority)
+            .expect("the player passes");
+        assert_eq!(runner.state().objects[&bears].zone, Zone::Battlefield);
+        opponent_passes(&mut runner, P1);
+        assert_eq!(runner.state().objects[&bears].zone, Zone::Exile);
+    }
+
+    /// Manic Vandal: "When this creature enters, destroy target artifact."
+    #[test]
+    fn a_trigger_of_its_permanent_is_passed_as_before() {
+        let mut scenario = table(2);
+        scenario.add_real_card(P0, "Skullclamp", Zone::Battlefield, db());
+        let mut runner = start(scenario, &[event(1, "Manic Vandal", EventAim::BestTarget)]);
+        to_main_phase_of(&mut runner, P1);
+        let vandal = dealt(&runner, 0).1;
+        announce(&mut runner, vandal);
+        bot_passes(&mut runner, P1);
+        assert!(is_held_over(runner.state(), vandal));
+
+        runner
+            .act(GameAction::PassPriority)
+            .expect("the player passes");
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TriggerTargetSelection { .. }
+        ) {
+            runner
+                .choose_first_legal_target()
+                .expect("the player has an artifact");
+        }
+        let top = runner.state().stack.back().expect("the trigger");
+        assert!(matches!(top.kind, StackEntryKind::TriggeredAbility { .. }));
+        assert_eq!(top.source_id, vandal);
+
+        bot_passes(&mut runner, P1);
+        let state = runner.state();
+        assert_eq!(state.waiting_for, WaitingFor::Priority { player: P0 });
+        assert!(passes_by_itself(state, P0));
+    }
+
+    /// A counterspell lands above the player's own spell, right after the player said "resolve
+    /// all". An event can't be cast in answer yet, so a played one takes its place here.
+    #[test]
+    fn an_answer_to_the_players_spell_is_held() {
+        let answered = |mark: fn(&mut GameState, ObjectId)| {
+            let mut scenario = table(2);
+            let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db());
+            let counterspell = scenario.add_real_card(P1, "Counterspell", Zone::Hand, db());
+            for _ in 0..2 {
+                scenario.add_basic_land(P0, ManaColor::Green);
+                scenario.add_basic_land(P1, ManaColor::Blue);
+            }
+            let mut runner = start(scenario, &[event(1, "Wrath of God", EventAim::BestTarget)]);
+            to_main_phase_of(&mut runner, P1);
+            let wrath = dealt(&runner, 0).1;
+            announce(&mut runner, wrath);
+            to_main_phase_of(&mut runner, P0);
+
+            announce(&mut runner, bears);
+            runner
+                .act(GameAction::SetAutoPass {
+                    mode: AutoPassRequest::UntilStackEmpty,
+                })
+                .expect("the player holds priority");
+            assert_eq!(
+                runner.state().waiting_for,
+                WaitingFor::Priority { player: P1 }
+            );
+            runner.cast(counterspell).target_object(bears).commit();
+            mark(runner.state_mut(), counterspell);
+            runner.act(GameAction::PassPriority).expect("P1 passes");
+            (runner, counterspell, bears)
+        };
+
+        let (runner, _, bears) = answered(|_, _| {});
+        let state = runner.state();
+        assert_eq!(state.objects[&bears].zone, Zone::Stack);
+        assert!(passes_by_itself(state, P0), "an ordinary Counterspell");
+
+        let (mut runner, counterspell, bears) =
+            answered(|state, spell| match &mut state.scheduled_events[0].stage {
+                EventStage::Played { card, .. } => *card = spell,
+                other => panic!("Wrath of God was not played: {other:?}"),
+            });
+        assert!(is_held_over(runner.state(), counterspell));
+        runner
+            .act(GameAction::PassPriority)
+            .expect("the player passes");
+        assert_eq!(runner.state().objects[&bears].zone, Zone::Graveyard);
+    }
+}
+
 #[test]
 fn the_next_opponent_casts() {
     let mut runner = start(table(4), &[event(1, "Wrath of God", EventAim::BestTarget)]);
