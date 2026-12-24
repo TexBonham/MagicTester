@@ -11258,6 +11258,9 @@ fn auto_pass_decision_detail(
         } => (
             if state.stack.is_empty() || state.stack.len() > *initial_stack_len {
                 AutoPassDecision::Finish
+            } else if priority::event_spell_on_top(state, player) {
+                // The length can't tell whether the request is older than it.
+                AutoPassDecision::Break
             } else {
                 AutoPassDecision::Pass
             },
@@ -12043,7 +12046,7 @@ fn inspect_stack_resolution_session(
                     if !session.representatives.contains(&canonical_holder)
                         && !standing_auto_pass_passes(state, canonical_holder)
                         && (priority_player_has_meaningful_action(state)
-                            || window_held_for_mana(state, canonical_holder))
+                            || window_is_held(state, canonical_holder))
                     {
                         return Some(StackResolutionSessionPriorityDecision::Pause);
                     }
@@ -12277,12 +12280,14 @@ fn standing_auto_pass_passes(state: &GameState, seat: PlayerId) -> bool {
 /// player's consent to resolve the stack doesn't pass it: the meaningful-action
 /// check never counts a mana activation, so it can't see that window. Only the
 /// bounded untap reason is asked (`priority::own_top_wastes_an_untap`): the
-/// departure reason's board read isn't run for another player's consent.
-fn window_held_for_mana(state: &GameState, player: PlayerId) -> bool {
-    state
-        .stack
-        .back()
-        .is_some_and(|top| priority::own_top_wastes_an_untap(state, player, top))
+/// departure reason's board read isn't run for another player's consent. Nor
+/// does it pass a window over the spell of a scheduled event.
+fn window_is_held(state: &GameState, player: PlayerId) -> bool {
+    priority::event_spell_on_top(state, player)
+        || state
+            .stack
+            .back()
+            .is_some_and(|top| priority::own_top_wastes_an_untap(state, player, top))
 }
 
 /// CR 117.3b + CR 117.3d + CR 117.4 + CR 732.2b: whether `participant` has
@@ -12431,8 +12436,8 @@ pub(crate) fn stack_resolution_session_authorized_limit(state: &GameState) -> Op
     // rung's removal reason, because a batch consumes only windows this
     // look-ahead authorized, and its members are triggered abilities. A
     // Committed session doesn't read it for a non-representative's skipped
-    // window, as that player's live window doesn't either (`window_held_for_mana`
-    // asks only the untap reason). Its untap
+    // window, as that player's live window doesn't either (`window_is_held`
+    // asks only the untap reason of the two). Its untap
     // reason is for an activated ability only, whose window is never looked
     // ahead to. A member that untaps a mana source which a later
     // identical member then removes, without pausing, is an accepted
@@ -12681,7 +12686,7 @@ fn select_auto_pass_drive(state: &mut GameState, holder: PlayerId) -> AutoPassDr
                             return AutoPassDrive::Stop;
                         }
                         if priority_player_has_meaningful_action(state)
-                            || window_held_for_mana(state, holder)
+                            || window_is_held(state, holder)
                         {
                             return AutoPassDrive::Stop;
                         }
