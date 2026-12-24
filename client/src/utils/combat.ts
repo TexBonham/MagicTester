@@ -36,6 +36,27 @@ export function buildAttacks(
   return attacks;
 }
 
+/** Which creature goes where. A creature that has no target yet is absent or `null`. */
+export type AttackAssignments = ReadonlyMap<ObjectId, AttackTarget | null>;
+
+/**
+ * The same pairs from the player's own choice of a target for each attacker. Returns `null` while a
+ * selected attacker has no target, so an incomplete set is never submitted. Target legality is the
+ * engine's job: callers only offer engine-provided targets (CR 508.1c).
+ */
+export function aimedAttacks(
+  attackerIds: readonly ObjectId[],
+  assignments: AttackAssignments,
+): [ObjectId, AttackTarget][] | null {
+  const attacks: [ObjectId, AttackTarget][] = [];
+  for (const id of attackerIds) {
+    const target = assignments.get(id);
+    if (target == null) return null;
+    attacks.push([id, target]);
+  }
+  return attacks;
+}
+
 /** Stable key for an AttackTarget (`"Player-1"`, `"Planeswalker-42"`). */
 export function attackTargetKey(target: AttackTarget): string {
   return `${target.type}-${target.data}`;
