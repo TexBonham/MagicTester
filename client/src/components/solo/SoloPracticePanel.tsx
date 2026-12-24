@@ -19,6 +19,7 @@ const EVENT_CARD_START: Record<SoloEventCheck, "ready" | "warned" | "checking" |
   Unknown: "blocked",
   CannotBeCast: "blocked",
   OnlyAnswersSpells: "blocked",
+  CannotAnswerSpells: "blocked",
 };
 
 interface SoloPracticePanelProps {

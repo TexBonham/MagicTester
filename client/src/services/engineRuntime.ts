@@ -2,6 +2,7 @@ import type { CommanderCandidatesRequest, CommanderDeckComposition, CommanderInf
 import type {
   DeckCopyLimit,
   EventCardCheck,
+  EventTiming,
   FormatConfig,
   GameFormat,
   HordeSeating,
@@ -251,9 +252,9 @@ export async function isCardCompanion(cardName: string): Promise<boolean> {
   return Boolean(await engine().query("isCardCompanion", cardName));
 }
 
-/** Whether the named card can be a scheduled event of a solo game. */
-export async function checkScheduledEventCard(cardName: string): Promise<EventCardCheck> {
-  return engine().query("checkScheduledEventCard", cardName);
+/** Whether the named card can be a scheduled event of a solo game that comes at `timing`. */
+export async function checkScheduledEventCard(cardName: string, timing: EventTiming): Promise<EventCardCheck> {
+  return engine().query("checkScheduledEventCard", cardName, timing);
 }
 
 /**

@@ -17,7 +17,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 /** Engine card exports that the repository already holds, and the opponents' commander, which it does not. */
 function cardDatabase(): Record<string, unknown> {
   const wanted = [
-    "forest", "island", "isamaru, hound of konda", "mountain", "plains", "planar nexus", "swamp",
+    "counterspell", "forest", "island", "isamaru, hound of konda", "mountain", "plains", "planar nexus", "swamp",
     "swords to plowshares", "wrath of god",
   ];
   const cards = JSON.parse(read("./soloPractice.cards.json")) as Record<string, unknown>;
@@ -73,9 +73,10 @@ async function chooseDeck(page: Page, name: string, list: string) {
 async function addEvent(page: Page, whatHappens: string, afterTurn: number) {
   await page.getByRole("button", { name: "Add event", exact: true }).click();
   const row = page.getByRole("list", { name: "Events (optional)" }).getByRole("listitem").last();
-  await row.getByRole("spinbutton", { name: "After my turn" }).fill(String(afterTurn));
   await row.getByRole("button", { name: "What happens" }).click();
   await page.getByRole("option", { name: whatHappens, exact: true }).click();
+  // What happens decides which turns the field takes.
+  await row.getByRole("spinbutton", { name: "After my turn" }).fill(String(afterTurn));
 }
 
 const gameId = (page: Page) => new URL(page.url()).pathname.split("/").at(-1)!;
@@ -638,6 +639,29 @@ test("an event comes again, once, after Undo has gone back to before it", async 
 
   await loseCommanderTo(page, "Swords to Plowshares");
   await expectCastOnce(page, "Swords to Plowshares");
+});
+
+test("an opponent counters the commander, which can go back to the command zone", async ({ page }) => {
+  await startWithEvent(page, "Counter my commander", 0);
+  await expectEvents(page, 1, [["After your turn 0: Counterspell on your commander", "Waiting"]]);
+  await playLand(page);
+  await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
+
+  // Whether the game waits for a click over a spell that the player cannot answer is not what this test is about.
+  const question = page.getByTestId("commander-zone-choice-dialog");
+  const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true });
+  await expect(async () => {
+    if (await resolve.isVisible()) await resolve.click({ timeout: 1000 });
+    await expect(question).toContainText(COMMANDER, { timeout: 1000 });
+  }, "an opponent counters the commander").toPass({ timeout: 60_000 });
+  expect((await moment(page))!.events).toEqual(["Played"]);
+  await question.getByRole("button", { name: "Command Zone", exact: true }).click();
+
+  await expect.poll(async () => Object.values((await savedGame(page))!.objects).filter(({ name }) => name === COMMANDER)
+    .map(({ zone }) => zone)).toEqual(["Command"]);
+  await expectEvents(page, 1, [["After your turn 0: Counterspell on your commander", "Cast in answer to your spell (your turn 1)"]]);
+  await endTurn(page);
+  await expectCastOnce(page, "Counterspell");
 });
 
 const reportDialog = (page: Page) => page.getByRole("dialog", { name: "This card is wrong" });

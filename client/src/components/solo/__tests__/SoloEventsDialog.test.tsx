@@ -65,6 +65,24 @@ describe("the events of a running solo game", () => {
     ]);
   });
 
+  it("name the spell that a counterspell answers", async () => {
+    const counter: ScheduledEventView = {
+      after_turn: 7, card_name: "Counterspell", aim: "Commander", timing: "InResponse", status: { type: "Waiting" },
+    };
+    const dialog = await openEvents({
+      own_turn: 8,
+      events: [
+        counter,
+        { ...counter, after_turn: 0, aim: "BestTarget", status: { type: "Played", turn: 2 } },
+      ],
+    });
+
+    expect(rows(dialog)).toEqual([
+      "After your turn 7: Counterspell on your commanderWaiting",
+      "After your turn 0: Counterspell on your next spellCast in answer to your spell (your turn 2)",
+    ]);
+  });
+
   it("follow the game while the list is open", async () => {
     const dialog = await openEvents({ own_turn: 7, events: [WIPE] });
     expect(rows(dialog)).toEqual(["After your turn 7: Wrath of GodWaiting"]);

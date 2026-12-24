@@ -2,13 +2,14 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { EventCardCheck } from "../../../adapter/types";
+import type { EventCardCheck, EventTiming } from "../../../adapter/types";
 import { MAX_SOLO_EVENTS, saveSoloEvents, toScheduledEvents, type SoloEvent } from "../../../services/soloEvents";
 import { SoloPracticePanel } from "../SoloPracticePanel";
 
 /** Has every card but "Rath of God", and cannot play "Temporal Aperture" properly. */
 const engine = vi.hoisted(() => ({
-  query: vi.fn(async (_query: string, name: string): Promise<EventCardCheck> => {
+  query: vi.fn(async (_query: string, name: string, timing: EventTiming): Promise<EventCardCheck> => {
+    if (timing === "InResponse") return name === "Counterspell" ? "Ready" : "CannotAnswerSpells";
     switch (name) {
       case "Rath of God":
         return "Unknown";
@@ -91,7 +92,7 @@ describe("the events on the solo setup page", () => {
     renderPanel();
 
     expect(screen.getByText(
-      "The next opponent casts the card on its turn. If there is nothing to target, it tries again each turn. It never uses the card's other abilities.",
+      "The next opponent casts the card on its turn. If there is nothing to target, it tries again each turn. It never uses the card's other abilities. A counterspell is cast in answer to your spell instead; with turn 0, from the start of the game.",
     )).toBeInTheDocument();
   });
 
@@ -108,7 +109,7 @@ describe("the events on the solo setup page", () => {
     expect(onStart).toHaveBeenCalledExactlyOnceWith(1, [WIPE]);
   });
 
-  it("offers four things that can happen, and fills in the card of each", async () => {
+  it("offers six things that can happen, and fills in the card of each", async () => {
     renderPanel();
     await addEvent();
 
@@ -117,6 +118,8 @@ describe("the events on the solo setup page", () => {
       "Board wipe",
       "Remove my commander",
       "Destroy an artifact or enchantment",
+      "Counter my commander",
+      "Counter my next spell",
       "Something else",
     ]);
     await userEvent.click(screen.getByRole("option", { name: "Remove my commander" }));
@@ -124,6 +127,12 @@ describe("the events on the solo setup page", () => {
 
     await chooseKind(rows()[0], "Destroy an artifact or enchantment");
     expect(cardOf(rows()[0])).toHaveValue("Naturalize");
+
+    for (const counter of ["Counter my commander", "Counter my next spell"]) {
+      await chooseKind(rows()[0], "Board wipe");
+      await chooseKind(rows()[0], counter);
+      expect(cardOf(rows()[0])).toHaveValue("Counterspell");
+    }
 
     await chooseKind(rows()[0], "Something else");
     expect(cardOf(rows()[0])).toHaveValue("");
@@ -167,6 +176,25 @@ describe("the events on the solo setup page", () => {
       await userEvent.tab();
       expect(turnOf(rows()[0])).not.toHaveValue(Number(refused));
     }
+  });
+
+  it("take turn 0 only where the card answers a spell", async () => {
+    const { onStart } = renderPanel();
+    await addEvent();
+    await chooseKind(rows()[0], "Counter my commander");
+    expect(turnOf(rows()[0])).toHaveValue(5);
+    await userEvent.clear(turnOf(rows()[0]));
+    await userEvent.type(turnOf(rows()[0]), "0");
+    await userEvent.tab();
+    expect(turnOf(rows()[0])).toHaveValue(0);
+    await waitFor(() => expect(start()).toBeEnabled());
+    await userEvent.click(start());
+    expect(onStart).toHaveBeenLastCalledWith(1, [{ kind: "counterCommander", afterTurn: 0, card: "Counterspell" }]);
+
+    await chooseKind(rows()[0], "Counter my next spell");
+    expect(turnOf(rows()[0])).toHaveValue(0);
+    await chooseKind(rows()[0], "Board wipe");
+    expect(turnOf(rows()[0])).toHaveValue(1);
   });
 
   it("are removed one at a time", async () => {
@@ -231,6 +259,20 @@ describe("the check of an event's card", () => {
     expect(start()).toHaveTextContent("Start Practice");
     await userEvent.click(start());
     expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("stops the start where the card is to answer a spell and can't", async () => {
+    saveSoloEvents([{ kind: "counterCommander", afterTurn: 0, card: "Counterspell" }]);
+    renderPanel();
+    await waitFor(() => expect(start()).toBeEnabled());
+    expect(cardOf(rows()[0])).not.toHaveAccessibleDescription();
+
+    await nameCard(rows()[0], "Wrath of God");
+
+    expect(await within(rows()[0]).findByText("This card can't answer a spell.")).toBeInTheDocument();
+    expect(cardOf(rows()[0])).toHaveAccessibleDescription("This card can't answer a spell.");
+    expect(start()).toBeDisabled();
+    expect(start()).toHaveTextContent("Start Practice");
   });
 
   it.each([

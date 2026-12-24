@@ -3,11 +3,11 @@ import { useTranslation } from "react-i18next";
 
 import type { SoloEventCheck } from "../../hooks/useSoloEventChecks";
 import {
-  FIRST_EVENT_TURN,
   LAST_EVENT_TURN,
   MAX_SOLO_EVENTS,
   SOLO_EVENT_CARDS,
   SOLO_EVENT_KINDS,
+  firstEventTurn,
   type SoloEvent,
   type SoloEventKind,
 } from "../../services/soloEvents";
@@ -26,6 +26,7 @@ const CHECK_MESSAGES = {
   Unknown: "solo.events.check.unknown",
   CannotBeCast: "solo.events.check.cannotBeCast",
   OnlyAnswersSpells: "solo.events.check.onlyAnswersSpells",
+  CannotAnswerSpells: "solo.events.check.cannotAnswerSpells",
   MayPlayWrongly: "solo.events.check.mayPlayWrongly",
   Failed: "solo.events.check.failed",
 } as const satisfies Record<SoloEventCheck, string | null>;
@@ -95,7 +96,7 @@ function SoloEventRow({ event, check, onChange, onRemove }: SoloEventRowProps) {
         {t("solo.events.afterTurn")}
         <IntegerField
           value={event.afterTurn}
-          min={FIRST_EVENT_TURN}
+          min={firstEventTurn(event.kind)}
           max={LAST_EVENT_TURN}
           onCommit={(afterTurn) => onChange({ ...event, afterTurn })}
           className={`w-14 text-right ${FIELD_CLASS}`}
@@ -108,7 +109,8 @@ function SoloEventRow({ event, check, onChange, onRemove }: SoloEventRowProps) {
         items={SOLO_EVENT_KINDS.map((kind) => ({ value: kind, label: t(`solo.events.kinds.${kind}`) }))}
         onSelect={(value) => {
           const kind = value as SoloEventKind;
-          onChange({ ...event, kind, card: SOLO_EVENT_CARDS[kind] });
+          const afterTurn = Math.max(event.afterTurn, firstEventTurn(kind));
+          onChange({ kind, afterTurn, card: SOLO_EVENT_CARDS[kind] });
         }}
         menuLayout="dropdown"
         fitContainer

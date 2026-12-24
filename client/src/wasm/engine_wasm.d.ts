@@ -136,10 +136,11 @@ export function capture_local_checkpoint(expected_position?: string | null): any
 export function checkDeckPrintingsBounds(printings: any): void;
 
 /**
- * Whether the named card can be a scheduled event of a solo game: an
- * `EventCardCheck` as a plain string. Errors if the card database is not loaded.
+ * Whether the named card can be a scheduled event of a solo game that comes at
+ * `timing`, an `EventTiming`: an `EventCardCheck` as a plain string. Errors if
+ * the card database is not loaded or there is no such timing.
  */
-export function check_scheduled_event_card(name: string): any;
+export function check_scheduled_event_card(name: string, timing: any): any;
 
 /**
  * Classify a deck's archetype (Aggro / Midrange / Control / Combo / Ramp) using
@@ -1031,7 +1032,7 @@ export interface InitOutput {
     readonly canonicalCardNames: (a: any) => [number, number, number];
     readonly capture_local_checkpoint: (a: number, b: number) => [number, number, number];
     readonly checkDeckPrintingsBounds: (a: any) => [number, number];
-    readonly check_scheduled_event_card: (a: number, b: number) => [number, number, number];
+    readonly check_scheduled_event_card: (a: number, b: number, c: any) => [number, number, number];
     readonly classify_deck_js: (a: any) => [number, number, number];
     readonly clear_game_state: () => void;
     readonly clear_replay_playback: () => void;

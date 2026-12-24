@@ -1877,17 +1877,20 @@
         "boardWipe": "清场",
         "removeCommander": "移除我的指挥官",
         "destroyArtifactOrEnchantment": "消灭神器或结界",
+        "counterCommander": "反击我的指挥官",
+        "counterNextSpell": "反击我的下一个咒语",
         "other": "其他"
       },
       "card": "牌",
       "remove": "移除事件",
       "add": "添加事件",
-      "note": "下一位对手会在其回合施放这张牌。如果没有可指定的目标，则每回合都会再次尝试。对手绝不会使用这张牌的其他异能。",
+      "note": "下一位对手会在其回合施放这张牌。如果没有可指定的目标，则每回合都会再次尝试。对手绝不会使用这张牌的其他异能。反击咒语则会为响应你的咒语而施放；选择第 0 个回合表示从游戏开始时起。",
       "check": {
         "empty": "请输入一张牌的名称。",
         "unknown": "没有这个名称的牌。",
         "cannotBeCast": "这张牌无法施放，因此不能作为事件。",
         "onlyAnswersSpells": "这张牌只能用来响应咒语，因此不能作为事件。",
+        "cannotAnswerSpells": "这张牌不能用来响应咒语。",
         "mayPlayWrongly": "这张牌可能无法正常运作。",
         "failed": "无法检查这张牌。它可能无法正常运作。"
       }
@@ -1897,9 +1900,12 @@
       "ownTurn": "你最近的回合：第 {{turn}} 个回合",
       "beforeFirstTurn": "你的第一个回合还没到",
       "event": "在你的第 {{turn}} 个回合后：{{card}}",
+      "counterCommander": "在你的第 {{turn}} 个回合后：对你的指挥官施放{{card}}",
+      "counterNextSpell": "在你的第 {{turn}} 个回合后：对你的下一个咒语施放{{card}}",
       "waiting": "等待中",
       "retrying": "尚未能施放，会再次尝试",
-      "played": "已在你的第 {{turn}} 个回合后施放"
+      "played": "已在你的第 {{turn}} 个回合后施放",
+      "answered": "已为响应你的咒语而施放（你的第 {{turn}} 个回合）"
     },
     "start": "开始练习",
     "checkingCards": "正在检查套牌中的牌…",

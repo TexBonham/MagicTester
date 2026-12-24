@@ -4,6 +4,8 @@ import { SOLO_EVENTS_KEY } from "../../constants/storage";
 import {
   MAX_SOLO_EVENTS,
   SOLO_EVENT_CARDS,
+  SOLO_EVENT_KINDS,
+  firstEventTurn,
   loadSoloEvents,
   saveSoloEvents,
   toScheduledEvents,
@@ -12,6 +14,7 @@ import {
 
 const WIPE: SoloEvent = { kind: "boardWipe", afterTurn: 7, card: "Wrath of God" };
 const REMOVAL: SoloEvent = { kind: "removeCommander", afterTurn: 4, card: "Path to Exile" };
+const COUNTER: SoloEvent = { kind: "counterCommander", afterTurn: 0, card: "Counterspell" };
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
@@ -22,8 +25,23 @@ describe("SOLO_EVENT_CARDS", () => {
       boardWipe: "Wrath of God",
       removeCommander: "Swords to Plowshares",
       destroyArtifactOrEnchantment: "Naturalize",
+      counterCommander: "Counterspell",
+      counterNextSpell: "Counterspell",
       other: "",
     });
+  });
+});
+
+describe("firstEventTurn", () => {
+  it("lets only an event that answers a spell count from the start of the game", () => {
+    expect(SOLO_EVENT_KINDS.map((kind) => [kind, firstEventTurn(kind)])).toEqual([
+      ["boardWipe", 1],
+      ["removeCommander", 1],
+      ["destroyArtifactOrEnchantment", 1],
+      ["counterCommander", 0],
+      ["counterNextSpell", 0],
+      ["other", 1],
+    ]);
   });
 });
 
@@ -37,10 +55,17 @@ describe("toScheduledEvents", () => {
       WIPE,
       { kind: "destroyArtifactOrEnchantment", afterTurn: 3, card: "Naturalize" },
       { kind: "other", afterTurn: 99, card: "Lava Axe" },
-    ])).toEqual([
+    ])).toStrictEqual([
       { after_turn: 7, card: "Wrath of God", aim: "BestTarget" },
       { after_turn: 3, card: "Naturalize", aim: "BestTarget" },
       { after_turn: 99, card: "Lava Axe", aim: "BestTarget" },
+    ]);
+  });
+
+  it("has a counterspell answer the commander or the next spell", () => {
+    expect(toScheduledEvents([COUNTER, { kind: "counterNextSpell", afterTurn: 3, card: "Negate" }])).toStrictEqual([
+      { after_turn: 0, card: "Counterspell", aim: "Commander", timing: "InResponse" },
+      { after_turn: 3, card: "Negate", aim: "BestTarget", timing: "InResponse" },
     ]);
   });
 
@@ -51,9 +76,9 @@ describe("toScheduledEvents", () => {
 
 describe("the saved events", () => {
   it("come back as they were", () => {
-    saveSoloEvents([WIPE, REMOVAL]);
+    saveSoloEvents([WIPE, REMOVAL, COUNTER]);
 
-    expect(loadSoloEvents()).toEqual([WIPE, REMOVAL]);
+    expect(loadSoloEvents()).toEqual([WIPE, REMOVAL, COUNTER]);
   });
 
   it("are none before any was saved, and none after the last was removed", () => {
@@ -72,6 +97,8 @@ describe("the saved events", () => {
     ["the name of an object's own method as its kind", JSON.stringify([{ ...WIPE, kind: "toString" }])],
     ["no card", JSON.stringify([{ kind: "boardWipe", afterTurn: 7 }])],
     ["turn 0", JSON.stringify([{ ...WIPE, afterTurn: 0 }])],
+    ["turn 0 for a removal", JSON.stringify([COUNTER, { ...REMOVAL, afterTurn: 0 }])],
+    ["a turn before the first", JSON.stringify([{ ...COUNTER, afterTurn: -1 }])],
     ["turn 100", JSON.stringify([{ ...WIPE, afterTurn: 100 }])],
     ["half a turn", JSON.stringify([{ ...WIPE, afterTurn: 2.5 }])],
     ["a turn in words", JSON.stringify([{ ...WIPE, afterTurn: "7" }])],

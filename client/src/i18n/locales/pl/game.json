@@ -1475,17 +1475,20 @@
         "boardWipe": "Wyczyszczenie stołu",
         "removeCommander": "Usunięcie mojego dowódcy",
         "destroyArtifactOrEnchantment": "Zniszczenie artefaktu lub zaklęcia",
+        "counterCommander": "Skontrowanie mojego dowódcy",
+        "counterNextSpell": "Skontrowanie mojego następnego czaru",
         "other": "Coś innego"
       },
       "card": "Karta",
       "remove": "Usuń zdarzenie",
       "add": "Dodaj zdarzenie",
-      "note": "Następny przeciwnik rzuca tę kartę w swojej turze. Jeśli nie ma celu, próbuje ponownie co turę. Nigdy nie używa innych zdolności karty.",
+      "note": "Następny przeciwnik rzuca tę kartę w swojej turze. Jeśli nie ma celu, próbuje ponownie co turę. Nigdy nie używa innych zdolności karty. Kontrczar jest natomiast rzucany w odpowiedzi na twój czar; przy turze 0 od początku gry.",
       "check": {
         "empty": "Podaj kartę.",
         "unknown": "Żadna karta nie ma takiej nazwy.",
         "cannotBeCast": "Tej karty nie można rzucić, więc nie może być zdarzeniem.",
         "onlyAnswersSpells": "Ta karta tylko odpowiada na czar, więc nie może być zdarzeniem.",
+        "cannotAnswerSpells": "Ta karta nie może odpowiedzieć na czar.",
         "mayPlayWrongly": "Ta karta może nie działać poprawnie.",
         "failed": "Nie udało się sprawdzić tej karty. Może nie działać poprawnie."
       }
@@ -1495,9 +1498,12 @@
       "ownTurn": "Twoja najnowsza tura: {{turn}}",
       "beforeFirstTurn": "Twoja pierwsza tura jeszcze nie nadeszła",
       "event": "Po twojej turze {{turn}}: {{card}}",
+      "counterCommander": "Po twojej turze {{turn}}: {{card}} na twojego dowódcę",
+      "counterNextSpell": "Po twojej turze {{turn}}: {{card}} na twój następny czar",
       "waiting": "Oczekuje",
       "retrying": "Nie udało się jeszcze rzucić, będzie kolejna próba",
-      "played": "Rzucono po twojej turze {{turn}}"
+      "played": "Rzucono po twojej turze {{turn}}",
+      "answered": "Rzucono w odpowiedzi na twój czar (twoja tura {{turn}})"
     },
     "start": "Rozpocznij trening",
     "checkingCards": "Sprawdzanie kart…",

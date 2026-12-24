@@ -24,6 +24,25 @@ pub enum EventAim {
     Commander,
 }
 
+/// When the opponent casts the card of an event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventTiming {
+    /// In its own first main phase.
+    #[default]
+    OwnTurn,
+    /// In answer to a spell of the player's, which the card then targets. For
+    /// these events [`EventAim::Commander`] means the commander as a spell and
+    /// [`EventAim::BestTarget`] the player's next spell.
+    InResponse,
+}
+
+impl EventTiming {
+    /// The timing that saves and requests leave out.
+    pub(crate) fn is_own_turn(&self) -> bool {
+        matches!(self, Self::OwnTurn)
+    }
+}
+
 /// Which face of an event's card the opponent casts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventFace {
@@ -41,6 +60,8 @@ pub struct ScheduledEventRequest {
     pub card: String,
     #[serde(default)]
     pub aim: EventAim,
+    #[serde(default, skip_serializing_if = "EventTiming::is_own_turn")]
+    pub timing: EventTiming,
 }
 
 /// One event of a running game.
@@ -49,6 +70,8 @@ pub struct ScheduledEvent {
     /// The event comes once this many of the player's own turns are over.
     pub after_turn: u32,
     pub aim: EventAim,
+    #[serde(default, skip_serializing_if = "EventTiming::is_own_turn")]
+    pub timing: EventTiming,
     /// The complete card, so a restored game needs no database lookup.
     pub card: Arc<DebugCardEntrySource>,
     pub stage: EventStage,
@@ -73,19 +96,24 @@ pub enum EventStage {
         cast: AlternativeCastDecision,
         /// The value for any X the card asks for.
         x: u32,
+        /// The player's spell that the card answers; none on the opponent's own turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<ObjectId>,
         /// The mana dealt with the card, so that what is left can be taken back.
         mana: Vec<ManaPipId>,
         /// The game turn the card was dealt on.
         last_tried_turn: u32,
     },
-    /// The card has left `caster`'s hand. It keeps `face`, `cast` and `x` because
-    /// the spell can still ask for choices.
+    /// The card has left `caster`'s hand. It keeps `face`, `cast`, `x` and
+    /// `answers` because the spell can still ask for choices.
     Played {
         caster: PlayerId,
         card: ObjectId,
         face: EventFace,
         cast: AlternativeCastDecision,
         x: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<ObjectId>,
         /// The player's own turn number at that moment.
         turn: u32,
     },

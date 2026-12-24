@@ -1475,17 +1475,20 @@
         "boardWipe": "Tisch abräumen",
         "removeCommander": "Meinen Kommandeur entfernen",
         "destroyArtifactOrEnchantment": "Artefakt oder Verzauberung zerstören",
+        "counterCommander": "Meinen Kommandeur neutralisieren",
+        "counterNextSpell": "Meinen nächsten Zauberspruch neutralisieren",
         "other": "Etwas anderes"
       },
       "card": "Karte",
       "remove": "Ereignis entfernen",
       "add": "Ereignis hinzufügen",
-      "note": "Der nächste Gegner wirkt die Karte in seinem Zug. Gibt es kein Ziel, versucht er es in jedem Zug erneut. Die anderen Fähigkeiten der Karte nutzt er nie.",
+      "note": "Der nächste Gegner wirkt die Karte in seinem Zug. Gibt es kein Ziel, versucht er es in jedem Zug erneut. Die anderen Fähigkeiten der Karte nutzt er nie. Ein Gegenzauber wird stattdessen als Antwort auf deinen Zauberspruch gewirkt; bei Zug 0 ab Spielbeginn.",
       "check": {
         "empty": "Gib eine Karte an.",
         "unknown": "Keine Karte heißt so.",
         "cannotBeCast": "Diese Karte kann nicht gewirkt werden und daher kein Ereignis sein.",
         "onlyAnswersSpells": "Diese Karte antwortet nur auf einen Zauberspruch und kann daher kein Ereignis sein.",
+        "cannotAnswerSpells": "Diese Karte kann nicht auf einen Zauberspruch antworten.",
         "mayPlayWrongly": "Diese Karte funktioniert möglicherweise nicht richtig.",
         "failed": "Diese Karte konnte nicht geprüft werden. Sie funktioniert möglicherweise nicht richtig."
       }
@@ -1495,9 +1498,12 @@
       "ownTurn": "Dein bisher letzter Zug: {{turn}}",
       "beforeFirstTurn": "Dein erster Zug kommt noch",
       "event": "Nach deinem {{turn}}. Zug: {{card}}",
+      "counterCommander": "Nach deinem {{turn}}. Zug: {{card}} auf deinen Kommandeur",
+      "counterNextSpell": "Nach deinem {{turn}}. Zug: {{card}} auf deinen nächsten Zauberspruch",
       "waiting": "Steht noch aus",
       "retrying": "Konnte noch nicht gewirkt werden, wird erneut versucht",
-      "played": "Nach deinem {{turn}}. Zug gewirkt"
+      "played": "Nach deinem {{turn}}. Zug gewirkt",
+      "answered": "Als Antwort auf deinen Zauberspruch gewirkt (dein {{turn}}. Zug)"
     },
     "start": "Training starten",
     "checkingCards": "Karten werden geprüft…",

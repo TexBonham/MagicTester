@@ -13054,6 +13054,11 @@ fn run_auto_pass_loop_with_event_limit(
                 if super::precast_copy_shortcut::blocks_pass(state, player) {
                     break;
                 }
+                // Solo practice: an opponent about to be dealt an answer to the
+                // player's spell keeps its window, whoever passes over the stack.
+                if super::scheduled_events::is_answer_due(state) {
+                    break;
+                }
                 let (seat, stack_resolution_limit) = match select_auto_pass_drive(state, player) {
                     AutoPassDrive::Stop => break,
                     AutoPassDrive::Drive { seat, limit } => (seat, limit),
