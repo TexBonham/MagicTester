@@ -382,4 +382,5 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "ManaColorChoiceModal", waitingFor: ask("ChooseManaColor", { choice: { type: "SingleColor", data: { options: ["White", "Blue", "Green"] } }, context: { type: "ManaAbility", data: {} } }), main: /green/i },
   { name: "SpecializeColorModal", waitingFor: ask("SpecializeColor", { object_id: 10, options: ["White", "Green"] }), main: /green/i },
   { name: "RoomDoorChoiceModal", waitingFor: ask("ChooseRoomDoor", { object_id: 11, options: [[{ type: "Unlock" }, "Left"], [{ type: "Unlock" }, "Right"]] }), main: /./ },
+  { name: "NamedChoiceModal, a player", waitingFor: ask("NamedChoice", { choice_type: "Player", options: ["0", "1", "2", "3"], source_id: 10 } as never), main: /Opp 2/ },
 ];

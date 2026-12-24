@@ -159,7 +159,8 @@ describe("prompts in a box", () => {
         <PromptTitle>Choose X</PromptTitle>
       </PromptStrip>,
     );
-    expect(screen.getByRole("heading", { name: "Choose X", level: 2 })).toBeInTheDocument();
+    // A dialog, so that the page's shortcuts leave Enter and Space on its answers alone.
+    expect(within(screen.getByRole("dialog", { name: "Choose X" })).getByRole("heading", { name: "Choose X", level: 2 })).toBeInTheDocument();
     expect(document.querySelector(".fixed, .panel")).toBeNull();
   });
 
