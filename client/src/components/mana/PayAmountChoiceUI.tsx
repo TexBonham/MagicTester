@@ -1,9 +1,9 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { PromptActions, PromptStrip, PromptTitle } from "../modal/PromptStrip.tsx";
 import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { AmountInput, parseAmount } from "./AmountInput.tsx";
 
@@ -69,70 +69,63 @@ export function PayAmountChoiceUI() {
   if (!data || !canAct) return null;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
-        initial={{ y: 80, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 80, opacity: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        <div className="pointer-events-auto min-w-[320px] max-w-[420px] rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
-          <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
-            {t(announcesX ? "mana.chooseXTitle" : "mana.chooseAmountTitle")}
-            {sourceName && (
-              <span className="ml-1 text-gray-400">&mdash; {sourceName}</span>
-            )}
-          </h3>
+    <PromptStrip
+      stripClassName="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
+      panelClassName="pointer-events-auto min-w-[320px] max-w-[420px] rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700"
+    >
+      <PromptTitle>
+        {t(announcesX ? "mana.chooseXTitle" : "mana.chooseAmountTitle")}
+        {sourceName && (
+          <span className="ml-1 text-gray-400">&mdash; {sourceName}</span>
+        )}
+      </PromptTitle>
 
-          <AmountInput
-            raw={raw}
-            onRawChange={setRaw}
-            min={min}
-            max={max}
-            onSubmit={handleCommit}
-            labels={{
-              input: t(announcesX ? "mana.chooseXInputAria" : "mana.chooseAmountAria"),
-              decrease: t(announcesX ? "mana.decreaseX" : "mana.decreaseAmount"),
-              increase: t(announcesX ? "mana.increaseX" : "mana.increaseAmount"),
-            }}
-          />
+      <AmountInput
+        raw={raw}
+        onRawChange={setRaw}
+        min={min}
+        max={max}
+        onSubmit={handleCommit}
+        labels={{
+          input: t(announcesX ? "mana.chooseXInputAria" : "mana.chooseAmountAria"),
+          decrease: t(announcesX ? "mana.decreaseX" : "mana.decreaseAmount"),
+          increase: t(announcesX ? "mana.increaseX" : "mana.increaseAmount"),
+        }}
+      />
 
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={handleCommit}
-              disabled={amount === null}
-              className={gameButtonClass({
-                tone: "emerald",
-                size: "md",
-                disabled: amount === null,
-              })}
-            >
-              {/* No valid amount ⇒ name the action without a value. `amount ?? min` here would
-                  label the button with a value the player did not type. */}
-              {amount === null
-                ? t("mana.confirmAmount")
-                : announcesX
-                  ? t("mana.confirmX", { value: amount })
-                  : t("mana.payAmount", {
-                      value: amount,
-                      resource: resourceLabel,
-                    })}
-            </button>
-            {/* Withdrawing a turn-face-up announcement returns to priority with no
-                SpellCastCancelled event (engine.rs CancelCast arm), so there is no
-                return flight to animate: use the store's direct dispatch. */}
-            {turnFaceUp && (
-              <button
-                onClick={() => dispatch({ type: "CancelCast" })}
-                className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
-              >
-                {t("common:actions.cancel")}
-              </button>
-            )}
-          </div>
-        </div>
-      </motion.div>
-    </AnimatePresence>
+      <PromptActions>
+        <button
+          onClick={handleCommit}
+          disabled={amount === null}
+          className={gameButtonClass({
+            tone: "emerald",
+            size: "md",
+            disabled: amount === null,
+          })}
+        >
+          {/* No valid amount ⇒ name the action without a value. `amount ?? min` here would
+              label the button with a value the player did not type. */}
+          {amount === null
+            ? t("mana.confirmAmount")
+            : announcesX
+              ? t("mana.confirmX", { value: amount })
+              : t("mana.payAmount", {
+                  value: amount,
+                  resource: resourceLabel,
+                })}
+        </button>
+        {/* Withdrawing a turn-face-up announcement returns to priority with no
+            SpellCastCancelled event (engine.rs CancelCast arm), so there is no
+            return flight to animate: use the store's direct dispatch. */}
+        {turnFaceUp && (
+          <button
+            onClick={() => dispatch({ type: "CancelCast" })}
+            className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
+          >
+            {t("common:actions.cancel")}
+          </button>
+        )}
+      </PromptActions>
+    </PromptStrip>
   );
 }

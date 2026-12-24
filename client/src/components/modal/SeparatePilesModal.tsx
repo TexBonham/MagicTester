@@ -312,7 +312,7 @@ export function SeparatePilesChoiceModal({
 
   const body = (
     <div className={isBelowLg
-      ? "flex min-h-0 flex-1 flex-col gap-3 landscape:flex-row"
+      ? "flex min-h-0 flex-1 flex-col gap-3 landscape:flex-row in-dialog-box:flex-col"
       : "flex flex-col gap-4 sm:flex-row"}>
       {faceDownFirst ? (
         <>

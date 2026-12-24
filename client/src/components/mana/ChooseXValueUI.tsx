@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +5,7 @@ import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { manaCostToShards } from "../../viewmodel/costLabel.ts";
+import { PromptActions, PromptStrip, PromptTitle } from "../modal/PromptStrip.tsx";
 import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { AmountInput, parseAmount } from "./AmountInput.tsx";
 import { ManaSymbol } from "./ManaSymbol.tsx";
@@ -90,72 +90,65 @@ export function ChooseXValueUI() {
   if (!isChooseX || !canAct || !hasValidBounds) return null;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
-        initial={{ y: 80, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 80, opacity: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        {/* Re-enable events on the panel: when DialogHost is click-through
-            (peeked convoke payment) or `pointer-events: none`, the strip must
-            opt back in — same contract as ManaPaymentUI (CR 702.51a). */}
-        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]">
-          <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
-            {t("mana.chooseXTitle")}
-            {cardName && (
-              <span className="ml-1 text-gray-400">&mdash; {cardName}</span>
-            )}
-          </h3>
+    // `pointer-events-auto` re-enables events on the panel: when DialogHost is click-through
+    // (peeked convoke payment) or `pointer-events: none`, the strip must
+    // opt back in — same contract as ManaPaymentUI (CR 702.51a).
+    <PromptStrip
+      stripClassName="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
+      panelClassName="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]"
+    >
+      <PromptTitle>
+        {t("mana.chooseXTitle")}
+        {cardName && (
+          <span className="ml-1 text-gray-400">&mdash; {cardName}</span>
+        )}
+      </PromptTitle>
 
-          {pendingCostShards && (
-            <div className="mb-3 flex items-center justify-center gap-1.5">
-              {pendingCostShards.map((shard, idx) => (
-                <ManaSymbol key={idx} shard={shard} size="lg" />
-              ))}
-            </div>
-          )}
-
-          <AmountInput
-            raw={raw}
-            onRawChange={setRaw}
-            min={min}
-            max={max}
-            onSubmit={handleCommit}
-            labels={{
-              input: t("mana.chooseXInputAria"),
-              decrease: t("mana.decreaseX"),
-              increase: t("mana.increaseX"),
-              setMaximum: t("mana.setXToMaximum"),
-            }}
-          />
-
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={handleCommit}
-              disabled={amount === null}
-              className={gameButtonClass({
-                tone: "emerald",
-                size: "md",
-                disabled: amount === null,
-              })}
-            >
-              {/* No chosen X yet ⇒ name the action without a value. `amount ?? min` here would
-                  label the button "Confirm X = <min>" while the player has 99 typed. */}
-              {amount === null
-                ? t("mana.confirmAmount")
-                : t("mana.confirmX", { value: amount })}
-            </button>
-            <button
-              onClick={handleCancel}
-              className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
-            >
-              {t("common:actions.cancel")}
-            </button>
-          </div>
+      {pendingCostShards && (
+        <div className="mb-3 flex items-center justify-center gap-1.5">
+          {pendingCostShards.map((shard, idx) => (
+            <ManaSymbol key={idx} shard={shard} size="lg" />
+          ))}
         </div>
-      </motion.div>
-    </AnimatePresence>
+      )}
+
+      <AmountInput
+        raw={raw}
+        onRawChange={setRaw}
+        min={min}
+        max={max}
+        onSubmit={handleCommit}
+        labels={{
+          input: t("mana.chooseXInputAria"),
+          decrease: t("mana.decreaseX"),
+          increase: t("mana.increaseX"),
+          setMaximum: t("mana.setXToMaximum"),
+        }}
+      />
+
+      <PromptActions>
+        <button
+          onClick={handleCommit}
+          disabled={amount === null}
+          className={gameButtonClass({
+            tone: "emerald",
+            size: "md",
+            disabled: amount === null,
+          })}
+        >
+          {/* No chosen X yet ⇒ name the action without a value. `amount ?? min` here would
+              label the button "Confirm X = <min>" while the player has 99 typed. */}
+          {amount === null
+            ? t("mana.confirmAmount")
+            : t("mana.confirmX", { value: amount })}
+        </button>
+        <button
+          onClick={handleCancel}
+          className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
+        >
+          {t("common:actions.cancel")}
+        </button>
+      </PromptActions>
+    </PromptStrip>
   );
 }

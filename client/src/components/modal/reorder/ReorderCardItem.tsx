@@ -3,6 +3,7 @@ import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../../adapter/types";
+import { useDialogSurface } from "../dialogSurface";
 
 /**
  * Renders one library or placement card with move controls. Placement strips opt into
@@ -50,7 +51,8 @@ export function ReorderCardItem({
     rememberFocus();
     move(index, to);
   };
-  const canDrag = canMove(index, index - 1) || canMove(index, index + 1);
+  // Dragging follows one line; the rows of a box have several.
+  const canDrag = useDialogSurface() !== "box" && (canMove(index, index - 1) || canMove(index, index + 1));
   return (
     <Reorder.Item
       as="div"
@@ -72,7 +74,7 @@ export function ReorderCardItem({
         dragControls.start(event);
       }}
       style={{ touchAction: canDrag && !gripOnly ? "pan-y" : "auto" }}
-      className={`relative flex shrink-0 flex-col items-center gap-2 ${gripOnly ? "" : "cursor-grab active:cursor-grabbing"}`}
+      className={`relative flex shrink-0 flex-col items-center gap-2 ${gripOnly ? "" : "cursor-grab active:cursor-grabbing in-dialog-box:cursor-auto"}`}
       whileDrag={{ scale: 1.05, zIndex: 20 }}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {

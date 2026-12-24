@@ -170,6 +170,7 @@ import { CipherEncodeChoiceModalContent } from "../components/modal/CipherEncode
 import { ContestOverlay } from "../components/contest/ContestOverlay.tsx";
 import { useContestStore } from "../stores/contestStore.ts";
 import { DialogHost, isClickThroughWaitingFor } from "../components/modal/DialogHost.tsx";
+import { PromptActions, PromptStrip, PromptTitle } from "../components/modal/PromptStrip.tsx";
 import { PermanentTypeSlotModal } from "../components/modal/PermanentTypeSlotModal.tsx";
 import { StackDisplay } from "../components/stack/StackDisplay.tsx";
 import { TargetingOverlay } from "../components/targeting/TargetingOverlay.tsx";
@@ -5355,54 +5356,47 @@ function SayPhrasePanel({
   };
 
   return (
-    <AnimatePresence>
-      <motion.div
-        className="game-board-x fixed bottom-0 z-40 flex justify-center px-2 pb-4"
-        initial={{ y: 80, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 80, opacity: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        <div className="w-full max-w-md rounded-xl border border-fuchsia-300/30 bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
-          <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
-            {t("unActions.sayPhrase.title")}
-          </h3>
-          {effect && (
-            <p className="mb-2 text-center text-xs text-gray-400">{effect}</p>
-          )}
-          {quickWindowMs !== undefined && required > 1 && (
-            <p className="mb-2 text-center text-xs font-semibold text-fuchsia-200">
-              {t("unActions.sayPhrase.quickly")}
-            </p>
-          )}
-          <div className="flex flex-col items-center gap-3">
-            {/* The text box that says the phrase: one click per repetition. */}
-            <button
-              type="button"
-              onClick={say}
-              aria-label={t("unActions.sayPhrase.say", { phrase })}
-              className="w-full rounded-lg border-2 border-fuchsia-300/40 bg-gray-950 px-4 py-3 text-center font-mono text-lg font-semibold text-fuchsia-100 shadow-inner transition hover:border-fuchsia-300/70 active:scale-[0.98]"
-            >
-              {phrase}
-            </button>
-            {required > 1 && (
-              <p className="text-center text-xs text-gray-400">
-                {t("unActions.sayPhrase.progress", { said, required })}
-              </p>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                dispatch({ type: "PayUnlessCost", data: { pay: false } })
-              }
-              className="min-h-11 rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
-            >
-              {t("unActions.sayPhrase.stayQuiet")}
-            </button>
-          </div>
-        </div>
-      </motion.div>
-    </AnimatePresence>
+    <PromptStrip
+      stripClassName="game-board-x fixed bottom-0 z-40 flex justify-center px-2 pb-4"
+      panelClassName="w-full max-w-md rounded-xl border border-fuchsia-300/30 bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700"
+    >
+      <PromptTitle>
+        {t("unActions.sayPhrase.title")}
+      </PromptTitle>
+      {effect && (
+        <p className="mb-2 text-center text-xs text-gray-400">{effect}</p>
+      )}
+      {quickWindowMs !== undefined && required > 1 && (
+        <p className="mb-2 text-center text-xs font-semibold text-fuchsia-200">
+          {t("unActions.sayPhrase.quickly")}
+        </p>
+      )}
+      <div className="flex flex-col items-center gap-3">
+        {/* The text box that says the phrase: one click per repetition. */}
+        <button
+          type="button"
+          onClick={say}
+          aria-label={t("unActions.sayPhrase.say", { phrase })}
+          className="w-full rounded-lg border-2 border-fuchsia-300/40 bg-gray-950 px-4 py-3 text-center font-mono text-lg font-semibold text-fuchsia-100 shadow-inner transition hover:border-fuchsia-300/70 active:scale-[0.98]"
+        >
+          {phrase}
+        </button>
+        {required > 1 && (
+          <p className="text-center text-xs text-gray-400">
+            {t("unActions.sayPhrase.progress", { said, required })}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() =>
+            dispatch({ type: "PayUnlessCost", data: { pay: false } })
+          }
+          className="min-h-11 rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
+        >
+          {t("unActions.sayPhrase.stayQuiet")}
+        </button>
+      </div>
+    </PromptStrip>
   );
 }
 
@@ -5485,56 +5479,49 @@ function UnlessPaymentPanel() {
     : formatUnlessCost(waitingFor.data.cost, t);
 
   return (
-    <AnimatePresence>
-      <motion.div
-        className="game-board-x fixed bottom-0 z-40 flex justify-center px-2 pb-4"
-        initial={{ y: 80, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: 80, opacity: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        <div className="w-full max-w-md rounded-xl border border-white/10 bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
-          <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
-            <RichLabel
-              text={t("gamePage.unlessPayment.title", { effect })}
-              size="sm"
-            />
-          </h3>
-          {affectedObject && affectedObjectId != null && (
-            <p
-              className="-mt-2 mb-3 text-center text-xs font-medium text-gray-400"
-              {...inspectHoverProps(affectedObjectId)}
-            >
-              {affectedObject.name}
-            </p>
-          )}
-          <PriorUnlessPollChoices />
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={() =>
-                dispatch({ type: "PayUnlessCost", data: { pay: true } })
-              }
-              className={gameButtonClass({ tone: "emerald", size: "md" })}
-            >
-              <RichLabel
-                text={t("gamePage.cost.pay", { cost: costDisplay })}
-                size="sm"
-              />
-            </button>
-            {unlessPaymentCanBeDeclined(drawCost) && (
-              <button
-                onClick={() =>
-                  dispatch({ type: "PayUnlessCost", data: { pay: false } })
-                }
-                className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
-              >
-                {t("gamePage.unlessPayment.dontPay")}
-              </button>
-            )}
-          </div>
-        </div>
-      </motion.div>
-    </AnimatePresence>
+    <PromptStrip
+      stripClassName="game-board-x fixed bottom-0 z-40 flex justify-center px-2 pb-4"
+      panelClassName="w-full max-w-md rounded-xl border border-white/10 bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700"
+    >
+      <PromptTitle>
+        <RichLabel
+          text={t("gamePage.unlessPayment.title", { effect })}
+          size="sm"
+        />
+      </PromptTitle>
+      {affectedObject && affectedObjectId != null && (
+        <p
+          className="-mt-2 mb-3 text-center text-xs font-medium text-gray-400"
+          {...inspectHoverProps(affectedObjectId)}
+        >
+          {affectedObject.name}
+        </p>
+      )}
+      <PriorUnlessPollChoices />
+      <PromptActions>
+        <button
+          onClick={() =>
+            dispatch({ type: "PayUnlessCost", data: { pay: true } })
+          }
+          className={gameButtonClass({ tone: "emerald", size: "md" })}
+        >
+          <RichLabel
+            text={t("gamePage.cost.pay", { cost: costDisplay })}
+            size="sm"
+          />
+        </button>
+        {unlessPaymentCanBeDeclined(drawCost) && (
+          <button
+            onClick={() =>
+              dispatch({ type: "PayUnlessCost", data: { pay: false } })
+            }
+            className="rounded-lg bg-gray-700 px-4 py-1.5 text-sm font-semibold text-gray-200 transition hover:bg-gray-600"
+          >
+            {t("gamePage.unlessPayment.dontPay")}
+          </button>
+        )}
+      </PromptActions>
+    </PromptStrip>
   );
 }
 

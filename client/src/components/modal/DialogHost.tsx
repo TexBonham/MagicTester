@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "framer-motion";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,6 +12,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { DialogPeekCtx, type DialogPeekContext } from "./dialogPeekContext.ts";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_RESTORE_TAB, PEEK_SQUARE_LOG_OPEN, PEEK_SQUARE_TOUCH_AREA, peekSlide } from "./peekTabGeometry.ts";
 
 // `WaitingFor` variants that do NOT render a centered dialog/overlay.
@@ -116,7 +117,36 @@ function isClickThroughDialog(
   return waitingFor.type === "ManaPayment" || waitingFor.type === "ManaAbilityManaPayment";
 }
 
+/**
+ * Holds the prompts of the game page: over the board, or in place where a view
+ * gives them a box (`DialogSurfaceCtx`).
+ */
 export function DialogHost({ children }: { children: ReactNode }) {
+  return useDialogSurface() === "box"
+    ? <DialogBoxHost>{children}</DialogBoxHost>
+    : <DialogOverlayHost>{children}</DialogOverlayHost>;
+}
+
+/**
+ * The host without a layer of its own. The board stays visible beside the box, so nothing slides
+ * away and the prompts get no tab for it. What they draw stands there at once: `initial={false}`
+ * leaves out the state that an entrance starts from, `skipAnimations` the ways to all later ones.
+ */
+function DialogBoxHost({ children }: { children: ReactNode }) {
+  return (
+    <DialogPeekCtx.Provider value={null}>
+      <MotionConfig skipAnimations>
+        <div data-dialog-surface="box" className="flex max-h-full min-h-0 w-full flex-col empty:hidden">
+          <AnimatePresence initial={false}>
+            <Fragment key="prompts">{children}</Fragment>
+          </AnimatePresence>
+        </div>
+      </MotionConfig>
+    </DialogPeekCtx.Provider>
+  );
+}
+
+function DialogOverlayHost({ children }: { children: ReactNode }) {
   const waitingFor = useGameStore((s) => s.waitingFor);
   const objects = useGameStore((s) => s.gameState?.objects);
   // Only treat a `WaitingFor` as a host-anchored dialog when the local

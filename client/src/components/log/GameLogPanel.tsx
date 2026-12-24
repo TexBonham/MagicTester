@@ -2,7 +2,7 @@ import type { ParseKeys } from "i18next";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LOG_CATEGORIES, type GameLogEntry, type LogCategory, type ObjectId } from "../../adapter/types.ts";
+import { LOG_CATEGORIES, type GameLogEntry, type LogCategory } from "../../adapter/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -20,7 +20,8 @@ import {
   segmentsToPlainText,
   uniqueTurns,
 } from "../../viewmodel/logSearch.ts";
-import { LogEntry } from "./LogEntry.tsx";
+import { CATEGORY_LABEL_KEYS } from "./logCategoryLabels.ts";
+import { LogRows } from "./LogRows.tsx";
 import { copyText } from "../../services/copyText";
 import { PEEK_LOG_ROW_SLOT } from "../modal/peekTabGeometry.ts";
 
@@ -32,22 +33,6 @@ const VIEW_LABEL_KEYS = {
   details: "log.viewDetails",
   diagnostics: "log.viewDiagnostics",
 } as const satisfies Record<LogView, ParseKeys<"game">>;
-
-const CATEGORY_LABEL_KEYS = {
-  Game: "log.categoryGame",
-  Turn: "log.categoryTurn",
-  Stack: "log.categoryStack",
-  Combat: "log.categoryCombat",
-  Zone: "log.categoryZone",
-  Life: "log.categoryLife",
-  Mana: "log.categoryMana",
-  State: "log.categoryState",
-  Token: "log.categoryToken",
-  Trigger: "log.categoryTrigger",
-  Special: "log.categorySpecial",
-  Destroy: "log.categoryDestroy",
-  Debug: "log.categoryDebug",
-} as const satisfies Record<LogCategory, ParseKeys<"game">>;
 
 function isNearBottom(element: HTMLDivElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 32;
@@ -70,7 +55,6 @@ export function GameLogPanel() {
   const isOpen = useUiStore((s) => s.logPanelOpen);
   const setLogPanelOpen = useUiStore((s) => s.setLogPanelOpen);
   const setLogPanelOpenByUser = useUiStore((s) => s.setLogPanelOpenByUser);
-  const inspectObjectSticky = useUiStore((s) => s.inspectObjectSticky);
   const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const hasGame = useGameStore((s) => s.gameState !== null);
   const isMobile = useIsMobile();
@@ -236,13 +220,6 @@ export function GameLogPanel() {
     copyResetRef.current = setTimeout(() => setCopyStatus(null), 3000);
   }, []);
 
-  const inspectLogCardSticky = useCallback(
-    (objectId: ObjectId, fallbackCardName: string, pointerType?: string) => {
-      inspectObjectSticky(objectId, 0, "cursor", fallbackCardName, undefined, undefined, pointerType);
-    },
-    [inspectObjectSticky],
-  );
-
   const handleExport = () => {
     const blob = new Blob([exportLogEntriesJson(filteredEntries)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -359,28 +336,13 @@ export function GameLogPanel() {
                     {t("log.clearFilters")}
                   </button>
                 </div>
-              ) : rows.map((row) => row.type === "entry" ? (
-                <LogEntry
-                  key={row.entry.seq}
-                  entry={row.entry}
-                  categoryLabel={t(CATEGORY_LABEL_KEYS[row.entry.category])}
-                  showCategoryLabel={view !== "timeline"}
-                  onInspectObjectSticky={inspectLogCardSticky}
-                />
               ) : (
-                <div
-                  key={`divider-${row.divider.seq}`}
-                  data-boundary={row.divider.turnSegments ? "Turn" : row.divider.boundary}
-                  className={row.divider.turnSegments
-                    ? "my-3 rounded-md border-y border-cyan-700/70 bg-cyan-950/35 px-2 py-2 text-center text-xs font-bold uppercase tracking-[0.14em] text-cyan-100 shadow-sm"
-                    : "my-2 border-y border-gray-700/80 bg-gray-800/30 px-2 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-gray-300"}
-                >
-                  {row.divider.turnSegments
-                    ? `${segmentsToPlainText(row.divider.turnSegments)} · `
-                    : row.divider.turn > 0 && `${t("log.turnChip", { turn: row.divider.turn })} · `}
-                  {t(`phaseName.${row.divider.phase}`)}
-                </div>
-              ))}
+                <LogRows
+                  entries={filteredEntries}
+                  categories={view === "timeline" ? "spoken" : "shown"}
+                  retainStandaloneBoundary={categoryFilter.has("Turn")}
+                />
+              )}
             </div>
           </div>
           <p className="sr-only top-0" aria-live="polite">{copyStatus === "success" ? t("log.copySuccess") : copyStatus === "failure" ? t("log.copyFailure") : filterSummary}</p>

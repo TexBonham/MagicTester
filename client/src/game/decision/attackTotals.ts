@@ -1,5 +1,5 @@
-import type { AttackTarget, ObjectId, UnblockedAttackPreview } from "../../adapter/types.ts";
-import { attackTargetKey } from "../../utils/combat.ts";
+import type { ObjectId, UnblockedAttackPreview } from "../../adapter/types.ts";
+import { type AttackAssignments, attackTargetKey } from "../../utils/combat.ts";
 
 export interface AttackTotals {
   attackers: number;
@@ -18,7 +18,7 @@ export interface AttackTotals {
  */
 export function attackTotals(
   selected: readonly ObjectId[],
-  assignments: ReadonlyMap<ObjectId, AttackTarget | null>,
+  assignments: AttackAssignments,
   previews: Readonly<Record<string, UnblockedAttackPreview>> | undefined,
 ): Map<string, AttackTotals> {
   const totals = new Map<string, AttackTotals>();

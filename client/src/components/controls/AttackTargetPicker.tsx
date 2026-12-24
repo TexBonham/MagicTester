@@ -21,6 +21,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
 import { isTeammateSeat } from "../../viewmodel/gameStateView.ts";
 import {
+  aimedAttacks,
   type AttackerStack,
   attackTargetKey,
   attackTargetsForAttacker,
@@ -400,16 +401,10 @@ export function AttackTargetPicker({
   }
 
   function handleDistributeConfirm() {
-    // The button is disabled while anything is unassigned; guard here too so a
-    // stray call can't submit an incomplete set. Target legality is the engine's
-    // job — every stepper only offered engine-provided targets (CR 508.1c).
-    if (unassignedTotal > 0) return;
-    // The gate guarantees no nulls, but flatMap also makes the types sound.
-    const attacks = selectedAttackers.flatMap((id): [ObjectId, AttackTarget][] => {
-      const target = assignments.get(id);
-      return target ? [[id, target]] : [];
-    });
-    onConfirm(attacks);
+    // The button is disabled while anything is unassigned; a stray call can't
+    // submit an incomplete set either (`aimedAttacks` gives none).
+    const attacks = aimedAttacks(selectedAttackers, assignments);
+    if (attacks != null) onConfirm(attacks);
   }
 
   const slideTransform = peeked
