@@ -23,7 +23,7 @@ env:
   # The apps to time: a name for the tables, and the run of Solo build that made the app. GitHub keeps an app for three days.
   APPS: |
     before 51510093744
-    seats 51514857327
+    fast 51526193454
 
 jobs:
   time:
