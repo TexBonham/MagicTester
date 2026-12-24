@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::ai_support::{
+    auto_pass_recommended_for_viewer, legal_actions_for_viewer, stuck_decision_diagnostic,
     validated_candidate_actions_for_semantic_owner, ActionMetadata, CandidateAction,
-    FilterPipeline, TacticalClass,
+    FilterPipeline, StuckDecisionDiagnostic, TacticalClass,
 };
 use crate::analysis::decision_template::{
     declaration_conforms, recorded_answer, AnnouncementSubject, DecisionGroupKey, DecisionKind,
@@ -7998,6 +7999,8 @@ fn actor_candidates(
         // CR 601.2g: manual payment is a distinct human declaration path. Validate each
         // sibling independently through the canonical reducer-backed legality pipeline;
         // never infer its legality merely from the corresponding Auto candidate.
+        #[cfg(feature = "test-support")]
+        super::perf_counters::record_manual_payment_trial();
         if !pipeline.accepts(state, &candidate) {
             continue;
         }
@@ -10138,6 +10141,41 @@ fn opportunity_for_slot(
             );
             (opportunity, availability)
         }
+    }
+}
+
+/// Everything the engine publishes about the current decision for one viewer:
+/// the legal actions, what they cost and which object each belongs to, whether
+/// to pass automatically, and the interaction projection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewerDecision {
+    pub actions: Vec<GameAction>,
+    pub spell_costs: HashMap<ObjectId, ManaCost>,
+    pub legal_actions_by_object: HashMap<ObjectId, Vec<GameAction>>,
+    pub auto_pass_recommended: bool,
+    pub stuck_diagnostic: Option<StuckDecisionDiagnostic>,
+    pub interaction: ViewerInteraction,
+}
+
+/// Derive [`ViewerDecision`] for `viewer`. As in [`derive_viewer_interaction`],
+/// what the viewer may do is read only from `authoritative_state`, and every
+/// presentation surface only from `filtered_state`.
+pub fn derive_viewer_decision(
+    authoritative_state: &GameState,
+    filtered_state: &GameState,
+    viewer: PlayerId,
+) -> ViewerDecision {
+    let (actions, spell_costs, legal_actions_by_object) =
+        legal_actions_for_viewer(authoritative_state, viewer);
+    let auto_pass_recommended =
+        auto_pass_recommended_for_viewer(authoritative_state, viewer, &actions);
+    ViewerDecision {
+        actions,
+        spell_costs,
+        legal_actions_by_object,
+        auto_pass_recommended,
+        stuck_diagnostic: stuck_decision_diagnostic(authoritative_state),
+        interaction: derive_viewer_interaction(authoritative_state, filtered_state, viewer),
     }
 }
 

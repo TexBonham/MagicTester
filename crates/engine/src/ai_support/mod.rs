@@ -2106,6 +2106,8 @@ fn beneficial_mana_tap_trigger_hold(
 /// This centralizes the "meaningful action" classification in the engine so
 /// frontends don't need to inspect game objects or card types.
 pub fn auto_pass_recommended(state: &GameState, actions: &[GameAction]) -> bool {
+    #[cfg(feature = "test-support")]
+    crate::game::perf_counters::record_pass_ladder();
     let flushed;
     let state = if state.layers_dirty.is_dirty() {
         flushed = {
@@ -3289,7 +3291,7 @@ fn resolve_all_actions_for_viewer(state: &GameState, viewer: PlayerId) -> Option
 }
 
 /// Non-fatal diagnostic describing a wedged decision point.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StuckDecisionDiagnostic {
     pub waiting_for_kind: &'static str,
