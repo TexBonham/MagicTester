@@ -376,11 +376,9 @@ test("a long game", async ({ page }) => {
     await setSpeed(page, multiplier);
     await passTurns(page);
   }
-  if (process.env.SPEED_WHOLE_SWARM) {
-    // Every Scute Swarm makes another one, as in the player's own game. Once: it takes minutes.
-    await inDebugPanel(page, (panel) => createCards(page, panel, "Forest", "Hand", 1));
-    await playLand(page, "play a land with 34 Scute Swarms", 34, 0);
-  }
+  // Every Scute Swarm makes another one, as in the player's own game. Only once: the board is another one after it.
+  await inDebugPanel(page, (panel) => createCards(page, panel, "Forest", "Hand", 1));
+  await playLand(page, "play a land with 34 Scute Swarms", 34, 0);
   expect(problems).toEqual([]);
 });
 

@@ -1,6 +1,6 @@
 // Which functions an action spends its time in, by the browser's own sampling profiler. It slows the app down, so it is
 // never on while an action is timed: it says how a time is shared out, not how long an action takes. Functions have
-// names only in a build that keeps them (solo-speed-build.yml).
+// names only in a build that keeps them (solo-speed-profile.yml).
 import type { Browser, Page } from "@playwright/test";
 
 interface TraceEvent {

@@ -132,14 +132,18 @@ export function measure(span: Span, what: Pick<Measured, "action" | "speed" | "w
   const steps = span.calls.filter(({ type, posted }) => type === "mutateLocal" && posted < span.to);
   const board = steps.flatMap(({ parts }: Call) => parts.get_game_state ?? []);
   const engine = span.calls.filter(({ type }) => type !== "save");
+  const total = span.to - span.from;
+  const split = shares(span);
+  const sum = Object.values(split).reduce((all, share) => all + share, 0);
+  if (Math.abs(sum - total) > 1) throw new Error(`The shares add up to ${sum} ms of ${total}`);
   return {
     ...what,
-    total: span.to - span.from,
+    total,
     firstAnswer: Math.min(...steps.map(({ received }) => received)) - span.from,
     tail: Math.max(0, ...engine.map(({ done }) => done - span.to)),
     steps: steps.length,
     boardSize: board.at(-1)?.size ?? 0,
-    shares: shares(span),
+    shares: split,
   };
 }
 
