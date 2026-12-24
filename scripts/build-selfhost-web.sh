@@ -105,10 +105,18 @@ fi
 # rather than pinned to an external object — a self-hosted site should not
 # depend on someone else's CDN to start a game.
 #
-# WASM_PROFILE picks the Cargo profile. `release` makes the smallest download;
-# `solo` makes a faster engine in a file almost three times as large, for an app
-# that is served from the player's own disk.
-./scripts/build-wasm.sh "${WASM_PROFILE:-release}"
+# WASM_PREBUILT=1 takes the engine as it lies in client/src/wasm, for a caller
+# that has compiled this same commit elsewhere, with a profile of its own choice.
+if [ "${WASM_PREBUILT:-0}" = "1" ]; then
+  for module in engine_wasm draft_wasm; do
+    if [ ! -s "client/src/wasm/$module.js" ] || [ ! -s "client/src/wasm/${module}_bg.wasm" ]; then
+      echo "ERROR: WASM_PREBUILT is set, but client/src/wasm has no complete $module." >&2
+      exit 2
+    fi
+  done
+else
+  ./scripts/build-wasm.sh release
+fi
 
 [ -d client/node_modules ] || (cd client && pnpm install --frozen-lockfile)
 (cd client && pnpm build)

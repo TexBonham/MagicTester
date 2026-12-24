@@ -29,10 +29,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
-    name: Web app and card data
+  # The app reads card data in the format of the engine it ships with, so the
+  # engine and the card data are made from the same commit, side by side, and
+  # `web` puts them together.
+  engine:
+    name: Engine
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -52,7 +55,8 @@ jobs:
       # A runner without memory disappears in mid-step and gives no reason. Held
       # 2.5 GB below the machine's memory, as in ci.yml, the build uses the swap,
       # and beyond that the kernel kills a compiler, which leaves an annotation.
-      - name: Keep the runner its share of memory
+      - &keep_memory
+        name: Keep the runner its share of memory
         continue-on-error: true
         run: |
           swapon --show | grep -q /swapfile-build
@@ -73,8 +77,146 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.121
 
-      - name: Set up Binaryen
-        uses: ./.github/actions/binaryen
+      # The profile `solo` makes a fast engine, `release` a small one. wasm-opt,
+      # which build-wasm.sh runs for `release` only, made the fast one 1 % faster
+      # and took longer than the compiler.
+      - name: Compile the engine
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          ./scripts/annotate_failure.py "Engine" ./scripts/build-wasm.sh solo
+
+      - name: Say how much memory the build needed
+        if: ${{ !cancelled() }}
+        run: |
+          swapped=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
+          killed=$(awk '$1 == "oom_kill" { print $2 }' "$BUILD_CGROUP/memory.events" 2> /dev/null || true)
+          text="Most swap in use: ${swapped:-unknown}. Processes killed for lack of memory: ${killed:-unknown}.
+          Now: $(free -m | awk 'NR > 1 { print $1, $3 " of " $2 " MB used," }' | tr '\n' ' ')disk $(df -h / | awk 'NR == 2 { print $4 " free of " $2 }')."
+          text=${text//%/%25}
+          echo "::notice title=Memory of the engine build::${text//$'\n'/%0A}"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solo-engine
+          path: client/src/wasm
+          if-no-files-found: error
+          retention-days: 3
+
+  cards:
+    name: Card data
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Derive MTGJSON cache key
+        id: mtgjson-key
+        uses: ./.github/actions/mtgjson-cache-key
+
+      # Which files are downloaded is up to these scripts.
+      - name: Name the downloads
+        id: downloads
+        env:
+          MTGJSON: ${{ steps.mtgjson-key.outputs.suffix }}
+        run: |
+          scripts=$(cat scripts/gen-card-data.sh scripts/fetch-token-sets.sh scripts/lib/mtgjson-fetch.sh | sha256sum | cut -c1-16)
+          echo "key=mtgjson-solo-$MTGJSON-$scripts" >> "$GITHUB_OUTPUT"
+
+      - name: Restore MTGJSON data
+        id: mtgjson-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/mtgjson
+          key: ${{ steps.downloads.outputs.key }}
+
+      # Only complete downloads can say whether anything has changed. Without
+      # them the card data is made anew.
+      - name: Derive card data cache key
+        id: before
+        if: ${{ steps.mtgjson-cache.outputs.cache-hit == 'true' }}
+        run: |
+          hash=$(./scripts/solo_card_data_key.sh)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Restore card data made from the same input
+        id: made
+        if: ${{ steps.before.outputs.hash != '' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: client/public/card-data-????????????????.json
+          key: solo-cards-v1-${{ steps.before.outputs.hash }}
+
+      - *add_swap
+
+      - *keep_memory
+
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        with:
+          cache-shared-key: rust-solo-cards
+          rustflags: ""
+
+      - name: Generate card data
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        env:
+          # The cache is named after the published version, so its files need no weekly look for newer ones.
+          MTGJSON_SKIP_REFRESH: ${{ steps.mtgjson-cache.outputs.cache-hit == 'true' && '1' || '0' }}
+          # `engine` compiles the catalogs as they are committed.
+          KEEP_TRACKED_CATALOGS: "1"
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
+
+      # Its name is the start of its checksum. The app looks for that name, and
+      # its service worker keeps the card data under it.
+      - name: Check the card data
+        id: cards
+        env:
+          REUSED: ${{ steps.made.outputs.cache-hit == 'true' }}
+        run: |
+          cards=(client/public/card-data-????????????????.json)
+          if [ "${#cards[@]}" -ne 1 ] || [ ! -s "${cards[0]}" ]; then
+            echo "::error title=Card data::Expected one card-data-<hash>.json, found: ${cards[*]}"
+            exit 1
+          fi
+          sum=$(sha256sum "${cards[0]}" | cut -c1-16)
+          if [ "$(basename "${cards[0]}")" != "card-data-$sum.json" ]; then
+            echo "::error title=Card data::${cards[0]} has the checksum $sum"
+            exit 1
+          fi
+          hash=$(./scripts/solo_card_data_key.sh)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          if [ "$REUSED" = "true" ]; then how="reused: nothing it depends on has changed"; else how="made anew"; fi
+          echo "::notice title=Card data::$(basename "${cards[0]}"), $how"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solo-cards
+          path: client/public/card-data-????????????????.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Save MTGJSON data
+        if: ${{ steps.mtgjson-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: data/mtgjson
+          key: ${{ steps.downloads.outputs.key }}
+
+      - name: Save card data
+        if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: client/public/card-data-????????????????.json
+          key: solo-cards-v1-${{ steps.cards.outputs.hash }}
+
+  web:
+    name: Web app
+    needs: [engine, cards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
@@ -86,63 +228,27 @@ jobs:
           cache: pnpm
           cache-dependency-path: client/pnpm-lock.yaml
 
-      - name: Derive MTGJSON cache key
-        id: mtgjson-key
-        uses: ./.github/actions/mtgjson-cache-key
-
-      - name: Restore MTGJSON data
-        id: mtgjson-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Take this run's engine
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: data/mtgjson
-          key: mtgjson-full-${{ steps.mtgjson-key.outputs.suffix }}
+          name: solo-engine
+          path: client/src/wasm
 
-      # The app reads card data in the format of the engine it ships with, so
-      # the two are built from the same commit.
-      - name: Generate card data
-        run: |
-          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
-          ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
-
-      - name: Save MTGJSON data
-        if: ${{ steps.mtgjson-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - name: Take this run's card data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: data/mtgjson
-          key: mtgjson-full-${{ steps.mtgjson-key.outputs.suffix }}
+          name: solo-cards
+          path: client/public
 
-      # Two jobs at a time: the engine is linked into two modules, each in 16 parts
-      # by the profile `solo`, and that stays within the runner's memory. As one
-      # piece, optimized for speed, it does not: that build was killed after an
-      # hour with 20 GB of swap in use.
       - name: Build the app
         env:
-          CARGO_BUILD_JOBS: "2"
-          WASM_PROFILE: solo
-          # Node sizes its heap by the memory it sees. Below the limit set above
-          # that gives 2 GB, and type-checking the app takes up to 4.
+          WASM_PREBUILT: "1"
+          # Type-checking the app takes up to 4 GB, where Node stops by itself on this runner.
           NODE_OPTIONS: --max-old-space-size=6144
         run: |
-          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
-          # The app's service worker keeps the card data under its name, so a new
-          # download needs a new name. The build then drops the copy without one.
           cards=(client/public/card-data-????????????????.json)
-          if [ "${#cards[@]}" -ne 1 ] || [ ! -s "${cards[0]}" ]; then
-            echo "::error title=App build::Expected one card-data-<hash>.json, found: ${cards[*]}"
-            exit 1
-          fi
           export CARD_DATA_URL="/$(basename "${cards[0]}")"
           ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
-
-      - name: Say how much memory the build needed
-        if: ${{ !cancelled() }}
-        run: |
-          swapped=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
-          killed=$(awk '$1 == "oom_kill" { print $2 }' "$BUILD_CGROUP/memory.events" 2> /dev/null || true)
-          text="Most swap in use: ${swapped:-unknown}. Processes killed for lack of memory: ${killed:-unknown}.
-          Now: $(free -m | awk 'NR > 1 { print $1, $3 " of " $2 " MB used," }' | tr '\n' ' ')disk $(df -h / | awk 'NR == 2 { print $4 " free of " $2 }')."
-          text=${text//%/%25}
-          echo "::notice title=Memory of the app build::${text//$'\n'/%0A}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

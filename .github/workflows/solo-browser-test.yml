@@ -29,9 +29,13 @@ concurrency:
 
 jobs:
   play:
-    name: Solo game in the built app
+    name: Solo games in the built app, part ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -91,13 +95,13 @@ jobs:
         env:
           SOLO_APP_CARDS: "1"
           SOLO_APP_BUILD: ${{ steps.newest.outputs.sha || github.sha }}
-        run: pnpm test:e2e --config playwright.solo.config.ts
+        run: pnpm test:e2e --config playwright.solo.config.ts --shard=${{ matrix.part }}/3
         working-directory: client
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # Also after a success: it holds pictures of the board. Not after a run that was cancelled.
         if: ${{ !cancelled() }}
         with:
-          name: solo-browser-test
+          name: solo-browser-test-${{ matrix.part }}
           path: client/test-results
           retention-days: 3
