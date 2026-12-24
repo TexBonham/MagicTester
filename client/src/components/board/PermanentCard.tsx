@@ -7,8 +7,8 @@ import { useTranslation } from "react-i18next";
 
 import type { GameObject, Keyword, ObjectId } from "../../adapter/types.ts";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
-import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
-import { dispatchAction } from "../../game/dispatch.ts";
+import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePermanentActivation } from "../../game/board/usePermanentActivation.ts";
 import { canPickBlocker, useBlockDraft } from "../../game/choiceDraft.ts";
 import {
   ATTACHMENT_CONTROL_ATTRIBUTE,
@@ -56,17 +56,7 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { LoyaltyBadge } from "../ui/LoyaltyBadge.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { KeywordStrip } from "./KeywordStrip.tsx";
-import {
-  boardChoiceMaxSelection,
-  buildBoardChoiceAction,
-  getBoardChoiceView,
-  isBoardChoiceImmediate,
-  type BoardChoiceIntent,
-} from "../../viewmodel/gameStateView.ts";
-import {
-  collectObjectActions,
-  resolveObjectActivation,
-} from "../../viewmodel/cardActionChoice.ts";
+import type { BoardChoiceIntent } from "../../viewmodel/gameStateView.ts";
 import { attachmentPeekPx, EXILE_GHOST_OFFSET_PX, PERMANENT_SPRING, permanentKeywordStrip, permanentTapAngle, permanentTapOvershoot, tapRestOverhangCss, TILTED_CARD_Z_INDEX } from "./tapGeometry.ts";
 import { InstantMovesContext, TapRoomContext, useTiltHold } from "./useTiltHold.ts";
 import { KEEP_DECO_TAP_SIZE, KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
@@ -414,7 +404,6 @@ export const PermanentCard = memo(function PermanentCard({
   // controls another player's turn, and a card's lunge direction must follow
   // the area that renders it, not who owns it.
   const perspectivePlayerId = usePerspectivePlayerId();
-  const canActForWaitingState = useCanActForWaitingState();
   const gameObjects = useGameStore((s) => s.gameState?.objects);
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
   const sleeve = useObjectBack(objectId);
@@ -502,19 +491,15 @@ export const PermanentCard = memo(function PermanentCard({
   } = useBoardInteractionState();
 
   const selectedObjectId = useUiStore((s) => s.selectedObjectId);
-  const selectObject = useUiStore((s) => s.selectObject);
   const hoverObject = useUiStore((s) => s.hoverObject);
   const inspectObject = useUiStore((s) => s.inspectObject);
   const debugHighlightedObjectId = useUiStore((s) => s.debugHighlightedObjectId);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const toggleAttacker = useUiStore((s) => s.toggleAttacker);
-  const { offer: blockOffer, assignments: draftBlockerAssignments } = useBlockDraft();
+  const { offer: blockOffer, assignments: draftBlockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
-  const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
-  const toggleSelectedCard = useUiStore((s) => s.toggleSelectedCard);
   // Hover is read as derived booleans, NOT the raw hoveredObjectId, so hovering
   // any permanent re-renders only the card whose hovered/lifted state actually
   // flips — not every PermanentCard on the board. O(1) per hover, not O(N).
@@ -539,37 +524,18 @@ export const PermanentCard = memo(function PermanentCard({
   const isDebugHighlighted = debugHighlightedObjectId === objectId;
   const isValidTarget = validTargetObjectIds.has(objectId);
   const isValidAttacker = validAttackerIds.has(objectId);
-  const hasActivatableAbility = activatableObjectIds.has(objectId);
-  const canTapForMana = manaTappableObjectIds.has(objectId);
-  const isActivatable = hasActivatableAbility || canTapForMana;
+  // A collapsed pile lights up for the member its click acts through.
+  const { activate, actsThrough, boardChoice, attachmentsActionable, showAttachmentFan } =
+    usePermanentActivation(objectId, { pileIds: coveredIds, onPrimaryClickOverride });
+  const isActivatable = activatableObjectIds.has(actsThrough) || manaTappableObjectIds.has(actsThrough);
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const boardChoice = useMemo(() => {
-    const choice = getBoardChoiceView(waitingFor, gameObjects);
-    return canActForWaitingState ? choice : null;
-  }, [canActForWaitingState, gameObjects, waitingFor]);
-  // The prompt authority may authorize a different viewer from its named seat.
-  const tapCreatureCostChoice = canActForWaitingState
-    && waitingFor?.type === "PayCost"
-    && waitingFor.data.kind.type === "TapCreatures"
-    ? waitingFor.data
-    : null;
-  const equipTargetChoice = canActForWaitingState && waitingFor?.type === "EquipTarget"
-    ? waitingFor.data
-    : null;
   const isSelectableForManaCost = selectableManaCostCreatureIds.has(objectId);
   const isSelectedForManaCost = isSelectableForManaCost && selectedCardIds.includes(objectId);
-  const isSelectableForBoardChoice = boardChoiceObjectIds.has(objectId) && boardChoice != null;
+  const isSelectableForBoardChoice = boardChoice !== null;
   const isSelectedForBoardChoice = isSelectableForBoardChoice && selectedCardIds.includes(objectId);
-  const selectedBoardChoiceIds = boardChoice
-    ? selectedCardIds.filter((id) => boardChoice.objectIds.includes(id))
-    : [];
-
-  const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   // The open chooser's ring replaces the "you can act on this" glow, which is
   // the same cyan and would hide the ring's own colour behind it.
   const choosing = useAbilityChoiceRing(objectId, coveredIds);
-  const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
-  const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
   // How far a fanned-out attachment tree reaches past this permanent's right edge. Read from what is mounted after every render, so
   // a fan nested under an attachment counts too; only the outermost permanent takes the room. The peeks paint at the decoration
@@ -594,7 +560,7 @@ export const PermanentCard = memo(function PermanentCard({
     (s) => s.gameState?.derived?.linked_exile_ids?.[String(objectId)] ?? EMPTY_LINKED_EXILE_IDS,
   );
 
-  const isUndoableTap = undoableTapObjectIds.has(objectId);
+  const isUndoableTap = undoableTapObjectIds.has(actsThrough);
 
   const inspectObjectSticky = useUiStore((s) => s.inspectObjectSticky);
   const leaveInspect = useUiStore((s) => s.leaveInspect);
@@ -673,11 +639,6 @@ export const PermanentCard = memo(function PermanentCard({
   const choosingAttachment = useUiStore(
     (s) => attachmentView?.cards.some((card) => card.objectId === s.pendingAbilityChoice?.objectId) ?? false,
   );
-
-  const showAttachmentFan = useCallback(() => {
-    dismissPreview();
-    setAttachmentFanHost(objectId);
-  }, [dismissPreview, objectId, setAttachmentFanHost]);
 
   const openAttachmentFan = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -1023,13 +984,6 @@ export const PermanentCard = memo(function PermanentCard({
 
   const ptDisplay = computePTDisplay(obj);
   const isSelected = selectedObjectId === objectId;
-  // The viewer-scoped engine projection owns both the attachment relationship
-  // and whether one is actionable for this interaction. The board must not
-  // rediscover either fact from the raw snapshot. "Actionable" is per card:
-  // the projection lists every attachment and marks the ones it published a
-  // pick for, so this asks whether ANY of them carries one.
-  const attachmentsActionable =
-    attachmentView?.cards.some((card) => card.submission !== null) ?? false;
   const attachmentsLifted =
     obj.attachments.length > 0
     && (attachmentsLiftedByAncestor || isInHoveredAttachmentTree);
@@ -1181,21 +1135,6 @@ export const PermanentCard = memo(function PermanentCard({
   const handleClick = (e: React.MouseEvent) => {
     const pointerType = takePointerType(e);
     if (longPressFired.current) { longPressFired.current = false; return; }
-    if (useUiStore.getState().debugInteractionMode) {
-      e.stopPropagation();
-      useUiStore.getState().openDebugContextMenu({
-        objectId,
-        x: e.clientX,
-        y: e.clientY,
-        surface: "game",
-      });
-      return;
-    }
-    if (onPrimaryClickOverride) {
-      e.stopPropagation();
-      onPrimaryClickOverride();
-      return;
-    }
     // Attached cards (Auras / Equipment / Fortifications) render as nested
     // <PermanentCard> inside their host's wrapper so they get full
     // click/hover/target handling for free. Without stopping propagation, a
@@ -1204,126 +1143,12 @@ export const PermanentCard = memo(function PermanentCard({
     // to activate Equip and reattach it. Stop the bubble so the attachment's
     // own intent (target / activate / select) wins cleanly.
     if (obj.attached_to !== null) e.stopPropagation();
-    // A permanent and its attachments are each independently clickable in place
-    // — the host by its face, an attached Equipment/Aura by its right-edge peek
-    // (CR 301.5 / 303.4: an attachment is its own legal object). We deliberately
-    // do NOT hijack an ambiguous click into the AttachmentFan here: direct
-    // targeting must always work. When the peek is an awkward click target the
-    // player can open the fan explicitly via the attachment badge instead of being
-    // forced through it.
-    // A PayCost TapCreatures prompt is mid-cost resolution — check before combat
-    // mode so clicks land even when DeclareAttackers combat mode is active.
-    if (isSelectableForBoardChoice && boardChoice) {
-      if (isBoardChoiceImmediate(boardChoice)) {
-        dispatchAction(buildBoardChoiceAction(boardChoice, [objectId]));
-      } else {
-        const maxSelection = boardChoiceMaxSelection(boardChoice);
-        if (
-          isSelectedForBoardChoice
-          || maxSelection == null
-          || selectedBoardChoiceIds.length < maxSelection
-        ) {
-          toggleSelectedCard(objectId);
-        }
-      }
-    } else if (isSelectableForManaCost && tapCreatureCostChoice) {
-      if (
-        isSelectedForManaCost
-        || selectedCardIds.length < tapCreatureCostChoice.count
-      ) {
-        toggleSelectedCard(objectId);
-      }
-    } else if (combatMode === "attackers" && waitingFor?.type === "DeclareAttackers") {
-      if (isValidAttacker) toggleAttacker(objectId);
-    } else if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && combatClickHandler) {
-      combatClickHandler(objectId);
-    } else if (equipTargetChoice?.valid_targets.includes(objectId)) {
-      dispatchAction({
-        type: "Equip",
-        data: {
-          equipment_id: equipTargetChoice.equipment_id,
-          target_id: objectId,
-        },
-      });
-    } else if (isValidTarget) {
-      dispatchAction({ type: "ChooseTarget", data: { target: { Object: objectId } } });
-    } else if (isActivatable) {
-      // THE single authority for "what does a click on this bucket do"
-      // (viewmodel/cardActionChoice.ts). Owns the CR 605.1a mana/non-mana
-      // partition and the #506 confirmation gate; this site never re-derives it.
-      const store = useGameStore.getState();
-      const verdict = resolveObjectActivation(
-        collectObjectActions(store.legalActionsByObject, objectId),
-        store.gameState?.objects[objectId],
-        { activatableObjectIds, manaTappableObjectIds },
-        objectId,
-      );
-      switch (verdict.kind) {
-        case "dispatch":
-          dispatchAction(verdict.action);
-          return;
-        case "choose":
-          setPendingAbilityChoice({ objectId, actions: verdict.actions });
-          return;
-        case "none":
-          // Reachable only through the render→click staleness window: the ring
-          // was painted from a bucket this click no longer sees. Doing nothing
-          // is correct — and, as before, this branch does NOT fall through to
-          // select/inspect, because the chain already committed to it.
-          return;
-        default: {
-          // CLAUDE.md "exhaustive match without wildcard fallbacks": a new
-          // ObjectActivation variant is a compile error here, never a silent drop.
-          const _exhaustive: never = verdict;
-          return _exhaustive;
-        }
-      }
-    } else if (isUndoableTap) {
-      dispatchAction({ type: "UntapLandForMana", data: { object_id: objectId } });
-    } else if (attachmentsActionable) {
-      // The host is not a legal choice, but one of its attachments is. Open
-      // the full-card chooser rather than requiring a precise click on an
-      // overlapping attachment peek. The fan derives every selectable card
-      // from the engine's current legal-target set.
-      //
-      // Placed after the host's own target / activation / undo intent for the
-      // same reason the affordance-set branch below is placed last: the premise
-      // "the host is not a legal choice" is not something this branch can see.
-      // During Priority `HumanResponseModel::ExactCandidates` publishes a fan for
-      // EVERY activatable attachment, so the fan's existence says nothing about
-      // the host — and while this sat above `isActivatable`, a creature with its
-      // own ability was unreachable whenever an Aura or Equipment on it was also
-      // activatable. The fan cannot stand in for the host either: it excludes the
-      // host by design (`AttachmentFan.tsx`, `id !== host.id`), so the host's
-      // ability had no path at all. Reported for Slumbering Keepguard under
-      // Cooped Up, whose `{2}{W}` is legitimately activatable from the
-      // battlefield — no engine defect required.
-      showAttachmentFan();
-    } else if (
-      obj.attachments.some(
-        (attachId) => activatableObjectIds.has(attachId) || manaTappableObjectIds.has(attachId),
-      )
-    ) {
-      // The host offers nothing, but an attached Aura/Equipment/Fortification does
-      // (CR 301.5 / CR 303.4 — it is its own object). Its only in-place affordance is
-      // a ~22px peek deliberately rendered BELOW the host (attachmentPeekPx, zIndex
-      // 5 - i), under the 44px touch-target floor. Fall through to the full-card
-      // chooser. Same affordance sets the host's own ring uses, so this can never
-      // offer what the board would not; placed LAST so it can never pre-empt the
-      // host's target / activation / undo intent.
-      //
-      // Selection is set UNCONDITIONALLY, deliberately unlike the plain-click
-      // fallback below which TOGGLES (`selectObject(isSelected ? null : objectId)`).
-      // This branch always opens the fan, so a toggle would strand the fan open over
-      // a host that just lost its white ring, its attachment expansion and its
-      // exile-link expansion.
-      selectObject(objectId);
-      showAttachmentFan();
-    } else if (isMobile) {
-      inspectObjectSticky(objectId, undefined, undefined, undefined, undefined, hoverOwner(objectId), pointerType);
-    } else {
-      selectObject(isSelected ? null : objectId);
-    }
+    activate({
+      clientX: e.clientX,
+      clientY: e.clientY,
+      stopPropagation: () => e.stopPropagation(),
+      pointerType,
+    });
   };
 
   const useArtCrop = battlefieldCardDisplay === "art_crop";

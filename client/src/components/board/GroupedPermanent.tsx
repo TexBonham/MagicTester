@@ -15,10 +15,11 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { attackSlidePx, attackStepPx, useAttackRoom } from "../../animation/attackSlide.ts";
 
-import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
+import type { GameObject, ObjectId } from "../../adapter/types.ts";
 import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING, TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
+import { usePilePicker, type PilePick } from "../../game/board/usePilePicker.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import { canPickBlocker, canToggleBlock, replaceBlockGroup, useBlockDraft } from "../../game/choiceDraft.ts";
+import { useBlockDraft } from "../../game/choiceDraft.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../viewmodel/battlefieldProps";
 import {
@@ -26,14 +27,10 @@ import {
   boardChoiceSelectedPower,
   buildBoardChoiceAction,
   canConfirmBoardChoice,
-  getBoardChoiceView,
-  getWaitingForObjectChoiceIds,
-  isBoardChoiceImmediate,
-  type BoardChoiceView,
 } from "../../viewmodel/gameStateView.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { blockersByAttacker, blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
+import { blockersByAttacker } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { MeldedCardFrame } from "./MeldedCardFrame.tsx";
 import { permanentTapAngle, tapRestOverhangCss, TILTED_CARD_Z_INDEX } from "./tapGeometry.ts";
@@ -57,10 +54,11 @@ interface GroupedPermanentProps {
   onExpand: () => void;
 }
 
-type PickerContext =
-  | { mode: "attackers" | "blockers" | "equip" | "target" | "tap"; eligibleIds: ObjectId[] }
-  | { mode: "boardChoice"; eligibleIds: ObjectId[]; choice: BoardChoiceView }
-  | { mode: "blockTargets"; eligibleIds: ObjectId[]; blockerId: ObjectId };
+type PilePickBy<Asks extends PilePick["asks"], Mode extends PilePick["mode"] = PilePick["mode"]> =
+  Extract<PilePick, { asks: Asks; mode: Mode }>;
+
+/** An expanded or staggered group: each card takes its own clicks. */
+const NO_PILE: readonly ObjectId[] = [];
 
 const COLLAPSED_PICKER_WIDTH_PX = 208;
 const COLLAPSED_PICKER_GAP_PX = 8;
@@ -87,7 +85,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const { t } = useTranslation("game");
   const [pickerOpen, setPickerOpen] = useState(false);
   const collapsedAnchorRef = useRef<HTMLDivElement | null>(null);
-  const { offer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const { offer, assignments: blockerAssignments } = useBlockDraft();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const isCompactHeight = useIsCompactHeight();
@@ -95,22 +93,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const groupHoldsTapRoom = useContext(TapRoomContext) || groupTilted;
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const setGroupSelectedAttackers = useUiStore((s) => s.setGroupSelectedAttackers);
   const pendingBlocker = useUiStore((s) => (offer ? s.pendingBlocker : null));
-  const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
-  const setGroupSelectedCards = useUiStore((s) => s.setGroupSelectedCards);
-  const waitingFor = useGameStore((s) => s.waitingFor);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
-  const combatAttackers = useGameStore((s) => s.gameState?.combat?.attackers);
   const manaPaymentPreviewSourceIds = useGameStore((s) => s.manaPaymentPreviewSourceIds);
-  const {
-    boardChoiceObjectIds,
-    committedAttackerIds,
-    committedBlockerIds,
-    validAttackerIds,
-    validTargetObjectIds,
-  } = useBoardInteractionState();
+  const { committedAttackerIds, committedBlockerIds } = useBoardInteractionState();
   const perspectivePlayerId = usePerspectivePlayerId();
   const compact = isCompactHeight;
   const reduced = useReducedMotion() === true;
@@ -136,85 +123,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const pileStep = attackStepPx(pileRoom, attackSlidePx(compact));
   const pileTransform = pileAttacking ? `translateY(${pileDirection * pileStep}px)` : undefined;
 
-  const pickerContext = useMemo<PickerContext | null>(() => {
-    if (renderMode !== "collapsed" || !canActForWaitingState) return null;
-
-    const boardChoice = getBoardChoiceView(waitingFor, gameObjects);
-    if (boardChoice) {
-      const eligibleIds = group.ids.filter((id) => boardChoiceObjectIds.has(id));
-      return eligibleIds.length > 0
-        ? { mode: "boardChoice", eligibleIds, choice: boardChoice }
-        : null;
-    }
-
-    if (combatMode === "attackers") {
-      const eligibleIds = group.ids.filter((id) => validAttackerIds.has(id));
-      return eligibleIds.length > 0 ? { mode: "attackers", eligibleIds } : null;
-    }
-
-    if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && pendingBlocker !== null) {
-      // A pile of ATTACKERS with a blocker pending: assign that blocker onto
-      // one or more members (CollapsedGroupPicker's blockTargets mode). Never
-      // matches the same group as the own-blockers branch below — a group is
-      // per controller, and attackers and this defender's blockers belong to
-      // different controllers.
-      const validTargetsForPending = new Set(waitingFor.data.valid_block_targets[pendingBlocker] ?? []);
-      const held = blockerAssignments.get(pendingBlocker);
-      const eligibleIds = group.ids.filter((id) => validTargetsForPending.has(id) || held?.has(id));
-      if (eligibleIds.some((id) => canToggleBlock(offer, blockerAssignments, pendingBlocker, id))) {
-        return { mode: "blockTargets", eligibleIds, blockerId: pendingBlocker };
-      }
-    }
-
-    if (combatMode === "blockers" && waitingFor?.type === "DeclareBlockers" && combatClickHandler) {
-      const eligibleIds = group.ids.filter((id) => canPickBlocker(offer, blockerAssignments, id));
-      return eligibleIds.length > 0 ? { mode: "blockers", eligibleIds } : null;
-    }
-
-    if (waitingFor?.type === "EquipTarget") {
-      const validEquipTargetIds = new Set(waitingFor.data.valid_targets);
-      const eligibleIds = group.ids.filter((id) =>
-        validEquipTargetIds.has(id) && validTargetObjectIds.has(id),
-      );
-      return eligibleIds.length > 0 ? { mode: "equip", eligibleIds } : null;
-    }
-
-    const objectChoiceIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
-    const targetEligibleIds = group.ids.filter((id) =>
-      objectChoiceIds.has(id) && validTargetObjectIds.has(id),
-    );
-    if (targetEligibleIds.length > 0) {
-      return { mode: "target", eligibleIds: targetEligibleIds };
-    }
-
-    if (waitingFor?.type === "PayCost" && waitingFor.data.kind.type === "TapCreatures") {
-      const tappableIds = new Set(waitingFor.data.choices);
-      const eligibleIds = group.ids.filter((id) => tappableIds.has(id));
-      return eligibleIds.length > 0 ? { mode: "tap", eligibleIds } : null;
-    }
-
-    return null;
-  }, [
-    blockerAssignments,
-    boardChoiceObjectIds,
-    canActForWaitingState,
-    combatClickHandler,
-    combatMode,
-    gameObjects,
-    group.ids,
-    offer,
-    pendingBlocker,
-    renderMode,
-    validAttackerIds,
-    validTargetObjectIds,
-    waitingFor,
-  ]);
+  const pick = usePilePicker(renderMode === "collapsed" ? group.ids : NO_PILE);
 
   useEffect(() => {
-    if (renderMode !== "collapsed" || !pickerContext || pickerContext.eligibleIds.length === 0) {
-      setPickerOpen(false);
-    }
-  }, [group.ids, pickerContext, renderMode, waitingFor]);
+    if (!pick) setPickerOpen(false);
+  }, [pick]);
 
   const selectedAttackerCount = group.ids.filter((id) => selectedAttackers.includes(id)).length;
   const selectedTapCount = group.ids.filter((id) => selectedCardIds.includes(id)).length;
@@ -229,7 +142,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const directBlockTargetCount = combatMode === "blockers"
     ? group.ids.filter((id) => directBlockers.has(id)).length
     : 0;
-  const canOpenPicker = pickerContext != null;
+  const canOpenPicker = pick !== null;
   const countTouchClass = `touch-hit touch-group-count${battlefieldCardDisplay === "art_crop" ? " touch-group-count-art" : ""}`;
 
   const committedBlockerCount = group.ids.filter((id) => committedBlockerIds.has(id)).length;
@@ -242,9 +155,9 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         ? BLOCK_RING
       : selectedTapCount > 0
         ? "ring-2 ring-emerald-400 shadow-[0_0_14px_4px_rgba(52,211,153,0.55)]"
-        : pickerContext?.mode === "attackers"
+        : pick?.mode === "attackers"
           ? ATTACK_MARK
-          : pickerContext?.mode === "blockers"
+          : pick?.mode === "blockers"
             ? BLOCK_MARK
         : canOpenPicker
           ? TARGET_MARK
@@ -384,22 +297,15 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           assignedBlockerCount={assignedBlockerCount}
           directBlockTargetCount={directBlockTargetCount}
           committedAttackerCount={committedAttackerCount}
-          eligibleCount={pickerContext?.eligibleIds.length ?? 0}
+          eligibleCount={pick?.eligibleIds.length ?? 0}
           selectedAttackerCount={selectedAttackerCount}
           selectedTapCount={selectedTapCount}
         />
-        {pickerOpen && pickerContext && (
+        {pickerOpen && pick && (
           <CollapsedGroupPicker
             anchorEl={collapsedAnchorRef.current}
-            context={pickerContext}
-            group={group}
-            selectedAttackers={selectedAttackers}
-            selectedCardIds={selectedCardIds}
-            setGroupSelectedAttackers={setGroupSelectedAttackers}
-            setGroupSelectedCards={setGroupSelectedCards}
-            waitingFor={waitingFor}
-            combatAttackers={combatAttackers}
-            combatClickHandler={combatClickHandler}
+            pick={pick}
+            name={group.name}
             onClose={() => setPickerOpen(false)}
           />
         )}
@@ -518,36 +424,15 @@ function CollapsedGroupBadges({
 
 interface CollapsedGroupPickerProps {
   anchorEl: HTMLElement | null;
-  context: PickerContext;
-  group: GroupedPermanentType;
-  selectedAttackers: ObjectId[];
-  selectedCardIds: ObjectId[];
-  setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
-  setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
-  waitingFor: WaitingFor | null | undefined;
-  combatAttackers: AttackerInfo[] | undefined;
-  combatClickHandler: ((id: ObjectId) => void) | null;
+  pick: PilePick;
+  name: string;
   onClose: () => void;
 }
 
-function CollapsedGroupPicker({
-  anchorEl,
-  context,
-  group,
-  selectedAttackers,
-  selectedCardIds,
-  setGroupSelectedAttackers,
-  setGroupSelectedCards,
-  waitingFor,
-  combatAttackers,
-  combatClickHandler,
-  onClose,
-}: CollapsedGroupPickerProps) {
+function CollapsedGroupPicker({ anchorEl, pick, name, onClose }: CollapsedGroupPickerProps) {
   const { t } = useTranslation("game");
   const objects = useGameStore((s) => s.gameState?.objects);
   const [position, setPosition] = useState<CollapsedPickerPosition | null>(null);
-  const selectedAttackerCount = context.eligibleIds.filter((id) => selectedAttackers.includes(id)).length;
-  const selectedTapCount = context.eligibleIds.filter((id) => selectedCardIds.includes(id)).length;
 
   const updatePosition = useCallback(() => {
     if (!anchorEl) return;
@@ -592,23 +477,6 @@ function CollapsedGroupPicker({
     };
   }, [anchorEl, updatePosition]);
 
-  const selectAttackerCount = (count: number) => {
-    setGroupSelectedAttackers(group.ids, context.eligibleIds.slice(0, count));
-  };
-
-  const selectTapCount = (count: number) => {
-    setGroupSelectedCards(group.ids, context.eligibleIds.slice(0, count));
-  };
-
-  const tapLimit = useMemo(() => {
-    if (waitingFor?.type !== "PayCost" || waitingFor.data.kind.type !== "TapCreatures") {
-      return 0;
-    }
-    const groupIdSet = new Set(group.ids);
-    const selectedOutsideGroup = selectedCardIds.filter((id) => !groupIdSet.has(id)).length;
-    return Math.min(context.eligibleIds.length, Math.max(0, waitingFor.data.count - selectedOutsideGroup));
-  }, [context.eligibleIds.length, group.ids, selectedCardIds, waitingFor]);
-
   if (!anchorEl || !position) return null;
 
   return createPortal(
@@ -625,7 +493,7 @@ function CollapsedGroupPicker({
       onClick={(event) => event.stopPropagation()}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="truncate font-semibold">{group.name}</span>
+        <span className="truncate font-semibold">{name}</span>
         <button
           type="button"
           className="rounded px-1 text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -634,145 +502,62 @@ function CollapsedGroupPicker({
           {t("permanent.close")}
         </button>
       </div>
-      {context.mode === "attackers" && (
-        <CountPickerControls
-          count={selectedAttackerCount}
-          max={context.eligibleIds.length}
-          onChange={selectAttackerCount}
-        />
-      )}
-      {context.mode === "tap" && (
-        <CountPickerControls
-          count={Math.min(selectedTapCount, tapLimit)}
-          max={tapLimit}
-          onChange={selectTapCount}
-        />
-      )}
-      {context.mode === "boardChoice" && (
-        <BoardChoiceGroupControls
-          choice={context.choice}
-          eligibleIds={context.eligibleIds}
-          groupIds={group.ids}
-          objects={objects}
-          selectedCardIds={selectedCardIds}
-          setGroupSelectedCards={setGroupSelectedCards}
-          onClose={onClose}
-        />
-      )}
-      {context.mode === "blockTargets" && waitingFor?.type === "DeclareBlockers" && (
-        <BlockTargetGroupControls
-          eligibleIds={context.eligibleIds}
-          blockerId={context.blockerId}
-          waitingFor={waitingFor}
-          combatAttackers={combatAttackers}
-          objects={objects}
-        />
-      )}
-      {context.mode === "blockers" && (
-        <ObjectChoiceList
-          eligibleIds={context.eligibleIds}
-          onChoose={(id) => {
-            combatClickHandler?.(id);
-            onClose();
-          }}
-        />
-      )}
-      {context.mode === "equip" && waitingFor?.type === "EquipTarget" && (
-        <ObjectChoiceList
-          eligibleIds={context.eligibleIds}
-          onChoose={(id) => {
-            dispatchAction({
-              type: "Equip",
-              data: {
-                equipment_id: waitingFor.data.equipment_id,
-                target_id: id,
-              },
-            });
-            onClose();
-          }}
-        />
-      )}
-      {context.mode === "target" && (
-        <ObjectChoiceList
-          eligibleIds={context.eligibleIds}
-          onChoose={(id) => {
-            dispatchAction({ type: "ChooseTarget", data: { target: { Object: id } } });
-            onClose();
-          }}
-        />
-      )}
+      {pick.asks === "count" && (pick.mode === "boardChoice"
+        ? <BoardChoiceGroupControls pick={pick} objects={objects} onClose={onClose} />
+        : <CountPickerControls count={pick.picked} max={pick.max} onChange={pick.commit} />)}
+      {pick.asks === "stacks" && <BlockTargetGroupControls pick={pick} objects={objects} />}
+      {pick.asks === "member" && (pick.mode === "boardChoice"
+        ? <BoardChoiceButton pick={pick} onClose={onClose} />
+        : (
+          <ObjectChoiceList
+            eligibleIds={pick.eligibleIds}
+            onChoose={(id) => {
+              pick.commitOne(id);
+              onClose();
+            }}
+          />
+        ))}
     </div>,
     document.body,
   );
 }
 
+// Every eligible id in a collapsed group is visually identical to the others
+// (same name, P/T, counters, keywords, tap/flip state — that's why they're
+// stacked). Distinguishing them with a #1..#N list (the old UI) forced the
+// player to pick among indistinguishable tokens, e.g. choosing which of five
+// Food tokens to sacrifice. Both controls below resolve by quantity instead.
+
+/** Immediate single pick: nothing to distinguish — resolve with one click on a
+ *  labelled action button using the first eligible id. */
+function BoardChoiceButton({ pick, onClose }: { pick: PilePickBy<"member", "boardChoice">; onClose: () => void }) {
+  const { t } = useTranslation("game");
+  return (
+    <button
+      type="button"
+      className="w-full rounded bg-sky-700 px-2 py-1.5 font-bold text-white hover:bg-sky-600"
+      onClick={() => {
+        pick.commitOne(pick.eligibleIds[0]);
+        onClose();
+      }}
+    >
+      {t(`boardChoice.actions.${pick.choice.intent}`)}
+    </button>
+  );
+}
+
 interface BoardChoiceGroupControlsProps {
-  choice: BoardChoiceView;
-  eligibleIds: ObjectId[];
-  groupIds: ObjectId[];
+  pick: PilePickBy<"count", "boardChoice">;
   objects: Record<ObjectId, GameObject> | undefined;
-  selectedCardIds: ObjectId[];
-  setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   onClose: () => void;
 }
 
-function BoardChoiceGroupControls({
-  choice,
-  eligibleIds,
-  groupIds,
-  objects,
-  selectedCardIds,
-  setGroupSelectedCards,
-  onClose,
-}: BoardChoiceGroupControlsProps) {
+/** Multi-select: a quantity stepper that maps to the first N eligible ids. */
+function BoardChoiceGroupControls({ pick, objects, onClose }: BoardChoiceGroupControlsProps) {
   const { t } = useTranslation("game");
+  const { choice } = pick;
+  const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const selectedForChoice = selectedCardIds.filter((id) => choice.objectIds.includes(id));
-  const selectedInGroup = eligibleIds.filter((id) => selectedCardIds.includes(id));
-  const maxSelection = boardChoiceMaxSelection(choice);
-
-  // Every eligible id in a collapsed group is visually identical to the others
-  // (same name, P/T, counters, keywords, tap/flip state — that's why they're
-  // stacked). Distinguishing them with a #1..#N list (the old UI) forced the
-  // player to pick among indistinguishable tokens, e.g. choosing which of five
-  // Food tokens to sacrifice. Resolve by quantity instead.
-
-  // Immediate single pick: nothing to distinguish — resolve with one click on a
-  // labelled action button using the first eligible id.
-  if (isBoardChoiceImmediate(choice)) {
-    // Guard against an empty eligible list: the picker only opens when there is
-    // at least one eligible id, but defending here avoids ever dispatching an
-    // action with an undefined id payload.
-    const firstId = eligibleIds[0];
-    if (firstId === undefined) return null;
-    return (
-      <button
-        type="button"
-        className="w-full rounded bg-sky-700 px-2 py-1.5 font-bold text-white hover:bg-sky-600"
-        onClick={() => {
-          dispatchAction(buildBoardChoiceAction(choice, [firstId]));
-          onClose();
-        }}
-      >
-        {t(`boardChoice.actions.${choice.intent}`)}
-      </button>
-    );
-  }
-
-  // Multi-select: a quantity stepper that maps to the first N eligible ids.
-  // The cap accounts for selections already made in other groups so the
-  // choice-wide count limit can't be exceeded.
-  const selectedOutsideGroup = Math.max(
-    0,
-    selectedForChoice.length - selectedInGroup.length,
-  );
-  const groupCeiling =
-    maxSelection == null ? eligibleIds.length : Math.max(0, maxSelection - selectedOutsideGroup);
-  const effectiveMax = Math.min(eligibleIds.length, groupCeiling);
-
-  const setCount = (n: number) => {
-    const clamped = Math.max(0, Math.min(n, effectiveMax));
-    setGroupSelectedCards(groupIds, eligibleIds.slice(0, clamped));
-  };
 
   const canConfirm = canConfirmBoardChoice(choice, selectedForChoice, objects);
   const requiredPower =
@@ -787,16 +572,12 @@ function BoardChoiceGroupControls({
 
   return (
     <div className="space-y-2">
-      <CountPickerControls
-        count={selectedInGroup.length}
-        max={effectiveMax}
-        onChange={setCount}
-      />
+      <CountPickerControls count={pick.picked} max={pick.max} onChange={pick.commit} />
       <div className="text-center text-[11px] text-slate-300">
         {power == null
           ? t("boardChoice.groupCount", {
               selected: selectedForChoice.length,
-              count: maxSelection ?? eligibleIds.length,
+              count: boardChoiceMaxSelection(choice) ?? pick.eligibleIds.length,
             })
           : t("boardChoice.groupPower", {
               selected: power,
@@ -819,10 +600,7 @@ function BoardChoiceGroupControls({
 }
 
 interface BlockTargetGroupControlsProps {
-  eligibleIds: ObjectId[];
-  blockerId: ObjectId;
-  waitingFor: Extract<WaitingFor, { type: "DeclareBlockers" }>;
-  combatAttackers: AttackerInfo[] | undefined;
+  pick: PilePickBy<"stacks">;
   objects: Record<ObjectId, GameObject> | undefined;
 }
 
@@ -834,28 +612,10 @@ interface BlockTargetGroupControlsProps {
  * construction, so a #1..#N list would force a choice among indistinguishable
  * tokens the way `BoardChoiceGroupControls` already avoids for board choices.
  */
-function BlockTargetGroupControls({
-  eligibleIds,
-  blockerId,
-  waitingFor,
-  combatAttackers,
-  objects,
-}: BlockTargetGroupControlsProps) {
+function BlockTargetGroupControls({ pick, objects }: BlockTargetGroupControlsProps) {
   const { t } = useTranslation("game");
-  const { offer, assignments: blockerAssignments } = useBlockDraft();
-
-  const stacks = useMemo(
-    () =>
-      partitionBlockTargets(eligibleIds, blockerId, {
-        attackers: combatAttackers,
-        blockerAssignments,
-        blockRequirements: waitingFor.data.block_requirements,
-        blockerConstraints: waitingFor.data.blocker_constraints,
-        mustBeBlockedTargets: waitingFor.data.must_be_blocked_targets,
-        blockRooms: offer?.rooms,
-      }),
-    [eligibleIds, blockerId, combatAttackers, blockerAssignments, waitingFor, offer],
-  );
+  const { blockerId, stacks } = pick;
+  const combatAttackers = useGameStore((s) => s.gameState?.combat?.attackers);
 
   // CR 702.22c: label bands by a stable 1-based ordinal over the distinct
   // band ids across every attacker in the current combat (ascending) — not
@@ -885,9 +645,9 @@ function BlockTargetGroupControls({
           objects?.[stack.attackTarget.data]?.name
           ?? t("attackTargetPicker.objectFallback", { id: stack.attackTarget.data });
         // Every candidate comes from `valid_block_targets[pendingBlocker]`,
-        // which the picker only opens for the local player's own prompt
-        // (`GroupedPermanentDisplay`'s `pickerContext` gate) — so a Player
-        // target here is always this defender. No other-player name fallback.
+        // which `usePilePicker` only offers for the local player's own prompt —
+        // so a Player target here is always this defender. No other-player name
+        // fallback.
         const targetLabel =
           stack.attackTarget.type === "Player"
             ? t("attackTargetPicker.you")
@@ -928,13 +688,7 @@ function BlockTargetGroupControls({
         return (
           <div key={stack.key} role="group" aria-label={label} className="space-y-1">
             <div className="truncate text-[10px] text-slate-300">{label}</div>
-            <CountPickerControls
-              count={stack.assignedIds.length}
-              max={stack.maxAssignable}
-              onChange={(n) =>
-                replaceBlockGroup(offer, blockerId, stack.ids, blockTargetSelection(stack, n))
-              }
-            />
+            <CountPickerControls count={stack.picked} max={stack.max} onChange={stack.commit} />
           </div>
         );
       })}

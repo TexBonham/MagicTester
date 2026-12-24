@@ -7,6 +7,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { decorationScale, observeViewportSize, screenScale } from "../../utils/screenScale.ts";
+import { splitCombatPiles, useAttackAssignments } from "../../game/board/combatPiles.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
@@ -137,7 +138,7 @@ export function BattlefieldRow({
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
   const { blockableAttackerIds, committedAttackerIds, committedBlockerIds, incomingAttackerCounts } = useBoardInteractionState();
   const selectedAttackers = useUiStore(s => s.selectedAttackers);
-  const attackTargetAssignments = useUiStore(s => s.attackTargetAssignments);
+  const attackAssignments = useAttackAssignments();
   const blockerAssignments = useUiStore(s => s.blockerAssignments);
   const combatParticipants = useMemo(() => new Set([
     ...selectedAttackers, ...committedAttackerIds, ...committedBlockerIds, ...blockerAssignments.keys(), ...incomingAttackerCounts.keys(),
@@ -148,10 +149,6 @@ export function BattlefieldRow({
       Number(b.ids.some(id => combatParticipants.has(id))) - Number(a.ids.some(id => combatParticipants.has(id))));
   }, [groups, rowType, fixedSize, combatParticipants]);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
-  // CR 506.4c: committed targets come from the engine's live map; an attacker
-  // whose planeswalker or battle left combat has no entry and must not fall
-  // back to its stale declaration target.
-  const derivedAttackTargets = useGameStore((s) => s.gameState?.derived?.attack_targets);
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number; besideRail: boolean } | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
@@ -346,24 +343,15 @@ export function BattlefieldRow({
       rowType === "creatures"
       && combatMode === "blockers"
       && group.ids.some((id) => blockableAttackerIds.has(id));
-    const attackingIds = group.ids.filter(id => committedAttackerIds.has(id)
-      || (combatMode === "attackers" && selectedAttackers.includes(id)));
-    const targets = new Set(attackingIds.map(id => {
-      const target = committedAttackerIds.has(id)
-        ? derivedAttackTargets?.[String(id)]
-        : combatMode === "attackers" ? attackTargetAssignments.get(id) : undefined;
-      return target ? `${target.type}:${target.data}` : null;
-    }));
     // A representative must never carry a nonattacker forward or conceal
     // attackers aimed at different committed or unsubmitted destinations.
-    const forcedExpanded = rowType === "creatures" && attackingIds.length > 0
-      && (attackingIds.length !== group.ids.length || targets.size > 1);
+    const forcedExpanded = rowType === "creatures" && splitCombatPiles([group], attackAssignments).length > 1;
     const renderMode: GroupRenderMode = forcedExpanded ? "expanded" : getGroupRenderMode(group, {
       manualExpanded,
       containsBlockableAttackerDuringBlockers,
     });
     return { group, manualExpanded, renderMode, forcedExpanded };
-  }), [orderedGroups, expandedGroupIds, rowType, combatMode, blockableAttackerIds, committedAttackerIds, selectedAttackers, derivedAttackTargets, attackTargetAssignments]);
+  }), [orderedGroups, expandedGroupIds, rowType, combatMode, blockableAttackerIds, attackAssignments]);
 
   if (!hasGroups) return null;
   const totalVisibleCardSlots = renderedGroups.reduce(
