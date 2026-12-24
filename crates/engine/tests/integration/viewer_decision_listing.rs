@@ -16,12 +16,17 @@ use std::path::Path;
 
 use engine::ai_support::{
     auto_pass_recommended_for_viewer, legal_actions_for_viewer, stuck_decision_diagnostic,
+    validated_candidate_actions_for_semantic_owner,
 };
 use engine::database::card_db::CardDatabase;
+use engine::game::casting::{
+    untap_witness_scope_work_budget, with_untap_witness_scope_work_budget,
+};
+use engine::game::effects::resolve_ability_chain;
 use engine::game::engine::apply;
 use engine::game::interaction::{
     bind_interaction_authority, derive_viewer_decision, derive_viewer_interaction,
-    object_action_payloads, ViewerDecision,
+    interaction_action_id, object_action_payloads, submit_interaction, ViewerDecision,
 };
 use engine::game::layers::flush_layers;
 use engine::game::perf_counters::{self, decision_listing_snapshot, DecisionListingCounters};
@@ -30,12 +35,16 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::start_game;
 use engine::game::turn_control::authorized_submitters;
 use engine::game::visibility::filter_state_for_viewer;
+use engine::types::ability::{AbilityCost, Effect, QuantityExpr, ResolvedAbility, TargetFilter};
 use engine::types::actions::GameAction;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
-    record_captured_onsets, CastPaymentMode, GameState, PersistedGameState, WaitingFor,
+    record_captured_onsets, CastPaymentMode, GameState, LayersDirty, PersistedGameState, WaitingFor,
 };
-use engine::types::interaction::InteractionSessionId;
+use engine::types::interaction::{
+    InteractionOpportunityResponse, InteractionPresentationSurface, InteractionResponse,
+    InteractionSessionId, InteractionSubmission,
+};
 use engine::types::mana::ManaColor;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -668,4 +677,220 @@ fn one_result_at_a_prompt_takes_one_listing() {
     let Work { separate, shared } = compare("shock land", &state, &state, P0);
     assert_eq!(shared.passes.listings, 1, "{shared:?}");
     assert!(separate.passes.listings >= 3, "{separate:?}");
+}
+
+/// Every exact choice in `decision`, submitted by its id, performs the action
+/// it was shown for. A submission lists the choices for itself, so an entry
+/// that only one of the two lists holds would shift every id after it.
+/// Returns how many choices were submitted.
+fn submit_every_choice(
+    label: &str,
+    state: &GameState,
+    viewer: PlayerId,
+    decision: &ViewerDecision,
+) -> usize {
+    let mut submitted = 0;
+    for opportunity in &decision.interaction.opportunities {
+        let InteractionOpportunityResponse::ExactChoices { choices } = &opportunity.response else {
+            continue;
+        };
+        for choice in choices {
+            let shown = choice.surfaces.iter().find_map(|surface| match surface {
+                InteractionPresentationSurface::Action { action_id, .. } => action_id.clone(),
+                _ => None,
+            });
+            let submission = InteractionSubmission {
+                interaction_id: opportunity.interaction_id.clone(),
+                response: InteractionResponse::Choose {
+                    choice_id: choice.id.clone(),
+                },
+            };
+            let applied = submit_interaction(&mut state.clone(), viewer, submission)
+                .unwrap_or_else(|error| panic!("{label}: {choice:?} is refused: {error:?}"));
+            assert_eq!(
+                Some(interaction_action_id(&applied.action)),
+                shown,
+                "{label}: choice {:?} performed {:?}",
+                choice.id,
+                applied.action
+            );
+            submitted += 1;
+        }
+    }
+    submitted
+}
+
+/// The work that `list` asks for to find out which untap costs can be paid.
+fn untap_search_work<T>(list: impl FnOnce() -> T) -> (T, usize) {
+    let before = perf_counters::untap_witness_scope_work_requested();
+    let listed = list();
+    let work = perf_counters::untap_witness_scope_work_requested() - before;
+    (listed, work as usize)
+}
+
+/// A listing that runs out of the allowance for untap costs may leave an offer
+/// out, and must not stand for the interaction's own listing, which starts with
+/// a fresh one. Allowances from none to more than enough are tried on `state`:
+/// both ways of listing agree at each, and so does every submission.
+///
+/// Returns whether a small allowance ever left an offer out.
+fn compare_at_many_allowances(label: &str, state: &GameState) -> bool {
+    let state = ready(state);
+    let (full, needed) = untap_search_work(|| legal_actions_for_viewer(&state, P0).0);
+    println!("{label}: {needed} units of work");
+    assert!(
+        (1..untap_witness_scope_work_budget() as usize).contains(&needed),
+        "{label}: a search that ends by itself, not {needed} units of work"
+    );
+    // The interaction's own listing must never be the one that runs out while
+    // the shared one does not.
+    let (_, own) = untap_search_work(|| validated_candidate_actions_for_semantic_owner(&state, P0));
+    assert!(own <= needed, "{label}: {own} units against {needed}");
+
+    let mut left_out = false;
+    let allowances: BTreeSet<usize> = (0..=needed)
+        .step_by(needed.div_ceil(10))
+        .chain(own.saturating_sub(1)..=own + 1)
+        .chain(needed - 1..=needed + 1)
+        .collect();
+    for allowance in allowances {
+        with_untap_witness_scope_work_budget(allowance, || {
+            let label = format!("{label}, allowance {allowance} of {needed}");
+            let work = compare(&label, &state, &state, P0);
+            // Work left over is what tells a listing that nothing was cut short.
+            let listings = if allowance > needed { 1 } else { 3 };
+            assert_eq!(work.shared.passes.listings, listings, "{label}");
+            let decision = derive_viewer_decision(&state, &state, P0);
+            assert!(submit_every_choice(&label, &state, P0, &decision) > 1);
+            left_out |= decision.actions.len() < full.len();
+        });
+    }
+    left_out
+}
+
+/// CR 601.2g: Halo Fountain's costs untap creatures that mana abilities can tap
+/// first, which a bounded search has to find.
+#[test]
+fn shared_listing_is_the_separate_one_when_the_search_for_untap_costs_is_cut_short() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut left_out = false;
+    for beside in [
+        &["Avacyn's Pilgrim", "Avacyn's Pilgrim", "Plains"][..],
+        &[
+            "Avacyn's Pilgrim",
+            "Springleaf Drum",
+            "Grizzly Bears",
+            "Plains",
+        ],
+        &["Avacyn's Pilgrim", "Order of Whiteclay", "Plains", "Plains"],
+        &["Avacyn's Pilgrim", "Pili-Pala", "Plains", "Plains"],
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_real_card(P0, "Halo Fountain", Zone::Battlefield, db);
+        for name in beside {
+            scenario.add_real_card(P0, name, Zone::Battlefield, db);
+        }
+        for name in ["Swords to Plowshares", "Shock"] {
+            scenario.add_real_card(P0, name, Zone::Hand, db);
+        }
+        scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        let board = scenario.build().state().clone();
+        let label = format!("Halo Fountain, {}", beside.join(", "));
+        left_out |= compare_at_many_allowances(&label, &board);
+    }
+    assert!(left_out, "a small allowance never left an offer out");
+}
+
+/// The same on a wide board, where every creature is a mana source.
+#[test]
+fn shared_listing_is_the_separate_one_on_a_wide_halo_fountain_board() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for name in ["Halo Fountain", "Cryptolith Rite", "Sol Ring"] {
+        scenario.add_real_card(P0, name, Zone::Battlefield, db);
+    }
+    let mut tapped = Vec::new();
+    for index in 0..20 {
+        let id = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+        if index < 12 {
+            tapped.push(id);
+        }
+    }
+    scenario.add_real_card(P0, "Swords to Plowshares", Zone::Hand, db);
+    let mut board = scenario.build().state().clone();
+    for id in tapped {
+        board.objects.get_mut(&id).expect("a Bear").tapped = true;
+    }
+    assert!(compare_at_many_allowances("wide Halo Fountain", &board));
+}
+
+/// Listing flushes the layers of its own copy, so on a state with unflushed
+/// layers it reads another board than the interaction does.
+#[test]
+fn a_listing_of_unflushed_layers_is_not_shared() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut state = ready(&table(db, 2, &["Shock", "Opt"], &["Merfolk Looter"]));
+    let clean = compare("flushed", &state, &state, P0);
+    assert_eq!(clean.shared.passes.listings, 1);
+    state.layers_dirty = LayersDirty::full();
+    let dirty = compare("unflushed", &state, &state, P0);
+    assert_eq!(dirty.shared.passes.listings, dirty.separate.passes.listings);
+}
+
+/// CR 601.2h: a payment staged for replay is listed on its replayed copy, and
+/// the interaction reads the canonical state.
+#[test]
+fn a_listing_of_a_replayed_payment_is_not_shared() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let source = scenario.add_vanilla(P0, 1, 1);
+    scenario.add_real_card(P0, "Stinkweed Imp", Zone::Graveyard, db);
+    for _ in 0..8 {
+        scenario.add_real_card(P0, "Forest", Zone::Library, db);
+    }
+    let mut state = scenario.build().state().clone();
+    // Each draw of this cost may be replaced by dredging the Imp.
+    let draw = AbilityCost::EffectCost {
+        effect: Box::new(Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller,
+        }),
+    };
+    let payment = ResolvedAbility::new(
+        Effect::PayCost {
+            cost: AbilityCost::Composite {
+                costs: vec![draw.clone(), draw],
+            },
+            scale: None,
+            payer: TargetFilter::Controller,
+        },
+        vec![],
+        source,
+        P0,
+    );
+    resolve_ability_chain(&mut state, &payment, &mut Vec::new(), 0).expect("the payment starts");
+    let state = ready(&state);
+    assert!(state.payment_transaction.is_some(), "the payment is staged");
+    assert_eq!(state.waiting_for.variant_name(), "ReplacementChoice");
+
+    let Work { separate, shared } = compare("a staged payment", &state, &state, P0);
+    assert_eq!(separate.passes.listings, 3, "{separate:?}");
+    // The stuck-decision report still reads the first list.
+    assert_eq!(shared.passes.listings, 2, "{shared:?}");
+    let decision = derive_viewer_decision(&state, &state, P0);
+    assert_eq!(
+        submit_every_choice("a staged payment", &state, P0, &decision),
+        2
+    );
 }

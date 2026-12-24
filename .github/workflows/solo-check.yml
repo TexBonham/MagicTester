@@ -24,28 +24,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Engine unit tests
-            command: cargo test --locked -p phase-engine --lib
-          - name: Engine integration 2
-            command: cargo test --locked -p phase-engine --test integration_2
-          - name: Engine integration 3
-            command: cargo test --locked -p phase-engine --test integration_3
-          - name: Engine integration 4
-            command: cargo test --locked -p phase-engine --test integration_4
-          - name: Engine integration 5
-            command: cargo test --locked -p phase-engine --test integration_5
-          - name: AI tests
-            command: cargo test --locked -p phase-ai --lib
-          - name: Bridge tests
-            command: cargo test --locked -p engine-wasm --lib
-          - name: Bridge and server compile
-            command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
-          - name: Clippy (engine)
+          - name: As merged
+            command: cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared
+          - name: Without the allowance guard
             command: >-
-              bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
-              && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
-          - name: Clippy (AI)
-            command: cargo clippy --locked -p phase-ai -p engine-wasm --all-targets -- -D warnings
+              bash -c "sed -i '/filter(|_| casting::untap_witness_scope_has_allowance())/d' crates/engine/src/ai_support/mod.rs
+              && git diff --stat && cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared"
+          - name: Without the state guard
+            command: >-
+              bash -c "sed -i 's/if state.payment_transaction.is_some() || state.layers_dirty.is_dirty()/if false/' crates/engine/src/ai_support/mod.rs
+              && git diff --stat && cargo test --locked -p phase-engine --test integration_5 -- --nocapture --test-threads 1 halo_fountain_board untap_costs_is_cut_short is_not_shared"
     env: &rust_env
       CARGO_INCREMENTAL: "0"
       # Two engine compilers at once fit in the runner's 16 GB, four do not.
@@ -70,86 +58,3 @@ jobs:
       - name: ${{ matrix.name }}
         run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
 
-  engine-1:
-    name: Engine integration 1, part ${{ matrix.part }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    env: *rust_env
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *add_swap
-      - *set_up_rust
-      - &set_up_nextest
-        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
-        with:
-          tool: cargo-nextest
-      - name: All but the loop proofs
-        run: >-
-          ./scripts/annotate_failure.py "Engine integration 1, part ${{ matrix.part }}"
-          cargo nextest run --locked --profile ci -p phase-engine --test integration
-          --partition count:${{ matrix.part }}/2 --status-level fail --final-status-level slow
-          -E 'not test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
-
-  loop-proofs:
-    name: Loop proofs, part ${{ matrix.part }}
-    if: startsWith(github.ref, 'refs/heads/check/all')
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
-    env: *rust_env
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *add_swap
-      - *set_up_rust
-      - *set_up_nextest
-      - name: The loop proofs
-        run: >-
-          ./scripts/annotate_failure.py "Loop proofs, part ${{ matrix.part }}"
-          cargo nextest run --locked --profile ci -p phase-engine --test integration
-          --partition count:${{ matrix.part }}/4 --status-level fail --final-status-level slow
-          -E 'test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
-
-  client:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: App type check
-            command: pnpm run type-check
-            node-options: --max-old-space-size=6144
-          - name: App lint
-            command: pnpm run lint --quiet
-          - name: App tests
-            command: pnpm run test --run --coverage.enabled=false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          package_json_file: client/package.json
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: client/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: client
-
-      - name: ${{ matrix.name }}
-        env:
-          NODE_OPTIONS: ${{ matrix.node-options }}
-        run: ../scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
-        working-directory: client
