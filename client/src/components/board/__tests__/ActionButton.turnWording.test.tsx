@@ -34,6 +34,8 @@ interface Scene {
   holder?: number;
   viewer?: number;
   stack?: boolean;
+  /** Whose object is on the stack; the active player's by default. */
+  controller?: number;
   derived?: Partial<DerivedViews>;
   waitingFor?: WaitingFor;
   extra?: Partial<GameState>;
@@ -44,7 +46,7 @@ const seat = (data: number): TurnOwner => ({ type: "Individual", data });
 
 function mount({
   seats = 2, owner, active = owner?.type === "Individual" ? owner.data : 0, holder = 0, viewer = 0,
-  stack = false, derived = stack ? toResolve : toCombat, waitingFor, extra = {}, interaction = null,
+  stack = false, controller = active, derived = stack ? toResolve : toCombat, waitingFor, extra = {}, interaction = null,
 }: Scene) {
   const ids = Array.from({ length: seats }, (_, id) => id);
   const waiting = waitingFor ?? buildPriorityWaitingFor({ data: { player: holder } });
@@ -56,7 +58,7 @@ function mount({
     phase: "PreCombatMain",
     waiting_for: waiting,
     auto_pass: {},
-    stack: stack ? [buildStackEntry({ id: 1, source_id: 1, controller: active })] : [],
+    stack: stack ? [buildStackEntry({ id: 1, source_id: 1, controller })] : [],
     derived: { ...(owner === undefined ? {} : { turn: { owner } }), ...derived },
     ...extra,
   } as Partial<GameState>);
@@ -155,12 +157,33 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
     });
 
-    it("says Pass Priority with a stack too, and still passes priority", () => {
-      mount({ seats, owner: seat(other), stack: true });
+    it("says Pass Priority over an object of your own too, and still passes priority", () => {
+      mount({ seats, owner: seat(other), stack: true, controller: 0 });
       expect(labels()).toEqual(["Pass Priority", "End turn", "Resolve all"]);
+      const main = screen.getByRole("button", { name: "Pass Priority" });
+      expect(main).toHaveClass("bg-blue-600");
 
-      fireEvent.click(screen.getByRole("button", { name: "Pass Priority" }));
+      fireEvent.click(main);
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
+    });
+
+    it("says Resolve, in its own colour, over an opponent's spell, and still passes priority", () => {
+      mount({ seats, owner: seat(other), stack: true });
+      expect(labels()).toEqual(["Resolve", "End turn", "Resolve all"]);
+      const main = screen.getByRole("button", { name: "Resolve" });
+      expect(main).toHaveClass("bg-[#006b48]");
+      expect(main).not.toHaveClass("bg-blue-600");
+
+      fireEvent.click(main);
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
+    });
+
+    it("goes by the engine's live controller of the object, not by who put it there", () => {
+      mount({
+        seats, owner: seat(other), stack: true, controller: 0,
+        derived: { ...toResolve, stack_entry_details: { 1: { source_name: "Lightning Bolt", kind_label: "Spell", controller: other } } } as never,
+      });
+      expect(labels()[0]).toBe("Resolve");
     });
 
     it("End turn on another player's turn sends the same request it does on yours: the end of the current turn", () => {
@@ -182,7 +205,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
         seats, owner: seat(other), stack: true, extra: { auto_pass: { 0: PASS_REST } },
         interaction: { canSubmit: true, authorizedSubmitters: [0], opportunities: [], passTurnResponseTo: 1, passTurnCancelSeats: [0] } as never,
       });
-      expect(labels()).toEqual(["Pass Priority", "Stop passing", "Resolve all"]);
+      expect(labels()).toEqual(["Resolve", "Stop passing", "Resolve all"]);
     });
 
     it("a refused pass keeps its honest label, disabled, and sends nothing", () => {
@@ -228,7 +251,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
 
     it("the viewer's own paused Resolve All run says Pass Priority beside its cancel", () => {
       mount({
-        seats, owner: seat(other), stack: true,
+        seats, owner: seat(other), stack: true, controller: 0,
         derived: { ...toResolve, stack_run_pause: "FullControl" },
         extra: { auto_pass: { 0: { type: "UntilStackEmpty", initial_stack_len: 1, policy: "Committed" } } } as Partial<GameState>,
       });
@@ -262,6 +285,18 @@ describe("whose turn it is comes from the engine's turn view", () => {
   it.each([2, 3])("the other team's turn is not yours when seat %i is active", (active) => {
     mount({ seats: 4, owner: { type: "Team", data: [2, 3] }, active });
     expect(labels()).toEqual(["Pass Priority", "End turn"]);
+  });
+
+  it.each([
+    ["a teammate's object is no opponent's", 1, "Pass Priority"],
+    ["an opponent's is", 3, "Resolve"],
+  ])("on the other team's turn %s", (_name, controller, main) => {
+    mount({
+      seats: 4, owner: { type: "Team", data: [2, 3] }, active: 2, stack: true, controller,
+      derived: { ...toResolve, teammates: { 0: [1], 1: [0], 2: [3], 3: [2] } } as never,
+      extra: { format_config: { ...buildGameState().format_config!, team_based: true } },
+    });
+    expect(labels()[0]).toBe(main);
   });
 
   it("a turn you control reads as yours: you are playing that seat's turn", () => {
@@ -306,7 +341,7 @@ describe("what goes with the label", () => {
   };
 
   it("Pass Priority has one colour, whatever the pass leads to", () => {
-    for (const scene of [{ derived: toCombat }, { derived: toNextTurn }, { stack: true }]) {
+    for (const scene of [{ derived: toCombat }, { derived: toNextTurn }, { stack: true, controller: 0 }]) {
       const view = mount({ owner: seat(1), ...scene });
       expect(tone("Pass Priority")).toEqual(["bg-blue-600"]);
       view.unmount();
@@ -323,7 +358,7 @@ describe("what goes with the label", () => {
 
   it.each([
     ["your turn", 0, false, "Go to Combat"], ["your turn with a stack", 0, true, "Resolve"],
-    ["an opponent's turn", 1, false, "Pass Priority"], ["an opponent's turn with a stack", 1, true, "Pass Priority"],
+    ["an opponent's turn", 1, false, "Pass Priority"], ["an opponent's turn with their spell", 1, true, "Resolve"],
   ] as const)("the main button has no second line on %s, and its description names the shortcut", (_name, owner, stack, name) => {
     const { container } = mount({ owner: seat(owner), stack });
     const main = screen.getByRole("button", { name });
@@ -334,7 +369,7 @@ describe("what goes with the label", () => {
 
   it("the tooltips describe the press: what a pass does, and that End turn runs to the turn's end", () => {
     mount({ owner: seat(1), stack: true });
-    expect(screen.getByRole("button", { name: "Pass Priority" })).toHaveAccessibleDescription(/^Pass priority so the top stack item can resolve if every player also passes/);
+    expect(screen.getByRole("button", { name: "Resolve" })).toHaveAccessibleDescription(/^Pass priority so the top stack item can resolve if every player also passes/);
     expect(screen.getByRole("button", { name: "End turn" })).toHaveAccessibleDescription(/^Keep passing priority until this turn ends/);
   });
 
@@ -380,9 +415,12 @@ describe("the frozen label table", () => {
       expect(labels()).toEqual(["Pass Priority", "End turn"]);
     });
 
-    it("another player's turn with a stack: Pass Priority, then End turn and Resolve all", () => {
-      mount({ seats, owner: seat(1), stack: true });
+    it("another player's turn with a stack: Pass Priority, or Resolve over an opponent's object, then End turn and Resolve all", () => {
+      const own = mount({ seats, owner: seat(1), stack: true, controller: 0 });
       expect(labels()).toEqual(["Pass Priority", "End turn", "Resolve all"]);
+      own.unmount();
+      mount({ seats, owner: seat(1), stack: true });
+      expect(labels()).toEqual(["Resolve", "End turn", "Resolve all"]);
     });
 
     it.each(STEPS)("your turn, passing to %s: the step's name, then End turn", (step, main) => {
@@ -421,17 +459,17 @@ describe("the frozen label table", () => {
       expect(rows(container)).toEqual([["Passing…"], ["Stop passing"]]);
     });
 
-    it("a held response: Pass Priority, then Stop passing and Resolve all", () => {
+    it("a held response: Resolve, then Stop passing and Resolve all", () => {
       mount({
         seats, owner: seat(1), stack: true, extra: { auto_pass: { 0: PASS_REST } },
         interaction: { canSubmit: true, authorizedSubmitters: [0], opportunities: [], passTurnResponseTo: 1, passTurnCancelSeats: [0] } as never,
       });
-      expect(labels()).toEqual(["Pass Priority", "Stop passing", "Resolve all"]);
+      expect(labels()).toEqual(["Resolve", "Stop passing", "Resolve all"]);
     });
 
     it("a paused Resolve all run: Pass Priority, then End turn and Resolving Stack...", () => {
       mount({
-        seats, owner: seat(1), stack: true,
+        seats, owner: seat(1), stack: true, controller: 0,
         derived: { ...toResolve, stack_run_pause: "FullControl" },
         extra: { auto_pass: { 0: { type: "UntilStackEmpty", initial_stack_len: 1, policy: "Committed" } } } as Partial<GameState>,
       });

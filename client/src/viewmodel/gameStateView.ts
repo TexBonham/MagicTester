@@ -140,6 +140,14 @@ export function isTeammateSeat(
   return gameState.derived?.teammates?.[a]?.includes(b) ?? false;
 }
 
+/** Whether the spell or ability on top of the stack, the next to resolve, is an opponent's of `seat`. */
+export function isOpponentsStackTop(gameState: GameState | null, seat: PlayerId): boolean {
+  const top = gameState?.stack.at(-1);
+  if (!gameState || !top) return false;
+  const controller = gameState.derived?.stack_entry_details?.[String(top.id)]?.controller ?? top.controller;
+  return controller !== seat && !isTeammateSeat(gameState, controller, seat);
+}
+
 /**
  * Resolves the display layout without mutating the persisted raw preference.
  * Two-player games always use the focused presentation. For multiplayer,

@@ -212,6 +212,9 @@ export function useKeyboardShortcuts({
 
         case "Enter": {
           e.preventDefault();
+          // One request for one press, as with Space: held past the end of the turn, Enter would pass over
+          // whatever an opponent casts next.
+          if (e.repeat) break;
           // Toggle auto-pass: if the engine says a request can be cancelled,
           // cancel it; otherwise set an UntilTurnBoundary session ending at the
           // current turn's end.

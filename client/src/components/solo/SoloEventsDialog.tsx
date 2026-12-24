@@ -13,6 +13,11 @@ const STATUS_CLASS = {
 
 function eventText(t: TFunction<"game">, { after_turn: turn, card_name: card, aim, timing }: ScheduledEventView): string {
   if (timing !== "InResponse") return t("solo.eventList.event", { turn, card });
+  if (turn === 0) {
+    return aim === "Commander"
+      ? t("solo.eventList.counterCommanderFromStart", { card })
+      : t("solo.eventList.counterNextSpellFromStart", { card });
+  }
   return aim === "Commander"
     ? t("solo.eventList.counterCommander", { turn, card })
     : t("solo.eventList.counterNextSpell", { turn, card });

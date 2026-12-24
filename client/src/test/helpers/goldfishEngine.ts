@@ -72,8 +72,8 @@ export function goldfishBoard(): GameState {
 /**
  * As much of the rules as the solo undo tests play through: a land, a two-mana creature, an activated
  * ability, and passes that resolve the stack or end the turn. The opponent plays a land and hands
- * priority back in its end step; the human draws for the turn, which ends their Auto-pass. Of the
- * settings, only the priority mode is kept.
+ * priority back in its end step; the human draws for the turn, which ends their Auto-pass. "End turn"
+ * passes all of that at once. Of the settings, only the priority mode is kept.
  */
 const goldfishRules: Rules = (state, action, actor) => {
   const human = state.players[HUMAN];
@@ -129,6 +129,11 @@ const goldfishRules: Rules = (state, action, actor) => {
           ...priorityTo(HUMAN),
         },
       };
+    }
+    case "SetAutoPass": {
+      // "End turn": passes until the turn is over, and so resolves what is on the stack first.
+      const [pass, resolved] = [{ type: "PassPriority" } as const, state.stack.length > 0 ? goldfishRules(state, { type: "PassPriority" }, actor).state : state];
+      return goldfishRules(resolved, pass, actor);
     }
     case "SetPriorityPassingMode":
       return { state: { ...state, priority_passing_modes: { ...state.priority_passing_modes, [actor]: action.data.mode } } };

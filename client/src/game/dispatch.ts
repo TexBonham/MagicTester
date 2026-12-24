@@ -66,6 +66,7 @@ import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
 import { answerPastQueue, isQuickPace, playWithinQuickWait, renewQuickWait, setEarlierFinisher } from "./quickWait";
 import { isLibraryLook, isUndoable, sawHiddenCards } from "./undoPolicy";
+import { isOpponentsStackTop } from "../viewmodel/gameStateView";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
@@ -165,6 +166,8 @@ interface PendingLocalAction {
   session: BoundGameSession | null;
   /** WaitingFor object that prompted this local action. */
   waitingFor: WaitingFor | null;
+  /** The turn in which the action was chosen. */
+  turn: number | undefined;
   selection?: DispatchSelection;
   retry?: DispatchRetry;
   proposal?: AiActionProposal;
@@ -637,6 +640,22 @@ function repeatsEndingClick(action: DispatchCommand, actor: number): boolean {
     || actionsEqual(latestDecision.action, action);
 }
 
+/** Whether this is "End turn", in either of its two forms: the request to pass until the current turn is over. */
+function isEndTurn(action: DispatchCommand): boolean {
+  return action.type === "PassTurnInteraction" || (action.type === "SetAutoPass"
+    && action.data.mode.type === "UntilTurnBoundary" && action.data.mode.until === "EndOfCurrentTurn");
+}
+
+/**
+ * An "End turn" that was dropped did nothing, so the next press is a new one and no double click. Only over
+ * an opponent's spell does the time for a double click still count: the spell came between the two clicks,
+ * and the second would pass over it before the player can have seen it.
+ */
+function forgetDroppedEndTurn({ action, actor }: PendingLocalAction): void {
+  if (latestDecision?.action === action && isEndTurn(action)
+    && !isOpponentsStackTop(useGameStore.getState().gameState, actor)) latestDecision = undefined;
+}
+
 /**
  * Show one action's steps and wait for them. The player never waits for this: a decision of theirs ends
  * what plays (`admitAction`), and one that is queued already is not kept behind steps still to be shown.
@@ -720,6 +739,14 @@ function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | 
     waitingFor.data.cost.type === "SayPhrase"
   ) {
     return null;
+  }
+  // "End turn", pressed while the player's last action was still running or being shown. It is never among the
+  // legal actions. It still means the same while the player has priority in the same turn: the engine lets
+  // their own spells resolve first and ends the turn then. An opponent's spell on top is news, and the
+  // engine passes the current window for this request whatever is in it.
+  if (next.action.type === "SetAutoPass" && isEndTurn(next.action)) {
+    return waitingFor?.type === "Priority" && gameState?.turn_number === next.turn
+      && !gameState?.derived?.auto_pass_refusal && !isOpponentsStackTop(gameState, next.actor) ? null : "queue-dropped";
   }
   if (legalActions.some((action) => actionsEqual(action, next.action))) return null;
   // Resolve All begins from Priority but is deliberately absent from normal
@@ -1293,6 +1320,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
         const cause = queuedLocalActionDropCause(next);
         if (cause) {
           debugLog(`dropping queued action ${next.action.type}: ${cause}`);
+          forgetDroppedEndTurn(next);
           next.settle({ status: "superseded", cause });
           continue;
         }
@@ -1556,6 +1584,7 @@ async function admitAction(
         actor,
         session,
         waitingFor: currentWaitingFor,
+        turn: currentDecision.gameState?.turn_number,
         selection, retry,
         proposal,
         proposalOutcome,

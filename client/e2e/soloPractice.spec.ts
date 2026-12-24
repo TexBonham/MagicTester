@@ -565,7 +565,7 @@ async function loseCommanderTo(page: Page, card: string) {
   // A window that the app passes by itself can be saved too, but it is over at once.
   await page.waitForTimeout(2000);
   expect(await moment(page), `the game waits at ${card} until the player passes`).toEqual(atSpell);
-  await page.getByRole("button", { name: "Pass Priority", exact: true }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).click();
 
   const question = page.getByTestId("commander-zone-choice-dialog");
   await expect(question).toContainText(COMMANDER);
@@ -643,7 +643,7 @@ test("an event comes again, once, after Undo has gone back to before it", async 
 
 test("an opponent counters the commander, which can go back to the command zone", async ({ page }) => {
   await startWithEvent(page, "Counter my commander", 0);
-  await expectEvents(page, 1, [["After your turn 0: Counterspell on your commander", "Waiting"]]);
+  await expectEvents(page, 1, [["From the start: Counterspell on your commander", "Waiting"]]);
   await playLand(page);
   await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
 
@@ -666,7 +666,7 @@ test("an opponent counters the commander, which can go back to the command zone"
 
   await expect.poll(async () => Object.values((await savedGame(page))!.objects).filter(({ name }) => name === COMMANDER)
     .map(({ zone }) => zone)).toEqual(["Command"]);
-  await expectEvents(page, 1, [["After your turn 0: Counterspell on your commander", "Cast in answer to your spell (your turn 1)"]]);
+  await expectEvents(page, 1, [["From the start: Counterspell on your commander", "Cast in answer to your spell (your turn 1)"]]);
   await endTurn(page);
   await expectCastOnce(page, "Counterspell");
 });

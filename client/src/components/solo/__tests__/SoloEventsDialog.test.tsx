@@ -74,12 +74,14 @@ describe("the events of a running solo game", () => {
       events: [
         counter,
         { ...counter, after_turn: 0, aim: "BestTarget", status: { type: "Played", turn: 2 } },
+        { ...counter, after_turn: 0 },
       ],
     });
 
     expect(rows(dialog)).toEqual([
       "After your turn 7: Counterspell on your commanderWaiting",
-      "After your turn 0: Counterspell on your next spellCast in answer to your spell (your turn 2)",
+      "From the start: Counterspell on your next spellCast in answer to your spell (your turn 2)",
+      "From the start: Counterspell on your commanderWaiting",
     ]);
   });
 

@@ -11,6 +11,7 @@ import {
   useBlockDraft,
 } from "../../game/choiceDraft.ts";
 import { dispatchPassTurn } from "../../game/passTurnRequest.ts";
+import { isOpponentsStackTop } from "../../viewmodel/gameStateView.ts";
 import { isPassWithheld } from "../../viewmodel/passAdmission.ts";
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
@@ -103,6 +104,7 @@ export function ActionButton() {
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const stackLength = useGameStore((s) => s.gameState?.stack.length ?? 0);
+  const opponentsObjectOnTop = useGameStore((s) => isOpponentsStackTop(s.gameState, playerId));
   // CR 723.5: the engine names the seats whose turn-boundary request this
   // viewer's CancelAutoPass would withdraw (null while no interaction is
   // published). The viewer's own `auto_pass` entry cannot say: a controlled seat
@@ -157,7 +159,8 @@ export function ActionButton() {
   // ends, on any player's turn (CR 117.4). Whose turn it is comes from
   // the engine's published owner (a shared team's turn is every member's, CR 805.4a;
   // a controlled seat's turn is the controller's to play, CR 723.5). With no published
-  // owner view the engine's destination still reads as published.
+  // owner view the engine's destination still reads as published. One window differs: while an opponent's spell
+  // or ability is the next to resolve, the button says Resolve, so that it does not look like an empty window.
   const otherTurn = stateDisplay.turn === "theirs" || stateDisplay.turn === "none";
   const passLabel = otherTurn
     ? t("advance.passPriority")
@@ -360,11 +363,10 @@ export function ActionButton() {
     (mode === "priority-empty" && !isEndingTurn && !isResolvingStack) || (showIdle && !showStackPanel);
   const showPriorityPanel = showStackPanel || showEmptyPanel;
   const primaryBlocked = (showStackPanel ? showIdle || actionBlocked : blocked) || passWithheld;
-  const priorityLabel = showStackPanel && !otherTurn ? t("actionButton.resolve") : passLabel;
+  const showsResolve = showStackPanel && (!otherTurn || opponentsObjectOnTop);
+  const priorityLabel = showsResolve ? t("actionButton.resolve") : passLabel;
   // Each label keeps one colour: a plain pass is blue whether or not a stack waits.
-  const priorityTone = otherTurn
-    ? "step"
-    : showStackPanel ? "resolve" : destination?.type === "NextTurn" ? "amber" : "step";
+  const priorityTone = showsResolve ? "resolve" : !otherTurn && destination?.type === "NextTurn" ? "amber" : "step";
   const priorityDescriptionId = showStackPanel ? resolveTooltipId : priorityTooltipId;
 
   // The request ends when the current turn does, whoever's turn it is, and reads End turn on every turn (Howard 2026-12-18).

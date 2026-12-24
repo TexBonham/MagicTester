@@ -20,13 +20,16 @@ import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
 import { buildStackEntry, waitingForFactory } from "../../test/factories/gameStateFactory";
-import { CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, LANDS, OPPONENT, goldfishEngine } from "../../test/helpers/goldfishEngine";
+import {
+  BEARS, CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, LANDS, LIBRARY, OPPONENT, goldfishEngine,
+} from "../../test/helpers/goldfishEngine";
 import { resetStackThroughput } from "../../utils/stackThroughput";
 import { createGameLoopController, type GameLoopController } from "../controllers/gameLoopController";
 import {
   abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, dispatchAiActionProposal, dispatchInteraction,
   dispatchPassTurnInteraction, isDispatchIdle, undoLastAction,
 } from "../dispatch";
+import { dispatchPassTurn } from "../passTurnRequest";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../services/gamePersistence")>(),
@@ -36,6 +39,7 @@ vi.mock("../../services/gamePersistence", async (importOriginal) => ({
 vi.mock("../debugLog", () => ({ debugLog: vi.fn() }));
 
 const PLAY_FOREST: GameAction = { type: "PlayLand", data: { object_id: FOREST_IN_HAND, card_id: FOREST_IN_HAND } };
+const CAST_BEARS: GameAction = { type: "CastSpell", data: { object_id: BEARS, card_id: BEARS, targets: [] } };
 const USE_CRYSTAL_BALL: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 0 } };
 const USE_CRYSTAL_BALL_AGAIN: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 1 } };
 const PASS: GameAction = { type: "PassPriority" };
@@ -294,7 +298,7 @@ describe.each([
     expect(sent(PASS)).toBe(1);
   });
 
-  it("does not end the next turn too when Pass turn is double-clicked on Fewer stops", async () => {
+  it("counts the second press of Pass turn on Fewer stops, because the first went with the offer it answered", async () => {
     const offer = (turn: number) => ({ interactionId: `turn-${turn}`, response: { type: "choose", data: { choiceId: "pass-turn" } } }) as InteractionSubmission;
     const playsWithOffer = (turn: number, ...events: GameEvent[]) => engine.scriptNext((state) => ({
       state: { ...state, turn_number: turn, derived: { ...state.derived!, pass_turn_submission: offer(turn) } }, events,
@@ -309,18 +313,137 @@ describe.each([
     void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
     await wait(20);
 
-    // The first is dropped with the offer it answered, the second answers the new offer.
     void click();
     await wait(120);
     expect(board().turn_number).toBe(5);
-    void click();
-    await wait(0);
     expect(passed()).toBe(0);
 
-    await wait(300);
     void click();
     await wait(0);
     expect(passed()).toBe(1);
+  });
+
+  describe("End turn", () => {
+    const END_TURN: GameAction = { type: "SetAutoPass", data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } } };
+    const WRATH = 50;
+    /** The next action brings an opponent's spell and gives the player priority over it. */
+    const bringsOpponentsSpell = (...events: GameEvent[]) => engine.scriptNext((state) => ({
+      state: { ...state, stack: [...state.stack, buildStackEntry({ id: WRATH, source_id: WRATH, controller: OPPONENT })] }, events,
+    }));
+
+    it("is carried out once when it is pressed right after a land", async () => {
+      await startGame({ solo });
+      const land = dispatchActionWithOutcome(PLAY_FOREST);
+      void dispatchPassTurn();
+      await wait(0);
+
+      await expect(land).resolves.toEqual({ status: "applied" });
+      expect(sent(END_TURN)).toBe(1);
+      expect(board()).toMatchObject({ turn_number: 4, active_player: OPPONENT });
+      expect(board().battlefield).toContain(FOREST_IN_HAND);
+    });
+
+    it("waits for the creature that was just cast, and then ends the turn", async () => {
+      await startGame({ solo });
+      void dispatchAction(CAST_BEARS);
+      void dispatchPassTurn();
+      await wait(0);
+
+      expect(sent(END_TURN)).toBe(1);
+      expect(board()).toMatchObject({ turn_number: 4, active_player: OPPONENT, stack: [] });
+      expect(board().battlefield).toContain(BEARS);
+    });
+
+    it("ends the animations of the last action, and is not lost with them", async () => {
+      await startGame({ solo });
+      engine.scriptNext((state) => ({ state: { ...state, lands_played_this_turn: 1 }, events: [lifeLoss(1), turnedOver(1)] }));
+      void dispatchAction(PLAY_FOREST);
+      await wait(20);
+      expect(useAnimationStore.getState().activeStep).not.toBeNull();
+
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(1);
+      expect(board().turn_number).toBe(4);
+    });
+
+    it("is one End turn when it is double-clicked", async () => {
+      await startGame({ solo });
+      engine.scriptNext((state) => ({ state: { ...state, lands_played_this_turn: 1 }, events: [lifeLoss(1)] }));
+      void dispatchAction(PLAY_FOREST);
+      await wait(20);
+      void dispatchPassTurn();
+      await wait(120);
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(1);
+    });
+
+    it("never passes over an opponent's spell that has arrived in the meantime, and the next press counts", async () => {
+      await startGame({ solo });
+      bringsOpponentsSpell(lifeLoss(1));
+      void dispatchAction(USE_CRYSTAL_BALL);
+      await wait(20);
+      void dispatchPassTurn();
+      await wait(120);
+      expect(board().stack.map(({ id }) => id)).toEqual([WRATH]);
+      expect(sent(END_TURN)).toBe(0);
+
+      // The second click of a double click: nobody can have seen the spell and answered it in that time.
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(0);
+
+      await wait(200);
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(1);
+    });
+
+    it.each([
+      ["another turn has begun", (state: GameState) => ({ ...state, turn_number: 9 })],
+      ["the player has something else to answer", (state: GameState) => ({
+        ...state, waiting_for: waitingForFactory.searchChoice({ player: HUMAN, cards: LIBRARY }).build(),
+      })],
+      ["the engine refuses it", (state: GameState) => ({
+        ...state, derived: { ...state.derived!, auto_pass_refusal: "ShortenedShortcut" as const },
+      })],
+    ])("is dropped when %s, and does not make the next press a double click", async (_when, next) => {
+      await startGame({ solo });
+      engine.scriptNext((state) => ({ state: next(state), events: [lifeLoss(1)] }));
+      void dispatchAction(USE_CRYSTAL_BALL);
+      await wait(20);
+      void dispatchPassTurn();
+      await wait(120);
+      expect(sent(END_TURN)).toBe(0);
+
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(1);
+    });
+
+    it("passes nothing more while Enter is held down, although an opponent's spell has come", async () => {
+      await startGame({ solo });
+      render(<KeyboardHarness />);
+      const press = (repeat: boolean) => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", repeat, cancelable: true }));
+      bringsOpponentsSpell();
+      press(false);
+      await wait(500);
+      expect(sent(END_TURN)).toBe(1);
+      expect(board().stack.map(({ id }) => id)).toEqual([WRATH]);
+
+      for (let held = 500; held < 1_500; held += 33) {
+        expect(press(true), "Enter stays claimed, so that it clicks no button").toBe(false);
+        await wait(33);
+      }
+      expect(sent(END_TURN)).toBe(1);
+      expect(sent({ type: "CancelAutoPass" })).toBe(0);
+      expect(board().stack.map(({ id }) => id)).toEqual([WRATH]);
+
+      press(false);
+      await wait(0);
+      expect(sent(END_TURN)).toBe(2);
+    });
   });
 
   it("counts two lands tapped in quick succession, and the first of them again right after", async () => {
