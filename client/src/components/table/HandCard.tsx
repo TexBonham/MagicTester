@@ -6,7 +6,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { CardArt } from "./CardArt.tsx";
 import { pictureOf, type CardPicture } from "./cardPicture.ts";
 import { costSigns, ManaPips } from "./ManaPips.tsx";
-import { EDGE, FOCUS_RING, tileColors, type TileColors } from "./tableTheme.ts";
+import { EDGE, FOCUS_RING, nameType, tileColors, type TileColors } from "./tableTheme.ts";
 import { samePropsAndPicture } from "./samePropsAndPicture.ts";
 import { numbersOf } from "./tileState.ts";
 import { useTileWords } from "./tileWords.ts";
@@ -81,7 +81,7 @@ const Face = memo(function Face({ name, label, signs, type, numbers, mark, playa
       className={`flex size-full cursor-pointer flex-col gap-[5px] rounded-lg border-2 border-transparent px-[7px] py-1.5 text-left font-table-card table-low:gap-[3px] ${FOCUS_RING} ${playable ? "" : "opacity-70"}`}
       style={{ background: colors.paper, color: colors.ink, borderColor: playable ? EDGE.usable : undefined }}
     >
-      <span className="line-clamp-2 min-h-[30px] flex-none text-sm/[15px] font-semibold [overflow-wrap:anywhere]">{name}</span>
+      <span className={`line-clamp-2 min-h-[30px] flex-none font-semibold [overflow-wrap:anywhere] ${nameType(name, 22)}`}>{name}</span>
       <ManaPips signs={signs === "" ? [] : signs.split(" ")} />
       <CardArt picture={picture} ground={colors.art} className="" />
       <span className="relative flex flex-none items-center justify-between gap-1 whitespace-nowrap text-[13px]/[1.35] font-medium">

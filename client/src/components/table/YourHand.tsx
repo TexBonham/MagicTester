@@ -11,6 +11,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
 import { pendingCastObjectId, stillPendingCastId } from "../../viewmodel/pendingCast.ts";
 import { TableHandCard, type HandSource } from "./HandCard.tsx";
+import { ScrollHints } from "./ScrollHints.tsx";
 import type { TableDensity } from "./tableDensity.ts";
 import { showCard } from "./useCardPointing.ts";
 
@@ -35,24 +36,30 @@ export const YourHand = memo(function YourHand(_props: YourHandProps) {
     else showCard(card.id);
   };
 
+  const more = { label: t("solo.table.moreCards") };
   return (
-    <section
-      ref={scroller}
-      aria-label={t("solo.table.sections.hand")}
-      data-player-hand=""
-      className="thin-scrollbar flex h-(--table-hand) flex-none gap-2 overflow-x-auto overflow-y-hidden"
-    >
-      {cards.map(({ card, source }) => (
-        <TableHandCard
-          key={card.id}
-          card={card}
-          source={source}
-          playable={(source === "command" ? commander : hand).playable(card.id)}
-          onPress={(pressed, event) => press(pressed, source, event)}
-        />
-      ))}
-      {cards.length === 0 && <p className="m-auto text-table-quiet">{t("solo.table.emptyHand")}</p>}
-    </section>
+    <div className="relative h-(--table-hand) flex-none">
+      <section
+        ref={scroller}
+        aria-label={t("solo.table.sections.hand")}
+        data-player-hand=""
+        className="thin-scrollbar h-full overflow-x-auto overflow-y-hidden"
+      >
+        <div className="flex h-full w-max min-w-full gap-2">
+          {cards.map(({ card, source }) => (
+            <TableHandCard
+              key={card.id}
+              card={card}
+              source={source}
+              playable={(source === "command" ? commander : hand).playable(card.id)}
+              onPress={(pressed, event) => press(pressed, source, event)}
+            />
+          ))}
+          {cards.length === 0 && <p className="m-auto text-table-quiet">{t("solo.table.emptyHand")}</p>}
+        </div>
+      </section>
+      <ScrollHints area={scroller} axis="x" before={more} after={more} />
+    </div>
   );
 });
 

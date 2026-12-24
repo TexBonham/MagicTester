@@ -10,7 +10,7 @@ import { pictureOf, type CardPicture } from "./cardPicture.ts";
 import { HowMany, PileCount } from "./PileCount.tsx";
 import { samePropsAndPicture } from "./samePropsAndPicture.ts";
 import { useTableMarks, type TileFlag } from "./tableMarks.ts";
-import { EDGE, FOCUS_RING, tileColors, type TileColors } from "./tableTheme.ts";
+import { EDGE, FOCUS_RING, nameType, tileColors, type TileColors } from "./tableTheme.ts";
 import { numbersOf, tileStates } from "./tileState.ts";
 import { useTileWords } from "./tileWords.ts";
 import { useCardPointing } from "./useCardPointing.ts";
@@ -123,7 +123,7 @@ const TileFace = memo(function TileFace({ name, label, state, numbers, flag, sho
         boxShadow: piled ? `4px 4px 0 -1px var(--color-table-page), 5px 5px 0 0 ${art}` : undefined,
       }}
     >
-      <span className={`min-h-(--table-tile-name) flex-none pl-[7px] pt-(--table-tile-top) text-sm/[15px] font-semibold [overflow-wrap:anywhere] ${piled ? "pr-[30px]" : "pr-[7px]"}`}>
+      <span className={`min-h-(--table-tile-name) flex-none pl-[7px] pt-(--table-tile-top) font-semibold [overflow-wrap:anywhere] tile-bare:line-clamp-2 ${piled ? `pr-[30px] ${nameType(name, 22)}` : `pr-[7px] ${nameType(name, 34)}`}`}>
         {name}
       </span>
       <CardArt picture={picture} ground={art} className="mx-1.5 tile-bare:hidden" />

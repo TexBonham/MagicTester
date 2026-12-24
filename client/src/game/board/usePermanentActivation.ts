@@ -13,7 +13,7 @@ import {
   isBoardChoiceImmediate,
   type BoardChoiceView,
 } from "../../viewmodel/gameStateView.ts";
-import { canPickBlocker, canToggleBlock, useBlockDraft } from "../choiceDraft.ts";
+import { canPickBlocker, canToggleBlock, useBlockDraft, type BlockDraft } from "../choiceDraft.ts";
 import { dispatchAction } from "../dispatch.ts";
 
 /** What a click on a permanent is for right now. */
@@ -52,6 +52,9 @@ export interface PermanentActivation {
   /** One of its attachments can be chosen, so a click that only looks shows them. */
   attachmentsActionable: boolean;
   showAttachmentFan(): void;
+  /** What the click was decided from, for a card that also draws it. */
+  blockDraft: BlockDraft;
+  isMobile: boolean;
 }
 
 /** One step of the click: what it is for, and what it does. */
@@ -79,7 +82,8 @@ export function usePermanentActivation(
   const isMobile = useIsMobile();
   const waitingFor = useGameStore((s) => s.waitingFor);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
-  const { offer: blockOffer, assignments: blockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const blockDraft = useBlockDraft();
+  const { offer: blockOffer, assignments: blockerAssignments, canAct: canActForWaitingState } = blockDraft;
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const combatMode = useUiStore((s) => s.combatMode);
   const combatClickHandler = useUiStore((s) => s.combatClickHandler);
@@ -276,5 +280,7 @@ export function usePermanentActivation(
     boardChoice: boardChoiceObjectIds.has(objectId) ? boardChoice : null,
     attachmentsActionable,
     showAttachmentFan,
+    blockDraft,
+    isMobile,
   };
 }

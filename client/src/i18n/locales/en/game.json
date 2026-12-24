@@ -1709,6 +1709,8 @@
       "creatures_many": "{{count}} creatures",
       "creatures_other": "{{count}} creatures",
       "landsReady": "{{ready}} of {{all}} ready",
+      "show": "Show {{name}}",
+      "moreCards": "More cards",
       "opponentShort": "Opp. {{number}}",
       "token": "{{name}} token",
       "state": {

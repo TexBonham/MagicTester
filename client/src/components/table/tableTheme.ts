@@ -49,3 +49,8 @@ export const FOCUS_RING = "focus-visible:outline-2 focus-visible:-outline-offset
 /** A button in the line of tools at the end of the decision box. */
 export const TOOL_BUTTON =
   `flex h-8 flex-none cursor-pointer items-center justify-center rounded-md border border-table-outline px-2.5 text-[13px] font-medium text-table-ink hover:bg-white/5 ${FOCUS_RING}`;
+
+/** The size of a card's name: a little smaller where it has more than `fits` letters, so that it still takes two lines. */
+export function nameType(name: string, fits: number): string {
+  return name.length > fits ? "text-[13px]/[15px] tracking-tight" : "text-sm/[15px]";
+}

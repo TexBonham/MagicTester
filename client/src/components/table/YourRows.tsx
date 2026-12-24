@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -6,6 +6,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { CardTile } from "./CardTile.tsx";
+import { ScrollHints } from "./ScrollHints.tsx";
 import { boardView, cardsIn, tableRows } from "./tableRows.ts";
 import type { TableDensity } from "./tableDensity.ts";
 import { pileKeys, useSplitPiles, type Asking } from "./useSplitPiles.ts";
@@ -55,14 +56,22 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const piles = rows.map((row) => row.piles.length).join();
   useLayoutEffect(() => onPiles(piles.split(",").map(Number)), [onPiles, piles]);
 
+  const area = useRef<HTMLElement>(null);
+  const hint = ({ name, sum }: RowProps) => ({ label: `${t("solo.table.show", { name })}, ${sum}`, text: name, detail: sum });
   return (
-    <section
-      aria-label={t("solo.table.sections.permanents")}
-      // The scrollbar stands in the gap beside the rows, so that they hold as many cards with it as without.
-      className="thin-scrollbar -mr-2.5 flex min-h-0 flex-1 flex-col gap-(--table-row-gap) overflow-y-auto overflow-x-hidden"
-    >
-      {rows.map((row, index) => <Row key={row.name} {...row} asking={asking} shaded={index % 2 === 0} />)}
-    </section>
+    <div className="relative flex min-h-0 flex-1">
+      <section
+        ref={area}
+        aria-label={t("solo.table.sections.permanents")}
+        // The scrollbar stands in the gap beside the rows, so that they hold as many cards with it as without.
+        className="thin-scrollbar -mr-2.5 min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+      >
+        <div className="flex w-(--table-rows-width) flex-col gap-(--table-row-gap)">
+          {rows.map((row, index) => <Row key={row.name} {...row} asking={asking} shaded={index % 2 === 0} />)}
+        </div>
+      </section>
+      <ScrollHints area={area} axis="y" before={hint(rows[0])} after={hint(rows[rows.length - 1])} />
+    </div>
   );
 });
 
@@ -78,7 +87,7 @@ function Row({ name, sum, piles, asking, shaded }: RowProps & { asking: Asking; 
     <div
       role="group"
       aria-label={name}
-      className={`flex w-(--table-rows-width) flex-none gap-2 rounded-md py-(--table-row-pad) pr-2 ${shaded ? "bg-table-panel" : "bg-table-row"}`}
+      className={`flex flex-none gap-2 rounded-md py-(--table-row-pad) pr-2 ${shaded ? "bg-table-panel" : "bg-table-row"}`}
     >
       <div className="w-[104px] flex-none pl-3 pt-1">
         <div className="font-semibold leading-[1.2] hyphens-auto [overflow-wrap:anywhere]">{name}</div>
