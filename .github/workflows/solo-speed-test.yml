@@ -26,7 +26,49 @@ env:
     new @NEW@
 
 jobs:
+  # For once: the app with names that run 51470319924 built.
+  profile:
+    name: Profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+      - name: Take the app with its functions' names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51470319924 --name speed-named-speed --dir client/dist
+      - name: Install Chromium
+        run: pnpm exec playwright install --only-shell chromium
+        working-directory: client
+      - name: Play under the profiler
+        env:
+          SPEED_APP: app
+          SPEED_PROFILE: "1"
+        run: pnpm test:e2e --config playwright.speed.config.ts --grep "a profile"
+        working-directory: client
+      - name: Print the taps
+        run: node e2e/soloSpeedTable.ts speed-results/profile-tap-lands-app.txt
+        working-directory: client
+      - name: Print the cast
+        run: node e2e/soloSpeedTable.ts speed-results/profile-cast-a-creature-app.txt
+        working-directory: client
+      - name: Print the turn
+        run: node e2e/soloSpeedTable.ts speed-results/profile-pass-the-turn-app.txt
+        working-directory: client
+
   time:
+    if: false
     name: Time ${{ matrix.game }}
     runs-on: ubuntu-latest
     timeout-minutes: 120

@@ -74,6 +74,30 @@ const PASSAGE = /shim$|^js-to-wasm|^wasm-to-js|^module\.|^\(no name\)|^\(root\)$
 const MEMORY = /malloc|calloc|realloc|dealloc|^free$|memcpy|memmove|memset|memcmp|(^|:)drop_in_place/;
 const ENTRY = /^(submit_action|submit_interaction_js|submit_ai_action_proposal|get_ai_action_proposal|get_game_state|get_legal_actions_for_viewer_js|capture_local_checkpoint)$/;
 
+/** Functions that only pass something else on. */
+const WRAPPERS = /closure|::with_\w+$|^::|core::ops/;
+/** What a function calls, five calls deep, each with its share of the function's own time. */
+function tree(found: Stack[], root: string, least = 0.03): string[] {
+  const under = found.filter(({ names }) => names.includes(root)).map((stack) => ({ ...stack, names: stack.names.slice(stack.names.indexOf(root) + 1).filter((each) => !WRAPPERS.test(each)) }));
+  const total = all(under);
+  const branch = (stacks: Stack[], depth: number): string[] =>
+    sums(stacks.filter(({ names }) => names.length > depth), ({ names }) => [names[depth]])
+      .filter(([, ms]) => ms >= total * least)
+      .flatMap(([name, ms]) => [
+        `  ${"  ".repeat(depth)}${(100 * ms / total).toFixed(1)}% ${name}`,
+        ...(depth < 4 ? branch(stacks.filter(({ names }) => names[depth] === name), depth + 1) : []),
+      ]);
+  return total ? [`${root}, and what it calls:`, ...branch(under, 0)] : [];
+}
+
+const LOOPS = /hamt|bitmap|[Ii]terator|::iter(::|$)|::next$|fold|from_iter|::collect|closure|^::/;
+/** Which functions go through all the cards of the game: the nearest one around the loop itself. */
+function loops(found: Stack[]): string[] {
+  const inLoop = found.filter(({ names }) => /hamt::Iter|bitmap::Iter/.test(names.at(-1)!));
+  return list("Going through the table of all cards, by the function that does it (of the worker's time)",
+    sums(inLoop, ({ names }) => [names.findLast((each) => !LOOPS.test(each)) ?? "?"]), all(found), 14);
+}
+
 function describe(name: string, { page, engine }: Record<"page" | "engine", Stack[]>): string[] {
   const inEngine = all(engine);
   const inPage = all(page);
@@ -87,6 +111,7 @@ function describe(name: string, { page, engine }: Record<"page" | "engine", Stac
     lines.push(`-- ${entry}: ${(100 * ms / inEngine).toFixed(1)}% of the worker. Of it writing JSON ${(100 * all(json) / ms).toFixed(0)}%, parsing it in JavaScript ${(100 * all(parse) / ms).toFixed(0)}%, the rest ${(100 * all(rest) / ms).toFixed(0)}%, and in all of it memory ${(100 * all(under.filter(({ names }) => MEMORY.test(names.at(-1)!))) / ms).toFixed(0)}%`);
     lines.push(...list("  the rest, with what each calls", sums(rest, ({ names }) => names.slice(names.indexOf(entry) + 1).filter((each) => !PASSAGE.test(each))), ms, 24));
   }
+  lines.push(...tree(engine, "engine_wasm::legal_actions_result_for_viewer"), ...loops(engine));
   lines.push(...list("Engine, each function by itself", sums(engine, ({ names }) => [names.at(-1)!]), inEngine, 25));
   lines.push(...list("Page, each function by itself", sums(page, ({ names }) => [names.at(-1)!]), inPage, 20));
   lines.push(...list("Page, with what each calls", sums(page, ({ names }) => names), inPage, 40));
