@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { AttackTarget, PlayerId } from "../../adapter/types.ts";
 import { attackTotals, type AttackTotals } from "../../game/decision/attackTotals.ts";
 import { useDisplayStack } from "../../game/decision/useDisplayStack.ts";
+import { splitPiles } from "../../game/board/combatPiles.ts";
 import { usePlayerTarget } from "../../game/board/usePlayerTarget.ts";
 import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { formatLifeReadout, lifeReadout } from "../../hooks/useDisplayedLife.ts";
@@ -20,7 +21,9 @@ import { useChoosableIds } from "./choosable.ts";
 import { boardSummary, opponentPiles } from "./opponentBoard.ts";
 import { usePlayerFacts } from "./playerFacts.ts";
 import { useSeatNames } from "./seatNames.ts";
+import { useTableMarks } from "./tableMarks.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
+import { pileKeys, useSplitPiles } from "./useSplitPiles.ts";
 import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
 /** The three zone buttons of an open row stand where this many cards would. */
@@ -79,6 +82,7 @@ function useOpenRows(opponents: readonly PlayerId[]) {
   const gameState = useGameStore((s) => s.gameState);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const choosable = useChoosableIds();
+  const { partOf } = useTableMarks();
 
   const offering = useMemo(() => {
     if (!gameState || choosable.size === 0) return new Set<PlayerId>();
@@ -96,7 +100,7 @@ function useOpenRows(opponents: readonly PlayerId[]) {
     return after;
   }), []);
   const places = opponents.filter(isOpen)
-    .map((seat) => opponentPiles(gameState, seat, showOwnerPrintings).length + ZONES_TAKE_TILES);
+    .map((seat) => splitPiles(opponentPiles(gameState, seat, showOwnerPrintings), partOf).length + ZONES_TAKE_TILES);
   return { isOpen, staysOpen, toggle, places };
 }
 
@@ -258,10 +262,12 @@ function OpponentRow({ id, playerId, name, onViewZone }: OpponentRowProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
+  const { split, asking } = useSplitPiles();
   const piles = useMemo(
-    () => opponentPiles(gameState, playerId, showOwnerPrintings),
-    [gameState, playerId, showOwnerPrintings],
+    () => split(opponentPiles(gameState, playerId, showOwnerPrintings)),
+    [gameState, playerId, showOwnerPrintings, split],
   );
+  const keys = pileKeys(piles);
   const cards = piles.reduce((sum, pile) => sum + pile.count, 0);
   return (
     <div
@@ -277,7 +283,7 @@ function OpponentRow({ id, playerId, name, onViewZone }: OpponentRowProps) {
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-wrap gap-(--table-tile-gap)">
-        {piles.map((pile) => <CardTile key={pile.ids[0]} pile={pile} />)}
+        {piles.map((pile, index) => <CardTile key={keys[index]} pile={pile} asking={asking} />)}
         <div className="flex flex-none gap-1.5">
           {ZONES.map((zone) => (
             <ZoneButton

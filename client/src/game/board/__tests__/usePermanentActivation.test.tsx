@@ -282,13 +282,23 @@ describe("usePermanentActivation: the steps of a click in their order", () => {
     expect(sent()).toEqual([{ type: "ChooseTarget", data: { target: { Object: BEAR } } }]);
   });
 
-  it("10: uses the permanent's only ability", () => {
+  /** The Equipment on the bear can be used as well, so a click with no other use would open the attachments. */
+  const attachmentCanBeUsed = () => useGameStore.setState({
+    viewerInteraction: {
+      attachmentViews: { [BEAR]: { hostId: BEAR, cards: [{ objectId: BLADE, submission: {} }] } },
+    } as unknown as ViewerInteraction,
+  });
+
+  it("10: uses the permanent's only ability, before those of its attachments", () => {
+    attachmentCanBeUsed();
     const { current } = bear({ validTargetObjectIds: new Set() });
 
+    expect(current.attachmentsActionable).toBe(true);
     expect(current.can).toBe("use");
     current.activate();
 
     expect(sent()).toEqual([ability(BEAR)]);
+    expect(ui().attachmentFanHostId).toBeNull();
   });
 
   it("10: asks which one when there are several", () => {
@@ -316,7 +326,8 @@ describe("usePermanentActivation: the steps of a click in their order", () => {
 
   const nothingToUse = { validTargetObjectIds: new Set<number>(), activatableObjectIds: new Set([BLADE]) };
 
-  it("11: takes a tap for mana back", () => {
+  it("11: takes a tap for mana back, before it shows the attachments", () => {
+    attachmentCanBeUsed();
     const { current } = bear(nothingToUse);
 
     expect(current.can).toBe("untap");
@@ -329,11 +340,7 @@ describe("usePermanentActivation: the steps of a click in their order", () => {
   const nothingAtAll = { ...nothingToUse, undoableTapObjectIds: new Set<number>() };
 
   it("12: opens the attachments when one of them can be chosen", () => {
-    useGameStore.setState({
-      viewerInteraction: {
-        attachmentViews: { [BEAR]: { hostId: BEAR, cards: [{ objectId: BLADE, submission: {} }] } },
-      } as unknown as ViewerInteraction,
-    });
+    attachmentCanBeUsed();
     useUiStore.setState({ inspectedObjectId: BEAR });
     const { current } = bear(nothingAtAll);
 

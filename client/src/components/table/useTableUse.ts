@@ -1,0 +1,120 @@
+import { useCallback, useMemo, type MouseEvent } from "react";
+
+import type { ObjectId, WaitingFor } from "../../adapter/types.ts";
+import { usePermanentActivation } from "../../game/board/usePermanentActivation.ts";
+import { usePilePicker, type PileCount, type PilePick } from "../../game/board/usePilePicker.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
+import { useBoardInteractionState } from "../board/BoardInteractionContext.tsx";
+import { useTableMarks, type AttackAim } from "./tableMarks.ts";
+import { showCard } from "./useCardPointing.ts";
+
+/** What the player is offered with a card, for its edge and its name. `undo` takes back a tap for mana. */
+export type TileOffer = "choose" | "use" | "undo" | null;
+
+export interface TableUse {
+  offer: TileOffer;
+  /** A creature that could attack, but not the player or permanent that is aimed at. */
+  outOfReach: boolean;
+  /** How many cards of the pile are picked for the open choice. */
+  chosen: number;
+  /** What the pile's number asks: one count, or one for each kind of attacker that a creature could block. */
+  counts: readonly PileCount[];
+  press(event: MouseEvent): void;
+}
+
+const NO_COUNTS: readonly PileCount[] = [];
+
+/** What a click on a pile does, and on its number. Reads the enclosing `TableBoard`. */
+export function useTableUse(ids: readonly ObjectId[]): TableUse {
+  const front = ids[0];
+  const { aim } = useTableMarks();
+  const { activatableObjectIds, blockableAttackerIds } = useBoardInteractionState();
+  const pick = usePilePicker(ids);
+  const attack = usePileAttack(pick, aim);
+  const sendAll = useCallback(() => {
+    if (attack) attack.commit(attack.picked < attack.max ? attack.max : 0);
+  }, [attack]);
+  const { can, actsThrough, activate } = usePermanentActivation(front, { pileIds: ids, onAttack: sendAll });
+  const prompt = useGameStore((s) => s.waitingFor?.type);
+
+  const several = pick?.asks === "count" && pick.mode !== "attackers" ? pick : null;
+  const counts = useMemo(() => {
+    if (attack) return attack.max > 0 ? [attack] : NO_COUNTS;
+    if (several) return [several];
+    return pick?.asks === "stacks" ? pick.stacks : NO_COUNTS;
+  }, [attack, pick, several]);
+
+  const offer = ((): TileOffer => {
+    if (several) return several.picked < several.max || several.picked > 0 ? "choose" : null;
+    switch (can) {
+      case "choose":
+      case "target":
+        return "choose";
+      // Said of the attackers that the picked creature could block. Who can block at all, the row says.
+      case "block":
+        return blockableAttackerIds.has(actsThrough) ? "choose" : null;
+      case "use":
+        return needsMark(prompt, activatableObjectIds.has(actsThrough)) ? "use" : null;
+      case "untap":
+        return "undo";
+      case "attack":
+      case null:
+        return null;
+    }
+  })();
+
+  return {
+    offer,
+    outOfReach: attack !== null && attack.max === 0,
+    chosen: several?.picked ?? 0,
+    counts,
+    press: (event) => {
+      if (isStraySecondClick(event, can)) return;
+      if (useUiStore.getState().debugInteractionMode) activate(event);
+      else if (several) several.commit(oneMore(several, several.eligibleIds.length));
+      else if (can) activate(event);
+      else showCard(front);
+    },
+  };
+}
+
+/** Tapping for mana is possible nearly always, and "Ready" says it. It is marked where a payment asks for it. */
+function needsMark(prompt: WaitingFor["type"] | undefined, moreThanMana: boolean): boolean {
+  return moreThanMana || prompt !== "Priority";
+}
+
+/** Each click takes one more. A second click gives a single card back; a pile gives back through its number. */
+function oneMore({ picked, max }: PileCount, cards: number): number {
+  if (picked < max) return picked + 1;
+  return cards === 1 ? 0 : picked;
+}
+
+/** How many of a pile attack what the player aims at, while the player declares an attack. */
+function usePileAttack(pick: PilePick | null, aim: AttackAim | null): PileCount | null {
+  const aimAttackers = useUiStore((s) => s.aimAttackers);
+  const eligibleIds = pick?.mode === "attackers" ? pick.eligibleIds : null;
+  return useMemo(() => {
+    if (!eligibleIds || !aim) return null;
+    const able = eligibleIds.filter(aim.reaches);
+    const sent = able.filter(aim.gets);
+    const inTurn = [...sent, ...able.filter((id) => !aim.gets(id))];
+    return {
+      picked: sent.length,
+      max: able.length,
+      commit: (count) => {
+        aimAttackers(sent.slice(count), null);
+        aimAttackers(inTurn.slice(0, count), aim.target);
+      },
+    };
+  }, [aim, aimAttackers, eligibleIds]);
+}
+
+let lastPress: { on: EventTarget; use: string | null } | null = null;
+
+/** A pile that is used up makes room for the next one, under a pointer that may still be in a double click. */
+function isStraySecondClick(event: MouseEvent, use: string | null): boolean {
+  const before = lastPress;
+  lastPress = { on: event.currentTarget, use };
+  return event.detail > 1 && before !== null && (before.on !== event.currentTarget || before.use !== use);
+}

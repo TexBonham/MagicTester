@@ -971,7 +971,7 @@ const HandCard = memo(function HandCard({
   // stays on it). The glow, selection ring, ability-choice ring and storm count
   // are not hidden: the zoom does not draw them. While the zoom is open they
   // sit under it, which is fine for a plain hover; opening the chooser closes
-  // the zoom (playCard) so its ring shows. Drag start releases the id
+  // the zoom (`useHandPlay`) so its ring shows. Drag start releases the id
   // (onDragStart), so a dragged card is never hidden for the zoom's exit.
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const isZoomSource = useUiStore(

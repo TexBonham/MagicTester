@@ -356,6 +356,15 @@ describe("the page behind the table", () => {
     window.removeEventListener("keydown", heard);
   });
 
+  it("presses a button once for as long as Enter is held on it", () => {
+    open(PRIORITY);
+    const line = screen.getByRole("button", { name: /^Opponent 1, / });
+
+    // The browser presses the button for every keydown that nobody stops.
+    expect(fireEvent.keyDown(line, { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(line, { key: "Enter", repeat: true })).toBe(false);
+  });
+
   it("does not give a button the focus for a click, so that Space goes on passing", () => {
     open(PRIORITY);
     const line = screen.getByRole("button", { name: /^Opponent 1, / });
