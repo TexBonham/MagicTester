@@ -14,6 +14,7 @@ import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import { commanderNames } from "../deckParser";
 import { isPracticeGame, loadCheckpoints, loadGame, markPracticeGame, saveActiveGame, saveCheckpoints, saveGame } from "../gamePersistence";
 import { launchedAiSeats, resolveLocalAiSeatPlan } from "../localAiSeatPlan";
+import type { SoloEvent } from "../soloEvents";
 import {
   SOLO_OPPONENT_DECK,
   SOLO_OPPONENT_DECK_ID,
@@ -52,7 +53,7 @@ describe("launchSoloPractice", () => {
   it("opens a best-of-one Commander game with a random first player", () => {
     const navigate = vi.fn();
 
-    launchSoloPractice(navigate, 2);
+    launchSoloPractice(navigate, 2, []);
 
     const id = useGameStore.getState().gameId;
     expect(navigate).toHaveBeenCalledOnce();
@@ -66,8 +67,17 @@ describe("launchSoloPractice", () => {
     });
   });
 
+  it("hands the scheduled events to the new game", () => {
+    const navigate = vi.fn();
+    const events: SoloEvent[] = [{ kind: "removeCommander", afterTurn: 4, card: "Path to Exile" }];
+
+    launchSoloPractice(navigate, 1, events);
+
+    expect(navigate.mock.calls[0][1].state.soloEvents).toEqual(events);
+  });
+
   it("stores one do-nothing seat per opponent in the resume record", () => {
-    launchSoloPractice(vi.fn(), 2);
+    launchSoloPractice(vi.fn(), 2, []);
 
     expect(loadActiveGame()).toMatchObject({
       mode: "ai",
@@ -79,7 +89,7 @@ describe("launchSoloPractice", () => {
   });
 
   it("resumes with the same opponents from the stored record alone", () => {
-    launchSoloPractice(vi.fn(), 3);
+    launchSoloPractice(vi.fn(), 3, []);
     const id = useGameStore.getState().gameId!;
 
     // A reload or the home page's Continue card carries no router state.
@@ -89,7 +99,7 @@ describe("launchSoloPractice", () => {
 
   it("keeps the opponents from router state when the record could not be stored", () => {
     const navigate = vi.fn();
-    launchSoloPractice(navigate, 1);
+    launchSoloPractice(navigate, 1, []);
     clearActiveGame();
 
     const { aiSeats, freshAiGameId } = navigate.mock.calls[0][1].state;
@@ -105,11 +115,11 @@ describe("launchSoloPractice", () => {
     }
 
     it("removes that game when it was solo practice: nothing can open it any more", async () => {
-      launchSoloPractice(vi.fn(), 1);
+      launchSoloPractice(vi.fn(), 1, []);
       const left = useGameStore.getState().gameId!;
       await leaveUnfinished(left);
 
-      launchSoloPractice(vi.fn(), 2);
+      launchSoloPractice(vi.fn(), 2, []);
       const started = useGameStore.getState().gameId!;
       await saveGame(started, board);
 
@@ -124,7 +134,7 @@ describe("launchSoloPractice", () => {
       saveActiveGame({ id: "normal", mode: "ai", difficulty: "Medium", aiSeats: [{ difficulty: "Medium", deckId: "saved:Elves" }] });
       await leaveUnfinished("normal");
 
-      launchSoloPractice(vi.fn(), 1);
+      launchSoloPractice(vi.fn(), 1, []);
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(await loadGame("normal")).not.toBeNull();
@@ -135,7 +145,7 @@ describe("launchSoloPractice", () => {
   it("marks the chosen deck as played", async () => {
     localStorage.setItem(ACTIVE_DECK_KEY, "My Deck");
 
-    launchSoloPractice(vi.fn(), 1);
+    launchSoloPractice(vi.fn(), 1, []);
 
     await vi.waitFor(() => expect(getDeckMeta("My Deck")?.lastPlayedAt).toEqual(expect.any(Number)));
   });
@@ -143,7 +153,7 @@ describe("launchSoloPractice", () => {
   it("marks nothing as played for a random deck", async () => {
     localStorage.setItem(ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION);
 
-    launchSoloPractice(vi.fn(), 1);
+    launchSoloPractice(vi.fn(), 1, []);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(getDeckMeta(RANDOM_DECK_SELECTION)).toBeNull();

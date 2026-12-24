@@ -98,6 +98,9 @@ export const QUICK_DRAFT_KEY_PREFIX = "phase-quick-draft:";
 /** Prefix for draft run state in IndexedDB. Full key: `${DRAFT_RUN_KEY_PREFIX}${draftId}` */
 export const DRAFT_RUN_KEY_PREFIX = "phase-draft-run:";
 
+/** localStorage key for the events on the solo setup page. */
+export const SOLO_EVENTS_KEY = "phase-solo-events";
+
 /** localStorage key for the Zustand-persisted preferences store. */
 export const PREFERENCES_KEY = "phase-preferences";
 

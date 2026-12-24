@@ -585,10 +585,21 @@ export function CardNameAutocomplete({
   value,
   onChange,
   placeholder,
+  ariaLabel,
+  ariaDescribedBy,
+  inputClassName = inputClass,
+  optionClassName = "px-2 py-1 font-mono text-[10px]",
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  ariaLabel?: string;
+  /** Id of a message about the name. */
+  ariaDescribedBy?: string;
+  /** The text box's look; the debug panel's when omitted. */
+  inputClassName?: string;
+  /** Each suggestion's padding and font; the debug panel's when omitted. */
+  optionClassName?: string;
 }) {
   const [allNames, setAllNames] = useState<readonly string[]>([]);
   const [open, setOpen] = useState(false);
@@ -654,7 +665,9 @@ export function CardNameAutocomplete({
         onFocus={() => setOpen(true)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        className={inputClass}
+        aria-label={ariaLabel}
+        aria-describedby={ariaDescribedBy}
+        className={inputClassName}
       />
       {open && matches.length > 0 && (
         <div className="absolute left-0 right-0 top-full z-50 mt-0.5 max-h-40 overflow-y-auto rounded border border-gray-700 bg-gray-800 shadow-lg">
@@ -664,7 +677,7 @@ export function CardNameAutocomplete({
               type="button"
               onClick={() => select(name)}
               className={
-                "block w-full px-2 py-1 text-left font-mono text-[10px] transition-colors " +
+                `block w-full text-left transition-colors ${optionClassName} ` +
                 (i === highlightIndex
                   ? "bg-blue-700/40 text-blue-200"
                   : "text-gray-300 hover:bg-white/10")

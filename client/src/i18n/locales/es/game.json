@@ -1467,6 +1467,29 @@
     "yourDeck": "Tu mazo",
     "opponents": "Oponentes",
     "opponentsNote": "Juegan una tierra cada turno, no hacen nada más y empiezan con {{life}} vidas.",
+    "events": {
+      "title": "Eventos (opcional)",
+      "afterTurn": "Después de mi turno",
+      "kind": "Qué ocurre",
+      "kinds": {
+        "boardWipe": "Barrer la mesa",
+        "removeCommander": "Eliminar a mi comandante",
+        "destroyArtifactOrEnchantment": "Destruir un artefacto o encantamiento",
+        "other": "Otra cosa"
+      },
+      "card": "Carta",
+      "remove": "Quitar evento",
+      "add": "Añadir evento",
+      "note": "El siguiente oponente lanza la carta en su turno. Si no hay nada que elegir como objetivo, lo vuelve a intentar cada turno. Nunca usa las demás habilidades de la carta.",
+      "check": {
+        "empty": "Indica una carta.",
+        "unknown": "Ninguna carta se llama así.",
+        "cannotBeCast": "Esta carta no se puede lanzar, así que no puede ser un evento.",
+        "onlyAnswersSpells": "Esta carta solo responde a un hechizo, así que no puede ser un evento.",
+        "mayPlayWrongly": "Es posible que esta carta no funcione correctamente.",
+        "failed": "No se ha podido comprobar esta carta. Es posible que no funcione correctamente."
+      }
+    },
     "start": "Empezar práctica",
     "checkingCards": "Comprobando cartas…",
     "playAnyway": "Jugar de todos modos",

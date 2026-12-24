@@ -12,6 +12,7 @@ import {
   type TokenImageRef,
   persistedGameStateView,
   type PersistedGameState,
+  type ScheduledEventRequest,
 } from "../adapter/types";
 import { AdapterError, AdapterErrorCode } from "../adapter/types";
 import { P2PHostAdapter, P2PGuestAdapter } from "../adapter/p2p-adapter";
@@ -48,6 +49,7 @@ import { pickRandomDeckCandidate } from "../services/randomDeckSelection";
 import { withCatalogSavedNames } from "../services/randomPoolSelection";
 import { cedhSeatProblem, pickAiSeatDecks, resolveRandomDrawPool } from "../services/aiRandomPool";
 import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from "../services/localAiSeatPlan";
+import { toScheduledEvents, type SoloEvent } from "../services/soloEvents";
 import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, soloDeckOf, soloOpponentSeats } from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
@@ -444,6 +446,8 @@ type DeckListPayload = {
    *  WASM bridge can gate cEDH bracket validation on AI difficulty rather than
    *  deck bracket tier. */
   ai_difficulties: string[];
+  /** The cards that solo practice opponents will cast; absent when there are none. */
+  scheduled_events?: ScheduledEventRequest[];
 };
 
 function hasExactKeys(value: unknown, required: readonly string[], optional: readonly string[] = []): value is Record<string, unknown> {
@@ -920,6 +924,8 @@ export interface GameProviderProps {
   launchDeck?: LaunchDeckSnapshot;
   /** The AI seats this game was launched with, used when its resume pointer could not be stored. */
   launchAiSeats?: AiSeatMeta[];
+  /** The events a solo practice game was launched with. */
+  launchSoloEvents?: readonly SoloEvent[];
   onWsEvent?: (event: WsAdapterEvent) => void;
   onP2PEvent?: (event: P2PAdapterEvent) => void;
   onReady?: () => void;
@@ -952,6 +958,7 @@ export function GameProvider({
   pile,
   launchDeck,
   launchAiSeats: givenAiSeats,
+  launchSoloEvents,
   freshAiLaunch = false,
   onWsEvent,
   onP2PEvent,
@@ -1085,6 +1092,7 @@ export function GameProvider({
       && source !== "draft"
       && source !== "multiplayer"
       && firstPlayer === undefined
+      && !launchSoloEvents?.length
       && canAttemptNativeEngine(usePreferencesStore.getState().nativeEngineEnabled)
       && nativeEngineKey !== null;
     const shouldUseNativeP2P =
@@ -1997,7 +2005,9 @@ export function GameProvider({
         activateGameSleeve(gameId, localSleeves);
         if (soloPractice) keepSoloDeck(gameId, dealtDeck);
       }
-      return list;
+      return soloPractice && launchSoloEvents?.length
+        ? { ...list, scheduled_events: toScheduledEvents(launchSoloEvents) }
+        : list;
     };
 
     // AI or local mode — async setup (loadGame is async due to IndexedDB)
@@ -2748,7 +2758,7 @@ export function GameProvider({
       audioManager.setContext("menu");
       resetLocalStore();
     };
-  }, [gameId, mode, difficulty, joinCode, formatConfig, playerCount, matchConfig, firstPlayer, hostBroker, roomName, source, draftId, originUrl, pile, launchDeck, launchAiSeats, freshAiLaunch]);
+  }, [gameId, mode, difficulty, joinCode, formatConfig, playerCount, matchConfig, firstPlayer, hostBroker, roomName, source, draftId, originUrl, pile, launchDeck, launchAiSeats, launchSoloEvents, freshAiLaunch]);
 
   // Seat identities derive AFTER the setup effect above: setup re-seeds the
   // random fallback on every mount, so a derivation placed before it would

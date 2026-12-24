@@ -1467,6 +1467,29 @@
     "yourDeck": "Votre deck",
     "opponents": "Adversaires",
     "opponentsNote": "Ils posent un terrain à chaque tour, ne font rien d'autre et commencent à {{life}} points de vie.",
+    "events": {
+      "title": "Événements (facultatif)",
+      "afterTurn": "Après mon tour",
+      "kind": "Ce qui se passe",
+      "kinds": {
+        "boardWipe": "Nettoyer le champ de bataille",
+        "removeCommander": "Éliminer mon commandant",
+        "destroyArtifactOrEnchantment": "Détruire un artefact ou un enchantement",
+        "other": "Autre chose"
+      },
+      "card": "Carte",
+      "remove": "Retirer l'événement",
+      "add": "Ajouter un événement",
+      "note": "L'adversaire suivant lance la carte pendant son tour. S'il n'y a rien à cibler, il réessaie à chaque tour. Il n'utilise jamais les autres capacités de la carte.",
+      "check": {
+        "empty": "Indiquez une carte.",
+        "unknown": "Aucune carte ne porte ce nom.",
+        "cannotBeCast": "Cette carte ne peut pas être lancée, elle ne peut donc pas être un événement.",
+        "onlyAnswersSpells": "Cette carte ne fait que répondre à un sort, elle ne peut donc pas être un événement.",
+        "mayPlayWrongly": "Cette carte pourrait ne pas fonctionner correctement.",
+        "failed": "Cette carte n'a pas pu être vérifiée. Elle pourrait ne pas fonctionner correctement."
+      }
+    },
     "start": "Démarrer l'entraînement",
     "checkingCards": "Vérification des cartes…",
     "playAnyway": "Jouer quand même",

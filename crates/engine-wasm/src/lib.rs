@@ -41,6 +41,7 @@ use engine::game::deck_validation::{
     draft_set_concessions_for, evaluate_deck_format_gate, validate_player_deck_for_format,
     validate_supplied_horde_seat_supplementary_decks,
 };
+use engine::game::scheduled_events::{check_event_card, unplayable_event_cards};
 use engine::game::visibility::HandDisclosure;
 use engine::game::CardDbRehydrationFinalization;
 use engine::game::{
@@ -1636,6 +1637,21 @@ pub fn canonical_card_names(names: JsValue) -> Result<JsValue, JsValue> {
     })
 }
 
+/// Whether the named card can be a scheduled event of a solo game: an
+/// `EventCardCheck` as a plain string. Errors if the card database is not loaded.
+#[wasm_bindgen]
+pub fn check_scheduled_event_card(name: &str) -> Result<JsValue, JsValue> {
+    CARD_DB.with(|cell| {
+        let db = cell.borrow();
+        let Some(db) = db.as_ref() else {
+            return Err(JsValue::from_str(
+                "Card database not loaded. Call load_card_database first.",
+            ));
+        };
+        Ok(to_js(&check_event_card(db, name)))
+    })
+}
+
 /// Search the loaded card database. The engine is the single authority for the
 /// rules data search filters on — format legality, set membership, card types,
 /// mana value, and colors — so deck-builder search runs here, never as a
@@ -3074,6 +3090,15 @@ fn initialize_game_inner(
                 count as usize,
             ) {
                 return Err(serde_json::json!({ "error": true, "reasons": reasons }));
+            }
+
+            let unplayable_events: Vec<String> =
+                unplayable_event_cards(db, &deck_list.scheduled_events)
+                    .into_iter()
+                    .map(|name| format!("Can't be an event: {name}"))
+                    .collect();
+            if !unplayable_events.is_empty() {
+                return Err(serde_json::json!({ "error": true, "reasons": unplayable_events }));
             }
 
             // Resolve the JS-supplied deck list against the card database.
@@ -15738,6 +15763,7 @@ mod deck_list_seat_validation_tests {
     use engine::types::format::ChallengeDeck;
     use engine::types::keywords::{CompanionCondition, Keyword};
     use engine::types::mana::ManaColor;
+    use engine::types::scheduled_event::{EventAim, ScheduledEventRequest};
     use std::collections::BTreeMap;
 
     const LEGEND_A: &str = "Mono Legend A";
@@ -16049,6 +16075,57 @@ mod deck_list_seat_validation_tests {
         }
         initialize(PlayerDeckList::default()).expect("empty Horde seat gets its supplied library");
         assert!(with_installed_state(|state| state.seats_with_empty_library().is_empty()).unwrap());
+        clear_game_state();
+        CARD_DB.with(|cell| *cell.borrow_mut() = previous);
+    }
+
+    #[test]
+    fn a_game_with_an_unplayable_event_card_does_not_start_and_names_it() {
+        let db = CardDatabase::from_integration_fixture_typing_faces_on_read().unwrap();
+        let previous = CARD_DB.with(|cell| cell.replace(Some(Arc::new(db))));
+        clear_game_state();
+        let initialize = |event_cards: &[&str]| {
+            let seat = || seat_with_commander(n_plains(99), "Isamaru, Hound of Konda");
+            initialize_game_inner(
+                Some(Ok(DeckList {
+                    scheduled_events: event_cards
+                        .iter()
+                        .map(|card| ScheduledEventRequest {
+                            after_turn: 7,
+                            card: card.to_string(),
+                            aim: EventAim::BestTarget,
+                        })
+                        .collect(),
+                    ..two_seat_list(seat(), seat())
+                })),
+                42,
+                Some(Ok(serde_json::to_value(FormatConfig::commander()).unwrap())),
+                MatchConfig::default(),
+                2,
+                Some(0),
+                None,
+                None,
+                InitSessionKind::Local,
+            )
+        };
+
+        let error = initialize(&["Wrath of God", "Rath of God", "Bojuka Bog", "Counterspell"])
+            .expect_err("three of the four can never be cast as events");
+        assert_eq!(
+            error["reasons"],
+            serde_json::json!([
+                "Can't be an event: Rath of God",
+                "Can't be an event: Bojuka Bog",
+                "Can't be an event: Counterspell",
+            ])
+        );
+        assert!(!game_state_present());
+
+        initialize(&["Wrath of God"]).expect("a card that can be cast starts the game");
+        assert_eq!(
+            with_installed_state(|state| state.scheduled_events.len()),
+            Ok(1)
+        );
         clear_game_state();
         CARD_DB.with(|cell| *cell.borrow_mut() = previous);
     }

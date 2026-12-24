@@ -1869,6 +1869,29 @@
     "yourDeck": "你的套牌",
     "opponents": "对手数量",
     "opponentsNote": "对手每回合使用一张地牌，除此之外什么都不做，起始生命为 {{life}}。",
+    "events": {
+      "title": "事件（可选）",
+      "afterTurn": "在我的第几个回合后",
+      "kind": "发生什么",
+      "kinds": {
+        "boardWipe": "清场",
+        "removeCommander": "移除我的指挥官",
+        "destroyArtifactOrEnchantment": "消灭神器或结界",
+        "other": "其他"
+      },
+      "card": "牌",
+      "remove": "移除事件",
+      "add": "添加事件",
+      "note": "下一位对手会在其回合施放这张牌。如果没有可指定的目标，则每回合都会再次尝试。对手绝不会使用这张牌的其他异能。",
+      "check": {
+        "empty": "请输入一张牌的名称。",
+        "unknown": "没有这个名称的牌。",
+        "cannotBeCast": "这张牌无法施放，因此不能作为事件。",
+        "onlyAnswersSpells": "这张牌只能用来响应咒语，因此不能作为事件。",
+        "mayPlayWrongly": "这张牌可能无法正常运作。",
+        "failed": "无法检查这张牌。它可能无法正常运作。"
+      }
+    },
     "start": "开始练习",
     "checkingCards": "正在检查套牌中的牌…",
     "playAnyway": "仍然开始",

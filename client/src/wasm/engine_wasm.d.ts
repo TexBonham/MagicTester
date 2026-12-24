@@ -136,6 +136,12 @@ export function capture_local_checkpoint(expected_position?: string | null): any
 export function checkDeckPrintingsBounds(printings: any): void;
 
 /**
+ * Whether the named card can be a scheduled event of a solo game: an
+ * `EventCardCheck` as a plain string. Errors if the card database is not loaded.
+ */
+export function check_scheduled_event_card(name: string): any;
+
+/**
  * Classify a deck's archetype (Aggro / Midrange / Control / Combo / Ramp) using
  * `phase_ai::DeckProfile::analyze`. The engine is the single authority for archetype
  * classification — the frontend must not compute this from card lists itself.
@@ -1013,6 +1019,7 @@ export interface InitOutput {
     readonly canonicalCardNames: (a: any) => [number, number, number];
     readonly capture_local_checkpoint: (a: number, b: number) => [number, number, number];
     readonly checkDeckPrintingsBounds: (a: any) => [number, number];
+    readonly check_scheduled_event_card: (a: number, b: number) => [number, number, number];
     readonly classify_deck_js: (a: any) => [number, number, number];
     readonly clear_game_state: () => void;
     readonly clear_replay_playback: () => void;

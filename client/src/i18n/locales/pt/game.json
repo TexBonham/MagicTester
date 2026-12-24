@@ -1467,6 +1467,29 @@
     "yourDeck": "Seu deck",
     "opponents": "Oponentes",
     "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada e começam com {{life}} pontos de vida.",
+    "events": {
+      "title": "Eventos (opcional)",
+      "afterTurn": "Depois do meu turno",
+      "kind": "O que acontece",
+      "kinds": {
+        "boardWipe": "Limpar a mesa",
+        "removeCommander": "Remover meu comandante",
+        "destroyArtifactOrEnchantment": "Destruir um artefato ou encantamento",
+        "other": "Outra coisa"
+      },
+      "card": "Carta",
+      "remove": "Remover evento",
+      "add": "Adicionar evento",
+      "note": "O próximo oponente conjura a carta no turno dele. Se não houver nada para ser alvo, ele tenta de novo a cada turno. Ele nunca usa as outras habilidades da carta.",
+      "check": {
+        "empty": "Informe uma carta.",
+        "unknown": "Nenhuma carta tem este nome.",
+        "cannotBeCast": "Esta carta não pode ser conjurada, então não pode ser um evento.",
+        "onlyAnswersSpells": "Esta carta só responde a uma mágica, então não pode ser um evento.",
+        "mayPlayWrongly": "Esta carta pode não funcionar corretamente.",
+        "failed": "Não foi possível verificar esta carta. Ela pode não funcionar corretamente."
+      }
+    },
     "start": "Iniciar treino",
     "checkingCards": "Verificando cartas…",
     "playAnyway": "Jogar mesmo assim",

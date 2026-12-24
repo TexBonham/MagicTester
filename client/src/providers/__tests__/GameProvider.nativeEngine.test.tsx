@@ -10,6 +10,7 @@ import type { ArtChainEntry, CardArtOverride } from "../../stores/preferencesSto
 import type { PrintingEntry } from "../../services/scryfall";
 import type { ProfileSleeve } from "../../services/sleeves";
 import type { SubmissionDeck } from "../../services/deckSubmission";
+import { soloOpponentSeats } from "../../services/soloPractice";
 import type * as Scryfall from "../../services/scryfall";
 import type { DraftMatchLaunch } from "../../network/draftProtocol";
 
@@ -1620,6 +1621,18 @@ describe("GameProvider native AI routing", () => {
     expect(nativeAdapterInitialize).not.toHaveBeenCalled();
     expect(ensureNativeEngine).not.toHaveBeenCalled();
     expect(loadDraftRun).not.toHaveBeenCalled();
+  });
+
+  it("plays a solo game with events in the browser's engine: the native server takes no events", async () => {
+    render(<GameProvider gameId="solo-events" mode="ai" playerCount={2} formatConfig={COMMANDER_FORMAT_CONFIG}
+      launchAiSeats={soloOpponentSeats(1)}
+      launchSoloEvents={[{ kind: "boardWipe", afterTurn: 7, card: "Wrath of God" }]}><div /></GameProvider>);
+
+    await waitFor(() => expect(gameStoreState.initGame).toHaveBeenCalledOnce());
+    expect(gameStoreState.initGame.mock.calls[0][2]).toMatchObject({
+      scheduled_events: [{ after_turn: 7, card: "Wrath of God", aim: "BestTarget" }],
+    });
+    expect(ensureNativeEngine).not.toHaveBeenCalled();
   });
 
   it("keeps live WASM progress on a broker change and consumes fresh intent once", async () => {

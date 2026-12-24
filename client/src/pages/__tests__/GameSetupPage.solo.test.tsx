@@ -40,6 +40,7 @@ const engine = vi.hoisted(() => ({
       })),
     },
   }),
+  query: async () => "Ready",
 }));
 // One object per test: the page derives state from its identity.
 const aiCatalog = vi.hoisted(() => ({ result: {} as Partial<UseAiDeckCatalogResult> }));
@@ -83,8 +84,13 @@ vi.mock("../../components/menu/AiOpponentConfig", () => ({
 }));
 
 function GameRouteProbe() {
-  const { search } = useLocation();
-  return <div data-testid="game-route">{search}</div>;
+  const { search, state } = useLocation();
+  return (
+    <>
+      <div data-testid="game-route">{search}</div>
+      <div data-testid="game-events">{JSON.stringify(state.soloEvents ?? null)}</div>
+    </>
+  );
 }
 
 function DeckBuilderRouteProbe() {
@@ -174,6 +180,20 @@ describe("GameSetupPage — solo practice", () => {
       SOLO_OPPONENT_DECK_ID,
     ]);
     expect(rememberedChoices()).toEqual(REMEMBERED);
+  });
+
+  it("starts the game with the events that were added", async () => {
+    const user = userEvent.setup();
+    renderSetup("/setup?solo=1");
+
+    await user.click(await screen.findByRole("button", { name: "Add event" }));
+    const start = screen.getByRole("button", { name: /Checking cards|Start Practice/ });
+    await waitFor(() => expect(start).toBeEnabled());
+    await user.click(start);
+
+    expect(JSON.parse((await screen.findByTestId("game-events")).textContent!)).toEqual([
+      { kind: "boardWipe", afterTurn: 5, card: "Wrath of God" },
+    ]);
   });
 
   it("cannot start with no deck chosen", async () => {

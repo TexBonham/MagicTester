@@ -1467,6 +1467,29 @@
     "yourDeck": "Dein Deck",
     "opponents": "Gegner",
     "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun sonst nichts und beginnen mit {{life}} Lebenspunkten.",
+    "events": {
+      "title": "Ereignisse (optional)",
+      "afterTurn": "Nach meinem Zug",
+      "kind": "Was passiert",
+      "kinds": {
+        "boardWipe": "Tisch abräumen",
+        "removeCommander": "Meinen Kommandeur entfernen",
+        "destroyArtifactOrEnchantment": "Artefakt oder Verzauberung zerstören",
+        "other": "Etwas anderes"
+      },
+      "card": "Karte",
+      "remove": "Ereignis entfernen",
+      "add": "Ereignis hinzufügen",
+      "note": "Der nächste Gegner wirkt die Karte in seinem Zug. Gibt es kein Ziel, versucht er es in jedem Zug erneut. Die anderen Fähigkeiten der Karte nutzt er nie.",
+      "check": {
+        "empty": "Gib eine Karte an.",
+        "unknown": "Keine Karte heißt so.",
+        "cannotBeCast": "Diese Karte kann nicht gewirkt werden und daher kein Ereignis sein.",
+        "onlyAnswersSpells": "Diese Karte antwortet nur auf einen Zauberspruch und kann daher kein Ereignis sein.",
+        "mayPlayWrongly": "Diese Karte funktioniert möglicherweise nicht richtig.",
+        "failed": "Diese Karte konnte nicht geprüft werden. Sie funktioniert möglicherweise nicht richtig."
+      }
+    },
     "start": "Training starten",
     "checkingCards": "Karten werden geprüft…",
     "playAnyway": "Trotzdem spielen",

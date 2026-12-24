@@ -8,6 +8,7 @@ import type { ParsedDeck } from "./deckParser";
 import type { LaunchDeckSnapshot } from "./deckSubmission";
 import { clearGame, loadActiveGame, saveActiveGame, type AiSeatMeta } from "./gamePersistence";
 import { withSavedDeckLibraryOrSkip } from "./savedDeckTransaction";
+import type { SoloEvent } from "./soloEvents";
 
 /** Marks an AI seat that plays `SOLO_OPPONENT_DECK` instead of a deck from the catalog. */
 export const SOLO_OPPONENT_DECK_ID = "solo:do-nothing";
@@ -63,13 +64,18 @@ export function soloDeckOf(gameId: string): LaunchDeckSnapshot | undefined {
 }
 
 /**
- * Start a solo practice game: the active deck against do-nothing opponents. The seats go only to
- * the new game (its router state and resume pointer), never to the `aiSeats` preferences.
+ * Start a solo practice game: the active deck against do-nothing opponents, who cast the cards of
+ * `events`. The seats go only to the new game (its router state and resume pointer), never to the
+ * `aiSeats` preferences.
  *
  * The new game takes the one resume record. A solo game that had it goes, with its turn checkpoints:
  * nothing could open it any more, and together they are some 20 MB of the browser's storage.
  */
-export function launchSoloPractice(navigate: NavigateFunction, opponents: SoloOpponentCount): void {
+export function launchSoloPractice(
+  navigate: NavigateFunction,
+  opponents: SoloOpponentCount,
+  events: readonly SoloEvent[],
+): void {
   const deckName = localStorage.getItem(ACTIVE_DECK_KEY);
   if (deckName && !isRandomDeckSelection(deckName)) {
     void withSavedDeckLibraryOrSkip((txn) => touchDeckPlayed(txn, deckName), "run-unguarded");
@@ -79,6 +85,7 @@ export function launchSoloPractice(navigate: NavigateFunction, opponents: SoloOp
     formatConfig: FORMAT_DEFAULTS.Commander,
     resume: { difficulty: PASSIVE_DIFFICULTY, aiSeats: soloOpponentSeats(opponents) },
     query: `difficulty=${PASSIVE_DIFFICULTY}&format=Commander&players=${opponents + 1}&match=bo1`,
+    soloEvents: events,
   });
   if (previous && isSoloPractice(previous.aiSeats ?? [])) void clearGame(previous.id);
 }
