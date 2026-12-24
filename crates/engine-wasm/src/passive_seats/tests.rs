@@ -743,6 +743,11 @@ fn see_event(index: usize) -> PlayerId {
     ));
 
     act(GameAction::PassPriority);
+    // Opponents who come after the player and before the caster still have to pass.
+    if !live().stack.is_empty() {
+        let passes = applied(PlayerPasses::WhereRecommended);
+        assert_eq!(spells_cast(&passes.events), []);
+    }
     assert!(live().stack.is_empty());
     caster
 }
