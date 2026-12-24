@@ -164,7 +164,7 @@ let picksFor: WaitingFor | null | undefined;
  * is. The view only draws it: the cards themselves are clicked on the board.
  *
  * MOUNT IT ONCE: it empties the picked cards for every new question. A view may take another's place
- * in one commit: the picks stay.
+ * in one commit: the picks stay. (Not under React's StrictMode, see `useSoleOwner`.)
  */
 export function useTargetingPrompt(): TargetingPrompt | null {
   const { t } = useTranslation(["game", "common"]);

@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 
@@ -44,6 +45,40 @@ function escapes(root: Element): string[] {
     .map((element) => `<${element.tagName.toLowerCase()} class="${element.getAttribute("class")}" style="${element.getAttribute("style") ?? ""}">`);
 }
 
+const css = readFileSync(`${process.cwd()}/src/index.css`, "utf8");
+/** The spellings of a small text size that the box raises to 13px. */
+const RAISED_SIZES = [...(/\[data-dialog-surface="box"\]\s+:is\((\[class\*="text-\[[^{]*)\{/.exec(css)?.[1] ?? "").matchAll(/"(text-\[[^"]+\])"/g)]
+  .map(([, spelling]) => spelling);
+/** The fills that the box darkens under white text: `emerald-500` and the like. */
+const DARKENED_FILLS = [...(/\[data-dialog-surface="box"\] \.text-white \{([^}]*)\}/.exec(css)?.[1] ?? "").matchAll(/--color-([a-z]+-\d+):/g)]
+  .map(([, fill]) => fill);
+
+/** The tones on which white text has less contrast than 4.5 to 1. */
+const LIGHT_FILL = /-[1-4]00$|-500$|^(amber|cyan|emerald|green|lime|orange|sky|teal|yellow)-600$/;
+
+const PIXELS = { px: 1, rem: 16, em: 16 } as const;
+
+/** Text sizes under 13px that `index.css` does not know, and light fills under white text that it leaves light. */
+function unreadable(root: Element): string[] {
+  return [...root.querySelectorAll("[class]")].flatMap((element) => {
+    const classes = element.getAttribute("class")!.split(/\s+/);
+    const small = classes.filter((name) => {
+      const [, spelling, size, unit] = /(text-\[([\d.]+)(px|rem|em)\])$/.exec(name) ?? [];
+      return spelling && Number(size) * PIXELS[unit as keyof typeof PIXELS] < 13 && !RAISED_SIZES.includes(spelling);
+    });
+    const light = !classes.includes("text-white") ? [] : classes.filter((name) => {
+      const [, fill, opacity = "100"] = /^bg-([a-z]+-\d+)(?:\/(\d+))?$/.exec(name) ?? [];
+      return fill && LIGHT_FILL.test(fill) && Number(opacity) >= 60 && !DARKENED_FILLS.includes(fill);
+    });
+    return [...small, ...light];
+  });
+}
+
+it("reads the box's rules from the style sheet", () => {
+  expect(RAISED_SIZES).toEqual(["text-[10px]", "text-[11px]", "text-[0.62rem]", "text-[0.68rem]"]);
+  expect(DARKENED_FILLS).toContain("emerald-600");
+});
+
 describe("every prompt of the game page, in the table view", () => {
   let restoreWindow: () => void;
   beforeEach(() => {
@@ -87,13 +122,24 @@ describe("every prompt of the game page, in the table view", () => {
     // Only the last of several is shown.
     expect(box!.childElementCount).toBe(1);
     expect(decisionBox.querySelector("[data-table-decision]"), "and nothing else asks").toBeNull();
-    expect(within(box!).getAllByRole("button", { name: prompt.main }).length).toBeGreaterThan(0);
+    const [main] = within(box!).getAllByRole("button", { name: prompt.main });
+    expect(main).toBeDefined();
+    // The shortcuts of the page (Enter ends the turn, Space passes) leave the keys to a focused answer.
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(main, { key }), `"${key}" on ${main.textContent} stays its own`).toBe(true);
+    }
     expect(escapes(box!).join("\n")).toBe("");
     // A card it shows can be read in the preview. (A scheme stands beside its own text.)
     if (prompt.name !== "SchemesDialog") {
       for (const card of box!.querySelectorAll("img[src='card.png']")) {
         expect(card.closest("[data-card-hover]"), `${card.getAttribute("alt")} in the preview`).not.toBeNull();
       }
+    }
+    expect(unreadable(box!)).toEqual([]);
+    const card = box!.querySelector<HTMLElement>("button[data-card-hover]:not(:disabled), [data-card-hover] button:not(:disabled)");
+    if (card) {
+      fireEvent.click(card);
+      expect(unreadable(box!), "with a card chosen").toEqual([]);
     }
     // Nor does it open a window anywhere else.
     expect([...document.querySelectorAll("[role='dialog']")].filter((dialog) => !box!.contains(dialog))).toEqual([]);

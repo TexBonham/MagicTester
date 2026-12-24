@@ -1529,12 +1529,30 @@ select.select-dark option {
     font-size: 13px;
   }
   [data-dialog-surface="box"]
-    :is(.text-gray-500, .text-gray-600, .text-slate-500, .text-slate-600) {
+    :is(.text-gray-400, .text-gray-500, .text-gray-600, .text-slate-500, .text-slate-600, .text-white\/40, .text-white\/50):not([class*="hover:text-"]:hover),
+  [data-dialog-surface="box"] ::placeholder {
     color: #a3aeba;
   }
-  [data-dialog-surface="box"] button:not([class*="min-h-1"]) {
+  [data-dialog-surface="box"]
+    :is(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])):not([class*="min-h-1"]) {
     min-height: 40px;
   }
+}
+/* White text needs a darker fill: on the 500 and 600 tones that the windows use for badges and
+   answers it has a contrast of 2 to 4 to 1. These keep 4.5 even at 90% over a white card. */
+[data-dialog-surface="box"] .text-white {
+  --color-amber-500: var(--color-amber-800);
+  --color-blue-500: var(--color-blue-700);
+  --color-cyan-500: var(--color-cyan-800);
+  --color-emerald-500: var(--color-emerald-800);
+  --color-emerald-600: var(--color-emerald-800);
+  --color-green-600: var(--color-green-800);
+  --color-purple-500: var(--color-purple-700);
+  --color-red-500: var(--color-red-700);
+  --color-rose-500: var(--color-rose-700);
+  --color-sky-500: var(--color-sky-700);
+  --color-sky-600: var(--color-sky-700);
+  --color-violet-500: var(--color-violet-700);
 }
 /* The box has the gutter; a prompt's own would take a third of its width. */
 [data-dialog-surface="box"] [data-dialog-body] > * {

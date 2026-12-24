@@ -21,7 +21,7 @@ import {
   uniqueTurns,
 } from "../../viewmodel/logSearch.ts";
 import { CATEGORY_LABEL_KEYS } from "./logCategoryLabels.ts";
-import { LogRows } from "./LogRows.tsx";
+import { LogTimeline } from "./LogRows.tsx";
 import { copyText } from "../../services/copyText";
 import { PEEK_LOG_ROW_SLOT } from "../modal/peekTabGeometry.ts";
 
@@ -337,11 +337,7 @@ export function GameLogPanel() {
                   </button>
                 </div>
               ) : (
-                <LogRows
-                  entries={filteredEntries}
-                  categories={view === "timeline" ? "spoken" : "shown"}
-                  retainStandaloneBoundary={categoryFilter.has("Turn")}
-                />
+                <LogTimeline rows={rows} categories={view === "timeline" ? "spoken" : "shown"} />
               )}
             </div>
           </div>

@@ -178,6 +178,21 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
     state: { pending_cast: pending({ cost: green(4, "Green", "GreenWhite" as string) }) },
     main: /^Pay$/,
   },
+  {
+    name: "ManaPaymentUI, convoke, creatures tapped",
+    waitingFor: ask("ManaPayment", { convoke_mode: "Convoke" }),
+    state: {
+      pending_cast: pending({ cost: green(4, "Green", "GreenWhite" as string) }),
+      players: buildPlayers([
+        {
+          id: 0, life: 38, hand, graveyard: [60, 61, 62], library: libraryIds,
+          mana_pool: { mana: [10, 11].map((source_id) => ({ color: "Green", source_id, restrictions: ["ConvokePayment"] })) } as never,
+        },
+        { id: 1, life: 40 }, { id: 2, life: 31 }, { id: 3, life: 40 },
+      ]),
+    },
+    main: /^Pay$/,
+  },
   { name: "ManaPaymentUI, a mana ability", waitingFor: ask("ManaAbilityManaPayment", { pending_mana_ability: {} }), state: { allows_cancel_cast: true }, main: /^Cancel$/ },
   {
     name: "ManaPaymentUI, Phyrexian mana",
@@ -382,4 +397,5 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "ManaColorChoiceModal", waitingFor: ask("ChooseManaColor", { choice: { type: "SingleColor", data: { options: ["White", "Blue", "Green"] } }, context: { type: "ManaAbility", data: {} } }), main: /green/i },
   { name: "SpecializeColorModal", waitingFor: ask("SpecializeColor", { object_id: 10, options: ["White", "Green"] }), main: /green/i },
   { name: "RoomDoorChoiceModal", waitingFor: ask("ChooseRoomDoor", { object_id: 11, options: [[{ type: "Unlock" }, "Left"], [{ type: "Unlock" }, "Right"]] }), main: /./ },
+  { name: "NamedChoiceModal, a player", waitingFor: ask("NamedChoice", { choice_type: "Player", options: ["0", "1", "2", "3"], source_id: 10 } as never), main: /Opp 2/ },
 ];

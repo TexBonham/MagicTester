@@ -444,4 +444,23 @@ describe("useActionDecision: its effects run once", () => {
     view.unmount();
     expect(useUiStore.getState()).toMatchObject({ combatMode: null, selectedAttackers: [] });
   });
+
+  it.each([
+    ["nothing to declare", seat(1), null],
+    ["the blocks", BLOCK_PROMPT, "blockers"],
+  ] as const)("ends the attack that was over when another view took its place, before %s", (_next, waitingFor, combatMode) => {
+    game(attackPrompt([ONE, TWO]));
+    const Owner = () => {
+      useActionDecision();
+      return null;
+    };
+    const view = render(<Owner key="classic" />);
+    act(() => useUiStore.setState({ selectedAttackers: [101] }));
+    act(() => {
+      game(waitingFor);
+      view.rerender(<Owner key="table" />);
+    });
+
+    expect(useUiStore.getState()).toMatchObject({ combatMode, selectedAttackers: [] });
+  });
 });

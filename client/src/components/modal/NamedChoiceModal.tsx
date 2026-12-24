@@ -5,9 +5,10 @@ import { motion } from "framer-motion";
 
 import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
 import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { seatTextColor, useSeatColor } from "../../hooks/useSeatColor.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { getCardNames } from "../../services/cardNames.ts";
@@ -489,6 +490,7 @@ function PlayerOptionButton({
   const playerId = Number(option) as PlayerId;
   const myId = usePlayerId();
   const seatColor = useSeatColor(playerId);
+  const surface = useDialogSurface();
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
   const avatar = usePlayerAvatarImage(avatarIdentity);
   const displayName = getPlayerDisplayName(playerId, myId, fallback);
@@ -527,7 +529,7 @@ function PlayerOptionButton({
         ) : (
           <span
             className="flex h-full w-full items-center justify-center text-sm font-bold"
-            style={{ color: seatColor }}
+            style={{ color: seatTextColor(seatColor, surface) }}
           >
             {avatarIdentity && avatar.isLoading
               ? null
@@ -536,7 +538,7 @@ function PlayerOptionButton({
         )}
         <span className="absolute inset-0 bg-gradient-to-b from-white/12 via-transparent to-black/35" />
       </span>
-      <span className="text-sm sm:text-base" style={{ color: isSelected ? undefined : seatColor }}>
+      <span className="text-sm sm:text-base" style={{ color: isSelected ? undefined : seatTextColor(seatColor, surface) }}>
         {displayName}
       </span>
     </motion.button>

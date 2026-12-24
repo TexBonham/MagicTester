@@ -150,13 +150,17 @@ function actionMode(
   return "hidden";
 }
 
+/** The declaration whose attackers or blocks `uiStore` holds; `null` while no view asks for one. */
+let selectionFor: "attackers" | "blockers" | null = null;
+
 /**
  * The main decision of the moment: attack, block, pass priority, or wait; with the labels and what
  * each button does. The view only draws it.
  *
  * MOUNT IT ONCE. It also sets `uiStore`'s combat mode, handles the clicks on blockers and binds the
  * block offer, and clears the selection when the declaration is over. A second one at the same time
- * throws in development. A view may take another's place in one commit: the selection stays.
+ * throws in development. A view may take another's place in one commit: the selection stays while
+ * the declaration does. (Not under React's StrictMode, see `useSoleOwner`.)
  */
 export function useActionDecision(): ActionDecision {
   const { t } = useTranslation("game");
@@ -247,16 +251,16 @@ export function useActionDecision(): ActionDecision {
 
   // Set combat mode and register click handlers
   useEffect(() => {
-    if (mode === "combat-attackers") {
-      setCombatMode("attackers");
-    } else if (mode === "combat-blockers") {
-      setCombatMode("blockers");
-    }
+    const declaration = mode === "combat-attackers" ? "attackers" : mode === "combat-blockers" ? "blockers" : null;
+    // Left by a view whose place this one took in the commit that also ended the declaration.
+    if (selectionFor !== null && selectionFor !== declaration) clearCombatSelection();
+    selectionFor = declaration;
+    if (declaration !== null) setCombatMode(declaration);
     return () => {
       // The view that took this one's place is mounted by now and goes on with the selection.
-      if ((mode === "combat-attackers" || mode === "combat-blockers") && !takenOver()) {
-        clearCombatSelection();
-      }
+      if (declaration === null || takenOver()) return;
+      selectionFor = null;
+      clearCombatSelection();
     };
   }, [mode, setCombatMode, clearCombatSelection, takenOver]);
 
