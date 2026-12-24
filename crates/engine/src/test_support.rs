@@ -53,6 +53,7 @@ pub(crate) fn assert_same_database(expected: &CardDatabase, actual: &CardDatabas
         layout_index,
         legalities,
         printings_index,
+        alternate_names_index,
         rulings_index,
         errors,
         bracket_lists,
@@ -101,6 +102,10 @@ pub(crate) fn assert_same_database(expected: &CardDatabase, actual: &CardDatabas
     assert!(
         *printings_index == actual.printings_index,
         "printings_index differs"
+    );
+    assert!(
+        *alternate_names_index == actual.alternate_names_index,
+        "alternate_names_index differs"
     );
     assert!(
         *rulings_index == actual.rulings_index,
@@ -155,7 +160,11 @@ fn overlay_parser_backed_fixture_card(
         .or_default()
         .push(PARSER_BACKED_CARD.to_string());
 
-    db.name_alias_index = crate::database::card_db::build_name_alias_index(db.face_index.keys());
+    db.name_alias_index = crate::database::card_db::build_name_alias_index(
+        &db.face_index,
+        &db.face_order_index,
+        &db.alternate_names_index,
+    );
     db.creature_type_vocabulary = crate::database::card_db::collect_creature_type_vocabulary(
         db.face_index.headers().map(|(_, header)| header.card_type),
     );

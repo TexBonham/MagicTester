@@ -7021,6 +7021,69 @@ mod tests {
     }
 
     #[test]
+    fn alternate_names_are_checked_as_the_cards_they_are_printed_on() {
+        let card = |name: &str, supertypes: &[&str], core_type: &str, identity: &[&str]| {
+            serde_json::json!({
+                "name": name,
+                "mana_cost": { "type": "NoCost" },
+                "card_type": { "supertypes": supertypes, "core_types": [core_type], "subtypes": [] },
+                "power": null, "toughness": null, "loyalty": null, "defense": null,
+                "oracle_text": null, "non_ability_text": null, "flavor_name": null,
+                "keywords": [], "abilities": [], "triggers": [], "static_abilities": [], "replacements": [],
+                "color_override": null, "color_identity": identity, "scryfall_oracle_id": name,
+                "legalities": { "commander": "legal" }
+            })
+        };
+        let mut db_json = serde_json::json!({
+            "horizon canopy": card("Horizon Canopy", &[], "Land", &["Green", "White"]),
+            "lightning bolt": card("Lightning Bolt", &[], "Instant", &["Red"]),
+            "trostani, selesnya's voice":
+                card("Trostani, Selesnya's Voice", &["Legendary"], "Creature", &["Green", "White"]),
+            "forest": card("Forest", &["Basic"], "Land", &["Green"]),
+        });
+        db_json["horizon canopy"]["alternate_names"] = serde_json::json!(["Bag End"]);
+        db_json["lightning bolt"]["alternate_names"] = serde_json::json!(["Zap"]);
+        db_json["trostani, selesnya's voice"]["alternate_names"] =
+            serde_json::json!(["Miku, Song of the People"]);
+        let db = CardDatabase::from_json_str(&db_json.to_string()).unwrap();
+        let check = |others: &[&str]| {
+            let mut main_deck = expand("Forest", 99 - others.len());
+            main_deck.extend(others.iter().map(|name| name.to_string()));
+            evaluate_deck_compatibility(
+                &db,
+                &DeckCompatibilityRequest {
+                    main_deck,
+                    commander: vec!["Miku, Song of the People".to_string()],
+                    selected_format: Some(SelectedFormat::Tag(GameFormat::Commander)),
+                    player_count: default_player_count(),
+                    ..Default::default()
+                },
+            )
+        };
+
+        let legal = check(&["Bag End"]);
+        assert_eq!(legal.unknown_cards, Vec::<String>::new());
+        assert_eq!(
+            legal.selected_format_compatible,
+            Some(true),
+            "{:?}",
+            legal.selected_format_reasons
+        );
+
+        // One card under both of its names is two copies of it.
+        let two_copies = check(&["Bag End", "Horizon Canopy"]);
+        assert_eq!(two_copies.selected_format_compatible, Some(false));
+        let reasons = two_copies.selected_format_reasons.join(" ");
+        assert!(reasons.contains("Horizon Canopy (2 copies)"), "{reasons}");
+
+        // The color identity is that of the real commander and the real card.
+        let off_color = check(&["Zap"]);
+        assert_eq!(off_color.selected_format_compatible, Some(false));
+        let reasons = off_color.selected_format_reasons.join(" ");
+        assert!(reasons.contains("color identity"), "{reasons}");
+    }
+
+    #[test]
     fn slash_spellings_are_known_and_share_one_copy_count() {
         let db_json = serde_json::json!({
             "summon: choco/mog": {

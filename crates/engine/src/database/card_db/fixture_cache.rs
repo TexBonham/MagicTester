@@ -23,7 +23,7 @@ use crate::types::card::{LayoutKind, Rarity};
 use crate::types::card_type::{CardType, CoreType, Supertype};
 use crate::types::mana::{ManaColor, ManaCost};
 
-const MAGIC: &[u8; 8] = b"PHFXC\0\0\x02";
+const MAGIC: &[u8; 8] = b"PHFXC\0\0\x03";
 /// Magic, fixture hash, binary length, binary mtime (ns), index length, records length, checksum.
 const HEADER_LEN: usize = 8 + 8 + 8 + 16 + 8 + 8 + 8;
 
@@ -376,6 +376,7 @@ fn encode(key: Key, db: &CardDatabase) -> Option<Vec<u8>> {
         layout_index,
         legalities,
         printings_index,
+        alternate_names_index,
         rulings_index,
         errors,
         bracket_lists,
@@ -499,6 +500,11 @@ fn encode(key: Key, db: &CardDatabase) -> Option<Vec<u8>> {
     for (key, sets) in printings_index {
         out.str(key)?;
         out.strs(sets)?;
+    }
+    out.len(alternate_names_index.len())?;
+    for (key, names) in alternate_names_index {
+        out.str(key)?;
+        out.strs(names)?;
     }
     out.len(rulings_index.len())?;
     for (key, rulings) in rulings_index {
@@ -680,6 +686,11 @@ fn decode(index: &[u8], text: Arc<String>) -> Option<CardDatabase> {
         printings_index.insert(input.string()?, input.strings()?);
     }
     let n = input.count()?;
+    let mut alternate_names_index = HashMap::new();
+    for _ in 0..n {
+        alternate_names_index.insert(input.string()?, input.strings()?);
+    }
+    let n = input.count()?;
     let mut rulings_index = HashMap::new();
     for _ in 0..n {
         let key = input.string()?;
@@ -712,6 +723,7 @@ fn decode(index: &[u8], text: Arc<String>) -> Option<CardDatabase> {
         layout_index,
         legalities,
         printings_index,
+        alternate_names_index,
         rulings_index,
         errors: Vec::new(),
         bracket_lists: BracketLists::bundled_revision(),

@@ -161,9 +161,15 @@ pub(crate) fn load_from_atomic_cards(atomic: AtomicCardsFile) -> CardDatabase {
     let creature_type_vocabulary =
         collect_creature_type_vocabulary(face_index.headers().map(|(_, header)| header.card_type));
     let search_face_keys = build_search_face_keys(&face_index, &face_order_index);
+    // AtomicCards.json has no printings, so no names of alternate-art printings either.
+    let alternate_names_index = HashMap::new();
     CardDatabase {
         cards,
-        name_alias_index: build_name_alias_index(face_index.keys()),
+        name_alias_index: build_name_alias_index(
+            &face_index,
+            &face_order_index,
+            &alternate_names_index,
+        ),
         face_index,
         oracle_id_index,
         face_order_index,
@@ -171,6 +177,7 @@ pub(crate) fn load_from_atomic_cards(atomic: AtomicCardsFile) -> CardDatabase {
         layout_index,
         legalities,
         printings_index: HashMap::new(),
+        alternate_names_index,
         rulings_index: HashMap::new(),
         errors,
         bracket_lists: Default::default(),
