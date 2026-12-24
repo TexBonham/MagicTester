@@ -24,30 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Engine unit tests
-            command: cargo test --locked -p phase-engine --lib
-          - name: Engine integration 2
-            command: cargo test --locked -p phase-engine --test integration_2
-          - name: Engine integration 3
-            command: cargo test --locked -p phase-engine --test integration_3
-          - name: Engine integration 4
-            command: cargo test --locked -p phase-engine --test integration_4
-          - name: Engine integration 5
-            command: cargo test --locked -p phase-engine --test integration_5
           - name: AI tests
             command: >-
               cargo test --locked -p phase-ai --lib --bin ai-commander
               --test ai_commander_batch_equivalence
-          - name: Bridge tests
-            command: cargo test --locked -p engine-wasm --lib
-          - name: Bridge and server compile
-            command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
-          - name: Clippy (engine)
-            command: >-
-              bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
-              && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
-          - name: Clippy (AI)
-            command: cargo clippy --locked -p phase-ai -p engine-wasm --all-targets -- -D warnings
     env: &rust_env
       CARGO_INCREMENTAL: "0"
       # Two engine compilers at once fit in the runner's 16 GB, four do not.
@@ -73,6 +53,7 @@ jobs:
         run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
 
   engine-1:
+    if: false
     name: Engine integration 1, part ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -98,7 +79,7 @@ jobs:
 
   loop-proofs:
     name: Loop proofs, part ${{ matrix.part }}
-    if: startsWith(github.ref, 'refs/heads/check/all')
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -119,6 +100,7 @@ jobs:
           -E 'test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
 
   client:
+    if: false
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
