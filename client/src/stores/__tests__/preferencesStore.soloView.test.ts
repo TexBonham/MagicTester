@@ -1,5 +1,5 @@
 /** The view of solo games, and the animation speed that is kept aside while the table view is shown. */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { animationSpeedSetting, usePreferencesStore } from "../preferencesStore";
 
@@ -82,6 +82,25 @@ describe("the animation speed while animations are stopped", () => {
     expect(speeds()).toEqual({ inUse: 0, setting: 0.75 });
     resumeAnimations();
     expect(speeds()).toEqual({ inUse: 0.75, setting: 0.75 });
+  });
+
+  // The write throws after the value is set, and the table view stops the animations while it is being drawn.
+  it("is stopped and resumed although the browser has no storage space left", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setAnimationSpeedMultiplier(0.5);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    try {
+      expect(stopAnimations).not.toThrow();
+      expect(speeds()).toEqual({ inUse: 0, setting: 0.5 });
+      expect(resumeAnimations).not.toThrow();
+      expect(speeds()).toEqual({ inUse: 0.5, setting: 0.5 });
+      expect(full).toHaveBeenCalled();
+    } finally {
+      full.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it("can be stopped or resumed twice", () => {

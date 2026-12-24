@@ -41,6 +41,7 @@ const NO_PILES: readonly number[] = [0, 0, 0, 0];
 export function TableView({ menu, onViewZone }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
+  const loaded = useGameStore((s) => s.gameState !== null);
   const viewer = usePerspectivePlayerId();
   const opponents = useGameStore((s) => getAllOpponentIds(s.gameState, viewer).length);
   const room = useWindowRoom();
@@ -55,16 +56,20 @@ export function TableView({ menu, onViewZone }: TableViewProps) {
       data-testid="table-view"
       data-density={sizes.density}
       onKeyDown={keepPressLocal}
-      onMouseDown={leaveFocusAlone}
+      onMouseDown={giveNoFocus}
       style={cssSizes(sizes)}
       className="flex h-full w-full overflow-hidden bg-table-page font-table text-sm/[1.35] text-table-ink"
     >
       <main className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
-        <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
-        <TurnBar />
-        <YourRows density={sizes.density} onPiles={setOwnPiles} />
-        <YourLine onViewZone={onViewZone} />
-        <YourHand density={sizes.density} />
+        {loaded ? (
+          <>
+            <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
+            <TurnBar />
+            <YourRows density={sizes.density} onPiles={setOwnPiles} />
+            <YourLine onViewZone={onViewZone} />
+            <YourHand density={sizes.density} />
+          </>
+        ) : <p className="m-auto text-table-quiet">{t("board.waitingForGame")}</p>}
       </main>
       <aside
         aria-label={t("solo.table.sections.side")}
@@ -136,7 +141,9 @@ function keepPressLocal(event: KeyboardEvent<HTMLElement>): void {
   if (event.target instanceof Element && event.target.closest("button")) keepActivationKeysLocal(event);
 }
 
-/** A click with the mouse doesn't give a button the focus: the next Space passes, and doesn't press the button again. */
-function leaveFocusAlone(event: MouseEvent<HTMLElement>): void {
-  if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+/** A click with the mouse gives no button the focus: the next Space passes, and doesn't press a button again. */
+function giveNoFocus(event: MouseEvent<HTMLElement>): void {
+  if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+  event.preventDefault();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }

@@ -54,6 +54,18 @@ describe("mana", () => {
     ]);
   });
 
+  it("is a symbol and a number for each of three colors or more, which leaves room for the rest", () => {
+    show(withMana(GAME.build(), ...mana("White", 1), ...mana("Blue", 2), ...mana("Green", 12, ["OnlyForXCosts"])));
+
+    const pips = [...document.querySelectorAll("[data-mana]")];
+    expect(pips.map((pip) => pip.querySelector("[aria-hidden]")!.textContent)).toEqual(["W1", "U2", "G12*"]);
+    expect(pips.map((pip) => pip.getAttribute("title"))).toEqual([
+      "1 white mana", "2 blue mana", expect.stringMatching(/^12 green mana \(.+\)$/),
+    ]);
+    // The same in words, for a screen reader.
+    expect(pips.map((pip) => pip.querySelector(".sr-only")!.textContent)).toEqual(pips.map((pip) => pip.getAttribute("title")));
+  });
+
   it("is not mentioned while the player has none", () => {
     show(GAME.build());
     expect(screen.queryByText(/mana/)).toBeNull();

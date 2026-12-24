@@ -142,7 +142,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
     else if (attack) attack.aim();
     else onToggle(playerId);
   };
-  const edge = notes.find((note) => note.edge)?.edge;
+  const edge = notes.at(0)?.edge;
   return (
     <Seat playerId={playerId}>
       <button
@@ -163,8 +163,8 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
         <span className="min-w-[62px] text-table-soft">{hand}</span>
         {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
         <span title={permanents} className="min-w-0 flex-1 truncate text-table-soft">{permanents}</span>
-        {notes.map(({ text, edge: tone }) => (
-          <span key={text} className="font-semibold" style={{ color: tone && EDGE[tone] }}>{text}</span>
+        {notes.map((note) => (
+          <span key={note.text} className="font-semibold" style={{ color: EDGE[note.edge] }}>{note.text}</span>
         ))}
       </button>
       {open && <OpponentRow id={rowId} playerId={playerId} name={name} onViewZone={onViewZone} />}

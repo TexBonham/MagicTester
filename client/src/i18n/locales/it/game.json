@@ -1558,7 +1558,6 @@
       "toClassic": "Campo classico",
       "menu": "Menu",
       "opponent": "Avversario {{number}}",
-      "you": "Tu",
       "sections": {
         "permanents": "I tuoi permanenti",
         "hand": "La tua mano",

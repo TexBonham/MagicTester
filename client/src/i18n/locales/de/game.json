@@ -1558,7 +1558,6 @@
       "toClassic": "Klassisches Spielfeld",
       "menu": "Menü",
       "opponent": "Gegner {{number}}",
-      "you": "Du",
       "sections": {
         "permanents": "Deine bleibenden Karten",
         "hand": "Deine Hand",

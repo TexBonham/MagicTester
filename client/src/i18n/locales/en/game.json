@@ -1599,7 +1599,6 @@
       "toClassic": "Classic board",
       "menu": "Menu",
       "opponent": "Opponent {{number}}",
-      "you": "You",
       "sections": {
         "permanents": "Your permanents",
         "hand": "Your hand",

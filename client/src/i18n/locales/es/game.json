@@ -1558,7 +1558,6 @@
       "toClassic": "Tablero clásico",
       "menu": "Menú",
       "opponent": "Oponente {{number}}",
-      "you": "Tú",
       "sections": {
         "permanents": "Tus permanentes",
         "hand": "Tu mano",

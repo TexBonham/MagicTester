@@ -13,14 +13,16 @@ import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
-const MANA_DOT: Record<ManaType, string> = {
-  White: "#efe6c2",
-  Blue: "#4f9bd9",
-  Black: "#8d7f9e",
-  Red: "#e0705c",
-  Green: "#57b36f",
-  Colorless: "#b9c2cb",
+const MANA: Record<ManaType, { color: string; letter: string }> = {
+  White: { color: "#efe6c2", letter: "W" },
+  Blue: { color: "#4f9bd9", letter: "U" },
+  Black: { color: "#9c8fae", letter: "B" },
+  Red: { color: "#e0705c", letter: "R" },
+  Green: { color: "#57b36f", letter: "G" },
+  Colorless: { color: "#b9c2cb", letter: "C" },
 };
+/** More kinds of mana than this are shown as symbols: in words they would push the zones out of the line. */
+const MANA_IN_WORDS = 2;
 
 /** The player's own line: life, mana, what else counts, the three zones, and the commander. */
 export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: ViewZone }) {
@@ -45,24 +47,26 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
       aria-label={name}
       data-player-hud={playerId}
       data-testid={`player-area-${playerId}`}
-      className="thin-scrollbar flex h-(--table-line) flex-none items-center gap-6 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-md bg-table-panel px-3 max-[1400px]:gap-3.5"
+      className="flex h-(--table-line) flex-none items-center gap-6 whitespace-nowrap rounded-md bg-table-panel pr-3 max-[1400px]:gap-3.5"
     >
-      {target ? (
-        <button
-          type="button"
-          onClick={target.choose}
-          aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
-          style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
-          className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md max-[1400px]:gap-3.5 bg-table-aimed-ground px-3 ${FOCUS_RING}`}
-        >
-          {nameAndLife}
-          <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
-        </button>
-      ) : nameAndLife}
-      <Mana playerId={playerId} />
-      {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
-      <span className="flex-1" />
-      <div className="-mr-3 flex h-full items-stretch max-[1400px]:-mr-1.5">
+      {/* What there is no room for is scrolled here; the zones beside it always stay in sight. */}
+      <div className="thin-scrollbar flex h-full min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden rounded-md px-3 max-[1400px]:gap-3.5">
+        {target ? (
+          <button
+            type="button"
+            onClick={target.choose}
+            aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
+            style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
+            className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}
+          >
+            {nameAndLife}
+            <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
+          </button>
+        ) : nameAndLife}
+        <Mana playerId={playerId} />
+        {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
+      </div>
+      <div className="-mr-3 flex h-full flex-none items-stretch max-[1400px]:-mr-1.5">
         {ZONES.map((zone) => (
           <ZoneButton
             key={zone} zone={zone} playerId={playerId} onViewZone={onViewZone} className="px-3 max-[1400px]:px-1.5"
@@ -84,12 +88,28 @@ function Mana({ playerId }: { playerId: PlayerId }) {
   return (
     <>
       {groups.map((group, index) => {
-        const mana = t(`solo.table.mana.${group.color}`, { count: group.pipIds.length });
+        const count = group.pipIds.length;
+        const mana = t(`solo.table.mana.${group.color}`, { count });
         const limit = manaGroupTooltip((key, options) => t(key, options), group);
-        return (
-          <span key={index} className="flex items-center gap-2">
-            <span aria-hidden className="size-3.5 flex-none rounded-full" style={{ background: MANA_DOT[group.color] }} />
-            <strong className="font-semibold">{limit ? t("solo.table.mana.limited", { mana, limit }) : mana}</strong>
+        const inWords = limit ? t("solo.table.mana.limited", { mana, limit }) : mana;
+        const { color, letter } = MANA[group.color];
+        return groups.length > MANA_IN_WORDS ? (
+          <span key={index} data-mana={group.color} title={inWords} className="flex-none">
+            <span className="sr-only">{inWords}</span>
+            <span aria-hidden className="flex items-center gap-1.5">
+              <span
+                className="flex size-5 items-center justify-center rounded-full text-[13px] font-bold text-table-page"
+                style={{ background: color }}
+              >
+                {letter}
+              </span>
+              <strong className="font-semibold tabular-nums">{count}{limit && "*"}</strong>
+            </span>
+          </span>
+        ) : (
+          <span key={index} data-mana={group.color} className="flex items-center gap-2">
+            <span aria-hidden className="size-3.5 flex-none rounded-full" style={{ background: color }} />
+            <strong className="font-semibold">{inWords}</strong>
           </span>
         );
       })}

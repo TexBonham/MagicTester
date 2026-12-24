@@ -1558,7 +1558,6 @@
       "toClassic": "Plateau classique",
       "menu": "Menu",
       "opponent": "Adversaire {{number}}",
-      "you": "Vous",
       "sections": {
         "permanents": "Vos permanents",
         "hand": "Votre main",

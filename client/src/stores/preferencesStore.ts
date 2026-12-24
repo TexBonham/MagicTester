@@ -775,12 +775,24 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       setAnimationSpeedMultiplier: (multiplier) =>
         set((state) => speedSetTo(state, clamp(multiplier, ANIMATION_SPEED_MIN, ANIMATION_SPEED_MAX))),
       keptAnimationSpeed: null,
-      stopAnimations: () =>
-        set((state) => state.keptAnimationSpeed !== null
-          ? state
-          : { animationSpeedMultiplier: 0, keptAnimationSpeed: state.animationSpeedMultiplier }),
-      resumeAnimations: () =>
-        set((state) => ({ animationSpeedMultiplier: animationSpeedSetting(state), keptAnimationSpeed: null })),
+      // Neither changes what is stored, but the store is written all the same, and a full one throws after the value is
+      // set. A view does both while it is being drawn, which must not fail for that.
+      stopAnimations: () => {
+        try {
+          set((state) => state.keptAnimationSpeed !== null
+            ? state
+            : { animationSpeedMultiplier: 0, keptAnimationSpeed: state.animationSpeedMultiplier });
+        } catch (error) {
+          console.warn("[preferences] could not store the unchanged animation speed", error);
+        }
+      },
+      resumeAnimations: () => {
+        try {
+          set((state) => ({ animationSpeedMultiplier: animationSpeedSetting(state), keptAnimationSpeed: null }));
+        } catch (error) {
+          console.warn("[preferences] could not store the unchanged animation speed", error);
+        }
+      },
       setPacingMultiplier: (category, multiplier) =>
         set((state) => ({
           pacingMultipliers: {

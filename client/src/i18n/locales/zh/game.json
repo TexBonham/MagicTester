@@ -1960,7 +1960,6 @@
       "toClassic": "经典战场",
       "menu": "菜单",
       "opponent": "对手{{number}}",
-      "you": "你",
       "sections": {
         "permanents": "你的永久物",
         "hand": "你的手牌",

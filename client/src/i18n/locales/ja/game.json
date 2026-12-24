@@ -1599,7 +1599,6 @@
       "toClassic": "従来の盤面",
       "menu": "メニュー",
       "opponent": "対戦相手{{number}}",
-      "you": "あなた",
       "sections": {
         "permanents": "あなたのパーマネント",
         "hand": "あなたの手札",

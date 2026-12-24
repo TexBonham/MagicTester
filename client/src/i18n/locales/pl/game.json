@@ -1558,7 +1558,6 @@
       "toClassic": "Klasyczna plansza",
       "menu": "Menu",
       "opponent": "Przeciwnik {{number}}",
-      "you": "Ty",
       "sections": {
         "permanents": "Twoje permanenty",
         "hand": "Twoja ręka",

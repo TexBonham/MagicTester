@@ -18,7 +18,7 @@ export function useSeatNames(): (playerId: PlayerId) => string {
   const opponents = useGameStore(useShallow((s) => getAllOpponentIds(s.gameState, me)));
   return useCallback(
     (playerId) => playerId === me
-      ? t("solo.table.you")
+      ? t("player.you")
       : t("solo.table.opponent", { number: opponents.indexOf(playerId) + 1 }),
     [me, opponents, t],
   );

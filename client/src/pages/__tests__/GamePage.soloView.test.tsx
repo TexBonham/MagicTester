@@ -143,6 +143,16 @@ describe("one view at a time", () => {
     expect(menu().closest("[data-game-menu-anchor]")).toHaveClass("fixed");
   });
 
+  it("says so while the game is still loading, with the menu in reach", () => {
+    open(PRIORITY);
+    act(() => useGameStore.setState({ gameState: null, waitingFor: null }));
+
+    expect(onScreen().table).toBe(1);
+    expect(screen.getByText("Waiting for game...")).toBeInTheDocument();
+    expect(screen.queryByText("life")).toBeNull();
+    expect(screen.getByRole("button", { name: "Game menu" })).toBeInTheDocument();
+  });
+
   it("keeps the opening hand's window over the table", () => {
     open(TABLE.waitingFor({
       type: "MulliganDecision",
@@ -225,6 +235,18 @@ describe("a change of the view", () => {
     show("table");
 
     expect(ui().selectedCardIds).toEqual([10]);
+  });
+
+  it("keeps a payment open, with what was entered for it", () => {
+    open(TABLE.payAmountChoice({ player: 0, max: 9, source_id: 10 }).build(DERIVED));
+    const amount = () => screen.getByRole<HTMLInputElement>("spinbutton");
+    fireEvent.change(amount(), { target: { value: "7" } });
+
+    show("classic");
+    expect(amount()).toHaveValue("7");
+    show("table");
+    expect(amount()).toHaveValue("7");
+    expect(dispatchAction).not.toHaveBeenCalled();
   });
 
   it("does not carry the picks of one decision over to another that comes with it", () => {
@@ -316,7 +338,9 @@ describe("the page behind the table", () => {
     open(PRIORITY);
     const line = screen.getByRole("button", { name: /^Opponent 1, / });
 
+    act(() => screen.getByRole("button", { name: "Solo" }).focus());
     expect(fireEvent.mouseDown(line)).toBe(false);
+    expect(document.body).toHaveFocus();
     expect(fireEvent.mouseDown(screen.getByTestId("table-view"))).toBe(true);
   });
 });
