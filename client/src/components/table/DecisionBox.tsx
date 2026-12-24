@@ -45,7 +45,8 @@ export function DecisionBox({ prompts, menu, connectionLost }: DecisionBoxProps)
   const tone = promptOpen ? "plain" : toneOf(decision, top, me);
   const undoBesideResolve = !promptOpen && top !== undefined && decision.type === "priority"
     && decision.passing === null && decision.turn?.action !== "stopPassing";
-  const resolveAll = decision.type === "priority" || decision.type === "waiting" ? decision.resolveAll : null;
+  const resolveAll = !promptOpen && stackLength > 1 && (decision.type === "priority" || decision.type === "waiting")
+    ? decision.resolveAll : null;
   const { className, edge } = BOX_LOOK[tone];
   return (
     <section
@@ -60,7 +61,7 @@ export function DecisionBox({ prompts, menu, connectionLost }: DecisionBoxProps)
       </div>
       <BoxTools
         undo={undoBesideResolve ? null : undo}
-        resolveAll={stackLength > 1 ? resolveAll : null}
+        resolveAll={resolveAll}
         menu={menu}
         connectionLost={connectionLost}
       />

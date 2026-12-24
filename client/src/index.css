@@ -26,10 +26,6 @@
    on every screen, while `sm:` and `lg:` go by the window, so these win over them. */
 @custom-variant in-dialog-box ([data-dialog-surface="box"] &);
 
-/* In the table view's right column, where a large prompt has left too little room to read anything (`.table-room`). */
-@custom-variant table-room-short {
-  @container (height < 80px) { @slot; }
-}
 
 /* A tap area of 44x44px or more on a phone, centred on the control and drawn
    by the control's own ::before, so the control keeps its size and look. A tap
@@ -1582,9 +1578,21 @@ select.select-dark option {
   container-type: inline-size;
 }
 
-/* What is left of the table view's right column for the stack and the log. A strip too low to read is left out. */
+/* The table view's empty stack and its log: panels in what a prompt leaves of the right column. Each brings the 10px that
+   part it from the panel above, so that it leaves nothing behind where a strip too low to read is left out. */
 .table-room {
+  margin-top: -10px;
+  min-height: 0;
   container-type: size;
+}
+.table-room-panel {
+  margin-top: 10px;
+  height: calc(100% - 10px);
+}
+@container (height < 90px) {
+  .table-room-panel {
+    display: none;
+  }
 }
 
 /* A menu that opens from the table view's line of tools: made for the classic board, with the table's text sizes and

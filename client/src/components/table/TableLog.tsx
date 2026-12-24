@@ -30,10 +30,10 @@ export const TableLog = memo(function TableLog() {
   const shown = useMemo(() => latestEntries(turns, count), [count, turns]);
   const hasMore = turns.reduce((sum, { entries }) => sum + entries.length, 0) > count;
   return (
-    <div className="table-room min-h-0 flex-1">
+    <div className="table-room flex-1">
       <section
         aria-label={t("solo.table.sections.log")}
-        className="flex h-full flex-col rounded-md bg-table-panel py-3 pl-3.5 pr-1.5 text-[13px]/[1.35] table-room-short:hidden"
+        className="table-room-panel flex flex-col rounded-md bg-table-panel py-3 pl-3.5 pr-1.5 text-[13px]/[1.35]"
       >
         <h2 className="mb-2 flex-none text-sm/[1.35] font-semibold">{t("solo.table.sections.log")}</h2>
         <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-2">

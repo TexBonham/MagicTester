@@ -11,21 +11,23 @@ import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 
 /**
- * What waits to resolve, the next one first. While it holds something it stays in sight, and scrolls when a prompt or a
- * long list leaves it little room; empty, it makes room for a large prompt.
+ * What waits to resolve, the next one first. While it holds something it stays in sight, at least the entry on top, and
+ * scrolls when a prompt or a long list leaves it little room. Empty, it makes room for a large prompt.
  */
 export const TableStack = memo(function TableStack() {
   const { t } = useTranslation("game");
   const stack = useDisplayStack();
   const empty = stack.length === 0;
   return (
-    <div className={empty ? "table-room min-h-0 basis-24 shrink-1000" : "flex max-h-60 min-h-[110px] shrink-1000 flex-col"}>
+    <div className={empty ? "table-room basis-[106px] shrink-1000" : "flex max-h-60 min-h-[110px] shrink-1000 flex-col table-low:min-h-[74px]"}>
       <section
         aria-label={t("solo.table.sections.stack")}
         data-testid="stack-panel"
-        className={`flex min-h-0 flex-col rounded-md bg-table-panel px-3.5 py-3 ${empty ? "h-full table-room-short:hidden" : ""}`}
+        className={`flex min-h-0 flex-col gap-2 rounded-md bg-table-panel px-3.5 py-3 ${
+          empty ? "table-room-panel" : "table-low:flex-row table-low:gap-3 table-low:py-2"
+        }`}
       >
-        <h2 className="mb-2 flex-none font-semibold">{t("solo.table.sections.stack")}</h2>
+        <h2 className="flex-none font-semibold">{t("solo.table.sections.stack")}</h2>
         {empty ? <p className="text-table-quiet">{t("solo.table.empty")}</p> : <Entries stack={stack} />}
       </section>
     </div>
@@ -35,7 +37,7 @@ export const TableStack = memo(function TableStack() {
 function Entries({ stack }: { stack: readonly DisplayStackEntry[] }) {
   const hoverProps = useInspectHoverProps();
   return (
-    <ol className="thin-scrollbar flex min-h-0 flex-col gap-1.5 overflow-y-auto">
+    <ol className="thin-scrollbar flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto">
       {stack.map((entry) => (
         <li
           key={entry.id}

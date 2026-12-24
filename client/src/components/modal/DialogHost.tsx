@@ -145,7 +145,10 @@ export function usePromptOpen(): boolean {
 
 /** As the content of a box. Of several prompts only the last is shown, the one that lies on top in the window over the
  *  board: a card's abilities that a click opened during a payment, and the payment again once they are gone. */
-const BOX_CLASS = "flex max-h-full min-h-0 w-full flex-col empty:hidden [&>*:not(:last-child)]:hidden";
+const BOX_CLASS =
+  // As a last resort, where title and answers alone are higher than the room, all of it scrolls. The 4px at the end are
+  // those that a card choice reaches past its frame.
+  "-mb-1 flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pb-1 thin-scrollbar empty:hidden [&>*:not(:last-child)]:hidden";
 
 /**
  * Holds the prompts of the game page: over the board, or in place where a view gives them a box
