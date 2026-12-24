@@ -44,6 +44,7 @@ const USE_CRYSTAL_BALL: GameAction = { type: "ActivateAbility", data: { source_i
 const USE_CRYSTAL_BALL_AGAIN: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 1 } };
 const PASS: GameAction = { type: "PassPriority" };
 const TAP_LANDS = LANDS.map((source_id): GameAction => ({ type: "ActivateAbility", data: { source_id, ability_index: 0 } }));
+const END_TURN: GameAction = { type: "SetAutoPass", data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } } };
 const STOPS: GameAction = { type: "SetPhaseStops", data: { stops: [] } };
 
 const SWARMS = 6;
@@ -298,7 +299,7 @@ describe.each([
     expect(sent(PASS)).toBe(1);
   });
 
-  it("counts the second press of Pass turn on Fewer stops, because the first went with the offer it answered", async () => {
+  it("does not end the next turn too when Pass turn is double-clicked on Fewer stops", async () => {
     const offer = (turn: number) => ({ interactionId: `turn-${turn}`, response: { type: "choose", data: { choiceId: "pass-turn" } } }) as InteractionSubmission;
     const playsWithOffer = (turn: number, ...events: GameEvent[]) => engine.scriptNext((state) => ({
       state: { ...state, turn_number: turn, derived: { ...state.derived!, pass_turn_submission: offer(turn) } }, events,
@@ -313,18 +314,21 @@ describe.each([
     void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
     await wait(20);
 
+    // The first is dropped with the offer it answered, the second answers the new offer.
     void click();
     await wait(120);
     expect(board().turn_number).toBe(5);
+    void click();
+    await wait(0);
     expect(passed()).toBe(0);
 
+    await wait(300);
     void click();
     await wait(0);
     expect(passed()).toBe(1);
   });
 
   describe("End turn", () => {
-    const END_TURN: GameAction = { type: "SetAutoPass", data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } } };
     const WRATH = 50;
     /** The next action brings an opponent's spell and gives the player priority over it. */
     const bringsOpponentsSpell = (...events: GameEvent[]) => engine.scriptNext((state) => ({
@@ -401,7 +405,6 @@ describe.each([
     });
 
     it.each([
-      ["another turn has begun", (state: GameState) => ({ ...state, turn_number: 9 })],
       ["the player has something else to answer", (state: GameState) => ({
         ...state, waiting_for: waitingForFactory.searchChoice({ player: HUMAN, cards: LIBRARY }).build(),
       })],
@@ -417,6 +420,33 @@ describe.each([
       await wait(120);
       expect(sent(END_TURN)).toBe(0);
 
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(1);
+    });
+
+    it.each([
+      ["", [lifeLoss(1)]],
+      [" with nothing to show for it", []],
+    ])("does not end the turn that has begun in the meantime%s, and the next press counts", async (_how, events) => {
+      await startGame({ solo });
+      plays(9, ...events);
+      const answer = engine.keepBusy();
+      void dispatchAction(USE_CRYSTAL_BALL);
+      await wait(20);
+      answer();
+      if (events.length > 0) await wait(20);
+      void dispatchPassTurn();
+      await wait(120);
+      expect(board().turn_number).toBe(9);
+      expect(sent(END_TURN)).toBe(0);
+
+      // The second click of a double click: the player has not seen the new turn yet.
+      void dispatchPassTurn();
+      await wait(0);
+      expect(sent(END_TURN)).toBe(0);
+
+      await wait(200);
       void dispatchPassTurn();
       await wait(0);
       expect(sent(END_TURN)).toBe(1);
@@ -598,6 +628,61 @@ describe.each([
 
     expect(useAnimationStore.getState().activeStep).toBe(playing);
     expect(board().turn_number).toBe(3);
+  });
+});
+
+describe("End turn while the call for the do-nothing opponents runs or is shown", () => {
+  it("leaves the player's next turn alone when it is double-clicked, although the call has already reached it", async () => {
+    await startGame({ withLoop: true });
+    engine.recommendPassInTurn(3);
+    engine.scriptNext((state) => ({ state: { ...state, lands_played_this_turn: 1 } }));
+    // The player's pass, then the opponent's turn, up to the player's next main phase.
+    engine.scriptNext((state) => ({
+      state: {
+        ...state, turn_number: 4, active_player: OPPONENT, priority_player: OPPONENT,
+        waiting_for: waitingForFactory.priority(OPPONENT).build(),
+      },
+      events: [lifeLoss(1), turnedOver(1)],
+    }));
+    void dispatchAction(PLAY_FOREST);
+    await wait(50);
+    expect(engine.live()).toMatchObject({ turn_number: 5, active_player: HUMAN });
+    expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
+    expect(useAnimationStore.getState().activeStep).not.toBeNull();
+
+    void dispatchPassTurn();
+    await wait(120);
+    expect(board().turn_number).toBe(5);
+    void dispatchPassTurn();
+    await wait(10_000);
+    expect(sent(END_TURN)).toBe(0);
+    expect(board()).toMatchObject({ turn_number: 5, active_player: HUMAN });
+
+    void dispatchPassTurn();
+    await wait(0);
+    expect(sent(END_TURN)).toBe(1);
+  });
+
+  it("is carried out once when the call stops in the same turn, with the player to act", async () => {
+    await startGame({ withLoop: true });
+    engine.scriptNext((state) => ({
+      state: { ...state, stack: [buildStackEntry({ id: FIRST_TRIGGER, source_id: CRYSTAL_BALL, controller: HUMAN })] },
+    }));
+    resolvesTokenNext(0);
+    void dispatchAction(PLAY_FOREST);
+    await wait(50);
+    expect(engine.passiveSeats).toHaveBeenCalledOnce();
+    expect([tokensOn(engine.live()), tokensOn(board())]).toEqual([1, 0]);
+    expect(useAnimationStore.getState().activeStep).not.toBeNull();
+
+    void dispatchPassTurn();
+    await wait(0);
+    expect(sent(END_TURN)).toBe(1);
+
+    await wait(10_000);
+    expect(sent(END_TURN)).toBe(1);
+    expect(board()).toMatchObject({ turn_number: 5, active_player: HUMAN });
+    expect(tokensOn(board())).toBe(1);
   });
 });
 

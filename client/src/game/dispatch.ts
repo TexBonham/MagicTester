@@ -622,7 +622,10 @@ function isPlayerDecision(
 /** Two clicks on the same thing within this time are one double click. */
 const DOUBLE_CLICK_MS = 300;
 
-/** The player's latest decision that was not a repetition, and whether it kept an earlier action from being shown to its end. */
+/**
+ * The player's latest decision that was not a repetition, and whether it kept an earlier action from being
+ * shown to its end, or was an "End turn" that came too late (`settleDroppedEndTurn`).
+ */
 let latestDecision: {
   action: DispatchCommand; actor: number; game: BoundGameSession; at: number; endedAnimations: boolean;
 } | undefined;
@@ -647,13 +650,15 @@ function isEndTurn(action: DispatchCommand): boolean {
 }
 
 /**
- * An "End turn" that was dropped did nothing, so the next press is a new one and no double click. Only over
- * an opponent's spell does the time for a double click still count: the spell came between the two clicks,
- * and the second would pass over it before the player can have seen it.
+ * An "End turn" that was dropped did nothing, so in the same turn the next press is a new one and no double
+ * click. Not so in a new turn, or over an opponent's spell: that came between the two clicks, and the second
+ * would pass over it before the player can have seen it. This holds whether or not there was anything to show.
  */
-function forgetDroppedEndTurn({ action, actor }: PendingLocalAction): void {
-  if (latestDecision?.action === action && isEndTurn(action)
-    && !isOpponentsStackTop(useGameStore.getState().gameState, actor)) latestDecision = undefined;
+function settleDroppedEndTurn({ action, actor, turn }: PendingLocalAction): void {
+  if (latestDecision?.action !== action || !isEndTurn(action)) return;
+  const { gameState } = useGameStore.getState();
+  if (gameState?.turn_number === turn && !isOpponentsStackTop(gameState, actor)) latestDecision = undefined;
+  else latestDecision.endedAnimations = true;
 }
 
 /**
@@ -1320,7 +1325,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
         const cause = queuedLocalActionDropCause(next);
         if (cause) {
           debugLog(`dropping queued action ${next.action.type}: ${cause}`);
-          forgetDroppedEndTurn(next);
+          settleDroppedEndTurn(next);
           next.settle({ status: "superseded", cause });
           continue;
         }
