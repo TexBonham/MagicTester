@@ -603,7 +603,9 @@ function isPlayerDecision(
 const DOUBLE_CLICK_MS = 300;
 
 /** The player's latest decision that was not a repetition, and whether it kept an earlier action from being shown to its end. */
-let latestDecision: { action: DispatchCommand; actor: number; at: number; endedAnimations: boolean } | undefined;
+let latestDecision: {
+  action: DispatchCommand; actor: number; game: BoundGameSession; at: number; endedAnimations: boolean;
+} | undefined;
 
 /**
  * Whether this is the second click of a double click whose first ended the animations. The first brought
@@ -611,7 +613,7 @@ let latestDecision: { action: DispatchCommand; actor: number; at: number; endedA
  * for duplicates in flight, which compares prompts, does not see that the two are one.
  */
 function repeatsEndingClick(action: DispatchCommand, actor: number): boolean {
-  if (!latestDecision?.endedAnimations || latestDecision.actor !== actor
+  if (!latestDecision?.endedAnimations || latestDecision.actor !== actor || !isBoundGameSessionCurrent(latestDecision.game)
     || performance.now() - latestDecision.at >= DOUBLE_CLICK_MS) return false;
   // Each board has a Pass turn offer of its own.
   return (action.type === "PassTurnInteraction" && latestDecision.action.type === "PassTurnInteraction")
@@ -1418,7 +1420,7 @@ async function admitAction(
 ): Promise<DispatchOutcome> {
   const decide = (outcome: DispatchOutcome) => publishOutcome(outcome, observer);
   if (!isBoundGameSessionCurrent(session)) return decide({ status: "superseded", cause: "abandoned" });
-  const { gameMode, pendingUndoId } = useGameStore.getState();
+  const { adapter, gameMode, gameSessionGeneration, pendingUndoId } = useGameStore.getState();
   const engineRecovering = isEngineRecovering(useGameStore.getState());
   if (gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
     return decide({ status: "superseded", cause: "abandoned" });
@@ -1441,8 +1443,11 @@ async function admitAction(
   const submittedAction = action.type !== "PassTurnInteraction" && actor === getPlayerId()
     ? applySpellPaymentPreference(action) : action;
   // A replay after a recovery is not a click.
-  const decision = !retry && isPlayerDecision({ action: submittedAction, actor, automated, proposal })
-    ? { action: submittedAction, actor, at: performance.now(), endedAnimations: false } : undefined;
+  const decision = adapter && !retry && isPlayerDecision({ action: submittedAction, actor, automated, proposal })
+    ? {
+      action: submittedAction, actor, game: { adapter, generation: gameSessionGeneration },
+      at: performance.now(), endedAnimations: false,
+    } : undefined;
   if (decision) {
     if (repeatsEndingClick(submittedAction, actor)) {
       director.finish();

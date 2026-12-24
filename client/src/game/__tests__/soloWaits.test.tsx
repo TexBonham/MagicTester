@@ -535,6 +535,18 @@ it("takes the same click again at once after an undo, on the board that came bac
   expect(sent(USE_CRYSTAL_BALL)).toBe(2);
 });
 
+it("does not take a click in a new game for a repetition of one in the last", async () => {
+  await startGame();
+  plays(4, lifeLoss(1));
+  void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+  await wait(20);
+  void dispatchAction(USE_CRYSTAL_BALL);
+  await wait(20);
+
+  await startGame();
+  await expect(dispatchActionWithOutcome(USE_CRYSTAL_BALL)).resolves.toEqual({ status: "applied" });
+});
+
 describe("what one action sets off in solo practice", () => {
   it.each([
     ["", { overlay: false, reduced: false }],
