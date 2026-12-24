@@ -1,7 +1,9 @@
 name: Solo check
 
-# The tests of Solo build without the download: for work in progress on a
-# branch named check/..., all of them side by side, in about ten minutes.
+# Tests without a download, side by side: for work in progress on a branch
+# named check/..., in about fifteen minutes. The engine's proofs about endless
+# loops take 50 minutes on one runner, so they run in parts, and only on a
+# branch named check/all...: push there before work is merged for a download.
 on:
   push:
     branches: ['check/**']
@@ -24,8 +26,6 @@ jobs:
         include:
           - name: Engine unit tests
             command: cargo test --locked -p phase-engine --lib
-          - name: Engine integration 1
-            command: cargo test --locked -p phase-engine --test integration
           - name: Engine integration 2
             command: cargo test --locked -p phase-engine --test integration_2
           - name: Engine integration 3
@@ -46,14 +46,15 @@ jobs:
               && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
           - name: Clippy (AI)
             command: cargo clippy --locked -p phase-ai -p engine-wasm --all-targets -- -D warnings
-    env:
+    env: &rust_env
       CARGO_INCREMENTAL: "0"
       # Two engine compilers at once fit in the runner's 16 GB, four do not.
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Add swap for the compiler
+      - &add_swap
+        name: Add swap for the compiler
         continue-on-error: true
         run: |
           sudo fallocate -l 16G /swapfile-build
@@ -61,12 +62,59 @@ jobs:
           sudo mkswap /swapfile-build
           sudo swapon /swapfile-build
 
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - &set_up_rust
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           cache-shared-key: rust-solo-engine
 
       - name: ${{ matrix.name }}
         run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
+
+  engine-1:
+    name: Engine integration 1, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env: *rust_env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *add_swap
+      - *set_up_rust
+      - &set_up_nextest
+        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
+        with:
+          tool: cargo-nextest
+      - name: All but the loop proofs
+        run: >-
+          ./scripts/annotate_failure.py "Engine integration 1, part ${{ matrix.part }}"
+          cargo nextest run --locked --profile ci -p phase-engine --test integration
+          --partition count:${{ matrix.part }}/2 --status-level fail --final-status-level slow
+          -E 'not test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
+
+  loop-proofs:
+    name: Loop proofs, part ${{ matrix.part }}
+    if: startsWith(github.ref, 'refs/heads/check/all')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env: *rust_env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *add_swap
+      - *set_up_rust
+      - *set_up_nextest
+      - name: The loop proofs
+        run: >-
+          ./scripts/annotate_failure.py "Loop proofs, part ${{ matrix.part }}"
+          cargo nextest run --locked --profile ci -p phase-engine --test integration
+          --partition count:${{ matrix.part }}/4 --status-level fail --final-status-level slow
+          -E 'test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
 
   client:
     name: ${{ matrix.name }}
