@@ -1528,8 +1528,8 @@
         "empty": "Name a card.",
         "unknown": "No card has this name.",
         "cannotBeCast": "This card can't be cast, so it can't be an event.",
-        "onlyAnswersSpells": "This card only answers a spell, so it can't be an event.",
-        "cannotAnswerSpells": "This card can't answer a spell.",
+        "onlyAnswersSpells": "This card only answers a spell. Choose “Counter my next spell” for it.",
+        "cannotAnswerSpells": "This card can't be used here to counter a spell.",
         "mayPlayWrongly": "This card may not work correctly.",
         "failed": "This card couldn't be checked. It may not work correctly."
       }

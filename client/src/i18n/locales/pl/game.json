@@ -1487,8 +1487,8 @@
         "empty": "Podaj kartę.",
         "unknown": "Żadna karta nie ma takiej nazwy.",
         "cannotBeCast": "Tej karty nie można rzucić, więc nie może być zdarzeniem.",
-        "onlyAnswersSpells": "Ta karta tylko odpowiada na czar, więc nie może być zdarzeniem.",
-        "cannotAnswerSpells": "Ta karta nie może odpowiedzieć na czar.",
+        "onlyAnswersSpells": "Ta karta tylko odpowiada na czar. Wybierz dla niej „Skontrowanie mojego następnego czaru”.",
+        "cannotAnswerSpells": "Tej karty nie można tu użyć do skontrowania czaru.",
         "mayPlayWrongly": "Ta karta może nie działać poprawnie.",
         "failed": "Nie udało się sprawdzić tej karty. Może nie działać poprawnie."
       }

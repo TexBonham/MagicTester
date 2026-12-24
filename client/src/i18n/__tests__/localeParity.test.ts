@@ -402,6 +402,13 @@ describe("locale parity", () => {
     }
   });
 
+  it("names_in_every_locale_the_event_to_choose_for_a_card_that_only_answers_spells", () => {
+    for (const locale of [SOURCE, ...locales]) {
+      const texts = load(locale, "game.json");
+      expect(texts["solo.events.check.onlyAnswersSpells"], locale).toContain(texts["solo.events.kinds.counterNextSpell"]);
+    }
+  });
+
   it("translates_each_takeback_toast_and_keeps_it_distinct_from_declined", () => {
     const source = load(SOURCE, "multiplayer.json");
     for (const locale of locales) {

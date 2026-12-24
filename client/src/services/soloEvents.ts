@@ -31,7 +31,8 @@ export const SOLO_EVENT_CARDS: Record<SoloEventKind, string> = {
   other: "",
 };
 
-const SOLO_EVENT_AIMS: Record<SoloEventKind, EventAim> = {
+/** What the card of each kind is aimed at. */
+export const SOLO_EVENT_AIMS: Record<SoloEventKind, EventAim> = {
   boardWipe: "BestTarget",
   removeCommander: "Commander",
   destroyArtifactOrEnchantment: "BestTarget",

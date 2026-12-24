@@ -39,6 +39,7 @@ use super::ability_utils::{
     chain_has_potential_target_sink, modal_spell_mode_abilities,
 };
 use super::engine_debug::{debug_card_entry_source, materialize_debug_card};
+use super::printed_cards::printed_ref_from_face;
 use super::{casting, coverage, layers, players, public_state, zones};
 
 /// The seat whose own turns the events count, and whose things they aim at.
@@ -57,31 +58,73 @@ pub enum EventCardCheck {
     /// Its target is a spell or ability on the stack, and an event on the
     /// opponent's own turn is cast while the stack is empty.
     OnlyAnswersSpells,
-    /// It has no spell as its target, and the event is to answer one.
+    /// The event is to answer a spell, and the card doesn't target one as it is
+    /// cast. It may still counter one in another way, such as a creature that
+    /// does so as it enters.
     CannotAnswerSpells,
 }
 
-pub fn check_event_card(db: &CardDatabase, name: &str, timing: EventTiming) -> EventCardCheck {
-    let Some(face) = db.get_face_by_name(name) else {
+pub fn check_event_card(
+    db: &CardDatabase,
+    name: &str,
+    aim: EventAim,
+    timing: EventTiming,
+) -> EventCardCheck {
+    let Some(front) = db.get_face_by_name(name) else {
         return EventCardCheck::Unknown;
     };
-    let wrong_timing = match timing {
-        EventTiming::OwnTurn => {
-            only_answers_spells(face).then_some(EventCardCheck::OnlyAnswersSpells)
-        }
-        EventTiming::InResponse => {
-            (!can_answer_spells(face)).then_some(EventCardCheck::CannotAnswerSpells)
-        }
-    };
-    if face.mana_cost == ManaCost::NoCost {
-        EventCardCheck::CannotBeCast
-    } else if let Some(wrong_timing) = wrong_timing {
-        wrong_timing
-    } else if !coverage::card_face_gaps(face).is_empty() {
-        EventCardCheck::MayPlayWrongly
-    } else {
-        EventCardCheck::Ready
+    if front.mana_cost == ManaCost::NoCost {
+        return EventCardCheck::CannotBeCast;
     }
+    match (face_that_fits(db, front, aim, timing), timing) {
+        (Some(face), _) if coverage::card_face_gaps(face).is_empty() => EventCardCheck::Ready,
+        (Some(_), _) => EventCardCheck::MayPlayWrongly,
+        (None, EventTiming::OwnTurn) => EventCardCheck::OnlyAnswersSpells,
+        (None, EventTiming::InResponse) => EventCardCheck::CannotAnswerSpells,
+    }
+}
+
+/// The face an event could be cast with at `timing`: the front one, or else the
+/// other one if [`face_to_cast`] would turn to it.
+fn face_that_fits<'a>(
+    db: &'a CardDatabase,
+    front: &'a CardFace,
+    aim: EventAim,
+    timing: EventTiming,
+) -> Option<&'a CardFace> {
+    let front_fits = match timing {
+        EventTiming::OwnTurn => !only_answers_spells(front),
+        EventTiming::InResponse => can_answer_spells(front),
+    };
+    if front_fits {
+        return Some(front);
+    }
+    other_castable_face(db, front).filter(|other| match (timing, aim) {
+        (EventTiming::OwnTurn, EventAim::BestTarget) => false,
+        (EventTiming::OwnTurn, EventAim::Commander) => {
+            spell_instructions(other).flatten().next().is_some() && !only_answers_spells(other)
+        }
+        (EventTiming::InResponse, EventAim::BestTarget | EventAim::Commander) => {
+            can_answer_spells(other)
+        }
+    })
+}
+
+/// The face that the caster of the card could choose instead of `front`. Asks
+/// the rule that offers this choice for a card in hand.
+fn other_castable_face<'a>(db: &'a CardDatabase, front: &CardFace) -> Option<&'a CardFace> {
+    let mut state = GameState::new_two_player(0);
+    let card = materialize_debug_card(
+        &mut state,
+        &debug_card_entry_source(db, front),
+        PLAYER,
+        None,
+        false,
+        DebugCardCreationKind::Card,
+        Zone::Hand,
+    );
+    casting::with_other_spell_face_chosen(&state, PLAYER, card)?;
+    db.get_other_face_by_printed_ref(&printed_ref_from_face(front)?)
 }
 
 /// The requested cards that can never be cast as events. Whoever starts a game
@@ -93,7 +136,7 @@ pub fn unplayable_event_cards(
     requests
         .iter()
         .filter(
-            |request| match check_event_card(db, &request.card, request.timing) {
+            |request| match check_event_card(db, &request.card, request.aim, request.timing) {
                 EventCardCheck::Ready | EventCardCheck::MayPlayWrongly => false,
                 EventCardCheck::Unknown
                 | EventCardCheck::CannotBeCast

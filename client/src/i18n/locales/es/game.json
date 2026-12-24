@@ -1487,8 +1487,8 @@
         "empty": "Indica una carta.",
         "unknown": "Ninguna carta se llama así.",
         "cannotBeCast": "Esta carta no se puede lanzar, así que no puede ser un evento.",
-        "onlyAnswersSpells": "Esta carta solo responde a un hechizo, así que no puede ser un evento.",
-        "cannotAnswerSpells": "Esta carta no puede responder a un hechizo.",
+        "onlyAnswersSpells": "Esta carta solo responde a un hechizo. Elige «Contrarrestar mi próximo hechizo» para ella.",
+        "cannotAnswerSpells": "Esta carta no se puede usar aquí para contrarrestar un hechizo.",
         "mayPlayWrongly": "Es posible que esta carta no funcione correctamente.",
         "failed": "No se ha podido comprobar esta carta. Es posible que no funcione correctamente."
       }

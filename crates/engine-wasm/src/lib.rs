@@ -74,7 +74,7 @@ use engine::types::interaction::{
 };
 use engine::types::mana::ManaCost;
 use engine::types::match_config::{MatchConfig, MatchType};
-use engine::types::scheduled_event::EventTiming;
+use engine::types::scheduled_event::{EventAim, EventTiming};
 use engine::types::{
     ActionRejection, ActionRejectionCode, GameAction, GameState, PlayerId, ReplayHeader, ReplayLog,
 };
@@ -1639,11 +1639,18 @@ pub fn canonical_card_names(names: JsValue) -> Result<JsValue, JsValue> {
     })
 }
 
-/// Whether the named card can be a scheduled event of a solo game that comes at
-/// `timing`, an `EventTiming`: an `EventCardCheck` as a plain string. Errors if
-/// the card database is not loaded or there is no such timing.
+/// Whether the named card can be a scheduled event of a solo game with this
+/// `aim`, an `EventAim`, and this `timing`, an `EventTiming`: an `EventCardCheck`
+/// as a plain string. Errors if the card database is not loaded or there is no
+/// such aim or timing.
 #[wasm_bindgen]
-pub fn check_scheduled_event_card(name: &str, timing: JsValue) -> Result<JsValue, JsValue> {
+pub fn check_scheduled_event_card(
+    name: &str,
+    aim: JsValue,
+    timing: JsValue,
+) -> Result<JsValue, JsValue> {
+    let aim: EventAim = serde_wasm_bindgen::from_value(aim)
+        .map_err(|e| JsValue::from_str(&format!("Invalid event aim: {e}")))?;
     let timing: EventTiming = serde_wasm_bindgen::from_value(timing)
         .map_err(|e| JsValue::from_str(&format!("Invalid event timing: {e}")))?;
     CARD_DB.with(|cell| {
@@ -1653,7 +1660,7 @@ pub fn check_scheduled_event_card(name: &str, timing: JsValue) -> Result<JsValue
                 "Card database not loaded. Call load_card_database first.",
             ));
         };
-        Ok(to_js(&check_event_card(db, name, timing)))
+        Ok(to_js(&check_event_card(db, name, aim, timing)))
     })
 }
 
@@ -15789,7 +15796,7 @@ mod deck_list_seat_validation_tests {
     use engine::types::format::ChallengeDeck;
     use engine::types::keywords::{CompanionCondition, Keyword};
     use engine::types::mana::ManaColor;
-    use engine::types::scheduled_event::{EventAim, ScheduledEventRequest};
+    use engine::types::scheduled_event::ScheduledEventRequest;
     use std::collections::BTreeMap;
 
     const LEGEND_A: &str = "Mono Legend A";

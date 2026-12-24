@@ -1487,8 +1487,8 @@
         "empty": "Gib eine Karte an.",
         "unknown": "Keine Karte heißt so.",
         "cannotBeCast": "Diese Karte kann nicht gewirkt werden und daher kein Ereignis sein.",
-        "onlyAnswersSpells": "Diese Karte antwortet nur auf einen Zauberspruch und kann daher kein Ereignis sein.",
-        "cannotAnswerSpells": "Diese Karte kann nicht auf einen Zauberspruch antworten.",
+        "onlyAnswersSpells": "Diese Karte antwortet nur auf einen Zauberspruch. Wähle für sie „Meinen nächsten Zauberspruch neutralisieren“.",
+        "cannotAnswerSpells": "Mit dieser Karte lässt sich hier kein Zauberspruch neutralisieren.",
         "mayPlayWrongly": "Diese Karte funktioniert möglicherweise nicht richtig.",
         "failed": "Diese Karte konnte nicht geprüft werden. Sie funktioniert möglicherweise nicht richtig."
       }

@@ -1487,8 +1487,8 @@
         "empty": "Indica una carta.",
         "unknown": "Nessuna carta ha questo nome.",
         "cannotBeCast": "Questa carta non può essere lanciata, quindi non può essere un evento.",
-        "onlyAnswersSpells": "Questa carta risponde solo a una magia, quindi non può essere un evento.",
-        "cannotAnswerSpells": "Questa carta non può rispondere a una magia.",
+        "onlyAnswersSpells": "Questa carta risponde solo a una magia. Scegli «Neutralizzare la mia prossima magia» per lei.",
+        "cannotAnswerSpells": "Questa carta non può essere usata qui per neutralizzare una magia.",
         "mayPlayWrongly": "Questa carta potrebbe non funzionare correttamente.",
         "failed": "Non è stato possibile verificare questa carta. Potrebbe non funzionare correttamente."
       }

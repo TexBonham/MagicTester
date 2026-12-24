@@ -2,13 +2,13 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { EventCardCheck, EventTiming } from "../../../adapter/types";
+import type { EventAim, EventCardCheck, EventTiming } from "../../../adapter/types";
 import { MAX_SOLO_EVENTS, saveSoloEvents, toScheduledEvents, type SoloEvent } from "../../../services/soloEvents";
 import { SoloPracticePanel } from "../SoloPracticePanel";
 
 /** Has every card but "Rath of God", and cannot play "Temporal Aperture" properly. */
 const engine = vi.hoisted(() => ({
-  query: vi.fn(async (_query: string, name: string, timing: EventTiming): Promise<EventCardCheck> => {
+  query: vi.fn(async (_query: string, name: string, _aim: EventAim, timing: EventTiming): Promise<EventCardCheck> => {
     if (timing === "InResponse") return name === "Counterspell" ? "Ready" : "CannotAnswerSpells";
     switch (name) {
       case "Rath of God":
@@ -247,7 +247,7 @@ describe("the check of an event's card", () => {
   it.each([
     ["Rath of God", "No card has this name."],
     ["Bojuka Bog", "This card can't be cast, so it can't be an event."],
-    ["Counterspell", "This card only answers a spell, so it can't be an event."],
+    ["Counterspell", "This card only answers a spell. Choose “Counter my next spell” for it."],
     ["", "Name a card."],
   ])("stops the start and says why on the row: %s", async (card, message) => {
     const { onStart } = await startWith(card);
@@ -269,8 +269,8 @@ describe("the check of an event's card", () => {
 
     await nameCard(rows()[0], "Wrath of God");
 
-    expect(await within(rows()[0]).findByText("This card can't answer a spell.")).toBeInTheDocument();
-    expect(cardOf(rows()[0])).toHaveAccessibleDescription("This card can't answer a spell.");
+    expect(await within(rows()[0]).findByText("This card can't be used here to counter a spell.")).toBeInTheDocument();
+    expect(cardOf(rows()[0])).toHaveAccessibleDescription("This card can't be used here to counter a spell.");
     expect(start()).toBeDisabled();
     expect(start()).toHaveTextContent("Start Practice");
   });

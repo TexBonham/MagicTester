@@ -1889,8 +1889,8 @@
         "empty": "请输入一张牌的名称。",
         "unknown": "没有这个名称的牌。",
         "cannotBeCast": "这张牌无法施放，因此不能作为事件。",
-        "onlyAnswersSpells": "这张牌只能用来响应咒语，因此不能作为事件。",
-        "cannotAnswerSpells": "这张牌不能用来响应咒语。",
+        "onlyAnswersSpells": "这张牌只能用来响应咒语。请为它选择“反击我的下一个咒语”。",
+        "cannotAnswerSpells": "在这里不能用这张牌来反击咒语。",
         "mayPlayWrongly": "这张牌可能无法正常运作。",
         "failed": "无法检查这张牌。它可能无法正常运作。"
       }
