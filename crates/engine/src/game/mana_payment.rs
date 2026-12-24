@@ -5469,6 +5469,61 @@ mod tests {
     use crate::types::mana::{KickerStatus, ManaColor, ManaRestriction, SpellMeta};
     use crate::types::zones::Zone;
 
+    /// A Signet's `{1}` and a filter land's `{W/U}`, paid while an outer cost is
+    /// still owed: the color that the outer cost needs is spent last, whatever
+    /// the hand would like, and the hand decides between the others.
+    #[test]
+    fn a_payment_keeps_what_the_outer_cost_needs_before_what_the_hand_would_like() {
+        use ManaType::{Blue, White};
+        let costs = [
+            ManaCost::generic(1),
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::WhiteBlue],
+                generic: 0,
+            },
+        ];
+        // The pool, {W} and {U} that the outer cost needs, {W} and {U} that the
+        // hand would like, and the color to spend.
+        let rows: [(&[ManaType], [u32; 2], [u32; 2], ManaType); 6] = [
+            (&[White, Blue], [2, 0], [0, 9], Blue),
+            (&[White, Blue], [0, 2], [9, 0], White),
+            (&[White, Blue], [0, 0], [1, 0], Blue),
+            (&[White, Blue], [0, 0], [0, 1], White),
+            (&[White, Blue], [1, 1], [1, 0], Blue),
+            // One white mana is more than the outer cost needs; blue is not.
+            (&[White, White, White, Blue], [2, 1], [9, 0], White),
+        ];
+        for cost in &costs {
+            for (colors, outer_cost, hand, spent) in rows {
+                let pool: ManaPool = colors
+                    .iter()
+                    .map(|&color| ManaUnit::new(color, ObjectId(0), false, Vec::new()))
+                    .collect();
+                let wubrg = |[white, blue]: [u32; 2]| [white, blue, 0, 0, 0];
+                let (units, _) = select_mana_payment_with_life_budget(
+                    &pool,
+                    cost,
+                    Some(&ColorsToKeep {
+                        outer_cost: wubrg(outer_cost),
+                        hand: wubrg(hand),
+                    }),
+                    Some(&PaymentContext::Effect),
+                    None,
+                    None,
+                    crate::types::mana::LifePaymentColors::EMPTY,
+                    &[],
+                    None,
+                )
+                .expect("the pool covers one mana");
+                assert_eq!(
+                    units.iter().map(|unit| unit.color).collect::<Vec<_>>(),
+                    [spent],
+                    "{cost:?} from {colors:?}, outer cost needs {outer_cost:?}, hand wants {hand:?}"
+                );
+            }
+        }
+    }
+
     /// The building-block predicate must classify each shape the parser can produce.
     /// Generic + colored + snow + free `X` (pre-concretization sentinel) are all
     /// resolvable by `pay_mana_cost` without player input; hybrid and Phyrexian
