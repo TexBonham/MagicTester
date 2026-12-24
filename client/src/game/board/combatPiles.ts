@@ -33,19 +33,17 @@ export function useAttackAssignments(): AttackAssignments {
 }
 
 /**
- * Splits every pile whose members do not all do the same in the attack: some
- * stay back, or they attack different targets. The parts take the pile's place,
- * each in the order of its members; a pile that does one thing stays the same object.
+ * Splits every pile whose members do not all belong to the same part. The parts take the pile's place, each in the
+ * order of its members; a pile that is all one part stays the same object.
  */
-export function splitCombatPiles(
+export function splitPiles(
   groups: readonly GroupedPermanent[],
-  assignments: AttackAssignments,
+  partOf: (id: ObjectId) => string,
 ): GroupedPermanent[] {
   return groups.flatMap((group) => {
     const parts = new Map<string, ObjectId[]>();
     for (const id of group.ids) {
-      const target = assignments.get(id);
-      const part = target === undefined ? "stays" : target === null ? "open" : attackTargetKey(target);
+      const part = partOf(id);
       const members = parts.get(part);
       if (members) members.push(id);
       else parts.set(part, [id]);
@@ -57,5 +55,16 @@ export function splitCombatPiles(
       count: ids.length,
       representative: { ...group.representative, id: ids[0] },
     }));
+  });
+}
+
+/** Splits every pile whose members do not all do the same in the attack: some stay back, or they attack different targets. */
+export function splitCombatPiles(
+  groups: readonly GroupedPermanent[],
+  assignments: AttackAssignments,
+): GroupedPermanent[] {
+  return splitPiles(groups, (id) => {
+    const target = assignments.get(id);
+    return target === undefined ? "stays" : target === null ? "open" : attackTargetKey(target);
   });
 }

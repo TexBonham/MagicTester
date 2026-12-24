@@ -359,7 +359,7 @@ interface UiStoreState {
   attackAim: AttackTarget | null;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
-   *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
+   *  can also read it (`usePilePicker`), which local
    *  state cannot reach. Reset by `clearCombatSelection`. */
   pendingBlocker: ObjectId | null;
   /** CR 702.22c: attacking bands declared this combat (each inner array is one

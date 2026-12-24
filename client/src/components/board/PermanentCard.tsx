@@ -9,7 +9,7 @@ import type { GameObject, Keyword, ObjectId } from "../../adapter/types.ts";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
 import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePermanentActivation } from "../../game/board/usePermanentActivation.ts";
-import { canPickBlocker, useBlockDraft } from "../../game/choiceDraft.ts";
+import { canPickBlocker } from "../../game/choiceDraft.ts";
 import {
   ATTACHMENT_CONTROL_ATTRIBUTE,
   retainTouchTracking,
@@ -22,7 +22,6 @@ import { CardImage } from "../card/CardImage.tsx";
 import { PTBox } from "./PTBox.tsx";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
-import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
@@ -397,7 +396,6 @@ export const PermanentCard = memo(function PermanentCard({
   pileAttack = "advancing",
 }: PermanentCardProps) {
   const { t } = useTranslation("game");
-  const isMobile = useIsMobile();
   const playerId = usePlayerId();
   // The seat whose area the board renders at the bottom — the layout's own
   // authority (GameBoard). It differs from the local seat while this client
@@ -496,7 +494,6 @@ export const PermanentCard = memo(function PermanentCard({
   const debugHighlightedObjectId = useUiStore((s) => s.debugHighlightedObjectId);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const { offer: blockOffer, assignments: draftBlockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
@@ -525,8 +522,9 @@ export const PermanentCard = memo(function PermanentCard({
   const isValidTarget = validTargetObjectIds.has(objectId);
   const isValidAttacker = validAttackerIds.has(objectId);
   // A collapsed pile lights up for the member its click acts through.
-  const { activate, actsThrough, boardChoice, attachmentsActionable, showAttachmentFan } =
+  const { activate, actsThrough, boardChoice, attachmentsActionable, showAttachmentFan, blockDraft, isMobile } =
     usePermanentActivation(objectId, { pileIds: coveredIds, onPrimaryClickOverride });
+  const { offer: blockOffer, assignments: draftBlockerAssignments, canAct: canActForWaitingState } = blockDraft;
   const isActivatable = activatableObjectIds.has(actsThrough) || manaTappableObjectIds.has(actsThrough);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const isSelectableForManaCost = selectableManaCostCreatureIds.has(objectId);

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ManaColor } from "../../../adapter/types";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
-import { EDGE, tileColors } from "../tableTheme";
+import { EDGE, PIP_GROUND, tileColors, UNPLAYABLE_OPACITY } from "../tableTheme";
 
 const rgb = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255);
 /** WCAG's relative luminance of a `#rrggbb` color. */
@@ -14,6 +14,12 @@ function luminance(hex: string): number {
 function contrast(a: string, b: string): number {
   const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (light + 0.05) / (dark + 0.05);
+}
+
+/** What a color looks like at `opacity` over a ground. */
+function over(hex: string, ground: string, opacity: number): string {
+  const [front, back] = [rgb(hex), rgb(ground)];
+  return `#${front.map((part, at) => Math.round((part * opacity + back[at] * (1 - opacity)) * 255).toString(16).padStart(2, "0")).join("")}`;
 }
 
 const card = (...color: ManaColor[]) => gameObjectFactory.creature().build({ color });
@@ -77,5 +83,19 @@ describe("the view's own colors", () => {
       for (const ground of GROUNDS) expect(contrast(edge, TOKENS[ground])).toBeGreaterThanOrEqual(4.5);
       expect(contrast(TOKENS.page, edge)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it.each(Object.entries(TILES))("%s: a card of the hand that can't be played now is faded, and can still be read", (_kind, object) => {
+    const { paper, ink } = tileColors(object);
+    const faded = (hex: string) => over(hex, TOKENS.page, UNPLAYABLE_OPACITY);
+
+    expect(contrast(faded(ink), faded(paper))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(Object.entries(PIP_GROUND))("%s: the sign on a cost can be read, faded too", (_sign, ground) => {
+    const faded = (hex: string) => over(hex, TOKENS.page, UNPLAYABLE_OPACITY);
+
+    expect(contrast(TOKENS.page, ground)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(faded(TOKENS.page), faded(ground))).toBeGreaterThanOrEqual(4.5);
   });
 });

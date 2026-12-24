@@ -45,6 +45,29 @@ const FULL_FROM_HEIGHT = 840;
 
 const FULL = { page: 10, line: 44, lineGap: 4, gap: 8, hand: 150, tileGap: 10, rowPad: 7, rowGap: 6 };
 const LOW = { page: 8, line: 40, lineGap: 4, gap: 6, hand: 112, tileGap: 8, rowPad: 5, rowGap: 4 };
+/** Inside a card: above its name, the name's room, and the line with the state and the numbers. The picture has the rest. */
+export const TILE_INSIDE: Record<TableDensity, { top: number; name: number; foot: number }> = {
+  full: { top: 3, name: 34, foot: 25 },
+  low: { top: 2, name: 32, foot: 22 },
+  plain: { top: 0, name: 30, foot: 22 },
+};
+
+/** How much of a card's picture there is room for. A word such as "to Opponent 1" is written on a tall one. */
+export type TilePicture = "tall" | "low" | "none";
+const TALL_FROM = 20;
+
+export function tilePicture({ density, tile }: Pick<TableSizes, "density" | "tile">): TilePicture {
+  if (density === "plain") return "none";
+  const { name, foot } = TILE_INSIDE[density];
+  return tile - TILE_EDGES - name - foot >= TALL_FROM ? "tall" : "low";
+}
+const TILE_EDGES = 4;
+
+/** The width of the rows at this width of the window. */
+export function rowsWidth(windowWidth: number, page: number): number {
+  return windowWidth - 2 * page - SIDE_GAP - SIDE_WIDTH;
+}
+
 const FULL_TILE = 88;
 const LOW_TILE = { min: 72, max: 84 };
 const PLAIN_TILE = 56;
@@ -53,7 +76,7 @@ type Frame = typeof FULL;
 
 /** The lines that a row of piles takes at this width. An empty row still takes one. */
 function linesOf(piles: number, { page, tileGap }: Frame, width: number): number {
-  const room = width - 2 * page - SIDE_GAP - SIDE_WIDTH - ROW_NAME_WIDTH - 2 * ROW_SIDE_GAP;
+  const room = rowsWidth(width, page) - ROW_NAME_WIDTH - 2 * ROW_SIDE_GAP;
   const perLine = Math.max(1, Math.floor((room + tileGap) / (TILE_WIDTH + tileGap)));
   return Math.max(1, Math.ceil(piles / perLine));
 }

@@ -34,6 +34,12 @@ export function tileColors({ tapped, color, card_types }: GameObject): TileColor
   return card_types.core_types.includes("Land") ? LAND : COLORLESS;
 }
 
+/** The grounds of the signs of a mana cost; `C` for every other kind of mana, and for a number. */
+export const PIP_GROUND = { W: "#efe6c2", U: "#8fc3ec", B: "#b9aecb", R: "#f0a08f", G: "#8fd0a0", C: "#cfd6dd" };
+
+/** How much of a card in hand shows that can't be played now. */
+export const UNPLAYABLE_OPACITY = 0.7;
+
 /** Usable: the player can use it now. Aimed: a spell or a choice is about it. Attacking: it attacks or is attacked.
  *  An edge never stands alone: the same is said in a word on the card, or in the button's name. */
 export const EDGE: Record<"usable" | "aimed" | "attacking", string> = {
@@ -52,3 +58,8 @@ export const TOOL_BUTTON =
 
 /** How a control that both views have is drawn: as a chip among the classic board's others, or as such a tool. */
 export type ToolLook = "chip" | "tool";
+
+/** The size of a card's name: a little smaller where it has more than `fits` letters, so that it still takes two lines. */
+export function nameType(name: string, fits: number): string {
+  return name.length > fits ? "text-[13px]/[15px] tracking-tight" : "text-sm/[15px]";
+}

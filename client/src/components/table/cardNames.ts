@@ -2,20 +2,16 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
-import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { publicName } from "../../viewmodel/cardProps.ts";
+import { useTileWords } from "./tileWords.ts";
 
-/** The names of cards in the player's language, each once, in the given order. */
+/** What the table calls these cards, each name once, in the given order. */
 export function useCardNames(): (ids: readonly ObjectId[]) => string[] {
   const objects = useGameStore((s) => s.gameState?.objects);
-  const localized = useCardNameLocalizer();
+  const { nameOf } = useTileWords();
   return useCallback(
-    (ids) => [...new Set(ids.flatMap((id) => {
-      const object = objects?.[id];
-      return object ? [localized(publicName(object))] : [];
-    }))],
-    [localized, objects],
+    (ids) => [...new Set(ids.flatMap((id) => (objects?.[id] ? [nameOf(objects[id])] : [])))],
+    [nameOf, objects],
   );
 }
 
