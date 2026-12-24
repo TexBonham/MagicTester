@@ -5,11 +5,14 @@
  * The games run on the path a solo game really takes: an owned local engine (`goldfishEngine`), the
  * store, the dispatch pipeline, the Director's clock, the automatic passes and the AI seat.
  */
+import { act, cleanup, render } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction, GameEvent, GameState } from "../../adapter/types";
+import type { GameAction, GameEvent, GameState, InteractionSubmission } from "../../adapter/types";
 import { audioManager } from "../../audio/AudioManager";
 import { defaultPacingMultipliers } from "../../animation/types";
+import { AnimationOverlay } from "../../components/animation/AnimationOverlay";
 import { useAnimationStore } from "../../stores/animationStore";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
@@ -20,8 +23,8 @@ import { CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, OPPONENT, goldfishEngine } from ".
 import { resetStackThroughput } from "../../utils/stackThroughput";
 import { createGameLoopController, type GameLoopController } from "../controllers/gameLoopController";
 import {
-  abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, dispatchAiActionProposal, isDispatchIdle,
-  undoLastAction,
+  abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, dispatchAiActionProposal, dispatchInteraction,
+  isDispatchIdle, undoLastAction,
 } from "../dispatch";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
@@ -64,7 +67,7 @@ function board(): GameState {
 }
 
 const tokensOn = (state: GameState) => state.battlefield.filter((id) => id >= FIRST_TOKEN).length;
-const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms).then(() => undefined));
 /** How often the engine was sent this action. */
 const sent = (action: GameAction) => engine.mutateLocal.mock.calls
   .filter(([{ command }]) => command.kind === "action" && JSON.stringify(command.action) === JSON.stringify(action)).length;
@@ -142,12 +145,14 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   loop?.dispose();
   loop = undefined;
   abandonPendingDispatches();
   useGameStore.getState().reset();
   useAnimationStore.getState().clearQueue();
   useUiStore.getState().resetTurnBanner();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -281,6 +286,50 @@ describe.each([
   });
 
   it.each([
+    ["the store", (action: GameAction) => useGameStore.getState().dispatch(action)],
+    ["an engine-authored prompt", () => dispatchInteraction(
+      { interactionId: "prompt", response: { type: "number", data: { value: 1 } } } as InteractionSubmission,
+    )],
+  ])("does the same when a dialog answers through %s", async (_what, answer) => {
+    await startGame({ solo });
+    plays(4, lifeLoss(1), turnedOver(1));
+    const first = dispatchActionWithOutcome(USE_CRYSTAL_BALL);
+    await wait(20);
+    const shown: number[] = [];
+    const stop = useGameStore.subscribe(({ gameState }, previous) => {
+      if (gameState && gameState !== previous.gameState) shown.push(gameState.turn_number);
+    });
+    const reads = engine.adapter.getSnapshot.mock.calls.length;
+
+    plays(5);
+    const answered = answer(USE_CRYSTAL_BALL_AGAIN);
+    await wait(0);
+    stop();
+
+    await answered;
+    await expect(first).resolves.toEqual({ status: "applied" });
+    expect(shown).toEqual([4, 5]);
+    expect(isDispatchIdle()).toBe(true);
+    // The two boards came with their answers: the engine did not have to be asked again.
+    expect(engine.adapter.getSnapshot.mock.calls.length).toBe(reads);
+    await wait(10_000);
+    expect(board().turn_number).toBe(5);
+  });
+
+  it("sends two answers from dialogs in the order they were given", async () => {
+    await startGame({ solo });
+    plays(4, lifeLoss(1));
+    void dispatchAction(USE_CRYSTAL_BALL);
+    await wait(20);
+
+    const answers = [USE_CRYSTAL_BALL_AGAIN, PLAY_FOREST].map((action) => useGameStore.getState().dispatch(action));
+    await wait(0);
+    await Promise.all(answers);
+    expect(engine.mutateLocal.mock.calls.slice(-2).map(([{ command }]) => command.kind === "action" && command.action))
+      .toEqual([USE_CRYSTAL_BALL_AGAIN, PLAY_FOREST]);
+  });
+
+  it.each([
     ["an automatic pass", () => dispatchAction(PASS, HUMAN, { automated: true })],
     ["a setting", () => dispatchAction(STOPS)],
     ["an opponent's step", () => dispatchAiActionProposal({
@@ -346,7 +395,13 @@ describe("Undo pressed while an action still plays", () => {
 });
 
 describe("what one action sets off in solo practice", () => {
-  it("a land with six Scute Swarms is over in half a second, with every token, sound and board in order", async () => {
+  it.each([
+    ["", { overlay: false, reduced: false }],
+    [" with the overlay on the page", { overlay: true, reduced: false }],
+    [" with reduced motion", { overlay: true, reduced: true }],
+  ])("a land with six Scute Swarms is over in half a second, with every token, sound and board in order%s", async (_how, { overlay, reduced }) => {
+    if (reduced) vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }));
+    if (overlay) render(<AnimationOverlay containerRef={createRef<HTMLDivElement>()} />);
     await startGame({ withLoop: true });
     const heard = listen();
     const tokens: number[] = [];
@@ -415,6 +470,25 @@ describe("what one action sets off in solo practice", () => {
       void dispatchAction(USE_CRYSTAL_BALL);
       expect(await timeUntil(() => board().turn_number === turn)).toBeGreaterThanOrEqual(295);
     }
+  });
+
+  it.each([
+    ["the store", (action: GameAction) => useGameStore.getState().dispatch(action)],
+    ["an engine-authored prompt", () => dispatchInteraction(
+      { interactionId: "prompt", response: { type: "number", data: { value: 1 } } } as InteractionSubmission,
+    )],
+  ])("so has a dialog's answer through %s, for the triggers that follow it", async (_what, answer) => {
+    await startGame({ withLoop: true });
+    plays(4, lifeLoss(1), lifeLoss(1), lifeLoss(1));
+    void dispatchAction(USE_CRYSTAL_BALL);
+    await timeUntil(() => board().turn_number === 4);
+
+    landfallNext();
+    for (let index = 0; index < SWARMS; index += 1) resolvesTokenNext(index);
+    void answer(PLAY_FOREST);
+    const elapsed = await timeUntil(() => tokensOn(board()) === SWARMS);
+    expect(elapsed).toBeLessThanOrEqual(500);
+    expect(elapsed).toBeGreaterThan(200);
   });
 
   it("passing the turn shows the opponent's turn, the draw and the banners within the half second", async () => {

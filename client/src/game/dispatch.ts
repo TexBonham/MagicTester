@@ -64,7 +64,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
-import { isQuickPace, playWithinQuickWait, renewQuickWait } from "./quickWait";
+import { answerPastQueue, isQuickPace, playWithinQuickWait, renewQuickWait, setEarlierFinisher } from "./quickWait";
 import { isLibraryLook, isUndoable, sawHiddenCards } from "./undoPolicy";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
@@ -612,6 +612,18 @@ async function present(input: DirectorInput): Promise<void> {
     await director.play(input);
   }
 }
+
+/** The board of what a dialog's answer ended commits in the microtasks that follow, so by the next task it
+ *  is shown. An answer given in the meantime waits too, so that the two keep their order. */
+let earlierShown: Promise<void> | undefined;
+setEarlierFinisher(() => {
+  if (useAnimationStore.getState().activeStep !== null) {
+    director.finish();
+    earlierShown = new Promise<void>((resolve) => { setTimeout(resolve, 0); })
+      .then(() => { earlierShown = undefined; });
+  }
+  return earlierShown;
+});
 
 /** A queued action selected at a position whose publication was refused. */
 function selectedPositionRefused(next: PendingLocalAction): boolean {
@@ -1605,6 +1617,8 @@ export async function dispatchInteraction(
   submission: InteractionSubmission,
   actor: number = getPlayerId(),
 ): Promise<{ status: "applied" | "stale" }> {
+  const finished = answerPastQueue();
+  if (finished) await finished;
   const { adapter, gameState, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = useGameStore.getState();
   const engineRecovering = isEngineRecovering(useGameStore.getState());
   if (!adapter || !gameState || gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
@@ -1616,9 +1630,6 @@ export async function dispatchInteraction(
     return { status: "stale" };
   }
 
-  // An answer is a decision like those of `admitAction`, although it goes to the engine at once.
-  director.finish();
-  renewQuickWait();
   const generation = dispatchGeneration;
   const session: BoundGameSession = { adapter, generation: gameSessionGeneration };
   // The claim the request is sent under: a lost-state report that outlives a

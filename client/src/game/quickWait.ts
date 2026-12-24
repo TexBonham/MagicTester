@@ -16,8 +16,9 @@ const WAIT_END_MS = 500;
 /** The least a presentation is given. With less than this left, the rest is shown as at Instant. */
 const LEAST_MS = 50;
 
-/** How long the player has waited for presentations since their last action. */
-let waitedMs = 0;
+/** The time spent on presentations since the player's last action. Each action has a record of its own,
+ *  so that a presentation it ended early is not counted against what it sets off. */
+let wait = { spentMs: 0 };
 
 /** Whether the game goes at the quick pace: solo practice, with the pacing sliders where they were. */
 export function isQuickPace(soloPractice: boolean): boolean {
@@ -26,7 +27,24 @@ export function isQuickPace(soloPractice: boolean): boolean {
 
 /** The player has acted: what this sets off has a wait of its own. */
 export function renewQuickWait(): void {
-  waitedMs = 0;
+  wait = { spentMs: 0 };
+}
+
+let finishEarlier: () => Promise<void> | undefined = () => undefined;
+
+/** Registered by the dispatch pipeline, which the game store cannot import. */
+export function setEarlierFinisher(finisher: () => Promise<void> | undefined): void {
+  finishEarlier = finisher;
+}
+
+/**
+ * The player answers a dialog, and the answer goes to the engine past the dispatch queue. What still
+ * plays of an earlier action ends here as it does for a queued click, and the promise, returned only
+ * then, settles once the board of that action is shown.
+ */
+export function answerPastQueue(): Promise<void> | undefined {
+  renewQuickWait();
+  return finishEarlier();
 }
 
 /**
@@ -37,12 +55,13 @@ export async function playWithinQuickWait(
   stackLength: number,
   play: (limit: PlayLimit) => Promise<void>,
 ): Promise<void> {
-  const leftMs = WAIT_MS - waitedMs;
+  const current = wait;
+  const leftMs = WAIT_MS - current.spentMs;
   const fitMs = leftMs < LEAST_MS ? 0 : Math.max(LEAST_MS, leftMs / (stackLength + 1));
   const startedAt = performance.now();
   try {
-    await play({ fitMs, endMs: WAIT_END_MS - waitedMs });
+    await play({ fitMs, endMs: WAIT_END_MS - current.spentMs });
   } finally {
-    waitedMs += performance.now() - startedAt;
+    current.spentMs += performance.now() - startedAt;
   }
 }
