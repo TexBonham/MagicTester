@@ -304,6 +304,16 @@ fn best_target(
     contract: &AiDecisionContract,
     event: &EventCast,
 ) -> Option<GameAction> {
+    let no_target = || {
+        accepted(state, contract, |action| {
+            matches!(action, GameAction::ChooseTarget { target: None })
+        })
+    };
+    if has_the_target_it_pays_for(state, event.card) {
+        if let Some(enough) = no_target() {
+            return Some(enough);
+        }
+    }
     let worth = |action: &GameAction| match action {
         GameAction::ChooseTarget {
             target: Some(TargetRef::Object(id)),
@@ -331,11 +341,21 @@ fn best_target(
         .rev()
         .find(|(_, candidate)| legality.accepts(state, candidate))
         .map(|(_, candidate)| candidate.action.clone())
-        .or_else(|| {
-            accepted(state, contract, |action| {
-                matches!(action, GameAction::ChooseTarget { target: None })
-            })
-        })
+        .or_else(no_target)
+}
+
+/// Whether the spell has a target and would cost more with another one (Strive,
+/// Fireball). The event brings the mana for one. The caster would pay for more
+/// with its own lands, or, without enough of them, take the spell back each turn.
+fn has_the_target_it_pays_for(state: &GameState, card: ObjectId) -> bool {
+    let WaitingFor::TargetSelection { selection, .. } = &state.waiting_for else {
+        return false;
+    };
+    selection.selected_slots.iter().any(Option::is_some)
+        && state
+            .objects
+            .get(&card)
+            .is_some_and(|object| object.strive_cost.is_some())
 }
 
 /// What an event leaves to the Medium bot: useful modes, and answers that go
@@ -746,6 +766,24 @@ mod tests {
         };
         assert_eq!(crush(&["Sol Ring"]), Zone::Battlefield);
         assert_eq!(crush(&["Sol Ring", "Skullclamp"]), Zone::Battlefield);
+    }
+
+    /// Silence the Believers: "Exile any number of target creatures", and each one after the
+    /// first costs {2}{B} more. The event brings the mana for one.
+    #[test]
+    fn it_takes_one_target_if_the_others_cost_more() {
+        let mut scenario = table();
+        let bears = permanent(&mut scenario, P0, "Grizzly Bears");
+        let arbor = permanent(&mut scenario, P0, "Dryad Arbor");
+        let dreadmaw = permanent(&mut scenario, P0, "Colossal Dreadmaw");
+        let mut runner = start(scenario, 1, "Silence the Believers", EventAim::BestTarget);
+
+        let_it_resolve(&mut runner);
+        assert_eq!(
+            zones(&runner, [dreadmaw, bears, arbor]),
+            [Zone::Exile, Zone::Battlefield, Zone::Battlefield]
+        );
+        assert_eq!(floating_mana(&runner), 0);
     }
 
     /// Seven Islands make both ways to cast it possible.

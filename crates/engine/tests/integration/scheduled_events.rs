@@ -536,6 +536,33 @@ fn it_waits_when_only_a_wasted_cast_is_possible() {
     assert_eq!(wasted, [""; 0]);
 }
 
+/// These choose a target only while they resolve, by a "when you do", if at all. The event has
+/// no reason to wait for one, unless nothing but the commander will do.
+#[test]
+fn it_does_not_wait_for_a_target_that_is_chosen_later() {
+    let cards = [
+        "Foray of Orcs",
+        "Glacial Dragonhunt",
+        "Hypothesizzle",
+        "Calibrated Blast",
+    ];
+    let cast = dealt_cards(&cards, |card| {
+        let mut scenario = table(2);
+        scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+        let mut runner = start(scenario, &[event(1, card, EventAim::BestTarget)]);
+        to_main_phase_of(&mut runner, P1);
+        runner
+    });
+    assert_eq!(cast, cards);
+
+    let against_hexproof = dealt_cards(&cards, |card| {
+        aimed_at_the_commander(card, |captain| {
+            captain.hexproof();
+        })
+    });
+    assert_eq!(against_hexproof, [""; 0]);
+}
+
 #[test]
 fn the_modes_that_reach_the_commander_are_known() {
     let runner = aimed_at_the_commander("Izzet Charm", |_| {});

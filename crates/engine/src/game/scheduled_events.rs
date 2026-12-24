@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::analysis::deck_signals::ability_chain::collect_chain_effects;
 use crate::database::CardDatabase;
-use crate::types::ability::{AbilityKind, Effect, TargetFilter, TargetRef};
+use crate::types::ability::{AbilityKind, Effect, ResolvedAbility, TargetFilter, TargetRef};
 use crate::types::actions::{AlternativeCastDecision, DebugCardCreationKind};
 use crate::types::card::CardFace;
 use crate::types::game_state::{
@@ -707,8 +707,7 @@ fn reach_of(state: &GameState, caster: PlayerId, card: ObjectId, mark: Mark, x: 
             }
             match build_target_slots(state, &ability) {
                 Ok(slots) if any_slot_fits(state, &slots, mark) => Reach::Hits,
-                // "Up to two targets" has no slots either while there is nothing to target.
-                Ok(slots) if slots.is_empty() && !chain_has_potential_target_sink(&ability) => {
+                Ok(slots) if slots.is_empty() && !lacks_targets(&ability, mark) => {
                     Reach::Untargeted
                 }
                 // An error means that a target it needs doesn't exist.
@@ -716,6 +715,24 @@ fn reach_of(state: &GameState, caster: PlayerId, card: ObjectId, mark: Mark, x: 
             }
         })
         .collect()
+}
+
+/// Whether an `ability` that asks for no target now does have targets: "up to two
+/// targets" while there is nothing to target or, if only one thing will do, a
+/// target that is chosen later, by a "when you do".
+fn lacks_targets(ability: &ResolvedAbility, mark: Mark) -> bool {
+    match mark {
+        Mark::Anything => can_do_without_targets(ability),
+        Mark::Commander | Mark::Spell(_) => chain_has_potential_target_sink(ability),
+    }
+}
+
+/// Whether some instruction of `ability` has targets but may be left without.
+fn can_do_without_targets(ability: &ResolvedAbility) -> bool {
+    (ability.targeting_is_optional() && chain_has_potential_target_sink(ability))
+        || ability
+            .child_links()
+            .any(|(_, child)| can_do_without_targets(child))
 }
 
 fn any_slot_fits(state: &GameState, slots: &[TargetSelectionSlot], mark: Mark) -> bool {

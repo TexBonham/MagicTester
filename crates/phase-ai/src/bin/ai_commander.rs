@@ -1688,7 +1688,7 @@ fn event_outcome(state: &GameState, event: &ScheduledEvent) -> String {
         EventStage::Waiting {
             last_tried_turn: None,
         } if own_turns <= event.after_turn => {
-            format!("waiting: the game ended on turn {own_turns}")
+            format!("waiting: the game ended with P0's turn {own_turns}")
         }
         EventStage::Waiting {
             last_tried_turn: None,

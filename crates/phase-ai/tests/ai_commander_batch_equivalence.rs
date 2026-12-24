@@ -850,6 +850,26 @@ fn events_that_cannot_be_cast_stop_the_run_with_their_names() {
 }
 
 #[test]
+fn events_that_wait_say_why() {
+    let table = EventTable::new("events_waiting");
+    // Nobody casts the commander, so there is nothing for the second one to hit.
+    let output = table.play(Some(serde_json::json!([
+        { "after_turn": 99, "card": "Test Sorcery" },
+        { "after_turn": 2, "card": "Test Sorcery", "aim": "Commander" },
+    ])));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in [
+        "Event after turn 99: Test Sorcery: waiting: the game ended with P0's turn ",
+        "Event after turn 2: Test Sorcery: waiting: it couldn't be cast, or had nothing to hit",
+    ] {
+        assert!(
+            stdout.lines().any(|printed| printed.starts_with(line)),
+            "{line}\n{stdout}"
+        );
+    }
+}
+
+#[test]
 fn events_are_the_only_difference_in_the_output() {
     let table = EventTable::new("events_output");
     let text = |events| {
