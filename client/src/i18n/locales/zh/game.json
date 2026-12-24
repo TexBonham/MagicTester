@@ -2080,6 +2080,7 @@
         "cantAttack": "不能攻击",
         "cantBlock": "不能阻挡",
         "cantAttackTarget": "不能攻击{{name}}",
+        "cantAttackTargetShort": "{{name}}不可",
         "phasedOut": "已跨离",
         "on": "结附于{{name}}",
         "onYou": "结附于你",

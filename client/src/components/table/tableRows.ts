@@ -1,4 +1,5 @@
-import type { CombatReadyView, GameObject, GameState, ObjectCounterDisplay, ObjectId, PlayerId } from "../../adapter/types.ts";
+import type { AttachTarget, CombatReadyView, GameObject, GameState, ObjectCounterDisplay, ObjectId, PlayerId } from "../../adapter/types.ts";
+import { splitPiles } from "../../game/board/combatPiles.ts";
 import { groupByName, type GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 
 /** A player's permanents in the order in which they came, and what else decides which of them are equal. */
@@ -35,13 +36,17 @@ function ranked(objects: readonly GameObject[], rank: (object: GameObject) => nu
 /** Whether it shows that a creature is new. It does until the player's attack is over: a new creature can block. */
 export type Arrivals = "shown" | "hidden";
 
-/** Equal cards as piles. Cards that are phased out are never in one pile with others. */
+const hostKey = (host: AttachTarget | null | undefined) => (host ? `${host.type} ${host.data}` : "");
+
+/** Equal cards as piles. Cards that are phased out are never in one pile with others, nor are cards on different hosts. */
 export function pilesOf(view: BoardView, objects: readonly GameObject[], arrivals: Arrivals): GroupedPermanent[] {
   const alike = arrivals === "shown" ? objects : objects.map((object) => ({ ...object, has_summoning_sickness: false }));
-  return [false, true].flatMap((out) => groupByName(
+  const piles = [false, true].flatMap((out) => groupByName(
     alike.filter((object) => isPhasedOut(object) === out),
     view.ringBearers, view.unbounded, view.counterDisplay, view.showOwnerPrintings,
   ));
+  const hosts = new Map(objects.map(({ id, attached_to }) => [id, hostKey(attached_to)]));
+  return splitPiles(piles, (id) => hosts.get(id) ?? "");
 }
 
 export interface TableRows {

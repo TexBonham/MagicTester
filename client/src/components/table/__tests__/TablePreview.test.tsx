@@ -150,6 +150,22 @@ describe("what it says beside the card", () => {
     expect(facts()).toEqual(["Your ability", "Investigate."]);
   });
 
+  it("says in full which opponent a creature can't attack", () => {
+    const target = (data: number) => ({ type: "Player" as const, data });
+    act(() => { useUiStore.getState().setCombatMode("attackers"); useUiStore.getState().setAttackAim(target(2)); });
+    show(GAME.declareAttackers({
+      player: 0, valid_attacker_ids: [OMNATH.id, TRACKER.id], valid_attack_targets: [target(1), target(2)],
+      valid_attack_targets_by_attacker: { [OMNATH.id]: [target(1)], [TRACKER.id]: [target(1), target(2)] },
+    }).build({ derived: { combat_ready: { role: "Attack", creatures: [OMNATH.id, TRACKER.id] } } }));
+
+    point(OMNATH);
+    expect(facts()).toEqual(["Can't attack Opponent 2", "Commander"]);
+    point(TRACKER);
+    expect(facts()).not.toContain("Can't attack Opponent 2");
+    point(SWORD);
+    expect(facts()).not.toContain("Can't attack Opponent 2");
+  });
+
   it("says that a card in hand can't be played now", () => {
     show(plain());
     point(HOOF);

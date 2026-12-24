@@ -59,7 +59,7 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const area = useRef<HTMLElement>(null);
   const hint = ({ name, sum }: RowProps) => ({ label: `${t("solo.table.show", { name })}, ${sum}`, text: name, detail: sum });
   return (
-    <div className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <section
         ref={area}
         aria-label={t("solo.table.sections.permanents")}

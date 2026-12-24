@@ -5,6 +5,7 @@ import { usePermanentActivation } from "../../game/board/usePermanentActivation.
 import { usePilePicker, type PileCount, type PilePick } from "../../game/board/usePilePicker.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import type { BlockTargetStack } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "../board/BoardInteractionContext.tsx";
 import { useTableMarks, type AttackAim } from "./tableMarks.ts";
 import { showCard } from "./useCardPointing.ts";
@@ -14,16 +15,16 @@ export type TileOffer = "choose" | "use" | "undo" | null;
 
 export interface TableUse {
   offer: TileOffer;
-  /** A creature that could attack, but not the player or permanent that is aimed at. */
-  outOfReach: boolean;
   /** How many cards of the pile are picked for the open choice. */
   chosen: number;
-  /** What the pile's number asks: one count, or one for each kind of attacker that a creature could block. */
-  counts: readonly PileCount[];
+  /** What the pile's number asks: one count, or one for each stack of attackers that differ for the picked blocker. */
+  counts: readonly TileCount[];
   press(event: MouseEvent): void;
 }
 
-const NO_COUNTS: readonly PileCount[] = [];
+export type TileCount = PileCount & { stack?: BlockTargetStack };
+
+const NO_COUNTS: readonly TileCount[] = [];
 
 /** What a click on a pile does, and on its number. Reads the enclosing `TableBoard`. */
 export function useTableUse(ids: readonly ObjectId[]): TableUse {
@@ -42,9 +43,10 @@ export function useTableUse(ids: readonly ObjectId[]): TableUse {
   const counts = useMemo(() => {
     if (attack) return attack.max > 0 ? [attack] : NO_COUNTS;
     if (several) return [several];
-    return pick?.asks === "stacks" ? pick.stacks : NO_COUNTS;
+    return pick?.asks === "stacks" ? pick.stacks.map((stack) => ({ ...stack, stack })) : NO_COUNTS;
   }, [attack, pick, several]);
 
+  const moreThanMana = activatableObjectIds.has(actsThrough);
   const offer = ((): TileOffer => {
     if (several) return several.picked < several.max || several.picked > 0 ? "choose" : null;
     switch (can) {
@@ -55,7 +57,7 @@ export function useTableUse(ids: readonly ObjectId[]): TableUse {
       case "block":
         return blockableAttackerIds.has(actsThrough) ? "choose" : null;
       case "use":
-        return needsMark(prompt, activatableObjectIds.has(actsThrough)) ? "use" : null;
+        return needsMark(prompt, moreThanMana) ? "use" : null;
       case "untap":
         return "undo";
       case "attack":
@@ -66,11 +68,10 @@ export function useTableUse(ids: readonly ObjectId[]): TableUse {
 
   return {
     offer,
-    outOfReach: attack !== null && attack.max === 0,
     chosen: several?.picked ?? 0,
     counts,
     press: (event) => {
-      if (isStraySecondClick(event, can)) return;
+      if (isRestOfDoubleClick(event, can === "untap" || (can === "use" && !moreThanMana) ? can : null)) return;
       if (useUiStore.getState().debugInteractionMode) activate(event);
       else if (several) several.commit(oneMore(several, several.eligibleIds.length));
       else if (can) activate(event);
@@ -110,11 +111,16 @@ function usePileAttack(pick: PilePick | null, aim: AttackAim | null): PileCount 
   }, [aim, aimAttackers, eligibleIds]);
 }
 
-let lastPress: { on: EventTarget; use: string | null } | null = null;
+let lastUsed: { on: EventTarget; mana: ManaUse | null } | null = null;
+type ManaUse = "use" | "untap";
 
-/** A pile that is used up makes room for the next one, under a pointer that may still be in a double click. */
-function isStraySecondClick(event: MouseEvent, use: string | null): boolean {
-  const before = lastPress;
-  lastPress = { on: event.currentTarget, use };
-  return event.detail > 1 && before !== null && (before.on !== event.currentTarget || before.use !== use);
+/**
+ * Whether this click only ends a double click, which uses a card once: without this it would sacrifice two of a pile, or
+ * send an attacker and take it back. Mana goes on click by click, as fast as they come, for as long as they do the same
+ * on the same pile: the last land is not untapped again.
+ */
+function isRestOfDoubleClick({ currentTarget, detail }: MouseEvent, mana: ManaUse | null): boolean {
+  if (detail > 1 && !(mana !== null && lastUsed?.on === currentTarget && lastUsed.mana === mana)) return true;
+  lastUsed = { on: currentTarget, mana };
+  return false;
 }

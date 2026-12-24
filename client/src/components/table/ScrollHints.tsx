@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { FOCUS_RING } from "./tableTheme.ts";
 
@@ -12,7 +12,8 @@ interface Hint {
 }
 
 interface ScrollHintsProps {
-  /** The scrolled element, with its whole content in one child. It and these hints share a positioned parent. */
+  /** The scrolled element, with its whole content in one child. It and these hints share a positioned parent; for `y`
+   *  that is a column, in which the hints take a line of their own below the element. */
   area: RefObject<HTMLElement | null>;
   axis: "x" | "y";
   before: Hint;
@@ -25,11 +26,12 @@ const NOTHING_HIDDEN: Hidden = { before: false, after: false };
 const ONE_CARD = 130;
 
 /**
- * Says at the edge of a scrolled area what lies behind that edge, and goes there. A scrollbar alone may not show, and an
- * edge may fall exactly between two cards.
+ * Says what lies outside a scrolled area, and goes there. A scrollbar alone may not show, and an edge may fall exactly
+ * between two cards.
  */
 export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
   const [hidden, setHidden] = useState(NOTHING_HIDDEN);
+  const line = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = area.current;
     if (!element) return undefined;
@@ -37,7 +39,9 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
       const [start, room, length] = axis === "y"
         ? [element.scrollTop, element.clientHeight, element.scrollHeight]
         : [element.scrollLeft, element.clientWidth, element.scrollWidth];
-      const now = { before: start > 1, after: start + room < length - 1 };
+      // The line of the hints takes room from the area: it must not be the only reason for itself.
+      const fits = length <= room + (line.current?.offsetHeight ?? 0) + 1;
+      const now = fits ? NOTHING_HIDDEN : { before: start > 1, after: start + room < length - 1 };
       setHidden((was) => (was.before === now.before && was.after === now.after ? was : now));
     };
     measure();
@@ -57,32 +61,46 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
     if (axis === "y") element.scrollTop = forward ? element.scrollHeight : 0;
     else element.scrollLeft += (forward ? 1 : -1) * (element.clientWidth - ONE_CARD);
   };
-  const edge = (side: "before" | "after", { label, text, detail }: Hint) => hidden[side] && (
+  const button = (side: "before" | "after", { label, text, detail }: Hint, place: string) => hidden[side] && (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={() => go(side === "after")}
+      className={`absolute cursor-pointer rounded-md border border-table-outline bg-table-panel font-semibold text-table-ink hover:bg-table-step ${FOCUS_RING} ${place}`}
+    >
+      <span aria-hidden>{ARROW[axis][side]}</span>
+      {text && ` ${text}`}
+      {detail && <span className="font-normal text-table-quiet">{` ${detail}`}</span>}
+    </button>
+  );
+  const shade = (side: "before" | "after", place: string) => hidden[side]
+    && <span aria-hidden className={`pointer-events-none absolute z-2 from-table-page to-transparent ${place}`} />;
+
+  if (axis === "x") {
+    return (
+      <>
+        {shade("before", "inset-y-0 left-0 w-6 bg-linear-to-r")}
+        {shade("after", "inset-y-0 right-0 w-6 bg-linear-to-l")}
+        {button("before", before, `${ROUND} left-1`)}
+        {button("after", after, `${ROUND} right-1`)}
+      </>
+    );
+  }
+  if (!hidden.before && !hidden.after) return null;
+  return (
     <>
-      <span aria-hidden className={`pointer-events-none absolute z-2 from-table-page to-transparent ${SHADE[axis][side]}`} />
-      <button
-        type="button"
-        aria-label={label}
-        onClick={() => go(side === "after")}
-        className={`absolute z-2 cursor-pointer rounded-md border border-table-outline bg-table-panel font-semibold text-table-ink hover:bg-table-step ${FOCUS_RING} ${BUTTON[axis][side]}`}
-      >
-        <span aria-hidden>{ARROW[axis][side]}</span>
-        {text && ` ${text}`}
-        {detail && <span className="block font-normal text-table-quiet">{detail}</span>}
-      </button>
+      {shade("before", "inset-x-0 top-0 h-6 bg-linear-to-b")}
+      <div ref={line} className="relative h-[30px] flex-none">
+        {shade("after", "inset-x-0 bottom-full h-6 bg-linear-to-t")}
+        {button("before", before, `${IN_LINE} right-0`)}
+        {button("after", after, `${IN_LINE} left-0`)}
+      </div>
     </>
   );
-  return <>{edge("before", before)}{edge("after", after)}</>;
 }
 
 const ARROW = { y: { before: "↑", after: "↓" }, x: { before: "←", after: "→" } } as const;
-const SHADE = {
-  y: { before: "inset-x-0 top-0 h-6 bg-linear-to-b", after: "inset-x-0 bottom-0 h-6 bg-linear-to-t" },
-  x: { before: "inset-y-0 left-0 w-6 bg-linear-to-r", after: "inset-y-0 right-0 w-6 bg-linear-to-l" },
-} as const;
-// Beside the cards, over the names of the rows; in the hand on the picture of a card.
-const COLUMN = "left-1 min-h-10 w-[104px] px-2 py-1 text-left text-[13px]/[1.2]", ROUND = "top-1/2 size-10 -translate-y-1/2 text-xl/none";
-const BUTTON = {
-  y: { before: `${COLUMN} top-1`, after: `${COLUMN} bottom-1` },
-  x: { before: `${ROUND} left-1`, after: `${ROUND} right-1` },
-} as const;
+/** In the hand, on the picture of a card. */
+const ROUND = "z-2 top-1/2 size-10 -translate-y-1/2 text-xl/none";
+/** Below the rows. The room to press is 40 px high, as everywhere. */
+const IN_LINE = "bottom-0 h-[26px] px-3 text-[13px]/none before:absolute before:-inset-x-px before:-inset-y-2";

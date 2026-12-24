@@ -1719,6 +1719,7 @@
         "cantAttack": "Can't attack",
         "cantBlock": "Can't block",
         "cantAttackTarget": "Can't attack {{name}}",
+        "cantAttackTargetShort": "Not {{name}}",
         "phasedOut": "Phased out",
         "on": "on {{name}}",
         "onYou": "on you",
