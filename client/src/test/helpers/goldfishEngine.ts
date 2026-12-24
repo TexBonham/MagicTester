@@ -156,17 +156,20 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
   let crashed = false;
   let revision = 0;
   let passesEverywhere = false;
+  let offered: GameAction[] = [];
   const scripted: Rules[] = [];
 
   /** A pass is recommended on Auto-pass, and wherever the player has nothing to decide: with a spell on the stack, or off their turn. */
   const legalResult = (state: GameState): LegalActionsResult => buildLegalActionsResult({
+    actions: offered,
     autoPassRecommended: state.priority_player === HUMAN && (passesEverywhere || state.stack.length > 0
       || state.active_player !== HUMAN || state.priority_passing_modes?.[HUMAN] === "AutoPass"),
   });
 
   const position = (): LocalGamePosition => ({ ...mockLocalPosition(live, installation), position: `${installation}:${revision}` });
+  /** Each board has a prompt object of its own, as the boards the real engine sends do. */
   const become = (state: GameState) => {
-    live = state;
+    live = { ...state, waiting_for: structuredClone(state.waiting_for) };
     revision += 1;
   };
   const capture = (): LocalCaptureWire => ({
@@ -316,6 +319,8 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     },
     /** The next action does this instead of what the rules say. */
     scriptNext: (rules: Rules) => { scripted.push(rules); },
+    /** From the next board on, these are the player's legal actions. */
+    offer: (...actions: GameAction[]) => { offered = actions; },
     /** From the next board on, a pass is recommended at every decision, as after the player gives up their stops. */
     recommendPassEverywhere: () => { passesEverywhere = true; },
     /** The game the engine holds, whatever the store shows. */

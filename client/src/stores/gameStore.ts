@@ -37,6 +37,7 @@ import { presentBatchOnce } from "../game/batchPresentation";
 import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
+import { answerPastQueue } from "../game/quickWait";
 import { isCancelledCast, isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
@@ -2313,6 +2314,8 @@ export const useGameStore = create<GameStore>()(
     },
 
     dispatch: async (action) => {
+      const finished = answerPastQueue();
+      if (finished) await finished;
       const submittedAction = applySpellPaymentPreference(action);
       const { adapter, gameState, gameId, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = get();
       if (!adapter || !gameState) {

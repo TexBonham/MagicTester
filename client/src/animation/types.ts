@@ -49,6 +49,16 @@ export function defaultPacingMultipliers(): Record<PacingCategory, number> {
   return { effects: PACING_DEFAULT, combat: PACING_DEFAULT, banners: PACING_DEFAULT };
 }
 
+/** Whether the player has made anything slower than it is for a new player. */
+export function hasSlowerPacing({ animationSpeedMultiplier, pacingMultipliers }: {
+  animationSpeedMultiplier: number;
+  pacingMultipliers: Record<PacingCategory, number>;
+}): boolean {
+  // The sliders' arithmetic leaves the last digits of a default uncertain.
+  return animationSpeedMultiplier > ANIMATION_SPEED_DEFAULT + 1e-9
+    || PACING_CATEGORIES.some((category) => pacingMultipliers[category] > PACING_DEFAULT + 1e-9);
+}
+
 /** Maps an event type to its pacing category. Anything not listed falls into
  *  `"effects"`. Keep the table sparse — only events that need a non-default
  *  category appear here. */
@@ -113,8 +123,10 @@ export const DAMAGE_FLURRY_SOURCE_SAMPLE_LIMIT = 16;
 export const DAMAGE_FLURRY_PROJECTILE_MIN = 8;
 export const DAMAGE_FLURRY_PROJECTILE_MAX = 32;
 export const DAMAGE_FLURRY_TRAIL_PARTICLE_MAX = 96;
-export const GROUPED_EVENT_RUN_THRESHOLD = 8;
-export const GROUPED_TOKEN_CREATION_THRESHOLD = GROUPED_EVENT_RUN_THRESHOLD;
+/** From this many on, a run of equal events (tokens created, counters put on or taken off) is one step. */
+export const GROUPED_EVENT_RUN_THRESHOLD = 3;
+/** The most of a run that its one step shows; the finished board has them all. */
+export const GROUPED_EVENT_RUN_SHOWN_MAX = 8;
 
 /** Base duration of the meld forge-and-flip animation, before pacing. */
 export const MELD_FORGE_DURATION_MS = 3200;

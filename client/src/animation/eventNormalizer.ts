@@ -19,8 +19,8 @@ import {
   GROUPED_COMBAT_DAMAGE_DURATION_MS,
   GROUPED_COMBAT_DAMAGE_THRESHOLD,
   GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
+  GROUPED_EVENT_RUN_SHOWN_MAX,
   GROUPED_EVENT_RUN_THRESHOLD,
-  GROUPED_TOKEN_CREATION_THRESHOLD,
   defaultPacingMultipliers,
   eventCategory,
   isGainOfSource,
@@ -725,11 +725,8 @@ interface FallbackRun {
   consumedIndices?: Set<number>;
 }
 
-interface EventRunCollapseRule {
-  threshold: number;
-  maxAnimatedUnits: number;
-  unitLength: (events: GameEvent[], index: number) => number;
-}
+/** How many events from `index` on are one unit of a run; 0 when none starts there. */
+type EventRunUnitLength = (events: GameEvent[], index: number) => number;
 
 function tokenCreationUnitLength(events: GameEvent[], index: number): number {
   const event = events[index];
@@ -746,69 +743,61 @@ function tokenCreationUnitLength(events: GameEvent[], index: number): number {
   return 0;
 }
 
-function sameTypeUnitLength(eventType: GameEvent["type"]): EventRunCollapseRule["unitLength"] {
+function sameTypeUnitLength(eventType: GameEvent["type"]): EventRunUnitLength {
   return (events, index) => (events[index]?.type === eventType ? 1 : 0);
 }
 
-const EVENT_RUN_COLLAPSE_RULES: EventRunCollapseRule[] = [
-  {
-    threshold: GROUPED_TOKEN_CREATION_THRESHOLD,
-    maxAnimatedUnits: GROUPED_TOKEN_CREATION_THRESHOLD,
-    unitLength: tokenCreationUnitLength,
-  },
-  {
-    threshold: GROUPED_EVENT_RUN_THRESHOLD,
-    maxAnimatedUnits: GROUPED_EVENT_RUN_THRESHOLD,
-    unitLength: sameTypeUnitLength("CounterAdded"),
-  },
-  {
-    threshold: GROUPED_EVENT_RUN_THRESHOLD,
-    maxAnimatedUnits: GROUPED_EVENT_RUN_THRESHOLD,
-    unitLength: sameTypeUnitLength("CounterRemoved"),
-  },
+/** The runs that are collapsed, each by what one unit of it is. */
+const COLLAPSED_EVENT_RUNS: readonly EventRunUnitLength[] = [
+  tokenCreationUnitLength,
+  sameTypeUnitLength("CounterAdded"),
+  sameTypeUnitLength("CounterRemoved"),
 ];
 
+/** Whether an event between two units of a run leaves it one run: it reports that an ability has
+ *  resolved, or triggered, and shows nothing. Six triggers that each create a token are a run of
+ *  six. A phase boundary keeps what lies behind it apart (see `boundary` in `normalizeEvents`). */
+function joinsEventRun(event: GameEvent): boolean {
+  return event.type === "EffectResolved"
+    || (isNonVisualEvent(event) && event.type !== "PhaseChanged" && event.type !== "PhaseChangedFor");
+}
+
+/** The run that starts at `startIndex`, as one step. `joins` says which events may lie between its units. */
 function findCollapsedEventRun(
   events: GameEvent[],
   startIndex: number,
   pacingMultipliers: Record<PacingCategory, number>,
-  rule: EventRunCollapseRule,
+  unitLengthAt: EventRunUnitLength,
+  joins: (index: number) => boolean,
 ): FallbackRun | null {
   const effects: StepEffect[] = [];
   let unitCount = 0;
-  let index = startIndex;
+  let nextIndex = startIndex;
 
-  while (index < events.length) {
-    const unitLength = rule.unitLength(events, index);
-    if (unitLength === 0) break;
+  for (let index = startIndex; index < events.length;) {
+    const unitLength = unitLengthAt(events, index);
+    if (unitLength === 0) {
+      if (unitCount === 0 || !joins(index)) break;
+      index++;
+      continue;
+    }
 
     unitCount++;
-    if (unitCount <= rule.maxAnimatedUnits) {
+    if (unitCount <= GROUPED_EVENT_RUN_SHOWN_MAX) {
       for (let offset = 0; offset < unitLength; offset++) {
         effects.push(toEffect(events[index + offset], index + offset, pacingMultipliers));
       }
     }
     index += unitLength;
+    nextIndex = index;
   }
 
-  if (unitCount <= rule.threshold) return null;
+  if (unitCount < GROUPED_EVENT_RUN_THRESHOLD) return null;
 
   return {
-    nextIndex: index,
+    nextIndex,
     step: { effects, duration: stepDuration(effects) },
   };
-}
-
-function findCollapsedEventRunByRule(
-  events: GameEvent[],
-  startIndex: number,
-  pacingMultipliers: Record<PacingCategory, number>,
-): FallbackRun | null {
-  for (const rule of EVENT_RUN_COLLAPSE_RULES) {
-    const run = findCollapsedEventRun(events, startIndex, pacingMultipliers, rule);
-    if (run) return run;
-  }
-  return null;
 }
 
 function matchingAdjacentDamageUnit(
@@ -1139,6 +1128,12 @@ export function normalizeEvents(
   for (const replacement of aggregateReplacements) {
     for (const index of replacement.skipIndices) skipIndices.add(index);
   }
+  // A paused cast's announcement and a combat total with a flurry of its own have steps to show.
+  const joinsRun = (index: number) => {
+    const event = events[index];
+    return joinsEventRun(event) && !skipIndices.has(index)
+      && !(event.type === "StackPushed" && announcements.has(event.data.object_id));
+  };
 
   for (let index = 0; index < events.length; index++) {
     if (skipIndices.has(index)) {
@@ -1147,7 +1142,10 @@ export function normalizeEvents(
       continue;
     }
 
-    const collapsedRun = findCollapsedEventRunByRule(events, index, pacingMultipliers);
+    const collapsedRun = COLLAPSED_EVENT_RUNS.reduce<FallbackRun | null>(
+      (found, unitLengthAt) => found ?? findCollapsedEventRun(events, index, pacingMultipliers, unitLengthAt, joinsRun),
+      null,
+    );
     if (collapsedRun) {
       steps.push(collapsedRun.step);
       index = collapsedRun.nextIndex - 1;
