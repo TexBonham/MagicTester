@@ -7,6 +7,9 @@ const owners = new Map<string, symbol>();
  * For a hook whose effects write to a shared store and so must run once. A second mount throws in
  * development. One view may take another's place in a single commit: the function returned here then
  * tells the leaving one, from the cleanup of a `useEffect`, that what it kept in the store goes on.
+ *
+ * Under StrictMode, in development, this does not hold: React runs the cleanups of a component that
+ * it has just mounted, at which time nobody has taken over, so what the store holds is cleared.
  */
 export function useSoleOwner(hook: string): () => boolean {
   const [self] = useState(() => Symbol(hook));
