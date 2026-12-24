@@ -10,16 +10,18 @@ use engine::game::derived_views::{
     derive_filtered_views, derive_views, EventStatus, ScheduledEventView, ScheduledEventsView,
 };
 use engine::game::filter_state_for_viewer;
-use engine::game::scenario::{GameRunner, GameScenario};
+use engine::game::game_object::{PhaseOutCause, PhaseStatus};
+use engine::game::scenario::{CardBuilder, GameRunner, GameScenario};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::scheduled_events::{
-    check_event_card, event_of, resolve_events, unplayable_event_cards, EventCardCheck,
+    check_event_card, event_of, mode_reach, resolve_events, unplayable_event_cards, EventCardCheck,
+    Reach,
 };
 use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::scheduled_event::{EventAim, EventStage, ScheduledEventRequest};
@@ -320,6 +322,120 @@ fn it_waits_for_a_hexproof_commander() {
     assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
     assert!(!holds(runner.state(), P1, "Swords to Plowshares"));
     assert!(pool(runner.state(), P1).is_empty());
+}
+
+/// `card` aimed at the player's commander, which shares the table with another creature. The
+/// opponent has seven Islands, enough to overload Cyclonic Rift as well.
+fn aimed_at_the_commander(card: &str, prepare: impl FnOnce(&mut CardBuilder<'_>)) -> GameRunner {
+    let mut scenario = table(2);
+    prepare(scenario.add_creature(P0, "Captain", 2, 2).commander());
+    scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db());
+    for _ in 0..7 {
+        scenario.add_basic_land(P1, ManaColor::Blue);
+    }
+    let mut runner = start(scenario, &[event(1, card, EventAim::Commander)]);
+    to_main_phase_of(&mut runner, P1);
+    runner
+}
+
+/// Which of `cards` are in the opponent's hand once their event was tried.
+fn dealt_cards<'a>(cards: &[&'a str], play: impl Fn(&'a str) -> GameRunner) -> Vec<&'a str> {
+    cards
+        .iter()
+        .copied()
+        .filter(|card| {
+            let runner = play(card);
+            let is_dealt = holds(runner.state(), P1, card);
+            if !is_dealt {
+                assert_eq!(stage(&runner, 0), tried_this_turn(&runner), "{card}");
+            }
+            is_dealt
+        })
+        .collect()
+}
+
+/// A mode, or the choice to overload, comes before the targets are chosen.
+#[test]
+fn it_waits_for_the_commander_when_another_choice_comes_first() {
+    let cards = ["Heartless Act", "Izzet Charm", "Cyclonic Rift"];
+    let against_hexproof = dealt_cards(&cards, |card| {
+        aimed_at_the_commander(card, |captain| {
+            captain.hexproof();
+        })
+    });
+    assert_eq!(against_hexproof, [""; 0]);
+
+    let against_a_target = dealt_cards(&cards, |card| {
+        let runner = aimed_at_the_commander(card, |_| {});
+        assert_eq!(dealt(&runner, 0).2, AlternativeCastDecision::Normal);
+        runner
+    });
+    assert_eq!(against_a_target, cards);
+
+    // The Islands do make overload a real choice.
+    let mut runner = aimed_at_the_commander("Cyclonic Rift", |_| {});
+    let rift = dealt(&runner, 0).1;
+    announce(&mut runner, rift);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::AlternativeCastChoice { player: P1, .. }
+    ));
+}
+
+/// A wipe asks for no target: hexproof doesn't stop it, but the commander has to be there.
+#[test]
+fn a_wipe_for_the_commander_needs_it_on_the_battlefield() {
+    let runner = aimed_at_the_commander("Wrath of God", |captain| {
+        captain.hexproof();
+    });
+    dealt(&runner, 0);
+
+    let mut scenario = table(2);
+    let captain = scenario.add_creature(P0, "Captain", 2, 2).commander().id();
+    let mut runner = start(scenario, &[event(1, "Wrath of God", EventAim::Commander)]);
+    let state = runner.state_mut();
+    state
+        .objects
+        .get_mut(&captain)
+        .expect("the commander exists")
+        .phase_status = PhaseStatus::PhasedOut {
+        cause: PhaseOutCause::Directly,
+    };
+    state.layers_dirty.mark_full();
+    to_main_phase_of(&mut runner, P1);
+    assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+}
+
+/// Castable, but with nothing of the player's to hit: Heartless Act could only hit the
+/// opponent's own creature, Izzet Charm could only draw, Baral's Expertise takes "up to three".
+#[test]
+fn it_waits_when_only_a_wasted_cast_is_possible() {
+    let cards = ["Heartless Act", "Izzet Charm", "Baral's Expertise"];
+    let wasted = dealt_cards(&cards, |card| {
+        let mut scenario = table(2);
+        if card == "Heartless Act" {
+            scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db());
+        }
+        let mut runner = start(scenario, &[event(1, card, EventAim::BestTarget)]);
+        to_main_phase_of(&mut runner, P1);
+        runner
+    });
+    assert_eq!(wasted, [""; 0]);
+}
+
+#[test]
+fn the_modes_that_reach_the_commander_are_known() {
+    let runner = aimed_at_the_commander("Izzet Charm", |_| {});
+    let card = dealt(&runner, 0).1;
+    assert_eq!(
+        mode_reach(runner.state(), card),
+        [Reach::Misses, Reach::Hits, Reach::Untargeted],
+        "counter a spell; 2 damage to a creature; draw and discard"
+    );
+
+    let runner = aimed_at_the_commander("Swords to Plowshares", |_| {});
+    let card = dealt(&runner, 0).1;
+    assert_eq!(mode_reach(runner.state(), card), [], "it has no modes");
 }
 
 #[test]

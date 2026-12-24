@@ -129,6 +129,17 @@ fn authority_matrix() -> Value {
             "classification": "out_of_reachable_closure",
             "reason": "Serde-skipped presentation receipt, overwritten at the successful end of every action boundary (finish_action_boundary_with_lifecycle) and cleared on clones by the viewer projection and the loop normalizer; a rejection or takeback restores it only with the whole board, and a load starts with none. No ability-cost, mana-ability or replacement-resolution writer, and no rule reads it."
         }));
+    // The compressed P0 snapshot also predates the solo-practice event list. Deck loading sets it
+    // and the action boundary moves its stages on (`scheduled_events::advance`); the viewer
+    // projection and the AI's decision state clear or trim it on their clones.
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "scheduled_events",
+            "classification": "out_of_reachable_closure",
+            "reason": "Solo-practice event list, set by deck loading (load_decks) and moved on only at the end of an action boundary (scheduled_events::advance, also after a restored stack session); the viewer projection clears it and the AI's decision state trims it, on clones. No ability-cost, mana-ability or replacement-resolution writer, and no rule reads it."
+        }));
     matrix["fields"]
         .as_array_mut()
         .expect("CR733 authority matrix must contain a fields array")

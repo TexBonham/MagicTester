@@ -18,7 +18,9 @@ use crate::database::CardDatabase;
 use crate::types::ability::{AbilityKind, Effect, TargetFilter, TargetRef};
 use crate::types::actions::{AlternativeCastDecision, DebugCardCreationKind};
 use crate::types::card::CardFace;
-use crate::types::game_state::{CastingVariant, GameState, SettleWitness, WaitingFor};
+use crate::types::game_state::{
+    CastingVariant, GameState, SettleWitness, TargetSelectionSlot, WaitingFor,
+};
 use crate::types::identifiers::ObjectId;
 use crate::types::keywords::Keyword;
 use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaPipId, ManaType, ManaUnit};
@@ -28,6 +30,10 @@ use crate::types::resolved_commands::{PoolUnitEdit, ResolvedPoolUnitEdit};
 use crate::types::scheduled_event::{EventAim, EventStage, ScheduledEvent, ScheduledEventRequest};
 use crate::types::zones::Zone;
 
+use super::ability_utils::{
+    ability_target_legality_needs_chosen_x, build_resolved_from_def, build_target_slots,
+    chain_has_potential_target_sink, modal_spell_mode_abilities,
+};
 use super::engine_debug::{debug_card_entry_source, materialize_debug_card};
 use super::{casting, coverage, layers, players, public_state, zones};
 
@@ -158,6 +164,35 @@ pub fn event_of(state: &GameState, card: ObjectId) -> Option<&ScheduledEvent> {
                 dealt == card
             }
         })
+}
+
+/// Whether an instruction, such as one mode of a spell, can hit what an event is aimed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// It can target it.
+    Hits,
+    /// It asks for a target, but can't target that.
+    Misses,
+    /// It asks for no target.
+    Untargeted,
+}
+
+/// The reach of each mode of a dealt event card, in printed order; empty for a
+/// card without modes. The seat that casts it must not choose a mode that
+/// [`Reach::Misses`].
+pub fn mode_reach(state: &GameState, card: ObjectId) -> Vec<Reach> {
+    let is_modal = state
+        .objects
+        .get(&card)
+        .is_some_and(|object| object.modal.is_some());
+    match event_of(state, card).map(|event| (event.aim, &event.stage)) {
+        Some((aim, EventStage::Dealt { caster, x, .. } | EventStage::Played { caster, x, .. }))
+            if is_modal =>
+        {
+            reach_of(state, *caster, card, aim, *x)
+        }
+        Some(_) | None => Vec::new(),
+    }
 }
 
 /// The state without the events still to come, for a seat that must not plan
@@ -349,7 +384,7 @@ fn deal(state: &GameState, index: usize, caster: PlayerId) -> Option<GameState> 
         .collect();
 
     let has_a_mark = match cast {
-        AlternativeCastDecision::Normal => can_hit(&trial, card, event.aim),
+        AlternativeCastDecision::Normal => can_hit(&trial, caster, card, event.aim, payment.x),
         // An overloaded spell has no targets.
         AlternativeCastDecision::Alternative => true,
     };
@@ -381,34 +416,81 @@ fn cast_decision(state: &GameState, card: ObjectId, aim: EventAim) -> Alternativ
     }
 }
 
-/// Whether the castable `card` can hit what the event is aimed at. A spell that
-/// names no target before it is cast is judged by the battlefield alone.
-fn can_hit(state: &GameState, card: ObjectId, aim: EventAim) -> bool {
+/// Whether the castable `card` can hit what the event is aimed at.
+fn can_hit(state: &GameState, caster: PlayerId, card: ObjectId, aim: EventAim, x: u32) -> bool {
     let slots = casting::legal_target_slots_for_castable_spell(state, card);
-    let mut targets = slots.iter().flat_map(|slot| &slot.legal_targets);
-    let is_commander = |id: &ObjectId| {
-        state
-            .objects
-            .get(id)
-            .is_some_and(|object| object.is_commander && object.owner == PLAYER)
-    };
-    match aim {
-        EventAim::Commander if slots.is_empty() => state.battlefield.iter().any(is_commander),
-        EventAim::Commander => targets.any(|target| match target {
-            TargetRef::Object(id) => is_commander(id),
-            TargetRef::Player(_) => false,
-        }),
-        EventAim::BestTarget => {
-            slots.is_empty()
-                || targets.any(|target| match target {
-                    TargetRef::Object(id) => state
-                        .objects
-                        .get(id)
-                        .is_some_and(|object| object.controller == PLAYER),
-                    TargetRef::Player(player) => *player == PLAYER,
-                })
-        }
+    if !slots.is_empty() {
+        return any_slot_fits(state, &slots, aim);
     }
+    // Either the spell has no targets, or another choice comes before them: a
+    // mode, X, an extra cost or another way to cast it.
+    let reach = reach_of(state, caster, card, aim, x);
+    if reach.iter().any(|reach| *reach != Reach::Untargeted) {
+        return reach.contains(&Reach::Hits);
+    }
+    match aim {
+        EventAim::Commander => state
+            .battlefield
+            .iter()
+            .any(|id| is_players_commander(state, id)),
+        EventAim::BestTarget => true,
+    }
+}
+
+/// The reach of each mode of `card`, or of its whole text if it has no modes,
+/// cast by `caster` for its normal cost with this `x`.
+fn reach_of(
+    state: &GameState,
+    caster: PlayerId,
+    card: ObjectId,
+    aim: EventAim,
+    x: u32,
+) -> Vec<Reach> {
+    let object = &state.objects[&card];
+    let instructions = if object.modal.is_some() {
+        modal_spell_mode_abilities(object)
+    } else {
+        Vec::from_iter(casting::combined_spell_ability_def(object))
+    };
+    instructions
+        .iter()
+        .map(|instruction| {
+            let mut ability = build_resolved_from_def(instruction, card, caster);
+            if ability_target_legality_needs_chosen_x(&ability, instruction.distribute.as_ref()) {
+                ability.set_chosen_x_recursive(x);
+            }
+            match build_target_slots(state, &ability) {
+                Ok(slots) if any_slot_fits(state, &slots, aim) => Reach::Hits,
+                // "Up to two targets" has no slots either while there is nothing to target.
+                Ok(slots) if slots.is_empty() && !chain_has_potential_target_sink(&ability) => {
+                    Reach::Untargeted
+                }
+                // An error means that a target it needs doesn't exist.
+                Ok(_) | Err(_) => Reach::Misses,
+            }
+        })
+        .collect()
+}
+
+fn any_slot_fits(state: &GameState, slots: &[TargetSelectionSlot], aim: EventAim) -> bool {
+    slots
+        .iter()
+        .flat_map(|slot| &slot.legal_targets)
+        .any(|target| match (aim, target) {
+            (EventAim::Commander, TargetRef::Object(id)) => is_players_commander(state, id),
+            (EventAim::Commander, TargetRef::Player(_)) => false,
+            (EventAim::BestTarget, TargetRef::Object(id)) => state
+                .objects
+                .get(id)
+                .is_some_and(|object| object.controller == PLAYER),
+            (EventAim::BestTarget, TargetRef::Player(player)) => *player == PLAYER,
+        })
+}
+
+fn is_players_commander(state: &GameState, id: &ObjectId) -> bool {
+    state.objects.get(id).is_some_and(|object| {
+        object.is_commander && object.owner == PLAYER && object.is_phased_in()
+    })
 }
 
 /// The exact mana for a cost, and the X it pays for.
