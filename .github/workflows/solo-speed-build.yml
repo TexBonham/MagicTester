@@ -1,0 +1,177 @@
+name: Solo speed builds
+
+# Builds the solo app with its browser engine compiled in different ways, for
+# solo-speed-test.yml to time against each other. Says for each how long it took,
+# how much memory it needed and how large the engine is. The card data comes from
+# a finished run of Solo build: making it takes ten minutes and changes nothing here.
+on:
+  push:
+    branches: [solo-speed]
+    paths:
+      - 'Cargo.toml'
+      - 'scripts/build-wasm.sh'
+      - '.github/workflows/solo-speed-build.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: solo-speed-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The last run of Solo build on `solo` that passed, for 1220d8a. The engine has not changed since.
+  CARDS_FROM_RUN: "51345841406"
+
+jobs:
+  build:
+    name: Engine ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What the solo download has had: upstream's own release profile, for the smallest file.
+          - { variant: size, profile: release, level: -Oz, jobs: "1", named: true }
+          # The solo profile as Cargo.toml has it.
+          - { variant: speed, profile: solo, level: -O3, jobs: "2", named: true }
+          - { variant: speed-o2, profile: solo, level: -O3, jobs: "4", opt: "2" }
+          - { variant: speed-fat, profile: solo, level: -O3, jobs: "1", lto: "fat", units: "1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Both as in solo-build.yml.
+      - name: Add swap for the compiler
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          free -h
+
+      - name: Keep the runner its share of memory
+        continue-on-error: true
+        run: |
+          swapon --show | grep -q /swapfile-build
+          group=/sys/fs/cgroup/solo-build
+          sudo mkdir "$group"
+          awk '/^MemTotal:/ { printf "%d\n", ($2 - 2500000) * 1024 }' /proc/meminfo | sudo tee "$group/memory.max"
+          echo "BUILD_CGROUP=$group" >> "$GITHUB_ENV"
+
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          target: wasm32-unknown-unknown
+          cache-shared-key: rust-wasm
+          # Four builds of one commit would push the caches that `solo` needs out of the store.
+          cache-save-if: "false"
+          # As in solo-build.yml: an env RUSTFLAGS would replace the engine's 16 MiB stack.
+          rustflags: ""
+
+      - uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+        with:
+          tool: wasm-bindgen-cli@0.2.121
+
+      - name: Set up Binaryen
+        uses: ./.github/actions/binaryen
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - name: Take the card data of a finished build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-web
+          path: ${{ runner.temp }}/solo-web
+          run-id: ${{ env.CARDS_FROM_RUN }}
+          github-token: ${{ github.token }}
+
+      - name: Compile and optimize the engine
+        env:
+          CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+          OPT: ${{ matrix.opt }}
+          LTO: ${{ matrix.lto }}
+          UNITS: ${{ matrix.units }}
+          # Leaves the functions their names, for the profiler. build-wasm.sh takes them out of the app it makes.
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+          CARGO_PROFILE_SOLO_STRIP: debuginfo
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          [ -z "$OPT" ] || export CARGO_PROFILE_SOLO_OPT_LEVEL="$OPT"
+          [ -z "$LTO" ] || export CARGO_PROFILE_SOLO_LTO="$LTO"
+          [ -z "$UNITS" ] || export CARGO_PROFILE_SOLO_CODEGEN_UNITS="$UNITS"
+          from=$SECONDS
+          ./scripts/annotate_failure.py "Engine ${{ matrix.variant }}" ./scripts/build-wasm.sh ${{ matrix.profile }}
+          echo "ENGINE_SECONDS=$((SECONDS - from))" >> "$GITHUB_ENV"
+          echo "ENGINE_BYTES=$(stat -c %s client/src/wasm/engine_wasm_bg.wasm)" >> "$GITHUB_ENV"
+
+      - name: Say what the engine took
+        if: ${{ !cancelled() }}
+        env:
+          HOW: "${{ matrix.profile }} ${{ matrix.level }}, opt ${{ matrix.opt || 'as in the profile' }}, lto ${{ matrix.lto || 'as in the profile' }}, jobs ${{ matrix.jobs }}"
+        run: |
+          peak=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.peak" 2> /dev/null || true)
+          swapped=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
+          killed=$(awk '$1 == "oom_kill" { print $2 }' "$BUILD_CGROUP/memory.events" 2> /dev/null || true)
+          text="${HOW}: ${ENGINE_SECONDS:-?} s for both modules; engine ${ENGINE_BYTES:-?} bytes; most memory ${peak:-unknown} and swap ${swapped:-unknown}; killed for lack of memory: ${killed:-unknown}"
+          echo "::notice title=Engine ${{ matrix.variant }}::$text"
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the app
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          # As in scripts/build-selfhost-web.sh.
+          DATA_BASE_URL: https://data.phase-rs.dev
+          AUDIO_BASE_URL: https://data.phase-rs.dev/audio
+        run: |
+          cp "$RUNNER_TEMP"/solo-web/card-data-????????????????.json client/public/
+          cards=(client/public/card-data-????????????????.json)
+          export CARD_DATA_URL="/$(basename "${cards[0]}")"
+          echo "CARD_DATA_URL=$CARD_DATA_URL" >> "$GITHUB_ENV"
+          cd client
+          pnpm run protocol:generate
+          ../scripts/annotate_failure.py "App ${{ matrix.variant }}" pnpm exec vite build
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: speed-app-${{ matrix.variant }}
+          path: client/dist
+          retention-days: 3
+
+      # The same machine code with its functions' names, and the app's code as it was written. Only for the profiler.
+      - name: Build the app with names
+        if: ${{ matrix.named }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          DATA_BASE_URL: https://data.phase-rs.dev
+          AUDIO_BASE_URL: https://data.phase-rs.dev/audio
+        run: |
+          [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+          wasm-bindgen --target web --out-dir client/src/wasm --out-name engine_wasm \
+            target/wasm32-unknown-unknown/${{ matrix.profile }}/engine_wasm.wasm
+          from=$SECONDS
+          wasm-opt ${{ matrix.level }} -g --enable-bulk-memory --enable-nontrapping-float-to-int \
+            client/src/wasm/engine_wasm_bg.wasm -o client/src/wasm/engine_wasm_bg.wasm
+          echo "::notice title=Engine ${{ matrix.variant }} with names::wasm-opt ${{ matrix.level }} took $((SECONDS - from)) s; $(stat -c %s client/src/wasm/engine_wasm_bg.wasm) bytes with names"
+          cd client
+          ../scripts/annotate_failure.py "App ${{ matrix.variant }} with names" pnpm exec vite build --minify false
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ matrix.named }}
+        with:
+          name: speed-named-${{ matrix.variant }}
+          path: client/dist
+          retention-days: 3
