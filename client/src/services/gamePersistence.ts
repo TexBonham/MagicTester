@@ -21,6 +21,7 @@ import { sameFullSessionKey } from "./fullSessionKey";
 import { ACTIVE_GAME_CHANGED_EVENT, notifyActiveGameChange } from "./activeGameChange";
 import type { LaunchDeckSnapshot } from "./deckSubmission";
 import type { P2PSessionKey } from "./p2pSession";
+import type { SoloEvent } from "./soloEvents";
 import type { DraftRoomHostAdmission } from "../network/draftProtocol";
 import { isValidP2PTerminalResult, loadP2PTerminalResult, type P2PTerminalResult } from "./p2pTerminalResult";
 import { ACTIVE_GAME_KEY, GAME_CHECKPOINTS_PREFIX, GAME_KEY_PREFIX, PRACTICE_GAME_PREFIX } from "../constants/storage";
@@ -90,6 +91,9 @@ export interface ActiveGameMeta {
   first?: "play" | "draw";
   /** The deck a solo practice game was dealt, for a new shuffle of the same deck (`services/soloPractice`). */
   launchDeck?: LaunchDeckSnapshot;
+  /** The events a solo practice game was started with, only to start it again: a running game has its own in the
+   *  engine's state. Absent when there are none. */
+  soloEvents?: readonly SoloEvent[];
 }
 
 /**

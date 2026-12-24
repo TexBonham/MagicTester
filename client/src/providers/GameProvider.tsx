@@ -50,7 +50,9 @@ import { withCatalogSavedNames } from "../services/randomPoolSelection";
 import { cedhSeatProblem, pickAiSeatDecks, resolveRandomDrawPool } from "../services/aiRandomPool";
 import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from "../services/localAiSeatPlan";
 import { toScheduledEvents, type SoloEvent } from "../services/soloEvents";
-import { SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, soloDeckOf, soloOpponentSeats } from "../services/soloPractice";
+import {
+  SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, keepSoloEvents, soloDeckOf, soloEventsOf, soloOpponentSeats,
+} from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
 import { CEDH_DIFFICULTY, effectiveAiDifficulty } from "../services/cedhLock";
@@ -1086,13 +1088,17 @@ export function GameProvider({
       setEngineMode,
       setGameMode,
     } = useGameStore.getState();
+    // Decided here, once for the session: the stored record of the seats is cleared when the game ends.
+    const soloPractice = mode === "ai" && isSoloPractice(launchedAiSeats(gameId, launchAiSeats) ?? []);
+    // For a start only: a saved game continues with the events in the engine's own state.
+    const soloEvents = soloPractice ? launchSoloEvents ?? soloEventsOf(gameId) : undefined;
     const nativeEngineKey = nativeEngineKeyForCurrentOrigin();
     const shouldUseNativeAi =
       mode === "ai"
       && source !== "draft"
       && source !== "multiplayer"
       && firstPlayer === undefined
-      && !launchSoloEvents?.length
+      && !soloEvents?.length
       && canAttemptNativeEngine(usePreferencesStore.getState().nativeEngineEnabled)
       && nativeEngineKey !== null;
     const shouldUseNativeP2P =
@@ -1100,12 +1106,11 @@ export function GameProvider({
       && canAttemptNativeEngine(usePreferencesStore.getState().nativeEngineEnabled)
       && nativeEngineKey !== null;
     setGameMode(mode);
-    // Decided here, once for the session: the stored record of the seats is cleared when the game ends.
-    const soloPractice = mode === "ai" && isSoloPractice(launchedAiSeats(gameId, launchAiSeats) ?? []);
     useGameStore.setState({ soloPractice });
-    // So is the record of its deck, which a new shuffle or a rematch deals again.
+    // The record of its deck and events is cleared then too, and a new shuffle or a rematch starts with both again.
     const ownDeck = launchDeck ?? (soloPractice ? soloDeckOf(gameId) : undefined);
     if (soloPractice && ownDeck) keepSoloDeck(gameId, ownDeck);
+    if (soloEvents?.length) keepSoloEvents(gameId, soloEvents);
     setEngineMode(mode === "ai" ? (shouldUseNativeAi ? null : "wasm") : null);
 
     const isOnline = mode === "online" || mode === "spectate";
@@ -2005,9 +2010,7 @@ export function GameProvider({
         activateGameSleeve(gameId, localSleeves);
         if (soloPractice) keepSoloDeck(gameId, dealtDeck);
       }
-      return soloPractice && launchSoloEvents?.length
-        ? { ...list, scheduled_events: toScheduledEvents(launchSoloEvents) }
-        : list;
+      return soloEvents?.length ? { ...list, scheduled_events: toScheduledEvents(soloEvents) } : list;
     };
 
     // AI or local mode — async setup (loadGame is async due to IndexedDB)

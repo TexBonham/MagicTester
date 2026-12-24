@@ -1635,6 +1635,21 @@ describe("GameProvider native AI routing", () => {
     expect(ensureNativeEngine).not.toHaveBeenCalled();
   });
 
+  it("and starts it over there too, when the page was reloaded before the game was saved", async () => {
+    loadActiveGame.mockReturnValue({
+      id: "solo-events-again", mode: "ai", difficulty: "Passive", aiSeats: soloOpponentSeats(1),
+      soloEvents: [{ kind: "boardWipe", afterTurn: 7, card: "Wrath of God" }],
+    });
+    render(<GameProvider gameId="solo-events-again" mode="ai" difficulty="Passive" playerCount={2}
+      formatConfig={COMMANDER_FORMAT_CONFIG}><div /></GameProvider>);
+
+    await waitFor(() => expect(gameStoreState.initGame).toHaveBeenCalledOnce());
+    expect(gameStoreState.initGame.mock.calls[0][2]).toMatchObject({
+      scheduled_events: [{ after_turn: 7, card: "Wrath of God", aim: "BestTarget" }],
+    });
+    expect(ensureNativeEngine).not.toHaveBeenCalled();
+  });
+
   it("keeps live WASM progress on a broker change and consumes fresh intent once", async () => {
     preferences.nativeEngineEnabled = false;
     const game = (broker: boolean, difficulty: string) => (

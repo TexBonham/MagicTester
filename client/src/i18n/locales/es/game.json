@@ -1490,6 +1490,15 @@
         "failed": "No se ha podido comprobar esta carta. Es posible que no funcione correctamente."
       }
     },
+    "eventList": {
+      "title": "Eventos",
+      "ownTurn": "Este es tu turno {{turn}}",
+      "beforeFirstTurn": "Tu primer turno aún no ha llegado",
+      "event": "Después de tu turno {{turn}}: {{card}}",
+      "waiting": "Pendiente",
+      "retrying": "Aún no se ha podido lanzar, se volverá a intentar",
+      "played": "Lanzada después de tu turno {{turn}}"
+    },
     "start": "Empezar práctica",
     "checkingCards": "Comprobando cartas…",
     "playAnyway": "Jugar de todos modos",
