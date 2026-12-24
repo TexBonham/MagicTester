@@ -109,6 +109,7 @@ async function readSave(page: Page, id: string, part?: "moment"): Promise<unknow
     return {
       turn_number, active_player, phase, waiting_for,
       permanents: state.battlefield.length,
+      stack: state.stack.map(({ source_id }) => state.objects[source_id]?.name ?? "a card that is gone"),
       events: scheduled_events.map(({ stage }) => stage.type),
     };
   }, { key: `phase-game:${id}`, part });
@@ -119,6 +120,8 @@ const savedGame = (page: Page, id = gameId(page)) => readSave(page, id) as Promi
 /** What to wait for in the game on screen. */
 type Moment = Pick<GameState, "turn_number" | "active_player" | "phase" | "waiting_for"> & {
   permanents: number;
+  /** The names of the cards on the stack. */
+  stack: string[];
   /** How far each scheduled event has come, in the order of the list. */
   events: string[];
 };
@@ -511,7 +514,7 @@ test("New shuffle keeps the game's own deck after another deck was made active",
 async function expectEvents(page: Page, ownTurn: number, events: [event: string, status: string][]) {
   await chooseInSoloMenu(page, "Events");
   const dialog = page.getByRole("dialog", { name: "Events", exact: true });
-  await expect.soft(dialog).toContainText(`This is your turn ${ownTurn}`);
+  await expect.soft(dialog).toContainText(`Your latest turn: ${ownTurn}`);
   await expect.soft(dialog.getByRole("listitem")).toHaveText(events.map((texts) => texts.join("")));
   await dialog.getByRole("button", { name: "Close Events", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -527,9 +530,9 @@ async function startWithEvent(page: Page, whatHappens: string, afterTurn: number
 }
 
 /**
- * End the turn and give the game where it next needs the player: at a question, or at their own main phase. The app
- * passes for them where they can do nothing, and a deck of Plains has no answer to a spell. Nothing in between is waited
- * for, as the opponents' turns can pass without a save.
+ * End the turn and give the game where it next needs the player: at a spell on the stack, at a question, or at their own
+ * main phase. The app passes for them in every other window, as a deck of Plains leaves nothing to do there. Nothing in
+ * between is waited for, as the opponents' turns can pass without a save.
  */
 async function endTurnUntilAsked(page: Page): Promise<Moment> {
   const { turn_number } = (await moment(page))!;
@@ -538,19 +541,29 @@ async function endTurnUntilAsked(page: Page): Promise<Moment> {
   await expect.poll(async () => {
     const now = await moment(page);
     if (!now || (now.waiting_for.data as { player?: number } | undefined)?.player !== PLAYER) return false;
-    if (now.waiting_for.type !== "Priority" || (isMyMainPhase(now) && now.turn_number > turn_number)) stop = now;
+    if (now.waiting_for.type !== "Priority" || now.stack.length > 0 || (isMyMainPhase(now) && now.turn_number > turn_number)) stop = now;
     return stop !== undefined;
-  }, { message: "the game goes on to a question or to the player's next turn", timeout: MY_TURN, intervals: [250] }).toBe(true);
+  }, { message: "the game goes on to a spell, a question or the player's next turn", timeout: MY_TURN, intervals: [250] }).toBe(true);
   return stop!;
 }
 
-/** End the turn, after which the game's only event is due, and let the `card` take the commander from the battlefield. */
+/**
+ * End the turn, after which the game's only event is due. The game stops at the opponent's `card`, although the player has
+ * no answer to it; they let it resolve, and it takes the commander from the battlefield.
+ */
 async function loseCommanderTo(page: Page, card: string) {
   const { turn_number } = (await moment(page))!;
-  const { events, waiting_for } = await endTurnUntilAsked(page);
-  // If the opponent does not cast the card, the event is still waiting and the player's next turn comes.
-  expect({ events, asked: waiting_for.type }, `an opponent casts ${card} right after this turn, and it takes the commander`)
-    .toEqual({ events: ["Played"], asked: "CommanderZoneChoice" });
+  const atSpell = await endTurnUntilAsked(page);
+  // A card that is not cast leaves the event waiting and the stack empty; one that the game does not stop at has gone to
+  // the question about the commander.
+  expect({ events: atSpell.events, stack: atSpell.stack, asked: atSpell.waiting_for.type },
+    `an opponent casts ${card} right after this turn, and the game stops for the player`)
+    .toEqual({ events: ["Played"], stack: [card], asked: "Priority" });
+  await expect(page.locator("[data-stack-entry]").and(page.getByRole("group", { name: card, exact: true }))).toBeVisible();
+  // A window that the app passes by itself can be saved too, but it is over at once.
+  await page.waitForTimeout(2000);
+  expect(await moment(page), `the game waits at ${card} until the player passes`).toEqual(atSpell);
+  await page.getByRole("button", { name: "Pass Priority", exact: true }).filter({ visible: true }).click();
 
   const question = page.getByTestId("commander-zone-choice-dialog");
   await expect(question).toContainText(COMMANDER);
@@ -607,11 +620,15 @@ test("an event comes again, once, after Undo has gone back to before it", async 
   const decision = (await moment(page))!;
   await loseCommanderTo(page, "Swords to Plowshares");
 
-  // Back over where the commander goes, and End turn. With the key: a question lies over the Undo button.
+  // Back over where the commander goes, the pass at the spell, and End turn.
   let now = (await moment(page))!;
   for (let presses = 1; !isMyMainPhase(now) || now.turn_number !== decision.turn_number; presses += 1) {
     expect(presses, "Undo goes back to the turn before the event in a few presses").toBeLessThan(6);
-    await page.keyboard.press("z");
+    // The question lies over the Undo button until it is moved aside.
+    if (now.waiting_for.type === "CommanderZoneChoice") {
+      await page.getByRole("button", { name: "Move dialog out of the way", exact: true }).click();
+    }
+    await undo(page).click();
     await expect.poll(() => moment(page), { message: `press ${presses} of Undo changes the saved game` }).not.toEqual(now);
     now = (await moment(page))!;
   }

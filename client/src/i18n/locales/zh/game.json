@@ -1894,7 +1894,7 @@
     },
     "eventList": {
       "title": "事件",
-      "ownTurn": "这是你的第 {{turn}} 个回合",
+      "ownTurn": "你最近的回合：第 {{turn}} 个回合",
       "beforeFirstTurn": "你的第一个回合还没到",
       "event": "在你的第 {{turn}} 个回合后：{{card}}",
       "waiting": "等待中",

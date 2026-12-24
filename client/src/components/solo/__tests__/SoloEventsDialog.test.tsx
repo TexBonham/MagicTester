@@ -57,7 +57,7 @@ describe("the events of a running solo game", () => {
       events: [WIPE, REMOVAL, { ...WIPE, after_turn: 8, card_name: "Naturalize", status: { type: "Played", turn: 9 } }],
     });
 
-    expect(within(dialog).getByText("This is your turn 5")).toBeInTheDocument();
+    expect(within(dialog).getByText("Your latest turn: 5")).toBeInTheDocument();
     expect(rows(dialog)).toEqual([
       "After your turn 7: Wrath of GodWaiting",
       "After your turn 4: Swords to PlowsharesCouldn't be cast yet, tries again",
@@ -73,7 +73,7 @@ describe("the events of a running solo game", () => {
       gameState: board({ own_turn: 8, events: [{ ...WIPE, status: { type: "Played", turn: 7 } }] }),
     }));
 
-    expect(within(dialog).getByText("This is your turn 8")).toBeInTheDocument();
+    expect(within(dialog).getByText("Your latest turn: 8")).toBeInTheDocument();
     expect(rows(dialog)).toEqual(["After your turn 7: Wrath of GodCast after your turn 7"]);
   });
 
@@ -81,7 +81,7 @@ describe("the events of a running solo game", () => {
     const dialog = await openEvents({ own_turn: 0, events: [WIPE] });
 
     expect(within(dialog).getByText("Your first turn is still to come")).toBeInTheDocument();
-    expect(within(dialog).queryByText(/turn 0/)).toBeNull();
+    expect(within(dialog).queryByText(/latest turn/)).toBeNull();
   });
 
   it("close, and leave the focus on the Solo button", async () => {

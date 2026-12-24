@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { MotionGlobalConfig } from "framer-motion";
 
-import type { SoloEvent } from "../../services/soloEvents";
+import { saveSoloEvents, type SoloEvent } from "../../services/soloEvents";
 import { SOLO_OPPONENT_DECK_ID, keepSoloEvents, soloOpponentSeats } from "../../services/soloPractice";
 import { clearActiveGame, saveActiveGame, useGameStore } from "../../stores/gameStore";
 import { gameStateFactory } from "../../test/factories/gameStateFactory";
@@ -64,11 +64,12 @@ describe("GameOverScreen — rematch of a solo game", () => {
     expect(await rematch("mode=ai&difficulty=Medium&players=3")).not.toHaveProperty("aiSeats");
   });
 
-  it("keeps the events of the game, whose record was cleared when it ended", async () => {
+  it("keeps the events of the game, whose record was cleared when it ended, whatever the setup page lists by now", async () => {
     const events: SoloEvent[] = [{ kind: "removeCommander", afterTurn: 4, card: "Path to Exile" }];
     saveActiveGame({ id: "eventful", mode: "ai", difficulty: "Passive", aiSeats: soloOpponentSeats(1) });
     keepSoloEvents("eventful", events);
     clearActiveGame();
+    saveSoloEvents([{ kind: "boardWipe", afterTurn: 2, card: "Wrath of God" }]);
 
     expect((await rematch("mode=ai&difficulty=Passive", "eventful")).soloEvents).toEqual(events);
   });

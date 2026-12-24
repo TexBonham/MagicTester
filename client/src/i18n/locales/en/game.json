@@ -1533,7 +1533,7 @@
     },
     "eventList": {
       "title": "Events",
-      "ownTurn": "This is your turn {{turn}}",
+      "ownTurn": "Your latest turn: {{turn}}",
       "beforeFirstTurn": "Your first turn is still to come",
       "event": "After your turn {{turn}}: {{card}}",
       "waiting": "Waiting",

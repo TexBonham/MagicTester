@@ -5058,7 +5058,7 @@ export type EventStatus =
   | { type: "Waiting" }
   /** Its turn is over, but the card couldn't be cast or had nothing to hit. */
   | { type: "Retrying" }
-  /** Cast by the player's own turn `turn`. */
+  /** Cast, or gone from the opponent's hand, by the player's own turn `turn`. */
   | { type: "Played"; turn: number };
 
 /** One event of a running solo game. Mirrors `engine::game::derived_views::ScheduledEventView`. */

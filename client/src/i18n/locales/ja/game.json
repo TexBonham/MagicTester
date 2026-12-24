@@ -1533,7 +1533,7 @@
     },
     "eventList": {
       "title": "イベント",
-      "ownTurn": "自分の{{turn}}ターン目です",
+      "ownTurn": "自分の最新のターン：{{turn}}ターン目",
       "beforeFirstTurn": "自分の最初のターンはまだ来ていません",
       "event": "自分の{{turn}}ターン目の後：{{card}}",
       "waiting": "待機中",

@@ -1492,7 +1492,7 @@
     },
     "eventList": {
       "title": "Eventos",
-      "ownTurn": "Este es tu turno {{turn}}",
+      "ownTurn": "Tu turno más reciente: {{turn}}",
       "beforeFirstTurn": "Tu primer turno aún no ha llegado",
       "event": "Después de tu turno {{turn}}: {{card}}",
       "waiting": "Pendiente",

@@ -1492,7 +1492,7 @@
     },
     "eventList": {
       "title": "Zdarzenia",
-      "ownTurn": "To twoja tura {{turn}}",
+      "ownTurn": "Twoja najnowsza tura: {{turn}}",
       "beforeFirstTurn": "Twoja pierwsza tura jeszcze nie nadeszła",
       "event": "Po twojej turze {{turn}}: {{card}}",
       "waiting": "Oczekuje",
