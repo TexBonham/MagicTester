@@ -13,8 +13,9 @@
 //! or the setup.sh script), which is not available in unit-test CI — the same
 //! convention as `greasefang_bounded.rs`/`whitemane_lion_bounded.rs`. Opt in via
 //! `cargo test -p phase-ai --test ai_commander_batch_equivalence -- --ignored`.
-//! The one exception, `wall_clock_masking_hides_only_timing_values`, tests the
-//! output-masking helper on sample rows: it spawns nothing and runs in CI.
+//! The exceptions run in CI: `wall_clock_masking_hides_only_timing_values` tests
+//! the output-masking helper on sample rows and spawns nothing, and the
+//! `events_*` tests spawn the binary with three made-up cards of their own.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -748,4 +749,137 @@ fn wall_clock_masking_hides_only_timing_values() {
             "runs that differ in the {value} must not compare equal once masked"
         );
     }
+}
+
+/// A folder with everything a two-seat game needs: three made-up cards and one
+/// deck for both seats. Deleted with the value.
+struct EventTable(PathBuf);
+
+impl Drop for EventTable {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl EventTable {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ai_commander_{name}_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create the table's folder");
+        let card = |name: &str, mana_cost: serde_json::Value, card_type: serde_json::Value| {
+            serde_json::json!({
+                "name": name, "mana_cost": mana_cost, "card_type": card_type,
+                "power": null, "toughness": null, "loyalty": null, "defense": null,
+                "oracle_text": null, "non_ability_text": null, "flavor_name": null,
+                "keywords": [], "abilities": [], "triggers": [],
+                "static_abilities": [], "replacements": [],
+                "color_override": null, "scryfall_oracle_id": null
+            })
+        };
+        let no_cost = serde_json::json!({ "type": "NoCost" });
+        let mut commander = card(
+            "Test Commander",
+            no_cost.clone(),
+            serde_json::json!({
+                "supertypes": ["Legendary"], "core_types": ["Creature"], "subtypes": ["Human"]
+            }),
+        );
+        for stat in ["power", "toughness"] {
+            commander[stat] = serde_json::json!({ "type": "Fixed", "value": 2 });
+        }
+        let cards = serde_json::json!({
+            "test commander": commander,
+            "test land": card(
+                "Test Land",
+                no_cost,
+                serde_json::json!({
+                    "supertypes": ["Basic"], "core_types": ["Land"], "subtypes": ["Plains"]
+                }),
+            ),
+            "test sorcery": card(
+                "Test Sorcery",
+                serde_json::json!({ "type": "Cost", "shards": [], "generic": 3 }),
+                serde_json::json!({
+                    "supertypes": [], "core_types": ["Sorcery"], "subtypes": []
+                }),
+            ),
+        });
+        let deck = serde_json::json!({
+            "main_deck": vec!["Test Land"; 20], "sideboard": [], "commander": ["Test Commander"]
+        });
+        std::fs::write(dir.join("card-data.json"), cards.to_string()).expect("write the cards");
+        std::fs::write(dir.join("deck.json"), deck.to_string()).expect("write the deck");
+        Self(dir)
+    }
+
+    /// One game between two do-nothing seats, with `--events` if there are any.
+    fn play(&self, events: Option<serde_json::Value>) -> std::process::Output {
+        let deck = self.0.join("deck.json");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ai-commander"));
+        command
+            .arg(&self.0)
+            .args(["--players", "2", "--difficulty", "Passive", "--seed", "7"])
+            .arg("--deck-p0")
+            .arg(&deck)
+            .arg("--deck-p1")
+            .arg(&deck)
+            .env("PHASE_AI_MEASUREMENT", "1");
+        if let Some(events) = events {
+            let path = self.0.join("events.json");
+            std::fs::write(&path, events.to_string()).expect("write the events");
+            command.arg("--events").arg(path);
+        }
+        command.output().expect("spawn ai-commander")
+    }
+}
+
+#[test]
+fn events_that_cannot_be_cast_stop_the_run_with_their_names() {
+    let table = EventTable::new("events_refused");
+    let output = table.play(Some(serde_json::json!([
+        { "after_turn": 1, "card": "Test Sorcery" },
+        { "after_turn": 2, "card": "Wrath of Gob" },
+        { "after_turn": 3, "card": "Test Land" },
+    ])));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("Wrath of Gob"), "{stderr}");
+    assert!(stderr.contains("Test Land"), "{stderr}");
+    assert!(!stderr.contains("Test Sorcery"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("Game started"), "{stdout}");
+}
+
+#[test]
+fn events_are_the_only_difference_in_the_output() {
+    let table = EventTable::new("events_output");
+    let text = |events| {
+        let output = table.play(events);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).expect("stdout is valid UTF-8")
+    };
+
+    let played = text(Some(serde_json::json!([
+        { "after_turn": 2, "card": "Test Sorcery" },
+    ])));
+    let line = r#"EVENTS {"events":[{"card":"Test Sorcery","after_turn":2,"played_on_turn":2}]}"#;
+    assert!(played.lines().any(|printed| printed == line), "{played}");
+
+    // An event that never comes leaves the game as it is.
+    let waiting = text(Some(serde_json::json!([
+        { "after_turn": 99, "card": "Test Sorcery" },
+    ])));
+    let mentions_events =
+        |line: &str| line.to_lowercase().contains("event") || line.contains("Test Sorcery");
+    assert!(waiting.lines().any(mentions_events), "{waiting}");
+    let without = text(None);
+    assert!(!without.lines().any(mentions_events), "{without}");
+    let rest = waiting
+        .lines()
+        .filter(|line| !mentions_events(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        with_wall_clock_masked(&rest),
+        with_wall_clock_masked(&without)
+    );
 }

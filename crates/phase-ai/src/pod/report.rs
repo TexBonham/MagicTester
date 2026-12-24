@@ -69,6 +69,21 @@ pub struct PodReport {
 pub struct PodGameRow {
     pub seed: u64,
     pub measurement: PodMeasurement,
+    /// In list order; empty for a game without scheduled events and for one that
+    /// was not played.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<PodEventRow>,
+}
+
+/// How far one scheduled event came in one game. Both turns count seat 0's own
+/// turns, as `engine::game::scheduled_events` does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PodEventRow {
+    pub card: String,
+    /// The event comes once this many turns are over.
+    pub after_turn: u32,
+    /// The turn an opponent cast the card on; `None` if the game ended before that.
+    pub played_on_turn: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,8 +401,29 @@ mod tests {
                         touched_unimplemented: BTreeSet::new(),
                     },
                 },
+                events: Vec::new(),
             }],
         )
+    }
+
+    #[test]
+    fn events_are_in_a_game_row_only_if_there_were_any() {
+        let mut report = report(CommanderBracketTier::Core);
+        let without = serde_json::to_value(&report.games[0]).unwrap();
+        assert!(without.get("events").is_none(), "{without}");
+        assert!(serde_json::from_value::<PodGameRow>(without).is_ok());
+
+        report.games[0].events = vec![PodEventRow {
+            card: "Wrath of God".to_string(),
+            after_turn: 7,
+            played_on_turn: None,
+        }];
+        assert_eq!(
+            serde_json::to_value(&report.games[0]).unwrap()["events"],
+            serde_json::json!([
+                { "card": "Wrath of God", "after_turn": 7, "played_on_turn": null }
+            ])
+        );
     }
 
     #[test]
