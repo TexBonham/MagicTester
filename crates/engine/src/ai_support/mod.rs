@@ -2820,17 +2820,29 @@ fn with_flat_legal_actions_inner<R>(
 /// It is the flat list from `with_flat_legal_actions` plus both display
 /// products, read from the same prepared state.
 pub fn legal_actions_full(state: &GameState) -> LegalActionsFull {
-    list_decision(state).0
+    with_flat_legal_actions(state, |state, flat| {
+        with_display_products(state, flat.into_actions()).0
+    })
 }
 
-/// [`legal_actions_full`], with the candidates and mana actions it was read
+/// The flat list with both display products, and the mana actions that the
+/// grouping adds to it. Reads the state prepared by `with_flat_legal_actions`.
+fn with_display_products(
+    state: &GameState,
+    actions: Vec<GameAction>,
+) -> (LegalActionsFull, Vec<GameAction>) {
+    let spell_costs = display_spell_costs(state);
+    let mana_actions = grouped_mana_actions(state);
+    let grouped = group_legal_actions_by_object(&actions, &mana_actions);
+    ((actions, spell_costs, grouped), mana_actions)
+}
+
+/// [`legal_actions_full`], keeping the candidates and mana actions it was read
 /// from where those are complete.
 fn list_decision(state: &GameState) -> (LegalActionsFull, Option<EnumeratedCandidates>) {
     with_flat_legal_actions(state, |state, flat| {
         let (actions, candidates) = flat.into_actions_and_candidates();
-        let spell_costs = display_spell_costs(state);
-        let mana_actions = grouped_mana_actions(state);
-        let grouped = group_legal_actions_by_object(&actions, &mana_actions);
+        let (legal, mana_actions) = with_display_products(state, actions);
         // CR 601.2g: a scope that ran out of its witness allowance may have left
         // an untap-cost offer out that a fresh scope would find.
         let enumerated = candidates
@@ -2839,7 +2851,7 @@ fn list_decision(state: &GameState) -> (LegalActionsFull, Option<EnumeratedCandi
                 candidates,
                 mana_actions,
             });
-        ((actions, spell_costs, grouped), enumerated)
+        (legal, enumerated)
     })
 }
 
@@ -2867,8 +2879,9 @@ impl DecisionListing {
         if state.payment_transaction.is_some() || state.layers_dirty.is_dirty() {
             return None;
         }
-        // CR 805.5a: with several owners the enumeration holds all their
-        // candidates, which share one validation allowance.
+        // CR 805.5a + CR 103.5: teammates with priority and players deciding on
+        // their opening hands are listed together, and each owner's own
+        // enumeration validates only that owner's candidates.
         let [owner] = crate::game::turn_control::decision_owners(state)[..] else {
             return None;
         };
