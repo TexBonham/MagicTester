@@ -33,9 +33,14 @@ jobs:
   # engine and the card data are made from the same commit, side by side, and
   # `web` puts them together.
   engine:
-    name: Engine
+    name: Compile the ${{ matrix.module }} module
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Each of the two modules has the whole engine linked into it, which takes
+    # longer than all the rest. On one machine they shared its processors.
+    strategy:
+      matrix:
+        module: [engine, draft]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -80,10 +85,10 @@ jobs:
       # The profile `solo` makes a fast engine, `release` a small one. wasm-opt,
       # which build-wasm.sh runs for `release` only, made the fast one 1 % faster
       # and took longer than the compiler.
-      - name: Compile the engine
+      - name: Compile it
         run: |
           [ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
-          ./scripts/annotate_failure.py "Engine" ./scripts/build-wasm.sh solo
+          ./scripts/annotate_failure.py "WASM ${{ matrix.module }}" ./scripts/build-wasm.sh solo ${{ matrix.module }}
 
       - name: Say how much memory the build needed
         if: ${{ !cancelled() }}
@@ -93,12 +98,12 @@ jobs:
           text="Most swap in use: ${swapped:-unknown}. Processes killed for lack of memory: ${killed:-unknown}.
           Now: $(free -m | awk 'NR > 1 { print $1, $3 " of " $2 " MB used," }' | tr '\n' ' ')disk $(df -h / | awk 'NR == 2 { print $4 " free of " $2 }')."
           text=${text//%/%25}
-          echo "::notice title=Memory of the engine build::${text//$'\n'/%0A}"
+          echo "::notice title=Memory of the ${{ matrix.module }} build::${text//$'\n'/%0A}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: solo-engine
-          path: client/src/wasm
+          name: solo-wasm-${{ matrix.module }}
+          path: client/src/wasm/${{ matrix.module }}_wasm*
           if-no-files-found: error
           retention-days: 3
 
@@ -231,7 +236,8 @@ jobs:
       - name: Take this run's engine
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: solo-engine
+          pattern: solo-wasm-*
+          merge-multiple: true
           path: client/src/wasm
 
       - name: Take this run's card data

@@ -3,6 +3,12 @@ set -euo pipefail
 
 WASM_OUT="client/src/wasm"
 PROFILE="${1:-wasm-dev}"
+# `engine` or `draft` builds only that module, for a caller with a machine for each.
+case "${2:-}" in
+  "") MODULES=(engine draft) ;;
+  engine | draft) MODULES=("$2") ;;
+  *) echo "usage: $0 [profile] [engine|draft]" >&2; exit 2 ;;
+esac
 # Honor CARGO_TARGET_DIR so callers (e.g. Tilt's dev loop) can relocate the
 # build tree off the shared target/ root. cargo build already respects the env
 # var; this mirrors it for the wasm-bindgen input path below. Defaults to
@@ -80,12 +86,16 @@ assert_wasm_stack() {
 
 mkdir -p "$WASM_OUT"
 
-build_wasm_crates engine-wasm draft-wasm
-bind_wasm_crate engine-wasm engine_wasm
-assert_wasm_stack "$WASM_OUT/engine_wasm_bg.wasm" 200
-bind_wasm_crate draft-wasm draft_wasm
+build_wasm_crates "${MODULES[@]/%/-wasm}"
+for module in "${MODULES[@]}"; do
+  bind_wasm_crate "$module-wasm" "${module}_wasm"
+  if [ "$module" = "engine" ]; then
+    assert_wasm_stack "$WASM_OUT/engine_wasm_bg.wasm" 200
+  fi
+done
 
 echo ""
 echo "WASM build complete. Output in $WASM_OUT"
-echo "  engine: $(du -h "$WASM_OUT/engine_wasm_bg.wasm" | cut -f1)"
-echo "  draft:  $(du -h "$WASM_OUT/draft_wasm_bg.wasm" | cut -f1)"
+for module in "${MODULES[@]}"; do
+  echo "  $module: $(du -h "$WASM_OUT/${module}_wasm_bg.wasm" | cut -f1)"
+done
