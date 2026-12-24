@@ -5,7 +5,8 @@ name: Solo build
 # app's tests and a solo game in the built app have passed. Needs no secrets.
 on:
   push:
-    branches: [solo]
+    # solo-next: work that is tried in the built app before it goes to solo.
+    branches: [solo, solo-next]
     paths:
       - 'client/**'
       # The browser test alone starts solo-browser-test.yml, which needs no build.
