@@ -1490,6 +1490,15 @@
         "failed": "Diese Karte konnte nicht geprüft werden. Sie funktioniert möglicherweise nicht richtig."
       }
     },
+    "eventList": {
+      "title": "Ereignisse",
+      "ownTurn": "Dein bisher letzter Zug: {{turn}}",
+      "beforeFirstTurn": "Dein erster Zug kommt noch",
+      "event": "Nach deinem {{turn}}. Zug: {{card}}",
+      "waiting": "Steht noch aus",
+      "retrying": "Konnte noch nicht gewirkt werden, wird erneut versucht",
+      "played": "Nach deinem {{turn}}. Zug gewirkt"
+    },
     "start": "Training starten",
     "checkingCards": "Karten werden geprüft…",
     "playAnyway": "Trotzdem spielen",

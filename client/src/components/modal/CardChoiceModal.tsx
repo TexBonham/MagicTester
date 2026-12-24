@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -39,6 +39,10 @@ import {
   ConfirmButton,
   ScrollableCardStrip,
 } from "./ChoiceOverlay.tsx";
+import { useIsNarrowViewport } from "./DialogHost.tsx";
+import { PeekTab } from "./DialogShell.tsx";
+import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { menuButtonClass } from "../menu/buttonStyles.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
@@ -3369,6 +3373,9 @@ function CommanderZoneChoiceModal({
   const dispatch = useGameDispatch();
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
+  const titleId = useId();
+  const peek = useOptionalDialogPeek();
+  const isNarrow = useIsNarrowViewport();
 
   if (!objects) return null;
 
@@ -3383,77 +3390,87 @@ function CommanderZoneChoiceModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
       <div className="absolute inset-0 bg-black/68" />
-      <motion.div
-        className="card-scale-reset relative w-full max-w-[34rem] overflow-hidden rounded-[12px] border border-white/10 bg-[#0b1020] shadow-[0_18px_48px_rgba(0,0,0,0.48)]"
+      {/* The dialog and the tab beside it, as in DialogShell: the card clips what hangs over its edge. */}
+      <div
+        role="dialog"
+        aria-labelledby={titleId}
+        className="relative w-full max-w-[34rem]"
         data-testid="commander-zone-choice-dialog"
-        initial={{ opacity: 0, y: 18, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
       >
-        <div className="border-b border-white/10 px-4 py-3">
-          <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.24em] text-slate-500">
-            {t("choiceOverlay.eyebrow")}
-          </div>
-          <h2 className="text-lg font-semibold text-white">
-            {t("cardChoice.commanderZone.title")}
-          </h2>
-          <p className="mt-1 text-sm leading-snug text-slate-400">
-            {t("cardChoice.commanderZone.subtitle", {
-              name: obj?.name ?? t("cardChoice.commanderZone.commanderFallback"),
-              zone: zoneName,
-            })}
-          </p>
-        </div>
-        <div className="grid gap-4 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
-          <motion.div
-            className="relative mx-auto rounded-lg sm:mx-0"
-            style={commanderCardStyle}
-            initial={{ opacity: 0, y: 60, scale: 0.85 }}
-            animate={{ opacity: 0.85, y: 0, scale: 1 }}
-            transition={{ delay: 0.1, duration: 0.35 }}
-            {...hoverProps(data.commander_id)}
-          >
-            <CardImage
-              cardName={obj?.name ?? "Unknown"}
-              ownerPrinting={obj?.printing}
-              ownerPrintedRef={obj?.printed_ref}
-              size="normal"
-              className={CHOICE_CARD_IMAGE_CLASS}
-            />
-          </motion.div>
-          <div className="grid min-w-0 gap-2">
-            <button
-              type="button"
-              className={menuButtonClass({
-                tone: "cyan",
-                size: "md",
-                className: "w-full justify-center",
+        <motion.div
+          className="card-scale-reset relative overflow-hidden rounded-[12px] border border-white/10 bg-[#0b1020] shadow-[0_18px_48px_rgba(0,0,0,0.48)]"
+          initial={{ opacity: 0, y: 18, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+        >
+          <div className="border-b border-white/10 px-4 py-3">
+            <div className="mb-1 text-[10px] font-bold uppercase tracking-[0.24em] text-slate-500">
+              {t("choiceOverlay.eyebrow")}
+            </div>
+            <h2 id={titleId} className="text-lg font-semibold text-white">
+              {t("cardChoice.commanderZone.title")}
+            </h2>
+            <p className="mt-1 text-sm leading-snug text-slate-400">
+              {t("cardChoice.commanderZone.subtitle", {
+                name: obj?.name ?? t("cardChoice.commanderZone.commanderFallback"),
+                zone: zoneName,
               })}
-              onClick={() =>
-                dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
-              }
-            >
-              {t("cardChoice.commanderZone.labelCommandZone")}
-            </button>
-            <button
-              type="button"
-              className={menuButtonClass({
-                tone: "amber",
-                size: "md",
-                className: "w-full justify-center",
-              })}
-              onClick={() =>
-                dispatch({
-                  type: "DecideOptionalEffect",
-                  data: { accept: false },
-                })
-              }
-            >
-              {t("cardChoice.commanderZone.labelLeave", { zone: zoneName })}
-            </button>
+            </p>
           </div>
-        </div>
-      </motion.div>
+          <div className={`grid gap-4 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center ${peek ? PEEK_OPTION_CLEARANCE : ""}`}>
+            <motion.div
+              className="relative mx-auto rounded-lg sm:mx-0"
+              style={commanderCardStyle}
+              initial={{ opacity: 0, y: 60, scale: 0.85 }}
+              animate={{ opacity: 0.85, y: 0, scale: 1 }}
+              transition={{ delay: 0.1, duration: 0.35 }}
+              {...hoverProps(data.commander_id)}
+            >
+              <CardImage
+                cardName={obj?.name ?? "Unknown"}
+                ownerPrinting={obj?.printing}
+                ownerPrintedRef={obj?.printed_ref}
+                size="normal"
+                className={CHOICE_CARD_IMAGE_CLASS}
+              />
+            </motion.div>
+            <div className="grid min-w-0 gap-2">
+              <button
+                type="button"
+                className={menuButtonClass({
+                  tone: "cyan",
+                  size: "md",
+                  className: "w-full justify-center",
+                })}
+                onClick={() =>
+                  dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
+                }
+              >
+                {t("cardChoice.commanderZone.labelCommandZone")}
+              </button>
+              <button
+                type="button"
+                className={menuButtonClass({
+                  tone: "amber",
+                  size: "md",
+                  className: "w-full justify-center",
+                })}
+                onClick={() =>
+                  dispatch({
+                    type: "DecideOptionalEffect",
+                    data: { accept: false },
+                  })
+                }
+              >
+                {t("cardChoice.commanderZone.labelLeave", { zone: zoneName })}
+              </button>
+            </div>
+          </div>
+        </motion.div>
+        {peek ? (
+          <PeekTab onClick={peek.togglePeek} direction={isNarrow ? "bottom" : "right"} placement="dialog" />
+        ) : null}
+      </div>
     </div>
   );
 }

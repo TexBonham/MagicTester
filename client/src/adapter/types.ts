@@ -5052,6 +5052,31 @@ export type EventCardCheck =
   | "CannotBeCast"
   | "OnlyAnswersSpells";
 
+/** How far a scheduled event has come. Mirrors `engine::game::derived_views::EventStatus`. */
+export type EventStatus =
+  /** Still to come, or in an opponent's hand right now. */
+  | { type: "Waiting" }
+  /** Its turn is over, but the card couldn't be cast or had nothing to hit. */
+  | { type: "Retrying" }
+  /** Cast, or gone from the opponent's hand, by the player's own turn `turn`. */
+  | { type: "Played"; turn: number };
+
+/** One event of a running solo game. Mirrors `engine::game::derived_views::ScheduledEventView`. */
+export interface ScheduledEventView {
+  after_turn: number;
+  card_name: string;
+  aim: EventAim;
+  status: EventStatus;
+}
+
+/** Mirrors `engine::game::derived_views::ScheduledEventsView`. */
+export interface ScheduledEventsView {
+  /** The number of the player's own latest turn; 0 before the first one. */
+  own_turn: number;
+  /** In the order the player listed them. */
+  events: ScheduledEventView[];
+}
+
 /**
  * CR 723.5 + CR 805.8: one pending decision's semantic owner paired with the
  * seat authorized to submit it. Mirrors
@@ -5120,6 +5145,8 @@ export type StackRunPause = "FullControl";
 
 export interface DerivedViews {
   choice_presentation?: ChoicePresentation;
+  /** Solo practice: the scheduled events, for the player who scheduled them. Absent in a game without events. */
+  scheduled_events?: ScheduledEventsView;
   /** Where the viewer's next pass leads. `null` is the engine withholding it
    *  (an explicit null on the wire); absent means a writer that predates it. */
   pass_destination?: PassDestination | null;

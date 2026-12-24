@@ -7,6 +7,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
 import { CardChoiceModal } from "../CardChoiceModal.tsx";
+import { DialogHost } from "../DialogHost.tsx";
 
 const dispatchMock = vi.fn();
 
@@ -85,5 +86,20 @@ describe("CommanderZoneChoiceModal", () => {
       type: "DecideOptionalEffect",
       data: { accept: false },
     });
+  });
+
+  // It covers the whole screen, the Undo button included.
+  it("can be moved out of the way and brought back, without an answer", () => {
+    render(<DialogHost><CardChoiceModal /></DialogHost>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Move dialog out of the way" }));
+    const restore = screen.getByRole("button", { name: "Restore dialog" });
+    // The host lets clicks through to the board, and the dialog has no say of its own in that.
+    expect(screen.getByRole("dialog", { name: "Commander Zone" }).closest("[style*='pointer-events: none']")).not.toBeNull();
+
+    fireEvent.click(restore);
+    expect(screen.queryByRole("button", { name: "Restore dialog" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Commander Zone" }).closest("[style*='pointer-events: none']")).toBeNull();
+    expect(dispatchMock).not.toHaveBeenCalled();
   });
 });

@@ -1490,6 +1490,15 @@
         "failed": "Não foi possível verificar esta carta. Ela pode não funcionar corretamente."
       }
     },
+    "eventList": {
+      "title": "Eventos",
+      "ownTurn": "Seu turno mais recente: {{turn}}",
+      "beforeFirstTurn": "Seu primeiro turno ainda não chegou",
+      "event": "Depois do seu turno {{turn}}: {{card}}",
+      "waiting": "Aguardando",
+      "retrying": "Ainda não pôde ser conjurada, haverá outra tentativa",
+      "played": "Conjurada depois do seu turno {{turn}}"
+    },
     "start": "Iniciar treino",
     "checkingCards": "Verificando cartas…",
     "playAnyway": "Jogar mesmo assim",

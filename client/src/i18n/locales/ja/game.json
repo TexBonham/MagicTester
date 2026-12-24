@@ -1531,6 +1531,15 @@
         "failed": "このカードを確認できませんでした。正しく動作しない可能性があります。"
       }
     },
+    "eventList": {
+      "title": "イベント",
+      "ownTurn": "自分の最新のターン：{{turn}}ターン目",
+      "beforeFirstTurn": "自分の最初のターンはまだ来ていません",
+      "event": "自分の{{turn}}ターン目の後：{{card}}",
+      "waiting": "待機中",
+      "retrying": "まだ唱えられていません。再び試みます",
+      "played": "自分の{{turn}}ターン目の後に唱えられました"
+    },
     "start": "練習を開始",
     "checkingCards": "カードを確認中…",
     "playAnyway": "このままプレイ",

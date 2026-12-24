@@ -4,18 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION, STORAGE_KEY_PREFIX } from "../../constants/storage";
 import { buildLegalAiDeckCatalog, type AiDeckCandidate } from "../../services/aiDeckCatalog";
-import { loadActiveGame } from "../../services/gamePersistence";
+import { loadActiveGame, saveGame } from "../../services/gamePersistence";
 import type { SoloEvent } from "../../services/soloEvents";
-import { SOLO_OPPONENT_DECK, soloDeckOf, soloOpponentSeats } from "../../services/soloPractice";
+import { SOLO_OPPONENT_DECK, soloDeckOf, soloEventsOf, soloOpponentSeats } from "../../services/soloPractice";
 import { clearActiveGame, saveActiveGame, useGameStore } from "../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
+import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import { UNDECLARED_COMBO } from "../../types/bracketEstimate";
 import { GameProvider, type GameProviderProps } from "../GameProvider";
 
-const engine = vi.hoisted(() => ({ start: vi.fn() }));
+const engine = vi.hoisted(() => ({ start: vi.fn(), restore: vi.fn() }));
 vi.mock("../../adapter/wasm-adapter", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../adapter/wasm-adapter")>(),
-  getSharedAdapter: () => buildEngineAdapterMock(undefined, { initializeGame: engine.start }),
+  getSharedAdapter: () => buildEngineAdapterMock(undefined, { initializeGame: engine.start, restoreState: engine.restore }),
 }));
 vi.mock("../../services/aiDeckCatalog", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../services/aiDeckCatalog")>(),
@@ -31,9 +32,18 @@ const game = (props: Partial<GameProviderProps> & { gameId: string }) => (
   <GameProvider mode="ai" playerCount={3} {...props}><div /></GameProvider>
 );
 const solo = () => useGameStore.getState().soloPractice;
+const EVENTS: SoloEvent[] = [
+  { kind: "removeCommander", afterTurn: 4, card: "Path to Exile" },
+  { kind: "boardWipe", afterTurn: 7, card: "Wrath of God" },
+];
+const EVENTS_FOR_ENGINE = [
+  { after_turn: 4, card: "Path to Exile", aim: "Commander" },
+  { after_turn: 7, card: "Wrath of God", aim: "BestTarget" },
+];
 
 beforeEach(() => {
   engine.start.mockReset().mockResolvedValue({ events: [] });
+  engine.restore.mockReset();
 });
 
 describe("GameProvider marks the session as solo practice", () => {
@@ -80,11 +90,6 @@ describe("GameProvider marks the session as solo practice", () => {
 });
 
 describe("GameProvider sends the events to the engine with the decks", () => {
-  const EVENTS: SoloEvent[] = [
-    { kind: "removeCommander", afterTurn: 4, card: "Path to Exile" },
-    { kind: "boardWipe", afterTurn: 7, card: "Wrath of God" },
-  ];
-
   beforeEach(() => {
     vi.mocked(buildLegalAiDeckCatalog).mockReset().mockResolvedValue({
       candidates: [{
@@ -112,10 +117,7 @@ describe("GameProvider sends the events to the engine with the decks", () => {
   it("in the engine's own form, for a solo game", async () => {
     const decks = await sentDecks({ gameId: "events", launchAiSeats: SOLO_SEATS, launchSoloEvents: EVENTS });
 
-    expect(decks.scheduled_events).toEqual([
-      { after_turn: 4, card: "Path to Exile", aim: "Commander" },
-      { after_turn: 7, card: "Wrath of God", aim: "BestTarget" },
-    ]);
+    expect(decks.scheduled_events).toEqual(EVENTS_FOR_ENGINE);
   });
 
   it.each([
@@ -213,5 +215,67 @@ describe("GameProvider keeps the deck a solo game was dealt", () => {
 
     expect(soloDeckOf("normal")).toBeUndefined();
     expect(loadActiveGame()).not.toHaveProperty("launchDeck");
+  });
+});
+
+describe("GameProvider keeps the events a solo game was started with", () => {
+  const record = (id: string, soloEvents?: SoloEvent[]) =>
+    saveActiveGame({ id, mode: "ai", difficulty: "Passive", aiSeats: SOLO_SEATS, ...(soloEvents && { soloEvents }) });
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Dogs`, JSON.stringify({
+      main: [{ name: "Plains", count: 99 }], sideboard: [], commander: ["Isamaru, Hound of Konda"],
+    }));
+    localStorage.setItem(ACTIVE_DECK_KEY, "Dogs");
+    useGameStore.getState().reset();
+  });
+  afterEach(cleanup);
+
+  it("with the game's record", async () => {
+    record("eventful");
+    render(game({ gameId: "eventful", launchSoloEvents: EVENTS }));
+    await waitFor(() => expect(engine.start).toHaveBeenCalled());
+
+    expect(loadActiveGame()).toMatchObject({ id: "eventful", soloEvents: EVENTS, launchDeck: { name: "Dogs" } });
+  });
+
+  it("still knows them at the end of a continued game, when the record is gone", () => {
+    record("continued", EVENTS);
+    render(game({ gameId: "continued" }));
+
+    clearActiveGame();
+
+    expect(soloEventsOf("continued")).toEqual(EVENTS);
+  });
+
+  it("starts with them when the page was reloaded before the game was ever saved", async () => {
+    record("unsaved", EVENTS);
+    render(game({ gameId: "unsaved" }));
+    await waitFor(() => expect(engine.start).toHaveBeenCalled());
+
+    expect(engine.start.mock.calls[0][0].scheduled_events).toEqual(EVENTS_FOR_ENGINE);
+  });
+
+  it("but continues a saved game with what the engine saved, and starts nothing", async () => {
+    const saved = { ...gameStateFactory.withPlayers(0, 1, 2).build(), scheduled_events: ["the engine's own"] };
+    await saveGame("saved", saved);
+    record("saved", EVENTS);
+    render(game({ gameId: "saved" }));
+    await waitFor(() => expect(engine.restore).toHaveBeenCalled());
+
+    expect(engine.restore.mock.calls[0][0]).toMatchObject({ scheduled_events: ["the engine's own"] });
+    expect(engine.start).not.toHaveBeenCalled();
+  });
+
+  it("and writes nothing about events for a game without them", async () => {
+    record("eventful", EVENTS);
+    const view = render(game({ gameId: "eventful" }));
+    record("quiet");
+    view.rerender(game({ gameId: "quiet" }));
+    await waitFor(() => expect(loadActiveGame()?.launchDeck).toBeDefined());
+
+    expect(soloEventsOf("quiet")).toBeUndefined();
+    expect(loadActiveGame()).not.toHaveProperty("soloEvents");
   });
 });
