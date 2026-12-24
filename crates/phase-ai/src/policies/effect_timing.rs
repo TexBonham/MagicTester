@@ -1848,6 +1848,95 @@ Wilson, Subtle Bear can't be blocked.
         ));
     }
 
+    /// A combat phase added in the first main phase comes before the turn's own
+    /// combat phase. In the added main phase between the two, a creature that has
+    /// not attacked still can; the one that is tapped from the added combat can't.
+    #[test]
+    fn the_turns_own_combat_after_an_added_one_keeps_a_ready_creature_unpenalised() {
+        let mut scenario = GameScenario::new_n_player(2, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        let source = scenario
+            .add_creature(P0, "Whirler Rogue", 2, 2)
+            .with_ability_definition(whirler_ability())
+            .id();
+        let declared = scenario.add_creature(P0, "Declared Attacker", 2, 2).id();
+        let ready = scenario.add_creature(P0, "Ready Undeclared", 2, 2).id();
+        let extra_combat_source = scenario
+            .add_creature(P0, "Aggravated Assault Stand-In", 1, 1)
+            .with_ability_definition(
+                AbilityDefinition::new(
+                    AbilityKind::Activated,
+                    Effect::AdditionalPhase {
+                        recipient: ExtraPhaseRecipient::Controller,
+                        segment: TurnSegment::Phase(PhaseGroup::Combat),
+                        after: ExtraPhaseAnchor::this_main_phase(),
+                        followed_by: vec![TurnSegment::Phase(PhaseGroup::PostcombatMain)],
+                        count: engine::types::ability::QuantityExpr::Fixed { value: 1 },
+                        attacker_restriction: None,
+                    },
+                )
+                .cost(AbilityCost::Tap),
+            )
+            .id();
+        scenario.add_creature(PlayerId(1), "Ready Opposing Blocker", 2, 2);
+        scenario
+            .add_creature(P0, "Thopter Payment One", 1, 1)
+            .as_artifact();
+        scenario
+            .add_creature(P0, "Thopter Payment Two", 1, 1)
+            .as_artifact();
+        let mut runner = scenario.build();
+
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: extra_combat_source,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("reach guard: the extra-combat activation must be legal");
+        runner.advance_until_stack_empty();
+        runner.advance_to_phase(Phase::DeclareAttackers);
+        runner
+            .act(GameAction::DeclareAttackers {
+                attacks: vec![(declared, AttackTarget::Player(PlayerId(1)))],
+                bands: Vec::new(),
+            })
+            .expect("reach guard: the declaration must be engine-legal");
+        drive_to_postcombat_main(&mut runner);
+        assert!(runner.state().extra_phases.is_empty());
+        assert_eq!(
+            runner
+                .state()
+                .extra_phase_resume
+                .iter()
+                .map(|unit| unit.anchor)
+                .collect::<Vec<_>>(),
+            vec![Phase::PreCombatMain],
+            "reach guard: this is the added main phase, before the turn's own combat phase"
+        );
+
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: source,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("reach guard: Whirler Rogue's two-artifact activation must be payable");
+        let state = runner.state();
+        let config = AiConfig::default();
+        assert!(matches!(
+            effect_timing_verdict(state, &target_candidate(ready), &config),
+            PolicyVerdict::Score { delta: 0.0, reason }
+                if reason.kind == "effect_timing_evasion_target_na"
+        ));
+        assert!(matches!(
+            effect_timing_verdict(state, &target_candidate(declared), &config),
+            PolicyVerdict::Score { delta, reason }
+                if delta < 0.0
+                    && reason.kind == "effect_timing_futile_unattacking_evasion_target"
+        ));
+    }
+
     /// CR 508.1c + CR 611.2c: a restriction attached to a scheduled (not yet
     /// begun) combat phase penalises a creature it excludes, even though the
     /// current phase's own declare-attackers step is closed. Cast Last Night

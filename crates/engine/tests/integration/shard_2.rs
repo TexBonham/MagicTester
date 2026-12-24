@@ -352,6 +352,7 @@ mod combat_damage_stack_object;
 mod combat_damage_suggestion;
 mod combat_history_mass_effects;
 mod combat_hit_bookkeeping_follows_delivery;
+mod combat_ready_view;
 mod combat_target_support;
 mod combined_creature_coverage_honesty;
 mod combustible_gearhulk;

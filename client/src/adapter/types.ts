@@ -5154,10 +5154,21 @@ export interface TurnView {
 /** Why the viewer's own Resolve All run waits on the viewer's pass. */
 export type StackRunPause = "FullControl";
 
+/** What a player's creatures can be declared as next. Mirrors `engine::game::derived_views::CombatRole`. */
+export type CombatRole = "Attack" | "Block";
+
+/** The viewer's creatures that could be declared next, and as what. Mirrors `engine::game::derived_views::CombatReadyView`. */
+export interface CombatReadyView {
+  role: CombatRole;
+  creatures: ObjectId[];
+}
+
 export interface DerivedViews {
   choice_presentation?: ChoicePresentation;
   /** Solo practice: the scheduled events, for the player who scheduled them. Absent in a game without events. */
   scheduled_events?: ScheduledEventsView;
+  /** Which of the viewer's creatures could attack or block. Absent without a seat, before the first turn and after the game. */
+  combat_ready?: CombatReadyView;
   /** Where the viewer's next pass leads. `null` is the engine withholding it
    *  (an explicit null on the wire); absent means a writer that predates it. */
   pass_destination?: PassDestination | null;
