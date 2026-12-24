@@ -11175,22 +11175,25 @@ enum AutoPassDecision {
 /// Classify what the auto-pass loop should do for `player` at the current
 /// priority window.
 ///
-/// Interrupts (MTGA-style): `UntilStackEmpty` bails when the stack empties or
-/// grows beyond the baseline (trigger or opponent spell); `UntilTurnBoundary`
+/// Interrupts (MTGA-style): `UntilStackEmpty` bails when the stack empties,
+/// grows beyond the baseline (trigger or opponent spell) or has the spell of a
+/// scheduled event on top (`priority::event_spell_on_top`); `UntilTurnBoundary`
 /// bails when an opponent-controlled object is on top of the stack, when the
 /// player's own top is `Held` (`priority::standing_priority_pass`), or when the
 /// current phase is in the user-supplied `phase_stops` list. The per-window
 /// interrupt logic is boundary-agnostic — both `EndOfCurrentTurn` and
 /// `MyNextTurnStart` behave identically within a priority window. A standing
-/// `AutoPass` is read first and passes over both kinds of request; only a phase
-/// stop ends its own turn-boundary request.
+/// `AutoPass` is read first and decides over both kinds of request: it holds
+/// the window over an event's spell and passes the others. Only a phase stop
+/// ends its own turn-boundary request.
 fn priority_auto_pass_decision(state: &GameState, player: PlayerId) -> AutoPassDecision {
     auto_pass_decision_detail(state, player).0
 }
 
 /// [`priority_auto_pass_decision`] plus the stack object a reaction-aware Pass
 /// turn is held for: `Some(entry id)` exactly when the decision is a `Break`
-/// made because the seat can respond to that object.
+/// made because the seat can respond to that object, or because the object is
+/// the spell of a scheduled event.
 fn auto_pass_decision_detail(
     state: &GameState,
     player: PlayerId,
@@ -11256,11 +11259,12 @@ fn auto_pass_decision_detail(
         AutoPassMode::UntilStackEmpty {
             initial_stack_len, ..
         } => (
-            if state.stack.is_empty() || state.stack.len() > *initial_stack_len {
+            // The length can't tell whether the request is older than an event's spell.
+            if state.stack.is_empty()
+                || state.stack.len() > *initial_stack_len
+                || priority::event_spell_on_top(state, player)
+            {
                 AutoPassDecision::Finish
-            } else if priority::event_spell_on_top(state, player) {
-                // The length can't tell whether the request is older than it.
-                AutoPassDecision::Break
             } else {
                 AutoPassDecision::Pass
             },
@@ -11283,7 +11287,8 @@ fn auto_pass_decision_detail(
             // their activatable mana sources off the battlefield, or their own
             // activated ability that would waste an untap on its own source. That
             // mana is lost once the object resolves. (`UntilStackEmpty` is
-            // consent to resolve the stack itself, so it passes through.) The standing rungs are
+            // consent to resolve the stack itself, so it passes through these.)
+            // The spell of a scheduled event is `Held` too. The standing rungs are
             // `priority::standing_priority_pass`'s; Full Control already
             // returned above, so `Withheld` cannot reach this arm.
             let top_needs_response = state.stack.last().is_some_and(|top| {
@@ -11331,9 +11336,11 @@ fn reaction_aware_turn_boundary_decision(
         }
         match priority::standing_priority_pass(state, player, Some(top)) {
             // The seat's own object whose resolution would waste a mana
-            // activation keeps the window, as it does for every request.
+            // activation keeps the window, as it does for every request. So does
+            // the spell of a scheduled event, which is there to be answered.
             priority::StandingPriorityPass::Held | priority::StandingPriorityPass::Withheld => {
-                return (AutoPassDecision::Break, None);
+                let to_answer = priority::event_spell_on_top(state, player).then_some(top.id);
+                return (AutoPassDecision::Break, to_answer);
             }
             priority::StandingPriorityPass::Granted => {}
             priority::StandingPriorityPass::Undecided => {
@@ -12042,7 +12049,8 @@ fn inspect_stack_resolution_session(
                 }
                 StackResolutionPolicy::Committed => {
                     // CR 117.3d: a seat on a standing `AutoPass` is not paused for a
-                    // playable card or a held mana window; it passes every window.
+                    // playable card or a held mana window; it passes every window
+                    // but the one over the spell of a scheduled event.
                     if !session.representatives.contains(&canonical_holder)
                         && !standing_auto_pass_passes(state, canonical_holder)
                         && (priority_player_has_meaningful_action(state)
@@ -12127,7 +12135,8 @@ pub(crate) struct PassAuthorization {
     pub(crate) pass: Option<bool>,
     /// CR 117.3d: the stack object a reaction-aware Pass turn is held for, set
     /// exactly when `pass` is `Some(false)` because the seat can respond to it,
-    /// or because it is a recurring opposing trigger (`pass_turn_hands_back`).
+    /// because it is the spell of a scheduled event, or because it is a
+    /// recurring opposing trigger (`pass_turn_hands_back`).
     pub(crate) response_to: Option<ObjectId>,
 }
 
@@ -12235,15 +12244,17 @@ fn pass_turn_hands_back(state: &GameState, seat: PlayerId) -> bool {
 }
 
 /// CR 117.1 + CR 117.3d: what a bounded request that is not passing this window
-/// leaves to decide it. Full Control, and an AutoPass held by a legacy latch or
-/// a CR 732.2c shortcut, keep the window for the player's answer. Other modes still use their ordinary
+/// leaves to decide it. Full Control, and an AutoPass held by a legacy latch,
+/// a CR 732.2c shortcut or the spell of a scheduled event, keep the window for
+/// the player's answer. Other modes still use their ordinary
 /// recommendation; stopping a bounded runner is not a refusal of that pass.
 fn stopped_request_authorization(state: &GameState, owner: PlayerId) -> Option<bool> {
     if priority::holds_full_control(state, owner) {
         return Some(false);
     }
     // CR 117.3d: a standing `AutoPass` passes the window a paused or expired
-    // session leaves behind; only its legacy latch or a CR 732.2c shortcut holds.
+    // session leaves behind; only its legacy latch, a CR 732.2c shortcut or an
+    // event's spell holds.
     priority::auto_pass_standing(state, owner)
         .map(|standing| matches!(standing, priority::StandingAutoPass::Passes))
 }
@@ -12264,10 +12275,10 @@ fn side_pass_candidates(state: &GameState, holder: PlayerId) -> Vec<PlayerId> {
 }
 
 /// CR 117.3d + CR 723.5: whether the seat's owner stands on `AutoPass` with
-/// nothing holding the window (no legacy latch, no CR 732.2c shortcut). A
-/// stack-resolution session that would pause or retain this window does not
-/// outrank it: `AutoPass` is a full pass, and the session only ever authorized
-/// less.
+/// nothing holding the window (no legacy latch, no CR 732.2c shortcut, no spell
+/// of a scheduled event). A stack-resolution session that would pause or retain
+/// this window does not outrank it: `AutoPass` is a full pass, and the session
+/// only ever authorized less.
 fn standing_auto_pass_passes(state: &GameState, seat: PlayerId) -> bool {
     matches!(
         priority::auto_pass_standing(state, seat),

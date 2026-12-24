@@ -826,7 +826,8 @@ pub(crate) fn standing_priority_pass(
 }
 
 /// CR 117.1d + CR 605.3a: whether resolving `top` closes off a mana activation
-/// `player` can make now, the two reasons [`StandingPriorityPass::Held`] names.
+/// `player` can make now, the two mana reasons [`StandingPriorityPass::Held`]
+/// names.
 fn resolution_forecloses_mana_activation(
     state: &GameState,
     player: PlayerId,
