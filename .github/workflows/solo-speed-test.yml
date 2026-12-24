@@ -22,8 +22,8 @@ concurrency:
 env:
   # The apps to time: a name for the tables, and the run of Solo build that made the app. GitHub keeps an app for three days.
   APPS: |
-    old 51345841406
-    new 51503166936
+    before 51510093744
+    seats 51514857327
 
 jobs:
   time:
