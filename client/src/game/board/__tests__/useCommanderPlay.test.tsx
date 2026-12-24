@@ -94,10 +94,11 @@ describe("useCommanderPlay", () => {
     const result = commanders();
     expect(result.current.playable(YURIKO)).toBe(true);
 
-    for (const waitingFor of [
+    const others: WaitingFor[] = [
       buildPriorityWaitingFor({ data: { player: 1 } }),
-      { type: "DeclareBlockers", data: { player: 0, valid_blocker_ids: [], valid_block_targets: {} } } as const,
-    ]) {
+      { type: "DeclareBlockers", data: { player: 0, valid_blocker_ids: [], valid_block_targets: {} } },
+    ];
+    for (const waitingFor of others) {
       act(() => seed({ [YURIKO]: [cast(YURIKO)] }, waitingFor));
       expect(result.current.playable(YURIKO)).toBe(false);
       result.current.play(YURIKO);

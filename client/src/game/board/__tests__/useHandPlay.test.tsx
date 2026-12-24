@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction, GameObject, ObjectAction, ObjectId } from "../../../adapter/types.ts";
+import type { GameAction, GameObject, ObjectAction, ObjectId, WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -124,15 +124,15 @@ describe("useHandPlay", () => {
   });
 
   it("plays nothing without priority, and still names the cards that have an action", () => {
-    const { rerender, result } = renderHook(() => useHandPlay());
+    const result = hand();
     expect(result.current.hasPriority).toBe(true);
 
-    for (const waitingFor of [
+    const others: WaitingFor[] = [
       buildPriorityWaitingFor({ data: { player: 1 } }),
-      { type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [] } } as const,
-    ]) {
+      { type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [] } },
+    ];
+    for (const waitingFor of others) {
       act(() => useGameStore.setState({ waitingFor }));
-      rerender();
       expect(result.current.hasPriority).toBe(false);
       expect(result.current.playable(BOLT)).toBe(false);
       result.current.play(BOLT);

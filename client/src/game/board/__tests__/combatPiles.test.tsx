@@ -42,12 +42,12 @@ describe("splitCombatPiles", () => {
   });
 
   it("splits attackers by what they attack, also when the numbers are the same", () => {
-    const attack = new Map([[1, one], [2, walker], [3, one], [4, two]]);
+    const attack = new Map<ObjectId, AttackTarget | null>([[1, one], [2, walker], [3, one], [4, two]]);
     expect(splitCombatPiles(piles, attack).map((pile) => pile.ids)).toEqual([[1, 3], [2], [4], [5, 6]]);
   });
 
   it("tells an attacker without a target yet from one that has it and from one that stays", () => {
-    const attack = new Map([[1, null], [2, null], [3, one]]);
+    const attack = new Map<ObjectId, AttackTarget | null>([[1, null], [2, null], [3, one]]);
     expect(splitCombatPiles(piles, attack).map((pile) => pile.ids)).toEqual([[1, 2], [3], [4], [5, 6]]);
   });
 
