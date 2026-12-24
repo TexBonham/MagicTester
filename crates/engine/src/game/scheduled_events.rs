@@ -40,7 +40,7 @@ use super::engine_debug::{debug_card_entry_source, materialize_debug_card};
 use super::{casting, coverage, layers, players, public_state, zones};
 
 /// The seat whose own turns the events count, and whose things they aim at.
-pub(crate) const PLAYER: PlayerId = PlayerId(0);
+pub const PLAYER: PlayerId = PlayerId(0);
 
 /// Whether a card can be an event, judged from its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,7 +556,8 @@ fn any_slot_fits(state: &GameState, slots: &[TargetSelectionSlot], aim: EventAim
         })
 }
 
-fn is_players_commander(state: &GameState, id: &ObjectId) -> bool {
+/// Whether `id` is what an event about the commander is aimed at.
+pub fn is_players_commander(state: &GameState, id: &ObjectId) -> bool {
     state.objects.get(id).is_some_and(|object| {
         object.is_commander && object.owner == PLAYER && object.is_phased_in()
     })

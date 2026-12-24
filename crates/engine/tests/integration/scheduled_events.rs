@@ -583,6 +583,42 @@ fn an_uncast_card_goes_away() {
     assert_ne!(dealt(&runner, 0).1, card, "dealt again, as a new card");
 }
 
+/// Ending the turn does not leave the uncast card among the cards to discard from.
+#[test]
+fn an_uncast_card_is_gone_when_the_turn_is_ended() {
+    let discards = |others: usize| {
+        let mut scenario = table(2);
+        let time_stop = scenario.add_real_card(P0, "Time Stop", Zone::Hand, db());
+        for _ in 0..6 {
+            scenario.add_basic_land(P0, ManaColor::Blue);
+        }
+        for _ in 0..others {
+            scenario.add_card_to_hand(P1, "Card");
+        }
+        let mut runner = start(scenario, &[event(1, "Wrath of God", EventAim::BestTarget)]);
+        to_main_phase_of(&mut runner, P1);
+        let (_, card, _, _) = dealt(&runner, 0);
+        assert_eq!(runner.state().players[1].hand.len(), others + 2);
+
+        runner.act(GameAction::PassPriority).expect("P1 passes");
+        runner.cast(time_stop).commit();
+        pass_until(&mut runner, |state| {
+            state.active_player == P0
+                || matches!(state.waiting_for, WaitingFor::DiscardToHandSize { .. })
+        });
+        assert!(!runner.state().objects.contains_key(&card));
+        match &runner.state().waiting_for {
+            WaitingFor::DiscardToHandSize { cards, .. } => {
+                assert!(!cards.contains(&card));
+                cards.len() - 7
+            }
+            _ => 0,
+        }
+    };
+    assert_eq!(discards(6), 0, "seven with the card it drew");
+    assert_eq!(discards(7), 1);
+}
+
 #[test]
 fn events_of_one_turn_come_in_order() {
     let mut scenario = table(2);

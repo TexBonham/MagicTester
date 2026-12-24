@@ -46581,7 +46581,7 @@ impl GameState {
     /// [`Self::pending_cast_owner_active_at_prompt`]). A bare
     /// `GameState::pending_cast` left outside every carrier prompt, or a
     /// lingering permission, is not an active announcement.
-    pub(crate) fn active_cast_announcement(&self) -> Option<&PendingCast> {
+    pub fn active_cast_announcement(&self) -> Option<&PendingCast> {
         PendingCastOwner::ALL
             .into_iter()
             .filter(|owner| self.pending_cast_owner_active_at_prompt(*owner))

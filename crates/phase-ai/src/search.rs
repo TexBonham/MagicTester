@@ -57,6 +57,7 @@ use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
 use crate::policies::tutor::score_search_choice_selection;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
+use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
 use crate::tactical_gate::{gate_candidates_in_sweep, gate_prepared_candidates};
 use crate::threat_profile::{
@@ -250,6 +251,7 @@ fn lowest_value_issued_sacrifice<'a>(
 /// Choose the best action for the AI player given the current game state.
 ///
 /// - For 0 or 1 legal actions, returns immediately.
+/// - For the card of a scheduled event, answers the same way at every level.
 /// - For Passive, refuses whatever can be refused and otherwise acts as VeryEasy.
 /// - For DeclareAttackers/DeclareBlockers, delegates to combat AI.
 /// - For VeryEasy/Easy (search disabled), uses heuristic scoring + softmax.
@@ -354,6 +356,19 @@ fn choose_action_with_session_inner(
             })
             .flatten(),
         action,
+    };
+    // An event card is played the same way at every level, so it comes before
+    // the seat's own way of playing.
+    let event_settings;
+    let event_answers;
+    let (config, contract) = match choose_scheduled(state, contract) {
+        ScheduledChoice::NotAnEvent => (config, contract),
+        ScheduledChoice::Answer(action) => return direct(Some(action)),
+        ScheduledChoice::OrdinaryBot(answers) => {
+            event_settings = medium_settings(config);
+            event_answers = answers;
+            (&event_settings, &event_answers)
+        }
     };
     // Ahead of every other answer: the shortcuts below include some that pay or
     // cast for the seat.

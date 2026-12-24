@@ -37,6 +37,7 @@ pub mod policies;
 pub mod projection;
 pub(crate) mod reach;
 pub mod saved_state;
+pub mod scheduled;
 pub mod search;
 pub mod session;
 pub mod strategy_profile;
