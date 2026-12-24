@@ -112,6 +112,111 @@ describe("director", () => {
     expect(sfx.mock.calls.length).toBe(played);
   });
 
+  it("finish() settles at once and lets every sound still to come be heard, in order", async () => {
+    const sfx = vi.spyOn(audioManager, "playSfxForStep");
+    const steps = [step(300), step(200), step(100)];
+    const run = director.play({ steps, snapshotSeq: 1, state: stateWithStack() });
+    expect(sfx).toHaveBeenCalledTimes(1);
+
+    director.finish();
+    await run;
+    expect(useAnimationStore.getState().activeStep).toBeNull();
+    expect(useAnimationStore.getState().queue).toEqual([]);
+
+    await vi.runAllTimersAsync();
+    expect(sfx.mock.calls.map(([effects]) => effects)).toEqual(steps.map(({ effects }) => effects));
+  });
+
+  it("finish() sounds the active step's draws still to fly, and its hit still to land, once", async () => {
+    const detach = director.attachPresenter();
+    try {
+      const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      const heard = () => sfx.mock.calls.map(([kind]) => kind);
+      const cutOff = vi.fn();
+      trackFlight(1, cutOff);
+      const draw = drawStep();
+      const drawAndSwing: AnimationStep = {
+        duration: 900,
+        effects: [...draw.effects, {
+          event: { type: "DamageDealt", data: { source_id: 3, target: { Player: 1 }, amount: 2, is_combat: true } },
+          duration: 900,
+        }],
+      };
+      const run = director.play({ steps: [drawAndSwing], snapshotSeq: 1, state: stateWithStack() });
+      const active = useAnimationStore.getState().activeStep!;
+      const landings = stepLandings(active.effects);
+      const land = landings.registerHit(active.effects.at(-1)!, () => audioManager.playSfx("DamageDealt"));
+      // As the overlay does: a cancelled presentation cuts its presenters off.
+      const stop = useAnimationStore.subscribe(() => landings.cancel());
+      director.presented(active);
+      expect(heard()).toEqual(["CardDrawn"]);
+
+      director.finish();
+      stop();
+      land();
+      await run;
+      await vi.runAllTimersAsync();
+      expect(heard()).toEqual(["CardDrawn", "CardDrawn", "DamageDealt"]);
+      expect(cutOff).toHaveBeenCalledOnce();
+    } finally {
+      detach();
+    }
+  });
+
+  it("finish() does nothing when nothing plays", () => {
+    const { presentationCancellationGeneration } = useAnimationStore.getState();
+    director.finish();
+    expect(useAnimationStore.getState().presentationCancellationGeneration).toBe(presentationCancellationGeneration);
+  });
+
+  it.each([
+    ["quickens a longer presentation to its limit", 100, 0.2],
+    ["never slows a shorter one", 5_000, 1],
+  ])("%s", async (_what, fitMs, pace) => {
+    const run = director.play({ steps: [step(200), step(300)], snapshotSeq: 1, state: stateWithStack(), limit: { fitMs } });
+    expect(useAnimationStore.getState().pace).toBe(pace);
+    const settlement = track(run);
+    await vi.advanceTimersByTimeAsync(500 * pace - 1);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settlement.done()).toBe(true);
+  });
+
+  it("with no time left sounds everything at once, but still shows what takes no time", async () => {
+    const sfx = vi.spyOn(audioManager, "playSfxForStep");
+    await director.play({ steps: [step(300), step(200)], snapshotSeq: 1, state: stateWithStack(), limit: { fitMs: 0 } });
+    expect(sfx).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const run = director.play({ steps: [step(0)], snapshotSeq: 2, state: stateWithStack(), limit: { fitMs: 0 } });
+    expect(useAnimationStore.getState().activeStep).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    await run;
+  });
+
+  it("ends a presentation that a slow page has not shown in time, and leaves the next one alone", async () => {
+    const detach = director.attachPresenter();
+    try {
+      const limit = { fitMs: 100, endMs: 150 };
+      const slow = track(director.play({ steps: [step(100), step(100)], snapshotSeq: 1, state: stateWithStack(), limit }));
+      await vi.advanceTimersByTimeAsync(149);
+      expect(slow.done()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(slow.done()).toBe(true);
+    } finally {
+      detach();
+    }
+
+    const quick = director.play({ steps: [step(100)], snapshotSeq: 2, state: stateWithStack(), limit: { fitMs: 100, endMs: 150 } });
+    await vi.advanceTimersByTimeAsync(100);
+    await quick;
+    const next = track(director.play({ steps: [step(300)], snapshotSeq: 3, state: stateWithStack() }));
+    await vi.advanceTimersByTimeAsync(299);
+    expect(next.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(next.done()).toBe(true);
+  });
+
   it("skip('block') advances exactly one beat", async () => {
     const run = director.play({ steps: [step(300), step(300)], snapshotSeq: 1, state: stateWithStack() });
     const first = useAnimationStore.getState().activeStep;

@@ -10,7 +10,7 @@ import {
   GROUPED_COMBAT_DAMAGE_DURATION_MS,
   GROUPED_COMBAT_DAMAGE_THRESHOLD,
   GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
-  GROUPED_TOKEN_CREATION_THRESHOLD,
+  GROUPED_EVENT_RUN_SHOWN_MAX,
   isGainOfSource,
   isLossOfHit,
 } from "../types";
@@ -810,20 +810,19 @@ describe("normalizeEvents", () => {
     expect(steps[0].effects).toHaveLength(2);
   });
 
-  it("collapses large token creation runs into one animation step", () => {
-    const tokenIds = Array.from({ length: GROUPED_TOKEN_CREATION_THRESHOLD + 1 }, (_, i) => i + 1);
+  it.each([3, 6, 9])("collapses a run of %i token creations into one animation step", (count) => {
+    const tokenIds = Array.from({ length: count }, (_, i) => i + 1);
     const steps = normalizeEvents(tokenIds.flatMap(tokenEtbPair));
 
     expect(steps).toHaveLength(1);
     expect(steps[0].duration).toBe(EVENT_DURATIONS.TokenCreated);
     expect(steps[0].effects.filter((effect) => effect.event.type === "TokenCreated")).toHaveLength(
-      GROUPED_TOKEN_CREATION_THRESHOLD,
+      Math.min(count, GROUPED_EVENT_RUN_SHOWN_MAX),
     );
   });
 
-  it("keeps small token creation runs uncollapsed", () => {
-    const tokenIds = Array.from({ length: GROUPED_TOKEN_CREATION_THRESHOLD }, (_, i) => i + 1);
-    const steps = normalizeEvents(tokenIds.flatMap(tokenEtbPair));
+  it("keeps two token creations uncollapsed", () => {
+    const steps = normalizeEvents([1, 2].flatMap(tokenEtbPair));
 
     expect(steps.length).toBeGreaterThan(1);
     expect(steps.some((step) => (
@@ -831,14 +830,43 @@ describe("normalizeEvents", () => {
     ))).toBe(false);
   });
 
-  it("collapses large same-event runs into a bounded animation sample", () => {
-    const objectIds = Array.from({ length: GROUPED_TOKEN_CREATION_THRESHOLD + 1 }, (_, i) => i + 1);
+  it.each([3, 9])("collapses a run of %i same events into a bounded animation sample", (count) => {
+    const objectIds = Array.from({ length: count }, (_, i) => i + 1);
     const steps = normalizeEvents(objectIds.map(counterAdded));
 
     expect(steps).toHaveLength(1);
     expect(steps[0].duration).toBe(EVENT_DURATIONS.CounterAdded);
-    expect(steps[0].effects).toHaveLength(GROUPED_TOKEN_CREATION_THRESHOLD);
+    expect(steps[0].effects).toHaveLength(Math.min(count, GROUPED_EVENT_RUN_SHOWN_MAX));
     expect(steps[0].effects.every((effect) => effect.event.type === "CounterAdded")).toBe(true);
+  });
+
+  /** What one resolving trigger reports that creates a token. */
+  const tokenTrigger = (id: number): GameEvent[] => [
+    ...tokenEtbPair(id),
+    { type: "EffectResolved", data: { kind: "CopyTokenOf", source_id: 99 } },
+    { type: "StackResolved", data: { object_id: 300 + id } },
+  ];
+
+  it("shows the tokens of six triggers that resolve in one batch as one group", () => {
+    const steps = normalizeEvents([1, 2, 3, 4, 5, 6].flatMap(tokenTrigger));
+
+    expect(steps.map((step) => step.effects.map((effect) => effect.event.type))).toEqual([
+      [1, 2, 3, 4, 5, 6].flatMap(() => ["ZoneChanged", "TokenCreated"]),
+      ["EffectResolved"],
+    ]);
+  });
+
+  it("keeps what follows a run, and does not run on across a phase or another event that shows something", () => {
+    const types = (events: GameEvent[]) => normalizeEvents(events).map((step) => step.effects.map((effect) => effect.event.type));
+    const counters = [1, 2, 3].map(counterAdded);
+    const loss: GameEvent = { type: "LifeChanged", data: { player_id: 1, amount: -1 } };
+
+    expect(types([...counters, { type: "PriorityPassed", data: { player_id: 0 } }, loss]))
+      .toEqual([["CounterAdded", "CounterAdded", "CounterAdded", "LifeChanged"]]);
+    expect(types([...counters.slice(0, 2), { type: "PhaseChanged", data: { phase: "End" } }, counters[2]]))
+      .toEqual([["CounterAdded"], ["CounterAdded"], ["CounterAdded"]]);
+    expect(types([...counters.slice(0, 2), { type: "Transformed", data: { object_id: 1 } }, counters[2]]))
+      .toEqual([["CounterAdded"], ["CounterAdded"], ["Transformed"], ["CounterAdded"]]);
   });
 
   it("handles mixed event sequence correctly", () => {

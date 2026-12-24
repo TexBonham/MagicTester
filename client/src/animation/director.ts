@@ -13,10 +13,11 @@ import { cancelDrawTails, cancelPresentationTails } from "./presentationTail.ts"
 
 /** How long one action's presentation may take. */
 export interface PlayLimit {
-  /** What its steps are quickened to last together, never slowed; at 0 it is shown as at Instant. */
+  /** What its steps are quickened to last together, never slowed. At 0 it is shown as at Instant,
+   *  unless it takes no time of its own: a flight that starts only as the board commits. */
   fitMs: number;
   /** When it is ended, as by `finish()`, although a slow page has not shown it all. */
-  endMs: number;
+  endMs?: number;
 }
 
 /** One action's presentation, as the dispatcher hands it to the Director. */
@@ -420,7 +421,6 @@ function waitForRun(runId: number): Promise<void> {
 
 /** `pace`, or the faster one at which `steps` last `fitMs` together. */
 function paceWithin(pace: number, steps: readonly AnimationStep[], fitMs: number): number {
-  if (fitMs <= 0) return 0;
   const lengthMs = steps.reduce((sum, { duration }) => sum + duration, 0);
   return lengthMs * pace > fitMs ? fitMs / lengthMs : pace;
 }
@@ -453,7 +453,7 @@ async function play(input: DirectorInput): Promise<void> {
   useAnimationStore.getState().setAnimationNewState(state, input.legalActionsByObject);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
-  const end = limit && setTimeout(() => {
+  const end = limit?.endMs === undefined ? undefined : setTimeout(() => {
     if (hasRun(useAnimationStore.getState(), runId)) finish();
   }, limit.endMs);
   await waitForRun(runId);
@@ -479,12 +479,12 @@ function finish(): void {
   if (!activeStep) return;
   const landings = stepLandings(activeStep.effects);
   const unheard = [
-    activeStep.runId === undefined ? [] : activeStep.effects.filter((effect) => landings.isPending(effect)),
-    ...queue.filter(({ runId }) => runId !== undefined).map(({ effects }) => effects),
-  ];
+    { ...activeStep, effects: activeStep.effects.filter((effect) => landings.isPending(effect)) },
+    ...queue,
+  ].filter(({ runId, effects }) => runId !== undefined && effects.length > 0);
   cancelPresentationTails();
   useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
-  for (const effects of unheard) audioManager.playSfxForStep(effects);
+  for (const { effects } of unheard) audioManager.playSfxForStep(effects);
 }
 
 // An abandoned action never commits, so its flights must not wait for it.

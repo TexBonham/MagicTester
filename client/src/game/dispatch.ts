@@ -605,7 +605,7 @@ function isPlayerDecision(
  */
 async function present(input: DirectorInput): Promise<void> {
   if (pendingQueue.some((entry) => entry.kind === "local" && isPlayerDecision(entry))) {
-    await director.play({ ...input, limit: { fitMs: 0, endMs: 0 } });
+    await director.play({ ...input, limit: { fitMs: 0 } });
   } else if (isQuickPace(useGameStore.getState().soloPractice)) {
     await playWithinQuickWait(input.state.stack.length, (limit) => director.play({ ...input, limit }));
   } else {
