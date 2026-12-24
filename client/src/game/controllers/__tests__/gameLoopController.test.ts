@@ -264,12 +264,13 @@ describe("gameLoopController auto-pass authorization", () => {
   });
 
   // Up to three do-nothing opponents give the player a window in every phase of their turns.
-  // At the default pace nothing is held up between the player's own passes either; a player who set a pace keeps it.
+  // Nothing is held up between the player's own passes either, unless they have made something slower.
   it.each([
     ["at once on an opponent's turn in solo practice", { solo: true, active: 1 }, 0],
     ["at once on an opponent's turn in solo practice at a pace of the player's", { solo: true, active: 1, speed: 0.5 }, 0],
     ["at once on the player's own turn in solo practice", { solo: true, active: 0 }, 0],
-    ["after the beat on the player's own turn in solo practice at a pace of theirs", { solo: true, active: 0, speed: 0.5 }, 100],
+    ["at once on the player's own turn in solo practice at a faster pace", { solo: true, active: 0, speed: 0.5 }, 0],
+    ["after the beat on the player's own turn in solo practice at a slower pace", { solo: true, active: 0, speed: 1.5 }, 300],
     ["at once while the player's own trigger resolves, at any pace", { solo: true, active: 0, speed: 2, trigger: 0 }, 0],
     ["after the beat while an opponent's trigger resolves, at a pace of the player's", { solo: true, active: 0, speed: 2, trigger: 1 }, 400],
     ["after the beat on an opponent's turn in any other game", { solo: false, active: 1 }, 200],

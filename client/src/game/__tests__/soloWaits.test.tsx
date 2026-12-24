@@ -13,18 +13,19 @@ import type { GameAction, GameEvent, GameState, InteractionSubmission } from "..
 import { audioManager } from "../../audio/AudioManager";
 import { defaultPacingMultipliers } from "../../animation/types";
 import { AnimationOverlay } from "../../components/animation/AnimationOverlay";
+import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useAnimationStore } from "../../stores/animationStore";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
 import { buildStackEntry, waitingForFactory } from "../../test/factories/gameStateFactory";
-import { CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, OPPONENT, goldfishEngine } from "../../test/helpers/goldfishEngine";
+import { CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, LANDS, OPPONENT, goldfishEngine } from "../../test/helpers/goldfishEngine";
 import { resetStackThroughput } from "../../utils/stackThroughput";
 import { createGameLoopController, type GameLoopController } from "../controllers/gameLoopController";
 import {
   abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, dispatchAiActionProposal, dispatchInteraction,
-  isDispatchIdle, undoLastAction,
+  dispatchPassTurnInteraction, isDispatchIdle, undoLastAction,
 } from "../dispatch";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
@@ -38,6 +39,7 @@ const PLAY_FOREST: GameAction = { type: "PlayLand", data: { object_id: FOREST_IN
 const USE_CRYSTAL_BALL: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 0 } };
 const USE_CRYSTAL_BALL_AGAIN: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 1 } };
 const PASS: GameAction = { type: "PassPriority" };
+const TAP_LANDS = LANDS.map((source_id): GameAction => ({ type: "ActivateAbility", data: { source_id, ability_index: 0 } }));
 const STOPS: GameAction = { type: "SetPhaseStops", data: { stops: [] } };
 
 const SWARMS = 6;
@@ -49,7 +51,7 @@ let loop: GameLoopController | undefined;
 
 async function startGame({ solo = true, withLoop = false }: { solo?: boolean; withLoop?: boolean } = {}): Promise<void> {
   engine = goldfishEngine();
-  engine.offer(USE_CRYSTAL_BALL, USE_CRYSTAL_BALL_AGAIN);
+  engine.offer(USE_CRYSTAL_BALL, USE_CRYSTAL_BALL_AGAIN, ...TAP_LANDS);
   const store = useGameStore.getState();
   store.setGameMode("ai");
   useGameStore.setState({ soloPractice: solo, aiSeatIds: [OPPONENT] });
@@ -58,6 +60,11 @@ async function startGame({ solo = true, withLoop = false }: { solo?: boolean; wi
     loop = createGameLoopController({ mode: "ai", playerCount: 2, aiSeats: [{ playerId: OPPONENT, difficulty: "Passive" }] });
     loop.start();
   }
+}
+
+function KeyboardHarness() {
+  useKeyboardShortcuts();
+  return null;
 }
 
 function board(): GameState {
@@ -235,6 +242,127 @@ describe.each([
     expect(board().turn_number).toBe(4);
   });
 
+  /** An earlier action plays; the player clicks after 20 ms, and ends it. */
+  async function clickWhileAnotherPlays(click: () => unknown): Promise<void> {
+    await startGame({ solo });
+    plays(4, lifeLoss(1));
+    void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+    await wait(20);
+    expect(useAnimationStore.getState().activeStep).not.toBeNull();
+    void click();
+    await wait(0);
+    expect(board().turn_number).toBeGreaterThanOrEqual(4);
+  }
+
+  it("counts a double click once, although the first click has brought a new prompt by the second", async () => {
+    const click = () => dispatchActionWithOutcome(USE_CRYSTAL_BALL);
+    await clickWhileAnotherPlays(click);
+    expect(sent(USE_CRYSTAL_BALL)).toBe(1);
+
+    await wait(120);
+    expect(isDispatchIdle()).toBe(true);
+    await expect(click()).resolves.toEqual({ status: "superseded", cause: "duplicate" });
+    expect(sent(USE_CRYSTAL_BALL)).toBe(1);
+
+    // Later it is a click of its own.
+    await wait(200);
+    await expect(click()).resolves.toEqual({ status: "applied" });
+    expect(sent(USE_CRYSTAL_BALL)).toBe(2);
+  });
+
+  it("counts a double click once that began before the earlier action had anything to show", async () => {
+    await startGame({ solo });
+    plays(4, lifeLoss(1));
+    void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+    void dispatchAction(USE_CRYSTAL_BALL);
+    await wait(120);
+    expect(isDispatchIdle()).toBe(true);
+    void dispatchAction(USE_CRYSTAL_BALL);
+    await wait(0);
+    expect(sent(USE_CRYSTAL_BALL)).toBe(1);
+  });
+
+  it("does not pass at the second click of a double click whose first was too late to pass", async () => {
+    const click = () => dispatchActionWithOutcome(PASS);
+    await clickWhileAnotherPlays(click);
+    await wait(120);
+    await expect(click()).resolves.toEqual({ status: "superseded", cause: "duplicate" });
+    expect(sent(PASS)).toBe(0);
+
+    await wait(200);
+    await expect(click()).resolves.toEqual({ status: "applied" });
+    expect(sent(PASS)).toBe(1);
+  });
+
+  it("does not end the next turn too when Pass turn is double-clicked on Fewer stops", async () => {
+    const offer = (turn: number) => ({ interactionId: `turn-${turn}`, response: { type: "choose", data: { choiceId: "pass-turn" } } }) as InteractionSubmission;
+    const playsWithOffer = (turn: number, ...events: GameEvent[]) => engine.scriptNext((state) => ({
+      state: { ...state, turn_number: turn, derived: { ...state.derived!, pass_turn_submission: offer(turn) } }, events,
+    }));
+    const click = () => dispatchPassTurnInteraction(useGameStore.getState().gameState!.derived!.pass_turn_submission!);
+    const passed = () => engine.mutateLocal.mock.calls.filter(([{ command }]) => command.kind === "interaction").length;
+    await startGame({ solo });
+    Object.assign(engine.adapter, { submitInteraction: vi.fn() });
+    playsWithOffer(4);
+    await dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+    playsWithOffer(5, lifeLoss(1));
+    void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+    await wait(20);
+
+    // The first is dropped with the offer it answered, the second answers the new offer.
+    void click();
+    await wait(120);
+    expect(board().turn_number).toBe(5);
+    void click();
+    await wait(0);
+    expect(passed()).toBe(0);
+
+    await wait(300);
+    void click();
+    await wait(0);
+    expect(passed()).toBe(1);
+  });
+
+  it("counts two lands tapped in quick succession, and the first of them again right after", async () => {
+    const [first, second] = TAP_LANDS;
+    await clickWhileAnotherPlays(() => dispatchAction(first));
+    await wait(80);
+    await expect(dispatchActionWithOutcome(second)).resolves.toEqual({ status: "applied" });
+    await wait(80);
+    await expect(dispatchActionWithOutcome(first)).resolves.toEqual({ status: "applied" });
+    expect([sent(first), sent(second)]).toEqual([2, 1]);
+  });
+
+  it("loses no more than the clicks of one double click when the same thing is clicked on and on", async () => {
+    await clickWhileAnotherPlays(() => dispatchAction(USE_CRYSTAL_BALL));
+    for (let clicks = 1; clicks < 10; clicks += 1) {
+      await wait(100);
+      void dispatchAction(USE_CRYSTAL_BALL);
+    }
+    await wait(0);
+    // At 0, 300 to 900 ms: a click after the first 300 ms ended nothing, so each of the later ones counts.
+    expect(sent(USE_CRYSTAL_BALL)).toBe(8);
+  });
+
+  it("passes once while Space is held down", async () => {
+    await startGame({ solo });
+    render(<KeyboardHarness />);
+    const passes = 40;
+    for (let turn = 0; turn < passes; turn += 1) plays(4 + turn, lifeLoss(1));
+    const press = (repeat: boolean) => window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", repeat, cancelable: true }));
+    press(false);
+    await wait(500);
+    for (let held = 500; held < 1_500; held += 33) {
+      expect(press(true), "Space stays claimed, so that it clicks no button").toBe(false);
+      await wait(33);
+    }
+    expect(sent(PASS)).toBe(1);
+
+    press(false);
+    await wait(0);
+    expect(sent(PASS)).toBe(2);
+  });
+
   it("plays the first of two fast clicks without its animations, and the second with them", async () => {
     await startGame({ solo });
     const heard = listen();
@@ -394,6 +522,19 @@ describe("Undo pressed while an action still plays", () => {
   });
 });
 
+it("takes the same click again at once after an undo, on the board that came back", async () => {
+  await startGame();
+  plays(4, lifeLoss(1));
+  void dispatchAction(USE_CRYSTAL_BALL_AGAIN);
+  await wait(20);
+  void dispatchAction(USE_CRYSTAL_BALL);
+  await wait(50);
+  await undoLastAction();
+
+  await expect(dispatchActionWithOutcome(USE_CRYSTAL_BALL)).resolves.toEqual({ status: "applied" });
+  expect(sent(USE_CRYSTAL_BALL)).toBe(2);
+});
+
 describe("what one action sets off in solo practice", () => {
   it.each([
     ["", { overlay: false, reduced: false }],
@@ -524,9 +665,29 @@ describe("what one action sets off in solo practice", () => {
   });
 
   it.each([
+    ["the animation speed", { animationSpeedMultiplier: 0.5 }],
+    ["one category", { pacingMultipliers: { ...defaultPacingMultipliers(), effects: 0.5 } }],
+    ["everything a little", { animationSpeedMultiplier: 0.95, pacingMultipliers: { effects: 0.95, combat: 0.95, banners: 0.95 } }],
+  ])("is no slower for a player who has made %s faster", async (_what, faster) => {
+    await startGame({ withLoop: true });
+    usePreferencesStore.setState(faster);
+    landfallNext();
+    for (let index = 0; index < SWARMS; index += 1) resolvesTokenNext(index);
+    void dispatchAction(PLAY_FOREST);
+    expect(await timeUntil(() => tokensOn(board()) === SWARMS)).toBeLessThanOrEqual(500);
+
+    plays(4, ...Array.from({ length: 20 }, (_, index) => [lifeLoss(1), turnedOver(index)]).flat());
+    void dispatchAction(USE_CRYSTAL_BALL);
+    expect(await timeUntil(() => board().turn_number === 4)).toBeLessThanOrEqual(500);
+  });
+
+  it.each([
     ["the animation speed", { animationSpeedMultiplier: 1.5 }, 1_500],
     ["one category", { pacingMultipliers: { ...defaultPacingMultipliers(), effects: 2 } }, 2_000],
-  ])("keeps the pace of a player who has changed %s", async (_what, own, lengthMs) => {
+    ["one category, though the rest is faster", {
+      animationSpeedMultiplier: 0.8, pacingMultipliers: { ...defaultPacingMultipliers(), effects: 2 },
+    }, 1_600],
+  ])("keeps the lengths of a player who has made %s slower", async (_what, own, lengthMs) => {
     await startGame();
     usePreferencesStore.setState(own);
     plays(4, lifeLoss(1), turnedOver(1), turnedOver(2), turnedOver(3), turnedOver(4), turnedOver(5));

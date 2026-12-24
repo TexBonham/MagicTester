@@ -1,10 +1,10 @@
 import type { PlayLimit } from "../animation/director";
-import { hasDefaultPacing } from "../animation/types";
+import { hasSlowerPacing } from "../animation/types";
 import { usePreferencesStore } from "../stores/preferencesStore";
 
 /**
  * The quick pace of solo practice. A solo player plays against opponents who do nothing, so what they
- * watch is the result of their own actions, over and over. Unless they have set a pace of their own,
+ * watch is the result of their own actions, over and over. Unless they have made something slower,
  * everything that one action of theirs sets off, the triggers, passes and turns after it included, is
  * shown within one short wait: each presentation is quickened to its share of what is left of it.
  */
@@ -20,9 +20,9 @@ const LEAST_MS = 50;
  *  so that a presentation it ended early is not counted against what it sets off. */
 let wait = { spentMs: 0 };
 
-/** Whether the game goes at the quick pace: solo practice, with the pacing sliders where they were. */
+/** Whether the game goes at the quick pace: solo practice, with no pacing slider slower than its default. */
 export function isQuickPace(soloPractice: boolean): boolean {
-  return soloPractice && hasDefaultPacing(usePreferencesStore.getState());
+  return soloPractice && !hasSlowerPacing(usePreferencesStore.getState());
 }
 
 /** The player has acted: what this sets off has a wait of its own. */

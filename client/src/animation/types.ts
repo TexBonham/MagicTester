@@ -49,13 +49,14 @@ export function defaultPacingMultipliers(): Record<PacingCategory, number> {
   return { effects: PACING_DEFAULT, combat: PACING_DEFAULT, banners: PACING_DEFAULT };
 }
 
-/** Whether every pacing slider stands where it does for a new player. */
-export function hasDefaultPacing({ animationSpeedMultiplier, pacingMultipliers }: {
+/** Whether the player has made anything slower than it is for a new player. */
+export function hasSlowerPacing({ animationSpeedMultiplier, pacingMultipliers }: {
   animationSpeedMultiplier: number;
   pacingMultipliers: Record<PacingCategory, number>;
 }): boolean {
-  return Math.abs(animationSpeedMultiplier - ANIMATION_SPEED_DEFAULT) < 1e-9
-    && PACING_CATEGORIES.every((category) => Math.abs(pacingMultipliers[category] - PACING_DEFAULT) < 1e-9);
+  // The sliders' arithmetic leaves the last digits of a default uncertain.
+  return animationSpeedMultiplier > ANIMATION_SPEED_DEFAULT + 1e-9
+    || PACING_CATEGORIES.some((category) => pacingMultipliers[category] > PACING_DEFAULT + 1e-9);
 }
 
 /** Maps an event type to its pacing category. Anything not listed falls into

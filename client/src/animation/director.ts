@@ -49,8 +49,9 @@ export interface Director {
   play(input: DirectorInput): Promise<void>;
   /** End the current beat now, or settle the whole queue at once. Skipped beats play no SFX. */
   skip(scope: "block" | "all"): void;
-  /** End what still plays. Every sound still to come is heard now, in order, each kind once. */
-  finish(): void;
+  /** End what still plays. Every sound still to come is heard now, in order, each kind once.
+   *  Returns whether anything was playing. */
+  finish(): boolean;
   /**
    * Apply the one pace presentation runs at: speed preference × stack pressure.
    * The clock keeps the active beat's timer and uses this from the next arm.
@@ -435,16 +436,15 @@ async function play(input: DirectorInput): Promise<void> {
   // A hidden tab queues nothing: no steps, no SFX, no timers.
   if (isDocumentHidden()) return;
 
-  const pace = paceWithin(
-    directorPace(usePreferencesStore.getState().animationSpeedMultiplier, state.stack.length),
-    steps,
-    limit?.fitMs ?? Infinity,
-  );
+  const unlimited = directorPace(usePreferencesStore.getState().animationSpeedMultiplier, state.stack.length);
+  const pace = paceWithin(unlimited, steps, limit?.fitMs ?? Infinity);
 
   if (pace <= 0) {
     // Instant speed: no queue, every SFX at once (the legacy behavior). Pace is
     // not published: nothing is presented, so there is no run to pace.
-    for (const step of steps) audioManager.playSfxForStep(step.effects);
+    // Where only the limit leaves no time, equal sounds are one, as in `finish()`.
+    if (unlimited > 0) audioManager.playSfxForStep(steps.flatMap(({ effects }) => effects));
+    else for (const step of steps) audioManager.playSfxForStep(step.effects);
     return;
   }
 
@@ -474,9 +474,9 @@ function skip(scope: "block" | "all"): void {
 
 // The active step has sounded when it began, except its draws still to fly, which the clock sounds
 // as the step leaves, and its hits still to land, whose presenter is cut off here.
-function finish(): void {
+function finish(): boolean {
   const { activeStep, queue } = useAnimationStore.getState();
-  if (!activeStep) return;
+  if (!activeStep) return false;
   const landings = stepLandings(activeStep.effects);
   const unheard = [
     { ...activeStep, effects: activeStep.effects.filter((effect) => landings.isPending(effect)) },
@@ -485,6 +485,7 @@ function finish(): void {
   cancelPresentationTails();
   useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
   audioManager.playSfxForStep(unheard);
+  return true;
 }
 
 // An abandoned action never commits, so its flights must not wait for it.

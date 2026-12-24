@@ -186,8 +186,12 @@ describe("director", () => {
 
   it("with no time left sounds everything at once, but still shows what takes no time", async () => {
     const sfx = vi.spyOn(audioManager, "playSfxForStep");
-    await director.play({ steps: [step(300), step(200)], snapshotSeq: 1, state: stateWithStack(), limit: { fitMs: 0 } });
-    expect(sfx).toHaveBeenCalledTimes(2);
+    const played = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+    const equal = Array.from({ length: 20 }, () => step(300));
+    await director.play({ steps: equal, snapshotSeq: 1, state: stateWithStack(), limit: { fitMs: 0 } });
+    // Twenty equal sounds at one moment are one, a little louder.
+    expect(sfx).toHaveBeenCalledExactlyOnceWith(equal.flatMap(({ effects }) => effects));
+    expect(played).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
 
     const run = director.play({ steps: [step(0)], snapshotSeq: 2, state: stateWithStack(), limit: { fitMs: 0 } });

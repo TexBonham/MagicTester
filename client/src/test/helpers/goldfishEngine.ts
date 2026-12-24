@@ -153,8 +153,9 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
   });
 
   const position = (): LocalGamePosition => ({ ...mockLocalPosition(live), position: `goldfish:${revision}` });
+  /** Each board has a prompt object of its own, as the boards the real engine sends do. */
   const become = (state: GameState) => {
-    live = state;
+    live = { ...state, waiting_for: structuredClone(state.waiting_for) };
     revision += 1;
   };
   const capture = (): LocalCaptureWire => ({

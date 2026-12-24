@@ -448,6 +448,7 @@ export function abandonPendingDispatches({
   }
   // Queued callers settled above, in order, ahead of the active one.
   clearAutomaticPassHolds();
+  latestDecision = undefined;
   for (const observer of replaced.observers ?? []) observer({ status: "superseded", cause });
 }
 
@@ -598,6 +599,25 @@ function isPlayerDecision(
   return !automated && !proposal && actor === getPlayerId() && !NO_DECISION.has(action.type);
 }
 
+/** Two clicks on the same thing within this time are one double click. */
+const DOUBLE_CLICK_MS = 300;
+
+/** The player's latest decision that was not a repetition, and whether it kept an earlier action from being shown to its end. */
+let latestDecision: { action: DispatchCommand; actor: number; at: number; endedAnimations: boolean } | undefined;
+
+/**
+ * Whether this is the second click of a double click whose first ended the animations. The first brought
+ * the finished board and its prompt, and it may have been dropped there or be over by now, so the rule
+ * for duplicates in flight, which compares prompts, does not see that the two are one.
+ */
+function repeatsEndingClick(action: DispatchCommand, actor: number): boolean {
+  if (!latestDecision?.endedAnimations || latestDecision.actor !== actor
+    || performance.now() - latestDecision.at >= DOUBLE_CLICK_MS) return false;
+  // Each board has a Pass turn offer of its own.
+  return (action.type === "PassTurnInteraction" && latestDecision.action.type === "PassTurnInteraction")
+    || actionsEqual(latestDecision.action, action);
+}
+
 /**
  * Show one action's steps and wait for them. The player never waits for this: a decision of theirs ends
  * what plays (`admitAction`), and one that is queued already is not kept behind steps still to be shown.
@@ -605,6 +625,7 @@ function isPlayerDecision(
  */
 async function present(input: DirectorInput): Promise<void> {
   if (pendingQueue.some((entry) => entry.kind === "local" && isPlayerDecision(entry))) {
+    if (latestDecision) latestDecision.endedAnimations = true;
     await director.play({ ...input, limit: { fitMs: 0 } });
   } else if (isQuickPace(useGameStore.getState().soloPractice)) {
     await playWithinQuickWait(input.state.stack.length, (limit) => director.play({ ...input, limit }));
@@ -617,8 +638,7 @@ async function present(input: DirectorInput): Promise<void> {
  *  is shown. An answer given in the meantime waits too, so that the two keep their order. */
 let earlierShown: Promise<void> | undefined;
 setEarlierFinisher(() => {
-  if (useAnimationStore.getState().activeStep !== null) {
-    director.finish();
+  if (director.finish()) {
     earlierShown = new Promise<void>((resolve) => { setTimeout(resolve, 0); })
       .then(() => { earlierShown = undefined; });
   }
@@ -1420,6 +1440,16 @@ async function admitAction(
 
   const submittedAction = action.type !== "PassTurnInteraction" && actor === getPlayerId()
     ? applySpellPaymentPreference(action) : action;
+  // A replay after a recovery is not a click.
+  const decision = !retry && isPlayerDecision({ action: submittedAction, actor, automated, proposal })
+    ? { action: submittedAction, actor, at: performance.now(), endedAnimations: false } : undefined;
+  if (decision) {
+    if (repeatsEndingClick(submittedAction, actor)) {
+      director.finish();
+      return decide({ status: "superseded", cause: "duplicate" });
+    }
+    latestDecision = decision;
+  }
   // Snapshot the prompt object that caused this action. The same action from
   // the same actor is a duplicate only while it answers the same prompt.
   const currentDecision = useGameStore.getState();
@@ -1461,7 +1491,7 @@ async function admitAction(
     }
     // The player's decision waits only for the engine and the finished board, not for animations: it
     // ends what plays, whether it is queued or a duplicate. The board commits after this returns.
-    if (isPlayerDecision({ action: submittedAction, actor, automated, proposal })) director.finish();
+    if (decision) decision.endedAnimations = director.finish();
     // Same action + same actor + same prompt is a duplicate. A changed prompt
     // is a new decision even when the payload is structurally identical. An
     // Un-card touch is an event, not a decision: each one is its own instance,
