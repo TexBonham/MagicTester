@@ -24,6 +24,15 @@ pub enum EventAim {
     Commander,
 }
 
+/// Which face of an event's card the opponent casts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventFace {
+    /// The face that is up in the hand.
+    Front,
+    /// The Adventure of a creature, or the other half or side of a card.
+    Other,
+}
+
 /// One event as the app and the bot runner send it: names only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduledEventRequest {
@@ -58,6 +67,8 @@ pub enum EventStage {
     Dealt {
         caster: PlayerId,
         card: ObjectId,
+        /// How to answer a "which face?" prompt; the mana fits this answer.
+        face: EventFace,
         /// How to answer an "alternative cost?" prompt; the mana fits this answer.
         cast: AlternativeCastDecision,
         /// The value for any X the card asks for.
@@ -67,11 +78,12 @@ pub enum EventStage {
         /// The game turn the card was dealt on.
         last_tried_turn: u32,
     },
-    /// The card has left `caster`'s hand. It keeps `cast` and `x` because the
-    /// spell can still ask for choices.
+    /// The card has left `caster`'s hand. It keeps `face`, `cast` and `x` because
+    /// the spell can still ask for choices.
     Played {
         caster: PlayerId,
         card: ObjectId,
+        face: EventFace,
         cast: AlternativeCastDecision,
         x: u32,
         /// The player's own turn number at that moment.

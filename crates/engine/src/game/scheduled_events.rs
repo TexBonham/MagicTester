@@ -27,7 +27,9 @@ use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaPipId, ManaType
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::resolved_commands::{PoolUnitEdit, ResolvedPoolUnitEdit};
-use crate::types::scheduled_event::{EventAim, EventStage, ScheduledEvent, ScheduledEventRequest};
+use crate::types::scheduled_event::{
+    EventAim, EventFace, EventStage, ScheduledEvent, ScheduledEventRequest,
+};
 use crate::types::zones::Zone;
 
 use super::ability_utils::{
@@ -177,21 +179,31 @@ pub enum Reach {
     Untargeted,
 }
 
-/// The reach of each mode of a dealt event card, in printed order; empty for a
-/// card without modes. The seat that casts it must not choose a mode that
-/// [`Reach::Misses`].
+/// The reach of each mode of a dealt event card, in printed order and for the
+/// face the event casts; empty for a face without modes. The seat that casts it
+/// must not choose a mode that [`Reach::Misses`].
 pub fn mode_reach(state: &GameState, card: ObjectId) -> Vec<Reach> {
+    let Some((
+        aim,
+        EventStage::Dealt {
+            caster, face, x, ..
+        }
+        | EventStage::Played {
+            caster, face, x, ..
+        },
+    )) = event_of(state, card).map(|event| (event.aim, &event.stage))
+    else {
+        return Vec::new();
+    };
+    let state = &*with_face(state, *caster, card, *face);
     let is_modal = state
         .objects
         .get(&card)
         .is_some_and(|object| object.modal.is_some());
-    match event_of(state, card).map(|event| (event.aim, &event.stage)) {
-        Some((aim, EventStage::Dealt { caster, x, .. } | EventStage::Played { caster, x, .. }))
-            if is_modal =>
-        {
-            reach_of(state, *caster, card, aim, *x)
-        }
-        Some(_) | None => Vec::new(),
+    if is_modal {
+        reach_of(state, *caster, card, aim, *x)
+    } else {
+        Vec::new()
     }
 }
 
@@ -238,6 +250,7 @@ fn settle_dealt_event(state: &mut GameState) {
         EventStage::Dealt {
             caster,
             card,
+            face,
             cast,
             x,
             mana,
@@ -269,6 +282,7 @@ fn settle_dealt_event(state: &mut GameState) {
         EventStage::Played {
             caster,
             card,
+            face,
             cast,
             x,
             turn: own_turn(state),
@@ -365,17 +379,21 @@ fn deal(state: &GameState, index: usize, caster: PlayerId) -> Option<GameState> 
     );
     layers::flush_layers(&mut trial);
 
-    let cast = cast_decision(&trial, card, event.aim);
-    let cost = match cast {
-        AlternativeCastDecision::Normal => casting::effective_spell_cost(&trial, caster, card),
-        AlternativeCastDecision::Alternative => casting::effective_spell_cost_for_variant(
-            &trial,
-            caster,
-            card,
-            CastingVariant::Overload,
-        ),
-    }?;
-    let payment = Payment::of(&cost, event.after_turn)?;
+    let face = face_to_cast(&trial, caster, card, event);
+    let (cast, payment) = {
+        let view = with_face(&trial, caster, card, face);
+        let cast = cast_decision(&view, card, event.aim);
+        let cost = match cast {
+            AlternativeCastDecision::Normal => casting::effective_spell_cost(&view, caster, card),
+            AlternativeCastDecision::Alternative => casting::effective_spell_cost_for_variant(
+                &view,
+                caster,
+                card,
+                CastingVariant::Overload,
+            ),
+        }?;
+        (cast, Payment::of(&cost, event.after_turn)?)
+    };
     let mana = payment
         .units
         .into_iter()
@@ -383,17 +401,22 @@ fn deal(state: &GameState, index: usize, caster: PlayerId) -> Option<GameState> 
         .map(|unit| unit.pip_id)
         .collect();
 
-    let has_a_mark = match cast {
-        AlternativeCastDecision::Normal => can_hit(&trial, caster, card, event.aim, payment.x),
-        // An overloaded spell has no targets.
-        AlternativeCastDecision::Alternative => true,
+    let is_ready = {
+        let view = with_face(&trial, caster, card, face);
+        let has_a_mark = match cast {
+            AlternativeCastDecision::Normal => can_hit(&view, caster, card, event.aim, payment.x),
+            // An overloaded spell has no targets.
+            AlternativeCastDecision::Alternative => true,
+        };
+        has_a_mark && casting::can_cast_object_now(&view, caster, card)
     };
-    if !casting::can_cast_object_now(&trial, caster, card) || !has_a_mark {
+    if !is_ready {
         return None;
     }
     trial.scheduled_events[index].stage = EventStage::Dealt {
         caster,
         card,
+        face,
         cast,
         x: payment.x,
         mana,
@@ -401,6 +424,52 @@ fn deal(state: &GameState, index: usize, caster: PlayerId) -> Option<GameState> 
     };
     mark_changed(&mut trial);
     Some(trial)
+}
+
+/// The front face, unless the event is for the commander, that face can't target
+/// it, and the card has another castable face that does ask for a target. Then
+/// only that face will do: whether it can hit the commander decides if the event
+/// waits.
+fn face_to_cast(
+    state: &GameState,
+    caster: PlayerId,
+    card: ObjectId,
+    event: &ScheduledEvent,
+) -> EventFace {
+    match event.aim {
+        EventAim::BestTarget => EventFace::Front,
+        EventAim::Commander => {
+            let reach =
+                |state: &GameState| reach_of(state, caster, card, event.aim, event.after_turn);
+            let other_face_targets = || {
+                casting::with_other_spell_face_chosen(state, caster, card).is_some_and(|other| {
+                    reach(&other)
+                        .iter()
+                        .any(|reach| *reach != Reach::Untargeted)
+                })
+            };
+            if !reach(state).contains(&Reach::Hits) && other_face_targets() {
+                EventFace::Other
+            } else {
+                EventFace::Front
+            }
+        }
+    }
+}
+
+/// The state in which `card` shows the face the event casts, whether or not its
+/// caster has been asked for the face yet.
+fn with_face(
+    state: &GameState,
+    caster: PlayerId,
+    card: ObjectId,
+    face: EventFace,
+) -> Cow<'_, GameState> {
+    match face {
+        EventFace::Front => Cow::Borrowed(state),
+        EventFace::Other => casting::with_other_spell_face_chosen(state, caster, card)
+            .map_or(Cow::Borrowed(state), Cow::Owned),
+    }
 }
 
 /// Overload hits everything the player has, so it is the cast to take unless
@@ -437,8 +506,8 @@ fn can_hit(state: &GameState, caster: PlayerId, card: ObjectId, aim: EventAim, x
     }
 }
 
-/// The reach of each mode of `card`, or of its whole text if it has no modes,
-/// cast by `caster` for its normal cost with this `x`.
+/// The reach of each mode of the face of `card` that is up, or of its whole text
+/// if it has no modes, cast by `caster` for its normal cost with this `x`.
 fn reach_of(
     state: &GameState,
     caster: PlayerId,

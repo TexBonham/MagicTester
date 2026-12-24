@@ -24,7 +24,7 @@ use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
-use engine::types::scheduled_event::{EventAim, EventStage, ScheduledEventRequest};
+use engine::types::scheduled_event::{EventAim, EventFace, EventStage, ScheduledEventRequest};
 use engine::types::zones::Zone;
 
 use super::support::{restore, save, shared_card_db};
@@ -118,6 +118,13 @@ fn dealt(runner: &GameRunner, index: usize) -> (PlayerId, ObjectId, AlternativeC
             x,
             ..
         } => (caster, card, cast, x),
+        other => panic!("event {index} is not dealt: {other:?}"),
+    }
+}
+
+fn dealt_face(runner: &GameRunner, index: usize) -> EventFace {
+    match stage(runner, index) {
+        EventStage::Dealt { face, .. } => face,
         other => panic!("event {index} is not dealt: {other:?}"),
     }
 }
@@ -382,6 +389,98 @@ fn it_waits_for_the_commander_when_another_choice_comes_first() {
     ));
 }
 
+/// The removal is on the other face: an Adventure, or the second half of a split card.
+const REMOVAL_ON_THE_OTHER_FACE: [&str; 3] = ["Murderous Rider", "Bonecrusher Giant", "Spite"];
+
+#[test]
+fn it_waits_when_the_other_face_cannot_hit_the_commander() {
+    let against_hexproof = dealt_cards(&REMOVAL_ON_THE_OTHER_FACE, |card| {
+        aimed_at_the_commander(card, |captain| {
+            captain.hexproof();
+        })
+    });
+    assert_eq!(against_hexproof, [""; 0]);
+}
+
+#[test]
+fn the_other_face_is_cast_at_the_commander() {
+    let choices = REMOVAL_ON_THE_OTHER_FACE.map(|card| {
+        let runner = aimed_at_the_commander(card, |_| {});
+        (dealt_face(&runner, 0), pool(runner.state(), P1))
+    });
+    assert_eq!(
+        choices,
+        [
+            // Swift End, {1}{B}{B}
+            (
+                EventFace::Other,
+                mana(&[(ManaType::Black, 2), (ManaType::Colorless, 1)])
+            ),
+            // Stomp, {1}{R}; the Giant costs one more
+            (
+                EventFace::Other,
+                mana(&[(ManaType::Red, 1), (ManaType::Colorless, 1)])
+            ),
+            // Malice, {3}{B}; Spite is blue
+            (
+                EventFace::Other,
+                mana(&[(ManaType::Black, 1), (ManaType::Colorless, 3)])
+            ),
+        ]
+    );
+
+    // With exactly that mana, the face really removes the commander.
+    let commander = |state: &GameState| {
+        *state
+            .battlefield
+            .iter()
+            .find(|id| state.objects[id].is_commander)
+            .expect("the commander is on the battlefield")
+    };
+    let mut runner = aimed_at_the_commander("Bonecrusher Giant", |_| {});
+    let (target, card) = (commander(runner.state()), dealt(&runner, 0).1);
+    let stomp = runner
+        .cast(card)
+        .adventure_face(false)
+        .target_object(target)
+        .resolve();
+    assert_ne!(stomp.zone_of(target), Zone::Battlefield);
+    assert!(pool(stomp.state(), P1).is_empty());
+
+    let mut runner = aimed_at_the_commander("Spite", |_| {});
+    let (target, card) = (commander(runner.state()), dealt(&runner, 0).1);
+    let malice = runner
+        .cast(card)
+        .modal_back_face(true)
+        .target_object(target)
+        .resolve();
+    assert_ne!(malice.zone_of(target), Zone::Battlefield);
+    assert!(pool(malice.state(), P1).is_empty());
+}
+
+#[test]
+fn the_front_face_is_cast_otherwise() {
+    let front = |card: &str, aim: EventAim| {
+        let mut scenario = table(2);
+        scenario.add_creature(P0, "Captain", 2, 2).commander();
+        let mut runner = start(scenario, &[event(1, card, aim)]);
+        to_main_phase_of(&mut runner, P1);
+        (dealt_face(&runner, 0), pool(runner.state(), P1))
+    };
+    assert_eq!(
+        front("Bonecrusher Giant", EventAim::BestTarget),
+        (
+            EventFace::Front,
+            mana(&[(ManaType::Red, 1), (ManaType::Colorless, 2)])
+        )
+    );
+    // Dead // Gone: both halves can hit the commander, so it stays with the first.
+    assert_eq!(
+        front("Dead", EventAim::Commander),
+        (EventFace::Front, mana(&[(ManaType::Red, 1)]))
+    );
+}
+
 /// A wipe asks for no target: hexproof doesn't stop it, but the commander has to be there.
 #[test]
 fn a_wipe_for_the_commander_needs_it_on_the_battlefield() {
@@ -513,6 +612,7 @@ fn events_of_one_turn_come_in_order() {
         EventStage::Played {
             caster: P1,
             card: wrath,
+            face: EventFace::Front,
             cast,
             x,
             turn: 1

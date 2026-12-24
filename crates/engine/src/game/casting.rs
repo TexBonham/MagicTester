@@ -26145,6 +26145,30 @@ pub fn can_cast_modal_face_now(
     can_cast_object_now(&sim, player, object_id)
 }
 
+/// `state` with the other face of `object_id` chosen, for a card whose caster
+/// still has to choose between two spell faces: an Adventure or Omen, a split
+/// card or a spell//spell MDFC. `None` for any other card. Simulates the choice
+/// as [`can_cast_adventure_face_now`] and [`can_cast_modal_face_now`] do, for a
+/// caller that needs more than their yes or no.
+pub(super) fn with_other_spell_face_chosen(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> Option<GameState> {
+    let object = state.objects.get(&object_id)?;
+    let choose_other_face: fn(&mut GameObject) =
+        if adventure_face_choice_offered_from_zone(state, player, object) {
+            swap_to_alternative_spell_face
+        } else if cast_spell_face_choice_offered_from_zone(state, player, object) {
+            simulate_chosen_split_spell_back_face
+        } else {
+            return None;
+        };
+    let mut chosen = state.clone();
+    choose_other_face(chosen.objects.get_mut(&object_id)?);
+    Some(chosen)
+}
+
 /// CR 709.3 + CR 712.11b: the display cost of the OTHER castable spell face of
 /// a split card or spell//spell MDFC — the half the default cast does NOT
 /// present. `display_spell_cost` prepares the live face only, so a card whose

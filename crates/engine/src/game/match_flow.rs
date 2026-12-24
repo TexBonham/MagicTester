@@ -2708,7 +2708,7 @@ mod tests {
         use crate::types::actions::AlternativeCastDecision;
         use crate::types::game_state::{DebugCardEntrySource, OutsideGameFaces};
         use crate::types::identifiers::ObjectId;
-        use crate::types::scheduled_event::{EventAim, EventStage, ScheduledEvent};
+        use crate::types::scheduled_event::{EventAim, EventFace, EventStage, ScheduledEvent};
 
         let mut state = GameState::new_two_player(42);
         state.deck_pools = (0..2u8)
@@ -2728,6 +2728,7 @@ mod tests {
             stage: EventStage::Played {
                 caster: PlayerId(1),
                 card: ObjectId(9),
+                face: EventFace::Front,
                 cast: AlternativeCastDecision::Normal,
                 x: 3,
                 turn: 3,
