@@ -4352,6 +4352,8 @@ fn semantic_candidate_actions_with_probe(
     state: &GameState,
     probe: Option<&casting::PriorityCastProbe>,
 ) -> Vec<CandidateAction> {
+    #[cfg(feature = "test-support")]
+    crate::game::perf_counters::record_decision_listing();
     let mut actions = candidate_actions_exact(state);
     // The broad enumerator delegates exact-owned states back to
     // `candidate_actions_exact` for broad-only callers, so composing both here

@@ -599,6 +599,22 @@ pub struct StackReachCounters {
     pub entry_reaches: u64,
 }
 
+/// Test-only counts of the passes over the board that one viewer's legal-action
+/// result is built from. Kept out of [`PerfCounterSnapshot`] for the same reason
+/// as the counter sets above: that struct's serialized field set powers the AI
+/// performance baseline.
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DecisionListingCounters {
+    /// Enumerations of a decision's candidate actions, wherever they ran (a
+    /// simulated action that lists for itself counts too).
+    pub listings: u64,
+    /// Walks down the auto-pass ladder (`ai_support::auto_pass_recommended`).
+    pub pass_ladders: u64,
+    /// Casts and activations tried a second time with manual payment.
+    pub manual_payment_trials: u64,
+}
+
 /// Test-only counters for the CR 508.1d attack-declaration solver
 /// (`combat::selectable_targets_by_attacker` and the strict validator it
 /// drives). Kept out of [`PerfCounterSnapshot`] for the same reason the two
@@ -2276,6 +2292,8 @@ pub fn reset() {
     #[cfg(feature = "test-support")]
     STACK_REACH_COUNTERS.with(|counters| counters.set(StackReachCounters::default()));
     #[cfg(feature = "test-support")]
+    reset_decision_listing_counters();
+    #[cfg(feature = "test-support")]
     EFFECT_MANA_FUNDING_PROBE_COUNTERS
         .with(|counters| counters.set(EffectManaFundingProbeCounters::default()));
     #[cfg(feature = "test-support")]
@@ -2341,6 +2359,54 @@ pub fn record_stack_entry_reach() {
 #[cfg(feature = "test-support")]
 pub fn stack_reach_snapshot() -> StackReachCounters {
     STACK_REACH_COUNTERS.with(Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static DECISION_LISTING_COUNTERS: Cell<DecisionListingCounters> = const {
+        Cell::new(DecisionListingCounters {
+            listings: 0,
+            pass_ladders: 0,
+            manual_payment_trials: 0,
+        })
+    };
+}
+
+#[cfg(feature = "test-support")]
+fn update_decision_listing_counters(update: impl FnOnce(&mut DecisionListingCounters)) {
+    DECISION_LISTING_COUNTERS.with(|cell| {
+        let mut counters = cell.get();
+        update(&mut counters);
+        cell.set(counters);
+    });
+}
+
+/// One enumeration of a decision's candidate actions.
+#[cfg(feature = "test-support")]
+pub(crate) fn record_decision_listing() {
+    update_decision_listing_counters(|counters| counters.listings += 1);
+}
+
+/// One walk down the auto-pass ladder.
+#[cfg(feature = "test-support")]
+pub(crate) fn record_pass_ladder() {
+    update_decision_listing_counters(|counters| counters.pass_ladders += 1);
+}
+
+/// One cast or activation tried a second time with manual payment.
+#[cfg(feature = "test-support")]
+pub(crate) fn record_manual_payment_trial() {
+    update_decision_listing_counters(|counters| counters.manual_payment_trials += 1);
+}
+
+#[cfg(feature = "test-support")]
+pub fn decision_listing_snapshot() -> DecisionListingCounters {
+    DECISION_LISTING_COUNTERS.with(Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+pub fn reset_decision_listing_counters() {
+    DECISION_LISTING_COUNTERS.with(|cell| cell.set(DecisionListingCounters::default()));
 }
 
 /// One funding probe of a resolution-time effect mana payment.
