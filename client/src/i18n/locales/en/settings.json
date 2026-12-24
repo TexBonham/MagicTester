@@ -146,7 +146,13 @@
       "classic": "Classic"
     },
     "cardAnimationPreviewHintHover": "Hover to preview",
-    "cardAnimationPreviewHintTap": "Tap to preview"
+    "cardAnimationPreviewHintTap": "Tap to preview",
+    "soloView": "Solo games",
+    "soloViewOptions": {
+      "table": "Table view",
+      "classic": "Classic board"
+    },
+    "soloViewHint": "The table view needs a window of at least 1180 × 640. A smaller one shows the classic board."
   },
   "flexLayout": {
     "title": "Flex Layout",

@@ -398,7 +398,13 @@
       "full": "完整",
       "minimal": "最低",
       "reduced": "精简"
-    }
+    },
+    "soloView": "单人对局",
+    "soloViewOptions": {
+      "table": "牌桌视图",
+      "classic": "经典战场"
+    },
+    "soloViewHint": "牌桌视图需要至少 1180 × 640 的窗口。窗口较小时会显示经典战场。"
   },
   "visualPacks": {
     "actions": {

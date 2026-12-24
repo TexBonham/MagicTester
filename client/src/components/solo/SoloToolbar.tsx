@@ -10,6 +10,8 @@ import { useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
 import { PopoverMenu, popoverMenuItemClass } from "../menu/PopoverMenu";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { TOOL_BUTTON } from "../table/tableTheme";
+import { useSoloViewSwitch } from "../table/useSoloView";
 import { SoloEventsDialog } from "./SoloEventsDialog";
 
 /**
@@ -41,13 +43,17 @@ export function NewShuffleButton({ className }: { className: string }) {
  * Solo practice's own actions, behind one chip among the board's status and mode chips.
  * It waits for the game: the page is marked as solo practice while a continued game still loads.
  */
-export function SoloToolbar() {
+export function SoloToolbar({ look = "chip" }: { look?: SoloMenuLook }) {
   const offered = useGameStore((s) => s.soloPractice && s.gameState !== null);
-  return offered ? <SoloMenu /> : null;
+  return offered ? <SoloMenu look={look} /> : null;
 }
 
-function SoloMenu() {
+/** A chip like the classic board's others, or a button in the table view's line of tools. */
+type SoloMenuLook = "chip" | "tool";
+
+function SoloMenu({ look }: { look: SoloMenuLook }) {
   const { t } = useTranslation("game");
+  const viewSwitch = useSoloViewSwitch();
   const newShuffle = useNewShuffle();
   const openWrongCardDialog = useUiStore((s) => s.openWrongCardDialog);
   const hasEvents = useGameStore((s) => s.gameState?.derived?.scheduled_events !== undefined);
@@ -80,11 +86,13 @@ function SoloMenu() {
             onKeyDown={keepActivationKeysLocal}
             // The mode chips' shape: a 28px face in a target 44px tall, and 44px wide for a finger.
             // The margins keep the target from making a row of lower chips taller.
-            className="group relative -my-2.5 h-11 w-9 shrink-0 rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 pointer-coarse:w-11"
+            className={look === "tool" ? TOOL_BUTTON : "group relative -my-2.5 h-11 w-9 shrink-0 rounded-[7px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 pointer-coarse:w-11"}
           >
-            <span className="pointer-events-none absolute inset-y-2 inset-x-0 flex items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-[10px] font-semibold text-slate-300 transition-colors group-hover:text-white pointer-coarse:inset-x-1">
-              {t("solo.menu")}
-            </span>
+            {look === "tool" ? t("solo.menu") : (
+              <span className="pointer-events-none absolute inset-y-2 inset-x-0 flex items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-[10px] font-semibold text-slate-300 transition-colors group-hover:text-white pointer-coarse:inset-x-1">
+                {t("solo.menu")}
+              </span>
+            )}
           </button>
         )}
       >
@@ -100,6 +108,12 @@ function SoloMenu() {
                 <ShuffleIcon />
                 {t("solo.newShuffle.button")}
               </button>
+              {viewSwitch && (
+                <button type="button" role="menuitem" onClick={choose(viewSwitch.switchView)} className={`${popoverMenuItemClass} min-h-11`}>
+                  <RowsIcon />
+                  {t(viewSwitch.to === "table" ? "solo.table.toTable" : "solo.table.toClassic")}
+                </button>
+              )}
               {hasEvents && (
                 <button type="button" role="menuitem" onClick={choose(() => setEventsOpen(true))} className={`${popoverMenuItemClass} min-h-11`}>
                   <ClockIcon />
@@ -147,6 +161,15 @@ function ShuffleIcon() {
       <path d="M2.5 5.5h3l8 9h4" />
       <path d="M2.5 14.5h3l2.2-2.5M11.3 8l2.2-2.5h4" />
       <path d="m15 3 2.5 2.5L15 8M15 12l2.5 2.5L15 17" />
+    </svg>
+  );
+}
+
+function RowsIcon() {
+  return (
+    <svg {...ICON}>
+      <rect x="2.5" y="4" width="15" height="4.5" rx="1" />
+      <rect x="2.5" y="11.5" width="15" height="4.5" rx="1" />
     </svg>
   );
 }

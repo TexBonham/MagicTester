@@ -146,7 +146,13 @@
       "classic": "Clássicas"
     },
     "cardAnimationPreviewHintHover": "Passe o cursor para pré-visualizar",
-    "cardAnimationPreviewHintTap": "Toque para pré-visualizar"
+    "cardAnimationPreviewHintTap": "Toque para pré-visualizar",
+    "soloView": "Partidas solo",
+    "soloViewOptions": {
+      "table": "Vista de mesa",
+      "classic": "Tabuleiro clássico"
+    },
+    "soloViewHint": "A vista de mesa precisa de uma janela de pelo menos 1180 × 640. Em uma menor, aparece o tabuleiro clássico."
   },
   "flexLayout": {
     "title": "Layout flexível",

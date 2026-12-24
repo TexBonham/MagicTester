@@ -144,6 +144,8 @@ export type OpponentHudDensity = "comfortable" | "compact";
 export type MultiplayerBoardLayout = "auto" | "focused" | "split";
 /** A layout after viewport/table-size resolution, suitable for board chrome. */
 export type ResolvedMultiplayerBoardLayout = Exclude<MultiplayerBoardLayout, "auto">;
+/** How a solo practice game is shown: rows of cards in a table, or the classic board. */
+export type SoloView = "table" | "classic";
 /** "auto-wubrg" picks the arena matching the dominant mana color.
  *  "random" picks a random battlefield each game regardless of color.
  *  "none" disables the background image.
@@ -379,6 +381,7 @@ function buildDefaultPreferences(): PreferencesState {
     opponentHudDensity: "comfortable",
     multiplayerBoardLayout: "auto",
     multiplayerSplitLayoutNudgeDismissed: true,
+    soloView: "table",
     aiSeats: [defaultAiSeat()],
     cedhMode: false,
     hordeChallengeDeck: DEFAULT_CHALLENGE_DECK,
@@ -520,6 +523,8 @@ interface PreferencesState {
   multiplayerBoardLayout: MultiplayerBoardLayout;
   /** Whether the legacy-focused-layout split-view offer has been dismissed. */
   multiplayerSplitLayoutNudgeDismissed: boolean;
+  /** The view of solo games. `useSoloView` says which one is on screen: a small window always gets the classic board. */
+  soloView: SoloView;
   aiSeats: AiSeatPref[];
   /** Table-wide cEDH toggle. When true, every AI opponent plays at cEDH
    *  (bracket 5) regardless of its per-seat difficulty, and the AI/human deck
@@ -574,12 +579,19 @@ interface PreferencesActions {
   setOpponentHudDensity: (density: OpponentHudDensity) => void;
   setMultiplayerBoardLayout: (layout: MultiplayerBoardLayout) => void;
   setMultiplayerSplitLayoutNudgeDismissed: (dismissed: boolean) => void;
+  setSoloView: (view: SoloView) => void;
   setLogPanelLastChoice: (state: LogPanelVisibility) => void;
   setBoardBackground: (bg: BoardBackground) => void;
   setCustomBackgroundUrl: (url: string) => void;
   setVfxQuality: (quality: VfxQuality) => void;
   setCardAnimationStyle: (style: CardAnimationStyle) => void;
   setAnimationSpeedMultiplier: (multiplier: number) => void;
+  /** The player's own animation speed while a view without animations has `animationSpeedMultiplier` at 0, and null
+   *  otherwise. Read the setting through `animationSpeedSetting`. Not persisted. */
+  keptAnimationSpeed: number | null;
+  /** Play no animations until `resumeAnimations`, without changing the player's setting. */
+  stopAnimations: () => void;
+  resumeAnimations: () => void;
   setPacingMultiplier: (category: PacingCategory, multiplier: number) => void;
   /** Reset every pacing slider (animation speed + per-category) back to 1.0×. */
   resetPacing: () => void;
@@ -723,6 +735,20 @@ function migrateAiSeat(seat: LegacyAiSeatPref): AiSeatPref {
   };
 }
 
+type AnimationSpeeds = Pick<PreferencesState & PreferencesActions, "animationSpeedMultiplier" | "keptAnimationSpeed">;
+
+/** The player's own animation speed, also while the view on screen plays no animations. */
+export function animationSpeedSetting({ animationSpeedMultiplier, keptAnimationSpeed }: AnimationSpeeds): number {
+  return keptAnimationSpeed ?? animationSpeedMultiplier;
+}
+
+/** The player's setting becomes `speed`: in use at once, or later where animations are stopped now. */
+function speedSetTo({ keptAnimationSpeed }: AnimationSpeeds, speed: number): AnimationSpeeds {
+  return keptAnimationSpeed === null
+    ? { animationSpeedMultiplier: speed, keptAnimationSpeed: null }
+    : { animationSpeedMultiplier: 0, keptAnimationSpeed: speed };
+}
+
 export const usePreferencesStore = create<PreferencesState & PreferencesActions>()(
   persist(
     (set) => ({
@@ -740,13 +766,33 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       setMultiplayerBoardLayout: (layout) => set({ multiplayerBoardLayout: layout }),
       setMultiplayerSplitLayoutNudgeDismissed: (dismissed) =>
         set({ multiplayerSplitLayoutNudgeDismissed: dismissed }),
+      setSoloView: (view) => set({ soloView: view }),
       setLogPanelLastChoice: (state) => set({ logPanelLastChoice: state }),
       setBoardBackground: (bg) => set({ boardBackground: bg }),
       setCustomBackgroundUrl: (url) => set({ customBackgroundUrl: url.trim() }),
       setVfxQuality: (quality) => set({ vfxQuality: quality }),
       setCardAnimationStyle: (style) => set({ cardAnimationStyle: style }),
       setAnimationSpeedMultiplier: (multiplier) =>
-        set({ animationSpeedMultiplier: clamp(multiplier, ANIMATION_SPEED_MIN, ANIMATION_SPEED_MAX) }),
+        set((state) => speedSetTo(state, clamp(multiplier, ANIMATION_SPEED_MIN, ANIMATION_SPEED_MAX))),
+      keptAnimationSpeed: null,
+      // Neither changes what is stored, but the store is written all the same, and a full one throws after the value is
+      // set. A view does both while it is being drawn, which must not fail for that.
+      stopAnimations: () => {
+        try {
+          set((state) => state.keptAnimationSpeed !== null
+            ? state
+            : { animationSpeedMultiplier: 0, keptAnimationSpeed: state.animationSpeedMultiplier });
+        } catch (error) {
+          console.warn("[preferences] could not store the unchanged animation speed", error);
+        }
+      },
+      resumeAnimations: () => {
+        try {
+          set((state) => ({ animationSpeedMultiplier: animationSpeedSetting(state), keptAnimationSpeed: null }));
+        } catch (error) {
+          console.warn("[preferences] could not store the unchanged animation speed", error);
+        }
+      },
       setPacingMultiplier: (category, multiplier) =>
         set((state) => ({
           pacingMultipliers: {
@@ -755,15 +801,15 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
           },
         })),
       resetPacing: () =>
-        set({
-          animationSpeedMultiplier: ANIMATION_SPEED_DEFAULT,
+        set((state) => ({
+          ...speedSetTo(state, ANIMATION_SPEED_DEFAULT),
           pacingMultipliers: defaultPacingMultipliers(),
-        }),
+        })),
       resetAllPreferences: () => {
         // As for the priority mode below: a refused write throws after the values
         // are reset, and Reset All still has a live Auto-pass to end.
         try {
-          set(buildDefaultPreferences());
+          set((state) => ({ ...buildDefaultPreferences(), ...speedSetTo(state, ANIMATION_SPEED_DEFAULT) }));
         } catch (error) {
           console.warn("[preferences] could not store the reset preferences", error);
         }
@@ -992,7 +1038,8 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
     {
       name: "phase-preferences",
       version: 43,
-      partialize: ({ priorityPassingModePicks: _session, ...stored }) => stored,
+      partialize: ({ priorityPassingModePicks: _session, keptAnimationSpeed, ...stored }) =>
+        keptAnimationSpeed === null ? stored : { ...stored, animationSpeedMultiplier: keptAnimationSpeed },
       // v0 → v1: flat aiDifficulty + aiDeckName become aiSeats[0].
       // v1 → v2: discrete animationSpeed/combatPacing enums become numeric
       //          animationSpeedMultiplier/combatPacingMultiplier.
@@ -1359,6 +1406,8 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
           // This session's count, never a stored one (an imported profile is
           // external input).
           priorityPassingModePicks: current.priorityPassingModePicks,
+          ...speedSetTo(current, saved.animationSpeedMultiplier ?? animationSpeedSetting(current)),
+          soloView: saved.soloView === "classic" ? "classic" : "table",
           flexLayout: {
             ...flexLayout,
             gridBands: {

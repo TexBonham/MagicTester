@@ -146,7 +146,13 @@
       "classic": "Classiche"
     },
     "cardAnimationPreviewHintHover": "Passa il mouse per l'anteprima",
-    "cardAnimationPreviewHintTap": "Tocca per l'anteprima"
+    "cardAnimationPreviewHintTap": "Tocca per l'anteprima",
+    "soloView": "Partite in solitaria",
+    "soloViewOptions": {
+      "table": "Vista tavolo",
+      "classic": "Campo classico"
+    },
+    "soloViewHint": "La vista tavolo richiede una finestra di almeno 1180 × 640. In una più piccola viene mostrato il campo classico."
   },
   "flexLayout": {
     "title": "Layout flessibile",

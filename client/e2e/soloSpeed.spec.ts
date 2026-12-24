@@ -43,7 +43,7 @@ async function openHome(page: Page) {
   await page.addInitScript(() => {
     if (localStorage.getItem("phase-preferences")) return;
     localStorage.setItem("phase-preferences", JSON.stringify({ version: 43, state: {
-      language: "en", nativeEngineEnabled: false, telemetryEnabled: false,
+      language: "en", nativeEngineEnabled: false, telemetryEnabled: false, soloView: "classic",
       masterVolume: 0, sfxVolume: 0, musicVolume: 0, animationSpeedMultiplier: 0,
       dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
       // The moving background and the card effects are drawn by the graphics card. The test's machine has none, and its

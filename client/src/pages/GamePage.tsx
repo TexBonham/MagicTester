@@ -245,6 +245,9 @@ import { useExitAfterConcede } from "../hooks/useConcedeHandler.ts";
 import { useRematch } from "../hooks/useRematch.ts";
 import { NewShuffleButton, SoloToolbar } from "../components/solo/SoloToolbar.tsx";
 import { WrongCardDialog } from "../components/solo/WrongCardDialog.tsx";
+import { TableView } from "../components/table/TableView.tsx";
+import { useKeepPicksAcross } from "../components/table/useKeepPicksAcross.ts";
+import { useSoloView } from "../components/table/useSoloView.ts";
 import { GameProvider } from "../providers/GameProvider.tsx";
 import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../hooks/usePlayerId.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../viewmodel/abilityBlockReason.ts";
@@ -1170,6 +1173,11 @@ function GamePageContent({
   // edges published on this wrapper (`game-board-x`, `game-board-center-x`).
   const overlayRootRef = useRef<HTMLDivElement>(null);
   usePublishBoardInsets(containerRef, overlayRootRef);
+  // A solo game is drawn as a table, every other one on the classic board: never both, so that each card and seat is on
+  // the page once and the attack has one owner. What measures the classic board below rests while it isn't there.
+  const view = useSoloView();
+  const classicBoard = view === "classic";
+  useKeepPicksAcross(view);
   // The board paints its table wash into this background layer, behind the
   // hand row and every rail, instead of inside the battlefield row (which
   // stacks above the hand). A callback ref re-renders once when it mounts.
@@ -1387,7 +1395,7 @@ function GamePageContent({
   const dockPreferences = usePreferencesStore((s) =>
     [s.commandZoneDisplay, s.cardSize, s.battlefieldCardDisplay, s.showOwnerPrintings, s.language].join());
   const stripRoom = useStripRoom([
-    activeOpponentId, seatCount, gameState?.eliminated_players?.length, effectiveMultiplayerBoardLayout, slimBar,
+    view, activeOpponentId, seatCount, gameState?.eliminated_players?.length, effectiveMultiplayerBoardLayout, slimBar,
     dockPreferences, gameState?.command_zone?.join(), gameState?.commander_damage?.map((entry) => entry.damage).join(),
   ].join(":"));
   const opponentDockPlayerId =
@@ -1782,7 +1790,7 @@ function GamePageContent({
   // The rail's width is read, not assumed: a different rail layout or a widget
   // scale moves the reserve with it. Zero below `lg` and for a spectator (who
   // has no action buttons), so mobile geometry is unchanged.
-  const reservesRail = !isMobile && !isSpectatorMode;
+  const reservesRail = classicBoard && !isMobile && !isSpectatorMode;
   const railDragBounds = useRailDragBounds(reservesRail);
   useLayoutEffect(() => {
     const page = containerRef.current;
@@ -1940,7 +1948,7 @@ function GamePageContent({
           "--player-piles-widget-scale": `${playerPilesScale}`,
           // The desktop game log docks beside the board (`lg:w-80`), so the
           // fan's budget gives up its width too.
-          "--game-log-width": logPanelOpen ? "20rem" : "0px",
+          "--game-log-width": classicBoard && logPanelOpen ? "20rem" : "0px",
         }),
   } as CSSProperties & Record<`--${string}`, string>;
   const playerZoneRailStyle: ZoneRailStyle = isMobile
@@ -2037,14 +2045,73 @@ function GamePageContent({
 
   // A first-run hint yields only while it would push the action rail over an
   // opponent's battlefield rows (measured), so their lands are never covered.
-  const railNudge = showFlowHelpNudge
-    ? "flow"
-    : showSandboxToolsNudge
-      ? "sandbox"
-      : showReportCardNudge
-        ? "report"
-        : null;
+  const railNudge = !classicBoard
+    ? null
+    : showFlowHelpNudge
+      ? "flow"
+      : showSandboxToolsNudge
+        ? "sandbox"
+        : showReportCardNudge
+          ? "report"
+          : null;
   const railNudgeYields = useNudgeYieldsToOpponentRows(railNudge, effectiveMultiplayerBoardLayout);
+
+  // Game menu: a hamburger in the classic board's top left corner, a button among the table view's tools.
+  const gameMenu = (
+    <GameMenu
+      gameId={gameId}
+      placement={classicBoard ? "corner" : "inline"}
+      isAiMode={mode === "ai" && supportsDebugHandReveal(adapter)}
+      isOnlineMode={isOnlineMode}
+      showAiHand={showAiHand}
+      onToggleAiHand={() => setShowAiHand((v) => !v)}
+      logPanelOpen={logPanelOpen}
+      // The table view always shows the log, and has one layout.
+      onToggleGameLog={classicBoard ? () => useUiStore.getState().toggleLogPanel() : undefined}
+      multiplayerBoardLayout={
+        classicBoard && seatCount > 2 && !untapForcedSplit ? resolvedMultiplayerBoardLayout : undefined
+      }
+      splitBoardActive={splitBoardActive}
+      onToggleMultiplayerBoardLayout={
+        seatCount > 2 && !untapForcedSplit ? handleToggleMultiplayerBoardLayout : undefined
+      }
+      showMultiplayerSplitLayoutNudge={classicBoard && showMultiplayerSplitLayoutNudge}
+      onTryMultiplayerSplitLayout={
+        showMultiplayerSplitLayoutNudge ? handleTryMultiplayerSplitLayout : undefined
+      }
+      onDismissMultiplayerSplitLayoutNudge={
+        showMultiplayerSplitLayoutNudge ? handleDismissMultiplayerSplitLayoutNudge : undefined
+      }
+      onSettingsClick={() => openPreferences()}
+      menuTriggerRef={gameMenuTriggerRef}
+      onHelpClick={() => setHelpSheetOpen(true)}
+      onConcede={onShowConcedeDialog}
+      // CR 104.1 + CR 104.3a: conceding makes a player leave and lose the
+      // game, and once the game has ended there is no game left to leave; the
+      // engine refuses `Concede` at GameOver (`check_actor_authorization`). The menu
+      // stays usable after the game for its log and replay export, so it must
+      // not offer Concede then, nor a draft exit that records a loss or leaves
+      // the pod before the results screen has recorded the real result.
+      gameOver={gameOver}
+      // Offered when the adapter carries takeback and this page renders its
+      // takeback events, while the game is unfinished: the engine refuses a
+      // takeback after the game has ended (`game/takeback.rs`).
+      onRequestTakeback={
+        supportsTakeback(adapter) && receivesAdapterEvents && mode !== "spectate" && !gameOver
+          ? handleRequestTakeback
+          : undefined
+      }
+      takebackAudience={hasRemoteHumans(storeGameMode) ? "table" : "solo"}
+      showSandboxTools={sandboxToolsAvailable}
+      onSandboxToolsClick={() => useUiStore.getState().openSandboxTools()}
+      debugInteractionMode={debugInteractionMode}
+      onToggleDebugInteractionMode={sandboxToolsAvailable ? toggleDebugInteractionMode : undefined}
+      debugClickModeButtonVisible={debugClickModeButtonVisible}
+      onToggleDebugClickModeButtonVisible={toggleDebugClickModeButtonVisible}
+      showReportCard={canReportCard}
+      onReportCardClick={() => openCardReport()}
+    />
+  );
 
   return (
     <div
@@ -2052,7 +2119,7 @@ function GamePageContent({
     >
       <div
         ref={containerRef}
-        data-log-open={logPanelOpen ? "" : undefined}
+        data-log-open={classicBoard && logPanelOpen ? "" : undefined}
         // Where focus lands when an ability chooser closes and the control that
         // opened it is gone (a drawer or viewer that closed as it opened it).
         data-focus-fallback=""
@@ -2080,8 +2147,8 @@ function GamePageContent({
       }}
     >
       <SpectatorChrome />
-      <BattlefieldBackground key={`${boardBackground}-${playerId}`} />
-      <StackDisplay effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout} />
+      {classicBoard && <BattlefieldBackground key={`${boardBackground}-${playerId}`} />}
+      {classicBoard && <StackDisplay effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout} />}
 
       {/* Persistent Sandbox banner — visible to all players whenever the
           game's format_config has debug actions enabled. Not dismissible. */}
@@ -2133,6 +2200,8 @@ function GamePageContent({
 
       <DebugModeBanner />
 
+      {!classicBoard && <TableView menu={gameMenu} onViewZone={handleViewZone} />}
+      {classicBoard && <>
       {/* Full-screen board layout — CSS Grid with 3 rows: opp hand, battlefield, player hand.
           Board choices lift the grid above normal HUD rails, but must stay below
           DialogHost/TargetingOverlay so confirm controls are not hidden behind
@@ -2518,58 +2587,8 @@ function GamePageContent({
       <MobileHandDrawer interactionDisabled={boardChoiceLayerActive} />
       <FlexEditOverlay />
 
-      {/* Game menu — top-left hamburger */}
-      <GameMenu
-        gameId={gameId}
-        isAiMode={mode === "ai" && supportsDebugHandReveal(adapter)}
-        isOnlineMode={isOnlineMode}
-        showAiHand={showAiHand}
-        onToggleAiHand={() => setShowAiHand((v) => !v)}
-        logPanelOpen={logPanelOpen}
-        onToggleGameLog={() => useUiStore.getState().toggleLogPanel()}
-        multiplayerBoardLayout={
-          seatCount > 2 && !untapForcedSplit ? resolvedMultiplayerBoardLayout : undefined
-        }
-        splitBoardActive={splitBoardActive}
-        onToggleMultiplayerBoardLayout={
-          seatCount > 2 && !untapForcedSplit ? handleToggleMultiplayerBoardLayout : undefined
-        }
-        showMultiplayerSplitLayoutNudge={showMultiplayerSplitLayoutNudge}
-        onTryMultiplayerSplitLayout={
-          showMultiplayerSplitLayoutNudge ? handleTryMultiplayerSplitLayout : undefined
-        }
-        onDismissMultiplayerSplitLayoutNudge={
-          showMultiplayerSplitLayoutNudge ? handleDismissMultiplayerSplitLayoutNudge : undefined
-        }
-        onSettingsClick={() => openPreferences()}
-        menuTriggerRef={gameMenuTriggerRef}
-        onHelpClick={() => setHelpSheetOpen(true)}
-        onConcede={onShowConcedeDialog}
-        // CR 104.1 + CR 104.3a: conceding makes a player leave and lose the
-        // game, and once the game has ended there is no game left to leave; the
-        // engine refuses `Concede` at GameOver (`check_actor_authorization`). The menu
-        // stays usable after the game for its log and replay export, so it must
-        // not offer Concede then, nor a draft exit that records a loss or leaves
-        // the pod before the results screen has recorded the real result.
-        gameOver={gameOver}
-        // Offered when the adapter carries takeback and this page renders its
-        // takeback events, while the game is unfinished: the engine refuses a
-        // takeback after the game has ended (`game/takeback.rs`).
-        onRequestTakeback={
-          supportsTakeback(adapter) && receivesAdapterEvents && mode !== "spectate" && !gameOver
-            ? handleRequestTakeback
-            : undefined
-        }
-        takebackAudience={hasRemoteHumans(storeGameMode) ? "table" : "solo"}
-        showSandboxTools={sandboxToolsAvailable}
-        onSandboxToolsClick={() => useUiStore.getState().openSandboxTools()}
-        debugInteractionMode={debugInteractionMode}
-        onToggleDebugInteractionMode={sandboxToolsAvailable ? toggleDebugInteractionMode : undefined}
-        debugClickModeButtonVisible={debugClickModeButtonVisible}
-        onToggleDebugClickModeButtonVisible={toggleDebugClickModeButtonVisible}
-        showReportCard={canReportCard}
-        onReportCardClick={() => openCardReport()}
-      />
+      {gameMenu}
+      </>}
       {/* Share the viewport stacking order with arrow portals while keeping
           the board's paint containment and the overlay subtree mounted. */}
       {createPortal(
@@ -2732,11 +2751,11 @@ function GamePageContent({
               x={boardContextMenu.x}
               y={boardContextMenu.y}
               onClose={() => setBoardContextMenu(null)}
-              onChangeBackground={() =>
-                openPreferences({ tab: "gameplay", highlight: "board-background" })
-              }
-              onCustomizeLayout={() => useUiStore.getState().setFlexEditMode(true)}
-              onToggleGameLog={() => useUiStore.getState().toggleLogPanel()}
+              onChangeBackground={classicBoard
+                ? () => openPreferences({ tab: "gameplay", highlight: "board-background" })
+                : undefined}
+              onCustomizeLayout={classicBoard ? () => useUiStore.getState().setFlexEditMode(true) : undefined}
+              onToggleGameLog={classicBoard ? () => useUiStore.getState().toggleLogPanel() : undefined}
               onToggleDebugLog={() => useUiStore.getState().toggleDebugPanel()}
               onReportCard={
                 canReportCard ? () => openCardReport() : undefined
@@ -2748,9 +2767,9 @@ function GamePageContent({
           <DebugLibraryViewer returnFocusRef={gameMenuTriggerRef} />
 
           {/* Animation overlay (above board, below modals) */}
-          <AnimationOverlay containerRef={containerRef} />
+          {classicBoard && <AnimationOverlay containerRef={containerRef} />}
           {/* Committed triggered-ability tags on their battlefield sources */}
-          <TriggerTagLayer />
+          {classicBoard && <TriggerTagLayer />}
           {/* Multi-card top-of-library reveal (CR 701.20b), e.g. Lead the Stampede */}
           <RevealOverlay />
           <TurnBanner />
@@ -2758,6 +2777,7 @@ function GamePageContent({
           <ScryOutcomeOverlay />
           <UnActionsHost />
 
+          {classicBoard && <>
           {/* Combat SVG overlays: blocker assignments + attack target arrows */}
           <SharedArrowMeasurementsProvider>
             <BlockAssignmentLines />
@@ -2774,6 +2794,7 @@ function GamePageContent({
               supplied constraints. Display-only. */}
           <AttackRequirementBadges />
           <BlockerConstraintBadges />
+          </>}
 
           {/* WaitingFor-driven prompt overlays (only for human player).
               Wrapped in DialogHost so any active dialog can be peeked away to
@@ -3179,10 +3200,10 @@ function GamePageContent({
         document.body,
       )}
       </div>
-      <GameLogPanel />
+      {classicBoard && <GameLogPanel />}
       {/* This is a peer of the board and log columns: a preview opened from a
           log card must not be clipped by the paint-contained board column. */}
-      <GameCardPreview />
+      {classicBoard && <GameCardPreview />}
     </div>
   );
 }
