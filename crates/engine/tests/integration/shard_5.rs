@@ -508,6 +508,7 @@ mod veteran_armorsmith_soldier_anthem;
 mod veyran_own_magecraft_doubling;
 mod veyran_storm_source_scope;
 mod victimize_graveyard_recursion_7898;
+mod viewer_decision_listing;
 mod vigor_regression;
 mod vincents_limit_break_tiered;
 mod virulent_emissary_trigger;

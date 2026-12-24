@@ -346,7 +346,6 @@ mod unpreventable_damage_prevention_effects;
 mod unstoppable_slasher_half_life;
 mod ureni_attack_trigger;
 mod vengeful_ancestor_goaded_attack_trigger;
-mod viewer_decision_listing;
 mod viewer_projection_ingest_gate;
 mod void_winnower_announced_x;
 mod vren_the_relentless;
