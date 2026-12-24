@@ -85,3 +85,25 @@ mtgjson_download() {
   rm -f "$tmp"
   return 1
 }
+
+# mtgjson_download_member ARCHIVE MEMBER DEST — download MTGJSON archive ARCHIVE
+# (a .tar.gz) and put the one file named MEMBER in it, in whatever folder, at
+# DEST. The rest of the archive is never written to disk. Like mtgjson_download,
+# it replaces DEST only with a complete file and returns non-zero on failure.
+mtgjson_download_member() {
+  local archive="$1" member="$2" dest="$3" tmp path
+  tmp=$(mktemp "${dest}.XXXXXX")
+  # awk reads the list to its end: a reader that stopped early would break
+  # tar's pipe, which `pipefail` reports as a failed download.
+  if mtgjson_curl "$tmp.tar.gz" "$MTGJSON_BASE/$archive" \
+    && path=$(tar -tzf "$tmp.tar.gz" | awk -F/ -v member="$member" '$NF == member { path = $0 } END { print path }') \
+    && [ -n "$path" ] \
+    && tar -xzOf "$tmp.tar.gz" "$path" > "$tmp"; then
+    rm -f "$tmp.tar.gz"
+    mv -f "$tmp" "$dest"
+    return 0
+  fi
+  rm -f "$tmp" "$tmp.tar.gz"
+  echo "ERROR: could not get $member out of $MTGJSON_BASE/$archive" >&2
+  return 1
+}

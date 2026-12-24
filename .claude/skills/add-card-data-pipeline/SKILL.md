@@ -26,6 +26,8 @@ MTGJSON (AtomicCards.json, ~30k cards)
 data/mtgjson/AtomicCards.json
     ↓ parse: crates/engine/src/database/mtgjson.rs
 HashMap<String, Vec<AtomicCard>>
+    +  data/mtgjson/cards.csv (one row per printed face; the names of alternate-art
+    │  printings, read by oracle_gen.rs into each entry's `alternate_names`)
     ↓ process: crates/engine/src/database/synthesis.rs (build_oracle_face)
     │   For each card face:
     │   ├─ build_card_type() → CardType

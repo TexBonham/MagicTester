@@ -83,6 +83,17 @@ if [ ! -f "$MTGJSON_SET_LIST_FILE" ] || [ "$REFRESH" = "1" ]; then
   mtgjson_download "SetList.json" "$MTGJSON_SET_LIST_FILE"
 fi
 
+# One row per printed card, with the name an alternate-art printing carries above
+# its real one ("Bag End" on a Horizon Canopy). AtomicCards.json has no printings,
+# and the set files below leave out every set without tokens. The CSV holds all
+# sets, and oracle-gen reads it row by row.
+MTGJSON_CARDS_CSV="$MTGJSON_DIR/cards.csv"
+if [ ! -f "$MTGJSON_CARDS_CSV" ] || [ "$REFRESH" = "1" ]; then
+  echo "Downloading MTGJSON cards.csv..."
+  mkdir -p "$MTGJSON_DIR"
+  mtgjson_download_member "AllPrintingsCSVFiles.tar.gz" "cards.csv" "$MTGJSON_CARDS_CSV"
+fi
+
 echo "Ensuring MTGJSON token set files..."
 if [ "$REFRESH" = "1" ]; then
   # fetch-token-sets owns per-set retry/missing-marker handling. Its existing
@@ -349,8 +360,8 @@ fi
 # the WASM/card-data drift defense — see `card-data-validate` and the
 # content-addressed copy step further down.
 echo "Validating card-data against current engine schema..."
-if ! "$TOOL_BIN/card-data-validate" "$OUTPUT_TMP"; then
-  echo "Schema validation failed for $OUTPUT_TMP; aborting." >&2
+if ! "$TOOL_BIN/card-data-validate" "$OUTPUT_TMP" --require-alternate-names; then
+  echo "Validation failed for $OUTPUT_TMP; aborting." >&2
   exit 1
 fi
 

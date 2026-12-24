@@ -16,7 +16,7 @@ name = "engine"
 disallowed_methods = "allow"
 
 [features]
-cli = ["tracing-subscriber", "phase-parser/cli"]
+cli = ["tracing-subscriber", "phase-parser/cli", "dep:csv"]
 audit = []
 proptest = ["dep:proptest"]
 # Exposes raw zone placement for test crates; never enabled by production consumers.
@@ -47,6 +47,8 @@ rand_chacha = "0.9"
 indexmap = { version = "2", features = ["serde"] }
 petgraph = "0.6"
 tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
+# Reads MTGJSON's cards.csv in oracle-gen.
+csv = { version = "1.3", optional = true }
 toml = "0.8"
 proptest = { version = "1", optional = true }
 crc32fast = { version = "1", optional = true }
@@ -110,7 +112,7 @@ required-features = ["combo-verify"]
 [[bin]]
 name = "card-data-validate"
 path = "src/bin/card_data_validate.rs"
-test = false
+# Test-enabled: inline tests cover what the alternate-name check accepts and names.
 
 [[bin]]
 name = "deck-check"

@@ -51,6 +51,10 @@ struct CardExportEntry {
     /// Used by the coverage dashboard to group supported/gap cards by set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     printings: Vec<String>,
+    /// Names that printings of this face carry above its real one ("Bag End" on a
+    /// Horizon Canopy). The front face also has the whole card's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    alternate_names: BTreeSet<String>,
     /// Official WotC rulings for the card. MTGJSON duplicates the same rulings
     /// across every face of a multi-face card; we attach them to the front
     /// face only (index 0). Back faces receive an empty vec. Rulings describe
@@ -818,6 +822,7 @@ struct CardWorkCtx<'a> {
     filter_names: &'a [String],
     token_source_metadata: &'a HashMap<TokenSourceMetadataKey, TokenSourceMetadata>,
     rarity_map: &'a HashMap<String, BTreeSet<Rarity>>,
+    alternate_names: &'a AlternateNames,
     bracket_lists: &'a BracketLists,
     trace_enabled: bool,
 }
@@ -907,6 +912,7 @@ fn build_card_work<'a>(
                     layout: None,
                     face_index: None,
                     printings: source.printings.clone(),
+                    alternate_names: alternate_names_of(ctx.alternate_names, source),
                     rulings: source.rulings.clone(),
                     rarities,
                     bracket_signals,
@@ -972,6 +978,7 @@ fn build_card_work<'a>(
                     layout: layout_str,
                     face_index: Some(face_idx),
                     printings: faces[0].printings.clone(),
+                    alternate_names: alternate_names_of(ctx.alternate_names, source),
                     rulings,
                     rarities,
                     bracket_signals,
@@ -1008,6 +1015,7 @@ fn build_card_work<'a>(
                 layout: None,
                 face_index: None,
                 printings: faces[0].printings.clone(),
+                alternate_names: alternate_names_of(ctx.alternate_names, &faces[0]),
                 rulings: faces[0].rulings.clone(),
                 rarities,
                 bracket_signals,
@@ -1146,6 +1154,123 @@ fn build_rarity_map(mtgjson_path: &std::path::Path) -> HashMap<String, BTreeSet<
     );
 
     map
+}
+
+/// A row of MTGJSON's `cards.csv`: one face of one printing, with the fields of its
+/// "Card (Set)" data model. An empty cell is a field that the face does not have.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrintedFaceRow {
+    name: String,
+    face_name: Option<String>,
+    /// The name printed above the card's real one. For a card of several faces it is
+    /// one name for the card, or one for each face, joined like the real names.
+    flavor_name: Option<String>,
+    /// The name printed above this face's real one.
+    #[serde(default)]
+    face_flavor_name: Option<String>,
+}
+
+/// The columns without which `cards.csv` cannot say which card has which alternate name.
+const PRINTED_FACE_COLUMNS: [&str; 3] = ["name", "faceName", "flavorName"];
+
+/// What MTGJSON puts between the names of a card's faces.
+const FACE_SEPARATOR: &str = " // ";
+
+/// The alternate names of each face, by the names of its card and of the face.
+type AlternateNames = HashMap<(String, String), BTreeSet<String>>;
+
+/// The key of a face in [`AlternateNames`]. A reversible card has the same card on both
+/// sides and is named "X // X"; its alternate names are those of the card "X".
+fn alternate_names_key(card_name: &str, face_name: &str) -> (String, String) {
+    let card_name = match card_name.split_once(FACE_SEPARATOR) {
+        Some((front, back)) if front == back => front,
+        _ => card_name,
+    };
+    (card_name.to_lowercase(), face_name.to_lowercase())
+}
+
+fn alternate_names_of(alternate_names: &AlternateNames, source: &AtomicCard) -> BTreeSet<String> {
+    let face_name = source.face_name.as_deref().unwrap_or(&source.name);
+    alternate_names
+        .get(&alternate_names_key(&source.name, face_name))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Read the alternate names out of `cards.csv`, one row at a time: it has a row for every
+/// face of every printing, and the generator's memory is needed for the cards themselves.
+fn read_alternate_names(cards_csv: impl io::Read) -> Result<AlternateNames, String> {
+    let mut reader = csv::Reader::from_reader(cards_csv);
+    let columns = reader.headers().map_err(|error| error.to_string())?;
+    if let Some(missing) = PRINTED_FACE_COLUMNS
+        .iter()
+        .find(|wanted| !columns.iter().any(|column| column == **wanted))
+    {
+        return Err(format!(
+            "it has no column `{missing}`; its columns are {}",
+            columns.iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+
+    let mut alternate_names = AlternateNames::new();
+    for row in reader.deserialize() {
+        let PrintedFaceRow {
+            name,
+            face_name,
+            flavor_name,
+            face_flavor_name,
+        } = row.map_err(|error| error.to_string())?;
+        let mut add = |face: &str, alternate: &str| {
+            if alternate.to_lowercase() != face.to_lowercase() {
+                alternate_names
+                    .entry(alternate_names_key(&name, face))
+                    .or_default()
+                    .insert(alternate.to_string());
+            }
+        };
+        if let Some(alternate) = &face_flavor_name {
+            add(face_name.as_deref().unwrap_or(&name), alternate);
+        }
+        // A face's own name can stand in both columns, and is not the whole card's then.
+        let card_alternate = flavor_name.filter(|whole| face_flavor_name.as_ref() != Some(whole));
+        if let Some(alternate) = card_alternate {
+            let faces: Vec<&str> = name.split(FACE_SEPARATOR).collect();
+            let alternates: Vec<&str> = alternate.split(FACE_SEPARATOR).collect();
+            if faces.len() == alternates.len() {
+                for (face, alternate) in faces.into_iter().zip(alternates) {
+                    add(face, alternate);
+                }
+            } else {
+                add(faces[0], &alternate);
+            }
+        }
+    }
+    Ok(alternate_names)
+}
+
+/// The alternate names in the `cards.csv` beside `mtgjson_path`. Without that file, which
+/// only `scripts/gen-card-data.sh` fetches, the export has none; a file that cannot be read
+/// is an error.
+fn load_alternate_names(mtgjson_path: &Path) -> Result<AlternateNames, String> {
+    let path = mtgjson_path.with_file_name("cards.csv");
+    if !path.exists() {
+        eprintln!(
+            "warning: {} not found; the export will have no alternate card names",
+            path.display()
+        );
+        return Ok(AlternateNames::new());
+    }
+    let alternate_names = std::fs::File::open(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|file| read_alternate_names(io::BufReader::new(file)))
+        .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+    eprintln!(
+        "Alternate card names: {} on {} faces",
+        alternate_names.values().map(BTreeSet::len).sum::<usize>(),
+        alternate_names.len()
+    );
+    Ok(alternate_names)
 }
 
 #[derive(Default, Clone)]
@@ -1549,6 +1674,10 @@ fn main() {
     // Scan per-set MTGJSON files to build a card name → rarities map.
     let rarity_map = build_rarity_map(&mtgjson_path);
     let token_source_metadata = build_token_source_metadata(&mtgjson_path, &atomic);
+    let alternate_names = load_alternate_names(&mtgjson_path).unwrap_or_else(|error| {
+        eprintln!("Error: {error}");
+        process::exit(1);
+    });
 
     let set_catalog = data_dir
         .as_ref()
@@ -1597,6 +1726,7 @@ fn main() {
         filter_names: &filter_names,
         token_source_metadata: &token_source_metadata,
         rarity_map: &rarity_map,
+        alternate_names: &alternate_names,
         bracket_lists: &bracket_lists,
         trace_enabled: trace_args.is_some(),
     };
@@ -2593,6 +2723,7 @@ mod tests {
             layout: layout.map(|s| s.to_string()),
             face_index: None,
             printings: printings.iter().map(|s| s.to_string()).collect(),
+            alternate_names: BTreeSet::new(),
             rulings: Vec::new(),
             rarities: BTreeSet::new(),
             bracket_signals: BracketSignals::default(),
@@ -3021,6 +3152,133 @@ mod tests {
         );
     }
 
+    /// Rows in the layout of `cards.csv`, with a few of its columns. A printing has a row for
+    /// each of its faces, and flavor text brings quotes, commas and line breaks. The first,
+    /// third and fourth row stand for real printings; the others are made up.
+    const CARDS_CSV: &str = r#"artist,faceFlavorName,faceName,flavorName,flavorText,layout,name,number,setCode,side,uuid
+"A",,,"Bag End","""One line,
+and another.""",normal,"Horizon Canopy",366,LTC,,u-1
+"A",,,,,normal,"Horizon Canopy",1,TST,,u-2
+"A",,,"Cascade of Song",,normal,"Halo Fountain",2431,SLD,,u-3
+"A",,,"Miku, Song of the People",,normal,"Trostani, Selesnya's Voice",2429,SLD,,u-4
+"A",,,"trostani, selesnya's voice",,normal,"Trostani, Selesnya's Voice",1,TST,,u-5
+"A","Alt Front","Front","Alt Front // Alt Back",,transform,"Front // Back",1,TST,a,u-6
+"A","Alt Back","Back","Alt Front // Alt Back",,transform,"Front // Back",1,TST,b,u-7
+"A",,"Front","Alt Card",,transform,"Front // Back",2,TST,a,u-8
+"A",,"Back","Alt Card",,transform,"Front // Back",2,TST,b,u-9
+"A","Own Back","Back","Own Back",,transform,"Front // Back",3,TST,b,u-10
+"A","Left Art","Twice","Left Art // Right Art",,reversible_card,"Twice // Twice",4,TST,a,u-11
+"A","Right Art","Twice","Left Art // Right Art",,reversible_card,"Twice // Twice",4,TST,b,u-12
+"#;
+
+    fn names(of: &[&str]) -> BTreeSet<String> {
+        of.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn read_alternate_names_gives_each_face_its_names() {
+        let read = read_alternate_names(CARDS_CSV.as_bytes()).expect("the sample is readable");
+        let expected: AlternateNames = [
+            ("Horizon Canopy", "Horizon Canopy", names(&["Bag End"])),
+            (
+                "Halo Fountain",
+                "Halo Fountain",
+                names(&["Cascade of Song"]),
+            ),
+            (
+                "Trostani, Selesnya's Voice",
+                "Trostani, Selesnya's Voice",
+                names(&["Miku, Song of the People"]),
+            ),
+            ("Front // Back", "Front", names(&["Alt Front", "Alt Card"])),
+            ("Front // Back", "Back", names(&["Alt Back", "Own Back"])),
+            ("Twice", "Twice", names(&["Left Art", "Right Art"])),
+        ]
+        .into_iter()
+        .map(|(card, face, names)| ((card.to_lowercase(), face.to_lowercase()), names))
+        .collect();
+        assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn read_alternate_names_refuses_a_file_of_another_layout() {
+        let error = read_alternate_names("name,faceName,setCode\nForest,,LEA\n".as_bytes())
+            .expect_err("a file without the names cannot be read");
+        assert_eq!(
+            error,
+            "it has no column `flavorName`; its columns are name, faceName, setCode"
+        );
+        let error = read_alternate_names("name,faceName,flavorName\nForest\n".as_bytes())
+            .expect_err("a broken row is not skipped");
+        assert!(error.contains("line: 2"), "{error}");
+    }
+
+    #[test]
+    fn exported_alternate_names_lead_the_card_database_to_the_real_card() {
+        let single = |name: &str| (name.to_string(), vec![atomic_single(name, Some(name))]);
+        let faces = |name: &str, layout: &str| {
+            let faces = name
+                .split(FACE_SEPARATOR)
+                .zip(["a", "b"])
+                .map(|(face_name, side)| AtomicCard {
+                    side: Some(side.to_string()),
+                    face_name: Some(face_name.to_string()),
+                    layout: layout.to_string(),
+                    ..atomic_single(name, Some(name))
+                })
+                .collect();
+            (name.to_string(), faces)
+        };
+        let atomic: BTreeMap<String, Vec<AtomicCard>> = [
+            single("Horizon Canopy"),
+            single("Halo Fountain"),
+            single("Trostani, Selesnya's Voice"),
+            single("Forest"),
+            single("Twice"),
+            faces("Twice // Twice", "reversible_card"),
+            faces("Front // Back", "transform"),
+        ]
+        .into();
+        let alternate_names = read_alternate_names(CARDS_CSV.as_bytes()).unwrap();
+        let ctx = CardWorkCtx {
+            filter_names: &[],
+            token_source_metadata: &HashMap::new(),
+            rarity_map: &HashMap::new(),
+            alternate_names: &alternate_names,
+            bracket_lists: &BracketLists::default(),
+            trace_enabled: false,
+        };
+        let mut face_index = BTreeMap::new();
+        for (key, faces) in &atomic {
+            for (face_key, entry, _) in build_card_work(&ctx, key, faces).unwrap().entries {
+                insert_face(&mut face_index, key, face_key, entry);
+            }
+        }
+
+        let export = serde_json::to_value(&face_index).unwrap();
+        assert_eq!(
+            export["horizon canopy"]["alternate_names"],
+            json!(["Bag End"])
+        );
+        assert_eq!(export["forest"].get("alternate_names"), None);
+
+        let db = CardDatabase::from_json_str(&export.to_string()).unwrap();
+        for (alternate, card) in [
+            ("Bag End", "Horizon Canopy"),
+            ("Cascade of Song", "Halo Fountain"),
+            ("Miku, Song of the People", "Trostani, Selesnya's Voice"),
+            ("Alt Card", "Front"),
+            ("Alt Front // Alt Back", "Front // Back"),
+            ("Right Art", "Twice"),
+        ] {
+            assert_eq!(
+                db.canonical_name(alternate).as_deref(),
+                Some(card),
+                "{alternate}"
+            );
+        }
+    }
+
     #[test]
     fn homonym_insert_prefers_legalities_before_printings() {
         let mut map = BTreeMap::new();
@@ -3294,11 +3552,13 @@ mod tests {
         let filter_names = Vec::new();
         let token_source_metadata = HashMap::new();
         let rarity_map = HashMap::new();
+        let alternate_names = AlternateNames::new();
         let bracket_lists = BracketLists::default();
         let ctx = CardWorkCtx {
             filter_names: &filter_names,
             token_source_metadata: &token_source_metadata,
             rarity_map: &rarity_map,
+            alternate_names: &alternate_names,
             bracket_lists: &bracket_lists,
             trace_enabled: false,
         };
