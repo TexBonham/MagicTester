@@ -407,7 +407,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
 
   const cancelAction = boardChoice
     ? boardChoice.cancelAction
-    : waitingFor.type === "TargetSelection" || isEquipTarget
+    : waitingFor?.type === "TargetSelection" || isEquipTarget
         || (isTapCreatureChoice && waitingFor.data.resume.type === "Spell")
       ? { type: "CancelCast" as const }
       : undefined;

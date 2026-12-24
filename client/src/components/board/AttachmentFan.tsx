@@ -1,6 +1,7 @@
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { type CSSProperties, useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
+import { useDialogSurface } from "../modal/dialogSurface.ts";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
@@ -75,8 +76,15 @@ function fanCardSizingStyle(cardCount: number): CSSProperties {
  * a response payload.
  * Direct clicking on the battlefield still works — this fan is an opt-in
  * convenience opened from the "⧉" badge, not a forced modal.
+ *
+ * A view that gives its prompts a box (`DialogSurfaceCtx`) shows attached cards as cards of their
+ * own, so there is nothing to spread and no fan over its board.
  */
 export function AttachmentFan() {
+  return useDialogSurface() === "box" ? null : <AttachmentSpread />;
+}
+
+function AttachmentSpread() {
   const hostId = useUiStore((s) => s.attachmentFanHostId);
   const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
   const dismissPreview = useUiStore((s) => s.dismissPreview);

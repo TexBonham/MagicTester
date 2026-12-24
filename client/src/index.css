@@ -22,6 +22,10 @@
   @media (pointer: coarse) and (max-height: 699px) { @slot; }
 }
 
+/* Inside a prompt that is drawn in a box (`DialogSurface` in dialogSurface.ts). The box is narrow
+   on every screen, while `sm:` and `lg:` go by the window, so these win over them. */
+@custom-variant in-dialog-box ([data-dialog-surface="box"] &);
+
 /* A tap area of 44x44px or more on a phone, centred on the control and drawn
    by the control's own ::before, so the control keeps its size and look. A tap
    on the area is a tap on the control. The control must be positioned. The area
@@ -1476,6 +1480,71 @@ select.select-dark option {
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
+}
+
+/* Prompts in a box: the table view's decision box (`DialogSurface` in dialogSurface.ts). They are
+   made for the dark windows over the board, so the box sets what it promises for all of them at
+   once: text of 13px or more that reads on its ground, and targets 40px high. */
+[data-dialog-surface="box"] {
+  --dialog-box-ground: #1b222a;
+  --text-xs: 13px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+/* In the utilities' layer, so that a prompt's own `in-dialog-box:` classes stand. */
+@layer utilities {
+  [data-dialog-surface="box"]
+    :is([class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[0.62rem]"], [class*="text-[0.68rem]"]) {
+    font-size: 13px;
+  }
+  [data-dialog-surface="box"]
+    :is(.text-gray-500, .text-gray-600, .text-slate-500, .text-slate-600) {
+    color: #a3aeba;
+  }
+  [data-dialog-surface="box"] button:not([class*="min-h-1"]) {
+    min-height: 40px;
+  }
+}
+/* The box has the gutter; a prompt's own would take a third of its width. */
+[data-dialog-surface="box"] [data-dialog-body] > * {
+  padding: 0;
+}
+[data-dialog-surface="box"] [data-dialog-body] > * + * {
+  margin-top: 0.75rem;
+}
+/* The answers under a prompt: of one size, side by side where they fit, together as wide as the box. */
+[data-dialog-surface="box"] [data-dialog-footer],
+[data-dialog-surface="box"] [data-dialog-footer] > .flex {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 0.5rem;
+}
+[data-dialog-surface="box"] [data-dialog-footer] > *,
+[data-dialog-surface="box"] [data-dialog-footer] > .flex > * {
+  flex: 1 1 8rem;
+  max-width: none;
+}
+[data-dialog-surface="box"] [data-dialog-footer] button {
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  font-size: 16px;
+}
+/* Its cards: rows of three, whether they come as a grid or as a strip (`DIALOG_BOX_CARDS`). */
+[data-dialog-surface="box"] .card-choice-grid,
+.dialog-box-card-rows {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+/* Room for the ring around a chosen card. */
+.dialog-box-card-rows {
+  padding: 0.25rem;
+}
+/* The container that its cards count their size in. */
+.dialog-box-cards {
+  --card-w: calc((100cqw - 1.5rem) / 3);
+  --card-h: calc(var(--card-w) * 7 / 5);
+  container-type: inline-size;
 }
 
 /* Thin scrollbar for scrollable panels and modals — pill thumb, subtle track, arrow buttons */

@@ -8,6 +8,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildGameState,
+  buildPendingCast,
   buildTargetSelectionProgress,
   buildTargetSelectionSlot,
   buildTargetSelectionWaitingFor,
@@ -61,7 +62,10 @@ describe("useTargetingPrompt", () => {
     expect(mount().current).toBeNull();
     cleanup();
     ask(buildTriggerTargetSelectionWaitingFor({
-      data: { player: 1, target_slots: [buildTargetSelectionSlot({ legal_targets: [{ Player: 0 }] })] },
+      data: {
+        player: 1, target_slots: [buildTargetSelectionSlot({ legal_targets: [{ Player: 0 }] })],
+        selection: buildTargetSelectionProgress(),
+      },
     }));
     expect(mount().current).toBeNull();
   });
@@ -110,7 +114,7 @@ describe("useTargetingPrompt", () => {
     const slot = buildTargetSelectionSlot({ legal_targets: [{ Object: 10 }] });
     const waitingFor = buildTargetSelectionWaitingFor({
       data: {
-        player: 0, target_slots: [slot, slot],
+        player: 0, pending_cast: buildPendingCast(), target_slots: [slot, slot],
         selection: buildTargetSelectionProgress({ current_slot: 1, current_legal_targets: [{ Object: 10 }] }),
       },
     });

@@ -65,8 +65,8 @@ const LAYOUT_STYLES = {
   stacked: {
     dialogSize: "sm",
     body: "",
-    cardColumn: "px-3 pt-3 lg:px-5 lg:pt-4",
-    actionColumn: "px-3 py-3 lg:px-5 lg:py-5",
+    cardColumn: "px-3 pt-3 lg:px-5 lg:pt-4 in-dialog-box:px-0 in-dialog-box:pb-3 in-dialog-box:pt-0",
+    actionColumn: "px-3 py-3 lg:px-5 lg:py-5 in-dialog-box:p-0",
     options: "flex flex-col gap-2",
     footer: "mt-3",
   },

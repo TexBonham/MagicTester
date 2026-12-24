@@ -1,10 +1,12 @@
 import { useState } from "react";
 
+import { useDialogSurface } from "../components/modal/dialogSurface.ts";
 import { useIsMobile } from "./useIsMobile.ts";
 
 /**
  * Where a card choice draws its cards: the phone grid below lg, where the
  * overlay fills the screen, or the prompt's own desktop layout from lg up.
+ * A box is as narrow as a phone, so it gets the grid on every screen.
  *
  * `hasSwitched` turns true in the render that first crosses lg after the
  * calling component mounted (a desktop window resized, a tablet turned), and
@@ -14,7 +16,8 @@ import { useIsMobile } from "./useIsMobile.ts";
  * seconds.
  */
 export function useChoiceCardLayout() {
-  const isBelowLg = useIsMobile();
+  const isMobile = useIsMobile();
+  const isBelowLg = useDialogSurface() === "box" || isMobile;
   const [shownBelowLg, setShownBelowLg] = useState(isBelowLg);
   const [hasSwitched, setHasSwitched] = useState(false);
 

@@ -10,6 +10,8 @@ import { useTargetingPromptStore } from "../../stores/targetingPromptStore.ts";
 import type { BoardChoiceIntent } from "../../viewmodel/gameStateView.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { flattenRichLabel, RichLabel } from "../mana/RichLabel.tsx";
+import { DialogShell } from "../modal/DialogShell.tsx";
+import { useDialogSurface } from "../modal/dialogSurface.ts";
 import { PriorZoneChoices } from "../modal/PriorZoneChoices.tsx";
 
 /** Ties the disclosure button to the panel it opens (`aria-controls`). */
@@ -163,13 +165,102 @@ const CANCEL_CLASS =
 // The catalog gate in TargetingOverlay.test.tsx iterates the list that ships.
 export { TARGET_NOUN_SLUG } from "../../game/decision/useTargetingPrompt.ts";
 
-export function TargetingOverlay({
-  boardRef,
-  playerHud,
-}: {
+interface TargetingOverlayProps {
   boardRef?: RefObject<HTMLDivElement | null>;
   playerHud?: HTMLElement | null;
-}) {
+}
+
+/** What the player is to choose on the board: a bar over it, or the content of a box (`DialogSurfaceCtx`). */
+export function TargetingOverlay(props: TargetingOverlayProps) {
+  return useDialogSurface() === "box" ? <TargetingBox /> : <TargetingBar {...props} />;
+}
+
+function captionNode({ kind, text }: TargetingCaption): ReactNode {
+  switch (kind) {
+    case "slot":
+      // The instruction's own hue, one step lighter so 12px holds the weight
+      // 18px holds at cyan-400: this is the instruction continuing in a quieter
+      // voice, not another piece of ambient metadata.
+      return <span className="font-semibold text-cyan-300">{text}</span>;
+    case "source":
+    case "chooser":
+      return <span className="font-medium text-amber-300">{text}</span>;
+    case "damage":
+      return <span className="font-semibold text-red-300">{text}</span>;
+    case "mode":
+      return <RichLabel text={text} size="xs" className="text-gray-300" />;
+    case "description":
+      return <RichLabel text={text} size="xs" className="text-gray-400" />;
+  }
+}
+
+/**
+ * The question in a box: the board beside it stays free for the clicks, and there is room for every
+ * qualifier on a line of its own, the ability's text in full.
+ */
+function TargetingBox() {
+  const seatOrder = useGameStore((s) => s.gameState?.seat_order);
+  const prompt = useTargetingPrompt();
+  if (prompt === null) return null;
+
+  const { cancel, confirm, skip } = prompt;
+  return (
+    <DialogShell
+      title={<RichLabel text={prompt.text} />}
+      footer={(confirm || cancel || skip || prompt.keep.length > 0) && (
+        <div className="flex flex-wrap gap-2 [&>button]:min-h-12 [&>button]:flex-1 [&>button]:text-base">
+          {confirm && (
+            <button
+              type="button"
+              onClick={confirm.press}
+              disabled={confirm.disabled}
+              className={`${confirmClass(confirm.intent)} ${BOX_BUTTON} disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-white/50`}
+            >
+              {confirm.label}
+            </button>
+          )}
+          {prompt.keep.map(({ label, press }) => (
+            <button key={label} type="button" onClick={press} className={`bg-emerald-800 hover:bg-emerald-700 ${BOX_BUTTON}`}>
+              {label}
+            </button>
+          ))}
+          {skip && (
+            <button type="button" onClick={skip.press} className={`bg-amber-800 hover:bg-amber-700 ${BOX_BUTTON}`}>
+              {skip.label}
+            </button>
+          )}
+          {cancel && (
+            <button type="button" onClick={cancel.press} className={`bg-gray-700 hover:bg-gray-600 ${BOX_BUTTON}`}>
+              {cancel.label}
+            </button>
+          )}
+        </div>
+      )}
+    >
+      <div className="flex flex-col gap-2">
+        {prompt.effect !== null && <p>{prompt.effect}</p>}
+        {prompt.protects !== null && <p>{prompt.protects}</p>}
+        {prompt.caption.map((entry) => <div key={entry.kind}>{captionNode(entry)}</div>)}
+        {prompt.priorChoices.length > 0 && <PriorZoneChoices choices={prompt.priorChoices} />}
+        {prompt.players.map(({ player, label, press }) => (
+          <button
+            key={player}
+            type="button"
+            onClick={press}
+            style={{ borderColor: getSeatColor(player, seatOrder) }}
+            className="rounded-lg border-2 bg-gray-900/90 px-4 py-2 text-left font-semibold text-white transition hover:bg-gray-800"
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </DialogShell>
+  );
+}
+
+const BOX_BUTTON = "rounded-lg px-3 py-2 font-semibold text-white transition";
+
+function TargetingBar({ boardRef, playerHud }: TargetingOverlayProps) {
   const { t } = useTranslation("game");
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
   const prompt = useTargetingPrompt();
@@ -249,38 +340,6 @@ export function TargetingOverlay({
   const titleId = useId();
 
   if (prompt === null) return null;
-
-  // Everything that qualifies the instruction without being the instruction.
-  // These share one caption line instead of each taking a row of their own —
-  // see the bar's comment. The line truncates from the tail at narrow widths,
-  // so the order is what survives first. The slot progress leads, and first is
-  // the one position that never elides: it is the shortest entry, the only one
-  // that is never recoverable from anything else on screen, and the only one
-  // whose absence is a shipped regression (#3681). Then the rest of the short,
-  // bounded entries: the source names the thing asking, the damage amount is
-  // the stake of the choice, the chooser names who announces the slot. The two
-  // entries of unbounded engine prose come last, mode label before description
-  // — the description is the whole ability text and the disclosure beside it
-  // opens that in full anyway, whereas nothing else on screen restates which
-  // mode the current slot belongs to.
-  const captionNode = ({ kind, text }: TargetingCaption): ReactNode => {
-    switch (kind) {
-      case "slot":
-        // The instruction's own hue, one step lighter so 12px holds the weight
-        // 18px holds at cyan-400: this is the instruction continuing in a quieter
-        // voice, not another piece of ambient metadata.
-        return <span className="font-semibold text-cyan-300">{text}</span>;
-      case "source":
-      case "chooser":
-        return <span className="font-medium text-amber-300">{text}</span>;
-      case "damage":
-        return <span className="font-semibold text-red-300">{text}</span>;
-      case "mode":
-        return <RichLabel text={text} size="xs" className="text-gray-300" />;
-      case "description":
-        return <RichLabel text={text} size="xs" className="text-gray-400" />;
-    }
-  };
 
   return (
     <AnimatePresence>
