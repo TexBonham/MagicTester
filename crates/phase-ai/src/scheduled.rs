@@ -311,37 +311,57 @@ fn best_target(
         })
 }
 
-/// What an event leaves to the Medium bot. A mode that can't hit what the event
-/// is aimed at is left out, or as many of them as the card allows. So is taking
-/// the spell back, unless nothing else is legal: without any answer the game
+/// What an event leaves to the Medium bot: useful modes, and answers that go
+/// through with the spell. Taking the spell back, or choosing none of its modes,
+/// stays only if the engine accepts nothing else: without any answer the game
 /// would stop, while an event that was not cast simply comes a turn later.
 fn open_answers(state: &GameState, contract: &AiDecisionContract) -> AiDecisionContract {
-    let takes_back = |candidate: &CandidateAction| candidate.action == GameAction::CancelCast;
+    let goes_through = |candidate: &CandidateAction| match &candidate.action {
+        GameAction::CancelCast => false,
+        GameAction::SelectModes { indices } => !indices.is_empty(),
+        _ => true,
+    };
     let mut open = contract.clone();
     if let WaitingFor::ModeChoice { pending_cast, .. } = &state.waiting_for {
-        let reach = mode_reach(state, pending_cast.object_id);
-        let misses = |candidate: &CandidateAction| match &candidate.action {
-            GameAction::SelectModes { indices } => Some(
-                indices
-                    .iter()
-                    .filter(|mode| reach.get(**mode) == Some(&Reach::Misses))
-                    .count(),
-            ),
-            _ => None,
-        };
-        let fewest = open.candidates.iter().filter_map(misses).min();
-        open.candidates
-            .retain(|candidate| takes_back(candidate) || misses(candidate) == fewest);
+        retain_useful_modes(state, pending_cast.object_id, &mut open.candidates);
     }
     let legality = FilterPipeline::default_pipeline();
     if open
         .candidates
         .iter()
-        .any(|candidate| !takes_back(candidate) && legality.accepts(state, candidate))
+        .any(|candidate| goes_through(candidate) && legality.accepts(state, candidate))
     {
-        open.candidates.retain(|candidate| !takes_back(candidate));
+        open.candidates.retain(goes_through);
     }
     open
+}
+
+/// Drop the choices with more modes that can't hit what the event of `card` is
+/// aimed at than the card forces, usually none. An event about the commander
+/// also needs a mode that can hit it, if the card has one.
+fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<CandidateAction>) {
+    let reach = mode_reach(state, card);
+    let modes = |candidate: &CandidateAction, wanted: Reach| match &candidate.action {
+        GameAction::SelectModes { indices } => Some(
+            indices
+                .iter()
+                .filter(|mode| reach.get(**mode) == Some(&wanted))
+                .count(),
+        ),
+        _ => None,
+    };
+    let is_about_the_commander =
+        event_of(state, card).is_some_and(|event| event.aim == EventAim::Commander);
+    if is_about_the_commander && reach.contains(&Reach::Hits) {
+        candidates.retain(|candidate| modes(candidate, Reach::Hits) != Some(0));
+    }
+    let fewest = candidates
+        .iter()
+        .filter_map(|candidate| modes(candidate, Reach::Misses))
+        .min();
+    candidates.retain(|candidate| {
+        modes(candidate, Reach::Misses).is_none_or(|misses| Some(misses) == fewest)
+    });
 }
 
 #[cfg(test)]
@@ -785,39 +805,93 @@ mod tests {
         assert_eq!(zone(&runner, buried), Zone::Exile);
     }
 
-    /// Boros Charm: 4 damage to a player, indestructible, or double strike for a creature. The
-    /// first is lethal here, but it can't target the commander the event is about.
-    #[test]
-    fn it_never_chooses_a_mode_that_misses() {
+    /// The game at the choice of the event's modes, the choices the engine offers and those the
+    /// Medium bot may take. The commander shares the player's side with a Colossal Dreadmaw;
+    /// the opponent has Grizzly Bears.
+    fn at_the_modes(card: &str, aim: EventAim) -> (GameRunner, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let mut scenario = table();
         scenario.with_life(P0, 4);
         scenario.add_creature(P0, "Captain", 2, 2).commander();
-        let mut runner = start(scenario, 1, "Boros Charm", EventAim::Commander);
+        permanent(&mut scenario, P0, "Colossal Dreadmaw");
+        permanent(&mut scenario, P1, "Grizzly Bears");
+        let mut runner = start(scenario, 1, card, aim);
         play_until(&mut runner, |state| {
             matches!(state.waiting_for, WaitingFor::ModeChoice { .. })
         });
 
+        let modes = |contract: &AiDecisionContract| {
+            contract
+                .candidates
+                .iter()
+                .filter_map(|candidate| match &candidate.action {
+                    GameAction::SelectModes { indices } => Some(indices.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
         let state = runner.state();
         let issued = AiDecisionContract::issue(state, P1);
-        assert!(issued.contains_action(state, &GameAction::CancelCast));
-        assert!(issued.contains_action(state, &GameAction::SelectModes { indices: vec![0] }));
-        let ScheduledChoice::OrdinaryBot(answers) = choose_scheduled(state, &issued) else {
-            panic!("the bot chooses the mode");
+        let ScheduledChoice::OrdinaryBot(open) = choose_scheduled(state, &issued) else {
+            panic!("the bot chooses the modes of {card}");
         };
-        let answers: Vec<_> = answers
-            .candidates
-            .into_iter()
-            .map(|candidate| candidate.action)
-            .collect();
-        assert_eq!(
-            answers,
-            [1, 2].map(|mode| GameAction::SelectModes {
-                indices: vec![mode]
-            })
-        );
+        assert!(issued.contains_action(state, &GameAction::CancelCast));
+        assert!(!open.contains_action(state, &GameAction::CancelCast));
+        let (issued, open) = (modes(&issued), modes(&open));
+        (runner, issued, open)
+    }
 
+    /// Dromoka's Command, "choose two": prevent a spell's damage, a player sacrifices an
+    /// enchantment, a counter for a creature, or a fight. Boros Charm: 4 damage to a player,
+    /// indestructible, or double strike for a creature. A mode for a player can't target the
+    /// commander, also where it is lethal, as the first of Boros Charm is here.
+    #[test]
+    fn it_never_chooses_a_mode_that_misses() {
+        let (_, issued, open) = at_the_modes("Dromoka's Command", EventAim::Commander);
+        assert_eq!(issued, [[1, 2], [1, 3], [2, 3]]);
+        assert_eq!(open, [[2, 3]]);
+
+        let (mut runner, issued, _) = at_the_modes("Boros Charm", EventAim::Commander);
+        assert_eq!(issued, [[0], [1], [2]]);
         let_it_resolve(&mut runner);
         assert_eq!(runner.life(P0), 4);
+    }
+
+    /// Cryptic Command, "choose two": counter a spell, return a permanent to its owner's hand,
+    /// tap the creatures, or draw a card.
+    #[test]
+    fn an_event_for_the_commander_takes_a_mode_that_hits_it() {
+        for (card, expected) in [
+            ("Izzet Charm", vec![vec![1]]),
+            ("Cryptic Command", vec![vec![1, 2], vec![1, 3]]),
+        ] {
+            let (mut runner, _, open) = at_the_modes(card, EventAim::Commander);
+            assert_eq!(open, expected, "{card}");
+            for seed in 0..5 {
+                let config =
+                    create_config(AiDifficulty::Passive, Platform::Native).into_measurement(seed);
+                let mut rng = SmallRng::seed_from_u64(seed);
+                let answer = choose_action(runner.state(), P1, &config, &mut rng);
+                assert!(
+                    matches!(&answer, Some(GameAction::SelectModes { indices }) if indices.contains(&1)),
+                    "{card}, seed {seed}: {answer:?}"
+                );
+            }
+
+            let_it_resolve(&mut runner);
+            let left = runner.battlefield_names();
+            let is_left = |name: &str| left.iter().any(|other| other == name);
+            assert!(!is_left("Captain"), "{card}: {left:?}");
+            assert!(is_left("Colossal Dreadmaw"), "{card}: {left:?}");
+        }
+    }
+
+    /// Season of Loss: "Choose up to five {P} worth of modes."
+    #[test]
+    fn it_does_not_choose_no_mode_at_all() {
+        let (_, issued, open) = at_the_modes("Season of Loss", EventAim::BestTarget);
+        assert!(issued.contains(&Vec::new()));
+        assert!(!open.contains(&Vec::new()));
+        assert_eq!(open.len(), issued.len() - 1, "every other choice stays");
     }
 
     /// Stomp and Malice are the other half of their cards. The Mountains make both halves of
