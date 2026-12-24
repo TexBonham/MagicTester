@@ -33,12 +33,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # What the solo download has had: upstream's own release profile, for the smallest file.
-          - { variant: size, profile: release, level: -Oz, jobs: "1", named: true }
-          # The solo profile as Cargo.toml has it.
-          - { variant: speed, profile: solo, level: -O3, jobs: "2", named: true }
-          - { variant: speed-o2, profile: solo, level: -O3, jobs: "4", opt: "2" }
-          - { variant: speed-fat, profile: solo, level: -O3, jobs: "1", lto: "fat", units: "1" }
+          # The solo profile, and then less or nothing done by wasm-opt, which took a third of the time of the first
+          # builds: run 51470319924, which also has upstream's own release profile, opt-level 2, and fat LTO.
+          - { variant: speed-raw, profile: solo, level: "", jobs: "4" }
+          - { variant: speed-s, profile: solo, level: "-O2", jobs: "4", opt: "s" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -105,6 +103,7 @@ jobs:
           OPT: ${{ matrix.opt }}
           LTO: ${{ matrix.lto }}
           UNITS: ${{ matrix.units }}
+          LEVEL: ${{ matrix.level }}
           # Leaves the functions their names, for the profiler. build-wasm.sh takes them out of the app it makes.
           CARGO_PROFILE_RELEASE_STRIP: debuginfo
           CARGO_PROFILE_SOLO_STRIP: debuginfo
@@ -113,6 +112,12 @@ jobs:
           [ -z "$OPT" ] || export CARGO_PROFILE_SOLO_OPT_LEVEL="$OPT"
           [ -z "$LTO" ] || export CARGO_PROFILE_SOLO_LTO="$LTO"
           [ -z "$UNITS" ] || export CARGO_PROFILE_SOLO_CODEGEN_UNITS="$UNITS"
+          # build-wasm.sh gives the level that belongs to the profile, first.
+          real=$(command -v wasm-opt)
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nshift\nexec %s %s "$@"\n' "$real" "$LEVEL" > "$RUNNER_TEMP/bin/wasm-opt"
+          chmod +x "$RUNNER_TEMP/bin/wasm-opt"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
           from=$SECONDS
           ./scripts/annotate_failure.py "Engine ${{ matrix.variant }}" ./scripts/build-wasm.sh ${{ matrix.profile }}
           echo "ENGINE_SECONDS=$((SECONDS - from))" >> "$GITHUB_ENV"
@@ -121,7 +126,7 @@ jobs:
       - name: Say what the engine took
         if: ${{ !cancelled() }}
         env:
-          HOW: "${{ matrix.profile }} ${{ matrix.level }}, opt ${{ matrix.opt || 'as in the profile' }}, lto ${{ matrix.lto || 'as in the profile' }}, jobs ${{ matrix.jobs }}"
+          HOW: "${{ matrix.profile }}, wasm-opt ${{ matrix.level || 'only takes the names out' }}, opt ${{ matrix.opt || 'as in the profile' }}, lto ${{ matrix.lto || 'as in the profile' }}, jobs ${{ matrix.jobs }}"
         run: |
           peak=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.peak" 2> /dev/null || true)
           swapped=$(awk '{ printf "%.1f GB", $1 / 1e9 }' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
