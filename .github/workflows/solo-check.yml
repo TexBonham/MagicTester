@@ -36,6 +36,8 @@ jobs:
             command: cargo test --locked -p phase-engine --test integration_5
           - name: AI tests
             command: cargo test --locked -p phase-ai --lib
+          - name: Bridge tests
+            command: cargo test --locked -p engine-wasm --lib
           - name: Bridge and server compile
             command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
           - name: Clippy (engine)
