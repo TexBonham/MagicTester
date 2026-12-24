@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use engine::ai_support::{
-    apply_ai_action_proposal, auto_pass_recommended, auto_pass_recommended_for_viewer,
-    end_continuous_effect_offers, legal_actions_for_viewer, legal_actions_full, AiDecisionContract,
-    AiProposalApplication,
+    apply_ai_action_proposal, auto_pass_recommended, end_continuous_effect_offers,
+    legal_actions_full, AiDecisionContract, AiProposalApplication,
 };
 use engine::analysis::deck_signals::{deck_signals, DeckSignals};
 use engine::database::legality::{any_ai_difficulty_is_cedh, validate_cedh_bracket};
@@ -5088,8 +5087,24 @@ struct ViewerTransitionSnapshot<'a> {
 }
 
 fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> LegalActionsResult {
-    let (actions, spell_costs, legal_actions_by_object) = legal_actions_for_viewer(state, viewer);
-    let auto_pass_recommended = auto_pass_recommended_for_viewer(state, viewer, &actions);
+    legal_actions_result(state, state, viewer)
+}
+
+/// The viewer's legal-action result, its presentation read from `filtered`. The
+/// engine derives every part of it from one listing of the legal actions.
+fn legal_actions_result(
+    state: &GameState,
+    filtered: &GameState,
+    viewer: PlayerId,
+) -> LegalActionsResult {
+    let engine::game::interaction::ViewerDecision {
+        actions,
+        spell_costs,
+        legal_actions_by_object,
+        auto_pass_recommended,
+        stuck_diagnostic,
+        interaction: viewer_interaction,
+    } = engine::game::interaction::derive_viewer_decision(state, filtered, viewer);
     let end_continuous_effect_offers = end_continuous_effect_offers(&actions);
     let mana_payment_shortcut_actions =
         engine::ai_support::mana_payment_shortcut_actions(state, &legal_actions_by_object);
@@ -5103,14 +5118,12 @@ fn legal_actions_result_for_viewer(state: &GameState, viewer: PlayerId) -> Legal
             engine::game::interaction::object_action_payloads(&legal_actions_by_object),
         ),
         // CR 117.1: viewer-scoped sibling — empty for a viewer without action
-        // authority, mirroring `legal_actions_for_viewer` above.
+        // authority, mirroring the viewer's legal actions above.
         activation_block_reasons: object_id_record(
             engine::ai_support::activation_block_reasons_for_viewer(state, viewer),
         ),
-        stuck_diagnostic: engine::ai_support::stuck_decision_diagnostic(state),
-        viewer_interaction: engine::game::interaction::derive_viewer_interaction(
-            state, state, viewer,
-        ),
+        stuck_diagnostic,
+        viewer_interaction,
     }
 }
 
@@ -5119,9 +5132,7 @@ fn viewer_snapshot<'a>(
     filtered: &'a GameState,
     viewer: PlayerId,
 ) -> ViewerSnapshot<'a> {
-    let legal = legal_actions_result_for_viewer(state, viewer);
-    let viewer_interaction =
-        engine::game::interaction::derive_viewer_interaction(state, filtered, viewer);
+    let legal = legal_actions_result(state, filtered, viewer);
     ViewerSnapshot {
         state: engine::game::derived_views::ClientGameStateRef::wrap_filtered(
             state,
@@ -5136,7 +5147,7 @@ fn viewer_snapshot<'a>(
         legal_actions_by_object: legal.legal_actions_by_object,
         activation_block_reasons: legal.activation_block_reasons,
         stuck_diagnostic: legal.stuck_diagnostic,
-        viewer_interaction,
+        viewer_interaction: legal.viewer_interaction,
     }
 }
 

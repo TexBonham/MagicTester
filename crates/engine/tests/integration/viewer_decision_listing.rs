@@ -24,9 +24,7 @@ use engine::game::interaction::{
     object_action_payloads, ViewerDecision,
 };
 use engine::game::layers::flush_layers;
-use engine::game::perf_counters::{
-    decision_listing_snapshot, reset_decision_listing_counters, DecisionListingCounters,
-};
+use engine::game::perf_counters::{self, decision_listing_snapshot, DecisionListingCounters};
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::turn_control::authorized_submitters;
@@ -98,21 +96,36 @@ fn ready(state: &GameState) -> GameState {
     state
 }
 
-struct Work {
-    separate: DecisionListingCounters,
-    shared: DecisionListingCounters,
+/// What deriving one decision took.
+#[derive(Debug, Default, PartialEq)]
+struct Cost {
+    passes: DecisionListingCounters,
+    /// Whole-game copies made to try candidates and payments on.
+    copies: u64,
 }
 
-fn counted<T>(run: impl FnOnce() -> T) -> (T, DecisionListingCounters) {
-    reset_decision_listing_counters();
+struct Work {
+    separate: Cost,
+    shared: Cost,
+}
+
+fn counted<T>(run: impl FnOnce() -> T) -> (T, Cost) {
+    perf_counters::reset();
     let value = run();
-    (value, decision_listing_snapshot())
+    let copies = perf_counters::snapshot();
+    let cost = Cost {
+        passes: decision_listing_snapshot(),
+        copies: copies.state_clone_for_legality
+            + copies.priority_cast_probe_state_clones
+            + copies.auto_payment_borrowed_wrapper_calls,
+    };
+    (value, cost)
 }
 
 /// Compare both ways of listing for one viewer, and return what each cost.
 fn compare(label: &str, state: &GameState, filtered: &GameState, viewer: PlayerId) -> Work {
-    let (separate, separate_work) = counted(|| listed_separately(state, filtered, viewer));
-    let (shared, shared_work) = counted(|| derive_viewer_decision(state, filtered, viewer));
+    let (separate, separate_cost) = counted(|| listed_separately(state, filtered, viewer));
+    let (shared, shared_cost) = counted(|| derive_viewer_decision(state, filtered, viewer));
     assert_eq!(
         wire(&shared),
         wire(&separate),
@@ -120,13 +133,14 @@ fn compare(label: &str, state: &GameState, filtered: &GameState, viewer: PlayerI
         state.waiting_for.variant_name()
     );
     assert!(
-        shared_work.listings <= separate_work.listings,
-        "{label}: {viewer:?} at {}: {shared_work:?} against {separate_work:?}",
+        shared_cost.passes.listings <= separate_cost.passes.listings
+            && shared_cost.copies <= separate_cost.copies,
+        "{label}: {viewer:?} at {}: {shared_cost:?} against {separate_cost:?}",
         state.waiting_for.variant_name()
     );
     Work {
-        separate: separate_work,
-        shared: shared_work,
+        separate: separate_cost,
+        shared: shared_cost,
     }
 }
 
@@ -464,8 +478,7 @@ fn shared_listing_is_the_separate_one_when_a_player_out_of_turn_decides() {
 }
 
 /// The saving, in passes over the board: one listing and one walk down the
-/// auto-pass ladder for a player with priority, where the separate products
-/// take four and two.
+/// auto-pass ladder for a player with priority, and fewer copies of the game.
 #[test]
 fn one_result_at_priority_takes_one_listing() {
     let Some(db) = shared_card_db() else {
@@ -477,16 +490,17 @@ fn one_result_at_priority_takes_one_listing() {
         &["Shock", "Opt", "Clone", "Lightning Bolt"],
         &["Llanowar Elves", "Sol Ring", "Merfolk Looter"],
     ));
-    let work = compare("priority", &state, &state, P0);
-    assert_eq!(work.shared.listings, 1, "{:?}", work.shared);
-    assert_eq!(work.shared.pass_ladders, 1, "{:?}", work.shared);
-    assert_eq!(work.separate.pass_ladders, 2, "{:?}", work.separate);
-    assert!(work.separate.listings >= 3, "{:?}", work.separate);
-    assert!(work.shared.manual_payment_trials > 0, "{:?}", work.shared);
+    let Work { separate, shared } = compare("priority", &state, &state, P0);
+    assert_eq!(shared.passes.listings, 1, "{shared:?}");
+    assert_eq!(shared.passes.pass_ladders, 1, "{shared:?}");
+    assert!(separate.passes.listings >= 3, "{separate:?}");
+    assert_eq!(separate.passes.pass_ladders, 2, "{separate:?}");
+    assert!(shared.passes.manual_payment_trials > 0, "{shared:?}");
+    assert!(shared.copies < separate.copies, "{shared:?} {separate:?}");
 
-    // Whoever may not act gets nothing listed.
+    // For whoever may not act nothing is listed.
     let waiting = compare("priority", &state, &state, P1);
-    assert_eq!(waiting.shared, DecisionListingCounters::default());
+    assert_eq!(waiting.shared, Cost::default());
 }
 
 /// A prompt that is not a priority window is listed once as well; the
@@ -509,7 +523,7 @@ fn one_result_at_a_prompt_takes_one_listing() {
         "Steam Vents asks for 2 life"
     );
     let state = ready(&state);
-    let work = compare("shock land", &state, &state, P0);
-    assert_eq!(work.shared.listings, 1, "{:?}", work.shared);
-    assert!(work.separate.listings >= 3, "{:?}", work.separate);
+    let Work { separate, shared } = compare("shock land", &state, &state, P0);
+    assert_eq!(shared.passes.listings, 1, "{shared:?}");
+    assert!(separate.passes.listings >= 3, "{separate:?}");
 }

@@ -2474,7 +2474,7 @@ pub fn unless_payment_only_continues(state: &GameState) -> bool {
 /// engine-authoritative mana affordances without treating them as meaningful
 /// priority decisions.
 pub fn legal_actions(state: &GameState) -> Vec<GameAction> {
-    with_flat_legal_actions(state, |_, actions| actions)
+    with_flat_legal_actions(state, |_, flat| flat.into_actions())
 }
 
 /// Engine-authored, stable-order projection of the live CR 116.2c
@@ -2502,7 +2502,8 @@ pub fn end_continuous_effect_offers(actions: &[GameAction]) -> Vec<GameAction> {
 pub fn legal_actions_with_costs(
     state: &GameState,
 ) -> (Vec<GameAction>, HashMap<ObjectId, ManaCost>) {
-    with_flat_legal_actions(state, |state, actions| {
+    with_flat_legal_actions(state, |state, flat| {
+        let actions = flat.into_actions();
         let spell_costs = display_spell_costs(state);
         (actions, spell_costs)
     })
@@ -2621,11 +2622,52 @@ pub fn flat_priority_actions_with_probe(
     state: &GameState,
     probe: Option<&crate::game::casting::PriorityCastProbe>,
 ) -> Vec<GameAction> {
-    validated_candidate_actions_with_probe(state, probe)
+    flat_actions(validated_candidate_actions_with_probe(state, probe))
+}
+
+/// The flat list behind a list of validated candidates: their actions in the
+/// same order, without the mana abilities.
+fn flat_actions(candidates: Vec<CandidateAction>) -> Vec<GameAction> {
+    candidates
         .into_iter()
         .map(|candidate| candidate.action)
         .filter(|action| !action.is_mana_ability())
         .collect()
+}
+
+/// The flat legal-action list as `with_flat_legal_actions` enumerated it.
+struct FlatLegalActions {
+    listed: ListedActions,
+    /// Legal for a player but never proposed as a candidate, so they follow the
+    /// enumerated actions.
+    player_only: Vec<GameAction>,
+}
+
+enum ListedActions {
+    /// The prompt's own answers; no validated candidate list stands behind them.
+    Prompt(Vec<GameAction>),
+    /// Every validated candidate, mana abilities included.
+    Candidates(Vec<CandidateAction>),
+}
+
+impl FlatLegalActions {
+    fn into_actions(self) -> Vec<GameAction> {
+        let mut actions = match self.listed {
+            ListedActions::Prompt(actions) => actions,
+            ListedActions::Candidates(candidates) => flat_actions(candidates),
+        };
+        actions.extend(self.player_only);
+        actions
+    }
+
+    /// The flat list, and the validated candidates it was read from if it was.
+    fn into_actions_and_candidates(self) -> (Vec<GameAction>, Option<Vec<CandidateAction>>) {
+        let candidates = match &self.listed {
+            ListedActions::Prompt(_) => None,
+            ListedActions::Candidates(candidates) => Some(candidates.clone()),
+        };
+        (self.into_actions(), candidates)
+    }
 }
 
 /// The single authority for the flat legal-action list and for the state every
@@ -2640,7 +2682,7 @@ pub fn flat_priority_actions_with_probe(
 /// so a finisher cannot capture and read the unprepared state.
 fn with_flat_legal_actions<R>(
     state: &GameState,
-    finish: fn(&GameState, Vec<GameAction>) -> R,
+    finish: fn(&GameState, FlatLegalActions) -> R,
 ) -> R {
     crate::game::casting::with_untap_witness_search_scope(|| {
         with_flat_legal_actions_inner(state, finish)
@@ -2649,7 +2691,7 @@ fn with_flat_legal_actions<R>(
 
 fn with_flat_legal_actions_inner<R>(
     state: &GameState,
-    finish: fn(&GameState, Vec<GameAction>) -> R,
+    finish: fn(&GameState, FlatLegalActions) -> R,
 ) -> R {
     // CR 601.2h + CR 608.2c: enumerate against the replayed payment shadow so
     // the live choice remains actionable while canonical resources stay staged.
@@ -2691,23 +2733,30 @@ fn with_flat_legal_actions_inner<R>(
         _ => (state, None),
     };
 
-    let mut actions: Vec<GameAction> =
-        if context::target_selection_requires_reducer_validation(state) {
+    let listed = if context::target_selection_requires_reducer_validation(state) {
+        ListedActions::Prompt(
             target_selection_actions_with_nonterminal_fast_path(state).unwrap_or_else(|| {
                 validated_candidate_actions(state)
                     .into_iter()
                     .map(|candidate| candidate.action)
                     .collect()
-            })
-        } else {
-            target_selection_actions_without_simulation(state)
-                .unwrap_or_else(|| flat_priority_actions_with_probe(state, priority_probe))
-        };
+            }),
+        )
+    } else {
+        match target_selection_actions_without_simulation(state) {
+            Some(actions) => ListedActions::Prompt(actions),
+            None => ListedActions::Candidates(validated_candidate_actions_with_probe(
+                state,
+                priority_probe,
+            )),
+        }
+    };
+    let mut player_only = Vec::new();
 
     // Withdrawal is a human escape, not a tactical answer: offering it to
     // search would permit an endless open/cancel cycle at a shortened place.
     if state.waiting_for.is_turn_face_up_announcement() {
-        actions.push(GameAction::CancelCast);
+        player_only.push(GameAction::CancelCast);
     }
 
     // This preference-setting action is intentionally excluded from AI candidate
@@ -2721,7 +2770,7 @@ fn with_flat_legal_actions_inner<R>(
             ..
         }
     ) {
-        actions.extend([
+        player_only.extend([
             GameAction::DecideOptionalEffectAndRemember {
                 choice: AutoMayChoice::Accept,
                 scope: crate::types::game_state::MayTriggerAutoChoiceScope::ExactInstance,
@@ -2738,7 +2787,7 @@ fn with_flat_legal_actions_inner<R>(
                 ..
             }
         ) {
-            actions.extend([
+            player_only.extend([
                 GameAction::DecideOptionalEffectAndRemember {
                     choice: AutoMayChoice::Accept,
                     scope: crate::types::game_state::MayTriggerAutoChoiceScope::SameCard,
@@ -2751,7 +2800,13 @@ fn with_flat_legal_actions_inner<R>(
         }
     }
 
-    finish(state, actions)
+    finish(
+        state,
+        FlatLegalActions {
+            listed,
+            player_only,
+        },
+    )
 }
 
 /// Returns legal actions, spell costs, AND a per-permanent action grouping.
@@ -2765,11 +2820,96 @@ fn with_flat_legal_actions_inner<R>(
 /// It is the flat list from `with_flat_legal_actions` plus both display
 /// products, read from the same prepared state.
 pub fn legal_actions_full(state: &GameState) -> LegalActionsFull {
-    with_flat_legal_actions(state, |state, actions| {
+    list_decision(state).0
+}
+
+/// [`legal_actions_full`], with the candidates and mana actions it was read
+/// from where those are complete.
+fn list_decision(state: &GameState) -> (LegalActionsFull, Option<EnumeratedCandidates>) {
+    with_flat_legal_actions(state, |state, flat| {
+        let (actions, candidates) = flat.into_actions_and_candidates();
         let spell_costs = display_spell_costs(state);
-        let grouped = group_legal_actions_by_object(state, &actions);
-        (actions, spell_costs, grouped)
+        let mana_actions = grouped_mana_actions(state);
+        let grouped = group_legal_actions_by_object(&actions, &mana_actions);
+        // CR 601.2g: a scope that ran out of its witness allowance may have left
+        // an untap-cost offer out that a fresh scope would find.
+        let enumerated = candidates
+            .filter(|_| casting::untap_witness_scope_has_allowance())
+            .map(|candidates| EnumeratedCandidates {
+                candidates,
+                mana_actions,
+            });
+        ((actions, spell_costs, grouped), enumerated)
     })
+}
+
+/// The validated candidates and explicit mana actions behind one flat list, as
+/// enumerated from the prepared state.
+struct EnumeratedCandidates {
+    candidates: Vec<CandidateAction>,
+    mana_actions: Vec<GameAction>,
+}
+
+/// One enumeration of the current decision, kept so that the interaction
+/// projection and the pass recommendation read it instead of enumerating again.
+///
+/// It stands for exactly what `owner`'s own enumeration of the same state
+/// returns; [`DecisionListing::new`] refuses every state where it would not.
+pub(crate) struct DecisionListing {
+    owner: PlayerId,
+    candidates: Vec<CandidateAction>,
+    mana_actions: Vec<GameAction>,
+}
+
+impl DecisionListing {
+    fn new(state: &GameState, enumerated: EnumeratedCandidates) -> Option<Self> {
+        // The enumeration reads a prepared state; only here is that `state`.
+        if state.payment_transaction.is_some() || state.layers_dirty.is_dirty() {
+            return None;
+        }
+        // CR 805.5a: with several owners the enumeration holds all their
+        // candidates, which share one validation allowance.
+        let [owner] = crate::game::turn_control::decision_owners(state)[..] else {
+            return None;
+        };
+        // CR 103.5 + CR 103.5b: these depend on one seat's hand, and only that
+        // seat's own enumeration carries them.
+        if !crate::game::mulligan::serum_powders_offered_to(state, owner).is_empty()
+            || crate::game::mulligan::free_reveal_offered_to(state, owner)
+        {
+            return None;
+        }
+        let EnumeratedCandidates {
+            mut candidates,
+            mana_actions,
+        } = enumerated;
+        candidates.retain(|candidate| {
+            candidate
+                .metadata
+                .semantic_owner
+                .is_none_or(|semantic_owner| semantic_owner == owner)
+        });
+        Some(Self {
+            owner,
+            candidates,
+            mana_actions,
+        })
+    }
+
+    pub(crate) fn owner(&self) -> PlayerId {
+        self.owner
+    }
+
+    /// What [`validated_candidate_actions_for_semantic_owner`] returns for the owner.
+    pub(crate) fn candidates(&self) -> &[CandidateAction] {
+        &self.candidates
+    }
+
+    /// The owner's explicit mana actions, where the decision admits any
+    /// ([`mana_action_player`]).
+    pub(crate) fn mana_actions(&self) -> &[GameAction] {
+        &self.mana_actions
+    }
 }
 
 /// The engine-effective display cost of every spell in a castable zone that the
@@ -2831,20 +2971,22 @@ fn display_spell_costs(state: &GameState) -> HashMap<ObjectId, ManaCost> {
     spell_costs
 }
 
+/// The activatable object mana actions that the board map adds to the flat list.
+/// Reads the state prepared by `with_flat_legal_actions`.
+fn grouped_mana_actions(state: &GameState) -> Vec<GameAction> {
+    let _phase = crate::game::perf_counters::LegalityClonePhaseGuard::enter(
+        crate::game::perf_counters::LegalityClonePhase::GroupedManaReadiness,
+    );
+    activatable_object_mana_actions(state)
+}
+
 /// Groups the flat legal actions plus the activatable object mana actions by
-/// source object (the board map). Reads the state prepared by
-/// `with_flat_legal_actions`.
+/// source object (the board map).
 fn group_legal_actions_by_object(
-    state: &GameState,
     actions: &[GameAction],
+    object_mana_actions: &[GameAction],
 ) -> HashMap<ObjectId, Vec<GameAction>> {
     // Group by source object using the engine-authoritative classifier.
-    let object_mana_actions = {
-        let _phase = crate::game::perf_counters::LegalityClonePhaseGuard::enter(
-            crate::game::perf_counters::LegalityClonePhase::GroupedManaReadiness,
-        );
-        activatable_object_mana_actions(state)
-    };
     let mut grouped: HashMap<ObjectId, Vec<GameAction>> = HashMap::new();
     for action in actions.iter().chain(object_mana_actions.iter()) {
         if let Some(id) = action.source_object() {
@@ -2909,8 +3051,34 @@ pub fn mana_payment_shortcut_actions(
 /// per guest; the Resolve All consent protocol additionally exposes each
 /// frozen grantor's own revocation while a different representative is queued.
 pub fn legal_actions_for_viewer(state: &GameState, viewer: PlayerId) -> LegalActionsFull {
+    list_decision_for_viewer(state, viewer).legal
+}
+
+/// A viewer's legal actions and what is known from enumerating them.
+pub(crate) struct ViewerListing {
+    pub(crate) legal: LegalActionsFull,
+    /// How many legal actions the decision has for whoever submits it, without
+    /// the viewer's seat-only ones; `None` when nothing was enumerated.
+    pub(crate) enumerated: Option<usize>,
+    /// The enumeration itself, where it answers for the interaction as well.
+    pub(crate) listing: Option<DecisionListing>,
+}
+
+impl ViewerListing {
+    /// Actions that no enumeration of the decision stands behind.
+    fn unlisted(actions: Vec<GameAction>) -> Self {
+        Self {
+            legal: (actions, HashMap::new(), HashMap::new()),
+            enumerated: None,
+            listing: None,
+        }
+    }
+}
+
+/// [`legal_actions_for_viewer`], keeping the enumeration behind it.
+pub(crate) fn list_decision_for_viewer(state: &GameState, viewer: PlayerId) -> ViewerListing {
     if let Some(actions) = resolve_all_actions_for_viewer(state, viewer) {
-        return (actions, HashMap::new(), HashMap::new());
+        return ViewerListing::unlisted(actions);
     }
     // CR 103.5: For simultaneous-decision states (MulliganDecision,
     // OpeningHandBottomCards), every pending player has a
@@ -2928,14 +3096,18 @@ pub fn legal_actions_for_viewer(state: &GameState, viewer: PlayerId) -> LegalAct
     // controlled turn for them). Coincides with `acting_players().contains`
     // whenever no turn-control effect is active.
     if crate::game::turn_control::is_authorized_submitter(state, viewer) {
-        let (actions, spell_costs, grouped) = legal_actions_full(state);
-        (
-            with_viewer_actions(state, viewer, actions),
-            spell_costs,
-            grouped,
-        )
+        let ((actions, spell_costs, grouped), enumerated) = list_decision(state);
+        ViewerListing {
+            enumerated: Some(actions.len()),
+            legal: (
+                with_viewer_actions(state, viewer, actions),
+                spell_costs,
+                grouped,
+            ),
+            listing: enumerated.and_then(|enumerated| DecisionListing::new(state, enumerated)),
+        }
     } else {
-        (Vec::new(), HashMap::new(), HashMap::new())
+        ViewerListing::unlisted(Vec::new())
     }
 }
 
@@ -3308,6 +3480,15 @@ pub struct StuckDecisionDiagnostic {
 /// states with no acting player (e.g. `GameOver`), and only fires when *every*
 /// authorized submitter has an empty legal-action set.
 pub fn stuck_decision_diagnostic(state: &GameState) -> Option<StuckDecisionDiagnostic> {
+    stuck_decision_diagnostic_for_listing(state, None)
+}
+
+/// [`stuck_decision_diagnostic`] for a caller that may know how many legal
+/// actions [`legal_actions`] lists; `None` lists them here.
+pub(crate) fn stuck_decision_diagnostic_for_listing(
+    state: &GameState,
+    enumerated: Option<usize>,
+) -> Option<StuckDecisionDiagnostic> {
     // Cheap pre-gate: `Priority` (passing is always legal) and states with no
     // acting player are never wedged, and this branch enumerates no actions.
     if state.waiting_for.acting_players().is_empty()
@@ -3324,7 +3505,7 @@ pub fn stuck_decision_diagnostic(state: &GameState) -> Option<StuckDecisionDiagn
     // `legal_actions`, for any of them), so compute the emptiness once rather
     // than per submitter. When empty, no submitter can act and all submitter
     // seats are stuck.
-    if !legal_actions(state).is_empty() {
+    if enumerated.unwrap_or_else(|| legal_actions(state).len()) > 0 {
         return None;
     }
     Some(StuckDecisionDiagnostic {
