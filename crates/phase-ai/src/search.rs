@@ -251,7 +251,9 @@ fn lowest_value_issued_sacrifice<'a>(
 /// Choose the best action for the AI player given the current game state.
 ///
 /// - For 0 or 1 legal actions, returns immediately.
-/// - For the card of a scheduled event, answers the same way at every level.
+/// - For the card of a scheduled event, answers the same way at every level. In
+///   the browser a VeryHard seat with priority doesn't get here: its workers use
+///   [`score_candidates_for_parallel_worker`], which knows nothing of events.
 /// - For Passive, refuses whatever can be refused and otherwise acts as VeryEasy.
 /// - For DeclareAttackers/DeclareBlockers, delegates to combat AI.
 /// - For VeryEasy/Easy (search disabled), uses heuristic scoring + softmax.
@@ -357,8 +359,8 @@ fn choose_action_with_session_inner(
             .flatten(),
         action,
     };
-    // An event card is played the same way at every level, so it comes before
-    // the seat's own way of playing.
+    // Whoever decides here plays an event card the same way at every level, so
+    // it comes before the seat's own way of playing.
     let event_settings;
     let event_answers;
     let (config, contract) = match choose_scheduled(state, contract) {

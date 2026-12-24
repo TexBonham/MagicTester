@@ -23,6 +23,34 @@ browser control". That turns it off for every program, and on some versions of
 Windows you can't turn it on again without reinstalling Windows.
 
 
+PRACTISE AGAINST A BOARD WIPE
+
+An opponent can cast a real card at you after a turn you pick, for example a
+board wipe after your turn 7. It doesn't have to be in anyone's deck.
+
+1. On the "Solo Practice" page, under "Events (optional)", click "Add event".
+2. Choose the turn and what happens: "Board wipe", "Remove my commander",
+   "Destroy an artifact or enchantment", or "Something else" for a card you
+   name. The others start with a card that fits, and you can change it.
+3. Start the game as always. The page keeps your events for the next one.
+
+The turns are your own turns, not the turn number of the game. When the turn
+you picked is over, the next opponent casts the card in its main phase. If
+there is nothing to target yet, for example because your commander isn't on
+the battlefield, the next opponent tries again.
+
+The game always stops while the event's spell is on the stack. Answer it, or
+click "Resolve".
+
+Two events are counterspells. After the turn you picked, "Counter my commander"
+waits until you cast your commander, and "Counter my next spell" until you cast
+any spell. The next opponent then answers it at once. With turn 0 they wait
+from the start of the game.
+
+To see your events during a game, click "Solo", then "Events". The list says
+which ones are still to come and which were cast.
+
+
 YOUR DECKS, GAMES AND REPORTS
 
 The app's address is http://localhost:5180. Your decks, your games and your

@@ -43,6 +43,21 @@
 //! `card_counts`: rows sorted by numeric `seat`, then `name`, with numeric `draws`
 //! and `casts`. Only observed, name-resolved draw/cast events produce rows; these
 //! are event counts, not evidence of resolution or a win-condition activation.
+//!
+//! Scheduled events (solo practice): `--events FILE` names a JSON list of
+//! `ScheduledEventRequest`, and in every game of the run an opponent casts those
+//! real cards at seat 0, the deck under test. `after_turn` counts seat 0's own
+//! turns. `aim` ("BestTarget" or "Commander") and `timing` ("OwnTurn" or
+//! "InResponse") may be left out. A card that can't be an event stops the run.
+//! Each result gains a line for every event, with the reason if it is still
+//! waiting, and one `EVENTS` line with the same in JSON; so does its
+//! `--pod-report` row. Without the option the output is what it was before.
+//!   cargo run --profile server-release --bin ai-commander -- client/public --players 2 \
+//!       --deck-p0 my-deck.json --deck-p1 lands.json --difficulty-p1 Passive --events events.json
+//!   events.json: [{"after_turn":7,"card":"Wrath of God"},
+//!                 {"after_turn":4,"card":"Swords to Plowshares","aim":"Commander"},
+//!                 {"after_turn":1,"card":"Counterspell","aim":"Commander","timing":"InResponse"}]
+//!   result: EVENTS {"events":[{"card":"Wrath of God","after_turn":7,"played_on_turn":7}, ...]}
 
 // pod-lab loop-3 Q5: native-binary throughput lever, gated in Cargo.toml so
 // wasm32 builds of this crate's lib (pulled in by engine-wasm/draft-wasm)
@@ -64,18 +79,24 @@ use engine::game::bracket_estimate::{CommanderBracketTier, ACCEPTED_BRACKET_LABE
 use engine::game::deck_loading::{
     load_and_hydrate_decks, resolve_deck_list, DeckList, DeckPayload, PlayerDeckList,
 };
+use engine::game::scheduled_events::{unplayable_event_cards, PLAYER};
 use engine::game::{evaluate_deck_compatibility, DeckCompatibilityRequest};
 use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::player::PlayerId;
+use engine::types::scheduled_event::{
+    EventAim, EventStage, EventTiming, ScheduledEvent, ScheduledEventRequest,
+};
 use phase_ai::auto_play::{run_driver_loop, DriverExit};
 use phase_ai::config::{
     create_config_for_players, AiConfig, AiDifficulty, Platform, ACCEPTED_DIFFICULTY_LABELS,
 };
 use phase_ai::harness_combo_table;
 use phase_ai::pod::feed::{load_commander_decks, FeedDeck};
-use phase_ai::pod::report::{self, PodComboTable, PodGameRow, PodReport, PodSeatConfig};
+use phase_ai::pod::report::{
+    self, PodComboTable, PodEventRow, PodGameRow, PodReport, PodSeatConfig,
+};
 use phase_ai::pod::{
     censored_observation, finish_measurement, pre_screen_measurement, PodEvidence, PodMeasurement,
     PodObservation, SeatCoverage,
@@ -169,6 +190,8 @@ struct CliArgs {
     coverage_floor: Option<u8>,
     pod_report: Option<PathBuf>,
     refresh_pod_baseline: Option<PathBuf>,
+    /// `--events`: what opponents cast at seat 0 in every game of the run.
+    events: Vec<ScheduledEventRequest>,
 }
 
 /// Independent overrides for one seat.
@@ -257,6 +280,7 @@ fn parse_cli(args: &[String], measurement_env: bool) -> Result<CliArgs, String> 
     let mut coverage_floor: Option<u8> = None;
     let mut pod_report: Option<PathBuf> = None;
     let mut refresh_pod_baseline: Option<PathBuf> = None;
+    let mut events_file: Option<&str> = None;
     // pod-lab swap-liveness telemetry (loop-3 Q3(b)): empty means the
     // per-event scan in `play_one_game` is skipped entirely, not merely a
     // no-op HashSet lookup — a run that doesn't pass this flag pays nothing.
@@ -316,6 +340,12 @@ fn parse_cli(args: &[String], measurement_env: bool) -> Result<CliArgs, String> 
                 Some(_) | None => {
                     return Err("error: --refresh-pod-baseline requires a path".to_string());
                 }
+            },
+            "--events" => match args_iter.next() {
+                Some(value) if !value.trim().is_empty() && !value.starts_with("--") => {
+                    events_file = Some(value);
+                }
+                Some(_) | None => return Err("error: --events requires a path".to_string()),
             },
             "--watch-cards" => match args_iter.next() {
                 Some(v) => {
@@ -441,6 +471,11 @@ fn parse_cli(args: &[String], measurement_env: bool) -> Result<CliArgs, String> 
         }
     }
 
+    let events = events_file
+        .map(parse_events_file)
+        .transpose()?
+        .unwrap_or_default();
+
     // F3 route table: `--games-file` (batch) always runs every seat in
     // Measurement mode (cross-game wall-clock-deadline leak fix, see
     // `build_seat_config`'s doc). A solo invocation defaults to Interactive
@@ -469,6 +504,7 @@ fn parse_cli(args: &[String], measurement_env: bool) -> Result<CliArgs, String> 
         coverage_floor,
         pod_report,
         refresh_pod_baseline,
+        events,
     })
 }
 
@@ -511,6 +547,7 @@ fn run(cli: CliArgs) -> i32 {
         coverage_floor,
         pod_report,
         refresh_pod_baseline,
+        events,
     } = cli;
 
     let export_path = PathBuf::from(&cards_path).join("card-data.json");
@@ -521,6 +558,10 @@ fn run(cli: CliArgs) -> i32 {
             std::process::exit(1);
         }
     };
+    if let Err(error) = refuse_unplayable_events(&db, &events) {
+        eprintln!("{error}");
+        return 1;
+    }
     let combos = match harness_combo_table::load(combo_table.as_deref()) {
         Ok(table) => table,
         Err(error) => {
@@ -587,7 +628,17 @@ fn run(cli: CliArgs) -> i32 {
         );
     }
 
-    let deck_list = table_deck_list(&seated);
+    for event in &events {
+        println!(
+            "  event after turn {} of P0: {}  ({:?}, {:?})",
+            event.after_turn, event.card, event.timing, event.aim
+        );
+    }
+
+    let deck_list = DeckList {
+        scheduled_events: events,
+        ..table_deck_list(&seated)
+    };
     let payload: DeckPayload = resolve_deck_list(&db, &combos, &deck_list);
     let resolved_state = build_game_state(&db, &payload, players, seed);
     let effective_tiers: Vec<CommanderBracketTier> = (0..players)
@@ -680,6 +731,7 @@ fn run(cli: CliArgs) -> i32 {
             report_rows.extend(report_seeds.iter().map(|seed| PodGameRow {
                 seed: *seed,
                 measurement: measurement.clone(),
+                events: Vec::new(),
             }));
             0
         } else {
@@ -763,6 +815,7 @@ fn run_games(
                     },
                     played.touched_unimplemented,
                 ),
+                events: played.events,
             });
             match played.outcome {
                 RunOutcome::Completed => 0,
@@ -787,6 +840,7 @@ fn run_games(
                             },
                             played.touched_unimplemented,
                         ),
+                        events: played.events,
                     });
                     // Immediate per-game flush (Tier 1 item 3): if the process
                     // is killed mid-batch (e.g. pod-lab's external wall-clock
@@ -1121,6 +1175,8 @@ fn play_one_game(context: &GameRunContext<'_>, seed: u64, difficulty: AiDifficul
     if !watch_cards.is_empty() {
         println!("PODLAB-TELEM {}", watched_cards.to_json());
     }
+    let events = event_rows(&state);
+    print_events(&state, &events);
     println!();
 
     let run_outcome = classify_run_outcome(aborted, &state.waiting_for);
@@ -1238,6 +1294,7 @@ fn play_one_game(context: &GameRunContext<'_>, seed: u64, difficulty: AiDifficul
         outcome: run_outcome,
         observation,
         touched_unimplemented: state.unimplemented_oracle_ids.clone(),
+        events,
     }
 }
 
@@ -1245,6 +1302,7 @@ struct PlayedGame {
     outcome: RunOutcome,
     observation: PodObservation,
     touched_unimplemented: BTreeSet<String>,
+    events: Vec<PodEventRow>,
 }
 
 #[derive(Default)]
@@ -1572,6 +1630,100 @@ fn parse_games_file(path: &str) -> Result<Vec<(u64, AiDifficulty)>, String> {
         .filter(|line| !line.is_empty())
         .map(parse_games_file_line)
         .collect()
+}
+
+/// Reads an `--events` file: a JSON list of `ScheduledEventRequest`. One event it
+/// can't read fails the whole file, as in [`parse_games_file`]. Whether the cards
+/// exist shows once the card database is loaded ([`refuse_unplayable_events`]).
+fn parse_events_file(path: &str) -> Result<Vec<ScheduledEventRequest>, String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("error: failed to read --events {path:?}: {e}"))?;
+    serde_json::from_str(&content).map_err(|e| format!("error: --events {path:?}: {e}"))
+}
+
+/// Names the event cards no opponent could ever cast, one to a line. The engine
+/// decides which those are; the browser app refuses the same ones.
+fn refuse_unplayable_events(
+    db: &CardDatabase,
+    events: &[ScheduledEventRequest],
+) -> Result<(), String> {
+    let unplayable = unplayable_event_cards(db, events);
+    if unplayable.is_empty() {
+        return Ok(());
+    }
+    let names: String = unplayable
+        .iter()
+        .map(|name| format!("\n  {name}"))
+        .collect();
+    Err(format!(
+        "error: --events: no such card, or it can't be cast at that moment:{names}"
+    ))
+}
+
+/// How far each scheduled event of the game came, in list order.
+fn event_rows(state: &GameState) -> Vec<PodEventRow> {
+    state
+        .scheduled_events
+        .iter()
+        .map(|event| PodEventRow {
+            card: event.card.face.name.clone(),
+            after_turn: event.after_turn,
+            played_on_turn: match event.stage {
+                EventStage::Waiting { .. } | EventStage::Dealt { .. } => None,
+                EventStage::Played { turn, .. } => Some(turn),
+            },
+        })
+        .collect()
+}
+
+/// What became of an event, and why it is still waiting if it is.
+fn event_outcome(state: &GameState, event: &ScheduledEvent) -> String {
+    let own_turns = state.players[usize::from(PLAYER.0)].turns_taken;
+    match event.stage {
+        EventStage::Played { turn, .. } => format!("played on turn {turn}"),
+        EventStage::Dealt { .. } => "waiting: the game ended before it was cast".to_string(),
+        EventStage::Waiting {
+            last_tried_turn: Some(_),
+        } => "waiting: it couldn't be cast, or had nothing to hit".to_string(),
+        EventStage::Waiting {
+            last_tried_turn: None,
+        } if own_turns <= event.after_turn => {
+            format!("waiting: the game ended with P0's turn {own_turns}")
+        }
+        EventStage::Waiting {
+            last_tried_turn: None,
+        } => match (event.timing, event.aim) {
+            (EventTiming::OwnTurn, EventAim::BestTarget | EventAim::Commander) => {
+                "waiting: no opponent had a main phase after that turn"
+            }
+            (EventTiming::InResponse, EventAim::BestTarget) => {
+                "waiting: P0 cast no spell after that turn"
+            }
+            (EventTiming::InResponse, EventAim::Commander) => {
+                "waiting: P0 didn't cast its commander after that turn"
+            }
+        }
+        .to_string(),
+    }
+}
+
+/// The result's lines about scheduled events: one to read for each event, then
+/// one with all of them as JSON. Prints nothing for a game without events.
+fn print_events(state: &GameState, rows: &[PodEventRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    for (event, row) in state.scheduled_events.iter().zip(rows) {
+        println!(
+            "Event after turn {}: {}: {}",
+            row.after_turn,
+            row.card,
+            event_outcome(state, event)
+        );
+    }
+    let json = serde_json::to_string(&BTreeMap::from([("events", rows)]))
+        .expect("names and numbers serialize");
+    println!("EVENTS {json}");
 }
 
 /// End-of-run disposition, derived purely from whether the action cap was hit
@@ -2328,6 +2480,10 @@ mod tests {
         let _guard = TempFileGuard(games_path.clone());
         std::fs::write(&games_path, "1009,Easy\n").unwrap();
         let games_path = games_path.to_str().unwrap();
+        let events_path = temp_games_file_path("positional_survival_events");
+        let _events_guard = TempFileGuard(events_path.clone());
+        std::fs::write(&events_path, "[]").unwrap();
+        let events_path = events_path.to_str().unwrap();
 
         let rows: &[&[&str]] = &[
             &["--seed", "42", "some/path"],
@@ -2339,6 +2495,7 @@ mod tests {
             &["--watch-card", "Xira, the Golden Sting", "some/path"],
             &["--difficulty-p0", "Easy", "some/path"],
             &["--players", "5", "some/path"],
+            &["--events", events_path, "some/path"],
         ];
         for row in rows {
             let mut args = vec!["ai-commander".to_string()];
@@ -2787,6 +2944,9 @@ mod tests {
             (&["--action-cap", "abc"], "--action-cap", &[]),
             (&["--seed", " 7x"], "--seed", &[]),
             (&["--feed"], "--feed", &[]),
+            (&["--events"], "--events", &[]),
+            (&["--events", " "], "--events", &[]),
+            (&["--events", "--seed", "7"], "--events", &[]),
             (&["--watch-cards"], "--watch-cards", &[]),
             (&["--watch-cards", ""], "--watch-cards", &[]),
             (&["--watch-cards", "  "], "--watch-cards", &[]),
@@ -3049,5 +3209,155 @@ mod tests {
         assert_eq!(cli.players, 2);
         assert_eq!(cli.seats.len(), 2);
         assert_eq!(cli.batch_games, Some(vec![(1009, AiDifficulty::Easy)]));
+    }
+
+    /// `parse_cli` with `--events` naming a file that holds `content`.
+    fn parse_events(name: &str, content: &str) -> Result<Vec<ScheduledEventRequest>, String> {
+        let path = temp_games_file_path(name);
+        let _guard = TempFileGuard(path.clone());
+        std::fs::write(&path, content).unwrap();
+        parse_cli_args(&["--events", path.to_str().unwrap()]).map(|cli| cli.events)
+    }
+
+    #[test]
+    fn parse_cli_reads_the_events_file() {
+        assert_eq!(
+            parse_events(
+                "events",
+                r#"[{"after_turn":7,"card":"Wrath of God"},
+                    {"after_turn":1,"card":"Counterspell","aim":"Commander","timing":"InResponse"}]"#
+            ),
+            Ok(vec![
+                ScheduledEventRequest {
+                    after_turn: 7,
+                    card: "Wrath of God".to_string(),
+                    aim: EventAim::BestTarget,
+                    timing: EventTiming::OwnTurn,
+                },
+                ScheduledEventRequest {
+                    after_turn: 1,
+                    card: "Counterspell".to_string(),
+                    aim: EventAim::Commander,
+                    timing: EventTiming::InResponse,
+                },
+            ])
+        );
+        assert_eq!(parse_cli_args(&[]).unwrap().events, Vec::new());
+    }
+
+    #[test]
+    fn parse_cli_rejects_an_events_file_it_cannot_read() {
+        let missing = parse_cli_args(&["--events", "/no/such/events.json"]).err();
+        assert!(
+            missing
+                .as_ref()
+                .is_some_and(|message| message.contains("/no/such/events.json")),
+            "{missing:?}"
+        );
+        for (name, content) in [
+            ("events_no_json", "after my turn 7, board wipe"),
+            (
+                "events_no_list",
+                r#"{"after_turn":7,"card":"Wrath of God"}"#,
+            ),
+            ("events_no_card", r#"[{"after_turn":7}]"#),
+            (
+                "events_no_turn",
+                r#"[{"after_turn":-1,"card":"Wrath of God"}]"#,
+            ),
+            (
+                "events_no_aim",
+                r#"[{"after_turn":7,"card":"Wrath of God","aim":"Everything"}]"#,
+            ),
+        ] {
+            let message = parse_events(name, content).expect_err(content);
+            assert!(message.contains("--events"), "{message}");
+        }
+    }
+
+    /// Two do-nothing seats with real cards, twenty Plains and a commander that
+    /// nobody casts, until one of them has no card left to draw.
+    fn play_with_events(events: Vec<ScheduledEventRequest>) -> PlayedGame {
+        std::thread::Builder::new()
+            .stack_size(GAME_THREAD_STACK_SIZE)
+            .spawn(move || {
+                let db = CardDatabase::from_integration_fixture_typing_faces_on_read()
+                    .expect("the integration fixture loads");
+                let seat = PlayerDeckList {
+                    main_deck: vec!["Plains".to_string(); 20],
+                    commander: vec!["Isamaru, Hound of Konda".to_string()],
+                    ..Default::default()
+                };
+                let deck_list = DeckList {
+                    player: seat.clone(),
+                    opponent: seat,
+                    scheduled_events: events,
+                    ..Default::default()
+                };
+                let seat_configs = ["P0", "P1"].map(|label| PodSeatConfig {
+                    label: label.to_string(),
+                    difficulty: AiDifficulty::Passive,
+                    tier: None,
+                    effective_tier: None,
+                });
+                let context = GameRunContext {
+                    db: &db,
+                    payload: &resolve_deck_list(&db, &ComboTable::default(), &deck_list),
+                    players: 2,
+                    seat_overrides: &vec![SeatOverride::default(); 2],
+                    seat_configs: &seat_configs,
+                    action_cap: DEFAULT_ACTION_CAP,
+                    dump_log_path: None,
+                    dump_actions_path: None,
+                    watch_cards: &HashSet::new(),
+                    run_context: RunContext::Measurement,
+                };
+                play_one_game(&context, 7, AiDifficulty::Passive)
+            })
+            .expect("spawn game thread")
+            .join()
+            .expect("the game may not panic")
+    }
+
+    #[test]
+    fn a_game_reports_how_far_its_events_came() {
+        let event = |after_turn, card: &str, aim, timing| ScheduledEventRequest {
+            after_turn,
+            card: card.to_string(),
+            aim,
+            timing,
+        };
+        let played = play_with_events(vec![
+            event(
+                2,
+                "Wrath of God",
+                EventAim::BestTarget,
+                EventTiming::OwnTurn,
+            ),
+            event(
+                3,
+                "Swords to Plowshares",
+                EventAim::Commander,
+                EventTiming::OwnTurn,
+            ),
+            event(
+                1,
+                "Counterspell",
+                EventAim::Commander,
+                EventTiming::InResponse,
+            ),
+            event(50, "Damnation", EventAim::BestTarget, EventTiming::OwnTurn),
+        ]);
+        assert_eq!(played.outcome, RunOutcome::Completed);
+        assert_eq!(
+            serde_json::to_value(&played.events).unwrap(),
+            serde_json::json!([
+                { "card": "Wrath of God", "after_turn": 2, "played_on_turn": 2 },
+                { "card": "Swords to Plowshares", "after_turn": 3, "played_on_turn": null },
+                { "card": "Counterspell", "after_turn": 1, "played_on_turn": null },
+                { "card": "Damnation", "after_turn": 50, "played_on_turn": null },
+            ])
+        );
+        assert_eq!(play_with_events(Vec::new()).events, Vec::new());
     }
 }
