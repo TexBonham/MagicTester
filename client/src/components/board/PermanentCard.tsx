@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GameObject, Keyword, ObjectId } from "../../adapter/types.ts";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
-import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePermanentActivation } from "../../game/board/usePermanentActivation.ts";
 import { canPickBlocker, useBlockDraft } from "../../game/choiceDraft.ts";
 import {
@@ -404,7 +404,6 @@ export const PermanentCard = memo(function PermanentCard({
   // controls another player's turn, and a card's lunge direction must follow
   // the area that renders it, not who owns it.
   const perspectivePlayerId = usePerspectivePlayerId();
-  const canActForWaitingState = useCanActForWaitingState();
   const gameObjects = useGameStore((s) => s.gameState?.objects);
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
   const sleeve = useObjectBack(objectId);
@@ -497,7 +496,7 @@ export const PermanentCard = memo(function PermanentCard({
   const debugHighlightedObjectId = useUiStore((s) => s.debugHighlightedObjectId);
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  const { offer: blockOffer, assignments: draftBlockerAssignments } = useBlockDraft();
+  const { offer: blockOffer, assignments: draftBlockerAssignments, canAct: canActForWaitingState } = useBlockDraft();
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
   const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
