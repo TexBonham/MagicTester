@@ -23,6 +23,54 @@ use crate::types::statics::StaticMode;
 /// CR 107.4a: The five colors are white ({W}), blue ({U}), black ({B}), red ({R}), green ({G}).
 pub type ColorDemand = [u32; 5];
 
+/// The colors a payment should leave in the pool, by who wants them.
+///
+/// The two are ranked, never merged. A Signet is paid for while the cost it
+/// helps to pay is still owed, and mana spent on the Signet can't pay that cost
+/// as well (CR 118.10), so what the outer cost needs is binding. What the other
+/// cards in hand would like is a wish: it decides only between colors that the
+/// outer cost can spare. One number for both (the larger of the two) made a
+/// green card in hand reserve green as strictly as `{W}{W}` reserves white, and
+/// white then paid for the Signet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ColorsToKeep {
+    /// What an outer cost still being paid needs from the pool.
+    pub outer_cost: ColorDemand,
+    /// What the other cards in hand would like.
+    pub hand: ColorDemand,
+}
+
+impl ColorsToKeep {
+    /// What a cost that helps to pay no other cost should leave.
+    pub fn for_hand(hand: &ColorDemand) -> Self {
+        Self {
+            hand: *hand,
+            ..Self::default()
+        }
+    }
+
+    /// What a cost paid on the way to `outer_cost` should leave, where nothing
+    /// is known about the hand.
+    pub fn for_outer_cost(outer_cost: &ColorDemand) -> Self {
+        Self {
+            outer_cost: *outer_cost,
+            ..Self::default()
+        }
+    }
+
+    /// Whether spending one of the pool's `count` units of `color` takes mana
+    /// that the outer cost needs, and whether it takes mana that the hand would
+    /// like. The smaller pair is the better color to spend.
+    fn taken_by_spending(&self, color: ManaType, count: usize) -> (bool, bool) {
+        mana_type_to_demand_index(color).map_or((false, false), |i| {
+            (
+                count <= self.outer_cost[i] as usize,
+                count <= self.hand[i] as usize,
+            )
+        })
+    }
+}
+
 /// Units of each mana type kept in a debug "infinite mana" pool. Large enough to
 /// cover any single resolution's worth of spends.
 const INFINITE_MANA_PER_TYPE: usize = 100;
@@ -1758,7 +1806,7 @@ impl PaymentContinuation<'_> {
         self,
         pool: &mut ManaPool,
         colors: (ManaType, ManaType),
-        hand_demand: Option<&ColorDemand>,
+        hand_demand: Option<&ColorsToKeep>,
         spell: Option<&PaymentContext<'_>>,
         mana_spend_permission: Option<ManaSpendPolicy>,
         phyrexian_choices: Option<&[ShardChoice]>,
@@ -2289,6 +2337,7 @@ fn reduce_cost_by_pool_from(
         mut quality_demand,
     } = continuation;
     let any_color = mana_spend_permission.is_some();
+    let keep = demand.map(ColorsToKeep::for_outer_cost);
     let mut scratch = pool.clone();
     #[cfg(test)]
     if fundable.is_some() {
@@ -2611,7 +2660,7 @@ fn reduce_cost_by_pool_from(
                         pay_cost_with_demand_and_choices_from(
                             &mut remaining.clone(),
                             suffix,
-                            demand,
+                            keep.as_ref(),
                             spell,
                             mana_spend_permission,
                             Some(&choices),
@@ -2691,7 +2740,7 @@ fn reduce_cost_by_pool_from(
             &restricted_x_types,
             spell,
             mana_spend_permission,
-            demand,
+            keep.as_ref(),
             &[],
         )
         .is_some()
@@ -2809,7 +2858,7 @@ pub(crate) fn select_mana_payment(
     select_mana_payment_with_life_budget(
         pool,
         cost,
-        hand_demand,
+        hand_demand.map(ColorsToKeep::for_hand).as_ref(),
         spell,
         mana_spend_permission,
         phyrexian_choices,
@@ -2823,7 +2872,7 @@ pub(crate) fn select_mana_payment(
 pub(crate) fn select_mana_payment_with_life_budget(
     pool: &ManaPool,
     cost: &ManaCost,
-    hand_demand: Option<&ColorDemand>,
+    hand_demand: Option<&ColorsToKeep>,
     spell: Option<&PaymentContext<'_>>,
     mana_spend_permission: Option<ManaSpendPolicy>,
     phyrexian_choices: Option<&[ShardChoice]>,
@@ -2891,7 +2940,7 @@ pub(crate) fn select_mana_payment_with_life_budget(
 fn pay_cost_with_demand_and_choices_once(
     pool: &mut ManaPool,
     cost: &ManaCost,
-    hand_demand: Option<&ColorDemand>,
+    hand_demand: Option<&ColorsToKeep>,
     spell: Option<&PaymentContext<'_>>,
     mana_spend_permission: Option<ManaSpendPolicy>,
     phyrexian_choices: Option<&[ShardChoice]>,
@@ -2953,7 +3002,7 @@ fn pay_cost_with_demand_and_choices_once(
 fn pay_cost_with_demand_and_choices_from(
     pool: &mut ManaPool,
     continuation: PaymentContinuation<'_>,
-    hand_demand: Option<&ColorDemand>,
+    hand_demand: Option<&ColorsToKeep>,
     spell: Option<&PaymentContext<'_>>,
     mana_spend_permission: Option<ManaSpendPolicy>,
     phyrexian_choices: Option<&[ShardChoice]>,
@@ -4126,7 +4175,7 @@ fn select_hybrid_payment_color(
     pool: &ManaPool,
     a: ManaType,
     b: ManaType,
-    hand_demand: Option<&ColorDemand>,
+    hand_demand: Option<&ColorsToKeep>,
     remaining_hybrid_shards: usize,
     preferred_hybrid_colors: &mut Vec<(ManaType, ManaType, ManaType)>,
     quality_demand: SourceQualityDemand,
@@ -4175,7 +4224,8 @@ fn remember_hybrid_payment_color(
 }
 
 /// For a hybrid shard like W/U, returns the best color to spend.
-/// When hand demand is available, spends the color *least needed* by other cards in hand.
+/// When `hand_demand` is available, spends the color *least needed* by the outer cost, then by
+/// other cards in hand.
 /// Falls back to spending whichever color has more in the pool (preserving the scarcer color).
 /// If one color can satisfy the remaining identical hybrid shards, use it so repeated
 /// hybrid requirements stay on the same color when possible.
@@ -4184,7 +4234,7 @@ fn auto_pay_hybrid(
     pool: &ManaPool,
     a: ManaType,
     b: ManaType,
-    hand_demand: Option<&ColorDemand>,
+    hand_demand: Option<&ColorsToKeep>,
     remaining_hybrid_shards: usize,
     spell: Option<&PaymentContext<'_>>,
 ) -> ManaType {
@@ -4198,13 +4248,19 @@ fn auto_pay_hybrid(
         return a;
     }
 
-    // If hand demand info is available, spend the less-demanded color
-    if let Some(demand) = hand_demand {
-        let demand_a = mana_type_to_demand_index(a).map(|i| demand[i]).unwrap_or(0);
-        let demand_b = mana_type_to_demand_index(b).map(|i| demand[i]).unwrap_or(0);
-        if demand_a != demand_b {
-            // Spend the color the hand needs LESS
-            return if demand_a < demand_b { a } else { b };
+    // Spend what the outer cost can spare, then the color wanted less: first by
+    // the outer cost, then by the hand.
+    if let Some(keep) = hand_demand {
+        let wanted = |color, count| {
+            let (outer_cost_needs_it, _) = keep.taken_by_spending(color, count);
+            let [outer_cost, hand] = [&keep.outer_cost, &keep.hand]
+                .map(|demand| mana_type_to_demand_index(color).map_or(0, |i| demand[i]));
+            (outer_cost_needs_it, outer_cost, hand)
+        };
+        match wanted(a, count_a).cmp(&wanted(b, count_b)) {
+            std::cmp::Ordering::Less => return a,
+            std::cmp::Ordering::Greater => return b,
+            std::cmp::Ordering::Equal => {}
         }
     }
 
@@ -4721,7 +4777,7 @@ fn color_is_unreserved(
 fn spend_any_eligible(
     pool: &mut ManaPool,
     spell: Option<&PaymentContext<'_>>,
-    demand: Option<&ColorDemand>,
+    demand: Option<&ColorsToKeep>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
     // CR 118.3a: GENERIC-cost pin placement. A generic pip is payable with mana
@@ -4758,37 +4814,35 @@ fn spend_any_eligible(
                 ManaType::Green,
             ];
             // CR 601.2h + CR 118.10: When a `demand` is supplied, deprioritize
-            // colors whose every available unit the outer cost / hand still needs
-            // — but only SOFTLY. The check is multiplicity-aware: spending one unit
+            // colors whose every available unit the outer cost needs or the hand
+            // would like — but only SOFTLY. The check is multiplicity-aware: spending one unit
             // of color `i` would dip into the outer cost's reserve iff the live
             // eligible count is no greater than the demanded count
             // (`count <= demand[i]`); a surplus unit (`count > demand[i]`) is free
             // to spend (CR 118.10: a reserved unit can't also fund this pip, but a
             // surplus one isn't reserved). Colorless / unmapped colors are never
-            // reserved. Sort key is `(would_dip_into_reserve, count)`: surplus-safe
-            // colors sort first, then least-available within each tier. When EVERY
-            // eligible color would dip (no surplus anywhere) all share `(true, count)`
-            // and `best` still selects the least-available demanded unit — never
-            // returns `None` while payable mana exists (CR 601.2h forbids leaving a
-            // payable cost unpaid). `demand == None` => predicate false for all =>
+            // reserved. Sort key is `(taken, count)`: colors the outer cost can spare
+            // sort first, among those the colors the hand can spare
+            // (`ColorsToKeep::taken_by_spending`), then least-available. When EVERY
+            // eligible color would dip (no surplus anywhere) `best` still selects
+            // one — never returns `None` while payable mana exists (CR 601.2h
+            // forbids leaving a payable cost unpaid). `demand == None` => predicate false for all =>
             // byte-identical to the pre-demand least-available ordering.
-            let mut best: Option<(ManaType, bool, usize)> = None;
+            let mut best: Option<(ManaType, (bool, bool), usize)> = None;
             for &color in &colors {
                 let count = eligible_color_count(pool, color, Some(ctx));
                 if count > 0 {
-                    let would_dip_into_reserve = demand
-                        .and_then(|d| {
-                            mana_type_to_demand_index(color).map(|i| count <= d[i] as usize)
-                        })
-                        .unwrap_or(false);
+                    let taken = demand
+                        .map(|keep| keep.taken_by_spending(color, count))
+                        .unwrap_or_default();
                     let better = match best {
                         None => true,
-                        Some((_, best_dip, best_count)) => {
-                            (would_dip_into_reserve, count) < (best_dip, best_count)
+                        Some((_, best_taken, best_count)) => {
+                            (taken, count) < (best_taken, best_count)
                         }
                     };
                     if better {
-                        best = Some((color, would_dip_into_reserve, count));
+                        best = Some((color, taken, count));
                     }
                 }
             }
@@ -4945,7 +4999,7 @@ fn spend_any_for_required_colors(
     required_colors: &[ManaType],
     spell: Option<&PaymentContext<'_>>,
     policy: ManaSpendPolicy,
-    demand: Option<&ColorDemand>,
+    demand: Option<&ColorsToKeep>,
     pins: &[ManaPipId],
     quality_demand: SourceQualityDemand,
 ) -> Option<ManaUnit> {
@@ -5045,7 +5099,7 @@ fn spend_restricted_x_generic_eligible(
     allowed_colors: &[ManaType],
     spell: Option<&PaymentContext<'_>>,
     mana_spend_permission: Option<ManaSpendPolicy>,
-    demand: Option<&ColorDemand>,
+    demand: Option<&ColorsToKeep>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
     if let Some(policy) = mana_spend_permission {
@@ -5077,21 +5131,19 @@ fn spend_restricted_x_generic_eligible(
             SourceQualityDemand::default(),
         );
     }
-    let mut best: Option<(ManaType, bool, usize)> = None;
+    let mut best: Option<(ManaType, (bool, bool), usize)> = None;
     for &color in allowed_colors {
         let count = eligible_color_count(pool, color, spell);
         if count > 0 {
-            let would_dip_into_reserve = demand
-                .and_then(|d| mana_type_to_demand_index(color).map(|i| count <= d[i] as usize))
-                .unwrap_or(false);
+            let taken = demand
+                .map(|keep| keep.taken_by_spending(color, count))
+                .unwrap_or_default();
             let better = match best {
                 None => true,
-                Some((_, best_dip, best_count)) => {
-                    (would_dip_into_reserve, count) < (best_dip, best_count)
-                }
+                Some((_, best_taken, best_count)) => (taken, count) < (best_taken, best_count),
             };
             if better {
-                best = Some((color, would_dip_into_reserve, count));
+                best = Some((color, taken, count));
             }
         }
     }
@@ -5171,7 +5223,7 @@ fn spend_generic_non_demanded(
 fn spend_generic_eligible(
     pool: &mut ManaPool,
     spell: Option<&PaymentContext<'_>>,
-    demand: Option<&ColorDemand>,
+    demand: Option<&ColorsToKeep>,
     pins: &[ManaPipId],
 ) -> Option<ManaUnit> {
     // CR 118.3a: a player-pinned real unit takes precedence over the convoke-first

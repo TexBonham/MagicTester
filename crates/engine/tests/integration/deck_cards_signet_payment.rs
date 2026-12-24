@@ -512,7 +512,7 @@ fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
         ((seed >> 33) as usize) % sides
     };
     for (smallest, costs, boards, short_of_generic) in
-        [(2, SMALL_COSTS, 30, 0), (5, BIG_COSTS, 20, 5)]
+        [(2, SMALL_COSTS, 60, 0), (5, BIG_COSTS, 40, 10)]
     {
         let (mut payable_costs, mut unpayable_costs) = (0, 0);
         let (mut refused_for_the_hand, mut refused) = (Vec::new(), Vec::new());

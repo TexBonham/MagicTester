@@ -30455,7 +30455,7 @@ pub(super) fn pay_mana_cost_from_pool_with_choices(
     let (spent_units, life_payments) = mana_payment::select_mana_payment_with_life_budget(
         &player_data.mana_pool,
         cost,
-        Some(&hand_demand),
+        Some(&mana_payment::ColorsToKeep::for_hand(&hand_demand)),
         spell_ctx.as_ref(),
         permissions.mana_spend_permission,
         phyrexian_choices,
@@ -31394,24 +31394,15 @@ fn auto_tap_and_pay_cost_excluding(
     }
 
     // CR 107.4b + CR 601.2f: The real spend is demand-aware. The hand demand
-    // (other cards in hand needing colors) is the existing soft hybrid-resolution
-    // signal; the incoming `sub_cost_demand` is the outer cost's reserved colored
-    // shards when this payment is a nested mana sub-cost (CR 118.10). Combine the
-    // two by element-wise max so a color reserved by EITHER is deprioritized when
-    // paying a generic pip — preventing the spend from consuming a floated color
-    // the outer cost still needs (Dimir/Gruul Signet bug). Computed BEFORE the
-    // mutable pool borrow below to avoid a borrow-checker conflict (WATCH-ITEM #2).
+    // (other cards in hand needing colors) is a wish; the incoming
+    // `sub_cost_demand` is what the outer cost still needs when this payment is a
+    // nested mana sub-cost (CR 118.10), and comes first — `ColorsToKeep` says why
+    // the two are not one number. Computed BEFORE the mutable pool borrow below to
+    // avoid a borrow-checker conflict (WATCH-ITEM #2).
     state.restamp_pool_pip_ids(player);
-    let hand_demand = mana_payment::compute_hand_color_demand(state, player, source_id);
-    let combined_demand: mana_payment::ColorDemand = match sub_cost_demand {
-        Some(outer) => {
-            let mut d = hand_demand;
-            for (slot, &reserved) in d.iter_mut().zip(outer.iter()) {
-                *slot = (*slot).max(reserved);
-            }
-            d
-        }
-        None => hand_demand,
+    let keep = mana_payment::ColorsToKeep {
+        outer_cost: sub_cost_demand.copied().unwrap_or_default(),
+        hand: mana_payment::compute_hand_color_demand(state, player, source_id),
     };
     // CR 118.3a: read the caster's player-directed pin hints for THIS spell.
     // `finalize_mana_payment` moves them onto the transient `active_payment_pins`
@@ -31427,7 +31418,7 @@ fn auto_tap_and_pay_cost_excluding(
     let (spent_units, life_payments) = mana_payment::select_mana_payment_with_life_budget(
         &player_data.mana_pool,
         cost,
-        Some(&combined_demand),
+        Some(&keep),
         ctx,
         permissions.mana_spend_permission,
         phyrexian_choices,

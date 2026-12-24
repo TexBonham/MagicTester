@@ -6463,16 +6463,19 @@ fn select_cost_with_plan(
     // ShardChoice and is paid implicitly during ability resolution; pass an
     // empty `LifePaymentColors` since K'rrik substitution does not apply to
     // mana abilities' own activation costs in any printed exemplar today.
-    mana_payment::select_mana_payment(
+    mana_payment::select_mana_payment_with_life_budget(
         pool,
         &scratch_cost,
-        demand,
+        demand
+            .map(mana_payment::ColorsToKeep::for_outer_cost)
+            .as_ref(),
         Some(ctx),
         permission,
         None,
         crate::types::mana::LifePaymentColors::EMPTY,
         // CR 118.3a: pool units the player directed in the manual window are spent first.
         pins,
+        None,
     )
     .map(|(spent, _life)| spent)
 }
