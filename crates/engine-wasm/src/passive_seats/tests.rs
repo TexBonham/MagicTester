@@ -5,6 +5,7 @@
 
 use super::*;
 
+use engine::game::combat::AttackTarget;
 use engine::game::derived_views::derive_views;
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::game_state::ActionDisposition;
@@ -101,6 +102,16 @@ fn applied(player_passes: PlayerPasses) -> ActionResult {
     }
 }
 
+fn attack_with(attackers: &[ObjectId]) -> GameAction {
+    GameAction::DeclareAttackers {
+        attacks: attackers
+            .iter()
+            .map(|attacker| (*attacker, AttackTarget::Player(P1)))
+            .collect(),
+        bands: vec![],
+    }
+}
+
 /// The player passes at the end of their turn, and the call plays on from there.
 fn call_after_pass(scenario: GameScenario) -> ActionResult {
     install(&game(scenario));
@@ -157,7 +168,8 @@ struct Played {
 }
 
 /// Play `start` until the player has decided `decisions` times and has to
-/// decide again. They pass and never attack; `play_on` does the rest.
+/// decide again. They pass, and attack the first opponent with whatever can
+/// attack; `play_on` does the rest.
 fn play(
     start: &GameState,
     decisions: usize,
@@ -175,10 +187,11 @@ fn play(
     for _ in 0..decisions {
         let choice = match live().waiting_for {
             WaitingFor::Priority { player: P0 } => GameAction::PassPriority,
-            WaitingFor::DeclareAttackers { player: P0, .. } => GameAction::DeclareAttackers {
-                attacks: vec![],
-                bands: vec![],
-            },
+            WaitingFor::DeclareAttackers {
+                player: P0,
+                valid_attacker_ids,
+                ..
+            } => attack_with(&valid_attacker_ids),
             other => panic!("not a decision of this test's player: {other:?}"),
         };
         act(choice);
@@ -268,6 +281,7 @@ fn plays_the_same_game_as_single_steps() {
         "reach: an opponent discards"
     );
     assert!(end.players[0].life > 20, "reach: the trigger resolves");
+    assert!(end.players[1].life < 20, "reach: the player's attack hits");
     assert!(
         calls.count * 5 < steps.count,
         "{} calls for {} steps",
@@ -447,10 +461,10 @@ fn passes_nothing_for_the_player_while_their_windows_are_held() {
     ));
 }
 
-/// Without mana for the cards they draw, every pass is recommended to the
-/// player. Their turn still reaches the page, and only the next call passes it.
-#[test]
-fn hands_the_player_their_own_turn_even_with_nothing_to_do() {
+/// The end of a turn of the player's in which, and in the next ones, they can do
+/// nothing: they have no mana for the cards they draw, so the engine recommends
+/// every pass.
+fn idle_table() -> GameScenario {
     let mut scenario = GameScenario::new_n_player(4, 42);
     scenario.at_phase(Phase::PostCombatMain);
     for seat in SEATS {
@@ -461,8 +475,13 @@ fn hands_the_player_their_own_turn_even_with_nothing_to_do() {
             .add_creature_to_library_top(P0, "Bear", 2, 2)
             .with_mana_cost(ManaCost::generic(2));
     }
+    scenario
+}
 
-    let result = call_after_pass(scenario);
+/// Their turn still reaches the page, and only the next call passes it.
+#[test]
+fn hands_the_player_their_own_turn_even_with_nothing_to_do() {
+    let result = call_after_pass(idle_table());
     let now = live();
     assert_eq!((now.active_player, now.phase), (P0, Phase::PreCombatMain));
     assert_eq!(turns_started(&result.events).last(), Some(&P0));
@@ -470,6 +489,91 @@ fn hands_the_player_their_own_turn_even_with_nothing_to_do() {
         legal_actions_result_for_viewer(&now, P0).auto_pass_recommended,
         "reach: the engine would pass here"
     );
+
+    let next = applied(PlayerPasses::WhereRecommended);
+    assert_eq!(turns_started(&next.events).first(), Some(&P1));
+}
+
+/// The call before this one ended inside the player's turn, ahead of their main
+/// phase. The turn still reaches the page, with the card they drew.
+#[test]
+fn hands_the_player_their_own_turn_after_a_trigger_in_their_upkeep() {
+    let mut scenario = idle_table();
+    scenario.add_enchantment_from_oracle(
+        P0,
+        "Springtime",
+        "At the beginning of your upkeep, you gain 1 life.",
+    );
+
+    call_after_pass(scenario);
+    let window = |state: &GameState| (state.active_player, state.phase, state.stack.len());
+    assert_eq!(window(&live()), (P0, Phase::Upkeep, 1));
+    applied(PlayerPasses::WhereRecommended);
+    assert_eq!(window(&live()), (P0, Phase::Upkeep, 0));
+
+    applied(PlayerPasses::WhereRecommended);
+    let now = live();
+    assert_eq!(window(&now), (P0, Phase::PreCombatMain, 0));
+    assert_eq!(
+        now.players[0].hand.len(),
+        1,
+        "the drawn card is on the board"
+    );
+
+    let next = applied(PlayerPasses::WhereRecommended);
+    assert_eq!(turns_started(&next.events).first(), Some(&P1));
+}
+
+#[test]
+fn hands_the_player_their_own_turn_after_a_phase_stop_in_their_draw_step() {
+    install(&game(idle_table()));
+    act(GameAction::SetPhaseStops {
+        stops: vec![PhaseStop {
+            phase: Phase::Draw,
+            scope: PhaseStopScope::OwnTurn,
+        }],
+    });
+    act(GameAction::PassPriority);
+    applied(PlayerPasses::WhereRecommended);
+    assert_eq!((live().active_player, live().phase), (P0, Phase::Draw));
+
+    act(GameAction::PassPriority);
+    applied(PlayerPasses::WhereRecommended);
+    let now = live();
+    assert_eq!((now.active_player, now.phase), (P0, Phase::PreCombatMain));
+}
+
+/// The player attacks with a first striker and another creature, and has
+/// nothing left to do. Each of the two damage steps reaches the page before
+/// anything after it is played.
+#[test]
+fn ends_when_combat_damage_is_dealt() {
+    let mut scenario = idle_table();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fencer = scenario
+        .add_creature(P0, "Fencer", 2, 2)
+        .first_strike()
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 3, 3).id();
+    call_after_pass(scenario);
+    assert!(matches!(
+        live().waiting_for,
+        WaitingFor::DeclareAttackers { player: P0, .. }
+    ));
+    act(attack_with(&[fencer, bear]));
+
+    let board = |state: &GameState| {
+        (
+            state.active_player,
+            state.phase,
+            state.players[1].life,
+            state.objects[&bear].tapped,
+        )
+    };
+    applied(PlayerPasses::WhereRecommended);
+    assert_eq!(board(&live()), (P0, Phase::CombatDamage, 18, true));
+    applied(PlayerPasses::WhereRecommended);
+    assert_eq!(board(&live()), (P0, Phase::CombatDamage, 15, true));
 
     let next = applied(PlayerPasses::WhereRecommended);
     assert_eq!(turns_started(&next.events).first(), Some(&P1));

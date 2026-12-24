@@ -83,14 +83,14 @@ fn play_passive_seats_inner(
             reason: "multiplayer_game",
         };
     }
-    let Ok(began_on_turn) = with_installed_state(|state| state.turn_number) else {
+    let Ok(beginning) = with_installed_state(Beginning::of) else {
         return AiProposalSubmission::Stale {
             reason: "state_unavailable",
         };
     };
     play_steps(|| {
         let (step, stack) = with_installed_state_mut(|state| {
-            let step = next_step(state, seats, player_passes, began_on_turn, rng);
+            let step = next_step(state, seats, player_passes, beginning, rng);
             (step, stack_ids(state))
         })
         .ok()?;
@@ -191,12 +191,36 @@ impl Step {
     }
 }
 
+/// Where in the game the call began.
+#[derive(Debug, Clone, Copy)]
+struct Beginning {
+    turn: u32,
+    phase: Phase,
+}
+
+impl Beginning {
+    fn of(state: &GameState) -> Self {
+        Self {
+            turn: state.turn_number,
+            phase: state.phase,
+        }
+    }
+
+    /// Whether the player's own main phase has come since then. A call can also
+    /// begin inside their turn ahead of it, after a trigger in their upkeep.
+    fn own_main_phase_has_come(self, state: &GameState) -> bool {
+        state.active_player == PLAYER
+            && state.phase >= Phase::PreCombatMain
+            && (state.turn_number != self.turn || self.phase < Phase::PreCombatMain)
+    }
+}
+
 /// The step the page would take next, or `None` where the player has to decide.
 fn next_step(
     state: &mut GameState,
     seats: &[PlayerId],
     player_passes: PlayerPasses,
-    began_on_turn: u32,
+    beginning: Beginning,
     rng: &mut impl Rng,
 ) -> Option<Step> {
     flush_layers(state);
@@ -216,10 +240,7 @@ fn next_step(
     }
     // The player sees each of their turns before it goes on, even one in which
     // they can do nothing.
-    if state.active_player == PLAYER
-        && state.turn_number != began_on_turn
-        && state.phase >= Phase::PreCombatMain
-    {
+    if beginning.own_main_phase_has_come(state) {
         return None;
     }
     if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
@@ -235,13 +256,17 @@ fn stack_ids(state: &GameState) -> Vec<ObjectId> {
 }
 
 /// Whether the player should see what a step did before anything more happens:
-/// a spell or ability went on the stack or left it, whoever controls it, or a
-/// creature attacks. `stack` is the stack before the step.
+/// a spell or ability went on the stack or left it, whoever controls it, a
+/// creature attacks, or combat damage was dealt. `stack` is the stack before the
+/// step.
 fn after_step(stack: &[ObjectId], result: &ActionResult) -> Next {
     let shown = result.events.iter().any(|event| match event {
         // Also where it was put there and resolved within the one step.
         GameEvent::StackPushed { .. } | GameEvent::StackResolved { .. } => true,
         GameEvent::AttackersDeclared { attacks, .. } => !attacks.is_empty(),
+        GameEvent::DamageDealt {
+            is_combat: true, ..
+        } => true,
         _ => false,
     });
     let stack_changed = with_installed_state(|state| stack_ids(state) != stack).unwrap_or(true);
