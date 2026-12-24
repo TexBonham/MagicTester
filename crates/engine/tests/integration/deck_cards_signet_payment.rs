@@ -497,8 +497,9 @@ fn automatic_payment(
 ///
 /// Automatic payment still falls short of the truth in one way, whatever the
 /// hand holds: a Signet is paid for with mana that the plan had counted for the
-/// generic part of the cost, and no further land is tapped. So only costs with
-/// generic mana may be refused, and only as often as `short_of_generic` says.
+/// generic part of the cost, and no further source is tapped, so one mana is
+/// missing. Only costs with generic mana may be refused for that, and only as
+/// often as `short_of_generic` says.
 #[test]
 fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
     let Some(db) = shared_card_db() else {
