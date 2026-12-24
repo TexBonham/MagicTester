@@ -1,0 +1,78 @@
+import type { CombatReadyView, GameObject, GameState, ObjectCounterDisplay, ObjectId, PlayerId } from "../../adapter/types.ts";
+import { groupByName, type GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
+
+/** A player's permanents in the order in which they came, and what else decides which of them are equal. */
+export interface BoardView {
+  permanents: readonly GameObject[];
+  ringBearers: ReadonlySet<ObjectId>;
+  unbounded: ReadonlySet<ObjectId>;
+  counterDisplay: Record<string, ObjectCounterDisplay> | undefined;
+  showOwnerPrintings: boolean;
+}
+
+export function boardView(gameState: GameState | null, playerId: PlayerId, showOwnerPrintings: boolean): BoardView {
+  return {
+    permanents: (gameState?.battlefield ?? [])
+      .map((id) => gameState!.objects[id])
+      .filter((object) => object?.controller === playerId),
+    ringBearers: new Set(Object.values(gameState?.ring_bearer ?? {}).filter((id) => id != null)),
+    unbounded: new Set(gameState?.derived?.unbounded_pile ?? []),
+    counterDisplay: gameState?.derived?.counter_display,
+    showOwnerPrintings,
+  };
+}
+
+export const isLand = (object: GameObject) => object.card_types.core_types.includes("Land");
+export const isCreature = (object: GameObject) => object.card_types.core_types.includes("Creature");
+const isPlaneswalker = (object: GameObject) => object.card_types.core_types.includes("Planeswalker");
+export const isPhasedOut = (object: GameObject) => object.phase_status?.status === "PhasedOut";
+
+/** `objects` with the lowest rank first, and otherwise in their order. */
+function ranked(objects: readonly GameObject[], rank: (object: GameObject) => number): GameObject[] {
+  return [...new Set(objects.map(rank))].sort((a, b) => a - b).flatMap((at) => objects.filter((object) => rank(object) === at));
+}
+
+/** Whether it shows that a creature is new. It does until the player's attack is over: a new creature can block. */
+export type Arrivals = "shown" | "hidden";
+
+/** Equal cards as piles. Cards that are phased out are never in one pile with others. */
+export function pilesOf(view: BoardView, objects: readonly GameObject[], arrivals: Arrivals): GroupedPermanent[] {
+  const alike = arrivals === "shown" ? objects : objects.map((object) => ({ ...object, has_summoning_sickness: false }));
+  return [false, true].flatMap((out) => groupByName(
+    alike.filter((object) => isPhasedOut(object) === out),
+    view.ringBearers, view.unbounded, view.counterDisplay, view.showOwnerPrintings,
+  ));
+}
+
+export interface TableRows {
+  /** The creatures that the engine says can attack, or block. */
+  ready: GroupedPermanent[];
+  /** Every other creature: all of them while the engine says nothing. */
+  waiting: GroupedPermanent[];
+  /** What is neither a creature nor a land, attached cards included. */
+  others: GroupedPermanent[];
+  lands: GroupedPermanent[];
+  /** How many of the lands are neither tapped nor phased out. */
+  readyLands: number;
+}
+
+const landRank = (land: GameObject) => (isPhasedOut(land) ? 2 : land.tapped ? 1 : 0);
+
+/** The player's permanents in the four rows of the table. A row is filled before its piles are made. */
+export function tableRows(view: BoardView, combatReady: CombatReadyView | undefined): TableRows {
+  const isReady = new Set(combatReady?.creatures);
+  const arrivals: Arrivals = combatReady?.role === "Block" ? "hidden" : "shown";
+  const creatures = ranked(view.permanents.filter(isCreature), (creature) => (creature.is_commander ? 0 : creature.tapped ? 2 : 1));
+  const rest = view.permanents.filter((object) => !isCreature(object));
+  const lands = rest.filter(isLand);
+  const pile = (objects: readonly GameObject[]) => pilesOf(view, objects, arrivals);
+  return {
+    ready: pile(creatures.filter(({ id }) => isReady.has(id))),
+    waiting: pile(creatures.filter(({ id }) => !isReady.has(id))),
+    others: pile(ranked(rest.filter((object) => !isLand(object)), (object) => (isPlaneswalker(object) ? 0 : 1))),
+    lands: pile(ranked(lands, landRank)),
+    readyLands: lands.filter((land) => landRank(land) === 0).length,
+  };
+}
+
+export const cardsIn = (piles: readonly GroupedPermanent[]) => piles.reduce((sum, pile) => sum + pile.count, 0);

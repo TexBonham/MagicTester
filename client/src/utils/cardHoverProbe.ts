@@ -4,12 +4,17 @@
  */
 export const CARD_HOVER_EXEMPT_ATTRIBUTE = "data-card-hover-exempt";
 
+/** The inspectable card (or its info panel) under the pointer, by the browser's own `:hover` hit-test. */
+export function hoveredCard(): Element | null {
+  return document.querySelector("[data-card-hover]:hover");
+}
+
 /**
  * Whether the pointer is over an inspectable card (or its info panel), by the browser's own
  * `:hover` hit-test, and not on a control inside it marked `data-card-hover-exempt`.
  */
 export function pointerOverCardHover(): boolean {
-  const card = document.querySelector("[data-card-hover]:hover");
+  const card = hoveredCard();
   return card != null && card.querySelector(`[${CARD_HOVER_EXEMPT_ATTRIBUTE}]:hover`) == null;
 }
 

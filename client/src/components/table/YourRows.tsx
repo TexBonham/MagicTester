@@ -1,13 +1,14 @@
-// Stand-in until Task 5: the player's permanents in four rows, only to look at.
 import { memo, useLayoutEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
-import { buildPlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
+import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { CardTile } from "./CardTile.tsx";
+import { boardView, cardsIn, tableRows } from "./tableRows.ts";
 import type { TableDensity } from "./tableDensity.ts";
+import { pileKeys, useSplitPiles, type Asking } from "./useSplitPiles.ts";
 
 export interface YourRowsProps {
   density: TableDensity;
@@ -15,33 +16,77 @@ export interface YourRowsProps {
   onPiles: (pilesPerRow: readonly number[]) => void;
 }
 
+/** The player's permanents: who can attack, who can't, everything else, and the lands. Always in this order. */
 export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const { t } = useTranslation("game");
   const viewer = usePerspectivePlayerId();
   const gameState = useGameStore((s) => s.gameState);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
-  const rows = useMemo(() => {
-    const view = buildPlayerBattlefieldView(gameState, viewer, showOwnerPrintings);
-    return [view.creatures, [], [...view.planeswalkers, ...view.support, ...view.other], view.lands];
-  }, [gameState, showOwnerPrintings, viewer]);
-  const piles = rows.map((row) => row.length).join();
+  const combatReady = gameState?.derived?.combat_ready;
+  const { split, asking } = useSplitPiles();
+  const found = useMemo(
+    () => tableRows(boardView(gameState, viewer, showOwnerPrintings), combatReady),
+    [combatReady, gameState, showOwnerPrintings, viewer],
+  );
+  const { ready, waiting, others, lands } = useMemo(() => ({
+    ready: split(found.ready), waiting: split(found.waiting), others: split(found.others), lands: split(found.lands),
+  }), [found, split]);
+
+  const creatures = (piles: readonly GroupedPermanent[]) => t("solo.table.creatures", { count: cardsIn(piles) });
+  const attack = combatReady?.role === "Attack";
+  const rows: RowProps[] = [
+    // While the engine doesn't say who can fight, nobody is put into a row that would say it.
+    ...(combatReady ? [{
+      name: attack ? t("solo.table.rows.canAttack") : t("solo.table.rows.canBlock"), sum: creatures(ready), piles: ready,
+    }] : []),
+    {
+      name: !combatReady ? t("solo.table.rows.creatures")
+        : attack ? t("solo.table.rows.arrivedOrTapped") : t("solo.table.rows.tapped"),
+      sum: creatures(waiting),
+      piles: waiting,
+    },
+    { name: t("solo.table.rows.others"), sum: String(cardsIn(others)), piles: others },
+    {
+      name: t("solo.table.rows.lands"),
+      sum: lands.length === 0 ? t("solo.table.noLands") : t("solo.table.landsReady", { ready: found.readyLands, all: cardsIn(lands) }),
+      piles: lands,
+    },
+  ];
+  const piles = rows.map((row) => row.piles.length).join();
   useLayoutEffect(() => onPiles(piles.split(",").map(Number)), [onPiles, piles]);
 
   return (
     <section
       aria-label={t("solo.table.sections.permanents")}
-      className="flex min-h-0 flex-1 flex-col gap-(--table-row-gap) overflow-y-auto"
+      // The scrollbar stands in the gap beside the rows, so that they hold as many cards with it as without.
+      className="thin-scrollbar -mr-2.5 flex min-h-0 flex-1 flex-col gap-(--table-row-gap) overflow-y-auto overflow-x-hidden"
     >
-      {rows.map((row, index) => (
-        <div
-          key={index}
-          className={`flex flex-none gap-2 rounded-md py-(--table-row-pad) pl-28 pr-2 ${index % 2 === 0 ? "bg-table-panel" : "bg-table-row"}`}
-        >
-          <div className="flex min-h-(--table-tile) min-w-0 flex-1 flex-wrap gap-(--table-tile-gap)">
-            {row.map((pile) => <CardTile key={pile.ids[0]} pile={pile} />)}
-          </div>
-        </div>
-      ))}
+      {rows.map((row, index) => <Row key={row.name} {...row} asking={asking} shaded={index % 2 === 0} />)}
     </section>
   );
 });
+
+interface RowProps {
+  name: string;
+  sum: string;
+  piles: readonly GroupedPermanent[];
+}
+
+function Row({ name, sum, piles, asking, shaded }: RowProps & { asking: Asking; shaded: boolean }) {
+  const keys = pileKeys(piles);
+  return (
+    <div
+      role="group"
+      aria-label={name}
+      className={`flex w-(--table-rows-width) flex-none gap-2 rounded-md py-(--table-row-pad) pr-2 ${shaded ? "bg-table-panel" : "bg-table-row"}`}
+    >
+      <div className="w-[104px] flex-none pl-3 pt-1">
+        <div className="font-semibold leading-[1.2] hyphens-auto [overflow-wrap:anywhere]">{name}</div>
+        <div className="mt-1 text-[13px] text-table-quiet">{sum}</div>
+      </div>
+      <div className="flex min-h-(--table-tile) min-w-0 flex-1 flex-wrap gap-(--table-tile-gap)">
+        {piles.map((pile, index) => <CardTile key={keys[index]} pile={pile} asking={asking} />)}
+      </div>
+    </div>
+  );
+}

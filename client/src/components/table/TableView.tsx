@@ -14,6 +14,7 @@ import { observeViewportSize } from "../../utils/screenScale.ts";
 import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
 import { DecisionBox } from "./DecisionBox.tsx";
 import { OpponentLines } from "./OpponentLines.tsx";
+import { TableBoard } from "./TableBoard.tsx";
 import { TableLog } from "./TableLog.tsx";
 import { TablePreview } from "./TablePreview.tsx";
 import { TableStack } from "./TableStack.tsx";
@@ -22,7 +23,9 @@ import { YourHand } from "./YourHand.tsx";
 import { YourLine } from "./YourLine.tsx";
 import { YourRows } from "./YourRows.tsx";
 import type { ViewZone } from "./ZoneButton.tsx";
-import { SIDE_GAP, SIDE_WIDTH, TILE_WIDTH, tableSizes, type TableRoom, type TableSizes } from "./tableDensity.ts";
+import {
+  SIDE_GAP, SIDE_WIDTH, TILE_INSIDE, TILE_WIDTH, rowsWidth, tilePicture, tableSizes, type TableRoom, type TableSizes,
+} from "./tableDensity.ts";
 
 interface TableViewProps {
   /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
@@ -55,32 +58,35 @@ export function TableView({ menu, onViewZone }: TableViewProps) {
     <div
       data-testid="table-view"
       data-density={sizes.density}
+      data-tile-picture={tilePicture(sizes)}
       onKeyDown={keepPressLocal}
       onMouseDown={giveNoFocus}
-      style={cssSizes(sizes)}
+      style={cssSizes(sizes, room)}
       className="flex h-full w-full overflow-hidden bg-table-page font-table text-sm/[1.35] text-table-ink"
     >
-      <main className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
-        {loaded ? (
-          <>
-            <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
-            <TurnBar />
-            <YourRows density={sizes.density} onPiles={setOwnPiles} />
-            <YourLine onViewZone={onViewZone} />
-            <YourHand density={sizes.density} />
-          </>
-        ) : <p className="m-auto text-table-quiet">{t("board.waitingForGame")}</p>}
-      </main>
-      <aside
-        aria-label={t("solo.table.sections.side")}
-        className="flex min-h-0 flex-none flex-col gap-2.5"
-        style={{ width: SIDE_WIDTH }}
-      >
-        <TablePreview density={sizes.density} />
-        <DecisionBox menu={menu} />
-        <TableStack />
-        <TableLog />
-      </aside>
+      <TableBoard>
+        <main className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
+          {loaded ? (
+            <>
+              <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
+              <TurnBar />
+              <YourRows density={sizes.density} onPiles={setOwnPiles} />
+              <YourLine onViewZone={onViewZone} />
+              <YourHand density={sizes.density} />
+            </>
+          ) : <p className="m-auto text-table-quiet">{t("board.waitingForGame")}</p>}
+        </main>
+        <aside
+          aria-label={t("solo.table.sections.side")}
+          className="flex min-h-0 flex-none flex-col gap-2.5"
+          style={{ width: SIDE_WIDTH }}
+        >
+          <TablePreview density={sizes.density} />
+          <DecisionBox menu={menu} />
+          <TableStack />
+          <TableLog />
+        </aside>
+      </TableBoard>
     </div>
   );
 }
@@ -119,7 +125,7 @@ function usePileCounts(initial: readonly number[]): [readonly number[], (piles: 
   return [piles, put];
 }
 
-function cssSizes(sizes: TableSizes): CSSProperties {
+function cssSizes(sizes: TableSizes, room: TableRoom): CSSProperties {
   const px = (value: number) => `${value}px`;
   return {
     padding: sizes.page,
@@ -133,12 +139,19 @@ function cssSizes(sizes: TableSizes): CSSProperties {
     "--table-tile-gap": px(sizes.tileGap),
     "--table-row-pad": px(sizes.rowPad),
     "--table-row-gap": px(sizes.rowGap),
+    "--table-rows-width": px(rowsWidth(room.width, sizes.page)),
+    "--table-tile-top": px(TILE_INSIDE[sizes.density].top),
+    "--table-tile-name": px(TILE_INSIDE[sizes.density].name),
+    "--table-tile-foot": px(TILE_INSIDE[sizes.density].foot),
   } as CSSProperties;
 }
 
-/** Enter and Space on a button press that button, and don't also pass or end the turn. */
+/** Enter and Space on a button press that button, once for as long as the key is held, and don't also pass or end the
+ *  turn. */
 function keepPressLocal(event: KeyboardEvent<HTMLElement>): void {
-  if (event.target instanceof Element && event.target.closest("button")) keepActivationKeysLocal(event);
+  if (!(event.target instanceof Element) || !event.target.closest("button")) return;
+  keepActivationKeysLocal(event);
+  if (event.repeat && event.key === "Enter") event.preventDefault();
 }
 
 /** A click with the mouse gives no button the focus: the next Space passes, and doesn't press a button again. */

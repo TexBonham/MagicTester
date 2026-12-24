@@ -42,6 +42,13 @@
   }
 }
 
+/* The table view of solo games (components/table), by what its root says of itself (tableDensity.ts).
+   table-low: lines and hand are lower than the approved sizes.
+   tile-low: a card's picture is too low to write on, or missing. tile-bare: there is no room for it at all. */
+@custom-variant table-low (&:is([data-density="low"] *, [data-density="plain"] *));
+@custom-variant tile-low (&:is([data-tile-picture="low"] *, [data-tile-picture="none"] *));
+@custom-variant tile-bare (&:is([data-tile-picture="none"] *));
+
 /* A touch screen of tablet size, in either orientation. Phones are excluded:
    their action panel stays compact. */
 @custom-variant touch-tablet {
