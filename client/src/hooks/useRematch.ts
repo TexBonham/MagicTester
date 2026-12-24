@@ -2,7 +2,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { PASSIVE_DIFFICULTY } from "../constants/ai";
 import { loopDetectionModeToQuery } from "../game/loopDetectionMode";
-import { keepSoloDeck, soloDeckOf, soloOpponentSeats } from "../services/soloPractice";
+import { keepSoloDeck, keepSoloEvents, soloDeckOf, soloEventsOf, soloOpponentSeats } from "../services/soloPractice";
 import { saveActiveGame, useGameStore } from "../stores/gameStore";
 
 /** Starts the game on this route again, with the same setup, under a new game id. */
@@ -34,17 +34,20 @@ export function useRematch(mode: string | null): () => void {
       else params.delete("loop");
     }
     const formatConfig = gameState?.format_config;
-    // A solo game hands over its do-nothing opponents and the deck it was
-    // dealt: without them the new game would seat the opponents remembered for
-    // normal AI games and deal whichever deck is active now. It also takes over
-    // the resume pointer, so the home page continues the new game.
+    // A solo game hands over its do-nothing opponents, the deck it was dealt
+    // and its events: without them the new game would seat the opponents
+    // remembered for normal AI games, deal whichever deck is active now, and
+    // have no events. It also takes over the resume pointer, so the home page
+    // continues the new game.
     const soloSeats = difficulty === PASSIVE_DIFFICULTY
       ? soloOpponentSeats(Number(searchParams.get("players") ?? 2) - 1)
       : undefined;
     const launchDeck = soloSeats && gameId ? soloDeckOf(gameId) : undefined;
+    const soloEvents = soloSeats && gameId ? soloEventsOf(gameId) : undefined;
     if (soloSeats) {
       saveActiveGame({ id: newId, mode: "ai", difficulty, aiSeats: soloSeats, formatConfig });
       if (launchDeck) keepSoloDeck(newId, launchDeck);
+      if (soloEvents) keepSoloEvents(newId, soloEvents);
     }
     // `format` names the format but carries none of its edited knobs, and the
     // saved active-game record is keyed to the game id we are leaving — so a
@@ -57,6 +60,7 @@ export function useRematch(mode: string | null): () => void {
         freshAiGameId: mode === "ai" ? newId : undefined,
         ...(soloSeats && { aiSeats: soloSeats }),
         ...(launchDeck && { launchDeck }),
+        ...(soloEvents && { soloEvents }),
       },
     });
   };

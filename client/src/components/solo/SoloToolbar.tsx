@@ -10,6 +10,7 @@ import { useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
 import { PopoverMenu, popoverMenuItemClass } from "../menu/PopoverMenu";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { SoloEventsDialog } from "./SoloEventsDialog";
 
 /**
  * Throws the solo game on screen away and deals its deck again, with the same opponents and settings.
@@ -49,7 +50,9 @@ function SoloMenu() {
   const { t } = useTranslation("game");
   const newShuffle = useNewShuffle();
   const openWrongCardDialog = useUiStore((s) => s.openWrongCardDialog);
+  const hasEvents = useGameStore((s) => s.gameState?.derived?.scheduled_events !== undefined);
   const [asking, setAsking] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
 
   const pressNewShuffle = () => {
     const { gameState, waitingFor } = useGameStore.getState();
@@ -97,6 +100,12 @@ function SoloMenu() {
                 <ShuffleIcon />
                 {t("solo.newShuffle.button")}
               </button>
+              {hasEvents && (
+                <button type="button" role="menuitem" onClick={choose(() => setEventsOpen(true))} className={`${popoverMenuItemClass} min-h-11`}>
+                  <ClockIcon />
+                  {t("solo.eventList.title")}
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={choose(openWrongCardDialog)} className={`${popoverMenuItemClass} min-h-11`}>
                 <FlagIcon />
                 {t("solo.wrongCard.title")}
@@ -116,6 +125,7 @@ function SoloMenu() {
         }}
         onCancel={() => setAsking(false)}
       />
+      <SoloEventsDialog open={eventsOpen} onClose={() => setEventsOpen(false)} />
     </>
   );
 }
@@ -137,6 +147,15 @@ function ShuffleIcon() {
       <path d="M2.5 5.5h3l8 9h4" />
       <path d="M2.5 14.5h3l2.2-2.5M11.3 8l2.2-2.5h4" />
       <path d="m15 3 2.5 2.5L15 8M15 12l2.5 2.5L15 17" />
+    </svg>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg {...ICON}>
+      <circle cx="10" cy="10" r="7" />
+      <path d="M10 6v4l2.5 2" />
     </svg>
   );
 }

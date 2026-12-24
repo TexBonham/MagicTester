@@ -1490,6 +1490,15 @@
         "failed": "Cette carte n'a pas pu être vérifiée. Elle pourrait ne pas fonctionner correctement."
       }
     },
+    "eventList": {
+      "title": "Événements",
+      "ownTurn": "C'est votre tour {{turn}}",
+      "beforeFirstTurn": "Votre premier tour n'a pas encore eu lieu",
+      "event": "Après votre tour {{turn}} : {{card}}",
+      "waiting": "En attente",
+      "retrying": "N'a pas encore pu être lancée, nouvel essai à suivre",
+      "played": "Lancée après votre tour {{turn}}"
+    },
     "start": "Démarrer l'entraînement",
     "checkingCards": "Vérification des cartes…",
     "playAnyway": "Jouer quand même",
