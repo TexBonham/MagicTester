@@ -3,6 +3,12 @@ set -euo pipefail
 
 WASM_OUT="client/src/wasm"
 PROFILE="${1:-wasm-dev}"
+# `engine` or `draft` builds only that module, for a caller with a machine for each.
+case "${2:-}" in
+  "") MODULES=(engine draft) ;;
+  engine | draft) MODULES=("$2") ;;
+  *) echo "usage: $0 [profile] [engine|draft]" >&2; exit 2 ;;
+esac
 # Honor CARGO_TARGET_DIR so callers (e.g. Tilt's dev loop) can relocate the
 # build tree off the shared target/ root. cargo build already respects the env
 # var; this mirrors it for the wasm-bindgen input path below. Defaults to
@@ -31,16 +37,10 @@ build_wasm_crates() {
   fi
 }
 
-# Bind one compiled WASM crate for the web, then optimize it as its profile asks:
-# release for size, solo for speed, the development profiles not at all.
+# Bind one compiled WASM crate for the web, then optimize it under release.
 bind_wasm_crate() {
   local PACKAGE="$1"
   local OUT_NAME="$2"
-  local LEVEL=""
-  case "$PROFILE" in
-    release) LEVEL=-Oz ;;
-    solo) LEVEL=-O3 ;;
-  esac
 
   wasm-bindgen \
     --target web \
@@ -48,9 +48,9 @@ bind_wasm_crate() {
     --out-name "$OUT_NAME" \
     "$TARGET_DIR/wasm32-unknown-unknown/$PROFILE/${PACKAGE//-/_}.wasm"
 
-  if [ -n "$LEVEL" ] && command -v wasm-opt &> /dev/null; then
-    echo "Optimizing $OUT_NAME ($LEVEL)..."
-    wasm-opt "$LEVEL" --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int \
+  if [ "$PROFILE" = "release" ] && command -v wasm-opt &> /dev/null; then
+    echo "Optimizing $OUT_NAME..."
+    wasm-opt -Oz --strip-debug --enable-bulk-memory --enable-nontrapping-float-to-int \
       "$WASM_OUT/${OUT_NAME}_bg.wasm" \
       -o "$WASM_OUT/${OUT_NAME}_bg.wasm"
   fi
@@ -86,12 +86,16 @@ assert_wasm_stack() {
 
 mkdir -p "$WASM_OUT"
 
-build_wasm_crates engine-wasm draft-wasm
-bind_wasm_crate engine-wasm engine_wasm
-assert_wasm_stack "$WASM_OUT/engine_wasm_bg.wasm" 200
-bind_wasm_crate draft-wasm draft_wasm
+build_wasm_crates "${MODULES[@]/%/-wasm}"
+for module in "${MODULES[@]}"; do
+  bind_wasm_crate "$module-wasm" "${module}_wasm"
+  if [ "$module" = "engine" ]; then
+    assert_wasm_stack "$WASM_OUT/engine_wasm_bg.wasm" 200
+  fi
+done
 
 echo ""
 echo "WASM build complete. Output in $WASM_OUT"
-echo "  engine: $(du -h "$WASM_OUT/engine_wasm_bg.wasm" | cut -f1)"
-echo "  draft:  $(du -h "$WASM_OUT/draft_wasm_bg.wasm" | cut -f1)"
+for module in "${MODULES[@]}"; do
+  echo "  $module: $(du -h "$WASM_OUT/${module}_wasm_bg.wasm" | cut -f1)"
+done

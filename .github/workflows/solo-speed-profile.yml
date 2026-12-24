@@ -64,9 +64,6 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.121
 
-      - name: Set up Binaryen
-        uses: ./.github/actions/binaryen
-
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           package_json_file: client/package.json
@@ -102,8 +99,6 @@ jobs:
             wasm-bindgen --target web --out-dir client/src/wasm --out-name "$module" \
               "target/wasm32-unknown-unknown/solo/$module.wasm"
           done
-          wasm-opt -O3 -g --enable-bulk-memory --enable-nontrapping-float-to-int \
-            client/src/wasm/engine_wasm_bg.wasm -o client/src/wasm/engine_wasm_bg.wasm
 
       - name: Build the app
         env:

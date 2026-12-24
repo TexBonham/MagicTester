@@ -149,6 +149,12 @@ ALLOW_TRACKED_WRITES=1
 if [[ "$INPUT_DATE" < "$STAMP_DATE" ]]; then
   ALLOW_TRACKED_WRITES=0
 fi
+# KEEP_TRACKED_CATALOGS=1 makes the card data from the catalogs as they are
+# committed. The engine has them compiled in, so a caller that compiles it from
+# the same commit at the same time, on another machine, needs exactly these.
+if [ "${KEEP_TRACKED_CATALOGS:-0}" = "1" ]; then
+  ALLOW_TRACKED_WRITES=0
+fi
 
 # Build and run the Oracle-based card data generator
 echo "Generating card data from MTGJSON via Oracle text parser..."
@@ -287,7 +293,7 @@ elif [ "$ALLOW_TRACKED_WRITES" = "1" ]; then
   echo "Token catalog changed: $TOKENS_BEFORE -> $TOKENS_AFTER presets; rebuilding generators to embed it..."
   cargo build --profile tool --features "$FEATURES" "${TOOL_BINS[@]}"
 else
-  echo "WARNING: refusing to promote $TOKENS_FILE: MTGJSON input date $INPUT_DATE is older than committed vintage $STAMP_DATE. Refresh MTGJSON inputs (rerun without MTGJSON_SKIP_REFRESH=1 or set PHASE_REFRESH_MTGJSON=1) before retrying." >&2
+  echo "WARNING: refusing to promote $TOKENS_FILE: KEEP_TRACKED_CATALOGS is set, or MTGJSON input date $INPUT_DATE is older than committed vintage $STAMP_DATE. Refresh MTGJSON inputs (rerun without MTGJSON_SKIP_REFRESH=1 or set PHASE_REFRESH_MTGJSON=1) before retrying." >&2
   rm -f "$TOKENS_TMP"
   untrack_tmp "$TOKENS_TMP"
 fi
@@ -313,7 +319,7 @@ else
   # oracle-gen already avoids touching an unchanged sidecar, but that cannot
   # make an older CardTypes snapshot safe. Omit its write mode entirely so a
   # stale cache cannot regress this watched, committed vocabulary.
-  echo "WARNING: refusing to update crates/phase-ast/data/oracle-subtypes.json: MTGJSON input date $INPUT_DATE is older than committed vintage $STAMP_DATE. Refresh MTGJSON inputs (rerun without MTGJSON_SKIP_REFRESH=1 or set PHASE_REFRESH_MTGJSON=1) before retrying." >&2
+  echo "WARNING: refusing to update crates/phase-ast/data/oracle-subtypes.json: KEEP_TRACKED_CATALOGS is set, or MTGJSON input date $INPUT_DATE is older than committed vintage $STAMP_DATE. Refresh MTGJSON inputs (rerun without MTGJSON_SKIP_REFRESH=1 or set PHASE_REFRESH_MTGJSON=1) before retrying." >&2
 fi
 run_tool_with_recovery /dev/null "${ORACLE_GEN_ARGS[@]}"
 
@@ -322,7 +328,7 @@ run_tool_with_recovery /dev/null "${ORACLE_GEN_ARGS[@]}"
 # path and retain the existing compare-before-promote discipline: a needless
 # mtime change here would requeue every engine watcher, while an interruption
 # cannot expose a partial date that later re-admits older inputs.
-if [[ "$INPUT_DATE" > "$STAMP_DATE" ]]; then
+if [ "$ALLOW_TRACKED_WRITES" = "1" ] && [[ "$INPUT_DATE" > "$STAMP_DATE" ]]; then
   VINTAGE_TMP="$(mktemp "${MTGJSON_VINTAGE_FILE}.tmp.XXXXXX")"
   track_tmp "$VINTAGE_TMP"
   printf '%s\n' "$INPUT_DATE" > "$VINTAGE_TMP"
