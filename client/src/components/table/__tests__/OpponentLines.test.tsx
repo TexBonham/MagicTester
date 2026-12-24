@@ -66,6 +66,15 @@ describe("what an opponent's line says", () => {
     expect(line(2)).toHaveAccessibleName("Opponent 2, 31 life, 1 card, No lands");
   });
 
+  it("shortens the names of the lands when there is no room, and never the number of the others", () => {
+    show(TABLE.build());
+
+    const others = within(line(1)).getByText("+ 1 other");
+    expect(others).toHaveClass("flex-none");
+    expect(others.closest(".truncate")).toBeNull();
+    expect(within(line(1)).getByText("4 lands: Plains ×3, Island")).toHaveClass("truncate");
+  });
+
   it("numbers the opponents, all of whom have the same commander", () => {
     act(() => useMultiplayerStore.setState({ playerNames: new Map([[1, "Kenrith"], [2, "Kenrith"], [3, "Kenrith"]]) }));
     show(TABLE.build());
@@ -221,6 +230,20 @@ describe("an opponent's open row", () => {
     setGameStoreForTest({ gameState: TABLE.build(), dispatch });
 
     expect(permanentsOf(1)).toBeNull();
+  });
+
+  it.each([[false, "shut"], [true, "open"]])("goes back to how the player had it (%s), whatever is clicked meanwhile", async (had) => {
+    show(TABLE.build());
+    if (had) await userEvent.click(line(1));
+    setGameStoreForTest({ gameState: choosing(50), dispatch });
+
+    expect(line(1)).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(line(1));
+    expect(permanentsOf(1)).not.toBeNull();
+    setGameStoreForTest({ gameState: TABLE.build(), dispatch });
+
+    expect(permanentsOf(1) !== null).toBe(had);
+    expect(line(1)).not.toHaveAttribute("aria-disabled");
   });
 
   it("stays shut while only the player's own cards can be chosen", () => {

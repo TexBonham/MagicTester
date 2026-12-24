@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackTarget, GameState } from "../../adapter/types";
+import type { WsAdapterEvent } from "../../adapter/ws-adapter";
 import { dispatchAction } from "../../game/dispatch";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
@@ -16,8 +17,12 @@ import { setGameStoreForTest } from "../../test/helpers/gameStoreHelpers";
 import { setWindowSize } from "../../test/helpers/windowSize";
 import { GamePage } from "../GamePage";
 
+let tellPage: (event: WsAdapterEvent) => void;
 vi.mock("../../providers/GameProvider.tsx", () => ({
-  GameProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  GameProvider: ({ children, onWsEvent }: { children: React.ReactNode; onWsEvent: typeof tellPage }) => {
+    tellPage = onWsEvent;
+    return <>{children}</>;
+  },
 }));
 vi.mock("../../game/dispatch.ts", async (original) => ({
   ...await original<typeof import("../../game/dispatch")>(),
@@ -276,6 +281,23 @@ describe("a change of the view", () => {
     expect(speed()).toBe(1);
   });
 
+  it("overwrites nothing that another tab saved, when it starts, changes with the window, and ends", () => {
+    const saved = JSON.stringify({
+      version: 43, state: { animationSpeedMultiplier: 0.25, cardSize: "large", soloView: "classic" },
+    });
+    localStorage.setItem("phase-preferences", saved);
+    open(PRIORITY);
+    expect(onScreen().table).toBe(1);
+
+    act(() => { setWindowSize(1100, 800); });
+    expect(onScreen().table).toBe(0);
+    act(() => { setWindowSize(1536, 864); });
+    expect(onScreen().table).toBe(1);
+    cleanup();
+
+    expect(localStorage.getItem("phase-preferences")).toBe(saved);
+  });
+
   it("leaves no log and no layout editing of the classic board behind", () => {
     show("classic");
     open(PRIORITY);
@@ -342,5 +364,69 @@ describe("the page behind the table", () => {
     expect(fireEvent.mouseDown(line)).toBe(false);
     expect(document.body).toHaveFocus();
     expect(fireEvent.mouseDown(screen.getByTestId("table-view"))).toBe(true);
+  });
+
+  // React passes the events of a dialog on to the part of the page that opened it, wherever the dialog is drawn.
+  it("leaves the focus in a dialog that was opened from the table, so that Enter there doesn't end the turn", async () => {
+    const user = userEvent.setup();
+    open(ATTACK);
+    act(() => ui().aimAttackers([10, 11, 12], seat(1)));
+    await user.click(screen.getByRole("button", { name: /^Confirm Attackers/ }));
+    const dialog = screen.getByRole("dialog");
+
+    const distribute = within(dialog).getByRole("button", { name: "Distribute" });
+    await user.click(distribute);
+    expect(distribute).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("does so too in a dialog of the Solo menu", async () => {
+    const user = userEvent.setup();
+    open(PRIORITY);
+    await user.click(screen.getByRole("button", { name: "Solo" }));
+    await user.click(screen.getByRole("menuitem", { name: "New shuffle" }));
+    const cancel = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" });
+
+    await user.pointer({ keys: "[MouseLeft>]", target: cancel });
+    expect(cancel).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(dispatchAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("a lost connection to the engine", () => {
+  it.each<[string, WsAdapterEvent]>([
+    ["is being restored", { type: "reconnecting", attempt: 1, maxAttempts: 5 }],
+    ["is gone", { type: "reconnectFailed" }],
+  ])("that %s: the table makes room for the banner and takes no input, but the menus do", (_, event) => {
+    open(PRIORITY);
+    const table = screen.getByTestId("table-view");
+    const line = screen.getByRole("button", { name: /^Opponent 1, / });
+    expect(table.style.paddingTop).toBe("10px");
+    expect(table.dataset.density).toBe("full");
+    expect(line.closest("[inert]")).toBeNull();
+
+    act(() => tellPage(event));
+
+    expect(table.style.paddingTop).toBe("64px");
+    // The rows get what is left of the window.
+    expect(table.dataset.density).toBe("low");
+    expect(line.closest("[inert]")).not.toBeNull();
+    expect(document.querySelector("[data-action-button-panel]")!.closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Game menu" }).closest("[inert]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Solo" }).closest("[inert]")).toBeNull();
+  });
+
+  it("that is back gives everything back", () => {
+    open(PRIORITY);
+    act(() => tellPage({ type: "reconnecting", attempt: 1, maxAttempts: 5 }));
+    act(() => tellPage({ type: "reconnected", inGame: true }));
+
+    expect(screen.getByTestId("table-view").style.paddingTop).toBe("10px");
+    expect(screen.getByRole("button", { name: /^Opponent 1, / }).closest("[inert]")).toBeNull();
   });
 });

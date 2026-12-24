@@ -10,19 +10,25 @@ import { SoloToolbar } from "../solo/SoloToolbar.tsx";
 export interface DecisionBoxProps {
   /** The game menu's button, for the line of tools. */
   menu: ReactNode;
+  /** The engine doesn't answer: nothing can be decided. The menus stay in reach. */
+  connectionLost: boolean;
 }
 
-export function DecisionBox({ menu }: DecisionBoxProps) {
+export function DecisionBox({ menu, connectionLost }: DecisionBoxProps) {
   const { t } = useTranslation("game");
   return (
     <section
       aria-label={t("solo.table.sections.decision")}
       className="flex flex-none flex-col gap-3 rounded-md border-2 border-table-outline bg-table-panel p-3.5"
     >
-      <ActionButton />
+      <div inert={connectionLost} className="contents">
+        <ActionButton />
+      </div>
       <div className="flex items-center gap-2">
-        <UndoButton />
-        <PriorityModeChip />
+        <div inert={connectionLost} className="contents">
+          <UndoButton />
+          <PriorityModeChip />
+        </div>
         <SoloToolbar look="tool" />
         {menu}
       </div>
