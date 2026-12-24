@@ -2200,7 +2200,14 @@ function GamePageContent({
 
       <DebugModeBanner />
 
-      {!classicBoard && <TableView menu={gameMenu} onViewZone={handleViewZone} />}
+      {!classicBoard && (
+        <TableView
+          menu={gameMenu}
+          onViewZone={handleViewZone}
+          connectionLost={isReconnecting}
+          bannerHeight={topOverlayOffsetPx}
+        />
+      )}
       {classicBoard && <>
       {/* Full-screen board layout — CSS Grid with 3 rows: opp hand, battlefield, player hand.
           Board choices lift the grid above normal HUD rails, but must stay below

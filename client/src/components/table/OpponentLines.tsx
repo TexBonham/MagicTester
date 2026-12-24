@@ -52,7 +52,7 @@ export const OpponentLines = memo(function OpponentLines({ onViewZone, onOpenPil
           key={id}
           playerId={id}
           open={openRows.isOpen(id)}
-          onToggle={openRows.toggle}
+          onToggle={openRows.staysOpen(id) ? undefined : openRows.toggle}
           coming={damage.get(attackTargetKey(playerTarget(id)))}
           onViewZone={onViewZone}
         />
@@ -88,7 +88,8 @@ function useOpenRows(opponents: readonly PlayerId[]) {
       || ZONES.some((zone) => getPlayerZoneIds(gameState, zone, seat).some((id) => choosable.has(id)))));
   }, [choosable, gameState, opponents]);
 
-  const isOpen = (seat: PlayerId) => opened.has(seat) || offering.has(seat);
+  const staysOpen = (seat: PlayerId) => offering.has(seat);
+  const isOpen = (seat: PlayerId) => opened.has(seat) || staysOpen(seat);
   const toggle = useCallback((seat: PlayerId) => setOpened((before) => {
     const after = new Set(before);
     if (!after.delete(seat)) after.add(seat);
@@ -96,13 +97,14 @@ function useOpenRows(opponents: readonly PlayerId[]) {
   }), []);
   const places = opponents.filter(isOpen)
     .map((seat) => opponentPiles(gameState, seat, showOwnerPrintings).length + ZONES_TAKE_TILES);
-  return { isOpen, toggle, places };
+  return { isOpen, staysOpen, toggle, places };
 }
 
 interface OpponentLineProps {
   playerId: PlayerId;
   open: boolean;
-  onToggle: (playerId: PlayerId) => void;
+  /** Undefined while the row holds a card to choose: it stays open for that. */
+  onToggle: ((playerId: PlayerId) => void) | undefined;
   /** What the attack that is being declared sends here. */
   coming: AttackTotals | undefined;
   onViewZone: ViewZone;
@@ -118,6 +120,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
   const notes = useNotes(playerId, { offered: target !== null, aimedAt: attack?.aimedAt ?? false, coming });
   const facts = usePlayerFacts(playerId);
   const permanents = usePermanentsText(playerId);
+  const [lands, others] = permanents;
 
   const player = gameState?.players[playerId];
   const life = formatLifeReadout(lifeReadout(gameState, playerId));
@@ -140,20 +143,22 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
   const click = () => {
     if (target) target.choose();
     else if (attack) attack.aim();
-    else onToggle(playerId);
+    else onToggle?.(playerId);
   };
+  const nothingToDo = !target && !attack && !onToggle;
   const edge = notes.at(0)?.edge;
   return (
     <Seat playerId={playerId}>
       <button
         type="button"
         onClick={click}
-        aria-label={[name, `${life} ${t("solo.table.life")}`, hand, ...facts, permanents, ...notes.map(({ text }) => text)].join(", ")}
+        aria-label={[name, `${life} ${t("solo.table.life")}`, hand, ...facts, permanents.join(" "), ...notes.map(({ text }) => text)].join(", ")}
+        aria-disabled={nothingToDo || undefined}
         aria-expanded={target || attack ? undefined : open}
         aria-controls={target || attack || !open ? undefined : rowId}
         aria-pressed={!target && attack ? attack.aimedAt : undefined}
         style={edge ? { borderColor: EDGE[edge] } : undefined}
-        className={`${LINE} ${FOCUS_RING} cursor-pointer border-table-hairline ${edge === "aimed" ? "bg-table-aimed-ground" : "bg-table-panel"}`}
+        className={`${LINE} ${FOCUS_RING} ${nothingToDo ? "cursor-default" : "cursor-pointer"} border-table-hairline ${edge === "aimed" ? "bg-table-aimed-ground" : "bg-table-panel"}`}
       >
         <span className={NAME}>{name}</span>
         <span className="flex min-w-[74px] items-baseline gap-1.5">
@@ -162,7 +167,10 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
         </span>
         <span className="min-w-[62px] text-table-soft">{hand}</span>
         {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
-        <span title={permanents} className="min-w-0 flex-1 truncate text-table-soft">{permanents}</span>
+        <span title={permanents.join(" ")} className="flex min-w-0 flex-1 text-table-soft">
+          <span className="truncate">{lands}</span>
+          {others !== undefined && <span className="flex-none whitespace-pre">{` ${others}`}</span>}
+        </span>
         {notes.map((note) => (
           <span key={note.text} className="font-semibold" style={{ color: EDGE[note.edge] }}>{note.text}</span>
         ))}
@@ -223,8 +231,8 @@ function useNotes(
   return notes;
 }
 
-/** "8 lands: Plains ×5, Island ×3 + 2 others". */
-function usePermanentsText(playerId: PlayerId): string {
+/** "8 lands: Plains ×5, Island ×3" and, when there are any, "+ 2 others". */
+function usePermanentsText(playerId: PlayerId): [lands: string, others?: string] {
   const { t } = useTranslation("game");
   const localizedName = useCardNameLocalizer();
   const gameState = useGameStore((s) => s.gameState);
@@ -235,7 +243,7 @@ function usePermanentsText(playerId: PlayerId): string {
     const text = lands === 0
       ? t("solo.table.noLands")
       : t("solo.table.landsNamed", { lands: t("solo.table.lands", { count: lands }), names: names.join(", ") });
-    return others === 0 ? text : `${text} ${t("solo.table.others", { count: others })}`;
+    return others === 0 ? [text] : [text, t("solo.table.others", { count: others })];
   }, [gameState, localizedName, playerId, t]);
 }
 

@@ -55,6 +55,21 @@ describe("whose turn it is", () => {
   });
 });
 
+describe("day and night", () => {
+  it("are shown beside the turn once the game has them", () => {
+    show("PreCombatMain");
+    expect(bar().queryByRole("img")).toBeNull();
+
+    const withLight = (day_night: "Day" | "Night") => setGameStoreForTest({
+      gameState: GAME.inPhase("PreCombatMain").build({ derived: { turn: TURN }, day_night }), gameMode: "ai",
+    });
+    withLight("Day");
+    expect(bar().getByRole("img", { name: "Day" })).toBeInTheDocument();
+    withLight("Night");
+    expect(bar().getByRole("img", { name: "Night" })).toBeInTheDocument();
+  });
+});
+
 describe("the steps", () => {
   it("are nine, in the order of a turn", () => {
     show("PreCombatMain");
