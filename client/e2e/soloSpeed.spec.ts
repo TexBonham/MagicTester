@@ -92,7 +92,8 @@ const inHand = (state: GameState, name: string) =>
 
 async function startGame(page: Page): Promise<void> {
   await openHome(page);
-  await page.getByRole("button", { name: /^Solo Practice/ }).click();
+  // Until the engine is compiled and has read its cards, the button is off.
+  await page.getByRole("button", { name: /^Solo Practice/ }).click({ timeout: 300_000 });
   await page.getByRole("button", { name: /Import Deck/ }).first().click();
   await page.getByPlaceholder("Deck name").fill("Omnath");
   await page.getByPlaceholder(/Paste deck list here/).fill(DECK);

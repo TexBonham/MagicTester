@@ -22,7 +22,7 @@ concurrency:
 env:
   # The last run of Solo build on `solo` that passed, for 1220d8a: the app as it was.
   OLD_APP_RUN: "51345841406"
-  # The run of Solo speed builds whose apps are compared with it.
+  # The run of Solo speed builds that has the apps with their functions' names.
   BUILDS_RUN: "51470319924"
 
 jobs:
@@ -34,11 +34,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { game: a long game, app: speed }
-          - { game: a land drop, app: speed }
+          - { game: a long game, app: speed-raw, build: "51482906176" }
+          - { game: a long game, app: speed-s, build: "51482906176" }
+          - { game: a long game, app: speed-o2, build: "51470319924" }
           # The browser compiles a WASM function quickly at first, and well only when it has run for a while. With this
           # it does so at once: what the engine could do at best.
-          - { game: a long game, app: speed, flags: --no-liftoff }
+          - { game: a long game, app: speed, build: "51470319924", flags: --no-liftoff }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -69,7 +70,7 @@ jobs:
         with:
           name: speed-app-${{ matrix.app }}
           path: client/apps/${{ matrix.app }}
-          run-id: ${{ env.BUILDS_RUN }}
+          run-id: ${{ matrix.build }}
           github-token: ${{ github.token }}
 
       # Headless shell only: the runner image has the libraries it needs.
@@ -108,6 +109,8 @@ jobs:
   # Slows the app down, so it says only how the time is shared out.
   profile:
     name: Profile ${{ matrix.app }}
+    # Done, in runs 51478566191 and 51483203656.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
