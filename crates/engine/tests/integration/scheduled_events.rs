@@ -1030,23 +1030,22 @@ mod the_players_window {
     }
 
     /// A counterspell lands above the player's own spell, right after the player said "resolve
-    /// all". An event can't be cast in answer yet, so a played one takes its place here.
+    /// all".
     #[test]
     fn an_answer_to_the_players_spell_is_held() {
-        let answered = |mark: fn(&mut GameState, ObjectId)| {
+        let answered = |events: &[ScheduledEventRequest]| {
             let mut scenario = table(2);
             let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db());
-            let counterspell = scenario.add_real_card(P1, "Counterspell", Zone::Hand, db());
             for _ in 0..2 {
                 scenario.add_basic_land(P0, ManaColor::Green);
-                scenario.add_basic_land(P1, ManaColor::Blue);
             }
-            let mut runner = start(scenario, &[event(1, "Wrath of God", EventAim::BestTarget)]);
-            to_main_phase_of(&mut runner, P1);
-            let wrath = dealt(&runner, 0).1;
-            announce(&mut runner, wrath);
-            to_main_phase_of(&mut runner, P0);
-
+            let own_copy = events.is_empty().then(|| {
+                for _ in 0..2 {
+                    scenario.add_basic_land(P1, ManaColor::Blue);
+                }
+                scenario.add_real_card(P1, "Counterspell", Zone::Hand, db())
+            });
+            let mut runner = start(scenario, events);
             announce(&mut runner, bears);
             runner
                 .act(GameAction::SetAutoPass {
@@ -1057,22 +1056,19 @@ mod the_players_window {
                 runner.state().waiting_for,
                 WaitingFor::Priority { player: P1 }
             );
-            runner.cast(counterspell).target_object(bears).commit();
-            mark(runner.state_mut(), counterspell);
+            let counterspell = own_copy.unwrap_or_else(|| dealt(&runner, 0).1);
+            announce(&mut runner, counterspell);
             runner.act(GameAction::PassPriority).expect("P1 passes");
             (runner, counterspell, bears)
         };
 
-        let (runner, _, bears) = answered(|_, _| {});
+        let (runner, _, bears) = answered(&[]);
         let state = runner.state();
         assert_eq!(state.objects[&bears].zone, Zone::Stack);
         assert!(passes_by_itself(state, P0), "an ordinary Counterspell");
 
         let (mut runner, counterspell, bears) =
-            answered(|state, spell| match &mut state.scheduled_events[0].stage {
-                EventStage::Played { card, .. } => *card = spell,
-                other => panic!("Wrath of God was not played: {other:?}"),
-            });
+            answered(&[answer(0, "Counterspell", EventAim::BestTarget)]);
         assert!(is_held_over(runner.state(), counterspell));
         runner
             .act(GameAction::PassPriority)
@@ -1293,7 +1289,8 @@ fn events_come_with_the_deck_list() {
 
 #[test]
 fn event_cards_are_checked() {
-    let check = |name: &str| check_event_card(db(), name, EventTiming::OwnTurn);
+    let check =
+        |name: &str| check_event_card(db(), name, EventAim::BestTarget, EventTiming::OwnTurn);
     assert_eq!(check("Wrath of God"), EventCardCheck::Ready);
     assert_eq!(check("Swords to Plowshares"), EventCardCheck::Ready);
     assert_eq!(check("Naturalize"), EventCardCheck::Ready);
@@ -1618,19 +1615,22 @@ fn an_uncast_answer_goes_away() {
     assert!(pool(state, P1).is_empty());
 }
 
-/// "Resolve all" and "until the stack is empty" pass for an opponent that has nothing to do,
-/// which the one about to be dealt a card only seems to be.
+/// "Resolve all" and "until the stack is empty".
+const OVER_THE_WHOLE_STACK: [GameAction; 2] = [
+    GameAction::BeginResolveAll {
+        max_resolutions: 0,
+        scope: ResolveAllScope::Own,
+    },
+    GameAction::SetAutoPass {
+        mode: AutoPassRequest::UntilStackEmpty,
+    },
+];
+
+/// They pass for an opponent that has nothing to do, which the one about to be dealt a card only
+/// seems to be.
 #[test]
 fn passing_over_the_whole_stack_does_not_skip_it() {
-    for everything in [
-        GameAction::BeginResolveAll {
-            max_resolutions: 0,
-            scope: ResolveAllScope::Own,
-        },
-        GameAction::SetAutoPass {
-            mode: AutoPassRequest::UntilStackEmpty,
-        },
-    ] {
+    for everything in OVER_THE_WHOLE_STACK {
         let (scenario, commander) = commander_to_cast(4);
         let mut runner = start(scenario, &[answer(0, "Counterspell", EventAim::Commander)]);
         runner.cast(commander).commit();
@@ -1648,6 +1648,35 @@ fn passing_over_the_whole_stack_does_not_skip_it() {
             state.waiting_for == WaitingFor::Priority { player: P0 }
         });
         assert_eq!(runner.state().stack.len(), 2, "the player can answer it");
+    }
+}
+
+/// Negate can't be dealt against a creature. The opponent then passes once, and the rest goes by
+/// itself, as without an event.
+#[test]
+fn passing_over_the_whole_stack_goes_on_when_no_card_is_dealt() {
+    for everything in OVER_THE_WHOLE_STACK {
+        let (scenario, commander) = commander_to_cast(4);
+        let mut runner = start(scenario, &[answer(0, "Negate", EventAim::Commander)]);
+        runner.cast(commander).commit();
+        runner
+            .act(everything.clone())
+            .expect("the player can pass over the stack");
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P1 },
+            "{everything:?}"
+        );
+        assert_eq!(stage(&runner, 0), tried_this_turn(&runner));
+        assert!(!holds(runner.state(), P1, "Negate"));
+
+        pass(&mut runner);
+        let state = runner.state();
+        assert!(state.battlefield.contains(&commander), "{everything:?}");
+        assert!(state.stack.is_empty());
+        assert_eq!(state.waiting_for, WaitingFor::Priority { player: P0 });
+        assert!(state.auto_pass.is_empty(), "{everything:?} is over");
+        assert!(state.stack_resolution_session.is_none(), "{everything:?}");
     }
 }
 
@@ -1696,9 +1725,15 @@ fn cards_are_checked_for_their_timing() {
         ("Rath of God", Unknown),
         ("Bojuka Bog", CannotBeCast),
     ];
-    let checked =
-        expected.map(|(name, _)| (name, check_event_card(db(), name, EventTiming::InResponse)));
-    assert_eq!(checked, expected);
+    for aim in [EventAim::BestTarget, EventAim::Commander] {
+        let checked = expected.map(|(name, _)| {
+            (
+                name,
+                check_event_card(db(), name, aim, EventTiming::InResponse),
+            )
+        });
+        assert_eq!(checked, expected, "{aim:?}");
+    }
 
     let requests = ["Counterspell", "Wrath of God"].map(|card| {
         [
@@ -1711,6 +1746,44 @@ fn cards_are_checked_for_their_timing() {
         ["Counterspell", "Wrath of God"],
         "each in one of its two rows"
     );
+}
+
+/// Whichever half the event would cast has to do the job. On its own turn that is the second one
+/// only for the commander, and only if the first can't hit it.
+#[test]
+fn both_halves_of_a_card_are_checked() {
+    use EventCardCheck::{CannotAnswerSpells, OnlyAnswersSpells, Ready};
+    let expected = [
+        // Counter target noncreature spell // Destroy target nonblack creature
+        ("Spite", [OnlyAnswersSpells, Ready, Ready]),
+        ("Malice", [Ready, Ready, Ready]),
+        // Copy target instant or sorcery spell // X damage to any target
+        ("Expansion", [OnlyAnswersSpells, Ready, Ready]),
+        // Return creatures blocking or blocked by target creature // Counter a multicolored spell
+        ("Trial", [Ready, Ready, Ready]),
+        // A creature // 2 damage to any target
+        ("Bonecrusher Giant", [Ready, Ready, CannotAnswerSpells]),
+        // One half only, and it answers spells
+        (
+            "Counterspell",
+            [OnlyAnswersSpells, OnlyAnswersSpells, Ready],
+        ),
+    ];
+    let checked = expected.map(|(name, _)| {
+        let check = |aim, timing| check_event_card(db(), name, aim, timing);
+        (
+            name,
+            [
+                check(EventAim::BestTarget, EventTiming::OwnTurn),
+                check(EventAim::Commander, EventTiming::OwnTurn),
+                check(EventAim::BestTarget, EventTiming::InResponse),
+            ],
+        )
+    });
+    assert_eq!(checked, expected);
+
+    let requests = [EventAim::BestTarget, EventAim::Commander].map(|aim| event(3, "Spite", aim));
+    assert_eq!(unplayable_event_cards(db(), &requests), ["Spite"]);
 }
 
 /// The timing and the answered spell are saved, and left out for an event on its own turn.

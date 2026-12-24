@@ -1245,6 +1245,26 @@ mod tests {
         assert_eq!(runner.battlefield_count(P0), 2, "nothing was destroyed");
     }
 
+    /// Trial // Error: "Counter target multicolored spell" is the second half.
+    #[test]
+    fn it_answers_with_the_other_half_of_a_card() {
+        let mut scenario = table();
+        lands(&mut scenario, P0, ManaColor::Red, 1);
+        lands(&mut scenario, P0, ManaColor::White, 1);
+        let helix = scenario.add_real_card(P0, "Lightning Helix", Zone::Hand, db());
+        let mut runner = start_to_answer(scenario, "Trial", EventAim::BestTarget);
+        let life = runner.life(P1);
+        runner.cast(helix).target_player(P1).commit();
+
+        let trial = to_the_answer(&mut runner, helix);
+        until_the_stack_is_empty(&mut runner);
+        assert_eq!(
+            zones(&runner, [helix, trial]),
+            [Zone::Graveyard, Zone::Graveyard]
+        );
+        assert_eq!(runner.life(P1), life);
+    }
+
     /// Cryptic Command, "choose two": counter a spell, return a permanent to its owner's hand,
     /// tap the creatures, or draw a card.
     #[test]

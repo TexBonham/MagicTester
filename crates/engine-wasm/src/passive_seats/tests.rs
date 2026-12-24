@@ -5,13 +5,17 @@
 
 use super::*;
 
+use engine::database::CardDatabase;
 use engine::game::combat::AttackTarget;
 use engine::game::derived_views::derive_views;
 use engine::game::scenario::{GameScenario, P0, P1};
-use engine::types::game_state::ActionDisposition;
+use engine::game::scheduled_events::resolve_events;
+use engine::types::game_state::{ActionDisposition, CastPaymentMode};
 use engine::types::log::GameLogEntry;
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::{PhaseStop, PhaseStopScope};
+use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
+use engine::types::zones::Zone;
 use engine::types::{ActionRejection, ActionRejectionCode, ReplayHeader, ReplayLog};
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
@@ -372,6 +376,66 @@ fn ends_when_an_ability_of_an_opponent_goes_on_the_stack_and_when_it_resolves() 
         (P2, Phase::Upkeep)
     );
     assert_eq!(resolved.players[2].life, 21);
+}
+
+/// "Counter my next spell": the first opponent casts Counterspell inside a call. The player sees
+/// it on the stack, and nobody passes for them there, although they have no answer to it.
+#[test]
+fn ends_when_an_opponent_answers_the_players_spell_and_waits_for_the_player() {
+    let db = CardDatabase::from_integration_fixture_typing_faces_on_read()
+        .expect("the committed card fixture is present");
+    let mut scenario = idle_table();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut state = game(scenario);
+    let counter_my_next_spell = ScheduledEventRequest {
+        after_turn: 0,
+        card: "Counterspell".to_string(),
+        aim: EventAim::BestTarget,
+        timing: EventTiming::InResponse,
+    };
+    state.players[0].turns_taken = 1;
+    state.scheduled_events = resolve_events(&db, &[counter_my_next_spell])
+        .into_iter()
+        .collect();
+    let card_id = state.objects[&bear].card_id;
+    install(&state);
+    act(GameAction::CastSpell {
+        object_id: bear,
+        card_id,
+        targets: Vec::new(),
+        payment_mode: CastPaymentMode::Auto,
+    });
+    act(GameAction::PassPriority);
+
+    applied(PlayerPasses::WhereRecommended);
+    let answered = live();
+    let EventStage::Played { caster, card, .. } = answered.scheduled_events[0].stage else {
+        panic!("not cast: {:?}", answered.scheduled_events[0].stage);
+    };
+    assert_eq!(caster, P1);
+    assert_eq!(stack_ids(&answered), [bear, card]);
+
+    // The next call plays the opponents' passes and stops at the player.
+    applied(PlayerPasses::WhereRecommended);
+    let window = live();
+    assert_eq!(window.waiting_for, WaitingFor::Priority { player: P0 });
+    assert_eq!(stack_ids(&window), [bear, card]);
+    assert!(!legal_actions_result_for_viewer(&window, P0).auto_pass_recommended);
+    assert!(matches!(
+        call(PlayerPasses::WhereRecommended),
+        AiProposalSubmission::Stale {
+            reason: "nothing_to_play"
+        }
+    ));
+
+    act(GameAction::PassPriority);
+    let countered = live();
+    assert!(countered.stack.is_empty());
+    assert_eq!(countered.objects[&bear].zone, Zone::Graveyard);
 }
 
 #[test]
