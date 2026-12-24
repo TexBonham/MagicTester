@@ -2,7 +2,7 @@ name: Solo speed test
 
 # Times the solo app on a big board (client/e2e/soloSpeed.spec.ts), and prints
 # where the time goes in the run's summary and in annotations. GitHub's machines
-# are not all alike, so each app is timed on the same one as the app as it was.
+# are not all alike, so the apps to compare are timed on one of them.
 on:
   push:
     branches: [solo-speed]
@@ -27,19 +27,15 @@ env:
 
 jobs:
   time:
-    name: Time ${{ matrix.game }}, ${{ matrix.app }}${{ matrix.flags && ', ' }}${{ matrix.flags }}
+    name: Time ${{ matrix.game }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { game: a long game, app: speed-raw, build: "51482906176" }
-          - { game: a long game, app: speed-s, build: "51482906176" }
-          - { game: a long game, app: speed-o2, build: "51470319924" }
-          # The browser compiles a WASM function quickly at first, and well only when it has run for a while. With this
-          # it does so at once: what the engine could do at best.
-          - { game: a long game, app: speed, build: "51470319924", flags: --no-liftoff }
+          - { game: a long game }
+          - { game: a land drop }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -65,12 +61,28 @@ jobs:
           run-id: ${{ env.OLD_APP_RUN }}
           github-token: ${{ github.token }}
 
-      - name: Take the app to compare
+      - name: Take the app speed
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: speed-app-${{ matrix.app }}
-          path: client/apps/${{ matrix.app }}
-          run-id: ${{ matrix.build }}
+          name: speed-app-speed
+          path: client/apps/speed
+          run-id: "51470319924"
+          github-token: ${{ github.token }}
+
+      - name: Take the app speed-o2
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: speed-app-speed-o2
+          path: client/apps/speed-o2
+          run-id: "51470319924"
+          github-token: ${{ github.token }}
+
+      - name: Take the app speed-raw
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: speed-app-speed-raw
+          path: client/apps/speed-raw
+          run-id: "51482906176"
           github-token: ${{ github.token }}
 
       # Headless shell only: the runner image has the libraries it needs.
@@ -81,8 +93,6 @@ jobs:
       - name: Time it
         env:
           GAME: ${{ matrix.game }}
-          SPEED_JS_FLAGS: ${{ matrix.flags }}
-          SPEED_WHOLE_SWARM: "1"
         run: |
           failed=0
           for app in apps/*; do
