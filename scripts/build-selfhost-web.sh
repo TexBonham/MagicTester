@@ -104,7 +104,11 @@ fi
 # ENGINE_WASM_URL is deliberately left unset so the engine is bundled locally
 # rather than pinned to an external object — a self-hosted site should not
 # depend on someone else's CDN to start a game.
-./scripts/build-wasm.sh release
+#
+# WASM_PROFILE picks the Cargo profile. `release` makes the smallest download;
+# `solo` makes a faster engine in a file almost three times as large, for an app
+# that is served from the player's own disk.
+./scripts/build-wasm.sh "${WASM_PROFILE:-release}"
 
 [ -d client/node_modules ] || (cd client && pnpm install --frozen-lockfile)
 (cd client && pnpm build)

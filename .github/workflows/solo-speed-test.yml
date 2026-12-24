@@ -1,0 +1,135 @@
+name: Solo speed test
+
+# Times the solo app on a big board (client/e2e/soloSpeed.spec.ts), and prints
+# where the time goes in the run's summary and in annotations. GitHub's machines
+# are not all alike, so the apps to compare are timed on one of them.
+on:
+  push:
+    branches: [solo-speed]
+    paths:
+      - 'client/e2e/soloSpeed*'
+      - 'client/playwright.speed.config.ts'
+      - '.github/workflows/solo-speed-test.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: solo-speed-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The apps to time: a name for the tables, and the run of Solo build that made the app. GitHub keeps an app for three days.
+  APPS: |
+    old 51345841406
+    new @NEW@
+
+jobs:
+  # For once: the app with names that run 51470319924 built.
+  profile:
+    name: Profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+      - name: Take the app with its functions' names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51470319924 --name speed-named-speed --dir client/dist
+      - name: Install Chromium
+        run: pnpm exec playwright install --only-shell chromium
+        working-directory: client
+      - name: Play under the profiler
+        env:
+          SPEED_APP: app
+          SPEED_PROFILE: "1"
+        run: pnpm test:e2e --config playwright.speed.config.ts --grep "a profile"
+        working-directory: client
+      - name: Print the taps
+        run: node e2e/soloSpeedTable.ts speed-results/profile-tap-lands-app.txt
+        working-directory: client
+      - name: Print the cast
+        run: node e2e/soloSpeedTable.ts speed-results/profile-cast-a-creature-app.txt
+        working-directory: client
+      - name: Print the turn
+        run: node e2e/soloSpeedTable.ts speed-results/profile-pass-the-turn-app.txt
+        working-directory: client
+
+  time:
+    if: false
+    name: Time ${{ matrix.game }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two tests of the spec, on a machine each.
+        game: [a long game, a land drop]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: client
+
+      - name: Take the apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while read -r name run; do
+            [ -z "$name" ] || gh run download "$run" --name solo-web --dir "client/apps/$name"
+          done <<< "$APPS"
+
+      # Headless shell only: the runner image has the libraries it needs.
+      - name: Install Chromium
+        run: pnpm exec playwright install --only-shell chromium
+        working-directory: client
+
+      - name: Time them
+        env:
+          GAME: ${{ matrix.game }}
+        run: |
+          failed=0
+          while read -r name _; do
+            [ -n "$name" ] || continue
+            SPEED_APP="$name" SOLO_APP_BUILD="$name" SPEED_DIST="apps/$name" \
+              pnpm test:e2e --config playwright.speed.config.ts --grep "$GAME" < /dev/null || failed=1
+          done <<< "$APPS"
+          exit "$failed"
+        working-directory: client
+
+      - name: Print the tables
+        if: ${{ !cancelled() }}
+        run: node e2e/soloSpeedTable.ts speed-results
+        working-directory: client
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: speed-results-${{ strategy.job-index }}
+          path: |
+            client/speed-results
+            client/test-results
+          retention-days: 14

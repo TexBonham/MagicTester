@@ -90,6 +90,15 @@ codegen-units = 1
 strip = true
 panic = 'abort'
 
+# The browser engine of the solo download. That app is read from the player's own
+# disk, so its engine is built to be fast; `release` is built to be a small
+# download. Thin LTO in 16 parts fits a build machine with 16 GB of memory.
+[profile.solo]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+
 # Native server: speed over size, unwind so tokio catches per-task panics.
 # Overrides release's fat LTO + single codegen unit (those exist for WASM
 # binary size, not native servers): they pushed the Windows release build to
