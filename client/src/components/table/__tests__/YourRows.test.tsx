@@ -27,6 +27,10 @@ const forest = (extra: Partial<GameObject> = {}) => gameObjectFactory.land().nam
 const clue = () => gameObjectFactory.artifact().named("Clue").withId(next++).build({ is_token: true });
 const ids = (cards: readonly GameObject[]) => cards.map(({ id }) => id);
 const seat = (id: number): AttackTarget => ({ type: "Player", data: id });
+const tap = (object_id: ObjectId): GameAction => ({ type: "TapLandForMana", data: { selection: {
+  source: { object_id, incarnation: 1 }, ability_index: null, mana_type: "Green", output: { type: "Concrete", data: "Green" },
+  atomic_combination: null, restrictions: [], penalty: "None", taps_for_mana: [],
+} } });
 const ability = (source_id: ObjectId): GameAction => ({ type: "ActivateAbility", data: { source_id, ability_index: 0 } });
 
 const PLAYERS = gameStateFactory.withPlayers(0, 1, 2, 3).activePlayer(0);
@@ -34,7 +38,7 @@ const readyTo = (role: CombatRole, creatures: readonly GameObject[]) => ({ comba
 
 const onPiles = vi.fn();
 const rows = <TableBoard><YourRows density="full" onPiles={onPiles} /></TableBoard>;
-function show(gameState: GameState, store: Partial<GameStore> = {}) {
+function show(gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
   return render(rows);
 }
@@ -153,7 +157,6 @@ describe("a click", () => {
 
   it("taps a land for mana, which needs no mark of its own", async () => {
     const forests = many(3, forest).map((land) => ({ ...land, has_mana_ability: true }));
-    const tap = (object_id: ObjectId) => ({ type: "TapLandForMana", data: { object_id } }) as GameAction;
     show(PLAYERS.withObjects(...forests).priority(0).build(), {
       legalActionsByObject: Object.fromEntries(ids(forests).map((id) => [id, [tap(id)]])),
     });
@@ -172,6 +175,21 @@ describe("a click", () => {
     await userEvent.click(tile("Forest"));
 
     expect(sent()).toEqual([{ type: "UntapLandForMana", data: { object_id: tapped.id } }]);
+  });
+
+  it("doesn't take the mana back with the second click of a double click", () => {
+    const land = forest({ has_mana_ability: true });
+    show(PLAYERS.withObjects(land).priority(0).build(), { legalActionsByObject: { [land.id]: [tap(land.id)] } });
+
+    fireEvent.click(tile("Forest"), { detail: 1 });
+    setGameStoreForTest({
+      gameState: PLAYERS.withObjects({ ...land, tapped: true }).priority(0).build({ derived: { undoable_mana_taps: [land.id] } }),
+      legalActionsByObject: {},
+    });
+    expect(tile("Forest")).toHaveAccessibleName("Forest, Tapped, Can be untapped again");
+    fireEvent.click(tile("Forest"), { detail: 2 });
+
+    expect(sent()).toEqual([tap(land.id)]);
   });
 
   it("only looks at a card without a use, also when something attached to it could be used", async () => {

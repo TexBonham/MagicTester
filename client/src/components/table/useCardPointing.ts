@@ -31,8 +31,8 @@ export function useCardPointing(id: ObjectId) {
 const focusOwner = (id: ObjectId) => `focus:${id}`;
 
 /** Shows a card that a press has no other use for, until the player points at another one. */
-export function showCard(id: ObjectId, pointerType?: string): void {
+export function showCard(id: ObjectId): void {
   const { inspectObjectSticky, selectObject } = useUiStore.getState();
   selectObject(id);
-  inspectObjectSticky(id, undefined, undefined, undefined, undefined, hoverOwner(id), pointerType);
+  inspectObjectSticky(id, undefined, undefined, undefined, undefined, hoverOwner(id));
 }

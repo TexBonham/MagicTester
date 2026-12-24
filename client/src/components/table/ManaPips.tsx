@@ -1,12 +1,12 @@
 import type { ManaCost } from "../../adapter/types.ts";
 import { manaCostToShards } from "../../viewmodel/costLabel.ts";
+import { PIP_GROUND } from "./tableTheme.ts";
 
-const GROUND: Record<string, string> = { W: "#efe6c2", U: "#8fc3ec", B: "#b9aecb", R: "#f0a08f", G: "#8fd0a0" };
-const GENERIC = "#cfd6dd";
+const isColor = (sign: string): sign is keyof typeof PIP_GROUND => sign in PIP_GROUND;
 
 /** The colors that can pay for a symbol, side by side: "G/W" is half green and half white. */
 function groundOf(shard: string): string {
-  const grounds = shard.split("/").filter((part) => part !== "P").map((part) => GROUND[part] ?? GENERIC);
+  const grounds = shard.split("/").filter((part) => part !== "P").map((part) => PIP_GROUND[isColor(part) ? part : "C"]);
   return grounds.length === 1 ? grounds[0] : `linear-gradient(135deg, ${grounds[0]} 50%, ${grounds[1]} 50%)`;
 }
 

@@ -16,10 +16,15 @@ export function liesFaceDown(card: GameObject): boolean {
   return shouldRenderCardBack(card) || (card.face_down && card.zone === "Battlefield");
 }
 
+/** The face of a face-down card, where the player may look at it. */
+export function hiddenFaceOf(card: GameObject): GameObject["back_face"] {
+  return card.face_down && !shouldRenderCardBack(card) ? card.back_face ?? null : null;
+}
+
 /** In the preview the player sees the face of a face-down card that they may look at. */
 export function pictureOf(card: GameObject, look: "table" | "preview"): CardPicture | null {
-  const face = card.face_down && look === "preview" && !shouldRenderCardBack(card) ? card.back_face : null;
-  const picture = face ? hiddenFace(face) : liesFaceDown(card) ? marker(card) : wholeCard(card);
+  const face = look === "preview" ? hiddenFaceOf(card) : null;
+  const picture = face ? pictureOfFace(face) : liesFaceDown(card) ? marker(card) : wholeCard(card);
   return picture && { ...picture, key: JSON.stringify(picture) };
 }
 
@@ -33,7 +38,7 @@ function wholeCard(card: GameObject): Omit<CardPicture, "key"> {
   return { name: cardName, options: { faceIndex, oracleId, faceName, ownerPrinting, isToken, tokenFilters, tokenImageRef } };
 }
 
-function hiddenFace(face: NonNullable<GameObject["back_face"]>): Omit<CardPicture, "key"> {
+function pictureOfFace(face: NonNullable<GameObject["back_face"]>): Omit<CardPicture, "key"> {
   return { name: face.name, options: { oracleId: face.printed_ref?.oracle_id, faceName: face.printed_ref?.face_name } };
 }
 

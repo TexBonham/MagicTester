@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { GameObject, ObjectId } from "../../adapter/types.ts";
 import { useDisplayStack, type DisplayStackEntry } from "../../game/decision/useDisplayStack.ts";
+import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { useEngineCardData } from "../../hooks/useEngineCardData.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePreviewDismiss } from "../../hooks/usePreviewDismiss.ts";
@@ -15,7 +16,7 @@ import { formatTypeLine } from "../../viewmodel/cardProps.ts";
 import { CardPreview } from "../card/CardPreview.tsx";
 import { previewNames } from "../card/previewNames.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
-import { pictureOf, pictureOfName, useCardPicture } from "./cardPicture.ts";
+import { hiddenFaceOf, liesFaceDown, pictureOf, pictureOfName, useCardPicture } from "./cardPicture.ts";
 import type { TableDensity } from "./tableDensity.ts";
 import { tileColors } from "./tableTheme.ts";
 import { numbersOf } from "./tileState.ts";
@@ -78,7 +79,7 @@ export const TablePreview = memo(function TablePreview({ density }: TablePreview
             {numbers && <strong className="text-[25px]/none font-semibold tabular-nums">{numbers}</strong>}
             {lines.length > 0 && (
               <ul className="flex flex-col gap-1 text-[13px]/[1.35] text-table-soft [overflow-wrap:anywhere]">
-                {lines.map((line) => <li key={line}><RichLabel text={line} size="xs" /></li>)}
+                {lines.map((line, at) => <li key={at}><RichLabel text={line} size="xs" /></li>)}
               </ul>
             )}
           </div>
@@ -147,15 +148,20 @@ function useNewGameForgets(): void {
 /** The card's picture. Until it is there, or when there is none, the card as text: name, kind and rules. */
 function WholeCard({ card, name, density }: { card: GameObject | null; name: string | null; density: TableDensity }) {
   const { nameOf } = useTileWords();
+  const localizedName = useCardNameLocalizer();
   const { src, onError } = useCardPicture(card ? pictureOf(card, "preview") : pictureOfName(name ?? ""), "card");
-  const shownName = card ? nameOf(card) : name ?? "";
+  const face = card && hiddenFaceOf(card);
+  const shownName = face ? localizedName(face.name) : card ? nameOf(card) : name ?? "";
   if (src) return <img src={src} alt={shownName} draggable={false} onError={onError} className="size-full rounded-[11px] object-cover" />;
   return <WrittenCard card={card} name={shownName} density={density} />;
 }
 
 function WrittenCard({ card, name, density }: { card: GameObject | null; name: string; density: TableDensity }) {
-  const text = useEngineCardData(card?.name ?? name);
+  const face = card && hiddenFaceOf(card);
+  // What lies face down for this player stays unknown: not even its text is looked up.
+  const text = useEngineCardData(face ? face.name : card ? (liesFaceDown(card) ? null : card.name) : name);
   const { paper, art, ink } = card ? tileColors({ ...card, tapped: false }) : NO_COLORS;
+  const { card_types: types, keywords } = face ?? card ?? {};
   const rules = card?.token_rules_text ?? text?.oracle_text;
   return (
     <div
@@ -164,7 +170,7 @@ function WrittenCard({ card, name, density }: { card: GameObject | null; name: s
     >
       <h2 className="flex-none text-base/[18px] [overflow-wrap:anywhere]">{name}</h2>
       <span aria-hidden className={`flex-none rounded ${density === "full" ? "h-[118px]" : "h-[68px]"}`} style={{ background: art }} />
-      {card && <span className="line-clamp-2 flex-none text-sm/[1.35]">{text?.localized_type_line ?? formatTypeLine(card.card_types, card.keywords)}</span>}
+      {types && <span className="line-clamp-2 flex-none text-sm/[1.35]">{text?.localized_type_line ?? formatTypeLine(types, keywords)}</span>}
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto whitespace-pre-line rounded bg-white/12 p-2 text-[13px]/[1.3] font-medium">
         {rules && <RichLabel text={rules} size="xs" />}
       </div>
@@ -194,13 +200,13 @@ function LargeCard({ card, name, beside, entered, pointedAt }: LargeCardProps) {
   const names = card ? previewNames(card, faceIndex, t("card.faceDownName")) : { cardName: name, otherFaceName: null };
 
   const shown = entered || (pointedAt !== null && (altHeld || (inWindow && !(onShift && waitsForShift))));
-  const place = beside.current?.getBoundingClientRect();
+  const place = shown && !inWindow ? beside.current?.getBoundingClientRect() : undefined;
   return createPortal(
     <CardPreview
       cardName={shown ? names.cardName : null}
       objectId={card?.id ?? null}
       backFaceName={names.otherFaceName}
-      position={inWindow || !place ? undefined : { x: place.left, y: place.top + place.height / 2 }}
+      position={place && { x: place.left, y: place.top + place.height / 2 }}
       dockSide={inWindow && dockSide}
       mobileLayout="hover"
     />,

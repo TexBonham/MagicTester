@@ -57,12 +57,6 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
     if (axis === "y") element.scrollTop = forward ? element.scrollHeight : 0;
     else element.scrollLeft += (forward ? 1 : -1) * (element.clientWidth - ONE_CARD);
   };
-  const button = `absolute z-2 flex cursor-pointer items-center justify-center rounded-md border border-table-outline bg-table-panel text-[13px]/[1.15] font-semibold text-table-ink hover:bg-table-step ${FOCUS_RING}`;
-  // Beside the cards, under the names of the rows; in the hand on the picture of a card.
-  const place = axis === "y"
-    ? { box: "left-1 min-h-10 w-[104px] gap-1 px-1.5 py-1", before: "top-1", after: "bottom-1", arrows: ["↑", "↓"] }
-    : { box: "top-1/2 size-10 -translate-y-1/2 text-xl/none", before: "left-1", after: "right-1", arrows: ["←", "→"] };
-  const shade = axis === "y" ? "inset-x-0 h-6" : "inset-y-0 w-6";
   const edge = (side: "before" | "after", { label, text, detail }: Hint) => hidden[side] && (
     <>
       <span aria-hidden className={`pointer-events-none absolute z-2 from-table-page to-transparent ${SHADE[axis][side]}`} />

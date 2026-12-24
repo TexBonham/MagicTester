@@ -6,7 +6,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { CardArt } from "./CardArt.tsx";
 import { pictureOf, type CardPicture } from "./cardPicture.ts";
 import { costSigns, ManaPips } from "./ManaPips.tsx";
-import { EDGE, FOCUS_RING, nameType, tileColors, type TileColors } from "./tableTheme.ts";
+import { EDGE, FOCUS_RING, nameType, tileColors, UNPLAYABLE_OPACITY, type TileColors } from "./tableTheme.ts";
 import { samePropsAndPicture } from "./samePropsAndPicture.ts";
 import { numbersOf } from "./tileState.ts";
 import { useTileWords } from "./tileWords.ts";
@@ -78,8 +78,11 @@ const Face = memo(function Face({ name, label, signs, type, numbers, mark, playa
       type="button"
       onClick={onPress}
       aria-label={label}
-      className={`flex size-full cursor-pointer flex-col gap-[5px] rounded-lg border-2 border-transparent px-[7px] py-1.5 text-left font-table-card table-low:gap-[3px] ${FOCUS_RING} ${playable ? "" : "opacity-70"}`}
-      style={{ background: colors.paper, color: colors.ink, borderColor: playable ? EDGE.usable : undefined }}
+      className={`flex size-full cursor-pointer flex-col gap-[5px] rounded-lg border-2 border-transparent px-[7px] py-1.5 text-left font-table-card table-low:gap-[3px] ${FOCUS_RING}`}
+      style={{
+        background: colors.paper, color: colors.ink,
+        borderColor: playable ? EDGE.usable : undefined, opacity: playable ? undefined : UNPLAYABLE_OPACITY,
+      }}
     >
       <span className={`line-clamp-2 min-h-[30px] flex-none font-semibold [overflow-wrap:anywhere] ${nameType(name, 22)}`}>{name}</span>
       <ManaPips signs={signs === "" ? [] : signs.split(" ")} />

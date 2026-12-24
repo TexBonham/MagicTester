@@ -37,7 +37,7 @@ const GAME = gameStateFactory
   .priority(0);
 const ZONES = { command_zone: [20], exile: [23] };
 
-const show = (gameState: GameState, store: Partial<GameStore> = {}) => {
+const show = (gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) => {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
   return render(<YourHand density="full" />);
 };

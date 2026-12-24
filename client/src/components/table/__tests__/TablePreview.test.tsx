@@ -51,7 +51,7 @@ const aimed = () => stack.build({
   } } } as never,
 });
 
-function show(gameState: GameState, store: Partial<GameStore> = {}) {
+function show(gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
   return render(<TableBoard><TablePreview density="full" /></TableBoard>);
 }
@@ -172,6 +172,23 @@ describe("the card itself", () => {
     show(plain());
     point(TRACKER);
     expect(within(slot()).getByRole("img", { name: "Tireless Tracker" })).toHaveAttribute("src", "/tracker.jpg");
+  });
+
+  it("is the hidden face of the player's own face-down card, and nothing at all of an opponent's", () => {
+    const morph = (id: number, extra: Partial<GameObject>) => gameObjectFactory.creature(2, 2).named("").withId(id).build({
+      face_down: true, face_down_cause: "Morph", ...extra,
+      back_face: { name: "Tireless Tracker", card_types: TRACKER.card_types, keywords: [], abilities: [], color: [], power: 3, toughness: 2, mana_cost: TRACKER.mana_cost },
+    });
+    const mine = morph(30, { display_visible_to_viewer: true }), theirs = morph(31, { name: "Tireless Tracker", owner: 1, controller: 1 });
+    show(gameStateFactory.withPlayers(0, 1).withObjects(mine, theirs).priority(0).build());
+
+    point(mine);
+    expect(title()).toBe("Tireless Tracker");
+    expect(slot()).toHaveTextContent("Whenever a land enters, investigate.");
+    point(theirs);
+    expect(title()).toBe("Morph");
+    expect(slot()).not.toHaveTextContent("Tireless Tracker");
+    expect(slot()).not.toHaveTextContent("investigate");
   });
 
   it("is shown large while the pointer is on it", async () => {
