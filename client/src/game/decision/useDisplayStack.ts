@@ -1,0 +1,86 @@
+import { useTranslation } from "react-i18next";
+
+import type {
+  ObjectId,
+  PlayerId,
+  StackDisplayGroup,
+  StackEntry,
+  StackEntryDisplay,
+} from "../../adapter/types.ts";
+import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
+import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
+import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { stackAbilityLabel, stackController, stackPiles, stackSourceName, stackTargetLabels } from "./stackView.ts";
+
+export type DisplayStackKind =
+  | { type: "Spell" }
+  /** An ability (or old-rules combat damage): its kind in words, and the ability's own text. */
+  | { type: "Ability"; label: string; description: string | undefined };
+
+/** One line of the stack: an entry, or a group of like entries that the engine folds into one. */
+export interface DisplayStackEntry {
+  /** The entry that is drawn, for `data-stack-entry`. */
+  id: ObjectId;
+  /** The card it comes from, for the preview. */
+  sourceId: ObjectId;
+  /** Every entry this line stands for: its length is the count to show. */
+  memberIds: readonly ObjectId[];
+  /** The card's name, in the player's language. */
+  name: string;
+  controller: { id: PlayerId; name: string };
+  kind: DisplayStackKind;
+  /** What it is aimed at, as names. */
+  targets: readonly string[];
+  /** What to send as `ChooseTarget`'s object while this player may choose this line, else `null`. */
+  choice: ObjectId | null;
+}
+
+const EMPTY_STACK: StackEntry[] = [];
+const EMPTY_GROUPS: StackDisplayGroup[] = [];
+const EMPTY_DETAILS: Record<string, StackEntryDisplay> = {};
+
+/**
+ * The stack as a list, the entry that resolves next first. Grouping, names, controllers and targets
+ * are those of the classic stack panel (`stackView.ts`).
+ */
+export function useDisplayStack(): DisplayStackEntry[] {
+  const { t } = useTranslation("game");
+  const playerId = usePlayerId();
+  const canAct = useCanActForWaitingState();
+  const stack = useGameStore((s) => s.gameState?.stack ?? EMPTY_STACK);
+  const groups = useGameStore((s) => s.gameState?.derived?.stack_display_groups ?? EMPTY_GROUPS);
+  const detailsByEntry = useGameStore((s) => s.gameState?.derived?.stack_entry_details ?? EMPTY_DETAILS);
+  const objects = useGameStore((s) => s.gameState?.objects);
+  const waitingFor = useGameStore((s) => s.waitingFor);
+  const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
+  const localizedName = useCardNameLocalizer();
+  // Subscribe for lobby-name updates; the store helper owns display-name fallback.
+  useMultiplayerStore((s) => s.playerNames);
+
+  const choiceIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
+  const { piles } = stackPiles(stack, groups, detailsByEntry, choiceIds, showOwnerPrintings);
+  return piles.map(({ entry, choiceObjectId = entry.id, groupedObjectIds }): DisplayStackEntry => {
+    const details = detailsByEntry[String(entry.id)];
+    const sourceName = stackSourceName(entry, details, objects?.[entry.source_id]);
+    const name = localizedName(sourceName);
+    const controller = stackController(entry, details);
+    return {
+      id: entry.id,
+      sourceId: entry.source_id,
+      memberIds: groupedObjectIds ?? [entry.id],
+      name,
+      controller: { id: controller, name: getPlayerDisplayName(controller, playerId) },
+      kind: entry.kind.type === "Spell" ? { type: "Spell" } : {
+        type: "Ability",
+        label: stackAbilityLabel(entry, details, name, t),
+        description: stackEntryDescription(entry, details, sourceName),
+      },
+      targets: stackTargetLabels(details, playerId),
+      choice: canAct && choiceIds.has(choiceObjectId) ? choiceObjectId : null,
+    };
+  }).reverse();
+}
