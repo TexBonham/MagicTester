@@ -9568,6 +9568,60 @@ pub fn attacker_declaration_pending_for(state: &GameState, obj_id: ObjectId) -> 
         .any(|restriction| team_attacker_eligible(state, obj_id, &gates, &active_team, restriction))
 }
 
+/// `player`'s creatures that `attacker_declaration_pending_for` admits, in
+/// ascending order. `None` when `player`'s side makes no attack declaration any
+/// more this turn.
+pub(crate) fn creatures_that_could_attack(
+    state: &GameState,
+    player: PlayerId,
+) -> Option<Vec<ObjectId>> {
+    let active_team = active_attacking_team(state);
+    let pending = pending_attack_declarations(state);
+    if pending.is_empty() || !active_team.contains(&player) {
+        return None;
+    }
+    let gates = CombatStaticGates::compute(state);
+    Some(creatures_of(state, player, |creature| {
+        pending.iter().any(|restriction| {
+            team_attacker_eligible(state, creature.id, &gates, &active_team, *restriction)
+        })
+    }))
+}
+
+/// `player`'s creatures that a declare-blockers prompt could offer if `player`
+/// were being attacked, in ascending order. Which attackers each of them can
+/// block depends on the attackers.
+pub(crate) fn creatures_that_could_block(state: &GameState, player: PlayerId) -> Vec<ObjectId> {
+    let cant_block = collect_blocker_restriction_statics(state);
+    creatures_of(state, player, |creature| {
+        creature.is_phased_in()
+            && is_potential_blocker(creature)
+            && !blocker_has_cant_block_static_from_precomputed(state, creature.id, &cant_block)
+    })
+}
+
+/// The creatures on the battlefield under `player`'s control that pass `test`,
+/// in ascending order.
+fn creatures_of(
+    state: &GameState,
+    player: PlayerId,
+    test: impl Fn(&GameObject) -> bool,
+) -> Vec<ObjectId> {
+    let mut ids: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| {
+            object.controller == player
+                && object.card_types.core_types.contains(&CoreType::Creature)
+                && test(object)
+        })
+        .map(|object| object.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// CR 508.1a + CR 805.10a: eligible attacker ids for the whole attacking team,
 /// applying every creature-level restriction `get_valid_attacker_ids` applies,
 /// but keyed to team membership rather than the literal active player.
@@ -13609,6 +13663,14 @@ pub fn next_defending_player_to_declare_blockers(state: &GameState) -> Option<Pl
         .find(|player| !declared.contains(player))
 }
 
+/// Whether a permanent is ready to block, before any effect that forbids it: an
+/// untapped creature without decayed.
+fn is_potential_blocker(object: &GameObject) -> bool {
+    object.card_types.core_types.contains(&CoreType::Creature)
+        && !object.tapped
+        && !object.has_keyword(&Keyword::Decayed)
+}
+
 /// Return the IDs of all creatures that could legally be assigned as blockers.
 /// A creature is a valid blocker if it's an untapped creature controlled by a defending player
 /// (any player being attacked in the current combat).
@@ -13640,11 +13702,7 @@ pub fn get_valid_blocker_ids(state: &GameState) -> Vec<ObjectId> {
         .iter()
         .filter_map(|id| {
             let obj = state.objects.get(id)?;
-            if defending_players.contains(&obj.controller)
-                && obj.card_types.core_types.contains(&CoreType::Creature)
-                && !obj.tapped
-                && !obj.has_keyword(&Keyword::Decayed)
-            {
+            if defending_players.contains(&obj.controller) && is_potential_blocker(obj) {
                 Some(*id)
             } else {
                 None
