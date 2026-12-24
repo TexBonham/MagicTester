@@ -15,6 +15,7 @@
  * a user-initiated change. Subsequent reads return the (now persisted)
  * repaired form straight from localStorage with no side effect.
  */
+import type { GameFormat } from "../adapter/types";
 import { isCommanderEntryArray, repairParsedDeck, type ParsedDeck } from "./deckParser";
 import {
   captureSavedDeck,
@@ -29,6 +30,7 @@ import {
 import { withSavedDeckLibraryOrSkip } from "./savedDeckTransaction";
 import { withStorageWatchSuppressed } from "./cloudSync/storageWatcher";
 import { projectSavedDeckSpecialSlots } from "./savedDeckProjection";
+import { resolveCommander } from "./commanderResolution";
 import {
   applyCanonicalNames,
   canonicalNameMap,
@@ -104,8 +106,25 @@ export function migrateSavedDecks(): void {
 }
 
 /**
+ * `deck` with its names replaced and, when it has no commander, the one the engine infers: an
+ * import of an unmarked list cannot recognize a commander whose name the card data does not know.
+ */
+async function withCanonicalNames(
+  deck: ParsedDeck & Record<string, unknown>,
+  renamed: ReadonlyMap<string, string>,
+): Promise<ParsedDeck> {
+  const canonical = applyCanonicalNames(deck, renamed);
+  if (canonical.commander?.length) return canonical;
+  const resolved = typeof deck.format === "string"
+    ? await resolveCommander(canonical, deck.format as GameFormat)
+    : await resolveCommander(canonical);
+  return resolved.commander?.length ? resolved : canonical;
+}
+
+/**
  * Rewrite saved decks' card names to the engine's canonical spelling. Needs
- * the loaded card database, so `App.tsx` runs it once the card data is ready.
+ * the loaded card database, so `App.tsx` runs it once the card data is ready,
+ * on every start: newer card data can know names that older data did not.
  * Feed-owned decks are skipped: feed sync rewrites them from the feed.
  * A deck is written only if it still holds what was read before the engine
  * call, under the saved-deck library lock and, like `migrateSavedDecks`,
@@ -134,12 +153,12 @@ export async function canonicalizeSavedDeckNames(): Promise<void> {
       return [{ snapshot, deck }];
     });
   const renamed = await canonicalNameMap(saved.flatMap(({ deck }) => deckCardNames(deck)));
-  const rewrites = saved
+  const rewrites = await Promise.all(saved
     .filter(({ deck }) => deckCardNames(deck).some((name) => renamed.has(name)))
-    .map(({ snapshot, deck }) => ({
+    .map(async ({ snapshot, deck }) => ({
       snapshot,
-      raw: JSON.stringify({ ...deck, ...applyCanonicalNames(deck, renamed) }),
-    }));
+      raw: JSON.stringify({ ...deck, ...await withCanonicalNames(deck, renamed) }),
+    })));
   if (rewrites.length === 0) return;
   await withSavedDeckLibraryOrSkip((txn) => {
     const written: SavedDeckRewrite[] = [];

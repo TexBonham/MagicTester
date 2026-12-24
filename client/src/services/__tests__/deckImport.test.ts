@@ -54,6 +54,26 @@ describe("deckImport", () => {
       expect((await parseImportedDeck("4 lightning bolt\n20 Mountain")).main).toEqual(PLAIN_ROWS);
     });
 
+    it("stores the real cards for alternate names, on the printing that has the name", async () => {
+      const realNames: Record<string, string> = {
+        "Miku, Song of the People": "Trostani, Selesnya's Voice", "Bag End": "Horizon Canopy", "Cascade of Song": "Halo Fountain",
+      };
+      mocks.canonicalCardNames.mockImplementation(async (names: string[]) => names.map((name) => realNames[name] ?? name));
+      const deck = await parseImportedDeck([
+        "Commander", "1 Miku, Song of the People (SLD) 2429 *F*", "",
+        "Deck", "1 Bag End (LTC) 366", "1 Cascade of Song (SLD) 2431 *F*", "1 Horizon Canopy (LTC) 366", "1 Horizon Canopy (FUT) 177", "95 Forest",
+      ].join("\n"));
+      expect(deck.commander).toEqual([
+        { name: "Trostani, Selesnya's Voice", sourcePrinting: { setCode: "sld", collectorNumber: "2429" }, finishIntent: "foil" },
+      ]);
+      expect(deck.main).toEqual([
+        { name: "Horizon Canopy", count: 2, sourcePrinting: { setCode: "ltc", collectorNumber: "366" } },
+        { name: "Halo Fountain", count: 1, sourcePrinting: { setCode: "sld", collectorNumber: "2431" }, finishIntent: "foil" },
+        { name: "Horizon Canopy", count: 1, sourcePrinting: { setCode: "fut", collectorNumber: "177" } },
+        { name: "Forest", count: 95 },
+      ]);
+    });
+
     it("marks the commander the engine infers for an unmarked list", async () => {
       mocks.inferCommander.mockResolvedValue(ATRAXA);
       const deck = await parseImportedDeck(`1 ${ATRAXA}\n99 Plains`);

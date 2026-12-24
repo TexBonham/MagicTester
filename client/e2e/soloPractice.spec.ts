@@ -360,6 +360,54 @@ test("names an unsupported card before the start, and Play anyway starts the gam
   expect(Object.values(state.objects).filter(({ name, owner }) => owner === PLAYER && name === "Planar Nexus")).toHaveLength(1);
 });
 
+test.describe("a deck under the names printed on alternate-art cards", () => {
+  test.skip(!process.env.SOLO_APP_CARDS, "Only the solo download is built with card data.");
+  const REAL_NAMES = ["Halo Fountain", "Horizon Canopy", "Trostani, Selesnya's Voice"];
+
+  test("is imported as the real cards and starts with its commander", async ({ page }) => {
+    await openHome(page);
+    await chooseDeck(page, "Miku", [
+      "Commander", "1 Miku, Song of the People (SLD) 2429", "",
+      "Deck", "1 Bag End (LTC) 366", "1 Cascade of Song (SLD) 2431", "49 Forest", "48 Plains",
+    ].join("\n"));
+    await expect(page.getByRole("button", { name: "Start Practice", exact: true })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.getByText(/(isn|aren)'t in the card list/)).toHaveCount(0);
+
+    const state = await startSolo(page, 1);
+
+    const inCommandZone = Object.values(state.objects).filter(({ owner, zone }) => owner === PLAYER && zone === "Command");
+    expect(inCommandZone.map(({ name }) => name)).toEqual(["Trostani, Selesnya's Voice"]);
+    expect(deck(state)).toHaveLength(100);
+    expect(deck(state).filter((name) => name !== "Forest" && name !== "Plains")).toEqual(REAL_NAMES);
+  });
+
+  test("is repaired where an older download saved it, commander included", async ({ page }) => {
+    await openHome(page);
+    const key = "phase-deck:Older";
+    await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({
+      // An unmarked list, as the import left it: it could not tell that Miku can be the commander.
+      main: [
+        { count: 1, name: "Miku, Song of the People", sourcePrinting: { setCode: "sld", collectorNumber: "2429" } },
+        { count: 1, name: "Bag End", sourcePrinting: { setCode: "ltc", collectorNumber: "366" } },
+        { count: 1, name: "Cascade of Song", sourcePrinting: { setCode: "sld", collectorNumber: "2431" } },
+        { count: 97, name: "Forest" },
+      ],
+      sideboard: [],
+    })), key);
+
+    await page.reload();
+
+    await expect.poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key), { timeout: 60_000 }).toMatchObject({
+      main: [
+        { count: 1, name: "Horizon Canopy", sourcePrinting: { setCode: "ltc", collectorNumber: "366" } },
+        { count: 1, name: "Halo Fountain", sourcePrinting: { setCode: "sld", collectorNumber: "2431" } },
+        { count: 97, name: "Forest" },
+      ],
+      commander: [{ name: "Trostani, Selesnya's Voice", sourcePrinting: { setCode: "sld", collectorNumber: "2429" } }],
+    });
+  });
+});
+
 /** The board's Solo menu; each layout of the board has its own chip for it. */
 async function chooseInSoloMenu(page: Page, item: string) {
   await page.getByRole("button", { name: "Solo", exact: true }).filter({ visible: true }).click();

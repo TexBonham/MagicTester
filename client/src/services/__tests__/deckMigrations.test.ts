@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   canonicalCardNames: vi.fn(),
+  query: vi.fn(),
 }));
 
 vi.mock("../../adapter/wasm-adapter", () => ({
-  getSharedAdapter: () => ({ canonicalCardNames: mocks.canonicalCardNames }),
+  getSharedAdapter: () => ({ canonicalCardNames: mocks.canonicalCardNames, query: mocks.query }),
 }));
 
 import { canonicalizeSavedDeckNames, migrateSavedDecks } from "../deckMigrations";
@@ -28,6 +29,7 @@ function renameTo(map: Record<string, string | null>) {
 beforeEach(() => {
   localStorage.clear();
   mocks.canonicalCardNames.mockReset();
+  mocks.query.mockReset().mockResolvedValue(null);
 });
 
 describe("migrateSavedDecks — bare-slash names", () => {
@@ -363,5 +365,63 @@ describe("canonicalizeSavedDeckNames", () => {
     expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Null")).toBe(nullRaw);
     expect(localStorage.getItem(STORAGE_KEY_PREFIX + "MissingSideboard")).toBe(missingSideboardRaw);
     expect(localStorage.getItem(STORAGE_KEY_PREFIX + "CommanderString")).toBe(commanderStringRaw);
+  });
+});
+
+describe("canonicalizeSavedDeckNames — decks saved under alternate card names", () => {
+  const TROSTANI = "Trostani, Selesnya's Voice";
+  const REAL_NAMES = {
+    "Bag End": "Horizon Canopy", "Horizon Canopy": "Horizon Canopy",
+    "Cascade of Song": "Halo Fountain", "Miku, Song of the People": TROSTANI, [TROSTANI]: TROSTANI, "Forest": "Forest",
+  };
+  const miku = { name: "Miku, Song of the People", sourcePrinting: { setCode: "sld", collectorNumber: "2429" }, finishIntent: "foil" };
+  const bagEnd = { count: 1, name: "Bag End", sourcePrinting: { setCode: "ltc", collectorNumber: "366" } };
+  const cascade = { count: 1, name: "Cascade of Song", sourcePrinting: { setCode: "sld", collectorNumber: "2431" }, finishIntent: "foil" };
+  const forests = { count: 97, name: "Forest" };
+  const key = STORAGE_KEY_PREFIX + "mikutoken";
+  const save = (deck: object) => localStorage.setItem(key, JSON.stringify(deck));
+  const saved = () => JSON.parse(localStorage.getItem(key)!);
+
+  it("repairs them once the card data knows the names, although an earlier start did not", async () => {
+    save({ main: [bagEnd, cascade, forests], sideboard: [], commander: [miku] });
+    const raw = localStorage.getItem(key);
+    mocks.canonicalCardNames.mockImplementation(renameTo({ Forest: "Forest" }));
+    migrateSavedDecks();
+    await canonicalizeSavedDeckNames();
+    expect(localStorage.getItem(key)).toBe(raw);
+
+    // The next download, in the same browser.
+    mocks.canonicalCardNames.mockImplementation(renameTo(REAL_NAMES));
+    migrateSavedDecks();
+    await canonicalizeSavedDeckNames();
+
+    expect(saved().commander).toEqual([{ ...miku, name: TROSTANI }]);
+    expect(saved().main).toEqual([{ ...bagEnd, name: "Horizon Canopy" }, { ...cascade, name: "Halo Fountain" }, forests]);
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it("marks the commander that the import could not recognize by its alternate name", async () => {
+    const { name, ...printing } = miku;
+    save({ main: [{ count: 1, name, ...printing }, bagEnd, cascade, forests], sideboard: [] });
+    mocks.canonicalCardNames.mockImplementation(renameTo(REAL_NAMES));
+    mocks.query.mockResolvedValue(TROSTANI);
+
+    await canonicalizeSavedDeckNames();
+
+    expect(mocks.query).toHaveBeenCalledExactlyOnceWith("inferCommander", [
+      { name: TROSTANI, count: 1 }, { name: "Horizon Canopy", count: 1 }, { name: "Halo Fountain", count: 1 }, { name: "Forest", count: 97 },
+    ]);
+    expect(saved().commander).toEqual([{ ...miku, name: TROSTANI }]);
+    expect(saved().main).toEqual([{ ...bagEnd, name: "Horizon Canopy" }, { ...cascade, name: "Halo Fountain" }, forests]);
+  });
+
+  it("asks for a commander under the deck's own format, and keeps the deck unmarked without one", async () => {
+    save({ main: [bagEnd, forests], sideboard: [], format: "Modern" });
+    mocks.canonicalCardNames.mockImplementation(renameTo(REAL_NAMES));
+
+    await canonicalizeSavedDeckNames();
+
+    expect(mocks.query).toHaveBeenCalledExactlyOnceWith("inferCommander", expect.any(Array), "Modern");
+    expect(saved()).toEqual({ main: [{ ...bagEnd, name: "Horizon Canopy" }, forests], sideboard: [], format: "Modern" });
   });
 });
