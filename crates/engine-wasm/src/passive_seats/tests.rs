@@ -10,7 +10,9 @@ use engine::game::combat::AttackTarget;
 use engine::game::derived_views::derive_views;
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::game::scheduled_events::resolve_events;
-use engine::types::game_state::{ActionDisposition, CastPaymentMode};
+use engine::types::game_state::{
+    ActionDisposition, AutoPassRequest, CastPaymentMode, FirstPass, TurnBoundary,
+};
 use engine::types::log::GameLogEntry;
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::{PhaseStop, PhaseStopScope};
@@ -605,6 +607,202 @@ fn hands_the_player_their_own_turn_after_a_phase_stop_in_their_draw_step() {
     applied(PlayerPasses::WhereRecommended);
     let now = live();
     assert_eq!((now.active_player, now.phase), (P0, Phase::PreCombatMain));
+}
+
+/// "End turn" while the player's own spell is on the stack, as the raw request
+/// and as the bound one of "Fewer stops": the spell resolves, and the turn ends
+/// without asking the player again. A plain pass does ask them, because they
+/// hold an instant that they can cast.
+#[test]
+fn end_turn_over_the_players_own_spell_lets_it_resolve_and_ends_the_turn() {
+    let pass = || act(GameAction::PassPriority);
+    let request = || {
+        act(GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: FirstPass::Unconditional,
+            },
+        })
+    };
+    let bound_request = || {
+        let submission = derive_views(&live(), Some(P0))
+            .pass_turn_submission
+            .expect("the engine offers it at the player's window");
+        let submitted = submit_interaction_inner(P0, submission, None);
+        assert!(matches!(submitted, Ok(Ok(_))), "{submitted:?}");
+    };
+    let presses: [(&str, &dyn Fn(), bool); 3] = [
+        ("a pass", &pass, false),
+        ("the request", &request, true),
+        ("the bound request", &bound_request, true),
+    ];
+    for (name, press, ends_the_turn) in presses {
+        let mut scenario = idle_table();
+        scenario.at_phase(Phase::PreCombatMain);
+        let bear = scenario
+            .add_creature_to_hand(P0, "Bear", 2, 2)
+            .with_mana_cost(ManaCost::zero())
+            .id();
+        scenario
+            .add_spell_to_hand_from_oracle(P0, "Spark", true, "Spark deals 1 damage to any target.")
+            .with_mana_cost(ManaCost::zero());
+        let state = game(scenario);
+        let card_id = state.objects[&bear].card_id;
+        install(&state);
+        act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        });
+        assert_eq!(stack_ids(&live()), [bear], "{name}");
+
+        press();
+        applied(PlayerPasses::WhereRecommended);
+        assert_eq!(live().objects[&bear].zone, Zone::Battlefield, "{name}");
+
+        let next = call(PlayerPasses::WhereRecommended);
+        if ends_the_turn {
+            let AiProposalSubmission::Applied { result } = next else {
+                panic!("{name}: the player is asked again: {next:?}");
+            };
+            assert_eq!(turns_started(&result.events).first(), Some(&P1), "{name}");
+        } else {
+            assert!(
+                matches!(
+                    next,
+                    AiProposalSubmission::Stale {
+                        reason: "nothing_to_play"
+                    }
+                ),
+                "reach: {name} leaves the player in their main phase: {next:?}"
+            );
+        }
+    }
+}
+
+/// The player's idle table at the end of their first turn, with a creature and
+/// an enchantment, and two events that are both due after it.
+fn table_with_two_events(enchantment: &str, oracle_text: &str) -> (GameState, [ObjectId; 2]) {
+    let db = CardDatabase::from_integration_fixture_typing_faces_on_read()
+        .expect("the committed card fixture is present");
+    let mut scenario = idle_table();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let enchantment = scenario
+        .add_enchantment_from_oracle(P0, enchantment, oracle_text)
+        .id();
+    let mut state = game(scenario);
+    let events = ["Wrath of God", "Naturalize"].map(|card| ScheduledEventRequest {
+        after_turn: 1,
+        card: card.to_string(),
+        aim: EventAim::BestTarget,
+        timing: EventTiming::OwnTurn,
+    });
+    state.players[0].turns_taken = 1;
+    state.scheduled_events = resolve_events(&db, &events).into_iter().collect();
+    (state, [bear, enchantment])
+}
+
+fn spells_cast(events: &[GameEvent]) -> Vec<(PlayerId, ObjectId)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::SpellCast {
+                controller,
+                object_id,
+                ..
+            } => Some((*controller, *object_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Play up to the spell of event `index`, check that the call ends at it and
+/// that the game then waits for the player, and pass for them, so that it
+/// resolves. Returns who cast it.
+fn see_event(index: usize) -> PlayerId {
+    let result = applied(PlayerPasses::WhereRecommended);
+    let board = live();
+    let EventStage::Played { caster, card, .. } = board.scheduled_events[index].stage else {
+        panic!("not cast: {:?}", board.scheduled_events);
+    };
+    assert_eq!(spells_cast(&result.events), [(caster, card)]);
+    assert_eq!(stack_ids(&board), [card]);
+
+    let passes = applied(PlayerPasses::WhereRecommended);
+    assert_eq!(spells_cast(&passes.events), []);
+    let window = live();
+    assert_eq!(window.waiting_for, WaitingFor::Priority { player: P0 });
+    assert_eq!(stack_ids(&window), [card]);
+    assert!(!legal_actions_result_for_viewer(&window, P0).auto_pass_recommended);
+    assert!(matches!(
+        call(PlayerPasses::WhereRecommended),
+        AiProposalSubmission::Stale {
+            reason: "nothing_to_play"
+        }
+    ));
+
+    act(GameAction::PassPriority);
+    assert!(live().stack.is_empty());
+    caster
+}
+
+/// Nothing more is cast up to the player's next main phase.
+fn nothing_comes_before_the_players_turn() {
+    let rest = applied(PlayerPasses::WhereRecommended);
+    let now = live();
+    assert_eq!((now.active_player, now.phase), (P0, Phase::PreCombatMain));
+    assert_eq!(spells_cast(&rest.events), []);
+}
+
+#[test]
+fn two_events_of_one_turn_are_cast_in_order_and_each_waits_for_the_player() {
+    let (state, [bear, anthem]) =
+        table_with_two_events("Glorious Anthem", "Creatures you control get +1/+1.");
+    install(&state);
+    act(GameAction::PassPriority);
+
+    assert_eq!(see_event(0), P1);
+    let wiped = live();
+    assert_eq!(wiped.objects[&bear].zone, Zone::Graveyard);
+    assert_eq!(wiped.objects[&anthem].zone, Zone::Battlefield);
+
+    assert_eq!(see_event(1), P1);
+    let now = live();
+    assert_eq!(now.objects[&anthem].zone, Zone::Graveyard);
+    assert_eq!((now.active_player, now.phase), (P1, Phase::PreCombatMain));
+    nothing_comes_before_the_players_turn();
+}
+
+/// The first opponent's one spell of the turn is the first event, so the next
+/// opponent casts the second one, in its own turn.
+#[test]
+fn the_next_opponent_casts_an_event_that_the_first_one_cannot() {
+    let (state, [bear, law]) = table_with_two_events(
+        "Rule of Law",
+        "Each player can't cast more than one spell each turn.",
+    );
+    install(&state);
+    act(GameAction::PassPriority);
+
+    assert_eq!(see_event(0), P1);
+    let wiped = live();
+    assert_eq!(wiped.objects[&bear].zone, Zone::Graveyard);
+    assert_eq!(wiped.objects[&law].zone, Zone::Battlefield);
+    assert_eq!(wiped.active_player, P1);
+    assert_eq!(
+        wiped.scheduled_events[1].stage,
+        EventStage::Waiting {
+            last_tried_turn: Some(wiped.turn_number)
+        },
+        "reach: the first opponent could not cast it"
+    );
+
+    assert_eq!(see_event(1), P2);
+    let now = live();
+    assert_eq!(now.objects[&law].zone, Zone::Graveyard);
+    assert_eq!((now.active_player, now.phase), (P2, Phase::PreCombatMain));
+    nothing_comes_before_the_players_turn();
 }
 
 /// The player attacks with a first striker and another creature, and has
