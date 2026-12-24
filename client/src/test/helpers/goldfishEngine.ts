@@ -142,10 +142,12 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
   let live = initial;
   let revision = 0;
   let passesEverywhere = false;
+  let offered: GameAction[] = [];
   const scripted: Rules[] = [];
 
   /** A pass is recommended on Auto-pass, and wherever the player has nothing to decide: with a spell on the stack, or off their turn. */
   const legalResult = (state: GameState): LegalActionsResult => buildLegalActionsResult({
+    actions: offered,
     autoPassRecommended: state.priority_player === HUMAN && (passesEverywhere || state.stack.length > 0
       || state.active_player !== HUMAN || state.priority_passing_modes?.[HUMAN] === "AutoPass"),
   });
@@ -241,6 +243,8 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     mutateLocal,
     /** The next action does this instead of what the rules say. */
     scriptNext: (rules: Rules) => { scripted.push(rules); },
+    /** From the next board on, these are the player's legal actions. */
+    offer: (...actions: GameAction[]) => { offered = actions; },
     /** From the next board on, a pass is recommended at every decision, as after the player gives up their stops. */
     recommendPassEverywhere: () => { passesEverywhere = true; },
     /** The game the engine holds, whatever the store shows. */

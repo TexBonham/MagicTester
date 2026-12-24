@@ -9,7 +9,7 @@ import { clearAutomaticPassHolds, isAutomaticPassHeld } from "./automaticPassHol
 import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptOwnedStateRehydrate, attemptStateRehydrate, handleOwnedLocalEngineFailure, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
-import { director } from "../animation/director";
+import { director, type DirectorInput } from "../animation/director";
 import { skipsDrawMotion } from "../animation/cardFlightTiming";
 import { commitPresentationTail, discardPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
@@ -64,6 +64,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
+import { isQuickPace, playWithinQuickWait, renewQuickWait } from "./quickWait";
 import { isLibraryLook, isUndoable, sawHiddenCards } from "./undoPolicy";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
@@ -584,6 +585,34 @@ function isStandingLocalAction(action: DispatchCommand): boolean {
     || action.type === "SetReplacementAutoChoice";
 }
 
+/** What the player sends that decides nothing in the game: settings, the order of the hand, and reports of a touch or a saying. */
+const NO_DECISION: ReadonlySet<DispatchCommand["type"]> = new Set<DispatchCommand["type"]>([
+  "SetPhaseStops", "SetPriorityPassingMode", "SetPriorityYield", "SetMayTriggerAutoChoice", "SetReplacementAutoChoice",
+  "SetTriggerOrderTemplate", "ReorderHand", "UnAction", "SayPhrase",
+]);
+
+/** Whether this is a click or key of the player's that decides something, not a step the app takes: an automatic pass, or another seat's play. */
+function isPlayerDecision(
+  { action, actor, automated, proposal }: Pick<PendingLocalAction, "action" | "actor" | "automated" | "proposal">,
+): boolean {
+  return !automated && !proposal && actor === getPlayerId() && !NO_DECISION.has(action.type);
+}
+
+/**
+ * Show one action's steps and wait for them. The player never waits for this: a decision of theirs ends
+ * what plays (`admitAction`), and one that is queued already is not kept behind steps still to be shown.
+ * In both cases every sound is heard, and the board that follows is the finished one.
+ */
+async function present(input: DirectorInput): Promise<void> {
+  if (pendingQueue.some((entry) => entry.kind === "local" && isPlayerDecision(entry))) {
+    await director.play({ ...input, limit: { fitMs: 0, endMs: 0 } });
+  } else if (isQuickPace(useGameStore.getState().soloPractice)) {
+    await playWithinQuickWait(input.state.stack.length, (limit) => director.play({ ...input, limit }));
+  } else {
+    await director.play(input);
+  }
+}
+
 /** A queued action selected at a position whose publication was refused. */
 function selectedPositionRefused(next: PendingLocalAction): boolean {
   const selected = next.selection?.position;
@@ -773,6 +802,7 @@ async function runAction(
     throw error;
   };
   if (!isDispatchContextCurrent(generation, session)) return lost();
+  if (isPlayerDecision({ action, actor, automated, proposal })) renewQuickWait();
   const { adapter, gameState, gameMode } = useGameStore.getState();
   if (!adapter || !gameState) {
     debugLog("processAction called with no adapter or gameState");
@@ -1105,7 +1135,7 @@ async function runAction(
   //    before the last beat of this action), plays each beat's SFX when that
   //    beat starts, and handles speed 0 and a hidden tab by queueing nothing.
   if (steps.length > 0) {
-    await director.play({
+    await present({
       steps, snapshotSeq: snapshotResult.seq, state: newState,
       legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
     });
@@ -1299,7 +1329,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
  * Standalone dispatch function with snapshot-animate-update flow.
  *
  * Flow per dispatch:
- * 1. Mutex gate — queue if already animating
+ * 1. Mutex gate — queue if already animating; a decision of the player's ends the animations
  * 2. Capture snapshot of all card positions
  * 3. Call WASM via adapter.submitAction
  * 4. Normalize events into AnimationSteps
@@ -1417,6 +1447,9 @@ async function admitAction(
         automated,
       );
     }
+    // The player's decision waits only for the engine and the finished board, not for animations: it
+    // ends what plays, whether it is queued or a duplicate. The board commits after this returns.
+    if (isPlayerDecision({ action: submittedAction, actor, automated, proposal })) director.finish();
     // Same action + same actor + same prompt is a duplicate. A changed prompt
     // is a new decision even when the payload is structurally identical. An
     // Un-card touch is an event, not a decision: each one is its own instance,
@@ -1583,6 +1616,9 @@ export async function dispatchInteraction(
     return { status: "stale" };
   }
 
+  // An answer is a decision like those of `admitAction`, although it goes to the engine at once.
+  director.finish();
+  renewQuickWait();
   const generation = dispatchGeneration;
   const session: BoundGameSession = { adapter, generation: gameSessionGeneration };
   // The claim the request is sent under: a lost-state report that outlives a
@@ -1777,7 +1813,7 @@ async function processRemoteUpdateInner(
   // 4. Play animations through the Director (the one clock, paced by speed ×
   //    stack pressure on this remote path too).
   if (steps.length > 0) {
-    await director.play({
+    await present({
       steps, snapshotSeq: snapshot.seq, state, legalActionsByObject: snapshot.legalResult.legalActionsByObject,
     });
   }

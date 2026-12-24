@@ -1,3 +1,4 @@
+import type { GameState } from "../../adapter/types";
 import { getPlayerId } from "../../hooks/usePlayerId";
 import { effectivePriorityPassingMode } from "../../stores/effectivePriorityPassingMode";
 import { useGameStore } from "../../stores/gameStore";
@@ -9,6 +10,7 @@ import { currentPass, needsBoundPass } from "../../viewmodel/passAdmission";
 import { shouldAutoPass } from "../autoPass";
 import { isAutomaticPassHeld } from "../automaticPassHold";
 import { dispatchAction } from "../dispatch";
+import { isQuickPace } from "../quickWait";
 import { createAIController, type AISeatBinding } from "./aiController";
 import { createStaleStateWatchdog } from "../staleStateWatchdog";
 import type { OpponentController } from "./types";
@@ -40,6 +42,12 @@ export interface GameLoopController {
  * looping, and the failure has been reported each time.
  */
 const MAX_AUTO_PASS_ATTEMPTS = 3;
+
+/** Whether the next thing to resolve is a triggered ability of the player's own. */
+function resolvesOwnTrigger({ stack }: GameState): boolean {
+  const next = stack.at(-1);
+  return next?.kind.type === "TriggeredAbility" && next.controller === getPlayerId();
+}
 
 export function createGameLoopController(config: GameLoopConfig): GameLoopController {
   // Publish the AI seat bindings to the store so telemetry `game_end` can
@@ -148,13 +156,17 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
     const { gameState, soloPractice } = useGameStore.getState();
     const stackLen = gameState?.stack?.length ?? 0;
     const speed = usePreferencesStore.getState().animationSpeedMultiplier;
-    // A do-nothing opponent's turn has nothing to watch between its phases, and
-    // there are up to three such turns in a row. Which windows are passed at all
-    // is decided above, by the engine and the player's settings, as ever.
-    const watched = !(soloPractice && gameState && gameState.active_player !== getPlayerId());
-    const beat = Math.max(atLeast, watched ? Math.round(
+    // In solo practice the beat falls away where there is nothing to watch in it.
+    // A do-nothing opponent's turn has nothing between its phases, and there are up
+    // to three such turns in a row. The player's own triggers show what they do as
+    // each resolves. And at the quick pace the short wait after an action is for
+    // what it causes, not for pauses. Which windows are passed at all is decided
+    // above, by the engine and the player's settings, as ever.
+    const unwatched = soloPractice && gameState !== null && (isQuickPace(soloPractice)
+      || gameState.active_player !== getPlayerId() || resolvesOwnTrigger(gameState));
+    const beat = Math.max(atLeast, unwatched ? 0 : Math.round(
       AUTO_PASS_BEAT_MS * pressureMultiplier(effectiveStackPressure(stackLen)) * speed,
-    ) : 0);
+    ));
     autoPassTimeout = setTimeout(() => {
       autoPassTimeout = null;
       if (!active) return;

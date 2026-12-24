@@ -39,6 +39,7 @@ import {
   PACING_MAX,
   PACING_MIN,
   PACING_STEP,
+  hasDefaultPacing,
   type PacingCategory,
   type VfxQuality,
 } from "../../animation/types.ts";
@@ -1604,11 +1605,7 @@ function PacingSection({
   resetPacing: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const allAtDefault =
-    Math.abs(animationSpeedMultiplier - ANIMATION_SPEED_DEFAULT) < 1e-9 &&
-    PACING_CATEGORIES.every(
-      (c) => Math.abs(pacingMultipliers[c] - PACING_DEFAULT) < 1e-9,
-    );
+  const allAtDefault = hasDefaultPacing({ animationSpeedMultiplier, pacingMultipliers });
 
   return (
     <section className="rounded-[20px] border border-white/10 bg-black/18 p-4 shadow-[0_18px_54px_rgba(0,0,0,0.18)] backdrop-blur-md sm:p-5">

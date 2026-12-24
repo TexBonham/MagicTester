@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameState, WaitingFor } from "../../../adapter/types";
+import type { GameState, StackEntry, WaitingFor } from "../../../adapter/types";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory";
 import { buildGameState, buildPlayers, buildPriorityWaitingFor, buildStackEntry } from "../../../test/factories/gameStateFactory";
 
@@ -43,6 +43,7 @@ vi.mock("../../../stores/gameStore", () => ({
 }));
 
 let animationSpeedMultiplier = 1.0;
+const pacingMultipliers = { effects: 1, combat: 1, banners: 1 };
 let fullControl = false;
 
 vi.mock("../../../stores/preferencesStore", () => ({
@@ -50,6 +51,7 @@ vi.mock("../../../stores/preferencesStore", () => ({
     getState: () => ({
       aiSeats: [],
       animationSpeedMultiplier,
+      pacingMultipliers,
       priorityPassingMode: fullControl ? "FullControl" : "Standard",
     }),
   },
@@ -262,17 +264,32 @@ describe("gameLoopController auto-pass authorization", () => {
   });
 
   // Up to three do-nothing opponents give the player a window in every phase of their turns.
+  // At the default pace nothing is held up between the player's own passes either; a player who set a pace keeps it.
   it.each([
-    ["at once on an opponent's turn in solo practice", true, 1, 0],
-    ["after the beat on the player's own turn in solo practice", true, 0, 200],
-    ["after the beat on an opponent's turn in any other game", false, 1, 200],
-  ])("passes %s", async (_when, soloPractice, activePlayer, beat) => {
+    ["at once on an opponent's turn in solo practice", { solo: true, active: 1 }, 0],
+    ["at once on an opponent's turn in solo practice at a pace of the player's", { solo: true, active: 1, speed: 0.5 }, 0],
+    ["at once on the player's own turn in solo practice", { solo: true, active: 0 }, 0],
+    ["after the beat on the player's own turn in solo practice at a pace of theirs", { solo: true, active: 0, speed: 0.5 }, 100],
+    ["at once while the player's own trigger resolves, at any pace", { solo: true, active: 0, speed: 2, trigger: 0 }, 0],
+    ["after the beat while an opponent's trigger resolves, at a pace of the player's", { solo: true, active: 0, speed: 2, trigger: 1 }, 400],
+    ["after the beat on an opponent's turn in any other game", { solo: false, active: 1 }, 200],
+    ["after the beat while the player's own trigger resolves in any other game", { solo: false, active: 0, trigger: 0 }, 200],
+  ] as [string, { solo: boolean; active: number; speed?: number; trigger?: number }, number][])(
+    "passes %s", async (_when, { solo, active, speed = 1, trigger }, beat) => {
+    animationSpeedMultiplier = speed;
     const waitingFor = priority(0);
     storeState = {
       waitingFor,
-      gameState: { ...stateFor(waitingFor, 0), active_player: activePlayer },
+      gameState: {
+        ...stateFor(waitingFor, 0),
+        active_player: active,
+        stack: trigger === undefined ? [] : [
+          buildStackEntry({ controller: 1 - trigger }),
+          buildStackEntry({ controller: trigger, kind: { type: "TriggeredAbility", data: { source_id: 1, ability: { targets: [] } } } } as Partial<StackEntry>),
+        ],
+      },
       autoPassRecommended: true,
-      soloPractice,
+      soloPractice: solo,
     };
     const controller = createGameLoopController({ mode: "local" });
 
