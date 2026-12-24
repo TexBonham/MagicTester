@@ -14,6 +14,7 @@ import { cpus } from "node:os";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { GameState, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
 import { installProbe, setupCalls, timeAction, untilQuiet, type Goal } from "./soloSpeedProbe";
+import { profile } from "./soloSpeedProfile";
 import { measure, type Measured, type Results } from "./soloSpeedTable";
 
 const APP = process.env.SPEED_APP ?? "app";
@@ -262,8 +263,9 @@ async function tapLands(page: Page) {
     const id = Number(await card.getAttribute("data-permanent-card"));
     await time({ kind: "tapped", id }, () => card.click());
     taps += 1;
-  }, 5);
-  for (; taps > 0; taps -= 1) {
+  });
+  // A problem on the way reloads the page, and a reloaded page has nothing to take back.
+  for (; taps > 0 && await page.locator("[data-undo-button]").isVisible(); taps -= 1) {
     await takeBack(page, "an untapped land", (now) => inMain(now) && named(now, "Forest").filter(({ tapped }) => tapped).length === taps - 1);
   }
 }
@@ -320,7 +322,7 @@ test.afterEach(async ({ page }) => {
     turn: state.turn_number, active: state.active_player, phase: state.phase, waitingFor: state.waiting_for.type,
     stack: state.stack.length, permanents: mine(state).length, hand: state.players[PLAYER].hand.map((id) => state.objects[id].name),
   };
-  await test.info().attach("game", { body: JSON.stringify({ errors: pageErrors.slice(-5), game }), contentType: "application/json" });
+  await test.info().attach("game", { body: JSON.stringify({ problems, errors: pageErrors.slice(-5), game }), contentType: "application/json" });
 });
 
 /** What loading takes, in the page as it was opened last. */
@@ -328,7 +330,8 @@ async function keepSetup(page: Page) {
   for (const { type, started, done } of await setupCalls(page)) setup[type] ??= done - started;
 }
 
-test("a long game", async ({ page }) => {
+/** The player's board, after a turn in which most of his Scute Swarms were tapped. */
+async function longGame(page: Page) {
   await startGame(page);
   await keepSetup(page);
   await inDebugPanel(page, async (panel) => {
@@ -343,6 +346,10 @@ test("a long game", async ({ page }) => {
     await elvesAndOmnath(page, panel);
     await createCards(page, panel, "Grizzly Bears", "Hand", 1);
   });
+}
+
+test("a long game", async ({ page }) => {
+  await longGame(page);
   for (const multiplier of [1, 0] as const) {
     await setSpeed(page, multiplier);
     await page.screenshot({ path: test.info().outputPath(`board-${multiplier}.png`) });
@@ -383,4 +390,28 @@ test("a land drop", async ({ page }) => {
     await playLand(page, "play a land with 6 Scute Swarms", 6);
   }
   expect(problems).toEqual([]);
+});
+
+test("a profile", async ({ page, browser }) => {
+  test.skip(!process.env.SPEED_PROFILE, "Tells something only of a build that keeps its functions' names.");
+  await longGame(page);
+  // The page and the engine are compiled again, for speed, when they have run for a while.
+  await castCreature(page);
+
+  const under = async (name: string, act: () => Promise<unknown>) => {
+    const lines = await profile(browser, page, name, act);
+    mkdirSync("speed-results", { recursive: true });
+    writeFileSync(`speed-results/profile-${name.replaceAll(" ", "-")}-${APP}.txt`, lines.join("\n"));
+  };
+  const forests = named((await savedGame(page))!, "Forest").map(({ id }) => id);
+  await under("tap lands", async () => {
+    for (const _ of forests.slice(0, 3)) {
+      const untapped = page.locator(forests.map((id) => `[data-permanent-card="${id}"]:not([data-tap-angle])`).join(",")).first();
+      await timeAction(page, { kind: "tapped", id: Number(await untapped.getAttribute("data-permanent-card")) }, () => untapped.click());
+    }
+  });
+  const bears = inHand((await savedGame(page))!, "Grizzly Bears");
+  const cast = await playFromHand(page, bears);
+  await under("cast a creature", () => timeAction(page, { kind: "onBattlefield", id: bears }, cast, "dblclick"));
+  await under("pass the turn", () => timeAction(page, NEXT_MAIN, () => page.getByRole("button", { name: "End turn", exact: true }).click()));
 });

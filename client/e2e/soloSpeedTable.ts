@@ -1,5 +1,5 @@
 // Where the time of an action went, and the tables of it: `node e2e/soloSpeedTable.ts <folder>` prints them from the
-// results that soloSpeed.spec.ts wrote there, for the run's summary and as annotations.
+// results that soloSpeed.spec.ts wrote there, for the run's summary and as annotations. For a text file it prints that.
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -188,8 +188,19 @@ export function annotate(title: string, lines: string[]): void {
   flush();
 }
 
-function main(folder: string): void {
+function print(markdown: string[]): void {
   const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) appendFileSync(summary, `${markdown.join("\n")}\n`);
+  else process.stdout.write(`${markdown.join("\n")}\n`);
+}
+
+function main(folder: string): void {
+  if (folder.endsWith(".txt")) {
+    const text = readFileSync(folder, "utf8");
+    annotate(basename(folder, ".txt"), text.split("\n"));
+    print(["```", text, "```"]);
+    return;
+  }
   const markdown: string[] = [];
   for (const file of readdirSync(folder).filter((name) => name.endsWith(".json")).sort()) {
     const { title, head, lines, note } = table(JSON.parse(readFileSync(join(folder, file), "utf8")) as Results);
@@ -201,8 +212,7 @@ function main(folder: string): void {
     ...SHARES.map((share) => `- **${share}**: ${MEANING[share]}`),
     "- **first**: the first of its kind after the page was loaded, not counted. **after**: the engine's worker went on for so long",
   );
-  if (summary) appendFileSync(summary, `${markdown.join("\n")}\n`);
-  else process.stdout.write(`${markdown.join("\n")}\n`);
+  print(markdown);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv[2]);
