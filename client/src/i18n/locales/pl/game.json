@@ -1466,7 +1466,7 @@
     "menu": "Solo",
     "yourDeck": "Twoja talia",
     "opponents": "Przeciwnicy",
-    "opponentsNote": "Co turę zagrywają jeden ląd, nie robią nic więcej i zaczynają z {{life}} punktami życia.",
+    "opponentsNote": "Co turę zagrywają jeden ląd, poza zdarzeniami poniżej nie robią nic więcej i zaczynają z {{life}} punktami życia.",
     "events": {
       "title": "Zdarzenia (opcjonalnie)",
       "afterTurn": "Po mojej turze",

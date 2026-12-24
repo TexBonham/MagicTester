@@ -37,7 +37,9 @@ describe("SoloPracticePanel", () => {
     renderPanel();
 
     expect(screen.getByText("Goblins")).toBeInTheDocument();
-    expect(screen.getByText(/do nothing else/)).toHaveTextContent("40 life");
+    expect(screen.getByText(
+      "They play a land each turn, do nothing else except the events below, and start at 40 life.",
+    )).toBeInTheDocument();
   });
 
   it("starts against one opponent unless another count is picked", async () => {

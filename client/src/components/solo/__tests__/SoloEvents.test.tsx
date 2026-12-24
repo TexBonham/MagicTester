@@ -254,6 +254,8 @@ describe("the check of an event's card", () => {
 
     expect(start()).toBeDisabled();
     expect(start()).toHaveTextContent("Checking cards…");
+    await waitFor(() => expect(engine.query).toHaveBeenCalled());
+    expect(start()).toBeDisabled();
     answer("Ready");
     await waitFor(() => expect(start()).toBeEnabled());
   });

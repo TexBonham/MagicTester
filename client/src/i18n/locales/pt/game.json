@@ -1466,7 +1466,7 @@
     "menu": "Solo",
     "yourDeck": "Seu deck",
     "opponents": "Oponentes",
-    "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada e começam com {{life}} pontos de vida.",
+    "opponentsNote": "Eles jogam um terreno por turno, não fazem mais nada além dos eventos abaixo e começam com {{life}} pontos de vida.",
     "events": {
       "title": "Eventos (opcional)",
       "afterTurn": "Depois do meu turno",

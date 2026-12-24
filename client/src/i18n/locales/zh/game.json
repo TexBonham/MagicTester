@@ -1868,7 +1868,7 @@
     "menu": "单人",
     "yourDeck": "你的套牌",
     "opponents": "对手数量",
-    "opponentsNote": "对手每回合使用一张地牌，除此之外什么都不做，起始生命为 {{life}}。",
+    "opponentsNote": "对手每回合使用一张地牌，除下方的事件外不做其他任何事，起始生命为 {{life}}。",
     "events": {
       "title": "事件（可选）",
       "afterTurn": "在我的第几个回合后",

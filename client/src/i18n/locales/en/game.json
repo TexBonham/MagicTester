@@ -1507,7 +1507,7 @@
     "menu": "Solo",
     "yourDeck": "Your deck",
     "opponents": "Opponents",
-    "opponentsNote": "They play a land each turn, do nothing else, and start at {{life}} life.",
+    "opponentsNote": "They play a land each turn, do nothing else except the events below, and start at {{life}} life.",
     "events": {
       "title": "Events (optional)",
       "afterTurn": "After my turn",

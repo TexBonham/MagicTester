@@ -1466,7 +1466,7 @@
     "menu": "Solo",
     "yourDeck": "Dein Deck",
     "opponents": "Gegner",
-    "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun sonst nichts und beginnen mit {{life}} Lebenspunkten.",
+    "opponentsNote": "Sie spielen in jedem ihrer Züge ein Land, tun außer den Ereignissen unten sonst nichts und beginnen mit {{life}} Lebenspunkten.",
     "events": {
       "title": "Ereignisse (optional)",
       "afterTurn": "Nach meinem Zug",

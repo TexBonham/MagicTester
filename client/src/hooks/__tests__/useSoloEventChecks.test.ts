@@ -51,6 +51,7 @@ describe("useSoloEventChecks", () => {
       name === "Rath of God" ? new Promise((resolve) => { answerFirst = resolve; }) : Promise.resolve("Ready"));
 
     const { result, rerender } = checksOf("Rath of God");
+    await waitFor(() => expect(engine.query).toHaveBeenCalled());
     rerender({ events: naming("Wrath of God") });
     await waitFor(() => expect(result.current).toEqual(["Ready"]));
     await act(async () => answerFirst("Unknown"));
@@ -64,5 +65,44 @@ describe("useSoloEventChecks", () => {
     const { result } = checksOf("Wrath of God");
 
     await waitFor(() => expect(result.current).toEqual(["Failed"]));
+  });
+
+  describe("while the player types", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("asks only about the name that is left alone, and reports nothing before", async () => {
+      engine.query.mockImplementation(async (_, name) => (name === "Wrath" ? "Ready" : "Unknown"));
+      const { result, rerender } = checksOf("W");
+      const seen: string[] = [];
+      for (const typed of ["Wr", "Wra", "Wrat", "Wrath"]) {
+        await pass(250);
+        seen.push(...result.current);
+        rerender({ events: naming(typed) });
+        seen.push(...result.current);
+      }
+      await pass(299);
+
+      expect(engine.query).not.toHaveBeenCalled();
+      expect(new Set([...seen, ...result.current])).toEqual(new Set(["Checking"]));
+
+      await pass(1);
+      expect(engine.query.mock.calls).toEqual([["checkScheduledEventCard", "Wrath"]]);
+      expect(result.current).toEqual(["Ready"]);
+    });
+
+    it("asks again after a failed check, at the next change of the list", async () => {
+      engine.query.mockRejectedValueOnce(new Error("engine lost"));
+      const { result, rerender } = checksOf("Wrath of God");
+      await pass(300);
+      expect(result.current).toEqual(["Failed"]);
+
+      rerender({ events: naming("Wrath of God", "Naturalize") });
+      await pass(300);
+
+      expect(result.current).toEqual(["Ready", "Ready"]);
+    });
   });
 });

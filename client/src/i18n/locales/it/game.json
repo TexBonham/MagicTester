@@ -1466,7 +1466,7 @@
     "menu": "Solo",
     "yourDeck": "Il tuo mazzo",
     "opponents": "Avversari",
-    "opponentsNote": "Giocano una terra ogni turno, non fanno altro e iniziano con {{life}} punti vita.",
+    "opponentsNote": "Giocano una terra ogni turno, non fanno altro a parte gli eventi qui sotto e iniziano con {{life}} punti vita.",
     "events": {
       "title": "Eventi (facoltativi)",
       "afterTurn": "Dopo il mio turno",

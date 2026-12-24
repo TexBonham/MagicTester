@@ -1466,7 +1466,7 @@
     "menu": "Solo",
     "yourDeck": "Votre deck",
     "opponents": "Adversaires",
-    "opponentsNote": "Ils posent un terrain à chaque tour, ne font rien d'autre et commencent à {{life}} points de vie.",
+    "opponentsNote": "Ils posent un terrain à chaque tour, ne font rien d'autre que les événements ci-dessous et commencent à {{life}} points de vie.",
     "events": {
       "title": "Événements (facultatif)",
       "afterTurn": "Après mon tour",
