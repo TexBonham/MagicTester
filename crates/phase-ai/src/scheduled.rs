@@ -13,6 +13,7 @@ use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{CastOfferKind, GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::player::PlayerId;
 use engine::types::scheduled_event::{EventAim, EventFace, EventStage, EventTiming};
 
@@ -233,14 +234,18 @@ fn accepted(
         .map(|candidate| candidate.action.clone())
 }
 
-/// All modes at once, if the card allows it and none of them has a target.
+/// All modes at once, if the card allows it, none of them has a target and the
+/// event pays for all.
 fn every_mode(
     state: &GameState,
     contract: &AiDecisionContract,
     event: &EventCast,
 ) -> Option<GameAction> {
     let reach = mode_reach(state, event.card);
-    if reach.is_empty() || reach.iter().any(|reach| *reach != Reach::Untargeted) {
+    if reach.is_empty()
+        || reach.iter().any(|reach| *reach != Reach::Untargeted)
+        || pays_for_one_mode(state, event.card)
+    {
         return None;
     }
     accepted(state, contract, |action| {
@@ -358,6 +363,17 @@ fn has_the_target_it_pays_for(state: &GameState, card: ObjectId) -> bool {
             .is_some_and(|object| object.strive_cost.is_some())
 }
 
+/// Whether each mode of the spell after the first costs more (Escalate). As with
+/// targets, the event pays for one.
+fn pays_for_one_mode(state: &GameState, card: ObjectId) -> bool {
+    state.objects.get(&card).is_some_and(|object| {
+        object
+            .keywords
+            .iter()
+            .any(|keyword| matches!(keyword, Keyword::Escalate(_)))
+    })
+}
+
 /// What an event leaves to the Medium bot: useful modes, and answers that go
 /// through with the spell. Taking the spell back, or choosing none of its modes,
 /// stays only if the engine accepts nothing else: without any answer the game
@@ -386,7 +402,7 @@ fn open_answers(state: &GameState, contract: &AiDecisionContract) -> AiDecisionC
 /// Drop the choices with more modes that can't hit what the event of `card` is
 /// aimed at than the card forces, usually none. An event about the commander or
 /// about the spell it answers also needs a mode that can hit it, if the card has
-/// one.
+/// one, and so does an event that pays for a single mode.
 fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<CandidateAction>) {
     let reach = mode_reach(state, card);
     let modes = |candidate: &CandidateAction, wanted: Reach| match &candidate.action {
@@ -401,7 +417,14 @@ fn retain_useful_modes(state: &GameState, card: ObjectId, candidates: &mut Vec<C
     let has_one_mark = event_of(state, card).is_some_and(|event| {
         event.aim == EventAim::Commander || event.timing == EventTiming::InResponse
     });
-    if has_one_mark && reach.contains(&Reach::Hits) {
+    let has_one_mode = pays_for_one_mode(state, card);
+    if has_one_mode {
+        candidates.retain(|candidate| match &candidate.action {
+            GameAction::SelectModes { indices } => indices.len() <= 1,
+            _ => true,
+        });
+    }
+    if (has_one_mark || has_one_mode) && reach.contains(&Reach::Hits) {
         candidates.retain(|candidate| modes(candidate, Reach::Hits) != Some(0));
     }
     let fewest = candidates
@@ -968,15 +991,24 @@ mod tests {
         assert_eq!(zone(&runner, buried), Zone::Exile);
     }
 
-    /// The game at the choice of the event's modes, the choices the engine offers and those the
-    /// Medium bot may take. The commander shares the player's side with a Colossal Dreadmaw;
-    /// the opponent has Grizzly Bears.
+    /// The commander shares the player's side with a Colossal Dreadmaw; the opponent has
+    /// Grizzly Bears.
     fn at_the_modes(card: &str, aim: EventAim) -> (GameRunner, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let mut scenario = table();
         scenario.with_life(P0, 4);
         scenario.add_creature(P0, "Captain", 2, 2).commander();
         permanent(&mut scenario, P0, "Colossal Dreadmaw");
         permanent(&mut scenario, P1, "Grizzly Bears");
+        at_the_modes_on(scenario, card, aim)
+    }
+
+    /// The game at the choice of the event's modes, the choices the engine offers and those the
+    /// Medium bot may take.
+    fn at_the_modes_on(
+        scenario: GameScenario,
+        card: &str,
+        aim: EventAim,
+    ) -> (GameRunner, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let mut runner = start(scenario, 1, card, aim);
         play_until(&mut runner, |state| {
             matches!(state.waiting_for, WaitingFor::ModeChoice { .. })
@@ -1055,6 +1087,36 @@ mod tests {
         assert!(issued.contains(&Vec::new()));
         assert!(!open.contains(&Vec::new()));
         assert_eq!(open.len(), issued.len() - 1, "every other choice stays");
+    }
+
+    /// "Choose one or more", and each one after the first costs {G} more. The event brings the mana
+    /// for one, and the opponent has no lands. Collective Resistance destroys an artifact or an
+    /// enchantment, or protects a creature.
+    #[test]
+    fn it_takes_one_mode_if_the_others_cost_more() {
+        let mut scenario = table();
+        let ring = permanent(&mut scenario, P0, "Sol Ring");
+        let tithe = permanent(&mut scenario, P0, "Smothering Tithe");
+        permanent(&mut scenario, P1, "Grizzly Bears");
+        let (mut runner, issued, open) =
+            at_the_modes_on(scenario, "Collective Resistance", EventAim::BestTarget);
+        assert!(issued.contains(&vec![0, 1]), "{issued:?}");
+        assert_eq!(open, [[0], [1]]);
+
+        let_it_resolve(&mut runner);
+        let destroyed = [ring, tithe].map(|id| zone(&runner, id) == Zone::Graveyard);
+        assert!(destroyed[0] != destroyed[1], "{destroyed:?}");
+    }
+
+    /// Borrowed Grace: both modes are for the caster's creatures and have no target, and the
+    /// second one costs {1}{W} more.
+    #[test]
+    fn it_does_not_take_every_mode_if_the_others_cost_more() {
+        let (mut runner, issued, open) = at_the_modes("Borrowed Grace", EventAim::BestTarget);
+        assert!(issued.contains(&vec![0, 1]), "{issued:?}");
+        assert_eq!(open, [[0], [1]]);
+        let_it_resolve(&mut runner);
+        assert_eq!(floating_mana(&runner), 0);
     }
 
     /// Stomp and Malice are the other half of their cards. The Mountains make both halves of

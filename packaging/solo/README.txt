@@ -1,7 +1,8 @@
 MTG SOLO SIMULATOR
 
 Play your own Commander decks against one to three opponents who only play
-lands. It runs on this computer, in your web browser.
+lands, unless you add events (see below). It runs on this computer, in your web
+browser.
 
 
 START
