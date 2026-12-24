@@ -15,10 +15,13 @@ import { selectPriorityMode } from "../../stores/effectivePriorityPassingMode";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { newCardGestureHoldOwner, useUiStore } from "../../stores/uiStore";
-import { BEARS, FOREST_IN_HAND, HUMAN, LIBRARY, OPPONENT, goldfishEngine } from "../../test/helpers/goldfishEngine";
+import { useAnimationStore } from "../../stores/animationStore";
+import { buildStackEntry, waitingForFactory } from "../../test/factories/gameStateFactory";
+import { BEARS, CRYSTAL_BALL, FOREST_IN_HAND, HUMAN, LIBRARY, OPPONENT, goldfishEngine } from "../../test/helpers/goldfishEngine";
+import { resetStackThroughput } from "../../utils/stackThroughput";
 import { holdAutomaticPass } from "../automaticPassHold";
 import { createGameLoopController, type GameLoopController } from "../controllers/gameLoopController";
-import { abandonPendingDispatches, dispatchAction, undoLastAction } from "../dispatch";
+import { abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, isDispatchIdle, undoLastAction } from "../dispatch";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../services/gamePersistence")>(),
@@ -33,6 +36,7 @@ const GAME = "solo-game";
 const PLAY_FOREST: GameAction = { type: "PlayLand", data: { object_id: FOREST_IN_HAND, card_id: FOREST_IN_HAND } };
 const CAST_BEARS: GameAction = { type: "CastSpell", data: { object_id: BEARS, card_id: BEARS, targets: [] } };
 const PASS: GameAction = { type: "PassPriority" };
+const USE_CRYSTAL_BALL: GameAction = { type: "ActivateAbility", data: { source_id: CRYSTAL_BALL, ability_index: 0 } };
 
 let engine: ReturnType<typeof goldfishEngine>;
 let loop: GameLoopController | undefined;
@@ -73,6 +77,7 @@ const MY_NEXT_TURN = { turn_number: 5, active_player: HUMAN, priority_player: HU
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
+  resetStackThroughput();
   vi.mocked(saveOwnedLocalGame).mockClear();
   usePreferencesStore.setState({ animationSpeedMultiplier: 1, priorityPassingMode: "Standard", phaseStops: [] });
   abandonPendingDispatches();
@@ -213,6 +218,104 @@ describe("the player's windows during such a call", () => {
     expect(order.indexOf("SetPriorityPassingMode")).toBeLessThan(order.indexOf("seats"));
     // Auto-pass lasts until the player's next turn.
     expect(board()).toMatchObject(MY_NEXT_TURN);
+  });
+});
+
+describe("showing what such a call has played", () => {
+  /** Ten steps to show, six seconds of them at the ordinary pace. */
+  const tenSteps = Array.from({ length: 5 }, (_, index): GameEvent[] => [
+    { type: "LifeChanged", data: { player_id: OPPONENT, amount: -1 } },
+    { type: "Transformed", data: { object_id: index } },
+  ]).flat();
+  const turnStarts = (player_id: number, turn_number: number): GameEvent => ({ type: "TurnStarted", data: { player_id, turn_number } });
+  const priorityTo = (player: number) => ({ priority_player: player, waiting_for: waitingForFactory.priority(player).build() });
+  const triggered = buildStackEntry({ id: 100, source_id: CRYSTAL_BALL, controller: HUMAN });
+
+  /** The next call changes the game like this, and causes these events. */
+  function nextCall(changes: Partial<GameState>, events: GameEvent[]): void {
+    engine.passiveSeats.mockImplementationOnce(() => {
+      engine.become((state) => ({ ...state, ...changes }));
+      return { status: "applied", result: { events, log_entries: [] } };
+    });
+  }
+  /** The next call plays the opponent's turn, up to the player's own. */
+  const callToMyTurn = () => nextCall(
+    { ...MY_NEXT_TURN, ...priorityTo(HUMAN) }, [turnStarts(OPPONENT, 4), ...tenSteps, turnStarts(HUMAN, 5)],
+  );
+
+  /** The turn numbers of the boards shown from now on. */
+  function boardsShown(): number[] {
+    const turns: number[] = [];
+    useGameStore.subscribe(({ gameState }, previous) => {
+      if (gameState && gameState !== previous.gameState) turns.push(gameState.turn_number);
+    });
+    return turns;
+  }
+
+  it("takes half a second at most for a whole round, however many calls it needs", async () => {
+    await startGame();
+    // The player's trigger goes on the stack in the opponent's turn, resolves, and the turn goes on.
+    nextCall({ stack: [triggered], ...priorityTo(HUMAN) }, tenSteps);
+    nextCall({ stack: [], ...priorityTo(OPPONENT) }, tenSteps);
+    callToMyTurn();
+    await dispatchAction(PASS);
+    sent();
+
+    let elapsed = 0;
+    for (; !(isDispatchIdle() && board().turn_number === 5) && elapsed < 30_000; elapsed += 5) await wait(5);
+
+    expect(sent()).toEqual(["seats", "seats", "seats"]);
+    expect(elapsed).toBeLessThanOrEqual(500);
+    expect(elapsed).toBeGreaterThan(200);
+    expect(useGameStore.getState().eventHistory.filter(({ type }) => type === "Transformed")).toHaveLength(15);
+  });
+
+  it("ends with a click, which is then carried out on the board after the call, and once where it is a double click", async () => {
+    await startGame();
+    engine.offer(USE_CRYSTAL_BALL);
+    await dispatchAction(PASS);
+    callToMyTurn();
+    const announced = vi.spyOn(useUiStore.getState(), "flashTurnBanner");
+    await wait(20);
+    expect(useAnimationStore.getState().activeStep).not.toBeNull();
+    expect(board().turn_number).toBe(4);
+    sent();
+    const turns = boardsShown();
+
+    const click = dispatchActionWithOutcome(USE_CRYSTAL_BALL);
+    await wait(0);
+    await expect(click).resolves.toEqual({ status: "applied" });
+    expect(turns).toEqual([5, 5]);
+    expect(announced.mock.calls.map(([, , mine]) => mine)).toEqual([true]);
+
+    await wait(100);
+    await expect(dispatchActionWithOutcome(USE_CRYSTAL_BALL)).resolves.toEqual({ status: "superseded", cause: "duplicate" });
+    expect(sent()).toEqual(["ActivateAbility"]);
+  });
+
+  it.each([
+    ["is carried out there", [USE_CRYSTAL_BALL], { status: "applied" }, ["ActivateAbility"]],
+    ["is dropped where that no longer allows it", [], { status: "superseded", cause: "queue-dropped" }, []],
+  ])("a click while the engine is still at work on it waits for the board after the call, and %s", async (_what, offered, outcome, actions) => {
+    await startGame();
+    engine.offer(...offered);
+    await dispatchAction(PASS);
+    callToMyTurn();
+    const finish = engine.keepBusy();
+    await wait(0);
+    expect(sent()).toContain("seats");
+
+    const clicks = [dispatchActionWithOutcome(USE_CRYSTAL_BALL), dispatchActionWithOutcome(USE_CRYSTAL_BALL)];
+    await wait(1_000);
+    expect(sent()).toEqual([]);
+    expect(board().turn_number).toBe(4);
+
+    finish();
+    await wait(0);
+    // The player has clicked: the ten steps are not waited for.
+    expect(board().turn_number).toBe(5);
+    await expect(Promise.all(clicks)).resolves.toEqual([outcome, { status: "superseded", cause: "duplicate" }]);
+    expect(sent()).toEqual(actions);
   });
 });
 
