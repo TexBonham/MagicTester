@@ -124,7 +124,9 @@ describe("director", () => {
     expect(useAnimationStore.getState().queue).toEqual([]);
 
     await vi.runAllTimersAsync();
-    expect(sfx.mock.calls.map(([effects]) => effects)).toEqual(steps.map(({ effects }) => effects));
+    // One call for all that sounds at one moment, so that equal sounds are one.
+    expect(sfx.mock.calls.map(([effects]) => effects))
+      .toEqual([steps[0].effects, [...steps[1].effects, ...steps[2].effects]]);
   });
 
   it("finish() sounds the active step's draws still to fly, and its hit still to land, once", async () => {

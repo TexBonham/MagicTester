@@ -49,7 +49,7 @@ export interface Director {
   play(input: DirectorInput): Promise<void>;
   /** End the current beat now, or settle the whole queue at once. Skipped beats play no SFX. */
   skip(scope: "block" | "all"): void;
-  /** End what still plays, as Instant would have shown it: every sound still to come is heard now, in order. */
+  /** End what still plays. Every sound still to come is heard now, in order, each kind once. */
   finish(): void;
   /**
    * Apply the one pace presentation runs at: speed preference × stack pressure.
@@ -481,10 +481,10 @@ function finish(): void {
   const unheard = [
     { ...activeStep, effects: activeStep.effects.filter((effect) => landings.isPending(effect)) },
     ...queue,
-  ].filter(({ runId, effects }) => runId !== undefined && effects.length > 0);
+  ].flatMap(({ runId, effects }) => (runId === undefined ? [] : effects));
   cancelPresentationTails();
   useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
-  for (const { effects } of unheard) audioManager.playSfxForStep(effects);
+  audioManager.playSfxForStep(unheard);
 }
 
 // An abandoned action never commits, so its flights must not wait for it.
