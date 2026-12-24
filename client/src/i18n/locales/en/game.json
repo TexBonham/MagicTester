@@ -1531,6 +1531,15 @@
         "failed": "This card couldn't be checked. It may not work correctly."
       }
     },
+    "eventList": {
+      "title": "Events",
+      "ownTurn": "This is your turn {{turn}}",
+      "beforeFirstTurn": "Your first turn is still to come",
+      "event": "After your turn {{turn}}: {{card}}",
+      "waiting": "Waiting",
+      "retrying": "Couldn't be cast yet, tries again",
+      "played": "Cast after your turn {{turn}}"
+    },
     "start": "Start Practice",
     "checkingCards": "Checking cards…",
     "playAnyway": "Play anyway",

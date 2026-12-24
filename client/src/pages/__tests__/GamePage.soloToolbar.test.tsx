@@ -16,7 +16,8 @@ import { getGameStore } from "../../services/gamePersistenceStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { keepSoloDeck, soloOpponentSeats } from "../../services/soloPractice.ts";
+import { saveSoloEvents, type SoloEvent } from "../../services/soloEvents.ts";
+import { keepSoloDeck, keepSoloEvents, soloOpponentSeats } from "../../services/soloPractice.ts";
 import { useAppNotificationStore } from "../../stores/appToastStore.ts";
 import { UNDECLARED_COMBO } from "../../types/bracketEstimate.ts";
 import { ACTIVE_DECK_KEY, STORAGE_KEY_PREFIX } from "../../constants/storage.ts";
@@ -68,6 +69,12 @@ const DEALT: LaunchDeckSnapshot = {
   presentation: {},
 };
 const ACTIVE_NOW = { main: [{ name: "Mountain", count: 99 }], sideboard: [], commander: ["Krenko, Mob Boss"] };
+/** The events a game was started with, and those the setup page lists by now. */
+const EVENTS: SoloEvent[] = [
+  { kind: "removeCommander", afterTurn: 4, card: "Path to Exile" },
+  { kind: "boardWipe", afterTurn: 7, card: "Wrath of God" },
+];
+const LISTED_NOW: SoloEvent[] = [{ kind: "destroyArtifactOrEnchantment", afterTurn: 2, card: "Naturalize" }];
 
 let route: ReturnType<typeof useLocation>;
 function RouteProbe() {
@@ -175,6 +182,31 @@ describe("GamePage solo toolbar", () => {
     }
 
     expect(new Set(ids).size).toBe(4);
+  });
+
+  it("starts again with the events of this game, whatever the setup page lists by now", async () => {
+    await openGame(CHOOSING_HANDS);
+    keepSoloEvents(oldGame, EVENTS);
+    saveSoloEvents(LISTED_NOW);
+    const ids = [oldGame];
+
+    for (let press = 0; press < 2; press += 1) {
+      await shuffleOpeningHand();
+      ids.push(await newGameId(ids.at(-1)));
+      expect(route.state.soloEvents).toEqual(EVENTS);
+      expect(loadActiveGame()).toMatchObject({ id: ids.at(-1), soloEvents: EVENTS, launchDeck: DEALT });
+    }
+  });
+
+  it("gives a game without events none, whatever the setup page lists by now", async () => {
+    await openGame(CHOOSING_HANDS);
+    saveSoloEvents(LISTED_NOW);
+
+    await shuffleOpeningHand();
+
+    await newGameId();
+    expect(route.state).not.toHaveProperty("soloEvents");
+    expect(loadActiveGame()).not.toHaveProperty("soloEvents");
   });
 
   it("asks first once the game is under way", async () => {

@@ -1892,6 +1892,15 @@
         "failed": "无法检查这张牌。它可能无法正常运作。"
       }
     },
+    "eventList": {
+      "title": "事件",
+      "ownTurn": "这是你的第 {{turn}} 个回合",
+      "beforeFirstTurn": "你的第一个回合还没到",
+      "event": "在你的第 {{turn}} 个回合后：{{card}}",
+      "waiting": "等待中",
+      "retrying": "尚未能施放，会再次尝试",
+      "played": "已在你的第 {{turn}} 个回合后施放"
+    },
     "start": "开始练习",
     "checkingCards": "正在检查套牌中的牌…",
     "playAnyway": "仍然开始",

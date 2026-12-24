@@ -16,7 +16,10 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 
 /** Engine card exports that the repository already holds, and the opponents' commander, which it does not. */
 function cardDatabase(): Record<string, unknown> {
-  const wanted = ["forest", "island", "isamaru, hound of konda", "mountain", "plains", "planar nexus", "swamp"];
+  const wanted = [
+    "forest", "island", "isamaru, hound of konda", "mountain", "plains", "planar nexus", "swamp",
+    "swords to plowshares", "wrath of god",
+  ];
   const cards = JSON.parse(read("./soloPractice.cards.json")) as Record<string, unknown>;
   for (const letter of new Set(wanted.map((name) => name[0]))) {
     for (const line of read(`../../crates/engine/tests/fixtures/integration_cards/${letter}.jsonl`).trim().split("\n")) {
@@ -34,6 +37,7 @@ const CARD_DATA = /\/card-data(-[0-9a-f]{16})?\.json$/;
 const DOGS = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains";
 const DOGS_WITH_UNSUPPORTED = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n1 Planar Nexus\n98 Plains";
 const PLAYER = 0;
+const COMMANDER = "Isamaru, Hound of Konda";
 
 async function openHome(page: Page, animationSpeedMultiplier = 0) {
   await page.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort());
@@ -65,10 +69,22 @@ async function chooseDeck(page: Page, name: string, list: string) {
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
 }
 
+/** Add an event on the setup page. The app fills in the card for what happens. */
+async function addEvent(page: Page, whatHappens: string, afterTurn: number) {
+  await page.getByRole("button", { name: "Add event", exact: true }).click();
+  const row = page.getByRole("list", { name: "Events (optional)" }).getByRole("listitem").last();
+  await row.getByRole("spinbutton", { name: "After my turn" }).fill(String(afterTurn));
+  await row.getByRole("button", { name: "What happens" }).click();
+  await page.getByRole("option", { name: whatHappens, exact: true }).click();
+}
+
 const gameId = (page: Page) => new URL(page.url()).pathname.split("/").at(-1)!;
 
 /** The turns of three opponents come before the player's next one, on a runner that draws without a graphics card. */
 const MY_TURN = 180_000;
+
+/** The engine's own list of the scheduled events: a save has it, the state that the app reads does not. */
+type SavedEvents = { scheduled_events?: { stage: { type: "Waiting" | "Dealt" | "Played" } }[] };
 
 /**
  * The engine's own record of a game, as the app last saved it, and of that only `part` where one is given: a whole
@@ -89,15 +105,26 @@ async function readSave(page: Page, id: string, part?: "moment"): Promise<unknow
     };
     const state = (await promise)?.state;
     if (!state || !part) return state;
-    const { turn_number, active_player, phase, waiting_for } = state;
-    return { turn_number, active_player, phase, waiting_for, permanents: state.battlefield.length };
+    const { turn_number, active_player, phase, waiting_for, scheduled_events = [] } = state as typeof state & SavedEvents;
+    return {
+      turn_number, active_player, phase, waiting_for,
+      permanents: state.battlefield.length,
+      stack: state.stack.map(({ source_id }) => state.objects[source_id]?.name ?? "a card that is gone"),
+      events: scheduled_events.map(({ stage }) => stage.type),
+    };
   }, { key: `phase-game:${id}`, part });
 }
 
 const savedGame = (page: Page, id = gameId(page)) => readSave(page, id) as Promise<GameState | undefined>;
 
 /** What to wait for in the game on screen. */
-type Moment = Pick<GameState, "turn_number" | "active_player" | "phase" | "waiting_for"> & { permanents: number };
+type Moment = Pick<GameState, "turn_number" | "active_player" | "phase" | "waiting_for"> & {
+  permanents: number;
+  /** The names of the cards on the stack. */
+  stack: string[];
+  /** How far each scheduled event has come, in the order of the list. */
+  events: string[];
+};
 const moment = (page: Page) => readSave(page, gameId(page), "moment") as Promise<Moment | undefined>;
 
 const opponentIds = (state: GameState) => state.players.map(({ id }) => id).filter((id) => id !== PLAYER);
@@ -202,6 +229,14 @@ async function playLand(page: Page) {
   }
 }
 
+/** Play a land and cast the commander with it, on the player's first turn. */
+async function castCommander(page: Page) {
+  await playLand(page);
+  await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
+  await expect.poll(async () => permanents((await savedGame(page))!, PLAYER).map(({ name }) => name).sort())
+    .toEqual([COMMANDER, "Plains"]);
+}
+
 async function endTurn(page: Page): Promise<GameState> {
   const { turn_number } = (await moment(page))!;
   await page.getByRole("button", { name: "End turn", exact: true }).click();
@@ -214,10 +249,7 @@ test("plays a land and a spell, takes the spell back, and passes three turns", a
   let state = await startSolo(page, 1);
   const turnsBefore = opponentBoards(state)[0].lands;
 
-  await playLand(page);
-  await page.getByTitle(/^Cast Isamaru, Hound of Konda/).dblclick();
-  await expect.poll(async () => permanents((await savedGame(page))!, PLAYER).map(({ name }) => name).sort())
-    .toEqual(["Isamaru, Hound of Konda", "Plains"]);
+  await castCommander(page);
 
   await undo(page).click();
   await expect.poll(async () => permanents((await savedGame(page))!, PLAYER).map(({ name, tapped }) => ({ name, tapped })))
@@ -476,6 +508,123 @@ test("New shuffle keeps the game's own deck after another deck was made active",
   const second = await myMainPhase(page);
   expect.soft(deck(second)).toEqual(deck(first));
   expect(deck(second)).not.toContain("Planar Nexus");
+});
+
+/** Compare the Events list of the Solo menu: the player's own turn, and each event with what the app says about it. */
+async function expectEvents(page: Page, ownTurn: number, events: [event: string, status: string][]) {
+  await chooseInSoloMenu(page, "Events");
+  const dialog = page.getByRole("dialog", { name: "Events", exact: true });
+  await expect.soft(dialog).toContainText(`This is your turn ${ownTurn}`);
+  await expect.soft(dialog.getByRole("listitem")).toHaveText(events.map((texts) => texts.join("")));
+  await dialog.getByRole("button", { name: "Close Events", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/**
+ * End the turn and give the game where it next waits for the player: at a spell of an opponent, at a question, or at
+ * their own main phase. Nothing in between is waited for, as the opponents' turns can pass without a save.
+ */
+async function endTurnUntilStop(page: Page): Promise<Moment> {
+  const { turn_number } = (await moment(page))!;
+  await page.getByRole("button", { name: "End turn", exact: true }).click();
+  let stop: Moment | undefined;
+  await expect.poll(async () => {
+    const now = await moment(page);
+    if (!now || (now.waiting_for.data as { player?: number } | undefined)?.player !== PLAYER) return false;
+    const passesByItself = now.waiting_for.type === "Priority" && now.stack.length === 0
+      && !(isMyMainPhase(now) && now.turn_number > turn_number);
+    if (!passesByItself) stop = now;
+    return stop !== undefined;
+  }, { message: "the game stops at a spell or at the player's next turn", timeout: MY_TURN, intervals: [250] }).toBe(true);
+  return stop!;
+}
+
+/** End the turn, after which the game's only event is due, and let the `card` take the commander from the battlefield. */
+async function loseCommanderTo(page: Page, card: string) {
+  const { turn_number } = (await moment(page))!;
+  const { stack, events } = await endTurnUntilStop(page);
+  // An empty stack means that the opponent did not cast the card, and the event's stage tells how far it came.
+  expect({ stack, events }, `an opponent casts ${card} right after this turn, and the player can answer it`)
+    .toEqual({ stack: [card], events: ["Played"] });
+
+  await page.getByRole("button", { name: "Pass Priority", exact: true }).filter({ visible: true }).click();
+  const question = page.getByTestId("commander-zone-choice-dialog");
+  await expect(question).toContainText(COMMANDER);
+  await question.getByRole("button", { name: "Command Zone", exact: true }).click();
+  await myMainPhase(page, turn_number);
+}
+
+/** One copy of the event's card, used up, and an opponent's turn more that brings no second one. */
+async function expectCastOnce(page: Page, card: string) {
+  await playLand(page);
+  const { stack, events } = await endTurnUntilStop(page);
+  expect.soft({ stack, events }, `${card} is not cast a second time`).toEqual({ stack: [], events: ["Played"] });
+  const copies = Object.values((await savedGame(page))!.objects).filter(({ name }) => name === card);
+  expect(copies.map(({ owner, zone }) => ({ opponents: owner !== PLAYER, zone }))).toEqual([{ opponents: true, zone: "Graveyard" }]);
+}
+
+test("an opponent casts the event that was added before the game, and New shuffle starts with it again", async ({ page }) => {
+  await openHome(page);
+  await chooseDeck(page, "Dogs", DOGS);
+  await addEvent(page, "Remove my commander", 1);
+  await startSolo(page, 1);
+  await expectEvents(page, 1, [["After your turn 1: Swords to Plowshares", "Waiting"]]);
+  await castCommander(page);
+
+  await loseCommanderTo(page, "Swords to Plowshares");
+
+  await expectEvents(page, 2, [["After your turn 1: Swords to Plowshares", "Cast after your turn 1"]]);
+  await expectCastOnce(page, "Swords to Plowshares");
+
+  const before = gameId(page);
+  await chooseInSoloMenu(page, "New shuffle");
+  await page.getByRole("alertdialog").getByRole("button", { name: "New shuffle", exact: true }).click();
+  await expect.poll(() => gameId(page)).not.toBe(before);
+  await keepHand(page);
+  await myMainPhase(page);
+  await expectEvents(page, 1, [["After your turn 1: Swords to Plowshares", "Waiting"]]);
+});
+
+test("an event still comes, once, when the page is reloaded before it is due", async ({ page }) => {
+  await openHome(page);
+  await chooseDeck(page, "Dogs", DOGS);
+  await addEvent(page, "Board wipe", 2);
+  await startSolo(page, 1);
+  await castCommander(page);
+  const { stack, events } = await endTurnUntilStop(page);
+  expect({ stack, events }, "nothing is due after the first turn").toEqual({ stack: [], events: ["Waiting"] });
+
+  await page.reload();
+
+  await myMainPhase(page);
+  await expectEvents(page, 2, [["After your turn 2: Wrath of God", "Waiting"]]);
+  await playLand(page);
+  await loseCommanderTo(page, "Wrath of God");
+  await expectCastOnce(page, "Wrath of God");
+});
+
+test("an event comes again, once, after Undo has gone back to before it", async ({ page }) => {
+  await openHome(page);
+  await chooseDeck(page, "Dogs", DOGS);
+  await addEvent(page, "Remove my commander", 1);
+  await startSolo(page, 1);
+  await castCommander(page);
+  const decision = (await moment(page))!;
+  await loseCommanderTo(page, "Swords to Plowshares");
+
+  // Back over where the commander goes, the answer to the spell, and End turn.
+  let now = (await moment(page))!;
+  for (let presses = 1; !isMyMainPhase(now) || now.turn_number !== decision.turn_number; presses += 1) {
+    expect(presses, "Undo goes back to the turn before the event in a few presses").toBeLessThan(6);
+    await undo(page).click();
+    await expect.poll(() => moment(page), { message: `press ${presses} of Undo changes the saved game` }).not.toEqual(now);
+    now = (await moment(page))!;
+  }
+  expect(now).toMatchObject({ permanents: decision.permanents, stack: [], events: ["Waiting"] });
+  await expectEvents(page, 1, [["After your turn 1: Swords to Plowshares", "Waiting"]]);
+
+  await loseCommanderTo(page, "Swords to Plowshares");
+  await expectCastOnce(page, "Swords to Plowshares");
 });
 
 const reportDialog = (page: Page) => page.getByRole("dialog", { name: "This card is wrong" });
