@@ -5739,6 +5739,8 @@ export interface GameState {
   ring_tempt_count?: Record<string, number>;
   ring_bearer?: Record<string, ObjectId | null>;
   commander_damage?: CommanderDamageEntry[];
+  /** How often each commander was cast from the command zone, by object id. Mirrors the engine's `commander_cast_count`. */
+  commander_cast_count?: Record<string, number>;
   exile_links?: Array<{ exiled_id: ObjectId; source_id: ObjectId; kind?: ExileLinkKind }>;
   match_config?: MatchConfig;
   match_phase?: MatchPhase;

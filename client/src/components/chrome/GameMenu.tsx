@@ -1,6 +1,9 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -18,6 +21,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { displayedBuildHash } from "../../services/buildInfo.ts";
 import { useCardDataMeta } from "../../hooks/useCardDataMeta.ts";
 import { useExitAfterConcede, useConcedeHandler } from "../../hooks/useConcedeHandler.ts";
+import { TOOL_BUTTON } from "../table/tableTheme.ts";
 import type { ResolvedMultiplayerBoardLayout } from "../../stores/preferencesStore.ts";
 
 /**
@@ -29,15 +33,20 @@ import type { ResolvedMultiplayerBoardLayout } from "../../stores/preferencesSto
  */
 export type TakebackAudience = "table" | "solo";
 
+/** In the page's top left corner, or in place as one of the table view's tools. */
+export type GameMenuPlacement = "corner" | "inline";
+
 interface GameMenuProps {
   gameId: string;
+  placement?: GameMenuPlacement;
   /** Offers the "Show AI Hand" toggle: an AI game whose transport can honor it. */
   isAiMode: boolean;
   isOnlineMode: boolean;
   showAiHand: boolean;
   onToggleAiHand: () => void;
-  logPanelOpen: boolean;
-  onToggleGameLog: () => void;
+  /** Both are left out by a page that has no log panel to open. */
+  logPanelOpen?: boolean;
+  onToggleGameLog?: () => void;
   /** The currently displayed layout, already resolved from the raw preference. */
   multiplayerBoardLayout?: ResolvedMultiplayerBoardLayout;
   /** The board shows every opponent's seat side by side, with a header under this button. */
@@ -80,13 +89,41 @@ interface GameMenuProps {
   onReportCardClick?: () => void;
 }
 
+const LIST_GAP_PX = 4;
+const LIST_MARGIN_PX = 8;
+
+/** Where the list goes that belongs to a button in place: ending at the button's right edge, on its roomier side. */
+function useListPlace(open: boolean, button: RefObject<HTMLButtonElement | null>): CSSProperties | undefined {
+  const [place, setPlace] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const rect = button.current?.getBoundingClientRect();
+      if (!rect) return;
+      const above = rect.top - LIST_GAP_PX - LIST_MARGIN_PX;
+      const below = window.innerHeight - rect.bottom - LIST_GAP_PX - LIST_MARGIN_PX;
+      setPlace({
+        right: window.innerWidth - rect.right,
+        ...(above > below
+          ? { bottom: window.innerHeight - rect.top + LIST_GAP_PX, maxHeight: above }
+          : { top: rect.bottom + LIST_GAP_PX, maxHeight: below }),
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [button, open]);
+  return place;
+}
+
 export function GameMenu({
   gameId,
+  placement = "corner",
   isAiMode,
   isOnlineMode,
   showAiHand,
   onToggleAiHand,
-  logPanelOpen,
+  logPanelOpen = false,
   onToggleGameLog,
   multiplayerBoardLayout,
   splitBoardActive = false,
@@ -122,6 +159,8 @@ export function GameMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const ownedMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const resolvedMenuTriggerRef = menuTriggerRef ?? ownedMenuTriggerRef;
+  const inline = placement === "inline";
+  const listPlace = useListPlace(open && inline, resolvedMenuTriggerRef);
   const cardDataMeta = useCardDataMeta();
   const buildHash = displayedBuildHash();
   const isDraft = searchParams.get("source") === "draft" && !!searchParams.get("draftId");
@@ -169,8 +208,8 @@ export function GameMenu({
       /* Row, not a column: the engine badge sits beside the menu button. The
          dropdown below is absolutely positioned, so it stays anchored to this
          container's left edge and is unaffected by the row's flow. */
-      className="fixed z-40 flex items-center gap-2"
-      style={{
+      className={inline ? "flex flex-none" : "fixed z-40 flex items-center gap-2"}
+      style={inline ? undefined : {
         // Fixed, so the board grid's rail padding does not apply — the
         // left-dock log offset has to be added here, mirroring how the action
         // rail consumes `--game-right-rail-offset`.
@@ -178,7 +217,19 @@ export function GameMenu({
         top: "calc(env(safe-area-inset-top) + var(--game-top-overlay-offset, 0px) + 0.75rem)",
       }}
     >
-      <div className="game-scaled-chrome flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200/45 bg-slate-950/84 shadow-[0_8px_22px_rgba(0,0,0,0.32),0_0_14px_rgba(34,211,238,0.22)] backdrop-blur-md">
+      {inline ? (
+        <button
+          ref={resolvedMenuTriggerRef}
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-label={t("gameMenu.menu")}
+          aria-haspopup="true"
+          aria-expanded={open}
+          className={TOOL_BUTTON}
+        >
+          {t("game:solo.table.menu")}
+        </button>
+      ) : <div className="game-scaled-chrome flex h-9 w-9 items-center justify-center rounded-full border border-cyan-200/45 bg-slate-950/84 shadow-[0_8px_22px_rgba(0,0,0,0.32),0_0_14px_rgba(34,211,238,0.22)] backdrop-blur-md">
         <button
           ref={resolvedMenuTriggerRef}
           onClick={() => {
@@ -210,19 +261,21 @@ export function GameMenu({
             />
           </svg>
         </button>
-      </div>
-      <EngineModeBadge />
+      </div>}
+      {!inline && <EngineModeBadge />}
       {open && (
         <div
           aria-label={t("gameMenu.menu")}
           // A moved-aside dialog's restore tab yields while this is open (`PEEK_RESTORE_TAB`).
           data-peek-yields=""
-          className="game-menu-scroll thin-scrollbar absolute left-0 top-full mt-1 w-72 max-w-[calc(100vw-1rem)] touch-pan-y overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900/95 py-1 shadow-xl backdrop-blur-sm"
+          style={listPlace}
+          className={`game-menu-scroll thin-scrollbar ${inline ? "fixed z-40" : "absolute left-0 top-full mt-1"} w-72 max-w-[calc(100vw-1rem)] touch-pan-y overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900/95 py-1 shadow-xl backdrop-blur-sm`}
         >
           <div className="mb-1 flex items-center gap-1 border-b border-gray-700/80 px-2 pb-1">
             <VolumeControl variant="game" />
             <FullscreenButton variant="game" />
             {isOnlineMode && <ConnectionDot />}
+            {inline && <EngineModeBadge />}
           </div>
           <MenuSectionLabel label={t("gameMenu.sections.view")} />
           {multiplayerBoardLayout && onToggleMultiplayerBoardLayout && (
@@ -313,13 +366,15 @@ export function GameMenu({
           )}
           <div className="my-1 border-t border-gray-700/70" />
           <MenuSectionLabel label={t("gameMenu.sections.game")} />
-          <MenuButton
-            label={logPanelOpen ? t("gameMenu.closeGameLog") : t("gameMenu.openGameLog")}
-            onClick={() => {
-              onToggleGameLog();
-              setOpen(false);
-            }}
-          />
+          {onToggleGameLog && (
+            <MenuButton
+              label={logPanelOpen ? t("gameMenu.closeGameLog") : t("gameMenu.openGameLog")}
+              onClick={() => {
+                onToggleGameLog();
+                setOpen(false);
+              }}
+            />
+          )}
           <MenuButton
             label={t("gameMenu.settings")}
             onClick={() => openSurfaceFromMenu(onSettingsClick)}

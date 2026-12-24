@@ -1,0 +1,142 @@
+import "./tableFonts.ts";
+
+import {
+  useCallback, useEffect, useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode,
+} from "react";
+import { useTranslation } from "react-i18next";
+
+import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
+import { observeViewportSize } from "../../utils/screenScale.ts";
+import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
+import { DecisionBox } from "./DecisionBox.tsx";
+import { OpponentLines } from "./OpponentLines.tsx";
+import { TableLog } from "./TableLog.tsx";
+import { TablePreview } from "./TablePreview.tsx";
+import { TableStack } from "./TableStack.tsx";
+import { TurnBar } from "./TurnBar.tsx";
+import { YourHand } from "./YourHand.tsx";
+import { YourLine } from "./YourLine.tsx";
+import { YourRows } from "./YourRows.tsx";
+import type { ViewZone } from "./ZoneButton.tsx";
+import { SIDE_GAP, SIDE_WIDTH, TILE_WIDTH, tableSizes, type TableRoom, type TableSizes } from "./tableDensity.ts";
+
+interface TableViewProps {
+  /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
+  menu: ReactNode;
+  onViewZone: ViewZone;
+}
+
+/** Until the rows have said how many piles they hold: four rows, each on one line. */
+const NO_PILES: readonly number[] = [0, 0, 0, 0];
+
+/**
+ * A solo game as a table: the opponents as lines, the player's cards in fixed rows, and beside them the card that is
+ * pointed at, the decision, the stack and the log, always in the same place. GamePage draws it in place of the classic
+ * board, never along with it.
+ */
+export function TableView({ menu, onViewZone }: TableViewProps) {
+  const { t } = useTranslation("game");
+  useClassicBoardAtRest();
+  const viewer = usePerspectivePlayerId();
+  const opponents = useGameStore((s) => getAllOpponentIds(s.gameState, viewer).length);
+  const room = useWindowRoom();
+  const [ownPiles, setOwnPiles] = usePileCounts(NO_PILES);
+  const [openPiles, setOpenPiles] = usePileCounts([]);
+  const sizes = useMemo(
+    () => tableSizes(room, [...ownPiles, ...openPiles], opponents),
+    [openPiles, opponents, ownPiles, room],
+  );
+  return (
+    <div
+      data-testid="table-view"
+      data-density={sizes.density}
+      onKeyDown={keepPressLocal}
+      onMouseDown={leaveFocusAlone}
+      style={cssSizes(sizes)}
+      className="flex h-full w-full overflow-hidden bg-table-page font-table text-sm/[1.35] text-table-ink"
+    >
+      <main className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
+        <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
+        <TurnBar />
+        <YourRows density={sizes.density} onPiles={setOwnPiles} />
+        <YourLine onViewZone={onViewZone} />
+        <YourHand density={sizes.density} />
+      </main>
+      <aside
+        aria-label={t("solo.table.sections.side")}
+        className="flex min-h-0 flex-none flex-col gap-2.5"
+        style={{ width: SIDE_WIDTH }}
+      >
+        <TablePreview density={sizes.density} />
+        <DecisionBox menu={menu} />
+        <TableStack />
+        <TableLog />
+      </aside>
+    </div>
+  );
+}
+
+/** What the classic board does on its own must not go on while it isn't on screen. */
+function useClassicBoardAtRest(): void {
+  const stopAnimations = usePreferencesStore((s) => s.stopAnimations);
+  const resumeAnimations = usePreferencesStore((s) => s.resumeAnimations);
+  const flexEditMode = useUiStore((s) => s.flexEditMode);
+  useLayoutEffect(() => {
+    stopAnimations();
+    // The log beside the classic board: closed without being remembered. That board opens it again as the player likes.
+    useUiStore.getState().setLogPanelOpen(false);
+    return resumeAnimations;
+  }, [resumeAnimations, stopAnimations]);
+  // Its layout can be edited only there, whichever key or button asks for it.
+  useEffect(() => {
+    if (flexEditMode) useUiStore.getState().setFlexEditMode(false);
+  }, [flexEditMode]);
+}
+
+function useWindowRoom(): TableRoom {
+  const [room, setRoom] = useState<TableRoom>(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => observeViewportSize(() => setRoom((before) =>
+    before.width === window.innerWidth && before.height === window.innerHeight
+      ? before
+      : { width: window.innerWidth, height: window.innerHeight })), []);
+  return room;
+}
+
+/** Piles per row, which stay the same object for as long as the numbers do. */
+function usePileCounts(initial: readonly number[]): [readonly number[], (piles: readonly number[]) => void] {
+  const [piles, setPiles] = useState(initial);
+  const put = useCallback((next: readonly number[]) =>
+    setPiles((before) => (before.join() === next.join() ? before : next)), []);
+  return [piles, put];
+}
+
+function cssSizes(sizes: TableSizes): CSSProperties {
+  const px = (value: number) => `${value}px`;
+  return {
+    padding: sizes.page,
+    gap: SIDE_GAP,
+    "--table-line": px(sizes.line),
+    "--table-line-gap": px(sizes.lineGap),
+    "--table-gap": px(sizes.gap),
+    "--table-hand": px(sizes.hand),
+    "--table-tile": px(sizes.tile),
+    "--table-tile-width": px(TILE_WIDTH),
+    "--table-tile-gap": px(sizes.tileGap),
+    "--table-row-pad": px(sizes.rowPad),
+    "--table-row-gap": px(sizes.rowGap),
+  } as CSSProperties;
+}
+
+/** Enter and Space on a button press that button, and don't also pass or end the turn. */
+function keepPressLocal(event: KeyboardEvent<HTMLElement>): void {
+  if (event.target instanceof Element && event.target.closest("button")) keepActivationKeysLocal(event);
+}
+
+/** A click with the mouse doesn't give a button the focus: the next Space passes, and doesn't press the button again. */
+function leaveFocusAlone(event: MouseEvent<HTMLElement>): void {
+  if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+}

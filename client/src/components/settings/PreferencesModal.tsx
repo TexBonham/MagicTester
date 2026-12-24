@@ -20,6 +20,7 @@ import {
   CARD_PREVIEW_HOVER_DELAY_MAX,
   CARD_PREVIEW_HOVER_DELAY_MIN,
   CARD_PREVIEW_HOVER_DELAY_STEP,
+  animationSpeedSetting,
   usePreferencesStore,
 } from "../../stores/preferencesStore.ts";
 import {
@@ -49,11 +50,13 @@ import type {
   CommandZoneDisplay,
   DraftCardPreviewMode,
   MultiplayerBoardLayout,
+  SoloView,
   SpellPaymentMode,
   ZoneCollapseMode,
 } from "../../stores/preferencesStore.ts";
 import type { SupportedLng } from "../../i18n/resources.ts";
 import { LanguageFlag } from "../ui/LanguageFlag.tsx";
+import { useSoloView } from "../table/useSoloView.ts";
 import { BATTLEFIELDS } from "../board/battlefields.ts";
 import { PLAIN_BACKGROUNDS } from "../board/plainBackgrounds.ts";
 import { CardAnimationStylePicker } from "./CardAnimationStylePicker.tsx";
@@ -106,6 +109,7 @@ const DRAFT_DOUBLE_CLICK_CONFIRM_PICK_OPTIONS: Array<"disabled" | "enabled"> = [
 const SPELL_PAYMENT_MODES: SpellPaymentMode[] = ["auto", "autoExceptSacrificialMana", "manual"];
 const VFX_QUALITIES: VfxQuality[] = ["full", "reduced", "minimal"];
 const MULTIPLAYER_BOARD_LAYOUTS: MultiplayerBoardLayout[] = ["auto", "focused", "split"];
+const SOLO_VIEWS: SoloView[] = ["table", "classic"];
 
 /** Format a speed value as a user-facing label. The slider goes 0→max where
  *  max = instant (skip animations). `0` = slowest, `1` = normal. The endpoint
@@ -220,7 +224,11 @@ export function PreferencesModal({
   const boardBackground = usePreferencesStore((s) => s.boardBackground);
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
-  const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  // The setting, which a view without animations leaves as it is.
+  const animationSpeedMultiplier = usePreferencesStore(animationSpeedSetting);
+  const soloView = usePreferencesStore((s) => s.soloView);
+  const setSoloView = usePreferencesStore((s) => s.setSoloView);
+  const viewOnScreen = useSoloView();
   const pacingMultipliers = usePreferencesStore((s) => s.pacingMultipliers);
   const setCardSize = usePreferencesStore((s) => s.setCardSize);
   const setCommandZoneDisplay = usePreferencesStore((s) => s.setCommandZoneDisplay);
@@ -673,6 +681,16 @@ export function PreferencesModal({
                     />
                   </SettingGroup>
 
+                  <SettingGroup label={t("visual.soloView")}>
+                    <SegmentedControl
+                      options={SOLO_VIEWS}
+                      value={soloView}
+                      onChange={setSoloView}
+                      renderLabel={(opt) => t(`visual.soloViewOptions.${opt}`)}
+                    />
+                    <p className="mt-1.5 text-xs text-slate-400">{t("visual.soloViewHint")}</p>
+                  </SettingGroup>
+
                   <SettingGroup label={t("visual.cardPreview")}>
                     <SegmentedControl
                       options={CARD_PREVIEW_MODES}
@@ -822,7 +840,8 @@ export function PreferencesModal({
                     )}
                   </SettingGroup>
 
-                  <SettingGroup label={t("flexLayout.title")}>
+                  {/* The layout is the classic board's: there is nothing to edit while the table view is shown. */}
+                  {viewOnScreen === "classic" && <SettingGroup label={t("flexLayout.title")}>
                     <p className="mb-2 text-xs text-slate-400">
                       {t("flexLayout.description")}
                     </p>
@@ -838,7 +857,7 @@ export function PreferencesModal({
                     >
                       {t("flexLayout.edit")}
                     </button>
-                  </SettingGroup>
+                  </SettingGroup>}
                 </SettingsSection>
               )}
 

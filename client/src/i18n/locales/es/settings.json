@@ -146,7 +146,13 @@
       "classic": "Clásicas"
     },
     "cardAnimationPreviewHintHover": "Pasa el cursor para ver",
-    "cardAnimationPreviewHintTap": "Toca para ver"
+    "cardAnimationPreviewHintTap": "Toca para ver",
+    "soloView": "Partidas en solitario",
+    "soloViewOptions": {
+      "table": "Vista de mesa",
+      "classic": "Tablero clásico"
+    },
+    "soloViewHint": "La vista de mesa necesita una ventana de al menos 1180 × 640. En una más pequeña se muestra el tablero clásico."
   },
   "flexLayout": {
     "title": "Diseño flexible",

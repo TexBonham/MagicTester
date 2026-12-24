@@ -146,7 +146,13 @@
       "classic": "Klassisch"
     },
     "cardAnimationPreviewHintHover": "Zum Ansehen darüberfahren",
-    "cardAnimationPreviewHintTap": "Zum Ansehen tippen"
+    "cardAnimationPreviewHintTap": "Zum Ansehen tippen",
+    "soloView": "Solo-Spiele",
+    "soloViewOptions": {
+      "table": "Tischansicht",
+      "classic": "Klassisches Spielfeld"
+    },
+    "soloViewHint": "Die Tischansicht braucht ein Fenster von mindestens 1180 × 640. In einem kleineren erscheint das klassische Spielfeld."
   },
   "flexLayout": {
     "title": "Flexibles Layout",
