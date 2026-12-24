@@ -37,7 +37,9 @@ describe("SoloPracticePanel", () => {
     renderPanel();
 
     expect(screen.getByText("Goblins")).toBeInTheDocument();
-    expect(screen.getByText(/do nothing else/)).toHaveTextContent("40 life");
+    expect(screen.getByText(
+      "They play a land each turn, do nothing else except the events below, and start at 40 life.",
+    )).toBeInTheDocument();
   });
 
   it("starts against one opponent unless another count is picked", async () => {
@@ -47,7 +49,7 @@ describe("SoloPracticePanel", () => {
     expect(screen.getByRole("radio", { name: "1" })).toBeChecked();
     await userEvent.click(start);
 
-    expect(onStart).toHaveBeenCalledExactlyOnceWith(1);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(1, []);
   });
 
   it("starts against the picked number of opponents", async () => {
@@ -58,7 +60,7 @@ describe("SoloPracticePanel", () => {
     expect(screen.getByRole("radio", { name: "1" })).not.toBeChecked();
     await userEvent.click(start);
 
-    expect(onStart).toHaveBeenCalledExactlyOnceWith(3);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(3, []);
   });
 
   it("cannot start without a deck", async () => {
@@ -108,7 +110,7 @@ describe("SoloPracticePanel — card check", () => {
     expect(screen.getByText("This land is every nonbasic land type.")).toBeInTheDocument();
     expect(start).toHaveTextContent("Play anyway");
     await userEvent.click(start);
-    expect(onStart).toHaveBeenCalledExactlyOnceWith(1);
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(1, []);
   });
 
   it("names an unknown card and offers no way to start", async () => {

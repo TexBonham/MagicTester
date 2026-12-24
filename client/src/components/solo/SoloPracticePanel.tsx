@@ -2,9 +2,24 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SoloCardCheckState } from "../../hooks/useSoloCardCheck";
+import { useSoloEventChecks, type SoloEventCheck } from "../../hooks/useSoloEventChecks";
+import { loadSoloEvents, saveSoloEvents, type SoloEvent } from "../../services/soloEvents";
 import { SOLO_OPPONENT_COUNTS, type SoloOpponentCount } from "../../services/soloPractice";
 import { menuButtonClass } from "../menu/buttonStyles";
 import { SoloCardCheck, SoloNotice } from "./SoloCardCheck";
+import { SoloEvents } from "./SoloEvents";
+
+/** What an event's card means for Start: nothing, "Play anyway", a wait, or no start. */
+const EVENT_CARD_START: Record<SoloEventCheck, "ready" | "warned" | "checking" | "blocked"> = {
+  Ready: "ready",
+  MayPlayWrongly: "warned",
+  Failed: "warned",
+  Checking: "checking",
+  Empty: "blocked",
+  Unknown: "blocked",
+  CannotBeCast: "blocked",
+  OnlyAnswersSpells: "blocked",
+};
 
 interface SoloPracticePanelProps {
   /** The chosen deck's display name, or null when none is chosen. */
@@ -20,13 +35,14 @@ interface SoloPracticePanelProps {
   /** True while card data loads. */
   loading: boolean;
   onEditDeck: () => void;
-  onStart: (opponents: SoloOpponentCount) => void;
+  onStart: (opponents: SoloOpponentCount, events: SoloEvent[]) => void;
 }
 
 /**
- * Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, which cards
- * may not work, and Start. A deck that cannot be read blocks the start, and so does an unknown card, as
- * the engine would refuse the deck; an unsupported card only warns.
+ * Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, what they will
+ * cast and when, which cards may not work, and Start. A deck that cannot be read blocks the start, and so
+ * does an unknown card, as the engine would refuse the deck; an unsupported card only warns. The same goes
+ * for the card of an event.
  */
 export function SoloPracticePanel({
   deckName,
@@ -40,13 +56,23 @@ export function SoloPracticePanel({
 }: SoloPracticePanelProps) {
   const { t } = useTranslation("game");
   const [opponents, setOpponents] = useState<SoloOpponentCount>(1);
-  const checking = cardCheck?.status === "checking";
+  const [events, setEvents] = useState(loadSoloEvents);
+  const eventChecks = useSoloEventChecks(events);
+  const eventCards = eventChecks.map((check) => EVENT_CARD_START[check]);
+  const changeEvents = (changed: SoloEvent[]) => {
+    setEvents(changed);
+    saveSoloEvents(changed);
+  };
+  const checking = cardCheck?.status === "checking" || eventCards.includes("checking");
   const unreadable = cardCheck?.status === "unreadable";
   const hasUnknownCards = cardCheck?.status === "checked" && cardCheck.unknownCards.length > 0;
   const mayPlayWrongly =
-    cardCheck?.status === "failed" || (cardCheck?.status === "checked" && cardCheck.unsupportedCards.length > 0);
+    cardCheck?.status === "failed"
+    || (cardCheck?.status === "checked" && cardCheck.unsupportedCards.length > 0)
+    || eventCards.includes("warned");
   const cannotStart =
-    deckName === null || deckProblem !== null || unreadable || hasUnknownCards || checking || loading;
+    deckName === null || deckProblem !== null || unreadable || hasUnknownCards
+    || eventCards.includes("blocked") || checking || loading;
   const startLabel = checking
     ? t("solo.checkingCards")
     : mayPlayWrongly && !cannotStart
@@ -103,13 +129,15 @@ export function SoloPracticePanel({
         </p>
       </div>
 
+      <SoloEvents events={events} checks={eventChecks} onChange={changeEvents} />
+
       {deckName !== null && cardCheck && (
         <SoloCardCheck check={cardCheck} deckName={deckName} onEditDeck={onEditDeck} />
       )}
 
       <button
         type="button"
-        onClick={() => onStart(opponents)}
+        onClick={() => onStart(opponents, events)}
         disabled={cannotStart}
         className={menuButtonClass({
           tone: "emerald",

@@ -88,6 +88,19 @@ const TAKEBACK_TERMS: Record<string, string> = {
   zh: "悔棋",
 };
 
+/** Each locale's own word for solo practice's events, in the form that `solo.opponentsNote` uses. */
+const SOLO_EVENT_TERMS: Record<string, string> = {
+  de: "Ereignissen",
+  en: "events",
+  es: "eventos",
+  fr: "événements",
+  it: "eventi",
+  ja: "イベント",
+  pl: "zdarzeniami",
+  pt: "eventos",
+  zh: "事件",
+};
+
 const isKnownGap = (ns: string, key: string) =>
   KNOWN_PLACEHOLDER_GAPS.some((g) => g.ns === ns && g.key === key);
 
@@ -380,6 +393,12 @@ describe("locale parity", () => {
       expect(notice, locale).toContain(String(load(locale, "common.json")["gameMenu.menu"]).toLowerCase());
       expect(notice, locale).toContain(term);
       expect(String(multiplayer["takebackDialog.requestedTitle"]).toLowerCase(), locale).toContain(term);
+    }
+  });
+
+  it("says_in_every_locale_that_solo_opponents_do_nothing_but_the_events", () => {
+    for (const locale of [SOURCE, ...locales]) {
+      expect(load(locale, "game.json")["solo.opponentsNote"], locale).toContain(SOLO_EVENT_TERMS[locale]);
     }
   });
 

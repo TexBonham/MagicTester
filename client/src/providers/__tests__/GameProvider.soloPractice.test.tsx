@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION, STORAGE_KEY_PREFIX } from "../../constants/storage";
 import { buildLegalAiDeckCatalog, type AiDeckCandidate } from "../../services/aiDeckCatalog";
 import { loadActiveGame } from "../../services/gamePersistence";
+import type { SoloEvent } from "../../services/soloEvents";
 import { SOLO_OPPONENT_DECK, soloDeckOf, soloOpponentSeats } from "../../services/soloPractice";
 import { clearActiveGame, saveActiveGame, useGameStore } from "../../stores/gameStore";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
@@ -75,6 +76,61 @@ describe("GameProvider marks the session as solo practice", () => {
   it("not for a game with no AI seats", () => {
     render(game({ gameId: "hotseat", mode: "local" }));
     expect(solo()).toBe(false);
+  });
+});
+
+describe("GameProvider sends the events to the engine with the decks", () => {
+  const EVENTS: SoloEvent[] = [
+    { kind: "removeCommander", afterTurn: 4, card: "Path to Exile" },
+    { kind: "boardWipe", afterTurn: 7, card: "Wrath of God" },
+  ];
+
+  beforeEach(() => {
+    vi.mocked(buildLegalAiDeckCatalog).mockReset().mockResolvedValue({
+      candidates: [{
+        id: "saved:Elves", name: "Elves", source: { type: "saved" },
+        deck: { main: [{ name: "Forest", count: 99 }], sideboard: [], commander: ["Ezuri, Renegade Leader"] },
+        coveragePct: null, archetype: null, bracket: null, declaredBracket: null, comboDeclaration: UNDECLARED_COMBO,
+      }],
+      allCandidates: [],
+    });
+    localStorage.clear();
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Dogs`, JSON.stringify({
+      main: [{ name: "Plains", count: 99 }], sideboard: [], commander: ["Isamaru, Hound of Konda"],
+    }));
+    localStorage.setItem(ACTIVE_DECK_KEY, "Dogs");
+    useGameStore.getState().reset();
+  });
+  afterEach(cleanup);
+
+  async function sentDecks(props: Partial<GameProviderProps> & { gameId: string }) {
+    render(game(props));
+    await waitFor(() => expect(engine.start).toHaveBeenCalled());
+    return engine.start.mock.calls[0][0];
+  }
+
+  it("in the engine's own form, for a solo game", async () => {
+    const decks = await sentDecks({ gameId: "events", launchAiSeats: SOLO_SEATS, launchSoloEvents: EVENTS });
+
+    expect(decks.scheduled_events).toEqual([
+      { after_turn: 4, card: "Path to Exile", aim: "Commander" },
+      { after_turn: 7, card: "Wrath of God", aim: "BestTarget" },
+    ]);
+  });
+
+  it.each([
+    ["no-events", undefined],
+    ["empty-events", []],
+  ])("and nothing about events without one: %s", async (gameId, launchSoloEvents) => {
+    const decks = await sentDecks({ gameId, launchAiSeats: SOLO_SEATS, launchSoloEvents });
+
+    expect(decks).not.toHaveProperty("scheduled_events");
+  });
+
+  it("and never for a normal AI game", async () => {
+    const decks = await sentDecks({ gameId: "normal-events", playerCount: 2, launchAiSeats: NORMAL_SEATS, launchSoloEvents: EVENTS });
+
+    expect(decks).not.toHaveProperty("scheduled_events");
   });
 });
 

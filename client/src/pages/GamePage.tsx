@@ -967,6 +967,7 @@ export function GamePage() {
       pile={pileParam}
       launchDeck={location.state?.launchDeck}
       launchAiSeats={location.state?.aiSeats}
+      launchSoloEvents={location.state?.soloEvents}
       freshAiLaunch={navigationType === "PUSH" && locationState?.freshAiGameId === gameId}
       onWsEvent={routesWsEvents ? handleWsEvent : undefined}
       onP2PEvent={routesP2PEvents ? handleP2PEvent : undefined}

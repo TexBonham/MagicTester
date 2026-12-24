@@ -3,6 +3,7 @@ import type { NavigateFunction } from "react-router";
 import type { FormatConfig } from "../adapter/types";
 import { saveActiveGame, useGameStore, type ActiveGameMeta } from "../stores/gameStore";
 import type { LaunchDeckSnapshot } from "./deckSubmission";
+import type { SoloEvent } from "./soloEvents";
 
 export interface AiGameLaunch {
   formatConfig: FormatConfig;
@@ -11,6 +12,8 @@ export interface AiGameLaunch {
   /** The URL query after `mode=ai&`, already encoded by the caller. */
   query: string;
   launchDeck?: LaunchDeckSnapshot;
+  /** The events of a solo practice game (`services/soloEvents`). */
+  soloEvents?: readonly SoloEvent[];
 }
 
 /**
@@ -19,7 +22,7 @@ export interface AiGameLaunch {
  */
 export function launchAiGame(
   navigate: NavigateFunction,
-  { formatConfig, resume, query, launchDeck }: AiGameLaunch,
+  { formatConfig, resume, query, launchDeck, soloEvents }: AiGameLaunch,
 ): void {
   const gameId = crypto.randomUUID();
   if (resume) saveActiveGame({ id: gameId, mode: "ai", formatConfig, ...resume });
@@ -30,6 +33,7 @@ export function launchAiGame(
       freshAiGameId: gameId,
       ...(resume?.aiSeats && { aiSeats: resume.aiSeats }),
       ...(launchDeck && { launchDeck }),
+      ...(soloEvents?.length && { soloEvents }),
     },
   });
 }

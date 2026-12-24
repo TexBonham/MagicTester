@@ -1466,7 +1466,30 @@
     "menu": "Solo",
     "yourDeck": "Il tuo mazzo",
     "opponents": "Avversari",
-    "opponentsNote": "Giocano una terra ogni turno, non fanno altro e iniziano con {{life}} punti vita.",
+    "opponentsNote": "Giocano una terra ogni turno, non fanno altro a parte gli eventi qui sotto e iniziano con {{life}} punti vita.",
+    "events": {
+      "title": "Eventi (facoltativi)",
+      "afterTurn": "Dopo il mio turno",
+      "kind": "Che cosa succede",
+      "kinds": {
+        "boardWipe": "Pulire il campo",
+        "removeCommander": "Rimuovere il mio comandante",
+        "destroyArtifactOrEnchantment": "Distruggere un artefatto o incantesimo",
+        "other": "Qualcos'altro"
+      },
+      "card": "Carta",
+      "remove": "Rimuovi evento",
+      "add": "Aggiungi evento",
+      "note": "L'avversario successivo lancia la carta nel suo turno. Se non c'è nulla da bersagliare, riprova ogni turno. Non usa mai le altre abilità della carta.",
+      "check": {
+        "empty": "Indica una carta.",
+        "unknown": "Nessuna carta ha questo nome.",
+        "cannotBeCast": "Questa carta non può essere lanciata, quindi non può essere un evento.",
+        "onlyAnswersSpells": "Questa carta risponde solo a una magia, quindi non può essere un evento.",
+        "mayPlayWrongly": "Questa carta potrebbe non funzionare correttamente.",
+        "failed": "Non è stato possibile verificare questa carta. Potrebbe non funzionare correttamente."
+      }
+    },
     "start": "Avvia allenamento",
     "checkingCards": "Verifica delle carte…",
     "playAnyway": "Gioca comunque",

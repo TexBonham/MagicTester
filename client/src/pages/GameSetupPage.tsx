@@ -414,7 +414,7 @@ export function GameSetupPage() {
         startingLife={FORMAT_DEFAULTS.Commander.starting_life}
         loading={cardDataLoading}
         onEditDeck={() => activeDeckName && handleEditDeck(activeDeckName)}
-        onStart={(opponents) => launchSoloPractice(navigate, opponents)}
+        onStart={(opponents, events) => launchSoloPractice(navigate, opponents, events)}
       />
     </MenuPanel>
   );

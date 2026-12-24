@@ -5027,6 +5027,31 @@ export interface UnlessDrawCostView {
   stage: UnlessDrawPaymentStage;
 }
 
+/** What a scheduled event is meant to hit. Mirrors `engine::types::scheduled_event::EventAim`. */
+export type EventAim = "BestTarget" | "Commander";
+
+/**
+ * One event of a solo game, in the deck payload that starts it. Mirrors
+ * `engine::types::scheduled_event::ScheduledEventRequest`.
+ */
+export interface ScheduledEventRequest {
+  /** The event comes once this many of the player's own turns are over. */
+  after_turn: number;
+  card: string;
+  aim: EventAim;
+}
+
+/**
+ * Whether a card can be a scheduled event. Mirrors
+ * `engine::game::scheduled_events::EventCardCheck`.
+ */
+export type EventCardCheck =
+  | "Ready"
+  | "MayPlayWrongly"
+  | "Unknown"
+  | "CannotBeCast"
+  | "OnlyAnswersSpells";
+
 /**
  * CR 723.5 + CR 805.8: one pending decision's semantic owner paired with the
  * seat authorized to submit it. Mirrors

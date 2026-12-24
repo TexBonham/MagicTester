@@ -1507,7 +1507,30 @@
     "menu": "Solo",
     "yourDeck": "Your deck",
     "opponents": "Opponents",
-    "opponentsNote": "They play a land each turn, do nothing else, and start at {{life}} life.",
+    "opponentsNote": "They play a land each turn, do nothing else except the events below, and start at {{life}} life.",
+    "events": {
+      "title": "Events (optional)",
+      "afterTurn": "After my turn",
+      "kind": "What happens",
+      "kinds": {
+        "boardWipe": "Board wipe",
+        "removeCommander": "Remove my commander",
+        "destroyArtifactOrEnchantment": "Destroy an artifact or enchantment",
+        "other": "Something else"
+      },
+      "card": "Card",
+      "remove": "Remove event",
+      "add": "Add event",
+      "note": "The next opponent casts the card on its turn. If there is nothing to target, it tries again each turn. It never uses the card's other abilities.",
+      "check": {
+        "empty": "Name a card.",
+        "unknown": "No card has this name.",
+        "cannotBeCast": "This card can't be cast, so it can't be an event.",
+        "onlyAnswersSpells": "This card only answers a spell, so it can't be an event.",
+        "mayPlayWrongly": "This card may not work correctly.",
+        "failed": "This card couldn't be checked. It may not work correctly."
+      }
+    },
     "start": "Start Practice",
     "checkingCards": "Checking cards…",
     "playAnyway": "Play anyway",
