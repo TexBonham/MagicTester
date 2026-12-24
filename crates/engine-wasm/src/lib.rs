@@ -88,6 +88,8 @@ use phase_ai::pod_selection::{
 };
 use seat_reducer::types::{DeckChoice, DeckResolver, ReducerCtx, SeatMutation, SeatState};
 
+mod passive_seats;
+
 /// Enrich local diagnostic receipts with names already known to the engine.
 /// This remains at the WASM boundary: AI ranking stays state-agnostic, while
 /// the display receives the exact card/permanent an action refers to.
@@ -11694,32 +11696,41 @@ pub fn clear_replay_playback() {
 pub fn get_ai_action_proposal(difficulty: &str, player_id: u8) -> Result<JsValue, JsValue> {
     let ai_difficulty = AiDifficulty::from_label(difficulty);
     with_state_mut(|state| {
-        engine::game::layers::flush_layers(state);
-        // The caller identifies the AI configuration to use, but never the
-        // decision slot. The live prompt is the sole authority for semantic
-        // ownership; this matters when control effects make its authorized
-        // submitter a different player.
-        let Some(semantic_owner) = ai_semantic_owner(state, PlayerId(player_id)) else {
-            return Ok(JsValue::NULL);
-        };
-        let contract = AiDecisionContract::issue(state, semantic_owner);
-        let config =
-            create_config_for_players(ai_difficulty, Platform::Wasm, state.players.len() as u8);
-        let mut rng = rand::rng();
-        let session = ai_session_for(state);
-        let Some(action) =
-            choose_action_with_issued_contract(state, &config, &mut rng, &session, &contract)
+        let Some((contract, action)) =
+            choose_ai_action(state, ai_difficulty, PlayerId(player_id), &mut rand::rng())
         else {
             return Ok(JsValue::NULL);
         };
 
         Ok(mint_ai_action_proposal(
             state,
-            semantic_owner,
+            contract.semantic_owner,
             contract,
             action,
         ))
     })?
+}
+
+/// The action the AI at `difficulty` chooses for `requested_ai`'s decision, and
+/// the contract it was issued under. `None` where that seat has no decision, or
+/// the chooser no answer to it.
+fn choose_ai_action(
+    state: &mut GameState,
+    difficulty: AiDifficulty,
+    requested_ai: PlayerId,
+    rng: &mut impl Rng,
+) -> Option<(AiDecisionContract, GameAction)> {
+    engine::game::layers::flush_layers(state);
+    // The caller identifies the AI configuration to use, but never the
+    // decision slot. The live prompt is the sole authority for semantic
+    // ownership; this matters when control effects make its authorized
+    // submitter a different player.
+    let semantic_owner = ai_semantic_owner(state, requested_ai)?;
+    let contract = AiDecisionContract::issue(state, semantic_owner);
+    let config = create_config_for_players(difficulty, Platform::Wasm, state.players.len() as u8);
+    let session = ai_session_for(state);
+    let action = choose_action_with_issued_contract(state, &config, rng, &session, &contract)?;
+    Some((contract, action))
 }
 
 /// Mint a proposal using the existing tactical floor without entering

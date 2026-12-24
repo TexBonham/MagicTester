@@ -6023,11 +6023,9 @@ fn pass_choice_id(interaction: &InteractionId, state: &GameState) -> Interaction
 }
 
 /// The viewer's legal priority pass, independent of the bounded choice list.
-/// Called only for a viewer with a pass destination.
-pub(super) fn pass_submission(
-    state: &GameState,
-    viewer: PlayerId,
-) -> Option<InteractionSubmission> {
+/// Called only for a viewer with a pass destination, or by a host that passes
+/// for the viewer without showing them the board, at a priority window.
+pub fn pass_submission(state: &GameState, viewer: PlayerId) -> Option<InteractionSubmission> {
     let slot = state.active_interaction_slots.iter().find(|slot| {
         let owner = PlayerId(slot.semantic_owner);
         super::priority::pass_offered(state, owner)

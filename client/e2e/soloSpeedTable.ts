@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Call, Span } from "./soloSpeedProbe";
 
 export const SHARES = [
-  "script", "drawing", "apply", "choose", "board", "legal", "copies", "parse", "handover", "queue", "idle",
+  "script", "drawing", "apply", "choose", "seats", "board", "legal", "copies", "parse", "handover", "queue", "idle",
 ] as const;
 export type Share = (typeof SHARES)[number];
 
@@ -15,6 +15,7 @@ const MEANING: Record<Share, string> = {
   drawing: "Page: the browser's part of those frames: styles, layout, painting",
   apply: "Engine: carrying out the action",
   choose: "Engine: choosing what an opponent does",
+  seats: "Engine: the opponents' steps and the player's recommended passes, many in one call",
   board: "Engine: working out the board to show and writing it as JSON",
   legal: "Engine: listing the player's legal actions with their costs, and writing them as JSON",
   copies: "Engine: writing the whole game as JSON, for undo and for the save",
@@ -83,7 +84,7 @@ function without(stretches: Stretch[], taken: Stretch[]): Stretch[] {
 
 const PART: Record<string, Share> = {
   submit_action: "apply", submit_interaction_js: "apply", submit_ai_action_proposal: "apply",
-  get_ai_action_proposal: "choose", get_game_state: "board", get_legal_actions_for_viewer_js: "legal",
+  get_ai_action_proposal: "choose", play_passive_seats: "seats", get_game_state: "board", get_legal_actions_for_viewer_js: "legal",
   capture_local_checkpoint: "copies",
 };
 

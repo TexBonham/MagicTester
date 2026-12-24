@@ -325,7 +325,7 @@ test("three do-nothing opponents take their turns", async ({ page }) => {
   }
 });
 
-test("Undo on an opponent's turn goes back to the player's last decision and stays there, with Auto-pass on", async ({ page }) => {
+test("Undo after the opponents' turns goes back to the player's last decision and stays there, with Auto-pass on", async ({ page }) => {
   await openHome(page, 1);
   await chooseDeck(page, "Dogs", DOGS);
   const decision = await startSolo(page, 3);
@@ -333,7 +333,8 @@ test("Undo on an opponent's turn goes back to the player's last decision and sta
   // Auto-pass ends the turn by itself, so the land was the last thing the player decided.
   await page.getByTestId("bar-mode-chip").filter({ visible: true }).click();
   await page.getByRole("menuitemradio", { name: /^Auto-pass/ }).click();
-  await expect.poll(async () => (await moment(page))!.active_player, { intervals: [100] }).not.toBe(PLAYER);
+  // The opponents' turns come in one call, and the game is saved after it.
+  await expect.poll(async () => (await moment(page))!.turn_number, { intervals: [100] }).not.toBe(decision.turn_number);
   await undo(page).click();
 
   const backAtDecision = async () => {

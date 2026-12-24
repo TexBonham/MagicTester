@@ -72,7 +72,7 @@ const PARSES = /^(JSON\.parse|decode|decodeText|getStringFromWasm0|__wbg_parse_\
 /** The way from the worker's JavaScript into the engine and back. */
 const PASSAGE = /shim$|^js-to-wasm|^wasm-to-js|^module\.|^\(no name\)|^\(root\)$|^wasm-function/;
 const MEMORY = /malloc|calloc|realloc|dealloc|^free$|memcpy|memmove|memset|memcmp|(^|:)drop_in_place/;
-const ENTRY = /^(submit_action|submit_interaction_js|submit_ai_action_proposal|get_ai_action_proposal|get_game_state|get_legal_actions_for_viewer_js|capture_local_checkpoint)$/;
+const ENTRY = /^(submit_action|submit_interaction_js|submit_ai_action_proposal|get_ai_action_proposal|play_passive_seats|get_game_state|get_legal_actions_for_viewer_js|capture_local_checkpoint)$/;
 
 /** Functions that only pass something else on. */
 const WRAPPERS = /closure|::with_\w+$|^::|core::ops/;

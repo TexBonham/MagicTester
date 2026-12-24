@@ -1,4 +1,4 @@
-import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, PersistedGameState, RewindOption, UndoOutcome, WaitingFor } from "../adapter/types";
+import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, PersistedGameState, PlayerPasses, RewindOption, UndoOutcome, WaitingFor } from "../adapter/types";
 import type {
   InteractionPreview,
   InteractionPreviewRequest,
@@ -148,7 +148,14 @@ type PassBinding =
 type QueueDropCause = "queue-dropped" | "card-gesture-held";
 
 /** An opaque Pass turn response shares action sequencing, never action reconstruction. */
-type DispatchCommand = GameAction | { type: "PassTurnInteraction"; submission: InteractionSubmission };
+type DispatchCommand = GameAction | { type: "PassTurnInteraction"; submission: InteractionSubmission } | PassiveSeatsCommand;
+
+/** Not an action: the engine plays these do-nothing seats' steps, and the player's recommended passes, in one call. */
+type PassiveSeatsCommand = { type: "PlayPassiveSeats"; seats: number[] };
+
+function isGameAction(command: DispatchCommand): command is GameAction {
+  return command.type !== "PassTurnInteraction" && command.type !== "PlayPassiveSeats";
+}
 
 interface PendingLocalAction {
   kind: "local";
@@ -560,6 +567,16 @@ function passDropCause(pass: PassBinding | undefined, actor: number, automated: 
   return automated && isCardGestureHeld(useUiStore.getState()) ? "card-gesture-held" : null;
 }
 
+/** Whether an engine call may pass for the player now: not while the page holds their windows open. */
+function playerPassesNow(): PlayerPasses {
+  const { undoHold, gameSessionGeneration } = useGameStore.getState();
+  const held = isAutomaticPassHeld()
+    || isCardGestureHeld(useUiStore.getState())
+    || holdsFullControl(effectivePriorityPassingMode())
+    || (undoHold !== null && undoHold === gameSessionGeneration);
+  return held ? "held" : "whereRecommended";
+}
+
 function passTurnStillApplies(submission: InteractionSubmission): boolean {
   const live = currentPassTurn(useGameStore.getState());
   return live?.interactionId === submission.interactionId
@@ -575,7 +592,7 @@ function passTurnStillApplies(submission: InteractionSubmission): boolean {
  * choice on the restored board, and the tile shows the mode the engine really holds.
  */
 export function replaysAfterRecovery(action: DispatchCommand): boolean {
-  return action.type !== "PassTurnInteraction" && action.type !== "SetPriorityPassingMode";
+  return isGameAction(action) && action.type !== "SetPriorityPassingMode";
 }
 
 function isStandingLocalAction(action: DispatchCommand): boolean {
@@ -879,6 +896,8 @@ async function runAction(
     try {
       localResult = await submitLocalMutation(binding, action.type === "PassTurnInteraction"
         ? { kind: "interaction", actor, submission: action.submission }
+        : action.type === "PlayPassiveSeats"
+        ? { kind: "seats", seats: action.seats, playerPasses: playerPassesNow() }
         : proposal
           ? { kind: "proposal", proposal }
           : interactionPass
@@ -983,7 +1002,7 @@ async function runAction(
         if (!adapter.submitInteraction) return dropped();
         result = await adapter.submitInteraction(interactionPass, actor);
       } else if (!proposal) {
-        if (action.type === "PassTurnInteraction") return dropped();
+        if (!isGameAction(action)) return dropped();
         result = await adapter.submitAction(action, actor);
       } else {
         if (!adapter.submitAiActionProposal) {
@@ -1056,18 +1075,8 @@ async function runAction(
   if (!isDispatchContextCurrent(generation, session)) return lost();
 
   // 5. Flash turn banner directly (bypasses animation queue for reliability)
-  if (turnEvent && "data" in turnEvent) {
-    const turnPlayerId = (turnEvent.data as { player_id: number }).player_id;
-    const isYourTurn = turnPlayerId === getPlayerId();
-    const bannerText = turnBannerText(turnPlayerId, isYourTurn);
-    // CR 500: per-player turn count (skipped turns excluded). Engine increments
-    // turns_taken before TurnStarted fires, so newState already has the value.
-    const turnNumber = newState.players[turnPlayerId]?.turns_taken ?? 1;
-    useUiStore.getState().flashTurnBanner(bannerText, turnNumber, isYourTurn, () => {
-      const gs = useGameStore.getState().gameState;
-      return gs?.turn_number === turnEvent.data.turn_number && gs.active_player === turnPlayerId;
-    });
-  }
+  const playedSeats = action.type === "PlayPassiveSeats";
+  if (turnEvent && !playedSeats) flashTurnStarted(turnEvent, newState);
 
   // A hidden tab (e.g. a P2P host whose AI keeps acting in the background)
   // skips presentation entirely: queued animation steps, notices and SFX would
@@ -1110,6 +1119,9 @@ async function runAction(
       legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
     });
   }
+  // A call for the do-nothing seats runs through their turns to the player's:
+  // its last turn is announced after the turns before it have been shown.
+  if (turnEvent && playedSeats && canPresentTyped()) flashTurnStarted(turnEvent, newState);
 
   // 8. Commit the snapshot captured in step 3b — the pair, together.
   //
@@ -1196,6 +1208,19 @@ function playGameOverStinger(events: GameEvent[]): void {
   }
 }
 
+function flashTurnStarted(turn: Extract<GameEvent, { type: "TurnStarted" }>, newState: GameState): void {
+  const turnPlayerId = turn.data.player_id;
+  const isYourTurn = turnPlayerId === getPlayerId();
+  const bannerText = turnBannerText(turnPlayerId, isYourTurn);
+  // CR 500: per-player turn count (skipped turns excluded). Engine increments
+  // turns_taken before TurnStarted fires, so newState already has the value.
+  const turnNumber = newState.players[turnPlayerId]?.turns_taken ?? 1;
+  useUiStore.getState().flashTurnBanner(bannerText, turnNumber, isYourTurn, () => {
+    const gs = useGameStore.getState().gameState;
+    return gs?.turn_number === turn.data.turn_number && gs.active_player === turnPlayerId;
+  });
+}
+
 async function processQueue(generation: DispatchGeneration): Promise<void> {
   while (isCurrentDispatchGeneration(generation) && pendingQueue.length > 0) {
     const next = pendingQueue.shift()!;
@@ -1268,7 +1293,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
       }
       debugLog(`processQueue error (${next.kind}): ${err instanceof Error ? err.message : String(err)}`);
       if (next.kind === "local" && !next.quiet) {
-        reportActionError(err, next.action.type === "PassTurnInteraction" ? undefined : next.action);
+        reportActionError(err, isGameAction(next.action) ? next.action : undefined);
       }
       next.reject(err);
       // If processAction escalated to Layer 3 (notifyEngineLost already
@@ -1376,7 +1401,7 @@ async function admitAction(
     return decide({ status: "superseded", cause: "recovery" });
   }
 
-  const submittedAction = action.type !== "PassTurnInteraction" && actor === getPlayerId()
+  const submittedAction = isGameAction(action) && actor === getPlayerId()
     ? applySpellPaymentPreference(action) : action;
   // Snapshot the prompt object that caused this action. The same action from
   // the same actor is a duplicate only while it answers the same prompt.
@@ -1488,7 +1513,7 @@ async function admitAction(
   } catch (e) {
     if (!isDispatchContextCurrent(generation, session)) return decide({ status: "superseded", cause: lostContextCause() });
     debugLog(`dispatch error for ${submittedAction.type}: ${e instanceof Error ? e.message : String(e)}`);
-    if (!quiet) reportActionError(e, submittedAction.type === "PassTurnInteraction" ? undefined : submittedAction);
+    if (!quiet) reportActionError(e, isGameAction(submittedAction) ? submittedAction : undefined);
     throw e;
   } finally {
     if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
@@ -1545,6 +1570,21 @@ export async function dispatchAiActionProposal(
   await dispatchActionInternal(proposal.action, proposal.actor, null, proposal, (submitted) => {
     outcome = submitted;
   });
+  return { status: outcome };
+}
+
+/**
+ * Have the engine play the do-nothing `seats`, and pass for the player where it
+ * recommends that, until there is something to see or to decide. One board, one
+ * animation, one checkpoint and one save for all of it. Rejects with the
+ * engine's refusal of the first step, without a notice: the caller has the
+ * single steps to fall back on.
+ */
+export async function dispatchPassiveSeats(seats: number[]): Promise<{ status: "applied" | "stale" }> {
+  let outcome: "applied" | "stale" = "stale";
+  await dispatchActionInternal({ type: "PlayPassiveSeats", seats }, seats[0], null, undefined, (submitted) => {
+    outcome = submitted;
+  }, true, undefined, true);
   return { status: outcome };
 }
 

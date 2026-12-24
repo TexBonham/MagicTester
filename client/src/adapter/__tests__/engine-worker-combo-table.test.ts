@@ -12,6 +12,7 @@ const wasm = vi.hoisted(() => ({
   undoToCheckpoint: vi.fn(),
   submitAction: vi.fn(),
   driveContest: vi.fn(),
+  playPassiveSeats: vi.fn(),
   resumeRestoredGameState: vi.fn(),
   gameState: vi.fn(),
   legalActions: vi.fn(),
@@ -75,6 +76,7 @@ vi.mock("@wasm/engine", () => {
     undo_to_checkpoint: wasm.undoToCheckpoint,
     submit_action: wasm.submitAction,
     drive_contest_js: wasm.driveContest,
+    play_passive_seats: wasm.playPassiveSeats,
     resume_restored_game_state: wasm.resumeRestoredGameState,
     get_game_state: wasm.gameState,
     get_legal_actions_for_viewer_js: wasm.legalActions,
@@ -371,6 +373,27 @@ describe("engine worker local checkpoints", () => {
     expect(wasm.gameState).not.toHaveBeenCalled();
     expect(scope.postMessage).toHaveBeenCalledWith(expect.objectContaining({
       id: 15, data: expect.objectContaining({ before: context, after, outcome: { status: "contest", result: tick } }),
+    }));
+  });
+
+  it("answers a call for the do-nothing seats with all of its events and the one board after it", async () => {
+    const scope = installWorkerScope();
+    await loadWorker(scope);
+    const after = { ...context, position: "after-the-round" };
+    wasm.localPosition.mockReturnValueOnce(context).mockReturnValueOnce(after);
+    const outcome = { status: "applied", result: { events: [{ type: "TurnStarted" }, { type: "TurnStarted" }], log_entries: [] } };
+    wasm.playPassiveSeats.mockReturnValueOnce(outcome);
+    await dispatch(scope, {
+      type: "mutateLocal", id: 16, viewerId: 0,
+      request: {
+        command: { kind: "seats", seats: [1, 2, 3], playerPasses: "held" },
+        installation: context.installation, captureBefore: false,
+      },
+    });
+    expect(wasm.playPassiveSeats).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(1, 2, 3), "held");
+    expect(wasm.gameState).toHaveBeenCalledOnce();
+    expect(scope.postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: 16, data: expect.objectContaining({ before: context, after, outcome }),
     }));
   });
 

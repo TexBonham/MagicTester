@@ -9,6 +9,7 @@ import { currentPass, needsBoundPass } from "../../viewmodel/passAdmission";
 import { shouldAutoPass } from "../autoPass";
 import { isAutomaticPassHeld } from "../automaticPassHold";
 import { dispatchAction } from "../dispatch";
+import { canPlayPassiveSeats, passiveSeatsOf, playPassiveSeats } from "../passiveSeats";
 import { createAIController, type AISeatBinding } from "./aiController";
 import { createStaleStateWatchdog } from "../staleStateWatchdog";
 import type { OpponentController } from "./types";
@@ -55,6 +56,7 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
   const aiSeatIds =
     config.mode === "ai" ? (config.aiSeats?.map((seat) => seat.playerId) ?? []) : [];
   useGameStore.setState({ aiSeatIds });
+  const passiveSeats = config.mode === "ai" ? passiveSeatsOf(config.aiSeats ?? []) : null;
 
   let active = false;
   let opponentController: OpponentController | null = null;
@@ -177,12 +179,16 @@ export function createGameLoopController(config: GameLoopConfig): GameLoopContro
       // escapes as an unhandled rejection: a P2P guest sitting in auto-pass now
       // rejects on `action_rejected` / `action_failed` / host disconnect AND on
       // the guest adapter's submission timeout (`SUBMISSION_TIMEOUT_MS`).
-      void dispatchAction({ type: "PassPriority" }, getPlayerId(), {
-        automated: true,
-        onCardGestureDrop: () => {
-          if (offered === key && attempts > 0) attempts -= 1;
-        },
-      })
+      const pass = passiveSeats && canPlayPassiveSeats()
+        // The opponents' passes after this one come with it.
+        ? playPassiveSeats(passiveSeats)
+        : dispatchAction({ type: "PassPriority" }, getPlayerId(), {
+          automated: true,
+          onCardGestureDrop: () => {
+            if (offered === key && attempts > 0) attempts -= 1;
+          },
+        });
+      void pass
         .catch(() => undefined)
         .finally(() => {
           submitting = false;
