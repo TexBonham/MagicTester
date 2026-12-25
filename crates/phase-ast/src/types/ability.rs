@@ -26296,6 +26296,13 @@ pub enum Effect {
         /// Mirrors `Effect::ChangeZone.enter_with_counters`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 122.6 + CR 614.1c: counters that a kept card enters the battlefield with only
+        /// if it matches the filter ("If that card has mana value 3 or less, it enters with
+        /// three additional +1/+1 counters on it" — Turntimber Symbiosis). Each entry is
+        /// `(gate, counter_type, count)`. Mirrors
+        /// `Effect::ChangeZone.conditional_enter_with_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, QuantityExpr)>,
         /// CR 701.20e + CR 608.2c: an optional second keep from the same
         /// looked-at set. See [`DigSecondKeep`]. `None` = the single-keep
         /// form every existing card uses.
@@ -38094,6 +38101,8 @@ macro_rules! define_effect_quantity_walk {
                 count,
                 keep_count_expr,
                 rest_split_top_count,
+                enter_with_counters,
+                conditional_enter_with_counters,
                 ..
             } => {
                 f(count);
@@ -38101,6 +38110,12 @@ macro_rules! define_effect_quantity_walk {
                     f(q);
                 }
                 if let Some(q) = rest_split_top_count {
+                    f(q);
+                }
+                for (_, q) in enter_with_counters {
+                    f(q);
+                }
+                for (_, _, q) in conditional_enter_with_counters {
                     f(q);
                 }
             }
@@ -53099,7 +53114,17 @@ mod tests {
         };
         *enter_with_counters = vec![(CounterType::Plus1Plus1, fixed(21))];
         *conditional_enter_with_counters = vec![(TargetFilter::Any, CounterType::Lore, fixed(22))];
-        let dig: Effect = serde_json::from_value(serde_json::json!({"type":"Dig","count":{"type":"Fixed","value":31},"keep_count_expr":{"type":"Fixed","value":32},"rest_split_top_count":{"type":"Fixed","value":33}})).unwrap();
+        let mut dig: Effect = serde_json::from_value(serde_json::json!({"type":"Dig","count":{"type":"Fixed","value":31},"keep_count_expr":{"type":"Fixed","value":32},"rest_split_top_count":{"type":"Fixed","value":33}})).unwrap();
+        let Effect::Dig {
+            enter_with_counters,
+            conditional_enter_with_counters,
+            ..
+        } = &mut dig
+        else {
+            unreachable!()
+        };
+        *enter_with_counters = vec![(CounterType::Plus1Plus1, fixed(34))];
+        *conditional_enter_with_counters = vec![(TargetFilter::Any, CounterType::Lore, fixed(35))];
         let payment = Effect::PayCost {
             cost: AbilityCost::Composite {
                 costs: vec![
@@ -53153,7 +53178,7 @@ mod tests {
         for (mut effect, expected) in [
             (token, vec![11, 12, 13, 14]),
             (movement, vec![21, 22]),
-            (dig, vec![31, 32, 33]),
+            (dig, vec![31, 32, 33, 34, 35]),
             (payment, vec![41, 42, 43]),
             (mana, vec![51]),
             (die, vec![61, 62]),
@@ -53206,15 +53231,19 @@ mod tests {
                     count,
                     keep_count_expr,
                     rest_split_top_count,
+                    enter_with_counters,
+                    conditional_enter_with_counters,
                     ..
                 } => {
                     assert_eq!(
                         [
                             value(count),
                             value(keep_count_expr.as_ref().unwrap()),
-                            value(rest_split_top_count.as_ref().unwrap())
+                            value(rest_split_top_count.as_ref().unwrap()),
+                            value(&enter_with_counters[0].1),
+                            value(&conditional_enter_with_counters[0].2)
                         ],
-                        [131, 132, 133]
+                        [131, 132, 133, 134, 135]
                     );
                 }
                 Effect::PayCost {

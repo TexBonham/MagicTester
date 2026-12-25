@@ -127288,12 +127288,21 @@ fn printed_look(parsed: &ParsedAbilities) -> &Effect {
     look
 }
 
+const TURNTIMBER_SYMBIOSIS: &str = "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.";
+
 /// CR 608.2c + CR 401.4: "the rest" after an instruction about the taken card, or about a
 /// player, are the cards looked at that nobody took. The look carries them, and no other
 /// instruction moves a "rest" of its own.
 #[test]
 fn the_rest_after_an_instruction_in_between_is_the_rest_of_the_look() {
     for (name, types, text, kept_to, order) in [
+        (
+            "Turntimber Symbiosis",
+            "Sorcery",
+            TURNTIMBER_SYMBIOSIS,
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
         (
             "Aethermage's Touch",
             "Instant",

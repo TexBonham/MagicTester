@@ -9201,6 +9201,7 @@ mod tests {
                 enters_attacking: false,
                 source,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             }

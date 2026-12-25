@@ -602,9 +602,14 @@ fn is_controller_library_reveal(effect: &Effect) -> bool {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters,
+            conditional_enter_with_counters,
             second_keep: None,
             constraint: None,
-        } => *value >= 0 && enter_with_counters.is_empty(),
+        } => {
+            *value >= 0
+                && enter_with_counters.is_empty()
+                && conditional_enter_with_counters.is_empty()
+        }
         _ => false,
     }
 }
@@ -1306,6 +1311,7 @@ mod revealed_choice_tests {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint,
         };

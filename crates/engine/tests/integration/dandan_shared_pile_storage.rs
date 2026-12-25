@@ -770,6 +770,7 @@ fn v15_dig_choice_reorders_the_pile_for_the_non_canonical_seat() {
         enter_tapped: false,
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,

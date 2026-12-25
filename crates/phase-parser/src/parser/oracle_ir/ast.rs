@@ -671,6 +671,14 @@ pub(crate) enum ContinuationAst {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rest_library_position: Option<Box<LibraryPosition>>,
     },
+    /// CR 614.1c + CR 122.6: "If that card has mana value 3 or less, it enters with three
+    /// additional +1/+1 counters on it" after a look whose kept card goes onto the battlefield
+    /// (Turntimber Symbiosis) — sets `conditional_enter_with_counters` on the preceding Dig.
+    KeptCardEntersWithCounters {
+        gate: TargetFilter,
+        counter_type: CounterType,
+        count: u32,
+    },
     /// CR 701.20e + CR 608.2c: "Put up to N [filter] from among them onto the battlefield/into
     /// your hand" after Dig — patches the Dig's keep_count, filter, destination, and rest_destination.
     ///

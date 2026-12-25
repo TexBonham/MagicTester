@@ -1,3 +1,4 @@
+use super::change_zone::enter_with_counters_for_object;
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{
@@ -46,6 +47,7 @@ pub(super) fn resolve_with_look(
         enters_attacking,
         dig_source,
         keep_counter_exprs,
+        gated_counter_exprs,
         second_keep,
         constraint,
     ) = match &ability.effect {
@@ -63,6 +65,7 @@ pub(super) fn resolve_with_look(
             enters_attacking,
             source,
             enter_with_counters,
+            conditional_enter_with_counters,
             second_keep,
             constraint,
             ..
@@ -89,6 +92,7 @@ pub(super) fn resolve_with_look(
                 *enters_attacking,
                 *source,
                 enter_with_counters.clone(),
+                conditional_enter_with_counters.as_slice(),
                 second_keep.clone(),
                 constraint.clone(),
             )
@@ -109,6 +113,7 @@ pub(super) fn resolve_with_look(
             false,
             DigSource::Library,
             Vec::new(),
+            &[][..],
             None,
             None,
         ),
@@ -156,6 +161,7 @@ pub(super) fn resolve_with_look(
             enter_tapped,
             enters_attacking,
             keep_counters,
+            gated_counter_exprs,
             second_keep,
             constraint,
         )
@@ -279,6 +285,8 @@ pub(super) fn resolve_with_look(
             .copied()
             .collect()
     };
+    let card_entry_counters =
+        resolve_card_entry_counters(state, ability, gated_counter_exprs, &selectable_cards);
     // CR 608.2c + CR 701.20a/701.20e: A mass "put ALL <filter> from among them
     // onto [destination] and the rest [elsewhere]" instruction is deterministic —
     // the controller keeps EVERY matching looked-at card with no selection step.
@@ -305,6 +313,7 @@ pub(super) fn resolve_with_look(
                 enter_tapped,
                 enters_attacking,
                 keep_counters,
+                card_entry_counters,
                 events,
             );
             return Ok(None);
@@ -363,6 +372,7 @@ pub(super) fn resolve_with_look(
         enter_tapped,
         enters_attacking,
         enter_with_counters: keep_counters,
+        card_entry_counters,
         second_keep: second_keep.as_ref().map(|second| {
             Box::new(second_keep_prompt(
                 state,
@@ -464,6 +474,46 @@ fn resolve_entry_counters(
             let n = resolve_quantity_with_targets(state, qty, ability).max(0) as u32;
             (counter_type.clone(), n)
         })
+        .collect()
+}
+
+/// CR 122.1 + CR 614.1c: the counters that only some of `cards` enter the
+/// battlefield with, read for each card where it lies ("If that card has mana
+/// value 3 or less" is a question about the card in the library, not about the
+/// permanent it becomes). Gate and count are read as the instruction is
+/// applied, like [`resolve_entry_counters`].
+fn resolve_card_entry_counters(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    conditional: &[(TargetFilter, CounterType, QuantityExpr)],
+    cards: &[ObjectId],
+) -> Vec<(ObjectId, CounterType, u32)> {
+    cards
+        .iter()
+        .flat_map(|&card| {
+            enter_with_counters_for_object(state, ability, card, &[], conditional)
+                .into_iter()
+                .map(move |(counter_type, count)| (card, counter_type, count))
+        })
+        .collect()
+}
+
+/// CR 122.6: all counters that `card` enters the battlefield with: those of the
+/// keep clause and those of its own.
+pub(crate) fn entry_counters_of(
+    card: ObjectId,
+    enter_with_counters: &[(CounterType, u32)],
+    card_entry_counters: &[(ObjectId, CounterType, u32)],
+) -> Vec<(CounterType, u32)> {
+    enter_with_counters
+        .iter()
+        .cloned()
+        .chain(
+            card_entry_counters
+                .iter()
+                .filter(|(id, _, _)| *id == card)
+                .map(|(_, counter_type, count)| (counter_type.clone(), *count)),
+        )
         .collect()
 }
 
@@ -580,6 +630,7 @@ fn resolve_from_prior_look(
     enter_tapped: bool,
     enters_attacking: bool,
     keep_counters: Vec<(CounterType, u32)>,
+    gated_counter_exprs: &[(TargetFilter, CounterType, QuantityExpr)],
     second_keep: Option<DigSecondKeep>,
     constraint: Option<ChooseFromZoneConstraint>,
 ) -> Result<(), EffectError> {
@@ -706,6 +757,9 @@ fn resolve_from_prior_look(
         return Ok(());
     }
 
+    let card_entry_counters =
+        resolve_card_entry_counters(state, ability, gated_counter_exprs, &selectable_cards);
+
     // Cap keep_count to selectable count — can't keep more than there are legal
     // choices, regardless of what the effect text specifies.
     let keep_count = if raw_keep_num == u32::MAX as usize {
@@ -749,6 +803,7 @@ fn resolve_from_prior_look(
         enter_tapped,
         enters_attacking,
         enter_with_counters: keep_counters,
+        card_entry_counters,
         second_keep: second_keep.as_ref().map(|second| {
             Box::new(second_keep_prompt(
                 state,
@@ -797,6 +852,7 @@ fn resolve_mass_put_all(
     enter_tapped: bool,
     enters_attacking: bool,
     enter_with_counters: Vec<(CounterType, u32)>,
+    card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
     events: &mut Vec<GameEvent>,
 ) {
     let rest: Vec<_> = if rest_remainder.is_route() {
@@ -845,6 +901,7 @@ fn resolve_mass_put_all(
             EtbTapState::from_legacy_bool(enter_tapped),
             enters_attacking,
             enter_with_counters,
+            card_entry_counters,
             events,
         ),
         crate::game::zone_pipeline::BatchMoveResult::NeedsChoice => {
@@ -858,6 +915,7 @@ fn resolve_mass_put_all(
                     enter_tapped: EtbTapState::from_legacy_bool(enter_tapped),
                     enters_attacking,
                     enter_with_counters,
+                    card_entry_counters,
                 },
             );
         }
@@ -878,6 +936,7 @@ pub(crate) fn move_mass_put_all_selected(
     enter_tapped: EtbTapState,
     enters_attacking: bool,
     enter_with_counters: Vec<(CounterType, u32)>,
+    card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
     events: &mut Vec<GameEvent>,
 ) {
     let requests = selected
@@ -894,7 +953,8 @@ pub(crate) fn move_mass_put_all_selected(
             // CR 122.6 + CR 614.1c: entry counters ride the battlefield
             // entry only.
             if destination == Zone::Battlefield {
-                request.mods.enter_with_counters = enter_with_counters.clone();
+                request.mods.enter_with_counters =
+                    entry_counters_of(object_id, &enter_with_counters, &card_entry_counters);
             }
             request
         })
@@ -1051,6 +1111,7 @@ pub(crate) mod constrained_dig_fixture {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint,
         }
@@ -1113,6 +1174,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -1173,6 +1235,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -1293,6 +1356,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -1353,6 +1417,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -1420,6 +1485,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -1550,6 +1616,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -1642,6 +1709,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -1713,6 +1781,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -1795,6 +1864,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -1869,6 +1939,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -1940,6 +2011,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -2020,6 +2092,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -2104,6 +2177,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -2181,6 +2255,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -2268,6 +2343,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -2351,6 +2427,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -2672,6 +2749,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -2735,6 +2813,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -2810,6 +2889,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -3000,6 +3080,97 @@ mod tests {
                 bottom.contains(id),
                 "non-matching card {id:?} must be at the bottom of the library"
             );
+        }
+    }
+
+    /// "If that card has mana value 2 or less, it enters with three +1/+1 counters on it."
+    fn three_counters_for_mana_value_two_or_less() -> Vec<(TargetFilter, CounterType, QuantityExpr)>
+    {
+        vec![(
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::Cmc {
+                comparator: crate::types::ability::Comparator::LE,
+                value: QuantityExpr::Fixed { value: 2 },
+            }])),
+            CounterType::Plus1Plus1,
+            QuantityExpr::Fixed { value: 3 },
+        )]
+    }
+
+    fn counters_on(state: &GameState, id: ObjectId) -> Vec<(CounterType, u32)> {
+        let mut counters: Vec<_> = state.objects[&id]
+            .counters(crate::game::object_reads::Reader::Ability)
+            .iter()
+            .map(|(counter_type, count)| (counter_type.clone(), *count))
+            .collect();
+        counters.sort_by_key(|(_, count)| *count);
+        counters
+    }
+
+    /// CR 122.6 + CR 614.1c: the prompt names the cards that a gated rider would give counters,
+    /// and a kept card enters with them beside the counters of the keep clause.
+    #[test]
+    fn gated_entry_counters_are_settled_with_the_prompt() {
+        let mut pile = BudgetPile::new();
+        let mut dig = budget_dig(None);
+        let Effect::Dig {
+            enter_with_counters,
+            conditional_enter_with_counters,
+            ..
+        } = &mut dig
+        else {
+            unreachable!()
+        };
+        *enter_with_counters = vec![(CounterType::Shield, QuantityExpr::Fixed { value: 1 })];
+        *conditional_enter_with_counters = three_counters_for_mana_value_two_or_less();
+        resolve_dig(&mut pile.state, pile.source, dig);
+        let WaitingFor::DigChoice {
+            card_entry_counters,
+            ..
+        } = &pile.state.waiting_for
+        else {
+            panic!("a keep prompt, got {:?}", pile.state.waiting_for);
+        };
+        assert_eq!(
+            card_entry_counters.as_slice(),
+            [pile.mv1, pile.mv2, pile.mv0].map(|id| (id, CounterType::Plus1Plus1, 3))
+        );
+        let kept = vec![pile.mv3, pile.mv2];
+        select(&mut pile.state, kept).expect("both cards may be kept");
+        assert_eq!(
+            counters_on(&pile.state, pile.mv2),
+            [(CounterType::Shield, 1), (CounterType::Plus1Plus1, 3)]
+        );
+        assert_eq!(
+            counters_on(&pile.state, pile.mv3),
+            [(CounterType::Shield, 1)]
+        );
+    }
+
+    /// The mass "put all" form asks nothing and gives the same counters.
+    #[test]
+    fn mass_put_all_gives_gated_entry_counters_to_matching_cards() {
+        let mut pile = BudgetPile::new();
+        let mut dig = budget_dig(None);
+        let Effect::Dig {
+            up_to,
+            conditional_enter_with_counters,
+            ..
+        } = &mut dig
+        else {
+            unreachable!()
+        };
+        *up_to = false;
+        *conditional_enter_with_counters = three_counters_for_mana_value_two_or_less();
+        resolve_dig(&mut pile.state, pile.source, dig);
+        assert_priority(&pile.state);
+        for id in pile.looked() {
+            assert_eq!(pile.state.objects[&id].zone, Zone::Battlefield);
+        }
+        for id in [pile.mv1, pile.mv2, pile.mv0] {
+            assert_eq!(counters_on(&pile.state, id), [(CounterType::Plus1Plus1, 3)]);
+        }
+        for id in [pile.mv3, pile.mv5] {
+            assert_eq!(counters_on(&pile.state, id), []);
         }
     }
 

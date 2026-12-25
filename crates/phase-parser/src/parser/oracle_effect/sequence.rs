@@ -10,7 +10,7 @@ use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::super::oracle_cost::parse_fixed_blight;
-use super::super::oracle_nom::bridge::nom_on_lower;
+use super::super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower};
 use super::super::oracle_nom::condition::parse_werent;
 use super::super::oracle_nom::duration::parse_duration;
 use super::super::oracle_nom::enters_under::{
@@ -6260,6 +6260,20 @@ pub(super) fn dig_patch_represents_from_among(
     enters_under.is_none() && face_down_profile.is_none()
 }
 
+/// The look that a clause completing its keep refers to: the latest `Dig`.
+fn bound_look<'a>(
+    defs: &'a mut [AbilityDefinition],
+    env: &super::assembly::AssemblyEnv,
+) -> Option<&'a mut Effect> {
+    let index = env.resolve(
+        defs,
+        super::assembly::AntecedentSelector::LastWithRole(super::assembly::AntecedentRole::DigLook),
+        None,
+        super::assembly::OnMiss::Ignore,
+    )?;
+    Some(&mut *defs[index].effect)
+}
+
 /// Apply a clause's continuation to the defs built so far. `gated_by` is the
 /// condition of the clause that owns the continuation text — the
 /// conditional-second-keep fence reads only its presence.
@@ -6944,6 +6958,39 @@ pub(super) fn apply_clause_continuation(
                 }
             }
         }
+        // CR 614.1c + CR 122.6: the counters ride the entry of the kept card. They
+        // belong to a single keep that goes onto the battlefield; any other look has
+        // no carrier for them, so the rider stays an explicit gap.
+        ContinuationAst::KeptCardEntersWithCounters {
+            gate,
+            counter_type,
+            count,
+        } => {
+            let look = bound_look(defs, env);
+            if let Some(Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                conditional_enter_with_counters,
+                second_keep: None,
+                ..
+            }) = look
+            {
+                conditional_enter_with_counters.push((
+                    gate,
+                    counter_type,
+                    QuantityExpr::Fixed {
+                        value: count as i32,
+                    },
+                ));
+            } else {
+                defs.push(AbilityDefinition::new(
+                    kind,
+                    Effect::unimplemented(
+                        "kept_card_entry_counters",
+                        "it enters with additional counters on it",
+                    ),
+                ));
+            }
+        }
         // CR 701.20a + CR 701.20e + CR 608.2c: the remainder named separately
         // from the reveal that produced it (Reviving Vapors' trailing "Put all
         // other cards revealed this way into your graveyard"). It stays its own
@@ -7214,6 +7261,7 @@ pub(super) fn apply_clause_continuation(
                                 enters_attacking: false,
                                 source: DigSource::PriorLook,
                                 enter_with_counters: vec![],
+                                conditional_enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
                             },
@@ -7242,6 +7290,7 @@ pub(super) fn apply_clause_continuation(
                                 enters_attacking,
                                 source: DigSource::PriorLook,
                                 enter_with_counters,
+                                conditional_enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
                             },
@@ -9002,6 +9051,8 @@ pub(super) fn continuation_absorbs_current(
         // rider is always absorbed into that effect (never a standalone effect).
         ContinuationAst::ExcessDamageToController { .. } => true,
         ContinuationAst::PutRest { .. } => true,
+        // Recognition was gated on a preceding look; it only completes its keep.
+        ContinuationAst::KeptCardEntersWithCounters { .. } => true,
         // CR 701.20a + CR 701.20e: recognition is gated on a preceding reveal
         // instruction, and lowering appends the explicit `LastRevealed`
         // complement move as its own instruction.
@@ -10708,6 +10759,42 @@ fn parse_moved_object_entry_counters_continuation(lower: &str) -> Option<Continu
     })
 }
 
+/// CR 202.3 + CR 614.1c + CR 122.6: "if that card has mana value <N or less>, it
+/// enters with <N> additional +1/+1 counters on it", in either order: the gate as a
+/// filter on the card, and the counters. The gate asks about the card that an earlier
+/// instruction selects, so only a present-tense reading of that card is accepted.
+fn parse_kept_card_entry_counters(sentence: &str) -> Option<(TargetFilter, CounterType, u32)> {
+    use super::conditions::{
+        strip_mana_value_conditional, strip_routed_leading_general_conditional,
+    };
+
+    let (condition, rider) = match strip_mana_value_conditional(sentence) {
+        (Some(condition), rider) => (condition, rider),
+        (None, _) => {
+            let (leading, rider) =
+                strip_routed_leading_general_conditional(sentence, &mut ParseContext::default());
+            (leading?.0, rider)
+        }
+    };
+    let AbilityCondition::TargetMatchesFilter {
+        filter,
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    } = condition
+    else {
+        return None;
+    };
+    let (counter_type, count) = nom_parse_lower(&rider.trim().to_lowercase(), |input| {
+        all_consuming(terminated(
+            super::parse_single_moved_object_enters_with_counters,
+            opt(tag(".")),
+        ))
+        .parse(input)
+    })?;
+    Some((filter, counter_type, count))
+}
+
 /// CR 614.12: returns true when `sentence` is a moved-object type-conditional
 /// enters-modifier clause — a leading "if that card is a/an <type>" (or
 /// "it's/it is a/an <type>") gating an "enters tapped and attacking" tail
@@ -10743,7 +10830,7 @@ pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
 /// `is_moved_object_enters_modifier_clause`: it keys on the entry-this-way
 /// condition AND a "counter" payoff tail so it drops only the represented clause.
 ///
-/// CLAUSE VOICES accepted (all four are represented by the same typed slot):
+/// CLAUSE VOICES accepted (all are represented by the same typed slot):
 ///   * active — "If you put an artifact onto the battlefield this way, put two
 ///     +1/+1 counters on it" (Oviya, Automech Artisan);
 ///   * present-tense typed — "If a Hero enters this way, it enters with two
@@ -10754,7 +10841,10 @@ pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
 ///     creature" / "If it's an artifact, it enters with an additional +1/+1
 ///     counter on it" (What Must Be Done), represented once
 ///     `parse_effect_chain_ir_body` converts its `if it's a <type>` gate to the
-///     entry-this-way gate after a battlefield move.
+///     entry-this-way gate after a battlefield move;
+///   * by the card's mana value — "If that card has mana value 3 or less, it enters
+///     with three additional +1/+1 counters on it" (Turntimber Symbiosis),
+///     represented by `Effect::Dig.conditional_enter_with_counters`.
 ///
 /// CONDITIONAL VOICE is deliberately held at `if ` only, POLARITY at affirmative
 /// only, and the SUBJECT at typed-filter-carrying only — all three are enforced by
@@ -10780,6 +10870,7 @@ pub(crate) fn is_moved_object_entry_this_way_counters_clause(sentence: &str) -> 
         return nom_primitives::scan_contains(body, "counter");
     }
     is_anaphoric_entry_counters_clause(sentence)
+        || parse_kept_card_entry_counters(sentence).is_some()
 }
 
 /// CR 614.1c + CR 614.12: the anaphoric voices of the entry-counter rider — "It
@@ -11329,6 +11420,17 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order: remainder.rest_order,
                 complement_of_put: Some(remainder.excluded),
                 rest_library_position: None,
+            })
+        }
+        // CR 614.1c + CR 122.6: "If that card has mana value 3 or less, it enters with
+        // three additional +1/+1 counters on it" after a look (Turntimber Symbiosis).
+        Effect::Dig { .. }
+            if let Some((gate, counter_type, count)) = parse_kept_card_entry_counters(&lower) =>
+        {
+            Some(ContinuationAst::KeptCardEntersWithCounters {
+                gate,
+                counter_type,
+                count,
             })
         }
         // CR 608.2c + CR 701.20e: "[then] [you may] exile <count> [<filter>] from
@@ -15984,8 +16086,54 @@ mod tests {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
+        }
+    }
+
+    /// CR 202.3 + CR 614.1c: the counters of the card taken from the library, gated by its
+    /// mana value, for both names of the card and either comparison. A gate on another object,
+    /// a past-tense gate and a rider that says more are other instructions.
+    #[test]
+    fn kept_card_entry_counters_read_the_mana_value_gate() {
+        for (text, comparator, bound, counters) in [
+            (
+                "If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it.",
+                Comparator::LE,
+                3,
+                3,
+            ),
+            (
+                "If it has mana value 5 or greater, it enters with an additional +1/+1 counter on it",
+                Comparator::GE,
+                5,
+                1,
+            ),
+        ] {
+            let (filter, counter_type, count) = parse_kept_card_entry_counters(text)
+                .unwrap_or_else(|| panic!("{text}: gated entry counters"));
+            assert_eq!((counter_type, count), (CounterType::Plus1Plus1, counters));
+            let TargetFilter::Typed(TypedFilter { properties, .. }) = &filter else {
+                panic!("{text}: {filter:?}");
+            };
+            assert_eq!(
+                properties,
+                &vec![FilterProp::Cmc {
+                    comparator,
+                    value: QuantityExpr::Fixed { value: bound },
+                }],
+                "{text}"
+            );
+        }
+        for text in [
+            "It enters with three additional +1/+1 counters on it.",
+            "If you control a creature, it enters with three additional +1/+1 counters on it.",
+            "If that card had mana value 3 or less, it enters with three additional +1/+1 counters on it.",
+            "If that card has mana value 3 or less, you gain 3 life.",
+            "If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it and gains haste.",
+        ] {
+            assert_eq!(parse_kept_card_entry_counters(text), None, "{text}");
         }
     }
 
@@ -21127,6 +21275,7 @@ mod tests {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         }

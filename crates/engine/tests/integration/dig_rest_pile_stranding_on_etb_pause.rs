@@ -73,6 +73,7 @@ fn dig_rest_pile_not_stranded_when_kept_aura_pauses_on_attachment_choice() {
         enter_tapped: false,
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,

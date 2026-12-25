@@ -701,6 +701,7 @@ fn resolve_choose_any_number(
         enter_tapped: enter_tapped.is_tapped(),
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,

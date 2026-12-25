@@ -3917,6 +3917,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             rest_destination,
             reveal,
             enter_with_counters,
+            conditional_enter_with_counters,
             second_keep,
             constraint,
             // The remaining fields are bound with leading underscores rather
@@ -3960,6 +3961,13 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 d.push((
                     "enter_with_counters".into(),
                     format!("{enter_with_counters:?}"),
+                ));
+            }
+            // Its gated counterpart (Turntimber Symbiosis), as on ChangeZone.
+            if !conditional_enter_with_counters.is_empty() {
+                d.push((
+                    "conditional_enter_with_counters".into(),
+                    format!("{conditional_enter_with_counters:?}"),
                 ));
             }
             // The whole-set keep constraint is parser-alterable and must be
@@ -21514,6 +21522,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: counters,
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             })
@@ -21627,6 +21636,7 @@ mod tests {
                     CounterType::Keyword(KeywordKind::Indestructible),
                     QuantityExpr::Fixed { value: 1 },
                 )],
+                conditional_enter_with_counters: vec![],
                 second_keep: second,
                 constraint: None,
             })
@@ -21709,6 +21719,7 @@ mod tests {
             enters_attacking: true,
             source: DigSource::PriorLook,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         });
@@ -21775,6 +21786,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: Some(second),
                 constraint: None,
             })

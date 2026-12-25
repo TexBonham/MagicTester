@@ -3314,6 +3314,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         enter_tapped,
         enters_attacking,
         ref enter_with_counters,
+        card_entry_counters: _,
         ref second_keep,
         ref prior_kept,
         ref constraint,
@@ -3355,6 +3356,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     enters_attacking,
                     // Counters carry no card identities; the count is printed.
                     enter_with_counters: enter_with_counters.clone(),
+                    // Names the cards that match a gate, so it is not shown.
+                    card_entry_counters: Vec::new(),
                     // Blank the second keep's card identities like the first's.
                     second_keep: second_keep.as_ref().map(|pending| {
                         Box::new(DigSecondKeepPrompt {
@@ -3409,6 +3412,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     enters_attacking,
                     // Counters carry no card identities; the count is printed.
                     enter_with_counters: enter_with_counters.clone(),
+                    // Names the cards that match a gate, so it is not shown.
+                    card_entry_counters: Vec::new(),
                     second_keep: None,
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
@@ -12938,6 +12943,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,

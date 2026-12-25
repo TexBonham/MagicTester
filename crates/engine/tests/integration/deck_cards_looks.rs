@@ -1,15 +1,19 @@
-//! Cards that look at the top of a library, each played with its text. "Put the rest on the
-//! bottom" means the looked-at cards that nobody took, also when something else happens in
-//! between.
+//! Cards that look at the top of a library, each played with its text: Turntimber Symbiosis and
+//! cards that share a fault with it. "Put the rest on the bottom" means the looked-at cards that
+//! nobody took, also when something else happens in between.
 
 use std::collections::BTreeSet;
 
+use engine::ai_support::legal_actions;
 use engine::game::combat::AttackTarget;
 use engine::game::coverage::card_face_coverage;
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, P0, P1};
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::ability::{AbilityKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::confirmed_misparse::ConfirmedMisparses;
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
@@ -20,7 +24,8 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
-    activate, cast, library, pass_until, power_toughness, settle, tapped, zone, Answers, Table,
+    activate, cast, cast_until, library, pass_until, play_land, power_toughness, reloaded, settle,
+    tapped, zone, Answers, Table,
 };
 use crate::support::shared_card_db;
 
@@ -50,6 +55,39 @@ fn has(runner: &GameRunner, id: ObjectId, keywords: &[Keyword]) -> bool {
         .all(|keyword| runner.state().objects[&id].has_keyword(keyword))
 }
 
+fn plus_counters(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters(Reader::Outside)
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Whether the game refuses these cards as the answer to its question.
+fn refuses(runner: &GameRunner, cards: &[ObjectId]) -> bool {
+    let mut trial = GameRunner::from_state(runner.state().clone());
+    trial
+        .act(GameAction::SelectCards {
+            cards: cards.to_vec(),
+        })
+        .is_err()
+}
+
+/// The answers that the engine lists for a bot; the game accepts each of them.
+fn listed_answers(runner: &GameRunner) -> Vec<Vec<ObjectId>> {
+    let listed: Vec<Vec<ObjectId>> = legal_actions(runner.state())
+        .into_iter()
+        .map(|action| match action {
+            GameAction::SelectCards { cards } => cards,
+            other => panic!("not an answer to a look: {other:?}"),
+        })
+        .collect();
+    for cards in &listed {
+        assert!(!refuses(runner, cards), "{cards:?} is listed but refused");
+    }
+    listed
+}
+
 /// Player 0 attacks player 1 with these creatures and what triggers is resolved.
 fn attack(runner: &mut GameRunner, attackers: &[ObjectId], answers: &mut Answers) {
     runner.advance_to_combat();
@@ -70,6 +108,8 @@ fn played_cards_carry_no_warning() {
         "Break Out",
         "Clone Shell",
         "Three Tree Battalion",
+        "Turntimber Symbiosis",
+        "Turntimber, Serpentine Wood",
         "Whiskervale Forerunner",
     ] {
         let face = db.get_face_by_name(name).expect(name);
@@ -86,6 +126,127 @@ fn played_cards_carry_no_warning() {
                 .is_none(),
             "{name}"
         );
+    }
+}
+
+// ------------------------------------------------------ Turntimber Symbiosis
+
+/// Seven cards, the second of them `creature`, and two more below them.
+fn turntimber_table(creature: &str, board: &[&str]) -> (GameRunner, ObjectId, Vec<ObjectId>) {
+    let mut table = Table::new(2);
+    let spell = table.hand(P0, "Turntimber Symbiosis");
+    for name in board {
+        table.battlefield(P0, name);
+    }
+    let cards = table.library(
+        P0,
+        &[
+            "Island", creature, "Swamp", "Shock", "Plains", "Forest", "Sol Ring", "Mountain",
+            "Wastes",
+        ],
+    );
+    table.mana(P0, &[(Green, 7)]);
+    (table.start(), spell, cards)
+}
+
+#[test]
+fn turntimber_symbiosis_gives_counters_to_a_creature_of_mana_value_three_or_less() {
+    for (creature, counters, size) in [
+        ("Grizzly Bears", 3, (5, 5)),
+        ("Centaur Courser", 3, (6, 6)),
+        ("Hill Giant", 0, (3, 3)),
+        ("Craw Wurm", 0, (6, 4)),
+        // X is 0 in the library, so its mana value is 0.
+        ("Walking Ballista", 3, (3, 3)),
+    ] {
+        let (mut runner, spell, cards) = turntimber_table(creature, &[]);
+        let mut answers = Answers::picking(&cards[1..2]);
+        cast(&mut runner, spell, &mut answers);
+        assert_eq!(zone(&runner, cards[1]), Zone::Battlefield, "{creature}");
+        assert_eq!(plus_counters(&runner, cards[1]), counters, "{creature}");
+        assert_eq!(power_toughness(&runner, cards[1]), size, "{creature}");
+        assert_rest_on_the_bottom(&runner, P0, &cards[..7], &cards[1..2], &cards[7..]);
+        // One question, and only the creature may be taken.
+        assert_eq!(answers.asked.len(), 1, "{:?}", answers.asked);
+        assert_eq!(answers.asked[0].offered, cards[1..2]);
+    }
+}
+
+/// The card's mana value counts, not that of the creature it enters as a copy of.
+#[test]
+fn turntimber_symbiosis_reads_the_mana_value_in_the_library() {
+    for (creature, copied, counters) in [
+        ("Phantasmal Image", "Craw Wurm", 3),
+        ("Clone", "Grizzly Bears", 0),
+    ] {
+        let (mut runner, spell, cards) = turntimber_table(creature, &[copied]);
+        let copied = runner.state().battlefield[0];
+        let mut answers = Answers {
+            accept: true,
+            ..Answers::picking(&[cards[1], copied])
+        };
+        cast(&mut runner, spell, &mut answers);
+        assert_eq!(answers.count("CopyTargetChoice"), 1, "{:?}", answers.asked);
+        assert_eq!(
+            runner.state().objects[&cards[1]].name,
+            runner.state().objects[&copied].name
+        );
+        assert_eq!(plus_counters(&runner, cards[1]), counters, "{creature}");
+        assert_rest_on_the_bottom(&runner, P0, &cards[..7], &cards[1..2], &cards[7..]);
+    }
+}
+
+#[test]
+fn turntimber_symbiosis_may_take_nothing() {
+    let (mut runner, spell, cards) = turntimber_table("Grizzly Bears", &[]);
+    cast(&mut runner, spell, &mut Answers::default());
+    assert_rest_on_the_bottom(&runner, P0, &cards[..7], &[], &cards[7..]);
+    assert!(runner.state().battlefield.is_empty());
+}
+
+/// In the middle of the question the game can be saved, read again and gone back to; a bot is
+/// offered only answers that the game accepts; and nobody else learns what the player sees.
+#[test]
+fn turntimber_symbiosis_can_be_saved_undone_and_answered_by_a_bot() {
+    let (mut runner, spell, cards) = turntimber_table("Grizzly Bears", &[]);
+    cast_until(&mut runner, spell, "DigChoice", &mut Answers::default());
+    let mut before = reloaded(&runner);
+    assert_eq!(before.state().waiting_for, runner.state().waiting_for);
+
+    let listed = listed_answers(&runner);
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&vec![]) && listed.contains(&cards[1..2].to_vec()));
+
+    // Player 1 sees that seven cards are looked at, not which, nor which would get counters.
+    let seen = filter_state_for_viewer(runner.state(), P1);
+    let prompt = serde_json::to_value(&seen.waiting_for).expect("the prompt is sent");
+    assert_eq!(prompt["data"]["cards"], serde_json::json!(vec![0; 7]));
+    assert_eq!(prompt["data"]["selectable_cards"], prompt["data"]["cards"]);
+    assert_eq!(prompt["data"].get("card_entry_counters"), None);
+
+    // Take nothing, go back, and take the creature after all.
+    settle(&mut runner, &mut Answers::default());
+    assert_eq!(zone(&runner, cards[1]), Zone::Library);
+    settle(&mut before, &mut Answers::picking(&cards[1..2]));
+    assert_eq!(plus_counters(&before, cards[1]), 3);
+    assert_rest_on_the_bottom(&before, P0, &cards[..7], &cards[1..2], &cards[7..]);
+}
+
+#[test]
+fn turntimber_serpentine_wood_enters_for_three_life_or_tapped() {
+    for (replacement, life, enters_tapped) in [(0, 17, false), (1, 20, true)] {
+        let mut table = Table::new(2);
+        let card = table.hand(P0, "Turntimber Symbiosis");
+        let mut runner = table.start();
+        let mut answers = Answers {
+            back_face: true,
+            replacement,
+            ..Default::default()
+        };
+        play_land(&mut runner, card, &mut answers);
+        assert_eq!(zone(&runner, card), Zone::Battlefield);
+        assert_eq!(runner.life(P0), life);
+        assert_eq!(tapped(&runner, card), enters_tapped);
     }
 }
 

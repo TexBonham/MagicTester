@@ -1399,6 +1399,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             keep_count_expr,
             rest_split_top_count,
             enter_with_counters,
+            conditional_enter_with_counters,
             second_keep,
             // `ChooseFromZoneConstraint` (distinct card types / total mana value /
             // shared-quality relation) is a leaf selection constraint, no AST.
@@ -1421,6 +1422,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(filter, target_ctx, mode));
             // Entry counters read what their counts read (mirrors ChangeZone).
             for (_counter_type, qty) in enter_with_counters {
+                acc = acc.or(scan_quantity_expr(qty, mode));
+            }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                acc = acc.or(scan_target_filter(gate, target_ctx, mode));
                 acc = acc.or(scan_quantity_expr(qty, mode));
             }
             // A second keep reads its filter and its counter counts, as the

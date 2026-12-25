@@ -2323,6 +2323,7 @@ fn bind_those_cards_bottom_to_prior_look(
         enters_attacking: false,
         source: DigSource::PriorLook,
         enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
     };
