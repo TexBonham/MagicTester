@@ -898,7 +898,7 @@ pub(crate) fn live_land_mana_option_for_selection(
 /// CR 605.1b + CR 605.3b: Coupled `TapsForMana` triggered mana abilities are
 /// distinct immediate resolutions. Their own live effects and restrictions are
 /// appended after the base activated ability's output.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct LiveManaOutputGroups {
     pub base: Vec<LiveManaOutputUnit>,
     pub triggers: Vec<(TriggerDefinitionRef, Vec<LiveManaOutputUnit>)>,
@@ -909,8 +909,12 @@ pub(crate) fn live_mana_output_groups_for_option(
     player: PlayerId,
     option: &ManaSourceOption,
 ) -> LiveManaOutputGroups {
+    let mut base = live_base_mana_output(state, player, option);
+    if super::replacement::produced_mana_replacements_depend_on_the_source_only(state) {
+        base = base_output_after_replacements(state, player, option, base);
+    }
     LiveManaOutputGroups {
-        base: live_base_mana_output(state, player, option),
+        base,
         triggers: option
             .taps_for_mana_overrides
             .iter()
@@ -922,6 +926,70 @@ pub(crate) fn live_mana_output_groups_for_option(
             })
             .collect(),
     }
+}
+
+/// [`live_mana_output_groups_for_option`] for a row that names its whole output
+/// (`mana_type` or `atomic_combination`), as the rows of basic lands, Signets and
+/// filter lands do: read from the row, without evaluating the ability again.
+pub(crate) fn fixed_mana_output_groups_for_option(
+    state: &GameState,
+    player: PlayerId,
+    option: &ManaSourceOption,
+) -> LiveManaOutputGroups {
+    let supertype =
+        source_is_snow(state, option.object_id).then_some(crate::types::mana::ManaSupertype::Snow);
+    let units = option
+        .atomic_combination
+        .as_deref()
+        .unwrap_or(std::slice::from_ref(&option.mana_type))
+        .iter()
+        .map(|&mana_type| LiveManaOutputUnit {
+            mana_type,
+            source_color_capability: option.source_could_produce_two_or_more_colors.into(),
+            supertype,
+            restrictions: option.restrictions.clone(),
+        })
+        .collect();
+    LiveManaOutputGroups {
+        base: base_output_after_replacements(state, player, option, units),
+        triggers: Vec::new(),
+    }
+}
+
+/// CR 106.12b + CR 614.1a: `units`, the mana that `option`'s own ability makes,
+/// as it arrives in the pool: twice as much beside Mana Reflection. The mana of a
+/// triggered mana ability stays as it is, because it comes from no tap for mana.
+/// Valid while
+/// [`super::replacement::produced_mana_replacements_depend_on_the_source_only`].
+fn base_output_after_replacements(
+    state: &GameState,
+    player: PlayerId,
+    option: &ManaSourceOption,
+    units: Vec<LiveManaOutputUnit>,
+) -> Vec<LiveManaOutputUnit> {
+    // CR 305.6: the intrinsic ability of a basic land type has `{T}` as its cost.
+    let tap_state = ManaTapState::from_tap(option.ability_index.is_none_or(|index| {
+        state
+            .objects
+            .get(&option.object_id)
+            .and_then(|object| object.abilities.get(index))
+            .is_some_and(|ability| has_tap_component(&ability.cost))
+    }));
+    let mana_types: Vec<ManaType> = units.iter().map(|unit| unit.mana_type).collect();
+    let added = super::replacement::mana_added_after_replacements(
+        state,
+        option.object_id,
+        player,
+        &mana_types,
+        tap_state,
+    );
+    units
+        .into_iter()
+        .zip(added)
+        .flat_map(|(unit, (mana_type, count))| {
+            std::iter::repeat_n(LiveManaOutputUnit { mana_type, ..unit }, count as usize)
+        })
+        .collect()
 }
 
 pub(crate) fn live_mana_output_for_option(
@@ -2254,6 +2322,27 @@ pub(crate) fn mana_source_option_has_drawback(
     state: &GameState,
     option: &ManaSourceOption,
 ) -> bool {
+    mana_source_option_costs_beyond(state, option, |leaf| matches!(leaf, AbilityCost::Tap))
+}
+
+/// [`mana_source_option_has_drawback`] without the mana that the activation
+/// costs, for a plan that also plans where that mana comes from.
+pub(crate) fn mana_source_option_has_drawback_beyond_mana(
+    state: &GameState,
+    option: &ManaSourceOption,
+) -> bool {
+    mana_source_option_costs_beyond(state, option, |leaf| {
+        matches!(leaf, AbilityCost::Tap | AbilityCost::Mana { .. })
+    })
+}
+
+/// True when activating this row has a classified penalty or a cost component
+/// that `is_accounted_for` doesn't name.
+fn mana_source_option_costs_beyond(
+    state: &GameState,
+    option: &ManaSourceOption,
+    is_accounted_for: impl Fn(&AbilityCost) -> bool,
+) -> bool {
     if option.penalty != ManaSourcePenalty::None {
         return true;
     }
@@ -2266,7 +2355,7 @@ pub(crate) fn mana_source_option_has_drawback(
         .and_then(|object| object.abilities.get(ability_index))
         .is_none_or(|ability| {
             ability.cost.as_ref().is_some_and(|cost| {
-                count_leaf_components(cost, &|leaf| !matches!(leaf, AbilityCost::Tap)) > 0
+                count_leaf_components(cost, &|leaf| !is_accounted_for(leaf)) > 0
             })
         })
 }

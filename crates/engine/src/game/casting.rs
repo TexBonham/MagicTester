@@ -29616,28 +29616,6 @@ pub fn ability_board_after_auto_tap(
     (simulated, payable)
 }
 
-/// The pool that automatic payment gathers for an activated ability's `cost`,
-/// and whether it pays the cost: lets a test say what a refused payment lacked.
-#[cfg(feature = "test-support")]
-pub fn ability_pool_after_auto_tap(
-    state: &GameState,
-    player: PlayerId,
-    source_id: ObjectId,
-    ability_index: Option<usize>,
-    cost: &crate::types::mana::ManaCost,
-) -> (crate::types::mana::ManaPool, bool) {
-    let (board, payable) = ability_board_after_auto_tap(
-        state,
-        player,
-        source_id,
-        ability_index,
-        cost,
-        &HashSet::new(),
-    );
-    let pool = &board.players[player.0 as usize].mana_pool;
-    (pool.clone(), payable)
-}
-
 pub fn can_pay_ability_mana_cost_after_auto_tap_excluding(
     state: &GameState,
     player: PlayerId,
