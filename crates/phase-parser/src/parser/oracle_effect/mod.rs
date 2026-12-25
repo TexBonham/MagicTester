@@ -71722,8 +71722,8 @@ mod choose_different_player_tests {
             &*node.effect,
             Effect::Choose {
                 choice_type: ChoiceType::Player {
-                    restriction: None,
-                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
+                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
+                    ..
                 } | ChoiceType::Opponent {
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
                     ..
