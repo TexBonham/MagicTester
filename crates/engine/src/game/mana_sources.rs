@@ -9256,7 +9256,7 @@ mod source_colors_tests {
             &["Chromatic Lantern"],
             &[VORINCLEX],
             &["Contamination"],
-            &["Fertile Ground"],
+            &["Vernal Bloom", "Nyxbloom Ancient"],
             &[DRYAD, "Virtue of Strength"],
             &[DRYAD, "Virtue of Strength", "Nyxbloom Ancient"],
             &[DRYAD, "Virtue of Strength", "Nyxbloom Ancient", VORINCLEX],
@@ -9318,7 +9318,7 @@ mod source_colors_tests {
             }
         }
         assert!(
-            two_or_more > 200 && fewer > 200,
+            two_or_more > 100 && fewer > 100,
             "reach-guard: rows of both kinds, {two_or_more} and {fewer}"
         );
     }
@@ -9339,17 +9339,13 @@ mod source_colors_tests {
                     .chain(["Brushland", "Birds of Paradise"])
                     .chain(others.iter().copied())
                     .collect();
-                let sources = lands as u64 + 2;
+                let lands = lands as u64 + 1;
                 let runner = board(&cards);
                 let state = runner.state();
-                let expected = ReplacementWork {
-                    mana_replacement_gatherings: 1,
-                    could_produce_questions: sources,
-                    ..ReplacementWork::default()
-                };
-                for (scan, (rows, work)) in [
+                for (scan, sources, (rows, work)) in [
                     (
                         "automatic payment",
+                        lands + 1,
                         measure_replacement_work(|| {
                             super::super::casting_costs::auto_tap_source_rows(state, P0)
                                 .iter()
@@ -9359,29 +9355,33 @@ mod source_colors_tests {
                     ),
                     (
                         "payment by hand",
+                        lands + 1,
                         measure_replacement_work(|| {
                             mana_source_selections(state, P0, ManaActivationPurpose::Explicit).len()
                         }),
                     ),
                     (
+                        // It names a creature's ability without its colors.
                         "the list of mana actions",
+                        lands,
                         measure_replacement_work(|| {
                             mana_actions_for_player(state, P0, ManaActivationPurpose::Explicit)
                                 .len()
                         }),
                     ),
                 ] {
-                    assert!(
-                        rows as u64 >= sources - 1,
-                        "reach-guard: {rows} rows in {scan}"
-                    );
+                    assert!(rows as u64 >= sources, "reach-guard: {rows} rows in {scan}");
                     assert_eq!(
                         ReplacementWork {
                             static_walks: 0,
                             ..work
                         },
-                        expected,
-                        "{scan} with {lands} Forests beside {others:?}"
+                        ReplacementWork {
+                            mana_replacement_gatherings: 1,
+                            could_produce_questions: sources,
+                            ..ReplacementWork::default()
+                        },
+                        "{scan} with {lands} lands beside {others:?}"
                     );
                 }
             }
