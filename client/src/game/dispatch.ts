@@ -650,9 +650,13 @@ function countDecision(action: DispatchCommand | PendingAnswer["action"]): void 
 
 /**
  * Whether the question that was open at the click has been answered since. The answer that was meant for it would answer
- * the next one, unread. In solo games only: the others keep what they do.
+ * the next one, unread. In solo games only: the others keep what they do. Conceding answers none: it always reaches the engine.
  */
-function isQuestionOver({ waitingFor: asked, decided }: Pick<PendingLocalAction, "waitingFor" | "decided">): boolean {
+function isQuestionOver(
+  { action, waitingFor: asked, decided }:
+    Pick<PendingLocalAction, "waitingFor" | "decided"> & { action: DispatchCommand | PendingAnswer["action"] },
+): boolean {
+  if ("type" in action && action.type === "Concede") return false;
   const { soloPractice, waitingFor } = useGameStore.getState();
   return soloPractice && asked !== null && asked.type !== "Priority"
     && (decisions !== decided || asked.type !== waitingFor?.type);

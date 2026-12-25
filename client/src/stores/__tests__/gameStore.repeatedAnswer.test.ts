@@ -67,6 +67,17 @@ describe("an answer that is given again before the engine has taken it", () => {
     await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "superseded", cause: "queue-dropped" }]);
   });
 
+  it("lets the player concede while an answer is on its way: conceding answers no question", async () => {
+    await start();
+    const concede: GameAction = { type: "Concede", data: { player_id: HUMAN } };
+    const answer = engine.keepBusy();
+    const clicks = [dispatch(choose(7)), dispatch(concede)];
+    answer();
+    await Promise.all(clicks);
+
+    expect(sent()).toEqual([choose(7), concede]);
+  });
+
   it("lets a spell through that is cast again right after Cancel: it is no answer", async () => {
     await start();
     const cast: GameAction = { type: "CastSpell", data: { object_id: BEARS, card_id: BEARS, targets: [] } };
@@ -87,6 +98,16 @@ describe("an answer that is given again before the engine has taken it", () => {
     const kept = dispatchActionWithOutcome(keep);
     answer();
     await expect(kept).resolves.toEqual({ status: "applied" });
+  });
+
+  it("lets both cards clicked on the board through in every other game", async () => {
+    await start({ solo: false });
+    engine.offer(choose(7), choose(8));
+    await dispatch(choose(6));
+    const answer = engine.keepBusy();
+    const clicks = [dispatchActionWithOutcome(choose(7)), dispatchActionWithOutcome(choose(8))];
+    answer();
+    await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "applied" }]);
   });
 
   it("lets another answer through when the engine has refused the first", async () => {
