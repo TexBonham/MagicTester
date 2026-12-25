@@ -5347,38 +5347,111 @@ fn a_counted_charger_offer_takes_a_submitted_defender_allocation() {
     assert_eq!(eliminations(&events), [P1, P3, P2]);
 }
 
+/// The game after `offered` is declined and played on by hand until it ends: `attackers` attack
+/// the first seat of `order` still in it in every combat, and P0 pays whenever asked.
+fn attacked_in_order(
+    offered: &GameState,
+    attackers: [ObjectId; 2],
+    order: [PlayerId; 3],
+) -> GameState {
+    let mut runner = GameRunner::from_state(offered.clone());
+    act(&mut runner, GameAction::DeclineShortcut);
+    runner.state_mut().loop_detection = LoopDetectionMode::Off;
+    for _ in 0..2000 {
+        let state = runner.state();
+        if game_over(state) {
+            return state.clone();
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareAttackers { player, .. } if *player == P0 => {
+                let out = eliminated(state);
+                let defender = order
+                    .into_iter()
+                    .find(|seat| !out.contains(seat))
+                    .expect("an opponent in the game");
+                GameAction::DeclareAttackers {
+                    attacks: attackers
+                        .map(|id| (id, AttackTarget::Player(defender)))
+                        .into(),
+                    bands: vec![],
+                }
+            }
+            _ => charger_action(state, attackers[0], true),
+        };
+        act(&mut runner, action);
+    }
+    panic!("the game goes on at {:?}", lives(runner.state()));
+}
+
 /// CR 800.4a: Underworld Dreams ("Whenever an opponent draws a card, this enchantment deals 1
 /// damage to that player.") under P3 charges P0 for Beast, Erudite Aerialist's draw ("Whenever
 /// Beast deals combat damage to a player, draw a card.") only while P3 is in the game, so the
-/// counting replay keeps the defender order that removes P3 first: P0 then survives to win at 6,
-/// where attacking P2 first leaves P0 out in repetition 6.
+/// counting replay keeps the defender order that removes P3 first: with two of them P0 then
+/// survives to win at 6, where attacking P2 first leaves P0 out in repetition 5.
+///
+/// One Underworld Dreams and P0 at 16 can't tell the orders apart: both win in repetition 6 with
+/// P0 at 1, and the tie goes to the first candidate. With P2 first P0 is at 1 before the sixth
+/// payment. Automatic payment plans no more life than there is, so Ancient Tomb's 2 damage isn't
+/// available for it, P0 isn't asked, and the attack declared before it wins.
 #[test]
 fn a_counted_charger_period_keeps_the_defender_order_its_proposer_survives_longest() {
     let db = shared_card_db().expect("card db");
-    let (mut runner, charger, beast, _) = charger_defender_offer(
-        [19, 30, 20, 20],
-        1,
-        false,
-        Some("Beast, Erudite Aerialist"),
-        &[(P3, "Underworld Dreams", None)],
-        db,
+    let dreams = (P3, "Underworld Dreams", None);
+    let board = |life, placed: &[Placed<'_>]| {
+        let (runner, charger, beast, _) = charger_defender_offer(
+            [life, 30, 20, 20],
+            1,
+            false,
+            Some("Beast, Erudite Aerialist"),
+            placed,
+            db,
+        );
+        (runner, [charger, beast.expect("Beast")])
+    };
+    let won = WaitingFor::GameOver { winner: Some(P0) };
+
+    let (mut runner, attackers) = board(23, &[dreams, dreams]);
+    assert_eq!(lives(runner.state()), [19, 20, 20, 20]);
+    let p2_first = attacked_in_order(runner.state(), attackers, [P1, P2, P3]);
+    assert_eq!(
+        (lives(&p2_first), &p2_first.waiting_for),
+        (
+            vec![0, 0, 0, 10],
+            &WaitingFor::GameOver { winner: Some(P3) }
+        )
     );
-    let beast = beast.expect("Beast");
-    assert_eq!(lives(runner.state()), [16, 20, 20, 20]);
+    let p3_first = attacked_in_order(runner.state(), attackers, [P1, P3, P2]);
+    assert_eq!(
+        (lives(&p3_first), &p3_first.waiting_for),
+        (vec![1, 0, 0, 0], &won)
+    );
     let (count, winner, _, declaration) = defender_offer_parts(runner.state());
     assert_eq!((count, winner), (6, Some(P0)));
     let declaration = declaration.expect("a declaration");
-    for attacker in [charger, beast] {
+    for attacker in attackers {
         assert_eq!(
             defender_pin(declaration, attacker),
             [(0, player(P1)), (1, player(P3)), (3, player(P2))]
         );
     }
     take(&mut runner, 6);
-    assert_eq!(
-        runner.state().waiting_for,
-        WaitingFor::GameOver { winner: Some(P0) }
-    );
+    assert_eq!(runner.state().waiting_for, won);
+    assert_eq!(lives(runner.state()), [1, 0, 0, 0]);
+
+    let (mut runner, attackers) = board(19, &[dreams]);
+    assert_eq!(lives(runner.state()), [16, 20, 20, 20]);
+    for order in [[P1, P2, P3], [P1, P3, P2]] {
+        let by_hand = attacked_in_order(runner.state(), attackers, order);
+        assert_eq!(
+            (lives(&by_hand), &by_hand.waiting_for),
+            (vec![1, 0, 0, 0], &won),
+            "{order:?}"
+        );
+    }
+    let (count, winner, ..) = defender_offer_parts(runner.state());
+    assert_eq!((count, winner), (6, Some(P0)));
+    take(&mut runner, 6);
+    assert_eq!(runner.state().waiting_for, won);
     assert_eq!(lives(runner.state()), [1, 0, 0, 0]);
 }
 
@@ -8814,13 +8887,16 @@ fn a_spend_and_a_seat_threshold_offer_whichever_binds_first() {
 
 /// CR 118.3 + CR 119.4 + CR 732.2a: a period paying its controller's life is counted by the
 /// repetitions it can pay for. Mana Confluence ("{T}, Pay 1 life: Add one mana of any color.")
-/// pays the fifth mana of Bear Umbra's four Mountains, also with three Treasures beside it, and
-/// with Energy Field ("Prevent all damage that would be dealt to you by sources you don't
-/// control.") under P1, where nothing moves but P0's life; Hall of the Bandit Lord ("{T}, Pay 3
-/// life: Add {C}.") from 17 life pays only while 3 life is left; Treasonous Ogre's "Pay 3 life:
-/// Add {R}." is made by hand inside one step; Underworld Coinsmith's "{W}{B}, Pay 1 life: Each
-/// opponent loses 1 life." spends its lands and life. Where the last payment leaves P0 at 0 the
-/// count includes it and suggests one fewer.
+/// pays the fifth mana of Bear Umbra's four Mountains, also with Energy Field ("Prevent all
+/// damage that would be dealt to you by sources you don't control.") under P1, where nothing
+/// moves but P0's life. Automatic payment for Aggravated Assault leaves P0 the last life (CR
+/// 704.5a), so the count stops with P0 at 1, as the hand game does; three Treasures beside it pay
+/// for three more from there. Hall of the Bandit Lord ("{T}, Pay 3 life: Add {C}.") from 17 life
+/// pays only while 3 life is left; Treasonous Ogre's "Pay 3 life: Add {R}." is made by hand
+/// inside one step; Underworld Coinsmith's "{W}{B}, Pay 1 life: Each opponent loses 1 life."
+/// spends its lands and life. The payment inside Hellkite Charger's trigger, the Ogre's and the
+/// Coinsmith's own life can be the last: where one leaves P0 at 0 the count includes it and
+/// suggests one fewer.
 #[test]
 fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
     let confluence = AssaultBoard {
@@ -8833,16 +8909,16 @@ fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
             confluence,
             &[],
             (0, 0),
-            (18, 17),
-            HandStop::GameEnds,
+            (17, 17),
+            HandStop::Spent,
         ),
         (
             "Energy Field",
             confluence,
             &["Energy Field"],
             (0, 0),
-            (18, 17),
-            HandStop::GameEnds,
+            (17, 17),
+            HandStop::Spent,
         ),
         (
             "three Treasures",
@@ -8852,8 +8928,8 @@ fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
             },
             &[],
             (0, 0),
-            (18, 17),
-            HandStop::GameEnds,
+            (20, 20),
+            HandStop::Spent,
         ),
         (
             "Hall of the Bandit Lord",
@@ -8958,11 +9034,12 @@ fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
     );
 }
 
-/// CR 104.3b + CR 704.5a + CR 732.2a: the Mana Confluence period with P0 at 19 life at the offer
-/// frame is offered 19 repetitions, the nineteenth P0's own loss; a take of 19 ends the game where
-/// the hand game ends it, and a declaration of 20 performs nothing.
+/// CR 704.5a + CR 732.2a: the Mana Confluence period with P0 at 19 life at the offer frame is
+/// offered 18 repetitions. A take of 18 leaves the game on with P0 at 1 where the hand game
+/// stops: Aggravated Assault isn't on offer there, and P0 loses only by tapping Mana Confluence
+/// by hand. A declaration of 19 performs nothing.
 #[test]
-fn a_take_of_nineteen_at_nineteen_life_ends_the_game_where_the_hand_game_does() {
+fn a_take_at_nineteen_life_stops_at_the_last_life_where_the_hand_game_does() {
     let confluence = AssaultBoard {
         others: &["Mana Confluence"],
         ..UMBRA_FOUR
@@ -8970,11 +9047,44 @@ fn a_take_of_nineteen_at_nineteen_life_ends_the_game_where_the_hand_game_does() 
     for offered in assert_counted_offer(
         "P0 at 21",
         &assault_hand(confluence, (21, 0)),
-        (19, 18),
-        HandStop::GameEnds,
+        (18, 18),
+        HandStop::Spent,
     ) {
         assert_eq!(offered.players[0].life, 19);
-        assert!(game_over(&taken(&offered, 19)));
+        let after = taken(&offered, 18);
+        assert!(!game_over(&after));
+        assert_eq!(after.players[0].life, 1);
+        assert_eq!(untapped_mana_sources(&after).len(), ASSAULT_COST);
+        assert!(assault_window(&after), "{:?}", after.waiting_for);
+
+        let assault = on_battlefield(&after, "Aggravated Assault");
+        let on_offer = |state: &GameState| {
+            engine::ai_support::legal_actions(state).iter().any(
+                |action| matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == assault),
+            )
+        };
+        assert!(on_offer(&taken(&offered, 17)));
+        assert!(!on_offer(&after));
+
+        let land = on_battlefield(&after, "Mana Confluence");
+        let tap = GameAction::ActivateAbility {
+            source_id: land,
+            ability_index: ability(&after, land, true),
+            payment_mode: CastPaymentMode::Auto,
+        };
+        let mut runner = GameRunner::from_state(after);
+        act(&mut runner, tap);
+        act(
+            &mut runner,
+            GameAction::ChooseManaColor {
+                choice: ManaChoice::SingleColor(ManaType::Red),
+                count: 1,
+            },
+        );
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::GameOver { winner: Some(P1) }
+        );
     }
 }
 
@@ -9713,10 +9823,11 @@ fn a_counted_declaration_aiming_at_a_seat_is_accepted_through_the_response_path(
 }
 
 /// CR 104.2a + CR 732.2a: a counted offer names how the game ends only at the count whose take
-/// ends it with its proposer the winner. Twenty Treasures and Treasonous Ogre from 20 run out with
-/// the game on, and Mana Confluence's last payment ends it with P0 the loser, so none names an
-/// outcome; Bear Umbra and six Treasures against P1 at 22 end it at their second repetition, named
-/// at that count on the offer and on the proposal declaring it.
+/// ends it with its proposer the winner. Twenty Treasures, Treasonous Ogre from 20 and Mana
+/// Confluence, which leaves P0 the last life, run out with the game on, and the Ogre's last
+/// payment from 21 ends it with P0 the loser, so none names an outcome; Bear Umbra and six
+/// Treasures against P1 at 22 end it at their second repetition, named at that count on the offer
+/// and on the proposal declaring it.
 #[test]
 fn a_counted_offer_states_no_outcome_its_take_does_not_produce() {
     let six = AssaultBoard {
@@ -9727,7 +9838,7 @@ fn a_counted_offer_states_no_outcome_its_take_does_not_produce() {
         others: &["Mana Confluence"],
         ..UMBRA_FOUR
     };
-    let boards: [(&str, MakeHand, u32, bool, Option<WinKind>); 4] = [
+    let boards: [(&str, MakeHand, u32, bool, Option<WinKind>); 5] = [
         (
             "twenty Treasures",
             Box::new(assault_hand(on_treasures(&[], "Spined Wurm"), (0, 0))),
@@ -9749,10 +9860,23 @@ fn a_counted_offer_states_no_outcome_its_take_does_not_produce() {
             None,
         ),
         (
+            "Ogre from 21",
+            Box::new(in_step_hand(
+                "Treasonous Ogre",
+                0,
+                &[],
+                (21, 20),
+                mana_ability,
+            )),
+            6,
+            true,
+            None,
+        ),
+        (
             "Mana Confluence",
             Box::new(assault_hand(confluence, (0, 0))),
-            18,
-            true,
+            17,
+            false,
             None,
         ),
         (
