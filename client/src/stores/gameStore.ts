@@ -37,7 +37,7 @@ import { presentBatchOnce } from "../game/batchPresentation";
 import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
-import { answerPastQueue } from "../game/quickWait";
+import { answerInClickOrder, answerPastQueue } from "../game/quickWait";
 import { isCancelledCast, isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
@@ -1941,24 +1941,15 @@ const initialState: GameStoreState = {
 type SendAction = (action: GameAction) => Promise<GameEvent[]>;
 
 /**
- * Drops an action that is the same as one still on its way to the engine: the second click on a prompt's answer, when the
- * engine takes longer than a double click. It would answer the next question, as with a target the next target. Once the
- * first is answered, the same action is a new one. In solo games only: the others keep what they do.
+ * Sends the answer to a prompt. In solo games it keeps its place among the clicks on cards, which wait while the engine is
+ * at work, and only answers the question that was open when it was given. In the others it goes ahead of what waits.
  */
-function answersOnce(game: () => GameStore, send: SendAction): SendAction {
-  const onTheWay = new Set<string>();
+function answersInOrder(game: () => GameStore, send: SendAction): SendAction {
   return async (action) => {
-    const { soloPractice, gameSessionGeneration } = game();
-    // Touching an Un-card is an event that can happen any number of times.
-    if (!soloPractice || action.type === "UnAction") return send(action);
-    const answer = `${gameSessionGeneration} ${JSON.stringify(action)}`;
-    if (onTheWay.has(answer)) return [];
-    onTheWay.add(answer);
-    try {
-      return await send(action);
-    } finally {
-      onTheWay.delete(answer);
-    }
+    if (game().soloPractice) return (await answerInClickOrder(action, () => send(action))) ?? [];
+    const finished = answerPastQueue();
+    if (finished) await finished;
+    return send(action);
   };
 }
 
@@ -2337,9 +2328,7 @@ export const useGameStore = create<GameStore>()(
       await seedResumedServerGame(get, gameId, adapter);
     },
 
-    dispatch: answersOnce(get, async (action) => {
-      const finished = answerPastQueue();
-      if (finished) await finished;
+    dispatch: answersInOrder(get, async (action) => {
       const submittedAction = applySpellPaymentPreference(action);
       const { adapter, gameState, gameId, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = get();
       if (!adapter || !gameState) {

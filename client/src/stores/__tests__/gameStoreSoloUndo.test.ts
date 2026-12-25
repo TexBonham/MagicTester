@@ -309,9 +309,10 @@ describe("undo while the game plays on by itself", () => {
 
     await undoLastAction();
     await wait(10_000);
-    expect(hand()).toEqual([FOREST_IN_HAND, BEARS]);
+    // Only the play that was still animating is taken back.
+    expect(hand()).toEqual([BEARS]);
     expect(effectivePriorityPassingMode()).toBe("Standard");
-    await dispatchAction(PLAY_FOREST);
+    await dispatchAction(USE_CRYSTAL_BALL);
     await wait(10_000);
     expect(board()).toMatchObject({ turn_number: 3, active_player: HUMAN });
   });

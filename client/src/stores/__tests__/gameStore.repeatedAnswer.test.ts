@@ -1,9 +1,10 @@
-/** A second click on an answer, while the engine is still at work on the first, answers nothing else in a solo game. */
+/** In a solo game an answer belongs to the question that was open at its click, however long the engine is still at work. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction } from "../../adapter/types";
-import { abandonPendingDispatches } from "../../game/dispatch";
-import { goldfishEngine } from "../../test/helpers/goldfishEngine";
+import type { GameAction, WaitingFor } from "../../adapter/types";
+import { abandonPendingDispatches, dispatchActionWithOutcome, isDispatchIdle } from "../../game/dispatch";
+import { waitingForFactory } from "../../test/factories/gameStateFactory";
+import { BEARS, goldfishBoard, goldfishEngine, HUMAN } from "../../test/helpers/goldfishEngine";
 import { useGameStore } from "../gameStore";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
@@ -18,8 +19,12 @@ let engine: ReturnType<typeof goldfishEngine>;
 const dispatch = (action: GameAction) => useGameStore.getState().dispatch(action);
 const sent = () => engine.mutateLocal.mock.calls.flatMap(([{ command }]) => (command.kind === "action" ? [command.action] : []));
 
+/** Every answer leads to a question that looks the same, as when two triggers of one permanent ask for a target. */
 async function start({ solo = true } = {}): Promise<void> {
-  engine = goldfishEngine();
+  engine = goldfishEngine({
+    ...goldfishBoard(),
+    waiting_for: { type: "TriggerTargetSelection", data: { player: HUMAN, target_slots: [], selection: { current_slot: 0 } } } as unknown as WaitingFor,
+  });
   useGameStore.getState().setGameMode("ai");
   useGameStore.setState({ soloPractice: solo });
   await expect(useGameStore.getState().initGame("repeats", engine.adapter)).resolves.toBe("installed");
@@ -42,14 +47,63 @@ describe("an answer that is given again before the engine has taken it", () => {
     expect(sent()).toEqual([choose(7)]);
   });
 
-  it("doesn't take another answer with it", async () => {
+  it("doesn't let another answer through to the next question", async () => {
     await start();
     const answer = engine.keepBusy();
     const clicks = [dispatch(choose(7)), dispatch(choose(8))];
     answer();
-    await Promise.all(clicks);
+    await expect(Promise.all(clicks)).resolves.toEqual([[], []]);
+    expect(sent()).toEqual([choose(7)]);
+
+    await dispatch(choose(8));
+    expect(sent()).toEqual([choose(7), choose(8)]);
+  });
+
+  it("holds for a card clicked on the board, too", async () => {
+    await start();
+    engine.offer(choose(7), choose(8));
+    await dispatch(choose(6));
+    const answer = engine.keepBusy();
+    const clicks = [dispatchActionWithOutcome(choose(7)), dispatchActionWithOutcome(choose(8))];
+    answer();
+    await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "superseded", cause: "queue-dropped" }]);
+  });
+
+  it("lets a spell through that is cast again right after Cancel: it is no answer", async () => {
+    await start();
+    const cast: GameAction = { type: "CastSpell", data: { object_id: BEARS, card_id: BEARS, targets: [] } };
+    engine.offer(cast);
+    const answer = engine.keepBusy();
+    engine.scriptNext((state) => ({ state: { ...state, waiting_for: waitingForFactory.priority(HUMAN).build(), priority_player: HUMAN } }));
+    const clicks = [dispatchActionWithOutcome({ type: "CancelCast" }), dispatchActionWithOutcome(cast)];
+    answer();
+    await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "applied" }]);
+  });
+
+  it("lets another answer through when the engine has refused the first", async () => {
+    await start();
+    const answer = engine.keepBusy();
+    engine.scriptNext(() => { throw new Error("not that one"); });
+    const first = dispatch(choose(7));
+    const second = dispatch(choose(8));
+    answer();
+    await expect(first).rejects.toThrow("not that one");
+    await second;
 
     expect(sent()).toEqual([choose(7), choose(8)]);
+  });
+
+  it("carries out an answer that the app gives by itself as soon as it shows the board", async () => {
+    await start();
+    const stop = useGameStore.subscribe(({ gameState }, before) => {
+      if (gameState === before.gameState) return;
+      stop();
+      void dispatch(choose(9));
+    });
+    await dispatchActionWithOutcome({ type: "SetPhaseStops", data: { stops: [] } });
+
+    await vi.waitFor(() => expect(sent()).toContainEqual(choose(9)));
+    await vi.waitFor(() => expect(isDispatchIdle()).toBe(true));
   });
 
   it("counts again once the first has been taken, or has failed", async () => {
@@ -68,6 +122,8 @@ describe("an answer that is given again before the engine has taken it", () => {
     await start();
     engine.keepBusy();
     void dispatch(choose(7));
+    // As at every change of the game (`clearPromptOverlayState`).
+    abandonPendingDispatches();
     useGameStore.getState().reset();
     await start();
     await dispatch(choose(7));
@@ -78,10 +134,10 @@ describe("an answer that is given again before the engine has taken it", () => {
   it("is sent as before in every other game", async () => {
     await start({ solo: false });
     const answer = engine.keepBusy();
-    const clicks = [dispatch(choose(7)), dispatch(choose(7))];
+    const clicks = [dispatch(choose(7)), dispatch(choose(7)), dispatch(choose(8))];
     answer();
     await Promise.all(clicks);
 
-    expect(sent()).toEqual([choose(7), choose(7)]);
+    expect(sent()).toEqual([choose(7), choose(7), choose(8)]);
   });
 });

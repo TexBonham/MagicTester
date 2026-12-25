@@ -111,6 +111,10 @@ const goldfishRules: Rules = (state, action, actor) => {
       };
     }
     case "PassPriority": {
+      // "Pay": what has been tapped is spent, and the player has priority again.
+      if (state.waiting_for.type === "ManaPayment") {
+        return { state: { ...state, derived: { ...state.derived, undoable_mana_taps: [] } as unknown as GameState["derived"], ...priorityTo(HUMAN) } };
+      }
       if (state.stack.length > 0) {
         const id = state.stack[0].source_id;
         return {

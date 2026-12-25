@@ -1,3 +1,4 @@
+import type { GameAction } from "../adapter/types";
 import type { PlayLimit } from "../animation/director";
 import { hasSlowerPacing } from "../animation/types";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -45,6 +46,19 @@ export function setEarlierFinisher(finisher: () => Promise<void> | undefined): v
 export function answerPastQueue(): Promise<void> | undefined {
   renewQuickWait();
   return finishEarlier();
+}
+
+type AnswerQueue = <T>(answer: GameAction, send: () => Promise<T>) => Promise<T | undefined>;
+let queueAnswer: AnswerQueue = (_answer, send) => send();
+
+/** Registered by the dispatch pipeline, which the game store cannot import. */
+export function setAnswerQueue(queue: AnswerQueue): void {
+  queueAnswer = queue;
+}
+
+/** As `answerPastQueue`, for solo practice: the answer takes its place among the player's clicks. Undefined when it was not sent. */
+export function answerInClickOrder<T>(answer: GameAction, send: () => Promise<T>): Promise<T | undefined> {
+  return queueAnswer(answer, send);
 }
 
 /**
