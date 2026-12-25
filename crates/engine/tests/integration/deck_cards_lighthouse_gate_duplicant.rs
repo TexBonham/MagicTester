@@ -371,6 +371,32 @@ fn the_black_gate_enters_for_life_or_tapped_and_makes_black_mana() {
     }
 }
 
+/// A land that is on the board when the game starts has declined its payment: The Black Gate and
+/// a shock land, for either player.
+#[test]
+fn a_land_on_the_starting_board_paid_nothing_as_it_entered() {
+    for name in ["The Black Gate", "Steam Vents"] {
+        let mut table = Table::new(2);
+        let lands = [P0, P1].map(|player| table.battlefield(player, name));
+        let runner = table.start();
+        assert_eq!([P0, P1].map(|player| life(&runner, player)), [20, 20]);
+        for land in lands {
+            assert_eq!(zone(&runner, land), Zone::Battlefield, "{name}");
+            assert!(tapped(&runner, land), "{name}");
+        }
+        assert_eq!(runner.waiting_for_kind(), "Priority");
+    }
+}
+
+/// Mox Diamond would be in the graveyard without its payment, so a board can't start with it.
+#[test]
+#[should_panic(expected = "paused on an unsupported as-enters choice")]
+fn a_card_that_needs_its_payment_isnt_put_on_a_starting_board() {
+    let mut table = Table::new(2);
+    table.hand(P0, "Forest");
+    table.battlefield(P0, "Mox Diamond");
+}
+
 #[test]
 fn the_black_gate_offers_the_players_with_the_most_life() {
     let cases: [(&[i32], &[&str]); 8] = [
