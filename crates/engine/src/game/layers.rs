@@ -88,6 +88,8 @@ struct ActiveCombatAssignmentRuleEffect {
 struct LayerZoneObjectCache {
     ids_by_zone: HashMap<Zone, Vec<ObjectId>>,
     members_by_zone: HashMap<Zone, HashSet<ObjectId>>,
+    /// Set once in a full pass, by `exiled_cards_read_by_a_static`.
+    exiled_cards_read_by_a_static: Vec<ObjectId>,
 }
 
 impl LayerZoneObjectCache {
@@ -181,7 +183,7 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
 /// 6. for a CDA, the source is a face-up card in the graveyard, a face-up spell on the stack, or
-///    a face-up card in exile that a static ability may read (`exiled_card_is_read_by_a_static`).
+///    a face-up card in exile that a static ability may read (`exiled_cards_read_by_a_static`).
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -209,7 +211,9 @@ fn declared_zone_self_static_candidate(
         // ability may read, all public zones (CR 400.2).
         // CR 406.3a: Face-down exiled cards have no characteristics.
         let projected = matches!(zone, Zone::Graveyard | Zone::Stack)
-            || (zone == Zone::Exile && exiled_card_is_read_by_a_static(state, effect.source_id));
+            || zone_cache
+                .exiled_cards_read_by_a_static
+                .contains(&effect.source_id);
         if source.face_down || !projected {
             return None;
         }
@@ -233,22 +237,48 @@ fn declared_zone_self_static_candidate(
         .then_some(effect.source_id)
 }
 
-/// CR 607.2a: Whether the permanent that exiled this card has a static ability that reads
-/// exile, as Duplicant has. Such an ability looks at the card there. A resolving "exiled this
-/// way" looks back at the permanent that left instead (CR 608.2h), so no spell counts here.
-fn exiled_card_is_read_by_a_static(state: &GameState, exiled_id: ObjectId) -> bool {
-    state
-        .exile_links
+/// CR 607.2a: The cards in exile with a characteristic-defining power or toughness whose exiler
+/// has a static ability that reads exile, as Duplicant has. Such an ability looks at the card
+/// there. A resolving "exiled this way" looks back at the permanent that left instead
+/// (CR 608.2h), so a spell doesn't count here.
+///
+/// CR 613.6: asked after layer 1, for a copy of Duplicant, and before layer 6, which can take the
+/// ability away: an effect that has begun by then goes on, and still reads the card in layer 7.
+fn exiled_cards_read_by_a_static(
+    state: &GameState,
+    effects_by_layer: &[(Layer, Vec<ActiveContinuousEffect>)],
+) -> Vec<ObjectId> {
+    let read = |id: ObjectId| {
+        state
+            .exile_links
+            .iter()
+            .filter(|link| link.exiled_id == id)
+            .filter_map(|link| state.objects.get(&link.source_id))
+            .any(|exiler| {
+                exiler.zone == Zone::Battlefield
+                    && exiler
+                        .static_definitions
+                        .iter_all()
+                        .any(|def| static_definition_reads_zone_membership(def, Zone::Exile))
+            })
+    };
+    let mut cards = Vec::new();
+    for effect in effects_by_layer
         .iter()
-        .filter(|link| link.exiled_id == exiled_id)
-        .filter_map(|link| state.objects.get(&link.source_id))
-        .any(|exiler| {
-            exiler.zone == Zone::Battlefield
-                && exiler
-                    .static_definitions
-                    .iter_all()
-                    .any(|def| static_definition_reads_zone_membership(def, Zone::Exile))
-        })
+        .filter(|(layer, _)| *layer == Layer::CharDef)
+        .flat_map(|(_, effects)| effects)
+        .filter(|effect| effect.characteristic_defining)
+    {
+        let id = effect.source_id;
+        let exiled = state
+            .objects
+            .get(&id)
+            .is_some_and(|card| card.zone == Zone::Exile);
+        if exiled && !cards.contains(&id) && read(id) {
+            cards.push(id);
+        }
+    }
+    cards
 }
 
 /// CR 400.1 + CR 611.3a: Gather candidate recipients from every zone implied
@@ -4299,6 +4329,8 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
     // Step 3: Gather active continuous effects after layer 1 is applied.
     let mut effects_by_layer = gather_active_continuous_effects(state);
     crate::game::stickers::append_public_zone_pt_sticker_effects(state, &mut effects_by_layer);
+    zone_cache.exiled_cards_read_by_a_static =
+        exiled_cards_read_by_a_static(state, &effects_by_layer);
 
     // Step 4: Process each remaining layer in order
     for (layer, layer_bucket) in &effects_by_layer {
@@ -5205,7 +5237,66 @@ fn modification_characteristic_source(
 ) -> Option<&CardTypeSetSource> {
     match modification {
         ContinuousModification::AddCreatureTypesOf { source } => Some(source),
-        _ => None,
+        // No wildcard, so that a new modification that names a population is decided here.
+        ContinuousModification::SetDynamicPower { .. }
+        | ContinuousModification::SetDynamicToughness { .. }
+        | ContinuousModification::SetPowerDynamic { .. }
+        | ContinuousModification::SetToughnessDynamic { .. }
+        | ContinuousModification::AddDynamicPower { .. }
+        | ContinuousModification::AddDynamicToughness { .. }
+        | ContinuousModification::AddDynamicKeyword { .. }
+        | ContinuousModification::AddCounterOnEnter { .. }
+        | ContinuousModification::SetStartingLoyalty { .. }
+        | ContinuousModification::CopyValues { .. }
+        | ContinuousModification::CopyChosen
+        | ContinuousModification::SetName { .. }
+        | ContinuousModification::SetTextName { .. }
+        | ContinuousModification::AddPower { .. }
+        | ContinuousModification::AddToughness { .. }
+        | ContinuousModification::SetPower { .. }
+        | ContinuousModification::SetToughness { .. }
+        | ContinuousModification::AddKeyword { .. }
+        | ContinuousModification::AddKeywordWithDerivedCost { .. }
+        | ContinuousModification::RemoveKeyword { .. }
+        | ContinuousModification::GrantAbility { .. }
+        | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantTrigger { .. }
+        | ContinuousModification::GrantReplacement { .. }
+        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::AddType { .. }
+        | ContinuousModification::RemoveType { .. }
+        | ContinuousModification::AddSubtype { .. }
+        | ContinuousModification::RemoveSubtype { .. }
+        | ContinuousModification::SetCardTypes { .. }
+        | ContinuousModification::RemoveAllSubtypes { .. }
+        | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddAllBasicLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
+        | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddChosenColor { .. }
+        | ContinuousModification::RemoveChosenKeyword
+        | ContinuousModification::AddChosenKeyword
+        | ContinuousModification::SetColor { .. }
+        | ContinuousModification::AddColor { .. }
+        | ContinuousModification::AddStaticMode { .. }
+        | ContinuousModification::GrantStaticAbility { .. }
+        | ContinuousModification::SwitchPowerToughness
+        | ContinuousModification::AssignDamageFrom { .. }
+        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignNoCombatDamage
+        | ContinuousModification::ChangeController
+        | ContinuousModification::ChangeControllerToDesignation { .. }
+        | ContinuousModification::SetBasicLandType { .. }
+        | ContinuousModification::SetChosenBasicLandType
+        | ContinuousModification::SetChosenName
+        | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::RetainPrintedTriggerFromSource { .. }
+        | ContinuousModification::RetainPrintedAbilityFromSource { .. }
+        | ContinuousModification::RetainAllOtherAbilitiesFromSource
+        | ContinuousModification::AddSupertype { .. }
+        | ContinuousModification::RemoveSupertype { .. }
+        | ContinuousModification::RemoveManaCost => None,
     }
 }
 
@@ -10941,15 +11032,22 @@ fn keyword_denials(
 /// never gives it, not even once the denial has ended; its other parts apply. Drops those
 /// grants, and answers `false` when nothing of the effect is left.
 ///
+/// CR 608.2d: "gain that ability" (Angelic Skirmisher) reads the chosen abilities from the
+/// source in every pass; when one of them is denied, the others are granted by name instead.
+///
 /// Every resolved grant to a group binds each object on its own
 /// (`effect::bind_transient_effect`), so one object is all there is to ask about.
 pub(crate) fn drop_denied_keyword_grants(
     state: &GameState,
+    source_id: ObjectId,
     affected: &TargetFilter,
     modifications: &mut Vec<ContinuousModification>,
 ) -> bool {
     let grants_keyword = |modification: &ContinuousModification| {
-        matches!(modification, ContinuousModification::AddKeyword { .. })
+        matches!(
+            modification,
+            ContinuousModification::AddKeyword { .. } | ContinuousModification::AddChosenKeyword
+        )
     };
     let TargetFilter::SpecificObject { id } = affected else {
         return true;
@@ -10958,12 +11056,34 @@ pub(crate) fn drop_denied_keyword_grants(
         return true;
     }
     let denials = keyword_denials(state, Some(&BTreeSet::from([*id])));
-    modifications.retain(|modification| {
-        !matches!(modification, ContinuousModification::AddKeyword { keyword }
-        if denials.iter().any(|(_, denied)| {
-            super::keywords::keyword_matches_removal(keyword, denied)
-        }))
-    });
+    let denied = |keyword: &Keyword| {
+        denials
+            .iter()
+            .any(|(_, denied)| super::keywords::keyword_matches_removal(keyword, denied))
+    };
+    let chosen = state
+        .objects
+        .get(&source_id)
+        .map(|source| source.chosen_keywords())
+        .unwrap_or_default();
+    *modifications = std::mem::take(modifications)
+        .into_iter()
+        .flat_map(|modification| match modification {
+            ContinuousModification::AddKeyword { ref keyword } if denied(keyword) => Vec::new(),
+            ContinuousModification::AddChosenKeyword
+                if chosen.iter().any(|&keyword| denied(keyword)) =>
+            {
+                chosen
+                    .iter()
+                    .filter(|&&keyword| !denied(keyword))
+                    .map(|&keyword| ContinuousModification::AddKeyword {
+                        keyword: keyword.clone(),
+                    })
+                    .collect()
+            }
+            kept => vec![kept],
+        })
+        .collect();
     !modifications.is_empty()
 }
 

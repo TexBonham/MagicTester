@@ -2392,6 +2392,8 @@ face = [
   { key = "world war hulk", class = "wrong_duration", clauses = ["I — The next red or green creature spell you cast this turn can be cast without paying its mana cost.", "and it gains trample."] },
   { key = "wormfang crab", class = "missing_effect", clauses = ["When this creature enters, an opponent chooses a permanent you control other than this creature and exiles it."] },
   { key = "wrath of oko", class = "missing_effect", clauses = ["All creatures lose all abilities and become green Elk creatures with base power and toughness 3/3."] },
+  # Manual, played: it always has flying, whatever was exiled; the condition and the second sentence are unread.
+  { key = "wretched bonemass", class = "condition_wrong", clauses = ["This creature has flying as long as an exiled card used to craft it has flying.", "The same is true for first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, protection, reach, trample, and vigilance."] },
   { key = "wrexial, the risen deep", class = "condition_wrong", clauses = ["If that spell would be put into a graveyard, exile it instead."] },
   { key = "wu spy", class = "wrong_object", clauses = ["Put one of them into their graveyard."] },
   { key = "wulfgar of icewind dale", class = "dropped_qualifier", clauses = ["Melee", "If a creature you control attacking causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time."] },
