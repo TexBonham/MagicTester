@@ -29572,6 +29572,31 @@ fn ability_mana_payment_board_after_auto_tap(
     cost: &crate::types::mana::ManaCost,
     excluded_sources: &HashSet<ObjectId>,
 ) -> Option<GameState> {
+    let (mut simulated, payable) = ability_board_after_auto_tap(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        excluded_sources,
+    );
+    if !payable {
+        return None;
+    }
+    super::layers::flush_layers(&mut simulated);
+    Some(simulated)
+}
+
+/// The board on which automatic payment has tapped for an activated ability's
+/// `cost`, and whether the pool then pays that cost.
+fn ability_board_after_auto_tap(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &crate::types::mana::ManaCost,
+    excluded_sources: &HashSet<ObjectId>,
+) -> (GameState, bool) {
     #[cfg(feature = "test-support")]
     crate::game::perf_counters::record_ability_mana_auto_tap_probe_clone();
     let mut simulated = state.clone();
@@ -29588,11 +29613,29 @@ fn ability_mana_payment_board_after_auto_tap(
         Some(&activation_ctx),
         excluded_sources,
     );
-    if !payable {
-        return None;
-    }
-    super::layers::flush_layers(&mut simulated);
-    Some(simulated)
+    (simulated, payable)
+}
+
+/// The pool that automatic payment gathers for an activated ability's `cost`,
+/// and whether it pays the cost: lets a test say what a refused payment lacked.
+#[cfg(feature = "test-support")]
+pub fn ability_pool_after_auto_tap(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &crate::types::mana::ManaCost,
+) -> (crate::types::mana::ManaPool, bool) {
+    let (board, payable) = ability_board_after_auto_tap(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        &HashSet::new(),
+    );
+    let pool = &board.players[player.0 as usize].mana_pool;
+    (pool.clone(), payable)
 }
 
 pub fn can_pay_ability_mana_cost_after_auto_tap_excluding(
@@ -30455,7 +30498,7 @@ pub(super) fn pay_mana_cost_from_pool_with_choices(
     let (spent_units, life_payments) = mana_payment::select_mana_payment_with_life_budget(
         &player_data.mana_pool,
         cost,
-        Some(&hand_demand),
+        Some(&mana_payment::ColorsToKeep::for_hand(&hand_demand)),
         spell_ctx.as_ref(),
         permissions.mana_spend_permission,
         phyrexian_choices,
@@ -30720,7 +30763,7 @@ pub(super) fn pay_ability_mana_cost_excluding_with_parent(
     cost: &crate::types::mana::ManaCost,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaCostPayment<()>, EngineError> {
     pay_ability_mana_cost_with_choices_excluding_and_parent(
@@ -30752,7 +30795,7 @@ pub(super) fn pay_ability_mana_cost_with_choices_excluding_and_resume(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: &ManaAbilityResume,
     manual: bool,
     pending: &PendingCast,
@@ -30786,7 +30829,7 @@ fn pay_ability_mana_cost_with_choices_excluding_and_parent(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
     manual: bool,
@@ -31304,7 +31347,7 @@ fn auto_tap_and_pay_cost_excluding(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
     pool_only: bool,
@@ -31394,24 +31437,15 @@ fn auto_tap_and_pay_cost_excluding(
     }
 
     // CR 107.4b + CR 601.2f: The real spend is demand-aware. The hand demand
-    // (other cards in hand needing colors) is the existing soft hybrid-resolution
-    // signal; the incoming `sub_cost_demand` is the outer cost's reserved colored
-    // shards when this payment is a nested mana sub-cost (CR 118.10). Combine the
-    // two by element-wise max so a color reserved by EITHER is deprioritized when
-    // paying a generic pip — preventing the spend from consuming a floated color
-    // the outer cost still needs (Dimir/Gruul Signet bug). Computed BEFORE the
-    // mutable pool borrow below to avoid a borrow-checker conflict (WATCH-ITEM #2).
+    // (other cards in hand needing colors) is a wish; the incoming
+    // `sub_cost_demand` is what the outer costs still need when this payment is a
+    // nested mana sub-cost (CR 118.10), and comes first — `ColorsToKeep` says why
+    // the two are not one number. Computed BEFORE the mutable pool borrow below to
+    // avoid a borrow-checker conflict (WATCH-ITEM #2).
     state.restamp_pool_pip_ids(player);
-    let hand_demand = mana_payment::compute_hand_color_demand(state, player, source_id);
-    let combined_demand: mana_payment::ColorDemand = match sub_cost_demand {
-        Some(outer) => {
-            let mut d = hand_demand;
-            for (slot, &reserved) in d.iter_mut().zip(outer.iter()) {
-                *slot = (*slot).max(reserved);
-            }
-            d
-        }
-        None => hand_demand,
+    let keep = mana_payment::ColorsToKeep {
+        outer_costs: sub_cost_demand.copied().unwrap_or_default(),
+        hand: mana_payment::compute_hand_color_demand(state, player, source_id),
     };
     // CR 118.3a: read the caster's player-directed pin hints for THIS spell.
     // `finalize_mana_payment` moves them onto the transient `active_payment_pins`
@@ -31427,7 +31461,7 @@ fn auto_tap_and_pay_cost_excluding(
     let (spent_units, life_payments) = mana_payment::select_mana_payment_with_life_budget(
         &player_data.mana_pool,
         cost,
-        Some(&combined_demand),
+        Some(&keep),
         ctx,
         permissions.mana_spend_permission,
         phyrexian_choices,

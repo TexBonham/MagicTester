@@ -28,6 +28,7 @@ mod death_priest_myrkul_oxford_anthem;
 mod debug_create_intrinsic_counters;
 mod debug_modify_pt_counters;
 mod deck_cards_gates_and_warnings;
+mod deck_cards_signet_payment;
 mod deck_pool_projection;
 mod declare_attackers_end_combat_pairing;
 mod declared_group_identity;
