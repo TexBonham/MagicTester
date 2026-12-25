@@ -146,7 +146,13 @@
       "classic": "クラシック"
     },
     "cardAnimationPreviewHintHover": "ホバーでプレビュー",
-    "cardAnimationPreviewHintTap": "タップでプレビュー"
+    "cardAnimationPreviewHintTap": "タップでプレビュー",
+    "soloView": "ソロゲーム",
+    "soloViewOptions": {
+      "table": "テーブル表示",
+      "classic": "従来の盤面"
+    },
+    "soloViewHint": "テーブル表示には1180 × 640以上のウィンドウが必要です。それより小さいと従来の盤面が表示されます。"
   },
   "flexLayout": {
     "title": "フレックスレイアウト",

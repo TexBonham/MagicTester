@@ -15,9 +15,13 @@ import type { ObjectId } from "../../adapter/types.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { FocusScope } from "../ui/FocusScope.tsx";
+import { BoxFrame } from "./BoxFrame.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { ScrollEdgeFades } from "./ScrollEdgeFades.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
 import { PEEK_OPTION_CLEARANCE, PEEK_TAB_PLACEMENT, type PeekTabPlacement } from "./peekTabGeometry.ts";
+import { useScrollEdges } from "./useScrollEdges.ts";
 
 interface DialogShellProps {
   eyebrow?: ReactNode;
@@ -113,7 +117,113 @@ const CARD_CLASS = [
 // scroll, so here it would stop a swipe on the body from reaching the card.
 const BODY_CLASS = "relative min-h-11 flex-1 overflow-y-auto overflow-x-hidden thin-scrollbar";
 
-export function DialogShell({
+/** The frame of a dialog: a window over the board, or the content of a box (`DialogSurfaceCtx`). */
+export function DialogShell(props: DialogShellProps) {
+  return useDialogSurface() === "box" ? <BoxFrame><DialogBox {...props} /></BoxFrame> : <DialogWindow {...props} />;
+}
+
+/** Esc-to-close: standard modal contract, for a dialog that can be dismissed. */
+function useEscapeToClose(onClose: (() => void) | undefined, listens: boolean) {
+  useEffect(() => {
+    if (!onClose || !listens) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, listens]);
+}
+
+/**
+ * The dialog as the content of a box: its title, its body and its actions, one under the other. As
+ * in the window, only the body scrolls. The box has the ground, the edge and the gutter.
+ */
+function DialogBox({
+  eyebrow,
+  title,
+  subtitle,
+  children,
+  footer,
+  onClose,
+  previewObjectId,
+  trapFocus = false,
+  initialFocusRef,
+  returnFocusRef,
+}: DialogShellProps) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollEdges = useScrollEdges(bodyRef, children);
+  const inspectHoverProps = useInspectHoverProps();
+  useEscapeToClose(onClose, true);
+
+  const dialog = (onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void) => (
+    <div
+      ref={dialogRef}
+      {...(previewObjectId != null ? inspectHoverProps(previewObjectId) : undefined)}
+      className="relative flex max-h-full min-h-0 w-full flex-col gap-3"
+      role="dialog"
+      data-trapped-dialog={trapFocus ? "" : undefined}
+      aria-labelledby={titleId}
+      onKeyDown={onKeyDown}
+    >
+      <DialogBoxHeader
+        eyebrow={eyebrow}
+        title={title}
+        titleId={titleId}
+        subtitle={subtitle}
+        onClose={onClose}
+      />
+      <div className="relative flex min-h-11 flex-1 flex-col">
+        <div ref={bodyRef} data-dialog-body="" className={BODY_CLASS}>{children}</div>
+        <ScrollEdgeFades {...scrollEdges} />
+      </div>
+      {footer ? <div data-dialog-footer="" className="shrink-0">{footer}</div> : null}
+    </div>
+  );
+
+  if (!trapFocus) return dialog();
+
+  return (
+    <FocusScope
+      active
+      containerRef={dialogRef}
+      ownerRef={dialogRef}
+      initialFocusRef={initialFocusRef}
+      returnFocusRef={returnFocusRef}
+      onEscape={() => onClose?.()}
+    >
+      {({ onKeyDown }) => dialog(onKeyDown)}
+    </FocusScope>
+  );
+}
+
+/** The head of every prompt in a box: the box's own title size, and what it says under it. */
+export function DialogBoxHeader({
+  eyebrow,
+  title,
+  titleId,
+  subtitle,
+  onClose,
+}: {
+  eyebrow?: ReactNode;
+  title: ReactNode;
+  titleId?: string;
+  subtitle?: ReactNode;
+  onClose?: () => void;
+}) {
+  return (
+    <div className={`shrink-0 ${onClose ? "pr-9" : ""}`}>
+      {eyebrow ? <div className="text-[13px] text-[#a3aeba]">{eyebrow}</div> : null}
+      <h2 id={titleId} className="text-[19px] font-semibold leading-tight text-white">{title}</h2>
+      {subtitle ? <p className="mt-1 text-sm text-[#d3dae1]">{subtitle}</p> : null}
+      {onClose ? <CloseButton onClose={onClose} /> : null}
+    </div>
+  );
+}
+
+function DialogWindow({
   eyebrow,
   eyebrowClassName,
   title,
@@ -183,21 +293,12 @@ export function DialogShell({
   // Release containment while peeked; restore focus to the first row on return.
   const focusTrapped = trapFocus && peek?.peeked !== true;
 
-  // Esc-to-close: standard modal contract. Only attach when the dialog is
-  // dismissable (consumers like ChoiceOverlay that omit `onClose` have a
-  // different dismissal model and shouldn't intercept Escape).
-  useEffect(() => {
-    // Also gated on isPresent: once the exit starts, this shell is retired
-    // (aria-hidden/inert/pointer-events-none below) and must not keep
-    // answering Escape for a prompt the player can no longer see or reach.
-    if (!onClose || !isPresent) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, isPresent]);
+  // Only a dismissable dialog answers Escape (consumers like ChoiceOverlay that omit
+  // `onClose` have a different dismissal model and shouldn't intercept it).
+  // Also gated on isPresent: once the exit starts, this shell is retired
+  // (aria-hidden/inert/pointer-events-none below) and must not keep
+  // answering Escape for a prompt the player can no longer see or reach.
+  useEscapeToClose(onClose, isPresent);
 
   // While peeked the focus scope is off, so when the chooser goes away with the
   // Restore tab focused, nothing returns focus and it falls to the page. Every
@@ -492,7 +593,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
       onClick={onClose}
       aria-label={t("dialogShell.close")}
       title={t("dialogShell.closeTitle")}
-      className="phone-hit absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 touch-tablet:before:absolute touch-tablet:before:-left-1 touch-tablet:before:-top-2 touch-tablet:before:-right-2 touch-tablet:before:-bottom-1 touch-tablet:before:content-[''] transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 lg:right-3 lg:top-3"
+      className="phone-hit absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 touch-tablet:before:absolute touch-tablet:before:-left-1 touch-tablet:before:-top-2 touch-tablet:before:-right-2 touch-tablet:before:-bottom-1 touch-tablet:before:content-[''] transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 lg:right-3 lg:top-3 in-dialog-box:-right-2 in-dialog-box:-top-2 in-dialog-box:size-10"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"

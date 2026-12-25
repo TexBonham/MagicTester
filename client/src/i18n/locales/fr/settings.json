@@ -146,7 +146,13 @@
       "classic": "Classiques"
     },
     "cardAnimationPreviewHintHover": "Survolez pour prévisualiser",
-    "cardAnimationPreviewHintTap": "Touchez pour prévisualiser"
+    "cardAnimationPreviewHintTap": "Touchez pour prévisualiser",
+    "soloView": "Parties en solo",
+    "soloViewOptions": {
+      "table": "Vue table",
+      "classic": "Plateau classique"
+    },
+    "soloViewHint": "La vue table demande une fenêtre d'au moins 1180 × 640. Dans une fenêtre plus petite, le plateau classique s'affiche."
   },
   "flexLayout": {
     "title": "Disposition flexible",

@@ -6,6 +6,7 @@ import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { CardImage } from "../card/CardImage.tsx";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { getViewName } from "../../stores/multiplayerStore.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
@@ -97,7 +98,7 @@ export function SeparatePilesPartitionModal({
   const chooser = data.chooser;
   const chooserName = chooser.kind === "Opponent"
     ? t("separatePiles.opponentChooserName")
-    : t("separatePiles.chooserName", { number: chooser.player + 1 });
+    : getViewName(chooser.player) ?? t("separatePiles.chooserName", { number: chooser.player + 1 });
   const remaining = data.remaining_subjects.length;
   const faceDownFirst = pileDisplay?.faces === "FaceDownFirst";
   const faceDownLabel = t("separatePiles.faceDown");
@@ -247,7 +248,7 @@ export function SeparatePilesChoiceModal({
     dispatch({ type: "ChoosePile", data: { pile: { type: "B" } } });
   }, [dispatch]);
 
-  const subjectName = t("separatePiles.chooserName", { number: data.current.subject + 1 });
+  const subjectName = getViewName(data.current.subject) ?? t("separatePiles.chooserName", { number: data.current.subject + 1 });
   const pendingCount = data.pending.length;
   const subtitle = pendingCount > 0
     ? t("separatePiles.chooseSubtitleRemaining", { subject: subjectName, count: pendingCount })
@@ -312,7 +313,7 @@ export function SeparatePilesChoiceModal({
 
   const body = (
     <div className={isBelowLg
-      ? "flex min-h-0 flex-1 flex-col gap-3 landscape:flex-row"
+      ? "flex min-h-0 flex-1 flex-col gap-3 landscape:flex-row in-dialog-box:flex-col"
       : "flex flex-col gap-4 sm:flex-row"}>
       {faceDownFirst ? (
         <>

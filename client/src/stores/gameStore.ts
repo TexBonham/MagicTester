@@ -37,7 +37,7 @@ import { presentBatchOnce } from "../game/batchPresentation";
 import { applySpellPaymentPreference } from "../game/castPaymentMode";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
 import { reportStructuredActionRejection } from "../game/actionRejectionReporter";
-import { answerPastQueue } from "../game/quickWait";
+import { answerInClickOrder, answerPastQueue } from "../game/quickWait";
 import { isCancelledCast, isLibraryLook, isUndoable, undoLimit } from "../game/undoPolicy";
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
@@ -1938,6 +1938,21 @@ const initialState: GameStoreState = {
   manaPaymentPreviewSourceIds: [],
 };
 
+type SendAction = (action: GameAction) => Promise<GameEvent[]>;
+
+/**
+ * Sends the answer to a prompt. In solo games it keeps its place among the clicks on cards, which wait while the engine is
+ * at work, and only answers the question that was open when it was given. In the others it goes ahead of what waits.
+ */
+function answersInOrder(game: () => GameStore, send: SendAction): SendAction {
+  return async (action) => {
+    if (game().soloPractice) return (await answerInClickOrder(action, () => send(action))) ?? [];
+    const finished = answerPastQueue();
+    if (finished) await finished;
+    return send(action);
+  };
+}
+
 export const useGameStore = create<GameStore>()(
   subscribeWithSelector((set, get) => ({
     ...initialState,
@@ -2313,9 +2328,7 @@ export const useGameStore = create<GameStore>()(
       await seedResumedServerGame(get, gameId, adapter);
     },
 
-    dispatch: async (action) => {
-      const finished = answerPastQueue();
-      if (finished) await finished;
+    dispatch: answersInOrder(get, async (action) => {
       const submittedAction = applySpellPaymentPreference(action);
       const { adapter, gameState, gameId, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = get();
       if (!adapter || !gameState) {
@@ -2488,7 +2501,7 @@ export const useGameStore = create<GameStore>()(
       if (gameId) void saveAuthoritativeGame(gameId, adapter, snapshot.state);
 
       return result.events;
-    },
+    }),
 
     setRewindTargets: (targets) => {
       set({ rewindTargets: targets });

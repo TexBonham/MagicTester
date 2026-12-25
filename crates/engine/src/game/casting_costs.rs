@@ -44,6 +44,8 @@ use crate::types::resolved_commands::ResolvedStackEntryFinalizeCommand;
 use crate::types::statics::{CostModifyMode, CostReductionReach, StaticMode, StaticModeKind};
 use crate::types::zones::{ExileCostSourceZone, Zone};
 
+mod costed_source_plan;
+
 use super::announcement_triggers::stage_with_pending_owner;
 use super::casting::{
     emit_targeting_events, sacrifice_cost_bounds, DiscardCostRoute, DiscardCostSelection,
@@ -53,11 +55,13 @@ use super::mana_abilities;
 use super::mana_payment;
 use super::mana_sources::{self, ManaSourceOption, SourceColorCapability};
 use super::priority;
+use super::replacement::ProducedManaReplacements;
 use super::restrictions;
 use super::sacrifice::{self, SacrificeConsult, SacrificeDelivery};
 use super::stack;
 use super::triggers::trigger_matcher;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
+use costed_source_plan::PlanPrice;
 
 use super::ability_utils::{
     assign_selected_slots_in_chain, auto_select_targets_for_ability,
@@ -21284,11 +21288,14 @@ fn record_auto_tap_row_work(
 /// A surplus-only bundle has no advantage for a one-pip requirement. Ties use
 /// the existing sorted order of `available`: card/deprioritized tier precedes
 /// within-tier penalties. Do not promote those penalties above the card tier.
+/// A reserved source is passed over for another that stays in play. Whether it is for
+/// one that would be sacrificed says `reserved_until`.
 #[allow(clippy::too_many_arguments)]
 fn find_least_flexible_source(
     available: &[ManaSourceOption],
     used: &HashSet<ObjectId>,
     generic_reservations: &HashSet<ObjectId>,
+    reserved_until: ReservedUntil,
     needs: &[AutoTapNeed],
     assigned: &[bool],
     need_idx: usize,
@@ -21298,6 +21305,7 @@ fn find_least_flexible_source(
 ) -> Option<ManaSourceOption> {
     let (acceptable, _, requires_two_or_more_color_source, _, required_supertype) =
         &needs[need_idx];
+    let mut sacrificed = None;
     for exclude_reserved in [true, false] {
         #[expect(clippy::disallowed_methods, reason = "auto-tap source preference")]
         let least_flexible = available
@@ -21342,12 +21350,18 @@ fn find_least_flexible_source(
                 )
             })
             .cloned();
-        if least_flexible.is_some() {
-            return least_flexible;
+        match least_flexible {
+            Some(option)
+                if option.penalty.tier_byte() == 0
+                    || matches!(reserved_until, ReservedUntil::NothingElseIsLeft) =>
+            {
+                return Some(option);
+            }
+            option => sacrificed = sacrificed.or(option),
         }
     }
 
-    None
+    sacrificed
 }
 
 /// Auto-tap mana sources controlled by `player` to produce enough mana for `cost`.
@@ -21660,6 +21674,9 @@ pub(super) struct AutoTapSourceCache {
 struct AutoTapSourceSnapshot {
     sources: Vec<ManaSourceOption>,
     mana_trigger_sources: Vec<ObjectId>,
+    /// CR 614.1a: what each row really adds beside a replacement effect that may
+    /// change it (Mana Reflection). `None` on every other board.
+    replaced_output: Option<AutoTapOutput>,
 }
 
 impl AutoTapSourceCache {
@@ -21885,9 +21902,30 @@ fn collect_sorted_auto_tap_source_options(
     };
     available.sort_by_key(source_sort_key);
 
+    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    let replaced_output = replacements.as_ref().map(|replacements| {
+        project_auto_tap_output(state, &available, |player, option| {
+            if needs_live_output(state, option) {
+                mana_sources::live_mana_output_groups_for_option(
+                    state,
+                    player,
+                    option,
+                    Some(replacements),
+                )
+            } else {
+                mana_sources::fixed_mana_output_groups_for_option(
+                    state,
+                    player,
+                    option,
+                    replacements,
+                )
+            }
+        })
+    });
     AutoTapSourceSnapshot {
         sources: available,
         mana_trigger_sources,
+        replaced_output,
     }
 }
 
@@ -21915,7 +21953,7 @@ fn cached_auto_tap_sources<'a>(
     deprioritize_source: Option<ObjectId>,
     excluded_sources: &HashSet<ObjectId>,
     excluded_penalty: Option<mana_sources::ManaSourcePenalty>,
-    sub_cost_demand: Option<&crate::game::mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&crate::game::mana_payment::OuterCostColors>,
 ) -> Option<&'a AutoTapSourceSnapshot> {
     let cache = source_cache?;
     if cache.is_for_player(player)
@@ -21958,7 +21996,7 @@ fn auto_tap_mana_sources_inner(
     excluded_sources: &HashSet<ObjectId>,
     excluded_penalty: Option<mana_sources::ManaSourcePenalty>,
     payment_context: Option<&PaymentContext<'_>>,
-    sub_cost_demand: Option<&crate::game::mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&crate::game::mana_payment::OuterCostColors>,
     source_cache: Option<&AutoTapSourceCache>,
     resume: Option<&crate::types::game_state::ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
@@ -21978,11 +22016,14 @@ fn auto_tap_mana_sources_inner(
     // payment is executing (a mana ability's own sub-cost payment re-entering
     // auto-tap, or a payment resumed after a pause) is part of that payment and
     // takes its policy rather than deciding again.
-    let row_policy = match row_policy {
-        AutoTapRowPolicy::Choose => state
-            .active_auto_tap_row_policy
-            .unwrap_or(AutoTapRowPolicy::Choose),
-        AutoTapRowPolicy::WithoutAvoidableDrawbacks | AutoTapRowPolicy::AllRows => row_policy,
+    let (row_policy, is_part_of_a_payment) = match (row_policy, state.active_auto_tap_row_policy) {
+        (AutoTapRowPolicy::Choose, Some(active)) => (active, true),
+        (
+            AutoTapRowPolicy::Choose
+            | AutoTapRowPolicy::WithoutAvoidableDrawbacks
+            | AutoTapRowPolicy::AllRows,
+            _,
+        ) => (row_policy, parent.is_some() || sub_cost_demand.is_some()),
     };
 
     // CR 601.2g: A player may spend mana from their mana pool to pay costs.
@@ -22014,7 +22055,7 @@ fn auto_tap_mana_sources_inner(
                 cost,
                 effective_ctx,
                 mana_spend_permission,
-                sub_cost_demand,
+                sub_cost_demand.map(|outer| &outer.needed),
             )
         })
         .unwrap_or_else(|| cost.clone());
@@ -22085,8 +22126,11 @@ fn auto_tap_mana_sources_inner(
     let required_supertype = matches!(cost, ManaCost::Cost { shards, .. }
         if shards.contains(&crate::types::mana::ManaCostShard::Snow))
     .then_some(ManaSupertype::Snow);
-    let output = auto_tap_output_projection(state, available, required_supertype);
-    let output_projection = output.as_ref();
+    let output = match snapshot.replaced_output {
+        Some(_) => None,
+        None => auto_tap_output_projection(state, available, required_supertype),
+    };
+    let output_projection = snapshot.replaced_output.as_ref().or(output.as_ref());
     let floating_mana = state
         .players
         .iter()
@@ -22170,7 +22214,7 @@ fn auto_tap_mana_sources_inner(
                     cost,
                     effective_ctx,
                     mana_spend_permission,
-                    sub_cost_demand,
+                    sub_cost_demand.map(|outer| &outer.needed),
                     Some(&fundable),
                 )
             })
@@ -22187,15 +22231,7 @@ fn auto_tap_mana_sources_inner(
     // The row policy is decided once for the whole payment and inherited by every
     // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
     // that was verified for them together.
-    let (
-        AutoTapPlan {
-            mut to_tap,
-            used_sources,
-            activation_order,
-            ..
-        },
-        nested_row_policy,
-    ) = residual_plans
+    let (plan, nested_row_policy) = residual_plans
         .into_inner()
         .into_iter()
         .find(|(chosen, _)| *chosen == residual)
@@ -22238,6 +22274,53 @@ fn auto_tap_mana_sources_inner(
             plan
         });
 
+    // CR 601.2g + CR 118.10: what this plan's sources cost themselves is planned
+    // with it, for the payment as a whole. The payment of such a cost on the way
+    // belongs to a plan that is being carried out, and makes none of its own. With
+    // a permission to spend mana as though it had another color the costs on the way
+    // differ from the one they lead to, and the plan stays as it is.
+    let through_costed_sources = (!is_part_of_a_payment && mana_spend_permission.is_none())
+        .then(|| {
+            let floating = state.players.iter().find(|p| p.id == player)?;
+            costed_source_plan::plan_through_costed_sources(
+                &costed_source_plan::CostedSourceBoard {
+                    state,
+                    mana_trigger_sources: &snapshot.mana_trigger_sources,
+                    available,
+                    output_projection,
+                    pool: &floating.mana_pool,
+                    payment_context: effective_ctx,
+                    paid_for: deprioritize_source,
+                },
+                cost,
+                &plan,
+            )
+        })
+        .flatten();
+    let (
+        AutoTapPlan {
+            mut to_tap,
+            used_sources,
+            activation_order,
+            ..
+        },
+        nested_row_policy,
+        left_to_pay,
+    ) = match through_costed_sources {
+        Some(planned) => (
+            AutoTapPlan {
+                to_tap: planned.to_tap,
+                used_sources: planned.used_sources,
+                activation_order: AutoTapActivationOrder::AsPlanned,
+                covers_cost: true,
+            },
+            AutoTapRowPolicy::AllRows,
+            planned.left_to_pay,
+        ),
+        None => (plan, nested_row_policy, Vec::new()),
+    };
+    let mut left_to_pay = left_to_pay.into_iter();
+
     // Phase 3: activate each selected mana source.
     //
     // CR 601.2g permits mana-ability activation; CR 605.3b resolves it
@@ -22250,17 +22333,25 @@ fn auto_tap_mana_sources_inner(
     // sub-cost is planned against the same empty pool and unused sources the
     // check planned it against, before any of this plan's mana floats.
     // This preserves the plan and `used_sources` reservation; it changes only order.
-    let sub_cost_rows_first = activation_order == AutoTapActivationOrder::ManaCostsFirst;
-    to_tap.sort_by_key(|option| {
-        let has_sub_cost = option.ability_index.is_some_and(|ability_index| {
-            state
-                .objects
-                .get(&option.object_id)
-                .and_then(|object| object.abilities.get(ability_index))
-                .is_some_and(|ability| mana_abilities::mana_sub_cost_of(&ability.cost).is_some())
+    let sub_cost_rows_first = match activation_order {
+        AutoTapActivationOrder::FreeSourcesFirst => Some(false),
+        AutoTapActivationOrder::ManaCostsFirst => Some(true),
+        AutoTapActivationOrder::AsPlanned => None,
+    };
+    if let Some(sub_cost_rows_first) = sub_cost_rows_first {
+        to_tap.sort_by_key(|option| {
+            let has_sub_cost = option.ability_index.is_some_and(|ability_index| {
+                state
+                    .objects
+                    .get(&option.object_id)
+                    .and_then(|object| object.abilities.get(ability_index))
+                    .is_some_and(|ability| {
+                        mana_abilities::mana_sub_cost_of(&ability.cost).is_some()
+                    })
+            });
+            has_sub_cost != sub_cost_rows_first
         });
-        has_sub_cost != sub_cost_rows_first
-    });
+    }
 
     // Publish this payment's policy for the activations below: a selected mana
     // ability's own sub-cost payment re-enters auto-tap through the resolver
@@ -22276,7 +22367,8 @@ fn auto_tap_mana_sources_inner(
     // settles. A later indexed producer can enter nested payment or pause.
     let mut unsettled_start = events.len();
     let mut completed_sources = HashSet::new();
-    for option in to_tap {
+    let mut planned = to_tap.into_iter();
+    while let Some(option) = planned.next() {
         let refresh = if let Some(idx) = option.ability_index {
             let ability_def = state
                 .objects
@@ -22310,19 +22402,47 @@ fn auto_tap_mana_sources_inner(
                 // prior `excluded.insert(option.object_id)`.
                 let sub_cost = mana_abilities::mana_sub_cost_of(&ability_def.cost);
                 let excluded_buf;
-                // CR 107.4b + CR 118.10: The outer cost's colored shards are
-                // reserved; computed once (only when a mana sub-cost is present, so
-                // the `None` / no-sub-cost path adds zero work) and threaded into
-                // both the nested sub-cost auto-tap and the ability's own resolution
-                // so the sub-cost's generic pips are funded from non-demanded mana,
-                // never a floated color the outer cost still needs (the Dimir/Gruul
-                // Signet over-consumption bug).
-                let demand = sub_cost.map(|_| {
-                    mana_payment::outer_cost_pool_color_demand(
-                        cost,
-                        &state.players[player.0 as usize].mana_pool,
-                        effective_ctx,
-                        mana_spend_permission,
+                // CR 107.4b + CR 118.10: The colored shards of this cost, and of
+                // the costs that it is itself on the way to, are reserved; computed
+                // once (only when a mana sub-cost is present, so the `None` /
+                // no-sub-cost path adds zero work) and threaded into both the nested
+                // sub-cost auto-tap and the ability's own resolution so the
+                // sub-cost's generic pips are funded from non-demanded mana, never a
+                // floated color an outer cost still needs (the Dimir/Gruul Signet
+                // over-consumption bug).
+                //
+                // The auto-tap goes by all that is needed: it decides whether one
+                // more source is tapped, and without that source the generic part of
+                // an outer cost would come up one mana short. The spend may also
+                // count on mana that this row and the later rows of the plan add.
+                //
+                // A plan through costed sources knows what is left to pay and
+                // has every cost on the way covered: no more is reserved, and no
+                // further source is tapped.
+                let demand = sub_cost.map(|sub_cost| {
+                    if let Some(left) = left_to_pay.next() {
+                        return mana_payment::OuterCostColors::leaving(
+                            &state.players[player.0 as usize].mana_pool,
+                            &left,
+                            costed_source_plan::least_mana(sub_cost),
+                            effective_ctx,
+                        );
+                    }
+                    let row_output = |row: &ManaSourceOption| {
+                        row.atomic_combination
+                            .clone()
+                            .unwrap_or_else(|| vec![row.mana_type])
+                    };
+                    mana_payment::OuterCostColors::while_activating(
+                        mana_payment::outer_cost_pool_color_demand(
+                            cost,
+                            &state.players[player.0 as usize].mana_pool,
+                            effective_ctx,
+                            mana_spend_permission,
+                        ),
+                        sub_cost_demand,
+                        &row_output(&option),
+                        planned.as_slice().iter().flat_map(row_output),
                     )
                 });
                 let excluded: &HashSet<ObjectId> = if sub_cost.is_some() {
@@ -22731,22 +22851,43 @@ fn auto_tap_output_projection(
     available: &[ManaSourceOption],
     required_supertype: Option<ManaSupertype>,
 ) -> Option<AutoTapOutput> {
+    let mut rows = available
+        .iter()
+        .filter(|option| required_supertype.is_some() || needs_live_output(state, option))
+        .peekable();
+    rows.peek()?;
+    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    Some(project_auto_tap_output(state, rows, |player, option| {
+        mana_sources::live_mana_output_groups_for_option(
+            state,
+            player,
+            option,
+            replacements.as_ref(),
+        )
+    }))
+}
+
+/// CR 106.3 + CR 608.2h: whether the row's own mana is not all that it adds, or
+/// may differ from what the ability adds now.
+fn needs_live_output(state: &GameState, option: &ManaSourceOption) -> bool {
+    !option.taps_for_mana_overrides.is_empty()
+        || (single_color_choice_source(state, option)
+            && !proven_scalar_single_color_choice(state, option))
+}
+
+fn project_auto_tap_output<'a>(
+    state: &GameState,
+    options: impl IntoIterator<Item = &'a ManaSourceOption>,
+    output: impl Fn(PlayerId, &ManaSourceOption) -> mana_sources::LiveManaOutputGroups,
+) -> AutoTapOutput {
     let mut rows = AutoTapOutput::new();
-    for option in available.iter().filter(|option| {
-        required_supertype.is_some()
-            || !option.taps_for_mana_overrides.is_empty()
-            || (single_color_choice_source(state, option)
-                && !proven_scalar_single_color_choice(state, option))
-    }) {
+    for option in options {
         let player = state.objects[&option.object_id].controller;
         rows.entry((option.object_id, option.ability_index))
             .or_default()
-            .push((
-                option.clone(),
-                mana_sources::live_mana_output_groups_for_option(state, player, option),
-            ));
+            .push((option.clone(), output(player, option)));
     }
-    (!rows.is_empty()).then_some(rows)
+    rows
 }
 
 /// Use the same scarcity order for the first unit and its bundle leftovers.
@@ -22777,6 +22918,29 @@ fn auto_tap_need_priority(
             acceptable.len()
         },
     )
+}
+
+/// The [`auto_tap_need_priority`] of each of `needs` at one point of a plan.
+/// Needs that ask for the same have the same priority, so a wide cost ({R} a
+/// thousand times) counts its sources once.
+fn auto_tap_need_priorities<'a>(
+    available: &'a [ManaSourceOption],
+    used: &'a HashSet<ObjectId>,
+    needs: &'a [AutoTapNeed],
+    output_projection: Option<&'a AutoTapOutput>,
+    payment_context: Option<&'a PaymentContext<'a>>,
+) -> impl FnMut(usize) -> (bool, usize, usize) + 'a {
+    let mut known: Vec<(&AutoTapNeed, (bool, usize, usize))> = Vec::new();
+    move |index| {
+        let need = &needs[index];
+        if let Some(&(_, priority)) = known.iter().find(|&&(other, _)| other == need) {
+            return priority;
+        }
+        let priority =
+            auto_tap_need_priority(available, used, need, output_projection, payment_context);
+        known.push((need, priority));
+        priority
+    }
 }
 
 /// Translate a cost's shards into auto-tap requirements. Returns the colored
@@ -22904,6 +23068,8 @@ struct AutoTapPlan {
 enum AutoTapActivationOrder {
     FreeSourcesFirst,
     ManaCostsFirst,
+    /// The plan names its rows in the order of their activation.
+    AsPlanned,
 }
 
 /// Only a plan whose activation costs have independent funding may spend all
@@ -22925,6 +23091,18 @@ enum AutoTapSourceOrder {
 enum BundleNeedOrder {
     Scarcity,
     Original,
+}
+
+/// How long a source stays reserved for generic mana, as a painland is for its
+/// `{C}`, while a colored symbol looks for a source.
+#[derive(Clone, Copy)]
+enum ReservedUntil {
+    /// Until only sources that would be sacrificed are left: `{C}` without damage
+    /// isn't worth a Treasure.
+    OnlySacrificesAreLeft,
+    /// Until no other source is left. For payments that need the Treasure in any
+    /// case: it pays the colored symbol, and the painland gives `{C}`.
+    NothingElseIsLeft,
 }
 
 /// CR 106.3: classify the counted single-color bundles whose newly visible
@@ -23170,8 +23348,11 @@ fn plan_auto_tap_rows(
 }
 
 /// Plan which of `available` (sorted by `collect_sorted_auto_tap_source_options`)
-/// pay `needs` plus `generic_units` generic mana. CR 107.4h: snow stays a
-/// separate provenance requirement even when a bundle has unused units.
+/// pay `needs` plus `generic_units` generic mana.
+///
+/// A reserved source is used before another one is sacrificed. That only makes sense
+/// when it saves the sacrifice: a plan that still has one, and damage besides, is
+/// compared with the plan that keeps the reserved source for generic mana.
 #[allow(clippy::too_many_arguments)]
 fn plan_auto_tap_rows_in_order(
     state: &GameState,
@@ -23183,6 +23364,52 @@ fn plan_auto_tap_rows_in_order(
     funding: AutoTapFunding,
     output_projection: Option<&AutoTapOutput>,
 ) -> AutoTapPlan {
+    let plan = |reserved_until| {
+        plan_auto_tap_rows_reserving(
+            state,
+            mana_trigger_sources,
+            available,
+            requirements,
+            payment_context,
+            source_order,
+            reserved_until,
+            funding,
+            output_projection,
+        )
+    };
+    let price = |plan: &AutoTapPlan| PlanPrice::of_rows(state, &plan.to_tap, None);
+    let sparing = plan(ReservedUntil::OnlySacrificesAreLeft);
+    if sparing
+        .to_tap
+        .iter()
+        .all(|option| option.penalty.tier_byte() == 0)
+    {
+        return sparing;
+    }
+    let sparing_price = price(&sparing);
+    if sparing_price.hurts_besides_a_sacrifice() {
+        let reserving = plan(ReservedUntil::NothingElseIsLeft);
+        if (!reserving.covers_cost, price(&reserving)) < (!sparing.covers_cost, sparing_price) {
+            return reserving;
+        }
+    }
+    sparing
+}
+
+/// The plan for one way to treat reserved sources. CR 107.4h: snow stays a
+/// separate provenance requirement even when a bundle has unused units.
+#[allow(clippy::too_many_arguments)]
+fn plan_auto_tap_rows_reserving(
+    state: &GameState,
+    mana_trigger_sources: &[ObjectId],
+    available: &[ManaSourceOption],
+    requirements: &AutoTapRequirements<'_>,
+    payment_context: Option<&PaymentContext<'_>>,
+    source_order: AutoTapSourceOrder,
+    reserved_until: ReservedUntil,
+    funding: AutoTapFunding,
+    output_projection: Option<&AutoTapOutput>,
+) -> AutoTapPlan {
     let plan = |bundle_need_order| {
         plan_auto_tap_rows_with_bundle_order(
             state,
@@ -23191,6 +23418,7 @@ fn plan_auto_tap_rows_in_order(
             requirements.generic_units,
             payment_context,
             source_order,
+            reserved_until,
             funding,
             output_projection,
             bundle_need_order,
@@ -23238,6 +23466,7 @@ fn plan_auto_tap_rows_with_bundle_order(
     generic_units: usize,
     payment_context: Option<&PaymentContext<'_>>,
     source_order: AutoTapSourceOrder,
+    reserved_until: ReservedUntil,
     funding: AutoTapFunding,
     output_projection: Option<&AutoTapOutput>,
     bundle_need_order: BundleNeedOrder,
@@ -23307,22 +23536,26 @@ fn plan_auto_tap_rows_with_bundle_order(
     // Phyrexian shards are deprioritized since they can be paid with life.
     // LCV: for each shard, prefer the least flexible source (fewest color options).
     for _ in 0..needs.len() {
-        #[expect(clippy::disallowed_methods, reason = "auto-tap search order")]
-        let best_idx = (0..needs.len()).filter(|&i| !assigned[i]).min_by_key(|&i| {
-            auto_tap_need_priority(
+        let best_idx = {
+            let mut priority = auto_tap_need_priorities(
                 available,
                 &used_sources,
-                &needs[i],
+                needs,
                 output_projection,
                 payment_context,
-            )
-        });
+            );
+            #[expect(clippy::disallowed_methods, reason = "auto-tap search order")]
+            (0..needs.len())
+                .filter(|&i| !assigned[i])
+                .min_by_key(|&i| priority(i))
+        };
         let Some(idx) = best_idx else { break };
         let (_, two_generic_fallback, _, _, _) = &needs[idx];
         if let Some(option) = find_least_flexible_source(
             available,
             &used_sources,
             &generic_reservations,
+            reserved_until,
             needs,
             &assigned,
             idx,
@@ -23366,14 +23599,15 @@ fn plan_auto_tap_rows_with_bundle_order(
                 .filter(|&i| i != idx && !assigned[i])
                 .collect();
             if matches!(bundle_need_order, BundleNeedOrder::Scarcity) {
-                remaining.sort_by_cached_key(|&i| {
-                    auto_tap_need_priority(
+                remaining.sort_by_cached_key({
+                    let mut priority = auto_tap_need_priorities(
                         available,
                         &used_sources,
-                        &needs[i],
+                        needs,
                         output_projection,
                         payment_context,
-                    )
+                    );
+                    move |&i| priority(i)
                 });
                 reordered_bundle_needs |= !remaining.is_sorted();
             }
@@ -23468,6 +23702,9 @@ fn plan_auto_tap_rows_with_bundle_order(
             3
         }
     };
+    let first_generic_pick = to_tap.len();
+    let mut generic_widths = Vec::new();
+    let mut overpaid = 0usize;
     for class in 0u8..=3 {
         if remaining_generic == 0 {
             break;
@@ -23513,7 +23750,24 @@ fn plan_auto_tap_rows_with_bundle_order(
                     credited_surplus = 0;
                 }
                 to_tap.push(option.clone());
+                generic_widths.push(eligible_width);
+                overpaid = eligible_width.saturating_sub(remaining_generic);
                 remaining_generic = remaining_generic.saturating_sub(eligible_width);
+            }
+        }
+    }
+    // CR 106.4: a source that adds more than was still missing can make an
+    // earlier one unnecessary: Sol Ring after a Wastes for {2}. Leave that one
+    // untapped, the last picked first, unless the spare mana may still have to pay
+    // for a source of this plan (CR 118.10).
+    if !to_tap
+        .iter()
+        .any(|option| mana_source_has_mana_sub_cost(state, option))
+    {
+        for (pick, width) in generic_widths.into_iter().enumerate().rev() {
+            if width <= overpaid {
+                overpaid -= width;
+                used_sources.remove(&to_tap.remove(first_generic_pick + pick).object_id);
             }
         }
     }
@@ -24112,14 +24366,15 @@ fn assign_combination_sources(
             break;
         }
         if matches!(bundle_need_order, BundleNeedOrder::Scarcity) && outstanding.len() > 1 {
-            outstanding.sort_by_cached_key(|&index| {
-                auto_tap_need_priority(
+            outstanding.sort_by_cached_key({
+                let mut priority = auto_tap_need_priorities(
                     available,
                     used_sources,
-                    &needs[index],
+                    needs,
                     output_projection,
                     payment_context,
-                )
+                );
+                move |&index| priority(index)
             });
         }
 
@@ -27224,6 +27479,7 @@ mod tests {
         let AutoTapSourceSnapshot {
             sources: available,
             mana_trigger_sources,
+            ..
         } = collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None);
         let maze_rows: Vec<_> = available
             .iter()
@@ -27439,6 +27695,7 @@ mod tests {
             let AutoTapSourceSnapshot {
                 sources: available,
                 mana_trigger_sources,
+                ..
             } = collect_sorted_auto_tap_source_options(
                 runner.state(),
                 P0,
@@ -28454,7 +28711,9 @@ mod tests {
             auto_tap_mana_sources(
                 runner.state_mut(),
                 P0,
-                &crate::types::mana::parse_mtgjson_mana_cost("{U}{B}{R}{G}"),
+                // With the generic mana all three lands are needed: Island's Aura
+                // could pay for Mossfire Valley otherwise, and Wastes stay untapped.
+                &crate::types::mana::parse_mtgjson_mana_cost("{1}{U}{B}{R}{G}"),
                 &mut payment_events,
                 None,
             );

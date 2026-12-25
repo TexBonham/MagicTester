@@ -1,6 +1,18 @@
-import { type MouseEvent, type PointerEvent, useRef } from "react";
+import { useMemo, useRef } from "react";
 
-const buttonOf = (target: EventTarget) => (target as Element).closest<HTMLElement>("button[data-corner-press]");
+/** What the guard reads of a press: React's events have it, and the browser's own. */
+interface PressEvent {
+  target: EventTarget | null;
+  currentTarget: EventTarget | null;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+}
+type PressDown = PressEvent & { clientX: number; clientY: number };
+type PressClick = PressEvent & { detail: number };
+
+const buttonOf = (target: EventTarget | null) => (target as Element).closest<HTMLElement>("button[data-corner-press]");
+/** For a panel whose buttons all say what they do. */
+const nothingElse = () => null;
 
 /** An opacity animation still in its first half: the words it brings in are not showing yet. */
 const hidesWords = (animation: Animation) => {
@@ -16,7 +28,7 @@ const wordsHidden = (button: HTMLElement) =>
     .some((el) => el.getAnimations?.().some(hidesWords) ?? false);
 
 /** Whether a picture of an old label is still showing where the pointer went down: the press would land on words not yet shown. */
-const coveredByFading = (event: PointerEvent, button: HTMLElement | null) => {
+const coveredByFading = (event: PressDown, button: HTMLElement | null) => {
   const panel = event.currentTarget as Element;
   const shown = (el: Element) => el.querySelector("[data-corner-label]")?.textContent?.trim() ?? "";
   const sameAsButton = (picture: HTMLElement) =>
@@ -43,17 +55,23 @@ const coveredByFading = (event: PointerEvent, button: HTMLElement | null) => {
  *   the player had not read).
  * Any other press acts at once: during the rest of the movement, and whenever no crossfade runs (the panel's first
  * buttons, a change of screen size, no animations). Actions are told apart by `data-corner-press`.
+ *
+ * `openQuestion` is for a panel that also holds prompts, whose buttons don't say what they do: it returns the question
+ * that they answer now (any value that changes with the question). It must stay the same function.
  */
-export function useCornerPressGuard() {
-  const down = useRef<{ press: string | null; early: boolean } | null>(null);
-  const clicked = useRef<string | null>(null);
+export function useCornerPressGuard(openQuestion: () => unknown = nothingElse) {
+  const down = useRef<{ press: unknown; early: boolean } | null>(null);
+  const clicked = useRef<unknown>(null);
 
-  return {
-    onPointerDownCapture: (event: PointerEvent) => {
+  return useMemo(() => ({
+    onPointerDownCapture: (event: PressDown) => {
       const button = buttonOf(event.target);
-      down.current = { press: button?.dataset.cornerPress ?? null, early: !!button && (wordsHidden(button) || coveredByFading(event, button)) };
+      down.current = {
+        press: button?.dataset.cornerPress ?? openQuestion(),
+        early: !!button && (wordsHidden(button) || coveredByFading(event, button)),
+      };
     },
-    onClickCapture: (event: MouseEvent) => {
+    onClickCapture: (event: PressClick) => {
       const button = buttonOf(event.target);
       // A keyboard or scripted click has no pointer press behind it: only the combat confirmations opt in,
       // and only while their words are still hidden.
@@ -63,7 +81,7 @@ export function useCornerPressGuard() {
         event.stopPropagation();
         return;
       }
-      const press = button?.dataset.cornerPress ?? null;
+      const press = button?.dataset.cornerPress ?? openQuestion();
       const began = down.current, previous = clicked.current;
       down.current = null;
       const dropped = (began !== null && (began.early || began.press !== press))
@@ -75,5 +93,5 @@ export function useCornerPressGuard() {
       event.preventDefault();
       event.stopPropagation();
     },
-  };
+  }), [openQuestion]);
 }

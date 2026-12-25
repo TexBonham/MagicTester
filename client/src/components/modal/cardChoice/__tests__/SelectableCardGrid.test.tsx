@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameObject, ObjectId } from "../../../../adapter/types.ts";
 import { buildGameObjectWithCoreTypes } from "../../../../test/factories/gameObjectFactory.ts";
 import SelectableCardGrid from "../SelectableCardGrid.tsx";
+import { DialogSurfaceCtx, type DialogSurface } from "../../dialogSurface.ts";
 import { fitGridCardWidth } from "../gridSizing.ts";
 
 function obj(id: number, name: string): GameObject {
@@ -273,5 +274,58 @@ describe("SelectableCardGrid shift-anchor reset", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Cosmo/i }), { shiftKey: true });
     expect(onChange).toHaveBeenLastCalledWith(new Set([1, 2, 3]));
+  });
+});
+
+describe("SelectableCardGrid in a box", () => {
+  const show = (surface: DialogSurface, count: number, toolbarStart?: string) => {
+    const ids = Array.from({ length: count }, (_, index) => index + 1);
+    render(
+      <DialogSurfaceCtx value={surface}>
+        <SelectableCardGrid
+          cards={ids}
+          objects={Object.fromEntries(ids.map((id) => [id, obj(id, `Bear ${id}`)]))}
+          value={new Set()}
+          onChange={vi.fn()}
+          cap={1}
+          tone={tone}
+          badgeLabel="Discard"
+          counterText="Discard 0 of 1"
+          hoverProps={() => ({})}
+          toolbarStart={toolbarStart && <button>{toolbarStart}</button>}
+        />
+      </DialogSurfaceCtx>,
+    );
+  };
+  const controls = () => [
+    ...["Select all", "Invert", "Clear"].map((name) => screen.queryByRole("button", { name })),
+    ...["Sort", "Group"].map((name) => screen.queryByRole("combobox", { name })),
+  ];
+
+  it("leaves the room of the controls to twelve cards or fewer", () => {
+    show("box", 12);
+    expect(controls()).toEqual([null, null, null, null, null]);
+    expect(screen.getByRole("button", { name: /Bear 12/ })).toBeInTheDocument();
+  });
+
+  it("keeps what the prompt itself adds to them", () => {
+    show("box", 7, "Keep instead");
+    expect(screen.getByRole("button", { name: "Keep instead" })).toBeInTheDocument();
+    expect(controls()).toEqual([null, null, null, null, null]);
+  });
+
+  it("scrolls them away with more cards", () => {
+    show("box", 13);
+    const scroller = screen.getByRole("button", { name: /Bear 13/ }).closest(".overflow-y-auto");
+    for (const control of controls()) expect(scroller).toContainElement(control);
+  });
+
+  it("on the board, has them above the cards of any number", () => {
+    show("overlay", 7);
+    const scroller = screen.getByRole("button", { name: /Bear 7/ }).closest(".overflow-y-auto");
+    for (const control of controls()) {
+      expect(control).toBeInTheDocument();
+      expect(scroller).not.toContainElement(control);
+    }
   });
 });

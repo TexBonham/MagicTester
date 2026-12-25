@@ -561,7 +561,7 @@ pub(super) fn resolve_mana_ability_excluding(
     // is threaded here so this ability's own mana sub-cost is funded from
     // non-demanded mana, never a floated color the outer cost still needs. `None`
     // at the top-level entry — there is no outer cost on the stack.
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<(), EngineError> {
@@ -611,7 +611,7 @@ pub(super) fn prepare_mana_ability_excluding(
     color_override: Option<ProductionOverride>,
     selected_taps_for_mana: Vec<TapsForManaSelection>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<PreparedManaAbility, EngineError> {
@@ -3607,10 +3607,25 @@ fn parent_snapshot_with_current_cost_events(
     prepared
 }
 
+/// What the outer costs of a cursor's activation need. A game saved before the
+/// cursor kept the output says only what is needed in all.
+fn outer_cost_colors(cursor: &ManaAbilityCostCursor) -> Option<mana_payment::OuterCostColors> {
+    let needed = cursor.sub_cost_demand?;
+    let Some([beyond_own_output, beyond_planned_output]) = cursor.sub_cost_demand_beyond_output
+    else {
+        return Some(mana_payment::OuterCostColors::all_lost(needed));
+    };
+    Some(mana_payment::OuterCostColors {
+        needed,
+        beyond_own_output,
+        beyond_planned_output,
+    })
+}
+
 fn mana_ability_cost_cursor(
     cost: &Option<AbilityCost>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resolution_mode: ManaAbilityCostResolutionMode,
     parent: Option<&ManaAbilityCostParent>,
 ) -> ManaAbilityCostCursor {
@@ -3626,7 +3641,9 @@ fn mana_ability_cost_cursor(
         remaining_life_payments: Vec::new(),
         resolution_mode,
         excluded_sources,
-        sub_cost_demand: sub_cost_demand.copied(),
+        sub_cost_demand: sub_cost_demand.map(|outer| outer.needed),
+        sub_cost_demand_beyond_output: sub_cost_demand
+            .map(|outer| [outer.beyond_own_output, outer.beyond_planned_output]),
         next_tapper: 0,
         next_discard: 0,
         next_exiled: 0,
@@ -4284,6 +4301,7 @@ fn pay_mana_ability_cost_component(
                 .copied();
             let prior_waiting_for = state.waiting_for.clone();
             let component_event_start = events.len();
+            let outer_costs = outer_cost_colors(cursor);
             let component_progress = match pay_mana_ability_cost_with_choices(
                 state,
                 pending.source_id,
@@ -4301,7 +4319,7 @@ fn pay_mana_ability_cost_component(
                 &mut cursor.cost_removed_counters,
                 pending.chosen_x,
                 &excluded_sources,
-                cursor.sub_cost_demand.as_ref(),
+                outer_costs.as_ref(),
                 Some(&parent),
             ) {
                 Ok(progress) => progress,
@@ -5706,7 +5724,7 @@ fn pay_mana_ability_cost_with_choices<I, J, L>(
     cost_removed_counters: &mut Option<u32>,
     chosen_x: Option<u32>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaAbilityCostComponentProgress, EngineError>
 where
@@ -6434,7 +6452,7 @@ fn select_cost_with_plan(
     plan: &[ManaType],
     ctx: &PaymentContext<'_>,
     permission: Option<crate::types::mana::ManaSpendPolicy>,
-    demand: Option<&mana_payment::ColorDemand>,
+    demand: Option<&mana_payment::OuterCostColors>,
     pins: &[ManaPipId],
 ) -> Result<Vec<crate::types::mana::ManaUnit>, mana_payment::PaymentError> {
     use crate::types::mana::ManaCostShard;
@@ -6463,16 +6481,19 @@ fn select_cost_with_plan(
     // ShardChoice and is paid implicitly during ability resolution; pass an
     // empty `LifePaymentColors` since K'rrik substitution does not apply to
     // mana abilities' own activation costs in any printed exemplar today.
-    mana_payment::select_mana_payment(
+    mana_payment::select_mana_payment_with_life_budget(
         pool,
         &scratch_cost,
-        demand,
+        demand
+            .map(mana_payment::ColorsToKeep::for_outer_costs)
+            .as_ref(),
         Some(ctx),
         permission,
         None,
         crate::types::mana::LifePaymentColors::EMPTY,
         // CR 118.3a: pool units the player directed in the manual window are spent first.
         pins,
+        None,
     )
     .map(|(spent, _life)| spent)
 }
@@ -6507,7 +6528,7 @@ fn pay_mana_sub_cost(
     pins: &[ManaPipId],
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaAbilityCostComponentProgress, EngineError> {
     let Some(hybrid_plan) = hybrid_plan else {
@@ -7643,6 +7664,38 @@ mod tests {
         }
     }
 
+    /// A mana ability whose cost is interrupted can be saved and loaded: it still
+    /// knows which colors come back, and an older save counts none of them.
+    #[test]
+    fn a_saved_cost_cursor_keeps_what_the_outer_costs_need() {
+        let outer_costs = mana_payment::OuterCostColors {
+            needed: [1, 1, 0, 0, 0],
+            beyond_own_output: [0, 1, 0, 0, 0],
+            beyond_planned_output: [0; 5],
+        };
+        let cursor = mana_ability_cost_cursor(
+            &None,
+            &HashSet::new(),
+            Some(&outer_costs),
+            ManaAbilityCostResolutionMode::AutoResolved,
+            None,
+        );
+        let mut saved = serde_json::to_value(&cursor).expect("the cursor can be saved");
+        let load = |saved: &serde_json::Value| -> ManaAbilityCostCursor {
+            serde_json::from_value(saved.clone()).expect("the cursor can be loaded")
+        };
+        assert_eq!(outer_cost_colors(&load(&saved)), Some(outer_costs));
+
+        saved
+            .as_object_mut()
+            .and_then(|fields| fields.remove("sub_cost_demand_beyond_output"))
+            .expect("the steps are saved in a field of their own");
+        assert_eq!(
+            outer_cost_colors(&load(&saved)),
+            Some(mana_payment::OuterCostColors::all_lost([1, 1, 0, 0, 0]))
+        );
+    }
+
     /// CR 601.2g + CR 605.3b: a mana ability's own sub-cost that funds an outer
     /// automatic payment (`sub_cost_demand` present) never chooses its rows on
     /// its own. With no live payment (its parent resumed after a pause) it plans
@@ -7684,7 +7737,7 @@ mod tests {
                 &[],
                 &mut Vec::new(),
                 &HashSet::new(),
-                demand.as_ref(),
+                demand.map(mana_payment::OuterCostColors::all_lost).as_ref(),
                 None,
             )
             .expect("reach: the {R} sub-cost is paid");

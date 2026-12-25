@@ -6,6 +6,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import type { AttackTarget, GameObject, ObjectId } from "../../adapter/types.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
+import { attackTotals } from "../../game/decision/attackTotals.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
@@ -20,6 +21,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
 import { isTeammateSeat } from "../../viewmodel/gameStateView.ts";
 import {
+  aimedAttacks,
   type AttackerStack,
   attackTargetKey,
   attackTargetsForAttacker,
@@ -220,28 +222,10 @@ export function AttackTargetPicker({
     return sortTargets([...seen.values()]);
   }, [stacks, sortTargets]);
 
-  // Per-target totals over the player's unsubmitted draft. Each attacker's
-  // damage and life loss is the engine's unblocked projection (CR 510.1a +
-  // CR 702.4b + CR 120.3a/b); blockers and later game actions still determine
-  // the actual combat result.
-  const assignedTotalsByTarget = useMemo(() => {
-    const previews = gameState?.derived?.unblocked_attack_previews;
-    const totals = new Map<string, { attackers: number; damage: number; lifeLoss: number }>();
-    for (const attackerId of selectedAttackers) {
-      const target = assignments.get(attackerId);
-      if (target == null) continue;
-      const key = attackTargetKey(target);
-      const preview = previews?.[String(attackerId)];
-      const lifeLoss = preview?.life_loss_by_target?.[key];
-      const current = totals.get(key) ?? { attackers: 0, damage: 0, lifeLoss: 0 };
-      totals.set(key, {
-        attackers: current.attackers + 1,
-        damage: current.damage + (preview?.damage ?? 0),
-        lifeLoss: current.lifeLoss + (lifeLoss ?? 0),
-      });
-    }
-    return totals;
-  }, [assignments, gameState, selectedAttackers]);
+  const assignedTotalsByTarget = useMemo(
+    () => attackTotals(selectedAttackers, assignments, gameState?.derived?.unblocked_attack_previews),
+    [assignments, gameState, selectedAttackers],
+  );
 
   // Total attackers still in the Unassigned bucket — gates Confirm.
   const unassignedTotal = useMemo(
@@ -417,16 +401,10 @@ export function AttackTargetPicker({
   }
 
   function handleDistributeConfirm() {
-    // The button is disabled while anything is unassigned; guard here too so a
-    // stray call can't submit an incomplete set. Target legality is the engine's
-    // job — every stepper only offered engine-provided targets (CR 508.1c).
-    if (unassignedTotal > 0) return;
-    // The gate guarantees no nulls, but flatMap also makes the types sound.
-    const attacks = selectedAttackers.flatMap((id): [ObjectId, AttackTarget][] => {
-      const target = assignments.get(id);
-      return target ? [[id, target]] : [];
-    });
-    onConfirm(attacks);
+    // The button is disabled while anything is unassigned; a stray call can't
+    // submit an incomplete set either (`aimedAttacks` gives none).
+    const attacks = aimedAttacks(selectedAttackers, assignments);
+    if (attacks != null) onConfirm(attacks);
   }
 
   const slideTransform = peeked

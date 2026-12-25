@@ -23,7 +23,7 @@ use crate::analysis::resource::ResourceAxis;
 use crate::database::card_db::CardDbHandle;
 use crate::game::ability_utils::{declared_target_entries_in_chain, map_targets_in_chain};
 use crate::game::casting::activated_ability_definitions;
-use crate::game::combat::{active_attack_target, AttackTarget, TrampleKind};
+use crate::game::combat::{self, active_attack_target, AttackTarget, TrampleKind};
 use crate::game::combat_damage::{
     combat_damage_to_defender, compute_pw_loyalty_threshold, lethal_first_split,
     normal_assignment_total, ExcessRoute,
@@ -1708,6 +1708,27 @@ pub struct OwnTouchView {
     pub from_revision: u64,
 }
 
+/// What a player's creatures can be declared as next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CombatRole {
+    /// The player's side attacks this turn, and an attack declaration is being
+    /// made or still to come.
+    Attack,
+    /// Every other time.
+    Block,
+}
+
+/// The viewer's creatures that could be declared next, and as what. Display
+/// only: a declaration is checked when it is made, and its prompt may offer
+/// less (an attacker that this creature can't block).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CombatReadyView {
+    pub role: CombatRole,
+    /// In ascending order. Creatures that can't attack are left out of
+    /// `Attack`, and creatures that can't block are left out of `Block`.
+    pub creatures: Vec<ObjectId>,
+}
+
 /// Engine-authored projections used by the display layer. Keep this struct
 /// small — every field becomes mandatory payload on every state snapshot
 /// the client receives. Add a new field only when the frontend would
@@ -2335,6 +2356,11 @@ pub struct DerivedViews {
     /// Omitted for every other viewer and in a game without events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_events: Option<ScheduledEventsView>,
+
+    /// Which of the viewer's creatures could attack or block. Omitted for a
+    /// viewer without a seat, before the first turn and after the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_ready: Option<CombatReadyView>,
 }
 
 /// CR 701.20a + CR 701.20e: The face assignment and unindexed display of the chooser's piles.
@@ -3544,6 +3570,7 @@ fn derive_views_with_authority(
         teammates: teammate_seats(state),
         game_winners: crate::game::elimination::game_winners(authority),
         scheduled_events: scheduled_events_view(authority, viewer),
+        combat_ready: combat_ready_view(state, authority, viewer),
         ..DerivedViews::default()
     };
 
@@ -4082,6 +4109,31 @@ fn scheduled_events_view(
     Some(ScheduledEventsView {
         own_turn: scheduled_events::own_turn(authority),
         events,
+    })
+}
+
+/// The viewer's creatures that could be declared next. Whether a turn is being
+/// played is read from `authority`, because the viewer filter clears the signal
+/// of a beginning-of-game ability; the creatures come from the board the viewer
+/// is shown, which includes what they have tapped for a payment in progress.
+fn combat_ready_view(
+    state: &GameState,
+    authority: &GameState,
+    viewer: Option<PlayerId>,
+) -> Option<CombatReadyView> {
+    let player = viewer.filter(|viewer| state.players.iter().any(|seat| seat.id == *viewer))?;
+    if turn_view(authority).is_none() || !authority.local_checkpoint_boundary().playable {
+        return None;
+    }
+    Some(match combat::creatures_that_could_attack(state, player) {
+        Some(creatures) => CombatReadyView {
+            role: CombatRole::Attack,
+            creatures,
+        },
+        None => CombatReadyView {
+            role: CombatRole::Block,
+            creatures: combat::creatures_that_could_block(state, player),
+        },
     })
 }
 

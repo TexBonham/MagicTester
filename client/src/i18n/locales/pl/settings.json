@@ -146,7 +146,13 @@
       "classic": "Klasyczne"
     },
     "cardAnimationPreviewHintHover": "Najedź, aby zobaczyć podgląd",
-    "cardAnimationPreviewHintTap": "Dotknij, aby zobaczyć podgląd"
+    "cardAnimationPreviewHintTap": "Dotknij, aby zobaczyć podgląd",
+    "soloView": "Gry solo",
+    "soloViewOptions": {
+      "table": "Widok stołu",
+      "classic": "Klasyczna plansza"
+    },
+    "soloViewHint": "Widok stołu wymaga okna co najmniej 1180 × 640. W mniejszym pojawia się klasyczna plansza."
   },
   "flexLayout": {
     "title": "Elastyczny układ",

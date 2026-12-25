@@ -23,13 +23,13 @@ import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
-import { getPlayerId, useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
-import { dispatchAction, dispatchActionWithOutcome, type DispatchOutcome } from "../../game/dispatch.ts";
+import { getPlayerId, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useHandPlay } from "../../game/board/useHandPlay.ts";
+import { dispatchAction, type DispatchOutcome } from "../../game/dispatch.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
-import type { CardPrinting, GameObject, ManaCost, ObjectAction, ObjectId, PrintedRef, Zone } from "../../adapter/types.ts";
+import type { CardPrinting, GameObject, ManaCost, ObjectId, PrintedRef, Zone } from "../../adapter/types.ts";
 import {
   collectObjectActions,
-  isPlayOrCastAction,
   resolveSingleActionDispatch,
 } from "../../viewmodel/cardActionChoice.ts";
 import { HAND_PLAY_THRESHOLD_PX, decideCardRelease, type CardRelease } from "../../game/cardGesture/release.ts";
@@ -116,11 +116,6 @@ interface PlayerHandProps {
   slimBar?: boolean;
 }
 
-/** What a card's own next step is when it is released as a play. */
-type PlayPlan =
-  | { readonly kind: "dispatch"; readonly action: ObjectAction }
-  | { readonly kind: "choose"; readonly objectId: ObjectId; readonly actions: ObjectAction[] };
-
 export function PlayerHand({ interactionDisabled = false, slimBar = false }: PlayerHandProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
@@ -139,7 +134,6 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const inspectObject = useUiStore((s) => s.inspectObject);
   const leaveInspect = useUiStore((s) => s.leaveInspect);
   const requestInspect = useUiStore((s) => s.requestInspect);
-  const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   const setMobileHandOpen = useUiStore((s) => s.setMobileHandOpen);
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
@@ -148,22 +142,14 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const [draggingCardId, setDraggingCardId] = useState<number | null>(null);
   const interactionWasDisabledRef = useRef(false);
 
-  const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const manaPaymentPreviewRequestId = useRef(0);
 
   // Only this seat's own cast locks its hand: another seat's payment is not ours to wait on.
   const pendingObjectId = useGameStore((s) => pendingCastForSeat(s.gameState, playerId));
   const stillPendingId = useStillPendingCast();
 
-  const canActForWaitingState = useCanActForWaitingState();
-  const hasPriority = useGameStore((s) =>
-    canActForWaitingState && s.waitingFor?.type === "Priority",
-  );
+  const { play, playable, release, hasPriority, offeredIds } = useHandPlay();
   const { priorityPauseLit } = useStateDisplay();
-
-  const playableObjectIds = useMemo(() => {
-    return new Set(Object.keys(legalActionsByObject ?? {}).map(Number));
-  }, [legalActionsByObject]);
 
   // Display-only organizing of the player's own hand: persisted sort + ephemeral
   // hide-filter, sharing the discard grid's mechanism. This NEVER reorders
@@ -198,7 +184,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const organizer = useCardOrganizer({
     cards: handCardIds,
     objects: objects ?? EMPTY_OBJECTS,
-    playableIds: playableObjectIds,
+    playableIds: offeredIds,
     sort: { value: handSort, onChange: setHandSort },
     filter: { value: handFilter, onChange: setHandFilter },
   });
@@ -227,85 +213,20 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     s.legalActions.some((a) => a.type === "CompanionToHand"),
   );
 
-  /** The card's available next step, shared by tap and release. */
-  const planPlay = useCallback(
-    (objectId: number): PlayPlan | null => {
-      if (!hasPriority || !objects) return null;
-      const obj = objects[objectId];
-      if (!obj) return null;
-      const allActions = collectObjectActions(legalActionsByObject, objectId as ObjectId);
-      if (allActions.length === 0) return null;
-      // #506: a lone card-consuming action (cycling / Channel — its cost
-      // discards the card, CR 702.29a) must surface the choice modal so the
-      // player explicitly opts in. resolveSingleActionDispatch is the single
-      // decision authority.
-      const auto = resolveSingleActionDispatch(allActions, obj);
-      return auto
-        ? { kind: "dispatch", action: auto }
-        : { kind: "choose", objectId: objectId as ObjectId, actions: allActions };
-    },
-    [hasPriority, objects, legalActionsByObject],
-  );
+  const commitHandPlay = useCallback((objectId: number) => release(objectId, "hand"), [release]);
+  const commitWingPlay = useCallback((objectId: number) => release(objectId, "wing"), [release]);
 
-  const playCard = useCallback(
-    (objectId: number) => {
-      const plan = planPlay(objectId);
-      if (!plan) return;
-      leaveInspect(objectId);
-      if (plan.kind === "dispatch") dispatchAction(plan.action);
-      else {
-        // The chooser rings this card; a zoom still open over it would hide the
-        // ring, so close the zoom synchronously.
-        useUiStore.getState().dismissPreview();
-        setPendingAbilityChoice({ objectId: plan.objectId, actions: plan.actions });
-      }
-    },
-    [planPlay, leaveInspect, setPendingAbilityChoice],
-  );
-
-  /**
-   * A drag release's submission. Returns the settlement so the gesture can
-   * hold the pose only on `applied`; a null answer means the release opened the
-   * existing choice modal and there is no dispatch to settle.
-   */
-  const commitPlay = useCallback(
-    async (objectId: number, source: "hand" | "wing"): Promise<DispatchOutcome | null> => {
-      const plan = planPlay(objectId);
-      if (!plan) return { status: "refused", error: new Error("No playable action") };
-      leaveInspect(objectId);
-      if (plan.kind === "choose") {
-        useUiStore.getState().dismissPreview();
-        setPendingAbilityChoice({ objectId: plan.objectId, actions: plan.actions });
-        return null;
-      }
-      if (source === "hand" && !isPlayOrCastAction(plan.action)) {
-        // A hand release must not auto-activate a lone non-cast offer.
-        useUiStore.getState().dismissPreview();
-        setPendingAbilityChoice({ objectId: objectId as ObjectId, actions: [plan.action] });
-        return null;
-      }
-      return dispatchActionWithOutcome(plan.action);
-    },
-    [planPlay, leaveInspect, setPendingAbilityChoice],
-  );
-  const commitHandPlay = useCallback((objectId: number) => commitPlay(objectId, "hand"), [commitPlay]);
-  const commitWingPlay = useCallback((objectId: number) => commitPlay(objectId, "wing"), [commitPlay]);
-
-  const isMobileHandCardPlayable = useCallback(
-    (objectId: number) => hasPriority && playableObjectIds.has(objectId),
-    [hasPriority, playableObjectIds],
-  );
   /**
    * Whether a mobile release arms casting. Any offered action arms — a card
    * with several of them opens the same chooser a tap does (plan §2); gating on
    * one *direct* action made multi-action cards unreleasable.
    */
-  const canReleaseMobileHandCardToCast = isMobileHandCardPlayable;
+  const canReleaseMobileHandCardToCast = playable;
   const {
     handlers: handScrubHandlers,
     consumeClick: consumeHandScrubClick,
   } = useHandScrubPreview(handContainerRef, isMobile, {
-    isPlayable: isMobileHandCardPlayable,
+    isPlayable: playable,
     canReleaseToCast: canReleaseMobileHandCardToCast,
     // The submission owns the held pose and auto-pass hold until it settles.
     // A refusal returns visually without extending the hold.
@@ -478,11 +399,11 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         offset,
         insideHand,
         reorderAllowed: hand != null && !reorderLocked && !organizeActive,
-        eligible: hasPriority && playableObjectIds.has(objectId),
+        eligible: playable(objectId),
         disabled: interactionDisabled,
       });
     },
-    [hand, reorderLocked, organizeActive, hasPriority, playableObjectIds, interactionDisabled],
+    [hand, reorderLocked, organizeActive, playable, interactionDisabled],
   );
 
   const commitHandReorder = useCallback(
@@ -552,10 +473,10 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     (objectId: number) => {
       if (useUiStore.getState().debugInteractionMode) return;
       if (!hasPriority) return;
-      playCard(objectId);
+      play(objectId);
       setSelectedCardId(null);
     },
-    [hasPriority, playCard],
+    [hasPriority, play],
   );
 
   const handleContainerClick = useCallback(
@@ -778,7 +699,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
           {handObjects.map((obj, i) => {
           // Hand cards occupy absolute fan positions E .. E+H-1.
           const k = exileCount + i;
-          const isPlayable = hasPriority && playableObjectIds.has(Number(obj.id));
+          const isPlayable = playable(Number(obj.id));
 
           return (
             <HandCard
@@ -1050,7 +971,7 @@ const HandCard = memo(function HandCard({
   // stays on it). The glow, selection ring, ability-choice ring and storm count
   // are not hidden: the zoom does not draw them. While the zoom is open they
   // sit under it, which is fine for a plain hover; opening the chooser closes
-  // the zoom (playCard) so its ring shows. Drag start releases the id
+  // the zoom (`useHandPlay`) so its ring shows. Drag start releases the id
   // (onDragStart), so a dragged card is never hidden for the zoom's exit.
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const isZoomSource = useUiStore(

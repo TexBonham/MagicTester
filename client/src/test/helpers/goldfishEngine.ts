@@ -45,6 +45,16 @@ function withHuman(state: GameState, changes: Partial<GameState["players"][numbe
   return state.players.map((player) => (player.id === HUMAN ? { ...player, ...changes } : player));
 }
 
+/** A land tapped for mana, which can be taken back for as long as nothing has been paid with it, or untapped again. */
+function turned(state: GameState, id: number, tapped: boolean): GameState {
+  const others = (state.derived?.undoable_mana_taps ?? []).filter((other) => other !== id);
+  return {
+    ...state,
+    objects: moved(state, id, { tapped }),
+    derived: { ...state.derived, undoable_mana_taps: tapped ? [...others, id] : others } as GameState["derived"],
+  };
+}
+
 function priorityTo(player: number): Pick<GameState, "waiting_for" | "priority_player"> {
   return { waiting_for: waitingForFactory.priority(player).build(), priority_player: player };
 }
@@ -101,6 +111,10 @@ const goldfishRules: Rules = (state, action, actor) => {
       };
     }
     case "PassPriority": {
+      // "Pay": what has been tapped is spent, and the player has priority again.
+      if (state.waiting_for.type === "ManaPayment") {
+        return { state: { ...state, derived: { ...state.derived, undoable_mana_taps: [] } as unknown as GameState["derived"], ...priorityTo(HUMAN) } };
+      }
       if (state.stack.length > 0) {
         const id = state.stack[0].source_id;
         return {
@@ -135,6 +149,10 @@ const goldfishRules: Rules = (state, action, actor) => {
       const [pass, resolved] = [{ type: "PassPriority" } as const, state.stack.length > 0 ? goldfishRules(state, { type: "PassPriority" }, actor).state : state];
       return goldfishRules(resolved, pass, actor);
     }
+    case "TapLandForMana":
+      return { state: turned(state, action.data.selection.source.object_id, true) };
+    case "UntapLandForMana":
+      return { state: turned(state, action.data.object_id, false) };
     case "SetPriorityPassingMode":
       return { state: { ...state, priority_passing_modes: { ...state.priority_passing_modes, [actor]: action.data.mode } } };
     default:
@@ -162,11 +180,13 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
   let revision = 0;
   let passRecommendedIn: (state: GameState) => boolean = () => false;
   let offered: GameAction[] = [];
+  let offeredByCard: (state: GameState) => Record<string, GameAction[]> = () => ({});
   const scripted: Rules[] = [];
 
   /** A pass is recommended on Auto-pass, and wherever the player has nothing to decide: with a spell on the stack, or off their turn. */
   const legalResult = (state: GameState): LegalActionsResult => buildLegalActionsResult({
     actions: offered,
+    legalActionsByObject: offeredByCard(state),
     autoPassRecommended: state.priority_player === HUMAN && (passRecommendedIn(state) || state.stack.length > 0
       || state.active_player !== HUMAN || state.priority_passing_modes?.[HUMAN] === "AutoPass"),
   });
@@ -326,6 +346,8 @@ export function goldfishEngine(initial: GameState = goldfishBoard()) {
     scriptNext: (rules: Rules) => { scripted.push(rules); },
     /** From the next board on, these are the player's legal actions. */
     offer: (...actions: GameAction[]) => { offered = actions; },
+    /** From the next board on, this is what each card offers. Taps for mana stand only here, as in the engine's answer. */
+    offerByCard: (offers: (state: GameState) => Record<string, GameAction[]>) => { offeredByCard = offers; },
     /** From the next board on, a pass is recommended at every decision, as after the player gives up their stops. */
     recommendPassEverywhere: () => { passRecommendedIn = () => true; },
     /** From the next board on, a pass is recommended throughout this turn, as when the player has nothing left to do in it. */

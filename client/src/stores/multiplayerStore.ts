@@ -1774,6 +1774,9 @@ interface MultiplayerState {
   isSpectator: boolean;
   // PlayerId → display name, captured from playerSlots at game start (ephemeral — not persisted)
   playerNames: Map<number, string>;
+  // PlayerId → what the view on screen calls each player, over `playerNames` (ephemeral, `null` while
+  // it has no names of its own). The table view of solo games has: every opponent there has the same commander.
+  viewNames: ReadonlyMap<number, string> | null;
   // PlayerId → semantic avatar identity (ephemeral — assigned at game start)
   playerAvatars: Map<number, PlayerAvatarIdentity>;
   compatibilityPlayerCount: number | null;
@@ -3386,6 +3389,7 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
       spectators: [],
       isSpectator: false,
       playerNames: new Map(),
+      viewNames: null,
       playerAvatars: new Map(),
       compatibilityPlayerCount: null,
       disconnectedPlayers: new Set(),
@@ -4700,14 +4704,18 @@ useMultiplayerStore.subscribe((state, prev) => {
   }
 });
 
+/** What the view on screen calls a player; undefined while it has no names of its own (`viewNames`). */
+export function getViewName(playerId: number): string | undefined {
+  return useMultiplayerStore.getState().viewNames?.get(playerId);
+}
+
 export function getPlayerDisplayName(
   playerId: number,
   myId?: number,
   fallback: "opponent" | "seat" = "opponent",
 ): string {
   if (playerId === myId) return i18n.t("game:player.you");
-  const state = useMultiplayerStore.getState();
-  const name = state.playerNames.get(playerId);
+  const name = getViewName(playerId) ?? useMultiplayerStore.getState().playerNames.get(playerId);
   if (name) return name;
   return i18n.t(`game:player.${fallback}`, { seat: playerId + 1 });
 }

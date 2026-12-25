@@ -7,7 +7,6 @@ import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { UnimplementedMechanicsBadge } from "../card/UnimplementedMechanicsBadge.tsx";
@@ -26,7 +25,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
-import { formatStackAbilityKind } from "../../utils/formatStackAbilityKind.ts";
+import { formatPaidFact, stackAbilityLabel, stackController, stackSourceName, stackTargetLabels } from "../../game/decision/stackView.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { triggerArrival } from "./triggerArrival.ts";
@@ -51,7 +50,6 @@ import type {
   ObjectId,
   StackEntry as StackEntryType,
   StackEntryDisplay,
-  StackPaidFactView,
 } from "../../adapter/types.ts";
 
 interface StackEntryProps {
@@ -338,24 +336,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   });
 
   const sourceObj = objects?.[entry.source_id];
-  // Prefer the engine-pre-resolved source name on triggered abilities (so the
-  // display layer doesn't dereference ObjectId -> GameObject -> name itself).
-  // Fall back to the objects map for spells/activated entries that don't carry
-  // a captured name.
-  //
-  // There is deliberately NO last-resort literal here. This line used to end in
-  // `|| "Unknown"` for the rule-defined sourceless abilities this engine
-  // constructs (CR 725.2 monarch, CR 726.2 initiative, CR 728.1 rad counters,
-  // and CR 702.179d speed). CR 113.7 defines an ability's source; CR 113.8
-  // instead defines its controller. (CR 901.8 separately gives Planechase's
-  // planeswalking ability no source.) "Unknown" is game-facing text no rule
-  // ever produced, invented by the display layer because the wire carried
-  // nothing. The engine names those abilities now, so the invention has nothing
-  // left to cover; if a name is ever missing again, an empty label is the honest
-  // answer and the engine-side guard is what should fail.
-  const triggerSourceName =
-    entry.kind.type === "TriggeredAbility" ? entry.kind.data.source_name : undefined;
-  const sourceName = details?.source_name || triggerSourceName || sourceObj?.name || "";
+  const sourceName = stackSourceName(entry, details, sourceObj);
   const localized = useLocalizedCardContent(sourceName);
   const displaySourceName = localized?.name || sourceName;
   const imageProps = sourceObj ? objectImageProps(sourceObj) : null;
@@ -414,22 +395,10 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       ? y.target.ThisObject.source_id === entry.source_id && descMatches
       : yieldCardId !== undefined && y.target.AllCopies.card_id === yieldCardId && descMatches;
   });
-  // Localize from the engine's typed `ability_kind`; with none (an older engine),
-  // show the engine's `kind_label` verbatim. Never parse `kind_label`.
   // Ability descriptions below remain in their original text.
-  const abilityLabel = details?.ability_kind
-    ? formatStackAbilityKind(details.ability_kind, t)
-    : details?.kind_label ?? (entry.kind.type === "ActivatedAbility"
-    ? t("stack.activated")
-    : isTriggered && triggerSourceName
-      ? t("stack.triggeredFrom", { source: displaySourceName })
-      : t("stack.triggered"));
+  const abilityLabel = stackAbilityLabel(entry, details, displaySourceName, t);
   const triggerDescription = stackEntryDescription(entry, details, sourceName);
-  // The WASM engine has no lobby names, so a player target arrives as "Player N".
-  // Name it the way the controller pill is named (CR 115.1: players are targets too).
-  const targetLabels = details?.targets?.map((target) =>
-    "Player" in target.target ? getPlayerDisplayName(target.target.Player, playerId) : target.label,
-  ) ?? [];
+  const targetLabels = stackTargetLabels(details, playerId);
   const hiddenTargetCount = Math.max(0, targetLabels.length - 2);
   const selectedModeLabels = isSpell ? details?.selected_mode_labels ?? [] : [];
   // The chosen {X} is a resolved value (like a chosen color), not just a cost —
@@ -457,12 +426,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
     revealedCards && revealedCards.length > 0
       ? t("stack.revealedCards", { cards: revealedCards.join(", ") })
       : undefined;
-  // The engine computes the live controller (CR 112.2 + CR 613.1b); `??` is this
-  // file's own established structural fallback for a prop the sole production
-  // caller always supplies (`details?.source_name`, `details?.kind_label`,
-  // `details?.targets` all use it above), not a semantic choice between two
-  // engine fields.
-  const liveController = details?.controller ?? entry.controller;
+  const liveController = stackController(entry, details);
   const seatColor = useSeatColor(liveController);
   // Subscribe for lobby-name updates; the store helper owns display-name fallback.
   useMultiplayerStore((s) => s.playerNames);
@@ -1393,27 +1357,6 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
 // Bell (will stop for this trigger) vs. bell-off (auto-passing / muted). An SVG
 // glyph is theme-aware via `currentColor` and crisp at badge size, unlike an
 // emoji whose rendering varies by platform. Paths adapted from Lucide (MIT).
-function formatPaidFact(fact: StackPaidFactView, t: TFunction<"game">): string {
-  switch (fact.type) {
-    case "XValue":
-      return t("stack.paidXValue", { value: fact.data.value });
-    case "ManaSpent":
-      return t("stack.paidManaSpent", { amount: fact.data.amount });
-    case "ColorsSpent":
-      return t("stack.paidColorsSpent", { count: fact.data.distinct });
-    case "Kicked":
-      return fact.data.count > 1 ? t("stack.paidKickedTimes", { count: fact.data.count }) : t("stack.paidKicked");
-    case "AdditionalCostPaid":
-      return t("stack.paidAdditionalCost");
-    case "CastVariant":
-      return fact.data.variant;
-    case "Convoked":
-      return t("stack.paidConvoked", { count: fact.data.count });
-    default:
-      return "";
-  }
-}
-
 
 /**
  * An ability's text in its bubble, capped at 40% of the screen's height. When it is longer it

@@ -5,9 +5,10 @@ interface BoardContextMenuProps {
   x: number;
   y: number;
   onClose: () => void;
-  onChangeBackground: () => void;
-  onCustomizeLayout: () => void;
-  onToggleGameLog: () => void;
+  /** These three belong to the classic board. Rendered only when provided. */
+  onChangeBackground?: () => void;
+  onCustomizeLayout?: () => void;
+  onToggleGameLog?: () => void;
   onToggleDebugLog: () => void;
   /** Open the "Report a card problem" picker. Rendered only when provided
    *  (live, participating games). */
@@ -67,28 +68,34 @@ export function BoardContextMenu({
       style={{ left: position.left, top: position.top }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <MenuItem
-        label={t("board.changeBackground")}
-        onClick={() => {
-          onChangeBackground();
-          onClose();
-        }}
-      />
-      <MenuItem
-        label={t("board.customizeLayout")}
-        shortcut="Ctrl+Shift+L"
-        onClick={() => {
-          onCustomizeLayout();
-          onClose();
-        }}
-      />
-      <MenuItem
-        label={t("board.gameLog")}
-        onClick={() => {
-          onToggleGameLog();
-          onClose();
-        }}
-      />
+      {onChangeBackground && (
+        <MenuItem
+          label={t("board.changeBackground")}
+          onClick={() => {
+            onChangeBackground();
+            onClose();
+          }}
+        />
+      )}
+      {onCustomizeLayout && (
+        <MenuItem
+          label={t("board.customizeLayout")}
+          shortcut="Ctrl+Shift+L"
+          onClick={() => {
+            onCustomizeLayout();
+            onClose();
+          }}
+        />
+      )}
+      {onToggleGameLog && (
+        <MenuItem
+          label={t("board.gameLog")}
+          onClick={() => {
+            onToggleGameLog();
+            onClose();
+          }}
+        />
+      )}
       <MenuItem
         label={t("board.debugLog")}
         shortcut="`"

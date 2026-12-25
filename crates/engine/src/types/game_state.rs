@@ -15592,6 +15592,11 @@ pub struct ManaAbilityCostCursor {
     /// reserved for the outer cost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub_cost_demand: Option<[u32; 5]>,
+    /// The part of `sub_cost_demand` that is left once this activation has added
+    /// its mana, and once every other planned activation has as well: colors
+    /// outside it come back when they are spent here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_cost_demand_beyond_output: Option<[[u32; 5]; 2]>,
     #[serde(default)]
     pub next_tapper: usize,
     #[serde(default)]

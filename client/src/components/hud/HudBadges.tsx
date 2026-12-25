@@ -1,4 +1,4 @@
-import type { ParseKeys, TFunction } from "i18next";
+import type { ParseKeys } from "i18next";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,7 +9,6 @@ import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
 import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import type {
   DungeonRoomView,
-  NextSpellModifier,
   PendingNextSpellModifier,
   PendingSpellCostReduction,
   PlayerConditionKind,
@@ -27,7 +26,7 @@ import {
   useDesignationTokenArt,
   type DesignationArtKind,
 } from "../../hooks/useDesignationTokenArt.ts";
-import { getKeywordDisplayText } from "../../viewmodel/keywordProps.ts";
+import { CONDITION_LABEL_KEY, pendingSpellLines } from "../../viewmodel/playerBadgeText.ts";
 
 /**
  * Every badge whose explanation shows in a `BadgeTip` takes this. The host
@@ -541,8 +540,8 @@ export function CounterBadge({ kind, value, ringBearerName, touch }: CounterBadg
   );
 }
 
-// CR 104.2b / 119.7 / 119.8 / 118.3 / 101.2 / 601.2a: glyph + i18n label-key per
-// player-affecting condition. Exhaustive over PlayerConditionKind["type"] so a
+// CR 104.2b / 119.7 / 119.8 / 118.3 / 101.2 / 601.2a: glyph per
+// player-affecting condition (its words: `CONDITION_LABEL_KEY`). Exhaustive over PlayerConditionKind["type"] so a
 // new engine variant forces an entry here.
 const CONDITION_GLYPH: Record<PlayerConditionKind["type"], string> = {
   CantWin: "⛔",
@@ -553,16 +552,6 @@ const CONDITION_GLYPH: Record<PlayerConditionKind["type"], string> = {
   CantActivateAbilities: "🛑",
   CastOnlyFromZones: "📤",
 };
-
-const CONDITION_LABEL_KEY = {
-  CantWin: "badges.condCantWin",
-  CantGainLife: "badges.condCantGainLife",
-  CantLoseLife: "badges.condCantLoseLife",
-  CantPayLifeAsCost: "badges.condCantPayLife",
-  CantCastSpells: "badges.condCantCast",
-  CantActivateAbilities: "badges.condCantActivate",
-  CastOnlyFromZones: "badges.condCastOnlyFromZones",
-} as const satisfies Record<PlayerConditionKind["type"], ParseKeys<"game">>;
 
 /**
  * Renders tooltip content in the project's custom <GameplayTooltip> rather than
@@ -736,23 +725,6 @@ export function UnboundedBadge({
   );
 }
 
-/** One human-readable line for a pending next-spell modifier. */
-function describeNextSpellModifier(
-  t: TFunction<"game">,
-  modifier: NextSpellModifier,
-): string {
-  switch (modifier.type) {
-    case "CantBeCountered":
-      return t("badges.pendingCantBeCountered");
-    case "HasKeyword":
-      return t("badges.pendingHasKeyword", { keyword: getKeywordDisplayText(modifier.keyword) });
-    case "CastAsThoughFlash":
-      return t("badges.pendingFlash");
-    case "WithoutPayingManaCost":
-      return t("badges.pendingFree");
-  }
-}
-
 /**
  * CR 601.2f: badge surfacing pending one-shot modifiers/reductions for the
  * player's next spell (copy, flash, can't-be-countered, cheaper, free). Glyph
@@ -767,11 +739,7 @@ export function PendingSpellBadge({
   reductions: PendingSpellCostReduction[];
 }) {
   const { t } = useTranslation("game");
-  const lines = [
-    ...modifiers.map((m) => describeNextSpellModifier(t, m.modifier)),
-    ...reductions.map((r) => t("badges.pendingCheaper", { amount: r.amount })),
-  ];
-  const title = [t("badges.pendingSpell"), ...lines].join("\n");
+  const title = [t("badges.pendingSpell"), ...pendingSpellLines(t, modifiers, reductions)].join("\n");
   return (
     <BadgeTip text={title} touch={touch}>
       <span

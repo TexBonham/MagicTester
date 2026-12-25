@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-interface BoardInteractionState {
+export interface BoardInteractionState {
   activatableObjectIds: Set<number>;
   /** Attackers this defender's blockers may legally block: the union of the
    *  current `DeclareBlockers` prompt's `valid_block_targets` values
@@ -13,7 +13,7 @@ interface BoardInteractionState {
   /** Engine-published blocking creatures, including blockers whose attackers left. */
   committedBlockerIds: Set<number>;
   /** Per-permanent count of attackers targeting it (Planeswalker / Battle
-   *  attack targets). Computed once in GameBoard; each card reads O(1). */
+   *  attack targets). Computed once per board; each card reads O(1). */
   incomingAttackerCounts: ReadonlyMap<number, number>;
   manaTappableObjectIds: Set<number>;
   selectableSacrificeObjectIds: Set<number>;

@@ -6,6 +6,7 @@ import { objectImageProps } from "../../../services/cardImageLookup";
 import { useGameStore } from "../../../stores/gameStore";
 import { CardImage } from "../../card/CardImage";
 import { ReorderCardItem } from "./ReorderCardItem";
+import { useDialogSurface } from "../dialogSurface";
 import { ReorderableCardStrip } from "./ReorderableCardStrip";
 import { canReorder, moveReorderItem } from "./useReorderList";
 
@@ -28,13 +29,19 @@ export function PlacementOrderStrip({
   const { t } = useTranslation("game");
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
+  const surface = useDialogSurface();
   const canMove = (from: number, to: number) => canReorder(from, to, order.length);
   const move = (from: number, to: number) => onReorder(moveReorderItem(order, from, to));
+
+  // A box sizes the cards of its rows itself.
+  const sizeClassName = fullSize || surface === "box"
+    ? ""
+    : "[--card-w:clamp(3.5rem,11vh,5.5rem)] [--card-h:calc(var(--card-w)*7/5)]";
 
   if (!objects || (!fullSize && order.length < 2)) return null;
 
   return (
-    <section className={`min-w-0 shrink-0 ${fullSize ? "" : "[--card-w:clamp(3.5rem,11vh,5.5rem)] [--card-h:calc(var(--card-w)*7/5)]"}`} aria-label={t("placementOrder.title")}>
+    <section className={`min-w-0 shrink-0 ${sizeClassName}`} aria-label={t("placementOrder.title")}>
       <p className="text-center text-xs text-slate-300">
         {t(`placementOrder.${end}`)}
       </p>

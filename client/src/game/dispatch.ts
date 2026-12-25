@@ -64,7 +64,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
-import { answerPastQueue, isQuickPace, playWithinQuickWait, renewQuickWait, setEarlierFinisher } from "./quickWait";
+import { answerPastQueue, isQuickPace, playWithinQuickWait, renewQuickWait, setAnswerQueue, setEarlierFinisher } from "./quickWait";
 import { isLibraryLook, isUndoable, sawHiddenCards } from "./undoPolicy";
 import { isOpponentsStackTop } from "../viewmodel/gameStateView";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
@@ -168,6 +168,8 @@ interface PendingLocalAction {
   waitingFor: WaitingFor | null;
   /** The turn in which the action was chosen. */
   turn: number | undefined;
+  /** `decisions` when it was chosen. */
+  decided: number;
   selection?: DispatchSelection;
   retry?: DispatchRetry;
   proposal?: AiActionProposal;
@@ -188,6 +190,21 @@ interface PendingLocalAction {
   stillWanted?: () => boolean;
   /** The one settlement of this action. Called exactly once, by the queue. */
   settle: (outcome: DispatchOutcome) => void;
+  reject: (err: unknown) => void;
+}
+
+/** An answer that the store or an interaction sends by itself, or an Undo, in its place among the player's clicks. Solo games only. */
+interface PendingAnswer {
+  kind: "answer";
+  action: GameAction | InteractionSubmission | { type: "Undo" };
+  actor: number;
+  session: null;
+  waitingFor: WaitingFor | null;
+  decided: number;
+  /** Settles its caller itself, also when it fails. */
+  run: () => Promise<void>;
+  /** For one that is not carried out. */
+  resolve: () => void;
   reject: (err: unknown) => void;
 }
 
@@ -251,7 +268,7 @@ interface DispatchRetry {
   position: string;
 }
 
-type PendingWork = PendingLocalAction | PendingRemoteUpdate;
+type PendingWork = PendingLocalAction | PendingAnswer | PendingRemoteUpdate;
 
 export type BoundGameSession = {
   adapter: EngineAdapter;
@@ -338,12 +355,11 @@ let refusedQueuedPosition: LocalGamePosition | undefined;
  * #1513 doubled-trigger case where two structurally identical choices are
  * responses to different engine prompts.
  */
-let inFlightLocalAction: {
-  action: DispatchCommand;
-  actor: number;
-  session: BoundGameSession | null;
-  waitingFor: WaitingFor | null;
-} | null = null;
+let inFlightLocalAction: (Pick<PendingLocalAction, "actor" | "session" | "waitingFor"> & {
+  action: DispatchCommand | PendingAnswer["action"];
+  /** Whose step it is: a click of the player's, or one that the app takes. */
+  by: "player" | "app";
+}) | null = null;
 
 function isCurrentDispatchGeneration(generation: DispatchGeneration): boolean {
   return generation === dispatchGeneration;
@@ -495,8 +511,16 @@ function isRepeatableEvent(action: DispatchCommand): boolean {
 }
 
 /** Structural equality for GameAction — action objects are small plain JSON. */
-export function actionsEqual(a: DispatchCommand, b: DispatchCommand): boolean {
+export function actionsEqual(a: DispatchCommand | PendingAnswer["action"], b: DispatchCommand | PendingAnswer["action"]): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Whether the engine has this same action of the player's still to answer: it is at work on it, or comes to it yet. */
+export function isActionPending(action: GameAction): boolean {
+  const actor = getPlayerId();
+  const submitted = applySpellPaymentPreference(action);
+  return [inFlightLocalAction, ...pendingQueue].some((entry) => entry !== null && "action" in entry
+    && entry.actor === actor && actionsEqual(entry.action, submitted));
 }
 
 function waitingForActorMatches(
@@ -612,6 +636,32 @@ const NO_DECISION: ReadonlySet<DispatchCommand["type"]> = new Set<DispatchComman
   "SetTriggerOrderTemplate", "ReorderHand", "UnAction", "SayPhrase",
 ]);
 
+/** How many of the player's decisions the engine has taken. Each one can close a question. A tap for mana and a setting leave
+ *  it open, and so does an opponent's answer to one that is asked of all, as with the opening hands. */
+let decisions = 0;
+const KEEPS_QUESTION: ReadonlySet<string> = new Set<DispatchCommand["type"]>([
+  ...NO_DECISION, "CancelAutoPass",
+  // The only abilities that can be used while a question is open make mana.
+  "ActivateAbility", "TapLandForMana", "UntapLandForMana", "TapForConvoke", "SpendPoolMana", "UnspendPoolMana",
+]);
+function countDecision(action: DispatchCommand | PendingAnswer["action"]): void {
+  if (!("type" in action && KEEPS_QUESTION.has(action.type))) decisions += 1;
+}
+
+/**
+ * Whether the question that was open at the click has been answered since. The answer that was meant for it would answer
+ * the next one, unread. In solo games only: the others keep what they do. Conceding answers none: it always reaches the engine.
+ */
+function isQuestionOver(
+  { action, waitingFor: asked, decided }:
+    Pick<PendingLocalAction, "waitingFor" | "decided"> & { action: DispatchCommand | PendingAnswer["action"] },
+): boolean {
+  if ("type" in action && action.type === "Concede") return false;
+  const { soloPractice, waitingFor } = useGameStore.getState();
+  return soloPractice && asked !== null && asked.type !== "Priority"
+    && (decisions !== decided || asked.type !== waitingFor?.type);
+}
+
 /** Whether this is a click or key of the player's that decides something, not a step the app takes: an automatic pass, or another seat's play. */
 function isPlayerDecision(
   { action, actor, automated, proposal }: Pick<PendingLocalAction, "action" | "actor" | "automated" | "proposal">,
@@ -667,7 +717,7 @@ function settleDroppedEndTurn({ action, actor, turn }: PendingLocalAction): void
  * In both cases every sound is heard, and the board that follows is the finished one.
  */
 async function present(input: DirectorInput): Promise<void> {
-  if (pendingQueue.some((entry) => entry.kind === "local" && isPlayerDecision(entry))) {
+  if (pendingQueue.some((entry) => entry.kind === "answer" || (entry.kind === "local" && isPlayerDecision(entry)))) {
     if (latestDecision) latestDecision.endedAnimations = true;
     await director.play({ ...input, limit: { fitMs: 0 } });
   } else if (isQuickPace(useGameStore.getState().soloPractice)) {
@@ -688,11 +738,57 @@ setEarlierFinisher(() => {
   return earlierShown;
 });
 
+/**
+ * Carry out what goes to the engine by itself after every click that came before it, and before every one that comes
+ * after it. The same answer to the same question counts once.
+ */
+function queueAnswer<T>(action: GameAction | InteractionSubmission, send: () => Promise<T>): Promise<T | undefined> {
+  renewQuickWait();
+  director.finish();
+  const { waitingFor } = useGameStore.getState();
+  const actor = getPlayerId();
+  if ([inFlightLocalAction, ...pendingQueue].some((entry) => entry !== null && "action" in entry && entry.actor === actor
+    && Object.is(entry.waitingFor, waitingFor) && actionsEqual(entry.action, action))) return Promise.resolve(undefined);
+  return new Promise<T | undefined>((resolve, reject) => {
+    pendingQueue.push({
+      kind: "answer", action, actor, session: null, waitingFor, decided: decisions,
+      run: () => send().then((sent) => {
+        countDecision(action);
+        resolve(sent);
+      }, reject),
+      resolve: () => resolve(undefined),
+      reject,
+    });
+    workOffQueue();
+  });
+}
+setAnswerQueue(queueAnswer);
+
+function workOffQueue(): void {
+  if (isAnimating) return;
+  isAnimating = true;
+  releaseDispatchMutex(dispatchGeneration);
+}
+
 /** A queued action selected at a position whose publication was refused. */
 function selectedPositionRefused(next: PendingLocalAction): boolean {
   const selected = next.selection?.position;
   return !!selected && refusedQueuedPosition?.installation === selected.installation
     && refusedQueuedPosition.position === selected.position;
+}
+
+/**
+ * Whether a card on the board that is shown offers this action, or it takes back a tap for mana that can still be taken
+ * back. The engine keeps mana abilities out of the legal actions and names them only with their card, and what a card
+ * offers has an id that the same action among the legal actions lacks. So a click on a card is looked up here.
+ */
+function isOfferedByCard(action: DispatchCommand): boolean {
+  const { gameState, legalActionsByObject } = useGameStore.getState();
+  if (action.type === "UntapLandForMana") {
+    return gameState?.derived?.undoable_mana_taps?.includes(action.data.object_id) ?? false;
+  }
+  return Object.values(legalActionsByObject).some((offers) =>
+    offers.some((offer) => actionsEqual(applySpellPaymentPreference(offer), action)));
 }
 
 function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | null {
@@ -724,7 +820,7 @@ function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | 
     }
     return null;
   }
-  const { gameState, legalActions, waitingFor, localPosition } = useGameStore.getState();
+  const { gameState, legalActions, waitingFor, localPosition, soloPractice } = useGameStore.getState();
   if (selectedPositionRefused(next)) return "queue-dropped";
   const selected = next.selection?.position;
   const positionChanged = selected && (selected.installation !== localPosition?.installation
@@ -753,7 +849,12 @@ function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | 
     return waitingFor?.type === "Priority" && gameState?.turn_number === next.turn
       && !gameState?.derived?.auto_pass_refusal && !isOpponentsStackTop(gameState, next.actor) ? null : "queue-dropped";
   }
+  // With priority back, only a tap was still meant for the question. A spell cast again right after "Cancel" was not.
+  if (isQuestionOver(next) && (waitingFor?.type !== "Priority" || KEEPS_QUESTION.has(next.action.type))) return "queue-dropped";
   if (legalActions.some((action) => actionsEqual(action, next.action))) return null;
+  // A second land, or the spell for it, clicked while the engine was still at work on the first. Every mode loses such a
+  // click for the same reason. It is let through in solo games only because their work is not to change the others.
+  if (soloPractice && isOfferedByCard(next.action)) return null;
   // Resolve All begins from Priority but is deliberately absent from normal
   // legal actions: it opens its own engine-authored consent protocol.
   return (
@@ -896,7 +997,7 @@ async function runAction(
   const snapshot = useAnimationStore.getState().captureSnapshot();
   currentSnapshot = snapshot;
 
-  // 2. Save undo history if applicable. Five conditions must hold:
+  // 2. Save undo history if applicable. Six conditions must hold:
   //    a) Undo takes back this type of action (`isUndoable`).
   //    b) Single-player — rewinding one client desyncs multiplayer.
   //    c) Stack is currently empty. Checkpoints exist only at stack-empty
@@ -907,12 +1008,14 @@ async function runAction(
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
+  //    f) Not a pass that follows the player's own from one press: that pass has the step.
   const { aiSeatIds, soloPractice } = useGameStore.getState();
   const shouldSaveHistory =
     isUndoable(action.type, soloPractice) &&
     !isAuthorityRemote(gameMode) &&
     !aiSeatIds.includes(actor) &&
-    !automated;
+    !automated &&
+    !followingPasses.has(action);
 
   const binding = getLocalGameBinding();
   if (!binding && adapter.mutateLocal && !isAuthorityRemote(gameMode)) return lost();
@@ -1345,6 +1448,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
           actor: next.actor,
           session: next.session,
           waitingFor: next.waitingFor,
+          by: isPlayerDecision(next) ? "player" : "app",
         };
         const position = useGameStore.getState().localPosition;
         const selected = next.selection?.position;
@@ -1367,7 +1471,22 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
             next.pass,
             next.observer,
           );
+          if (outcome.status === "applied" && isPlayerDecision(next)) countDecision(next.action);
           next.settle(outcome);
+        } finally {
+          if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
+        }
+        continue;
+      }
+      if (next.kind === "answer") {
+        if (isQuestionOver(next)) {
+          debugLog("dropping an answer: its question is over");
+          next.resolve();
+          continue;
+        }
+        inFlightLocalAction = { ...next, by: "player" };
+        try {
+          await next.run();
         } finally {
           if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
         }
@@ -1590,6 +1709,7 @@ async function admitAction(
         session,
         waitingFor: currentWaitingFor,
         turn: currentDecision.gameState?.turn_number,
+        decided: decisions,
         selection, retry,
         proposal,
         proposalOutcome,
@@ -1618,12 +1738,15 @@ async function admitAction(
     actor,
     session,
     waitingFor: currentWaitingFor,
+    by: decision ? "player" : "app",
   };
   try {
-    return await processAction(
+    const outcome = await processAction(
       submittedAction, actor, generation, session, proposal, proposalOutcome, automated, selection, retry, undefined, pass,
       observer,
     );
+    if (outcome.status === "applied" && decision) countDecision(submittedAction);
+    return outcome;
   } catch (e) {
     if (!isDispatchContextCurrent(generation, session)) return decide({ status: "superseded", cause: lostContextCause() });
     debugLog(`dispatch error for ${submittedAction.type}: ${e instanceof Error ? e.message : String(e)}`);
@@ -1676,6 +1799,19 @@ export function dispatchActionWithOutcome(
   });
 }
 
+/** The passes of `dispatchFollowingPass`. */
+const followingPasses = new WeakSet<DispatchCommand>();
+
+/**
+ * Pass once more for the same press of the player's (`goToAttack`): Undo takes this pass back together with the one
+ * before it, whose board it was made on.
+ */
+export function dispatchFollowingPass(): Promise<DispatchOutcome> {
+  const pass: GameAction = { type: "PassPriority" };
+  followingPasses.add(pass);
+  return dispatchActionWithOutcome(pass);
+}
+
 /** Dispatch an engine-issued AI proposal without ever reconstructing its action. */
 export async function dispatchAiActionProposal(
   proposal: AiActionProposal,
@@ -1726,8 +1862,15 @@ export async function dispatchInteraction(
   submission: InteractionSubmission,
   actor: number = getPlayerId(),
 ): Promise<{ status: "applied" | "stale" }> {
+  if (useGameStore.getState().soloPractice) {
+    return await queueAnswer(submission, () => sendInteraction(submission, actor)) ?? { status: "stale" };
+  }
   const finished = answerPastQueue();
   if (finished) await finished;
+  return sendInteraction(submission, actor);
+}
+
+async function sendInteraction(submission: InteractionSubmission, actor: number): Promise<{ status: "applied" | "stale" }> {
   const { adapter, gameState, gameMode, gameSessionGeneration, pendingUndoId, soloPractice } = useGameStore.getState();
   const engineRecovering = isEngineRecovering(useGameStore.getState());
   if (!adapter || !gameState || gameMode === "spectate" || actor === SPECTATOR_PLAYER_ID) {
@@ -2375,7 +2518,9 @@ let latestUndoId = 0;
  * which the next LLM prompt is built from, and its checkpoint onto the ring,
  * where the next undo would redo it. Pressed while one of the player's own
  * undoable actions animates, the undo takes that action back too: the restored
- * checkpoint precedes it. Work that commits while the engine is answering needs
+ * checkpoint precedes it. In solo practice it takes back that action only: it is carried
+ * out as soon as the engine is done with the action, before every click that still
+ * waits, and these are abandoned. Work that commits while the engine is answering needs
  * no fence, and neither does a store `dispatch` begun before the press: both
  * engine transports answer in call order, and the undo's commit takes their
  * log lines and checkpoints back.
@@ -2400,6 +2545,18 @@ let latestUndoId = 0;
  * controls fire and forget.
  */
 export async function undoLastAction(): Promise<void> {
+  if (!useGameStore.getState().soloPractice || inFlightLocalAction?.by !== "player") return undoToNewestCheckpoint();
+  // The click that the engine is at work on is the player's last step, and has no checkpoint before it is done.
+  director.finish();
+  await new Promise<void>((resolve, reject) => {
+    pendingQueue.unshift({
+      kind: "answer", action: { type: "Undo" }, actor: getPlayerId(), session: null, waitingFor: null, decided: decisions,
+      run: () => undoToNewestCheckpoint().then(resolve, reject), resolve, reject,
+    });
+  });
+}
+
+async function undoToNewestCheckpoint(): Promise<void> {
   const store = useGameStore.getState();
   if (!canUndo(store)) return;
   const { adapter, stateHistory, soloPractice } = store;
