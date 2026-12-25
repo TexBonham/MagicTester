@@ -27,6 +27,9 @@
 //!   dropped — `ChangeZoneAll` does not carry them and the overload corpus
 //!   exiles to a hidden zone where they have no semantics.)
 //!
+//! An instruction that announces no target is not transformed: a move of what a
+//! search found, or of the spell itself, has no "target" to change.
+//!
 //! Effects with no all-matching counterpart (e.g. `Counter` — Counterflux)
 //! are preserved unchanged; the overloaded cast simply has no useful effect
 //! for those. CR 702.96a's clarification that the transformation applies
@@ -34,7 +37,9 @@
 
 #[cfg(test)]
 use crate::types::ability::TapStateChange;
-use crate::types::ability::{AbilityDefinition, Effect, EffectScope, TargetFilter};
+use crate::types::ability::{
+    extract_target_filter_from_effect, AbilityDefinition, Effect, EffectScope, TargetFilter,
+};
 use crate::types::statics::StaticMode;
 
 /// Transform an ability definition tree in place: rewrite every target-bearing
@@ -115,9 +120,23 @@ fn carry_overload_population_to_inherited_restriction(
     }
 }
 
-/// CR 702.96b: Rewrite a single `Effect` in place. Leaves non-target-bearing
-/// variants untouched.
+/// CR 702.96b: Rewrite a single `Effect` in place. Leaves an effect that
+/// announces no target ([`extract_target_filter_from_effect`]) untouched.
 fn transform_effect_in_place(effect: &mut Effect) {
+    // CR 702.96a + CR 702.96c: Overload's text change replaces only the word
+    // "target", so an instruction that announces no target stays as it is
+    // printed. Two that would break as a mass move:
+    // - Winds of Abandon's "put those cards onto the battlefield" (`ChangeZone
+    //   { origin: Library, target: Any }`) moves what its search found; as a
+    //   mass move it would empty every library.
+    // - Mizzix's Mastery's trailing "Exile Mizzix's Mastery" (`ChangeZone
+    //   { target: SelfRef }`): a mass move scans the battlefield for matches,
+    //   but the resolving spell is on the stack, so the card would fall to the
+    //   graveyard.
+    if extract_target_filter_from_effect(effect).is_none() {
+        return;
+    }
+
     // Replace `*effect` only when we need to rebuild the enum variant. We use
     // `std::mem::replace` against a placeholder so we can move the owned
     // fields out of the old variant without cloning.
@@ -125,22 +144,6 @@ fn transform_effect_in_place(effect: &mut Effect) {
         name: String::new(),
         description: None,
     };
-    // CR 702.96a + CR 702.96c: Overload's text change replaces only the word
-    // "target". A targetless, self-referential move — Mizzix's Mastery's trailing
-    // "Exile Mizzix's Mastery" (`ChangeZone { target: SelfRef }`) — carries no
-    // "target" to rewrite, so it must NOT be promoted to `ChangeZoneAll`. Doing so
-    // would break the self-exile: `ChangeZoneAll` scans origin zones (defaulting to
-    // the battlefield) for filter matches, but the resolving spell is on the stack,
-    // so a `ChangeZoneAll { SelfRef }` finds nothing and the card falls to the
-    // graveyard instead of exile. Leave the single-target self-move untouched.
-    if let Effect::ChangeZone {
-        target: crate::types::ability::TargetFilter::SelfRef,
-        ..
-    } = effect
-    {
-        return;
-    }
-
     let owned = std::mem::replace(effect, placeholder);
     *effect = match owned {
         Effect::Destroy {
@@ -493,6 +496,50 @@ mod tests {
             ),
             "targetless self-exile must stay ChangeZone, got {:?}",
             def.effect
+        );
+    }
+
+    /// CR 702.96a + CR 702.96c: Winds of Abandon, printed text. Only "target
+    /// creature" becomes "each": the search for each exiled creature, the move
+    /// of the found lands and the shuffle stay as they are printed.
+    #[test]
+    fn winds_of_abandon_overload_keeps_what_follows_the_search() {
+        let parsed = crate::parser::oracle::parse_oracle_text(
+            "Exile target creature you don't control. For each creature exiled this way, its controller searches their library for a basic land card. Those players put those cards onto the battlefield tapped, then shuffle.\nOverload {4}{W}{W} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
+            "Winds of Abandon",
+            &["Overload".to_string()],
+            &["Sorcery".to_string()],
+            &[],
+        );
+        let printed = parsed.abilities.into_iter().next().expect("the spell");
+        assert!(matches!(*printed.effect, Effect::ChangeZone { .. }));
+        let mut overloaded = printed.clone();
+        transform_ability_def(&mut overloaded);
+        assert!(
+            matches!(
+                *overloaded.effect,
+                Effect::ChangeZoneAll {
+                    destination: Zone::Exile,
+                    ..
+                }
+            ),
+            "the exile hits each creature, got {:?}",
+            overloaded.effect
+        );
+        let search = overloaded.sub_ability.as_deref().expect("the search");
+        assert!(matches!(*search.effect, Effect::SearchLibrary { .. }));
+        assert!(search.repeat_for.is_some());
+        let put = search.sub_ability.as_deref().expect("the found lands");
+        assert!(matches!(
+            *put.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                ..
+            }
+        ));
+        assert_eq!(
+            overloaded.sub_ability, printed.sub_ability,
+            "nothing after the exile has a target to change"
         );
     }
 
