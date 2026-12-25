@@ -1568,6 +1568,8 @@
         "canPlay_other": "Możesz zagrać {{count}} karty. To, czego możesz teraz użyć, ma żółtą krawędź.",
         "canPlayNone": "Nie możesz teraz zagrać żadnej karty. To, czego możesz użyć, ma żółtą krawędź.",
         "attack": "Atakuj",
+        "toAttackers": "Wybierz atakujących",
+        "choose": "Wybierz {{what}}",
         "casts": "{{name}} rzuca {{card}}",
         "castsOn": "{{name}} rzuca {{card}}, cel: {{targets}}",
         "youCast": "Rzucasz {{card}}",

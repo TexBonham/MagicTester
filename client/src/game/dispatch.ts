@@ -499,6 +499,14 @@ export function actionsEqual(a: DispatchCommand, b: DispatchCommand): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Whether the engine has this same action of the player's still to answer: it is at work on it, or comes to it yet. */
+export function isActionPending(action: GameAction): boolean {
+  const actor = getPlayerId();
+  const submitted = applySpellPaymentPreference(action);
+  return [inFlightLocalAction, ...pendingQueue].some((entry) => entry !== null && "action" in entry
+    && entry.actor === actor && actionsEqual(entry.action, submitted));
+}
+
 function waitingForActorMatches(
   waitingFor: WaitingFor | null,
   gameState: GameState | null,
@@ -695,6 +703,20 @@ function selectedPositionRefused(next: PendingLocalAction): boolean {
     && refusedQueuedPosition.position === selected.position;
 }
 
+/**
+ * Whether a card on the board that is shown offers this action, or it takes back a tap for mana that can still be taken
+ * back. The engine keeps mana abilities out of the legal actions and names them only with their card, and what a card
+ * offers has an id that the same action among the legal actions lacks. So a click on a card is looked up here.
+ */
+function isOfferedByCard(action: DispatchCommand): boolean {
+  const { gameState, legalActionsByObject } = useGameStore.getState();
+  if (action.type === "UntapLandForMana") {
+    return gameState?.derived?.undoable_mana_taps?.includes(action.data.object_id) ?? false;
+  }
+  return Object.values(legalActionsByObject).some((offers) =>
+    offers.some((offer) => actionsEqual(applySpellPaymentPreference(offer), action)));
+}
+
 function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | null {
   if (!isBoundGameSessionCurrent(next.session)) return "queue-dropped";
   if (next.action.type === "PassTurnInteraction") {
@@ -724,7 +746,7 @@ function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | 
     }
     return null;
   }
-  const { gameState, legalActions, waitingFor, localPosition } = useGameStore.getState();
+  const { gameState, legalActions, waitingFor, localPosition, soloPractice } = useGameStore.getState();
   if (selectedPositionRefused(next)) return "queue-dropped";
   const selected = next.selection?.position;
   const positionChanged = selected && (selected.installation !== localPosition?.installation
@@ -754,6 +776,9 @@ function queuedLocalActionDropCause(next: PendingLocalAction): QueueDropCause | 
       && !gameState?.derived?.auto_pass_refusal && !isOpponentsStackTop(gameState, next.actor) ? null : "queue-dropped";
   }
   if (legalActions.some((action) => actionsEqual(action, next.action))) return null;
+  // A second land, or the spell for it, clicked while the engine was still at work on the first. Every mode loses such a
+  // click for the same reason. It is let through in solo games only because their work is not to change the others.
+  if (soloPractice && isOfferedByCard(next.action)) return null;
   // Resolve All begins from Priority but is deliberately absent from normal
   // legal actions: it opens its own engine-authored consent protocol.
   return (
@@ -896,7 +921,7 @@ async function runAction(
   const snapshot = useAnimationStore.getState().captureSnapshot();
   currentSnapshot = snapshot;
 
-  // 2. Save undo history if applicable. Five conditions must hold:
+  // 2. Save undo history if applicable. Six conditions must hold:
   //    a) Undo takes back this type of action (`isUndoable`).
   //    b) Single-player — rewinding one client desyncs multiplayer.
   //    c) Stack is currently empty. Checkpoints exist only at stack-empty
@@ -907,12 +932,14 @@ async function runAction(
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
+  //    f) Not a pass that follows the player's own from one press: that pass has the step.
   const { aiSeatIds, soloPractice } = useGameStore.getState();
   const shouldSaveHistory =
     isUndoable(action.type, soloPractice) &&
     !isAuthorityRemote(gameMode) &&
     !aiSeatIds.includes(actor) &&
-    !automated;
+    !automated &&
+    !followingPasses.has(action);
 
   const binding = getLocalGameBinding();
   if (!binding && adapter.mutateLocal && !isAuthorityRemote(gameMode)) return lost();
@@ -1674,6 +1701,19 @@ export function dispatchActionWithOutcome(
     dispatchActionInternal(action, actor, null, undefined, undefined, false, undefined, true, observer)
       .then(observer, (error: unknown) => observer({ status: "refused", error }));
   });
+}
+
+/** The passes of `dispatchFollowingPass`. */
+const followingPasses = new WeakSet<DispatchCommand>();
+
+/**
+ * Pass once more for the same press of the player's (`goToAttack`): Undo takes this pass back together with the one
+ * before it, whose board it was made on.
+ */
+export function dispatchFollowingPass(): Promise<DispatchOutcome> {
+  const pass: GameAction = { type: "PassPriority" };
+  followingPasses.add(pass);
+  return dispatchActionWithOutcome(pass);
 }
 
 /** Dispatch an engine-issued AI proposal without ever reconstructing its action. */

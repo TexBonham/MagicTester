@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 
-import type { ObjectId } from "../../adapter/types.ts";
+import type { GameAction, ObjectId } from "../../adapter/types.ts";
 import { useBoardInteractionState } from "../../components/board/BoardInteractionContext.tsx";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -14,7 +14,7 @@ import {
   type BoardChoiceView,
 } from "../../viewmodel/gameStateView.ts";
 import { canPickBlocker, canToggleBlock, useBlockDraft, type BlockDraft } from "../choiceDraft.ts";
-import { dispatchAction } from "../dispatch.ts";
+import { dispatchAction, isActionPending } from "../dispatch.ts";
 
 /** What a click on a permanent is for right now. */
 export type PermanentUse = "choose" | "attack" | "block" | "target" | "use" | "untap";
@@ -37,6 +37,10 @@ export interface PermanentActivationOptions {
   /** Takes over the attack step, which otherwise adds the creature to
    *  `selectedAttackers` or takes it out. Called only with possible attackers. */
   onAttack?: (objectId: ObjectId) => void;
+  /** What a further click on the pile does while the engine is still at work on the
+   *  last one: it asks the same of the same member, which counts once, or it goes
+   *  on with the next member. */
+  nextClick?: "sameMember" | "nextMember";
 }
 
 export interface PermanentActivation {
@@ -61,6 +65,9 @@ export interface PermanentActivation {
 interface ClickStep {
   use: PermanentUse | null;
   run(press?: PermanentPress): void;
+  /** What it sends to the engine, where that is one action of the card's own. Asked
+   *  at the click: the board that was drawn can be older. */
+  sends?: () => GameAction | null;
 }
 
 const NOTHING: ClickStep = { use: null, run: () => {} };
@@ -68,7 +75,7 @@ const NOTHING: ClickStep = { use: null, run: () => {} };
 /** What a click on a permanent does. Reads the enclosing `BoardInteractionContext`. */
 export function usePermanentActivation(
   objectId: ObjectId,
-  { pileIds, onPrimaryClickOverride, onAttack }: PermanentActivationOptions = {},
+  { pileIds, onPrimaryClickOverride, onAttack, nextClick = "sameMember" }: PermanentActivationOptions = {},
 ): PermanentActivation {
   const {
     activatableObjectIds,
@@ -116,17 +123,21 @@ export function usePermanentActivation(
     setAttachmentFanHost(objectId);
   }, [objectId]);
 
-  const activateObject = (id: ObjectId) => {
+  const verdictOn = (id: ObjectId) => {
     // THE single authority for "what does a click on this bucket do"
     // (viewmodel/cardActionChoice.ts). Owns the CR 605.1a mana/non-mana
     // partition and the #506 confirmation gate; this site never re-derives it.
     const store = useGameStore.getState();
-    const verdict = resolveObjectActivation(
+    return resolveObjectActivation(
       collectObjectActions(store.legalActionsByObject, id),
       store.gameState?.objects[id],
       { activatableObjectIds, manaTappableObjectIds },
       id,
     );
+  };
+
+  const activateObject = (id: ObjectId) => {
+    const verdict = verdictOn(id);
     switch (verdict.kind) {
       case "dispatch":
         dispatchAction(verdict.action);
@@ -244,10 +255,18 @@ export function usePermanentActivation(
       };
     }
     if (activatableObjectIds.has(id) || manaTappableObjectIds.has(id)) {
-      return { use: "use", run: () => activateObject(id) };
+      return {
+        use: "use",
+        run: () => activateObject(id),
+        sends: () => {
+          const verdict = verdictOn(id);
+          return verdict.kind === "dispatch" ? verdict.action : null;
+        },
+      };
     }
     if (undoableTapObjectIds.has(id)) {
-      return { use: "untap", run: () => dispatchAction({ type: "UntapLandForMana", data: { object_id: id } }) };
+      const action: GameAction = { type: "UntapLandForMana", data: { object_id: id } };
+      return { use: "untap", run: () => dispatchAction(action), sends: () => action };
     }
     return { use: null, run: look };
   };
@@ -257,6 +276,16 @@ export function usePermanentActivation(
     ? pileIds?.find((id) => clickStep(id).use !== null) ?? objectId
     : objectId;
   const step = actsThrough === objectId ? own : clickStep(actsThrough);
+
+  const isPending = ({ sends }: ClickStep) => {
+    const action = sends?.() ?? null;
+    return action !== null && isActionPending(action);
+  };
+  /** The step at the moment of the click. Null while the engine has every member's still to do. */
+  const stepNow = (): ClickStep | null => {
+    if (nextClick === "sameMember" || !isPending(step)) return step;
+    return pileIds?.map(clickStep).find((other) => other.use === step.use && !isPending(other)) ?? null;
+  };
 
   const activate = (press?: PermanentPress) => {
     const { debugInteractionMode, openDebugContextMenu } = useUiStore.getState();
@@ -270,7 +299,7 @@ export function usePermanentActivation(
       onPrimaryClickOverride();
       return;
     }
-    step.run(press);
+    stepNow()?.run(press);
   };
 
   return {

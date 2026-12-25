@@ -83,6 +83,21 @@ describe("prompts in a box", () => {
       expect(body).not.toContainElement(screen.getByRole("button", { name: "Done" }));
     });
 
+    it("shows where its body goes on, so that no answer below its edge is missed", () => {
+      inBox(<DialogShell title="Choose 2">Body</DialogShell>);
+      const body = scroller(screen.getByText("Body"))!;
+      const fades = Array.from(body.parentElement!.querySelectorAll("[aria-hidden]"));
+      const shown = () => fades.map((fade) => fade.classList.contains("opacity-100"));
+      expect(shown()).toEqual([false, false]);
+
+      Object.defineProperties(body, { clientHeight: { value: 200 }, scrollHeight: { value: 260 } });
+      fireEvent.scroll(body);
+      expect(shown()).toEqual([false, true]);
+      body.scrollTop = 60;
+      fireEvent.scroll(body);
+      expect(shown()).toEqual([true, false]);
+    });
+
     it("closes with Escape and its close button, if it can be closed", () => {
       const onClose = vi.fn();
       const { unmount } = inBox(<DialogShell title="Pay" onClose={onClose}>Body</DialogShell>);

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackTarget, CombatRequirement, GameObject, GameState, ObjectAction, Phase, StackEntryDisplay } from "../../../adapter/types";
 import { dispatchAction, dispatchResolveAll, undoLastAction } from "../../../game/dispatch";
+import { goToAttack } from "../../../game/goToAttack";
 import { dispatchPassTurn } from "../../../game/passTurnRequest";
 import { useGameStore, type GameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
@@ -18,6 +19,7 @@ import { DecisionBox } from "../DecisionBox";
 import { QuestionGuard } from "../QuestionGuard";
 
 vi.mock("../../../game/dispatch", () => ({ dispatchAction: vi.fn(), dispatchResolveAll: vi.fn(), undoLastAction: vi.fn() }));
+vi.mock("../../../game/goToAttack", () => ({ goToAttack: vi.fn() }));
 vi.mock("../../../game/passTurnRequest", () => ({ dispatchPassTurn: vi.fn() }));
 
 const creature = (id: number, name: string, power = 2, owner = 0) =>
@@ -128,9 +130,19 @@ describe("your turn", () => {
     expect(title()).toBe("Your main phase");
     expect(box()).toHaveTextContent("You can play 2 cards. What you can use now has a yellow edge.");
     press("Attack");
-    expect(sent()).toEqual([{ type: "PassPriority" }]);
+    expect(goToAttack).toHaveBeenCalledOnce();
     press("End turn");
     expect(dispatchPassTurn).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([]);
+  });
+
+  it("offers the choice of attackers where the game has stopped at the beginning of combat", () => {
+    show(turn("BeginCombat", { pass_destination: { type: "Step", data: "DeclareAttackers" } }));
+
+    expect(names().slice(0, 2)).toEqual(["Choose attackers", "End turn"]);
+    press("Choose attackers");
+    expect(sent()).toEqual([{ type: "PassPriority" }]);
+    expect(goToAttack).not.toHaveBeenCalled();
   });
 
   it("offers no attack without a creature that could attack: the button says where the pass leads", () => {
@@ -353,6 +365,15 @@ describe("passing", () => {
     expect(title()).toBe("The game is over");
     expect(names()).not.toContain("Waiting");
   });
+
+  it("asks nothing any more when the game ends while the turn was being passed", () => {
+    const { plainOwnRequest } = passTurnEnvelopes;
+    show({ ...TABLE.gameOver(0).build(), auto_pass: envelopeAutoPass(plainOwnRequest) }, {
+      viewerInteraction: { ...plainOwnRequest.viewerInteraction, canSubmit: false },
+    });
+    expect(title()).toBe("The game is over");
+    expect(names()).not.toContain("Stop passing");
+  });
 });
 
 describe("an attack", () => {
@@ -551,9 +572,9 @@ describe("a second press", () => {
 
     then(turn("PreCombatMain"));
     click(button("Attack"), 2);
-    expect(sent()).toHaveLength(2);
+    expect(goToAttack).not.toHaveBeenCalled();
     click(button("Attack"), 1);
-    expect(sent()).toHaveLength(3);
+    expect(goToAttack).toHaveBeenCalledOnce();
   });
 
   it("goes on through your own triggers of one name as fast as you click, and stops at another", () => {

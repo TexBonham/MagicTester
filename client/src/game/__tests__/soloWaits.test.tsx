@@ -9,7 +9,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction, GameEvent, GameState, InteractionSubmission } from "../../adapter/types";
+import type { GameAction, GameEvent, GameState, InteractionSubmission, ObjectAction } from "../../adapter/types";
 import { audioManager } from "../../audio/AudioManager";
 import { defaultPacingMultipliers } from "../../animation/types";
 import { AnimationOverlay } from "../../components/animation/AnimationOverlay";
@@ -167,6 +167,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe("a click on a card while the engine is still at work, in solo practice", () => {
+  /** What a card offers has an id of its own, as the real engine writes it; the same legal action has none. */
+  const offer = (action: GameAction): ObjectAction[] =>
+    [{ ...action, interactionActionId: "a1f0" as ObjectAction["interactionActionId"] }];
+
+  it("is carried out when the board that comes still offers it", async () => {
+    await startGame();
+    engine.offer(CAST_BEARS);
+    engine.offerByCard(() => ({ [BEARS]: offer(CAST_BEARS) }));
+    const answer = engine.keepBusy();
+    const land = dispatchActionWithOutcome(PLAY_FOREST);
+    const spell = dispatchActionWithOutcome(offer(CAST_BEARS)[0]);
+    answer();
+    await wait(0);
+
+    await expect(land).resolves.toEqual({ status: "applied" });
+    await expect(spell).resolves.toEqual({ status: "applied" });
+    expect(board().stack).toHaveLength(1);
+  });
+
+  it("is dropped when the card no longer offers it", async () => {
+    await startGame();
+    const answer = engine.keepBusy();
+    void dispatchAction(PLAY_FOREST);
+    const spell = dispatchActionWithOutcome(offer(CAST_BEARS)[0]);
+    engine.offer();
+    answer();
+    await wait(0);
+
+    await expect(spell).resolves.toEqual({ status: "superseded", cause: "queue-dropped" });
+    expect(board().stack).toHaveLength(0);
+  });
 });
 
 describe.each([

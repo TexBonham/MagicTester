@@ -10,10 +10,9 @@ export interface BoardView {
   ringBearers: ReadonlySet<ObjectId>;
   unbounded: ReadonlySet<ObjectId>;
   counterDisplay: Record<string, ObjectCounterDisplay> | undefined;
-  showOwnerPrintings: boolean;
 }
 
-export function boardView(gameState: GameState | null, playerId: PlayerId, showOwnerPrintings: boolean): BoardView {
+export function boardView(gameState: GameState | null, playerId: PlayerId): BoardView {
   return {
     permanents: (gameState?.battlefield ?? [])
       .map((id) => gameState!.objects[id])
@@ -21,7 +20,6 @@ export function boardView(gameState: GameState | null, playerId: PlayerId, showO
     ringBearers: new Set(Object.values(gameState?.ring_bearer ?? {}).filter((id) => id != null)),
     unbounded: new Set(gameState?.derived?.unbounded_pile ?? []),
     counterDisplay: gameState?.derived?.counter_display,
-    showOwnerPrintings,
   };
 }
 
@@ -40,12 +38,17 @@ export type Arrivals = "shown" | "hidden";
 
 const hostKey = (host: AttachTarget | null) => (host ? `${host.type} ${host.data}` : "");
 
+/** What tells two equal cards apart is never their picture: the basic lands of a deck get several by themselves. */
+const BY_PRINTING = false;
+
 /** Equal cards as piles. Cards that are phased out are never in one pile with others, nor are cards on different hosts. */
 export function pilesOf(view: BoardView, objects: readonly GameObject[], arrivals: Arrivals): GroupedPermanent[] {
-  const alike = arrivals === "shown" ? objects : objects.map((object) => ({ ...object, has_summoning_sickness: false }));
+  // The engine says it of every card that came this turn. Only for a creature does it make a difference.
+  const alike = objects.map((object) =>
+    arrivals === "shown" && isCreature(object) ? object : { ...object, has_summoning_sickness: false });
   const piles = [false, true].flatMap((out) => groupByName(
     alike.filter((object) => isPhasedOut(object) === out),
-    view.ringBearers, view.unbounded, view.counterDisplay, view.showOwnerPrintings,
+    view.ringBearers, view.unbounded, view.counterDisplay, BY_PRINTING,
   ));
   const hosts = new Map(objects.map(({ id, attached_to }) => [id, hostKey(attached_to)]));
   return splitPiles(piles, (id) => hosts.get(id) ?? "");

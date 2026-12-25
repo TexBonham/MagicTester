@@ -1970,6 +1970,8 @@
         "canPlay_other": "你可以使用 {{count}} 张牌。现在可用的牌带有黄色边框。",
         "canPlayNone": "现在没有可以使用的牌。可用的牌带有黄色边框。",
         "attack": "攻击",
+        "toAttackers": "选择攻击者",
+        "choose": "选择{{what}}",
         "casts": "{{name}}施放{{card}}",
         "castsOn": "{{name}}对{{targets}}施放{{card}}",
         "youCast": "你施放{{card}}",

@@ -30,6 +30,8 @@ export interface Measured {
   action: string;
   /** The app's animation speed: 1 is the default, 0 is off. */
   speed: number;
+  /** The board that was on screen. */
+  view: "classic" | "table";
   /** Not counted: the first of its kind. */
   warmUp: boolean;
   permanents: number;
@@ -129,7 +131,7 @@ export function shares({ from, to, calls, frames, tasks }: Span): Record<Share, 
   return result;
 }
 
-export function measure(span: Span, what: Pick<Measured, "action" | "speed" | "warmUp" | "permanents">): Measured {
+export function measure(span: Span, what: Pick<Measured, "action" | "speed" | "view" | "warmUp" | "permanents">): Measured {
   const steps = span.calls.filter(({ type, posted }) => type === "mutateLocal" && posted < span.to);
   const board = steps.flatMap(({ parts }: Call) => parts.get_game_state ?? []);
   const engine = span.calls.filter(({ type }) => type !== "save");
@@ -157,7 +159,8 @@ const seconds = (ms: number) => (ms / 1000).toFixed(2);
 
 /** A table for each app: a line for each action at each speed. */
 function table({ app, machine, setup, measured }: Results): { title: string; head: string[]; lines: string[][]; note: string } {
-  const kinds = Map.groupBy(measured, ({ action, speed }) => `${action}, animations ${speed ? "on" : "off"}`);
+  const kinds = Map.groupBy(measured, ({ action, speed, view }) =>
+    `${action}, ${view === "table" ? "table view" : `animations ${speed ? "on" : "off"}`}`);
   return {
     title: app,
     head: ["action", "seconds", "first", "each", "steps", "1st answer", "after", "permanents", "MB", ...SHARES],

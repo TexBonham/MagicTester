@@ -33,8 +33,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Two tests of the spec, on a machine each.
-        game: [a long game, a land drop]
+        # Tests of the spec, on a machine each. The third one times both boards of one app.
+        game: [a long game, a land drop, the table view]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

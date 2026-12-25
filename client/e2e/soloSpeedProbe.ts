@@ -61,7 +61,7 @@ export type Goal =
   | { kind: "tapped" | "onBattlefield"; id: number }
   /** How many permanents the player has gained. */
   | { kind: "gained"; count: number }
-  /** What the main button says, as a regular expression. */
+  /** What the main button says, as a regular expression that holds for either board. */
   | { kind: "button"; says: string };
 
 interface SpeedProbe {
@@ -248,18 +248,22 @@ function pageProbe() {
   const taskObserver = new PerformanceObserver((list) => takeTasks(list.getEntries()));
   taskObserver.observe({ type: "longtask" });
 
-  const mine = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid="player-area-0"] [data-permanent-card]'), (card) => ({
-    ids: (card.dataset.groupedIds ?? card.dataset.permanentCard!).split(" "), tapped: card.dataset.tapAngle !== undefined,
-  }));
+  /** The player's permanents, on the classic board and in the rows of the table view. */
+  const mine = () => Array.from(
+    document.querySelectorAll<HTMLElement>('[data-testid="player-area-0"] [data-permanent-card], section[aria-label="Your permanents"] [data-object-id]'),
+    (card) => ({
+      ids: (card.dataset.groupedIds ?? card.dataset.permanentCard ?? card.dataset.objectId!).split(" "),
+      tapped: card.dataset.tapAngle !== undefined || /, Tapped\b/.test(card.querySelector("button")?.getAttribute("aria-label") ?? ""),
+    }),
+  );
+  const mainButton = () => document.querySelector<HTMLElement>('[data-action-button-panel] [data-corner-slot="main"]:not(:disabled)')?.dataset.cornerFace
+    ?? document.querySelector("[data-table-decision] button[data-corner-press]:not(:disabled)")?.textContent;
   const count = () => new Set(mine().flatMap(({ ids }) => ids)).size;
   let before = 0;
   const reached = (goal: Goal) => {
     // The player holds priority with nothing on the way: the button that ends the turn is offered.
-    if (!document.querySelector('[data-corner-press="endTurn"]:not(:disabled)')) return false;
-    if (goal.kind === "button") {
-      const button = document.querySelector<HTMLElement>('[data-action-button-panel] [data-corner-slot="main"]:not(:disabled)');
-      return new RegExp(goal.says).test(button?.dataset.cornerFace ?? "");
-    }
+    if (!document.querySelector('[data-corner-press^="endTurn"]:not(:disabled)')) return false;
+    if (goal.kind === "button") return new RegExp(goal.says).test(mainButton() ?? "");
     if (goal.kind === "gained") return count() >= before + goal.count;
     const card = mine().find(({ ids }) => ids.includes(String(goal.id)));
     return card !== undefined && (goal.kind === "onBattlefield" || card.tapped);
@@ -310,8 +314,10 @@ function pageProbe() {
         };
         const observer = new MutationObserver(look);
         observer.observe(document.body, {
-          subtree: true, childList: true,
-          attributeFilter: ["data-tap-angle", "data-grouped-ids", "data-permanent-card", "data-corner-face", "disabled"],
+          subtree: true, childList: true, characterData: true,
+          attributeFilter: [
+            "data-tap-angle", "data-grouped-ids", "data-permanent-card", "data-object-id", "data-corner-face", "data-corner-press", "aria-label", "disabled",
+          ],
         });
         // The state before the click counts too, and a click that changes nothing the observer watches.
         const timer = setInterval(look, 250);

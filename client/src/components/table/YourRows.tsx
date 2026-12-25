@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { CardTile } from "./CardTile.tsx";
 import { ScrollHints } from "./ScrollHints.tsx";
@@ -20,12 +19,11 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const { t } = useTranslation("game");
   const viewer = usePerspectivePlayerId();
   const gameState = useGameStore((s) => s.gameState);
-  const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const combatReady = gameState?.derived?.combat_ready;
   const { split, asking } = useSplitPiles();
   const found = useMemo(
-    () => tableRows(boardView(gameState, viewer, showOwnerPrintings), combatReady),
-    [combatReady, gameState, showOwnerPrintings, viewer],
+    () => tableRows(boardView(gameState, viewer), combatReady),
+    [combatReady, gameState, viewer],
   );
   const { ready, waiting, others, lands } = useMemo(() => ({
     ready: split(found.ready), waiting: split(found.waiting), others: split(found.others), lands: split(found.lands),

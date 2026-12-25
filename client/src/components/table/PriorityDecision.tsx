@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { PlayerId } from "../../adapter/types.ts";
 import type { PriorityDecision as Priority, WaitingDecision as Waiting, PassingRequest } from "../../game/decision/useActionDecision.ts";
 import type { DisplayStackEntry } from "../../game/decision/useDisplayStack.ts";
+import { goToAttack } from "../../game/goToAttack.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
@@ -70,10 +71,13 @@ function usePassButtons(
   });
   const leadsToAttack = pass.leadsTo.type === "Step" && (pass.leadsTo.data === "BeginCombat" || pass.leadsTo.data === "DeclareAttackers");
   const attacks = canAttack && leadsToAttack;
+  // "Attack" goes straight to the choice of attackers. Where the game has stopped on the way, the pass alone leads there.
+  const onTheWay = useGameStore((s) => s.gameState?.phase === "BeginCombat");
   const main: MainAction = {
     ...pass,
+    ...(attacks && !onTheWay && { press: () => void goToAttack() }),
     action: `${attacks ? "attack" : pass.label}, ${question}`,
-    label: attacks ? t("solo.table.decide.attack") : pass.label,
+    label: !attacks ? pass.label : onTheWay ? t("solo.table.decide.toAttackers") : t("solo.table.decide.attack"),
     goes: window === "stack" ? "resolve" : "on",
   };
   const stop = passing?.stop ?? (end?.action === "stopPassing" ? end : null);
@@ -155,8 +159,6 @@ function AnswerText({ top: { controller, kind }, pass }: { top: DisplayStackEntr
 export function WaitingDecision({ decision: { label, turn } }: { decision: Waiting }) {
   const { t } = useTranslation("game");
   const moment = useMomentText();
-  const over = useGameStore((s) => s.waitingFor?.type === "GameOver");
-  if (over) return <DecisionCard title={t("solo.table.decide.gameOver")} />;
   return (
     <DecisionCard title={moment} main={{ label, disabled: true, press: () => {}, action: "idle", goes: "on" }} second={turn && { ...turn, disabled: true }}>
       <BoxText>{t("solo.table.decide.waiting")}</BoxText>

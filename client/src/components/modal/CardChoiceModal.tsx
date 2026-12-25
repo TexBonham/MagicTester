@@ -94,6 +94,7 @@ import {
   type EffectZoneMode,
 } from "./cardChoice/shared.tsx";
 import { useManaValues } from "./cardChoice/useManaValues.ts";
+import { LARGE_TILE_LIMIT } from "./cardChoice/gridSizing.ts";
 import SelectableCardGrid from "./cardChoice/SelectableCardGrid.tsx";
 import { PlacementOrderStrip } from "./reorder/PlacementOrderStrip";
 import { isReorderOf } from "./reorder/useReorderList";
@@ -675,6 +676,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
       ]?.looked_at,
   );
   const hoverProps = useInspectHoverProps();
+  const surface = useDialogSurface();
   const isCompactHeight = useIsCompactHeight();
   const [selectedOrder, setSelectedOrder] = useState<ObjectId[]>([]);
   const isOrdered = data.ordering_hint === "OrderedToLibraryTop";
@@ -735,15 +737,17 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
 
   const body = (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <CardOrganizerToolbar
-        className="mx-auto flex items-center gap-2 text-xs text-slate-300"
-        sort={sort}
-        onSortChange={setSort}
-        query={query}
-        onQueryChange={setQuery}
-        showSort={false}
-        showQuery
-      />
+      {(surface === "overlay" || displayedCards.length > LARGE_TILE_LIMIT) && (
+        <CardOrganizerToolbar
+          className="mx-auto flex items-center gap-2 text-xs text-slate-300"
+          sort={sort}
+          onSortChange={setSort}
+          query={query}
+          onQueryChange={setQuery}
+          showSort={false}
+          showQuery
+        />
+      )}
       <ChoiceCards
         cards={visibleCards}
         renderCard={(id, entry) => {

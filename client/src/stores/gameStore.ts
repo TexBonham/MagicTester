@@ -1938,6 +1938,30 @@ const initialState: GameStoreState = {
   manaPaymentPreviewSourceIds: [],
 };
 
+type SendAction = (action: GameAction) => Promise<GameEvent[]>;
+
+/**
+ * Drops an action that is the same as one still on its way to the engine: the second click on a prompt's answer, when the
+ * engine takes longer than a double click. It would answer the next question, as with a target the next target. Once the
+ * first is answered, the same action is a new one. In solo games only: the others keep what they do.
+ */
+function answersOnce(game: () => GameStore, send: SendAction): SendAction {
+  const onTheWay = new Set<string>();
+  return async (action) => {
+    const { soloPractice, gameSessionGeneration } = game();
+    // Touching an Un-card is an event that can happen any number of times.
+    if (!soloPractice || action.type === "UnAction") return send(action);
+    const answer = `${gameSessionGeneration} ${JSON.stringify(action)}`;
+    if (onTheWay.has(answer)) return [];
+    onTheWay.add(answer);
+    try {
+      return await send(action);
+    } finally {
+      onTheWay.delete(answer);
+    }
+  };
+}
+
 export const useGameStore = create<GameStore>()(
   subscribeWithSelector((set, get) => ({
     ...initialState,
@@ -2313,7 +2337,7 @@ export const useGameStore = create<GameStore>()(
       await seedResumedServerGame(get, gameId, adapter);
     },
 
-    dispatch: async (action) => {
+    dispatch: answersOnce(get, async (action) => {
       const finished = answerPastQueue();
       if (finished) await finished;
       const submittedAction = applySpellPaymentPreference(action);
@@ -2488,7 +2512,7 @@ export const useGameStore = create<GameStore>()(
       if (gameId) void saveAuthoritativeGame(gameId, adapter, snapshot.state);
 
       return result.events;
-    },
+    }),
 
     setRewindTargets: (targets) => {
       set({ rewindTargets: targets });

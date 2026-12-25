@@ -1568,6 +1568,8 @@
         "canPlay_other": "Você pode jogar {{count}} cartas. O que você pode usar agora tem uma borda amarela.",
         "canPlayNone": "Nenhuma carta pode ser jogada agora. O que você pode usar tem uma borda amarela.",
         "attack": "Atacar",
+        "toAttackers": "Escolher atacantes",
+        "choose": "Escolha {{what}}",
         "casts": "{{name}} conjura {{card}}",
         "castsOn": "{{name}} conjura {{card}} em {{targets}}",
         "youCast": "Você conjura {{card}}",

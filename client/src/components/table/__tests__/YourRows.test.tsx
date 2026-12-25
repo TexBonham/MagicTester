@@ -16,7 +16,7 @@ import { applyBlockClick } from "../../../game/choiceDraft";
 import { TableBoard } from "../TableBoard";
 import { YourRows } from "../YourRows";
 
-vi.mock("../../../game/dispatch.ts", () => ({ dispatchAction: vi.fn(async () => undefined) }));
+vi.mock("../../../game/dispatch.ts", () => ({ dispatchAction: vi.fn(async () => undefined), isActionPending: () => false }));
 vi.mock("../../../hooks/useCardImage.ts", () => ({ useCardImage: () => ({ src: null, isLoading: false }) }));
 
 let next = 1;
@@ -91,6 +91,14 @@ describe("the four rows", () => {
     expect(row("Creatures")).toHaveTextContent("5 creatures");
     expect(screen.queryByText(/can (attack|block)/i)).toBeNull();
     expect(screen.getAllByRole("group")).toHaveLength(3);
+  });
+
+  it("makes one pile of equal cards whatever their pictures: a deck's basic lands get several of their own", () => {
+    const printed = (collector_number: string) =>
+      forest({ printed_ref: { oracle_id: "forest", face_name: "Forest" }, printing: { set_code: "m21", collector_number } });
+    show(board.withObjects(printed("272"), printed("273"), printed("272"), printed("274")).build());
+
+    expect(labels("Forest")).toEqual(["Forest, ×4, Ready"]);
   });
 
   it("tells the view how many piles each row holds", () => {

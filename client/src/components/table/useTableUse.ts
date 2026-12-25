@@ -40,7 +40,7 @@ export function useTableUse(ids: readonly ObjectId[]): TableUse {
     if (idle.length > 0) aimAttackers(idle, null);
     else if (attack) attack.commit(attack.picked < attack.max ? attack.max : 0);
   }, [aimAttackers, attack, attacksNothing, ids]);
-  const { can, actsThrough, activate } = usePermanentActivation(front, { pileIds: ids, onAttack: sendAll });
+  const { can, actsThrough, activate } = usePermanentActivation(front, { pileIds: ids, onAttack: sendAll, nextClick: "nextMember" });
   const prompt = useGameStore((s) => s.waitingFor?.type);
 
   const several = pick?.asks === "count" && pick.mode !== "attackers" ? pick : null;

@@ -81,6 +81,7 @@ describe("useTargetingPrompt", () => {
     const prompt = shown(mount());
 
     expect(prompt.text).toBe("a player");
+    expect(prompt.sentence).toBe("Choose a player");
     expect(prompt.caption).toEqual([
       { kind: "source", text: "Bear 10" },
       { kind: "description", text: "Bear 10 deals 2 damage to target player." },
@@ -179,6 +180,7 @@ describe("useTargetingPrompt", () => {
     const prompt = shown(mount());
 
     expect(prompt.text).toBe("Choose new target for copy");
+    expect(prompt.sentence).toBe(prompt.text);
     expect(prompt.keep).toMatchObject([{ keeps: "all", disabled: false }]);
     prompt.keep[0].press();
     expect(dispatch).toHaveBeenCalledWith({ type: "KeepAllCopyTargets" });

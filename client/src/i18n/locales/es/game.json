@@ -1568,6 +1568,8 @@
         "canPlay_other": "Puedes jugar {{count}} cartas. Lo que puedes usar ahora tiene un borde amarillo.",
         "canPlayNone": "Ahora no puedes jugar ninguna carta. Lo que puedes usar tiene un borde amarillo.",
         "attack": "Atacar",
+        "toAttackers": "Elegir atacantes",
+        "choose": "Elige {{what}}",
         "casts": "{{name}} lanza {{card}}",
         "castsOn": "{{name}} lanza {{card}} sobre {{targets}}",
         "youCast": "Lanzas {{card}}",

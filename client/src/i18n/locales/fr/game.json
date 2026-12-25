@@ -1568,6 +1568,8 @@
         "canPlay_other": "Vous pouvez jouer {{count}} cartes. Ce que vous pouvez utiliser maintenant a un bord jaune.",
         "canPlayNone": "Aucune carte ne peut être jouée maintenant. Ce que vous pouvez utiliser a un bord jaune.",
         "attack": "Attaquer",
+        "toAttackers": "Choisir les attaquants",
+        "choose": "Choisissez {{what}}",
         "casts": "{{name}} lance {{card}}",
         "castsOn": "{{name}} lance {{card}} sur {{targets}}",
         "youCast": "Vous lancez {{card}}",

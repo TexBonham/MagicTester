@@ -16,7 +16,7 @@ const table = (...objects: GameObject[]): GameState => gameStateFactory.withPlay
 const readyTo = (role: CombatReadyView["role"], ...creatures: GameObject[]): CombatReadyView =>
   ({ role, creatures: creatures.map(({ id }) => id) });
 
-const rowsOf = (state: GameState, ready: CombatReadyView | undefined) => tableRows(boardView(state, 0, false), ready);
+const rowsOf = (state: GameState, ready: CombatReadyView | undefined) => tableRows(boardView(state, 0), ready);
 const names = (piles: readonly GroupedPermanent[]) => piles.map(({ name, count }) => (count === 1 ? name : `${name} ×${count}`));
 function shown(state: GameState, ready: CombatReadyView | undefined) {
   const rows = rowsOf(state, ready);
@@ -77,7 +77,7 @@ describe("which row a card stands in", () => {
   });
 
   it("has nothing to show without a game", () => {
-    expect(tableRows(boardView(null, 0, false), undefined)).toEqual({ ready: [], waiting: [], others: [], lands: [], readyLands: 0 });
+    expect(tableRows(boardView(null, 0), undefined)).toEqual({ ready: [], waiting: [], others: [], lands: [], readyLands: 0 });
   });
 });
 
@@ -115,6 +115,16 @@ describe("piles", () => {
 
     expect(shown(table(creature("Elf"), creature("Elf", out), creature("Elf"), of("artifact", "Clue"), of("artifact", "Clue", out)), undefined))
       .toMatchObject({ waiting: ["Elf ×2", "Elf"], others: ["Clue", "Clue"] });
+  });
+
+  it("puts a land or an artifact that came this turn into the pile of its equals", () => {
+    const [forest, clue] = [() => of("land", "Forest"), () => of("artifact", "Clue")];
+    const fresh = { has_summoning_sickness: true };
+    const state = table(forest(), forest(), of("land", "Forest", fresh), clue(), of("artifact", "Clue", fresh));
+
+    for (const ready of [readyTo("Attack"), readyTo("Block"), undefined]) {
+      expect(shown(state, ready)).toMatchObject({ others: ["Clue ×2"], lands: ["Forest ×3"] });
+    }
   });
 
   it("tells new creatures from the others only while that decides who can attack", () => {

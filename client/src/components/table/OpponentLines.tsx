@@ -11,7 +11,6 @@ import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { formatLifeReadout, lifeReadout } from "../../hooks/useDisplayedLife.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { attackTargetKey } from "../../utils/combat.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -101,7 +100,6 @@ function useDeclaredDamage(): ReadonlyMap<string, AttackTotals> {
 function useOpenRows(opponents: readonly PlayerId[]) {
   const [opened, setOpened] = useState<ReadonlySet<PlayerId>>(new Set());
   const gameState = useGameStore((s) => s.gameState);
-  const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const choosable = useChoosableIds();
   const { partOf } = useTableMarks();
 
@@ -124,7 +122,7 @@ function useOpenRows(opponents: readonly PlayerId[]) {
   const zones = (seat: PlayerId): ShownZones => (opened.has(seat) ? "all" : "offering");
   const contents = opponents.filter(isOpen).map((seat): RowContent => {
     const buttons = zonesShown(zones(seat), gameState, choosable, seat).length;
-    const piles = splitPiles(opponentPiles(gameState, seat, showOwnerPrintings), partOf);
+    const piles = splitPiles(opponentPiles(gameState, seat), partOf);
     return [...piles.map((pile) => (isSmall(gameState, pile) ? LAND_WIDTH : TILE_WIDTH)), ...(buttons > 0 ? [zonesWidth(buttons)] : [])];
   });
   return { isOpen, staysOpen, toggle, zones, contents };
@@ -305,11 +303,10 @@ interface OpponentRowProps {
 function OpponentRow({ id, playerId, name, zones, onViewZone }: OpponentRowProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
-  const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const { split, asking } = useSplitPiles();
   const piles = useMemo(
-    () => split(opponentPiles(gameState, playerId, showOwnerPrintings)),
-    [gameState, playerId, showOwnerPrintings, split],
+    () => split(opponentPiles(gameState, playerId)),
+    [gameState, playerId, split],
   );
   const keys = pileKeys(piles);
   const cards = piles.reduce((sum, pile) => sum + pile.count, 0);

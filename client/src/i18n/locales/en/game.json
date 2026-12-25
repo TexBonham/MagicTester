@@ -1609,6 +1609,8 @@
         "canPlay_other": "You can play {{count}} cards. What you can use now has a yellow edge.",
         "canPlayNone": "No card can be played now. What you can use has a yellow edge.",
         "attack": "Attack",
+        "toAttackers": "Choose attackers",
+        "choose": "Choose {{what}}",
         "casts": "{{name}} casts {{card}}",
         "castsOn": "{{name}} casts {{card}} on {{targets}}",
         "youCast": "You cast {{card}}",

@@ -1568,6 +1568,8 @@
         "canPlay_other": "Du kannst {{count}} Karten spielen. Was du jetzt benutzen kannst, hat einen gelben Rand.",
         "canPlayNone": "Jetzt ist keine Karte spielbar. Was du benutzen kannst, hat einen gelben Rand.",
         "attack": "Angreifen",
+        "toAttackers": "Angreifer wählen",
+        "choose": "Wähle {{what}}",
         "casts": "{{name}} wirkt {{card}}",
         "castsOn": "{{name}} wirkt {{card}} auf {{targets}}",
         "youCast": "Du wirkst {{card}}",

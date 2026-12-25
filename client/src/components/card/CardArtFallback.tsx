@@ -50,7 +50,8 @@ const tileClassesByVariant = {
   fullCard: {
     tile: "p-2",
     body: "game-scaled-chrome",
-    name: "text-xs font-semibold text-gray-100 mb-1 truncate",
+    // In a prompt's box the name is what the card is chosen by: it keeps its height, on up to three lines.
+    name: "text-xs font-semibold text-gray-100 mb-1 truncate in-dialog-box:flex-none in-dialog-box:line-clamp-3 in-dialog-box:whitespace-normal in-dialog-box:[overflow-wrap:anywhere]",
     rules: "text-[10px] text-gray-300 whitespace-pre-wrap leading-tight overflow-hidden",
     rulesSymbolSize: "xs",
   },
