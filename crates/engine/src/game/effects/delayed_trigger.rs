@@ -1167,10 +1167,7 @@ pub fn resolve(
     // look that kept none — Arthur, Marigold Knight).
     // Runs before the chosen-player stamp below: the inherit gate reads
     // `targets.is_empty()`, so the pushed carrier must not be visible yet.
-    if ability.targets.is_empty()
-        && ability.parent_target_missing_reason.is_some()
-        && ability.context.forwarded_result_context.is_none()
-    {
+    if ability.parent_target_is_absent() && ability.context.forwarded_result_context.is_none() {
         super::inherit_missing_parent_referent(&mut delayed_ability, ability);
     }
     // CR 603.7a + CR 608.2c: carry the `ChosenPlayer`-resolved id into the

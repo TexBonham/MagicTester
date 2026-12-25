@@ -2162,7 +2162,8 @@ pub(crate) fn resolved_targets_with(
 /// Tiers, in order:
 ///   1. `context.forwarded_result_context` — a forward-result producer is the most recent
 ///      antecedent. `Some([])` there is a real zero-result and must not fall through.
-///   2. CR 608.2b: an illegally emptied announcement remains authoritative;
+///   2. CR 608.2b: an illegally emptied announcement remains authoritative, and
+///      so does a card that was not produced (CR 609.3);
 ///      otherwise this node's propagated binding at a coin boundary applies.
 ///      Independently declared outcomes cannot publish into siblings.
 ///   3. The ordinary resolving-root lexical chain, excluding coin outcomes.
@@ -2187,7 +2188,7 @@ pub(crate) fn parent_chain_referents(
     }
     // CR 608.2b: carried absence precedes lexical/root fallback. Forwarded
     // results above remain the newer antecedent, including a completed empty one.
-    if ability.has_authoritative_empty_binding() {
+    if ability.parent_target_is_absent() {
         return Some(Vec::new());
     }
     let root = resolving_root_ability(state, ability);
@@ -3774,12 +3775,8 @@ fn parent_target_refs_from_spell_cast_event(state: &GameState) -> Option<Vec<Tar
 /// attack batch, then the triggering spell's object targets, then the event
 /// referent; failing those (and always for `None`), the ability's own source.
 /// `None` when `filter` is not such an anaphor.
-///
-/// CR 608.2c + CR 609.3: `ParentTarget` infers nothing when an earlier
-/// instruction was to produce "that card" and produced none (a look that kept no
-/// card, an empty choice, a failed search:
-/// `ResolvedAbility::parent_target_missing_reason`). The reference is bound to
-/// that absent card, so neither the event nor the source stands in for it.
+/// `ParentTarget` infers nothing where it is bound to nothing
+/// (`ResolvedAbility::parent_target_is_absent`).
 fn inferred_anaphor_referents(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -3792,7 +3789,7 @@ fn inferred_anaphor_referents(
         return None;
     }
     if matches!(filter, TargetFilter::ParentTarget) {
-        if ability.parent_target_missing_reason.is_some() {
+        if ability.parent_target_is_absent() {
             return Some(Vec::new());
         }
         if let Some(targets) = parent_target_refs_from_attack_trigger_context(state) {
