@@ -20957,6 +20957,7 @@ pub(crate) fn pending_entry_named_choice_is_live(state: &GameState) -> bool {
 /// prompt is its own optional payment ("As this enters, you may pay 3 life. If
 /// you don't, it enters tapped"). Answer 0 pays and answer 1 declines, as for
 /// every optional replacement.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn pending_entry_optional_payment(state: &GameState) -> Option<ObjectId> {
     let WaitingFor::ReplacementChoice { .. } = &state.waiting_for else {
         return None;
