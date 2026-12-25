@@ -87,7 +87,7 @@ export function searchedZoneBadge(data: SearchChoice["data"], zone: Zone, t: TFu
 }
 
 export function searchChoiceSubtitle(data: SearchChoice["data"], t: TFunction<"game">): string {
-  if (data.cards.length === 0) return t("cardChoice.search.nothingFits");
+  if (data.count === 0) return t("cardChoice.search.nothingFits");
 
   const constraint = data.constraint;
   const allowsPartialFind = searchChoiceAllowsPartialFind(data);

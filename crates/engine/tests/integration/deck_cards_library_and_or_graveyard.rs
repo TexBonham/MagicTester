@@ -18,8 +18,8 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
-    activate_until, cast, cast_until, library, mana_pool, pass_until, power_toughness, reloaded,
-    settle, settle_until, tap_for_mana, tapped, zone, Answers, Table,
+    activate, activate_until, cast, cast_until, library, mana_pool, pass_until, power_toughness,
+    reloaded, settle, settle_until, tap_for_mana, tapped, zone, Answers, Table,
 };
 
 const OPEN: GameAction = GameAction::DecideOptionalEffect { accept: true };
@@ -675,6 +675,8 @@ struct Board {
     their_bear: ObjectId,
     /// Tapped.
     their_elves: ObjectId,
+    /// 6/6.
+    their_dreadmaw: ObjectId,
     /// The card itself.
     played: ObjectId,
 }
@@ -779,6 +781,33 @@ const SHORT: &[Short] = &[
         targets: no_targets,
         rest: |runner, board| creature(runner, board, (4, 4), &[]),
     },
+    Short {
+        name: "Garruk's Warsteed",
+        finds: "Garruk, Savage Herald",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (3, 5), &[KeywordKind::Vigilance]),
+    },
+    Short {
+        name: "Teferi's Wavecaster",
+        finds: "Teferi, Timeless Voyager",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (3, 3), &[KeywordKind::Flash]),
+    },
+    Short {
+        name: "Tower Winder",
+        finds: "Command Tower",
+        targets: no_targets,
+        rest: |runner, board| {
+            let keywords = [KeywordKind::Reach, KeywordKind::Deathtouch];
+            creature(runner, board, (1, 1), &keywords);
+        },
+    },
+    Short {
+        name: "Yanling's Harbinger",
+        finds: "Mu Yanling, Celestial Wind",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (2, 4), &[KeywordKind::Flying]),
+    },
     // "Creatures you control get +1/+1."
     Short {
         name: "Gideon's Resolve",
@@ -799,6 +828,19 @@ const SHORT: &[Short] = &[
                 assert_eq!(mana_pool(&runner, P0)[&colour], before + 1);
                 assert!(tapped(&runner, board.played));
             }
+        },
+    },
+    // "Equipped creature gets +2/+0 and has trample. Equip {2}"
+    Short {
+        name: "Raven Clan War-Axe",
+        finds: "Eivor, Battle-Ready",
+        targets: no_targets,
+        rest: |runner, board| {
+            let mut answers = Answers::targeting(&[board.own_bear]);
+            activate(runner, board.played, 0, &mut answers);
+            assert_eq!(sizes(runner, board), [(4, 2), (2, 2)]);
+            let bear = &runner.state().objects[&board.own_bear];
+            assert!(bear.has_keyword_kind(KeywordKind::Trample));
         },
     },
     // "Destroy target creature. Angrath's Fury deals 3 damage to target player or planeswalker."
@@ -842,7 +884,39 @@ const SHORT: &[Short] = &[
             assert_eq!(bears.map(|bear| zone(runner, bear)), [Zone::Hand; 2]);
         },
     },
+    // As Grasping Current.
+    Short {
+        name: "Jace's Ruse",
+        finds: "Jace, Arcane Strategist",
+        targets: both_bears,
+        rest: |runner, board| {
+            let bears = [board.own_bear, board.their_bear];
+            assert_eq!(bears.map(|bear| zone(runner, bear)), [Zone::Hand; 2]);
+        },
+    },
+    Short {
+        name: "Rhythmic Water Vortex",
+        finds: "Mu Yanling",
+        targets: both_bears,
+        rest: |runner, board| {
+            let bears = [board.own_bear, board.their_bear];
+            assert_eq!(bears.map(|bear| zone(runner, bear)), [Zone::Hand; 2]);
+        },
+    },
+    // "Liberating Combustion deals 6 damage to target creature."
+    Short {
+        name: "Liberating Combustion",
+        finds: "Chandra, Pyrogenius",
+        targets: |board| vec![TargetRef::Object(board.their_dreadmaw)],
+        rest: |runner, board| assert_eq!(zone(runner, board.their_dreadmaw), Zone::Graveyard),
+    },
     // "Destroy target creature."
+    Short {
+        name: "Tezzeret's Betrayal",
+        finds: "Tezzeret, Master of Metal",
+        targets: their_bear,
+        rest: |runner, board| assert_eq!(zone(runner, board.their_bear), Zone::Graveyard),
+    },
     Short {
         name: "Liliana's Scorn",
         finds: "Liliana, Death Mage",
@@ -867,6 +941,13 @@ const SHORT: &[Short] = &[
         targets: their_bear,
         rest: |runner, board| assert_eq!(zone(runner, board.their_bear), Zone::Hand),
     },
+    // "Target opponent loses 4 life."
+    Short {
+        name: "Vraska's Scorn",
+        finds: "Vraska, Scheming Gorgon",
+        targets: |_| vec![TargetRef::Player(P1)],
+        rest: |runner, _| assert_eq!(life(runner, P1), 16),
+    },
     // "Destroy target creature. You gain life equal to its toughness."
     Short {
         name: "Vraska's Stoneglare",
@@ -890,6 +971,7 @@ fn the_short_cards_of_the_class_play_as_they_read() {
                 own_bear: table.battlefield(P0, "Grizzly Bears"),
                 their_bear: table.battlefield(P1, "Grizzly Bears"),
                 their_elves: table.battlefield(P1, "Llanowar Elves"),
+                their_dreadmaw: table.battlefield(P1, "Colossal Dreadmaw"),
                 played,
             };
             for player in [P0, P1] {
