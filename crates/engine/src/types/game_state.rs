@@ -52642,6 +52642,10 @@ impl GameState {
         creating_ability: Option<&ResolvedAbility>,
     ) -> Option<u64> {
         debug_assert!(creating_ability.is_none_or(|ability| ability.source_id == source_id));
+        let mut modifications = modifications;
+        if !crate::game::layers::drop_denied_keyword_grants(self, &affected, &mut modifications) {
+            return None;
+        }
         self.transient_effect_begins(
             source_id,
             controller,

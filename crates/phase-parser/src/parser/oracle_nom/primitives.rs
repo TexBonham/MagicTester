@@ -15,7 +15,7 @@ use crate::parser::oracle_ir::ast::AnaphorNumber;
 use crate::types::ability::{AbilityTag, AggregateFunction, ObjectProperty, PtValue};
 use crate::types::card_type::CoreType;
 use crate::types::counter::{CounterType, KEYWORD_COUNTERS};
-use crate::types::keywords::KeywordKind;
+use crate::types::keywords::{Keyword, KeywordKind};
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::player::PlayerCounterKind;
 
@@ -805,6 +805,11 @@ pub fn parse_keyword_name(input: &str) -> OracleResult<'_, &str> {
         input,
         nom::error::ErrorKind::Fail,
     )))
+}
+
+/// [`parse_keyword_name`], as the typed keyword it names.
+pub(crate) fn parse_named_keyword(input: &str) -> OracleResult<'_, Keyword> {
+    map_res(parse_keyword_name, |name| name.parse::<Keyword>()).parse(input)
 }
 
 /// CR 702.43a: keyword names whose keyword defines a triggered ability that

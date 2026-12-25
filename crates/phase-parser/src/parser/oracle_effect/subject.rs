@@ -48,7 +48,7 @@ use super::super::oracle_static::{
     cant_block_object_mode, classify_block_exception, parse_additive_type_clause_modifications,
     parse_block_object_filter, parse_cant_attack_defended_scope_nom,
     parse_cant_be_activated_exemption_in_text, parse_chosen_qualifier_subject,
-    parse_continuous_modifications, parse_continuous_subject_filter,
+    parse_continuous_modifications, parse_continuous_subject_filter, parse_denied_keywords,
     parse_replacement_type_with_quoted_ability, parse_static_line, parse_static_line_multi,
     parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
 };
@@ -6711,10 +6711,19 @@ fn build_continuous_clause(
         });
     }
 
-    let modifications = parse_continuous_modifications(predicate_text);
+    let mut modifications = parse_continuous_modifications(predicate_text);
     if modifications.is_empty() {
         return None;
     }
+    // CR 613.1f: "... and can't have hexproof or shroud" (Arcane Lighthouse). The
+    // objects this effect applies to carry the denial as long as the effect lasts.
+    modifications.extend(
+        parse_denied_keywords(&predicate_text.to_lowercase())
+            .into_iter()
+            .map(|keyword| ContinuousModification::AddStaticMode {
+                mode: StaticMode::CantHaveKeyword { keyword },
+            }),
+    );
 
     let affected = static_affected_for_application(&application);
 

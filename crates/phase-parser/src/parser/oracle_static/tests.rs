@@ -5079,6 +5079,35 @@ fn static_archetype_cant_have_keyword() {
     );
 }
 
+/// CR 613.1f: every keyword of the "can't have" clause is denied, in both printed
+/// forms, and no keyword that only another clause names.
+#[test]
+fn denied_keywords_are_read_from_the_cant_have_clause() {
+    let cases: [(&str, &[Keyword]); 6] = [
+        (
+            "lose flying and can't have or gain flying.",
+            &[Keyword::Flying],
+        ),
+        (
+            "lose hexproof and shroud and can't have hexproof or shroud",
+            &[Keyword::Hexproof, Keyword::Shroud],
+        ),
+        (
+            "can't have flying, first strike, or trample",
+            &[Keyword::Flying, Keyword::FirstStrike, Keyword::Trample],
+        ),
+        (
+            "lose flying and can't have or gain trample",
+            &[Keyword::Trample],
+        ),
+        ("can't have counters put on them", &[]),
+        ("lose hexproof and gain haste", &[]),
+    ];
+    for (text, denied) in cases {
+        assert_eq!(parse_denied_keywords(text), denied, "{text}");
+    }
+}
+
 #[test]
 fn static_cant_be_blocked_by_power_le() {
     // CR 509.1b: Questing Beast — can't be blocked by creatures with power 2 or less

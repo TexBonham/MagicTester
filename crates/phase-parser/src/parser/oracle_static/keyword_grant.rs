@@ -1759,33 +1759,15 @@ pub(super) fn parse_continuous_modifications_for(
     }
 
     // CR 702: Guard "can't have or gain [keyword]" from extract_keyword_clause —
-    // "have" inside "can't have" must NOT produce AddKeyword.
-    if nom_primitives::scan_contains(&unquoted_lower, "can't have")
-        || nom_primitives::scan_contains(&unquoted_lower, "can't have or gain")
-    {
-        // Parse the keyword from "can't have or gain [keyword]" / "can't have [keyword]"
-        // allow-noncombinator: punctuation cleanup after parser dispatch, not dispatch itself.
-        let stripped_lower = unquoted_lower.strip_suffix('.').unwrap_or(&unquoted_lower); // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
-        let cant_text = if let Ok((_, (_, after))) =
-            nom_primitives::split_once_on(stripped_lower, "can't have or gain ")
-        {
-            Some(after)
-        } else if let Ok((_, (_, after))) =
-            nom_primitives::split_once_on(stripped_lower, "can't have ")
-        {
-            Some(after)
-        } else {
-            None
-        };
-        if let Some(kw_text) = cant_text {
-            if let Some(kw) = map_keyword(kw_text.trim().trim_end_matches('.')) {
-                modifications.push(ContinuousModification::RemoveKeyword {
-                    keyword: kw.clone(),
-                });
-                // Note: CantHaveKeyword is a StaticMode variant, not a ContinuousModification.
-                // It will be handled at the static definition level.
-            }
-        }
+    // "have" inside "can't have" must NOT produce AddKeyword. The denial itself is
+    // a `StaticMode` (`parse_denied_keywords`), which each caller adds in its form:
+    // a static ability as a sibling definition, a resolving effect as a grant.
+    if nom_primitives::scan_contains(&unquoted_lower, "can't have") {
+        modifications.extend(
+            super::parse_denied_keywords(&unquoted_lower)
+                .into_iter()
+                .map(|keyword| ContinuousModification::RemoveKeyword { keyword }),
+        );
     } else if let Some(keyword_text) = extract_keyword_clause(&unquoted_text) {
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             push_grant_clause_modifications(

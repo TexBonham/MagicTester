@@ -10810,54 +10810,105 @@ fn apply_combat_assignment_rule_effects_filtered(
 }
 
 /// CR 613.1f: Layer 6 applies "effects that say an object can't have an ability."
-/// `StaticMode::CantHaveKeyword { keyword }` (Theros Archetype cycle, Arcane
-/// Lighthouse: "... can't have or gain [keyword]") denies the keyword to its
-/// affected objects. This is run AFTER all keyword grants/removals are applied,
-/// so the denial wins regardless of grant timestamp — the rules-correct "can't
-/// have" outcome (a concurrent anthem can't restore a denied keyword).
+/// This is run AFTER all keyword grants/removals are applied, so the denial wins
+/// regardless of grant timestamp — the rules-correct "can't have" outcome (a
+/// concurrent anthem can't restore a denied keyword).
 fn apply_cant_have_keyword_denials(
     state: &mut GameState,
     restrict_to: Option<&BTreeSet<ObjectId>>,
 ) {
-    // Collect (affected object, denied keyword) pairs under an immutable borrow,
-    // then strip — avoids a borrow conflict with the per-object mutation.
+    for (id, keyword) in keyword_denials(state, restrict_to) {
+        if let Some(obj) = state.objects.get_mut(&id) {
+            remove_keyword(obj, &keyword);
+        }
+    }
+}
+
+/// CR 113.10b + CR 613.1f: the object loses every instance of the keyword, with the
+/// triggers that the keyword brought.
+fn remove_keyword(obj: &mut GameObject, keyword: &Keyword) {
+    obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, keyword));
+    obj.trigger_definitions.retain(|entry| {
+        !KeywordTriggerInstaller::trigger_matches_keyword_kind(entry.definition(), keyword)
+    });
+}
+
+/// CR 613.1f: each permanent that can't have a keyword, with that keyword: every
+/// functioning `StaticMode::CantHaveKeyword { keyword }` and the objects it affects. A
+/// permanent's own static ability names a group (the Theros Archetypes); a resolved
+/// effect's denial (Arcane Lighthouse) is carried by each object it hit, and names only
+/// that object.
+fn keyword_denials(
+    state: &GameState,
+    restrict_to: Option<&BTreeSet<ObjectId>>,
+) -> Vec<(ObjectId, Keyword)> {
     let mut denials: Vec<(ObjectId, Keyword)> = Vec::new();
     for (source, def) in super::functioning_abilities::battlefield_functioning_statics(state) {
         let StaticMode::CantHaveKeyword { keyword } = &def.mode else {
             continue;
         };
-        let ctx = FilterContext::from_source(state, source.id);
-        for id in super::targeting::zone_object_ids(state, crate::types::zones::Zone::Battlefield) {
-            if restrict_to.is_some_and(|ids| !ids.contains(&id)) {
-                continue;
-            }
+        let candidates = match def.affected.as_ref() {
             // CR 604.1: a static with no `affected` filter is intrinsically SelfRef.
-            let affected = match def.affected.as_ref() {
-                None => id == source.id,
-                Some(filter) => matches_target_filter(state, id, filter, &ctx),
-            };
-            if !affected {
-                continue;
+            None | Some(TargetFilter::SelfRef) => vec![source.id],
+            Some(filter) => {
+                let ctx = FilterContext::from_source(state, source.id);
+                super::targeting::zone_object_ids(state, crate::types::zones::Zone::Battlefield)
+                    .into_iter()
+                    .filter(|&id| restrict_to.is_none_or(|ids| ids.contains(&id)))
+                    .filter(|&id| matches_target_filter(state, id, filter, &ctx))
+                    .collect()
             }
-            if let Some(condition) = def.condition.as_ref() {
-                if !evaluate_condition_with_recipient(
-                    state,
-                    condition,
-                    source.controller,
-                    source.id,
-                    id,
-                ) {
-                    continue;
-                }
-            }
-            denials.push((id, keyword.clone()));
-        }
+        };
+        denials.extend(
+            candidates
+                .into_iter()
+                .filter(|id| restrict_to.is_none_or(|ids| ids.contains(id)))
+                .filter(|&id| {
+                    def.condition.as_ref().is_none_or(|condition| {
+                        evaluate_condition_with_recipient(
+                            state,
+                            condition,
+                            source.controller,
+                            source.id,
+                            id,
+                        )
+                    })
+                })
+                .map(|id| (id, keyword.clone())),
+        );
     }
-    for (id, keyword) in denials {
-        if let Some(obj) = state.objects.get_mut(&id) {
-            obj.retain_keywords(|k| k != &keyword);
-        }
+    denials
+}
+
+/// CR 113.11: "It's also impossible for an effect ... to add [a denied] ability to the
+/// object." A resolving effect that would give one permanent a keyword it can't have
+/// never gives it, not even once the denial has ended; its other parts apply. Drops those
+/// grants, and answers `false` when nothing of the effect is left.
+///
+/// Every resolved grant to a group binds each object on its own
+/// (`effect::bind_transient_effect`), so one object is all there is to ask about.
+pub(crate) fn drop_denied_keyword_grants(
+    state: &GameState,
+    affected: &TargetFilter,
+    modifications: &mut Vec<ContinuousModification>,
+) -> bool {
+    let grants_keyword = |modification: &ContinuousModification| {
+        matches!(modification, ContinuousModification::AddKeyword { .. })
+    };
+    let TargetFilter::SpecificObject { id } = affected else {
+        return true;
+    };
+    if !modifications.iter().any(grants_keyword) {
+        return true;
     }
+    let denials = keyword_denials(state, Some(&BTreeSet::from([*id])));
+    modifications.retain(|modification| {
+        !matches!(modification, ContinuousModification::AddKeyword { keyword }
+        if denials.iter().any(|(_, denied)| {
+            super::keywords::keyword_matches_removal(keyword, denied)
+        }))
+    });
+    !modifications.is_empty()
 }
 
 /// CR 613.1f + CR 613.11: Layer 6 can grant a static to an object that had no
@@ -14462,15 +14513,7 @@ fn apply_continuous_effect_filtered(
             // CR 113.10b + CR 613.1f: remove all instances in the ability layer.
             // Generic removal keeps same-variant scope, extended to the full
             // hexproof family by CR 702.11e. Chosen-keyword loss below stays exact.
-            ContinuousModification::RemoveKeyword { keyword } => {
-                obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, keyword));
-                obj.trigger_definitions.retain(|entry| {
-                    !KeywordTriggerInstaller::trigger_matches_keyword_kind(
-                        entry.definition(),
-                        keyword,
-                    )
-                });
-            }
+            ContinuousModification::RemoveKeyword { keyword } => remove_keyword(obj, keyword),
             // CR 608.2d + CR 613.1f + CR 702.14: Strip the *exact* keyword
             // chosen at resolution time (read off the source's
             // `chosen_attributes` above). Unlike the generic `RemoveKeyword`
