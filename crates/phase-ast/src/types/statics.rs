@@ -1010,12 +1010,19 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
     }
 }
 
-/// CR 601.2f: Whether a static-imposed additional cost applies to spell casting.
+/// CR 601.2f: What a static-imposed additional cost is paid for.
 /// Distinct from [`CostModifyMode`], which only adjusts the mana component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AdditionalCostTaxAction {
     /// "... cost an additional N life to cast."
     Cast,
+    /// CR 602.2b: "[Mana] abilities of ... cost an additional N life to activate."
+    /// The [`StaticDefinition::affected`] filter names the permanents, `kind`
+    /// which of their activated abilities. The layer pass adds the cost to theirs
+    /// (`layers::apply_additional_activation_costs`).
+    ///
+    /// [`StaticDefinition::affected`]: super::ability::StaticDefinition::affected
+    Activate { kind: ActivatedAbilityKind },
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -1508,7 +1515,8 @@ pub enum StaticMode {
     /// spells matching `spell_filter`. Distinct from [`StaticMode::ModifyCost`],
     /// which adjusts only the mana component. Terror of the Peaks class:
     /// "Spells your opponents cast that target this creature cost an additional
-    /// 3 life to cast."
+    /// 3 life to cast." With [`AdditionalCostTaxAction::Activate`] the cost is one
+    /// of activated abilities (Thran Portal) and there is no `spell_filter`.
     ImposeAdditionalCost {
         cost: super::ability::AbilityCost,
         spell_filter: Option<TargetFilter>,
@@ -3722,6 +3730,9 @@ impl fmt::Display for StaticMode {
             },
             StaticMode::ImposeAdditionalCost { action, .. } => match action {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
+                AdditionalCostTaxAction::Activate { .. } => {
+                    write!(f, "ImposeAdditionalActivationCost")
+                }
             },
             StaticMode::ReduceAbilityCost {
                 mode,

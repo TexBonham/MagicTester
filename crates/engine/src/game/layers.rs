@@ -70,7 +70,7 @@ use crate::types::layers::{
 };
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
-use crate::types::statics::StaticMode;
+use crate::types::statics::{AdditionalCostTaxAction, StaticMode, StaticModeKind};
 use crate::types::zones::Zone;
 
 #[derive(Debug, Clone)]
@@ -4552,6 +4552,7 @@ fn finish_layer_evaluation(
     // characteristics are determined. These flags feed CR 510.1 combat damage
     // assignment and must observe final post-layer characteristics.
     apply_combat_assignment_rule_effects(state);
+    apply_additional_activation_costs(state, None);
     super::exile_links::latch_new_controllers(state, &prev_controllers);
 
     // CR 302.6: Re-apply summoning sickness for any permanent whose effective
@@ -7324,6 +7325,15 @@ fn active_effects_force_incremental_escalation(
             }) {
                 return true;
             }
+            // CR 613.11: a provider that this pass doesn't reset holds its abilities
+            // with the additional costs of the last pass, which the grant must not
+            // copy (`apply_additional_activation_costs`).
+            if super::functioning_abilities::static_kind_present(
+                state,
+                StaticModeKind::ImposeAdditionalCost,
+            ) {
+                return true;
+            }
         }
         let (magnitude_sensitive, affected_sensitive) = effect_population_reads(e);
         if !magnitude_sensitive && !affected_sensitive {
@@ -7564,6 +7574,19 @@ fn entered_object_blocks_incremental(
     //     lord, type-changer, etc.): a full pass is required so its effect
     //     reaches every pre-existing recipient.
     if !active_continuous_effects_from_static_source(state, obj).is_empty() {
+        return true;
+    }
+    //     The same for a static that adds a cost to the abilities of other
+    //     permanents (`apply_additional_activation_costs`).
+    if obj.static_definitions.iter_all().any(|def| {
+        matches!(
+            def.mode,
+            StaticMode::ImposeAdditionalCost {
+                action: AdditionalCostTaxAction::Activate { .. },
+                ..
+            }
+        ) && !matches!(def.affected, None | Some(TargetFilter::SelfRef))
+    }) {
         return true;
     }
     // (2) CDA static: a characteristic-defining static defines the object's own
@@ -8261,8 +8284,10 @@ fn apply_layers_incremental(
         return;
     }
 
-    // CR 613.11: Combat-assignment rule effects, restricted to recipient objects.
+    // CR 613.11: Combat-assignment rule effects and additional costs of abilities,
+    // restricted to recipient objects.
     apply_combat_assignment_rule_effects_filtered(state, Some(&recipient_ids));
+    apply_additional_activation_costs(state, Some(&recipient_ids));
 
     // Rebuild the TriggerIndex so the next event scan
     // sees the entered objects' (and any granted) trigger sets.
@@ -10823,36 +10848,97 @@ fn apply_cant_have_keyword_denials(
         let StaticMode::CantHaveKeyword { keyword } = &def.mode else {
             continue;
         };
-        let ctx = FilterContext::from_source(state, source.id);
-        for id in super::targeting::zone_object_ids(state, crate::types::zones::Zone::Battlefield) {
-            if restrict_to.is_some_and(|ids| !ids.contains(&id)) {
-                continue;
-            }
-            // CR 604.1: a static with no `affected` filter is intrinsically SelfRef.
-            let affected = match def.affected.as_ref() {
-                None => id == source.id,
-                Some(filter) => matches_target_filter(state, id, filter, &ctx),
-            };
-            if !affected {
-                continue;
-            }
-            if let Some(condition) = def.condition.as_ref() {
-                if !evaluate_condition_with_recipient(
+        denials.extend(
+            permanents_affected_by(state, source, def, restrict_to)
+                .into_iter()
+                .map(|id| (id, keyword.clone())),
+        );
+    }
+    for (id, keyword) in denials {
+        if let Some(obj) = state.objects.get_mut(&id) {
+            obj.retain_keywords(|k| k != &keyword);
+        }
+    }
+}
+
+/// The permanents, those of `restrict_to` if it is given, that the static `def` of
+/// `source` applies to now.
+fn permanents_affected_by(
+    state: &GameState,
+    source: &GameObject,
+    def: &StaticDefinition,
+    restrict_to: Option<&BTreeSet<ObjectId>>,
+) -> Vec<ObjectId> {
+    let ctx = FilterContext::from_source(state, source.id);
+    super::targeting::zone_object_ids(state, Zone::Battlefield)
+        .into_iter()
+        .filter(|id| restrict_to.is_none_or(|ids| ids.contains(id)))
+        // CR 604.1: a static with no `affected` filter is intrinsically SelfRef.
+        .filter(|&id| match def.affected.as_ref() {
+            None => id == source.id,
+            Some(filter) => matches_target_filter(state, id, filter, &ctx),
+        })
+        .filter(|&id| {
+            def.condition.as_ref().is_none_or(|condition| {
+                evaluate_condition_with_recipient(
                     state,
                     condition,
                     source.controller,
                     source.id,
                     id,
-                ) {
-                    continue;
-                }
-            }
-            denials.push((id, keyword.clone()));
-        }
+                )
+            })
+        })
+        .collect()
+}
+
+/// CR 613.11 + CR 601.2f: add the additional costs that statics impose on activating
+/// abilities ([`AdditionalCostTaxAction::Activate`], Thran Portal) to the
+/// abilities of the permanents they name. From here on such a cost is a part of the
+/// ability's cost, so whatever plans, offers or pays the ability knows it.
+///
+/// Comes after the layers, when every permanent has all its abilities; an effect that
+/// gives another object the same abilities (layer 6) gives them without this cost.
+/// The next pass starts from the base abilities again.
+fn apply_additional_activation_costs(
+    state: &mut GameState,
+    restrict_to: Option<&BTreeSet<ObjectId>>,
+) {
+    let mut imposed: Vec<(ObjectId, ActivatedAbilityKind, AbilityCost)> = Vec::new();
+    for (source, def) in super::functioning_abilities::battlefield_functioning_statics(state) {
+        let StaticMode::ImposeAdditionalCost {
+            cost,
+            action: AdditionalCostTaxAction::Activate { kind },
+            ..
+        } = &def.mode
+        else {
+            continue;
+        };
+        imposed.extend(
+            permanents_affected_by(state, source, def, restrict_to)
+                .into_iter()
+                .map(|id| (id, *kind, cost.clone())),
+        );
     }
-    for (id, keyword) in denials {
-        if let Some(obj) = state.objects.get_mut(&id) {
-            obj.retain_keywords(|k| k != &keyword);
+    for (id, kind, cost) in imposed {
+        let Some(obj) = state.objects.get_mut(&id) else {
+            continue;
+        };
+        let is_named = |ability: &AbilityDefinition| {
+            ability.kind == AbilityKind::Activated
+                && ActivatedAbilityKind::of_definition(ability) == kind
+        };
+        if !obj.abilities.iter().any(is_named) {
+            continue;
+        }
+        for ability in Arc::make_mut(&mut obj.abilities)
+            .iter_mut()
+            .filter(|ability| is_named(ability))
+        {
+            ability.cost = Some(match ability.cost.take() {
+                Some(own) => own.with_additional(cost.clone()),
+                None => cost.clone(),
+            });
         }
     }
 }
@@ -41453,5 +41539,109 @@ mod parser_oracle_static_tests {
          comes from the unenforceable marker, not from `CanAttackWithDefender` \
          being unsupported in the registry"
         );
+    }
+}
+
+/// Costs that a static imposes on the abilities of other permanents. No printed card has
+/// one that the parser reads (the nearest is Brutal Suppression), so these are
+/// built by hand. Thran Portal, which names itself only, is played in
+/// `tests/integration/deck_cards_thran_portal.rs`.
+#[cfg(test)]
+mod additional_activation_cost_tests {
+    use super::*;
+    use crate::game::scenario::{GameScenario, P0};
+    use crate::types::ability::ControllerRef;
+    use crate::types::mana::ManaColor;
+
+    /// `definition` enters after the board has been settled.
+    fn enters(state: &mut GameState, source: ObjectId, definition: StaticDefinition) {
+        let object = state.objects.get_mut(&source).expect("the source");
+        object.base_static_definitions = Arc::new(vec![definition.clone()]);
+        object.static_definitions = vec![definition].into();
+        state.layers_dirty = LayersDirty::EnteredObjects([source].into());
+        flush_layers(state);
+    }
+
+    fn mana_costs(state: &GameState, id: ObjectId) -> Vec<Option<AbilityCost>> {
+        let abilities = state.objects[&id].abilities.iter();
+        abilities.map(|ability| ability.cost.clone()).collect()
+    }
+
+    fn a_life_for_mana_of(affected: TargetFilter) -> StaticDefinition {
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost: AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: 1 },
+            },
+            spell_filter: None,
+            action: AdditionalCostTaxAction::Activate {
+                kind: ActivatedAbilityKind::Mana,
+            },
+        })
+        .affected(affected)
+    }
+
+    fn tap_and_a_life() -> AbilityCost {
+        AbilityCost::Tap.with_additional(AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed { value: 1 },
+        })
+    }
+
+    /// The lands that are there already cost the life as soon as the source is, and
+    /// they cost it once, however often the layers are derived.
+    #[test]
+    fn a_cost_for_all_lands_reaches_those_that_were_there_before() {
+        let mut scenario = GameScenario::new();
+        let forest = scenario.add_basic_land(P0, ManaColor::Green);
+        let elf = scenario.add_vanilla(P0, 1, 1);
+        let source = scenario.add_vanilla(P0, 1, 1);
+        let mut runner = scenario.build();
+        let state = runner.state_mut();
+        state.layers_dirty.mark_full();
+        flush_layers(state);
+        assert_eq!(mana_costs(state, forest), [Some(AbilityCost::Tap)]);
+
+        let lands = TargetFilter::Typed(TypedFilter::land());
+        enters(state, source, a_life_for_mana_of(lands));
+        assert_eq!(mana_costs(state, forest), [Some(tap_and_a_life())]);
+        assert!(mana_costs(state, elf).is_empty());
+
+        state.layers_dirty.mark_full();
+        flush_layers(state);
+        assert_eq!(mana_costs(state, forest), [Some(tap_and_a_life())]);
+    }
+
+    /// A creature that enters with the abilities of all lands has them without the
+    /// cost, which belongs to the lands, although their abilities carry it by then.
+    #[test]
+    fn abilities_given_to_another_permanent_leave_the_cost_behind() {
+        let mut scenario = GameScenario::new();
+        let forest = scenario.add_basic_land(P0, ManaColor::Green);
+        let host = scenario.add_vanilla(P0, 1, 1);
+        let entrant = scenario.add_vanilla(P0, 1, 1);
+        let mut runner = scenario.build();
+        let state = runner.state_mut();
+        let object = state.objects.get_mut(&forest).expect("the Forest");
+        let own = a_life_for_mana_of(TargetFilter::SelfRef);
+        object.base_static_definitions = Arc::new(vec![own.clone()]);
+        object.static_definitions = vec![own].into();
+        let yours = TypedFilter::creature().controller(ControllerRef::You);
+        let gives = StaticDefinition::continuous()
+            .affected(TargetFilter::Typed(yours))
+            .modifications(vec![ContinuousModification::GrantAllActivatedAbilitiesOf {
+                source: TargetFilter::Typed(TypedFilter::land()),
+                cap: None,
+                kind: None,
+            }]);
+        let object = state.objects.get_mut(&host).expect("the host");
+        object.base_static_definitions = Arc::new(vec![gives.clone()]);
+        object.static_definitions = vec![gives].into();
+        state.layers_dirty.mark_full();
+        flush_layers(state);
+        assert_eq!(mana_costs(state, forest), [Some(tap_and_a_life())]);
+
+        state.layers_dirty = LayersDirty::EnteredObjects([entrant].into());
+        flush_layers(state);
+        assert_eq!(mana_costs(state, forest), [Some(tap_and_a_life())]);
+        assert_eq!(mana_costs(state, entrant), [Some(AbilityCost::Tap)]);
     }
 }

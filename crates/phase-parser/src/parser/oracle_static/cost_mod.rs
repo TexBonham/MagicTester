@@ -262,6 +262,57 @@ pub(crate) fn parse_ability_source_subject(subject: &str) -> OracleResult<'_, Ta
     Ok((remainder, source))
 }
 
+/// CR 118.8 + CR 602.2b + CR 605.1a: "Mana abilities of <permanents> cost an
+/// additional N life to activate." (Thran Portal): the permanents and the life. Input
+/// is lowercase and has to be the whole line.
+fn parse_mana_ability_life_cost(i: &str) -> OracleResult<'_, (TargetFilter, u32)> {
+    let (i, subject) = nom::sequence::delimited(
+        tag("mana abilities of "),
+        take_until(" cost an additional "),
+        tag(" cost an additional "),
+    )
+    .parse(i)?;
+    let (_, permanents) = all_consuming(alt((
+        nom_target::parse_self_reference,
+        parse_ability_source_subject,
+    )))
+    .parse(subject)?;
+    let (i, life) = all_consuming(terminated(
+        nom_primitives::parse_number,
+        (tag(" life to activate"), opt(tag("."))),
+    ))
+    .parse(i)?;
+    Ok((i, (permanents, life)))
+}
+
+pub(crate) fn is_mana_ability_life_cost_static(lower: &str) -> bool {
+    parse_mana_ability_life_cost(lower).is_ok()
+}
+
+/// The static of [`parse_mana_ability_life_cost`]. The other lines of this shape stay
+/// unread: an additional [+1] (Carth the Lion) and an additional "Sacrifice a ..."
+/// (Brutal Suppression, Drought) have no payment in the engine yet.
+pub(crate) fn parse_mana_ability_life_cost_static(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (_, (permanents, life)) = parse_mana_ability_life_cost(tp.lower).ok()?;
+    let amount = QuantityExpr::Fixed {
+        value: i32::try_from(life).ok()?,
+    };
+    Some(
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost: AbilityCost::PayLife { amount },
+            spell_filter: None,
+            action: AdditionalCostTaxAction::Activate {
+                kind: ActivatedAbilityKind::Mana,
+            },
+        })
+        .affected(permanents)
+        .description(text.to_string()),
+    )
+}
+
 pub(crate) fn parse_activated_cost_reduction_minimum_mana(lower: &str) -> Option<u32> {
     preceded(
         take_until::<_, _, OracleError<'_>>("this effect can't reduce the mana in "),

@@ -1210,6 +1210,9 @@ pub(crate) fn parse_static_line_inner(
             return Some(def);
         }
     }
+    if let Some(def) = parse_mana_ability_life_cost_static(&tp, &text) {
+        return Some(def);
+    }
 
     if let Some(mode) = parse_max_combat_creatures_static(&lower) {
         return Some(StaticDefinition::new(mode).description(text.to_string()));

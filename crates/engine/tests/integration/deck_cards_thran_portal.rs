@@ -8,8 +8,10 @@
 
 use engine::ai_support::{legal_actions, legal_actions_full};
 use engine::database::card_db::CardDatabase;
+use engine::game::layers::flush_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::zones::move_to_zone;
 use engine::types::ability::{BasicLandType, ChosenAttribute};
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
@@ -33,17 +35,16 @@ struct Game {
 fn game(db: &CardDatabase, player: PlayerId, battlefield: &[&str], hand: &[&str]) -> Game {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let mut chosen = Vec::new();
+    let mut portals: Vec<(ObjectId, BasicLandType)> = Vec::new();
     let battlefield = battlefield
         .iter()
-        .map(|&entry| {
-            let (name, land_type) = match entry.split_once('/') {
-                Some((name, land_type)) => (name, Some(land_type)),
-                None => (entry, None),
-            };
-            let id = scenario.add_real_card(player, name, Zone::Battlefield, db);
-            chosen.extend(land_type.map(|land_type| (id, land_type)));
-            id
+        .map(|&entry| match entry.split_once('/') {
+            Some((name, land_type)) => {
+                let id = scenario.add_real_card(player, name, Zone::Hand, db);
+                portals.push((id, land_type.parse().expect("a basic land type")));
+                id
+            }
+            None => scenario.add_real_card(player, entry, Zone::Battlefield, db),
         })
         .collect();
     let hand = hand
@@ -52,19 +53,18 @@ fn game(db: &CardDatabase, player: PlayerId, battlefield: &[&str], hand: &[&str]
         .collect();
     let mut runner = scenario.build();
     let state = runner.state_mut();
-    for (id, land_type) in chosen {
-        let land_type: BasicLandType = land_type.parse().expect("a basic land type");
-        state
-            .objects
-            .get_mut(&id)
-            .expect("the Portal")
-            .chosen_attributes
-            .push(ChosenAttribute::BasicLandType(land_type));
+    // Each Portal is there untapped with its type chosen, as from an earlier turn.
+    for (id, land_type) in portals {
+        move_to_zone(state, id, Zone::Battlefield, &mut Vec::new());
+        let portal = state.objects.get_mut(&id).expect("the Portal");
+        let choice = ChosenAttribute::BasicLandType(land_type);
+        portal.chosen_attributes.push(choice);
     }
     state.active_player = player;
     state.priority_player = player;
     state.waiting_for = WaitingFor::Priority { player };
     state.layers_dirty.mark_full();
+    flush_layers(state);
     Game {
         runner,
         player,
@@ -164,13 +164,22 @@ fn played_from_the_hand_it_has_the_chosen_type_and_its_mana_costs_a_life() {
         );
         let (portal, spell) = (game.hand[0], game.hand[1]);
         let card_id = game.runner.state().objects[&portal].card_id;
-        let entering = game
+        let mut entering = game
             .runner
             .act(GameAction::PlayLand {
                 object_id: portal,
                 card_id,
             })
             .expect("the land is played");
+        // With three other lands the engine asks which of the two sentences about
+        // entering comes first. It makes no difference.
+        if matches!(entering.waiting_for, WaitingFor::ReplacementChoice { .. }) {
+            assert_eq!(other_lands, 3);
+            entering = game
+                .runner
+                .act(GameAction::ChooseReplacement { index: 0 })
+                .expect("either order is legal");
+        }
         assert!(
             matches!(entering.waiting_for, WaitingFor::NamedChoice { player, .. } if player == P0),
             "a type is chosen: {:?}",
@@ -369,7 +378,16 @@ fn an_artifact_with_the_portals_mana_ability_pays_no_life() {
     let objects = &mut game.runner.state_mut().objects;
     objects.get_mut(&refractor).expect("the Refractor").tapped = false;
 
-    game.tap_for(refractor, ManaType::Black);
+    let taps: Vec<GameAction> = legal_actions(game.runner.state())
+        .into_iter()
+        .filter(|action| {
+            matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == refractor)
+        })
+        .collect();
+    assert_eq!(taps.len(), 1, "the Portal's mana ability: {taps:?}");
+    for tap in taps {
+        game.runner.act(tap).expect("an offered ability is legal");
+    }
     assert_eq!((game.life(P0), game.floating(ManaType::Black)), (20, 1));
     game.tap_for(game.battlefield[0], ManaType::Black);
     assert_eq!((game.life(P0), game.floating(ManaType::Black)), (19, 2));

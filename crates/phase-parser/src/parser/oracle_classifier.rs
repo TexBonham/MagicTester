@@ -662,6 +662,7 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
 
     if super::oracle_static::is_control_players_during_own_library_search(lower)
         || super::oracle_static::is_activation_spend_static(lower)
+        || super::oracle_static::is_mana_ability_life_cost_static(lower)
     {
         return true;
     }

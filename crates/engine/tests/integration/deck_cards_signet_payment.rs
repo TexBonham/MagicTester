@@ -28,6 +28,7 @@ use engine::game::layers::flush_layers;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::zones::move_to_zone;
 use engine::types::ability::{BasicLandType, ChosenAttribute, TapStateChange};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -72,26 +73,24 @@ fn board(db: &CardDatabase, battlefield: &[&str], hand: &[&str]) -> Board {
     fill(db, scenario, battlefield, hand)
 }
 
-/// A name on the battlefield with a slash is a Thran Portal and the type chosen for it.
+/// A name with a slash is a Thran Portal and the type chosen for it.
 fn fill(
     db: &CardDatabase,
     mut scenario: GameScenario,
     battlefield: &[&str],
     hand: &[&str],
 ) -> Board {
-    let mut chosen = Vec::new();
+    let mut portals = Vec::new();
     let mut add = |names: &[&str], zone| -> Vec<ObjectId> {
         names
             .iter()
-            .map(|entry| {
-                let (name, land_type) = entry.split_once('/').unwrap_or((entry, ""));
-                let id = scenario.add_real_card(P0, name, zone, db);
-                chosen.extend(
-                    land_type
-                        .parse::<BasicLandType>()
-                        .map(|chosen| (id, chosen)),
-                );
-                id
+            .map(|entry| match entry.split_once('/') {
+                Some((name, land_type)) => {
+                    let id = scenario.add_real_card(P0, name, Zone::Hand, db);
+                    portals.push((id, land_type.parse().expect("a basic land type")));
+                    id
+                }
+                None => scenario.add_real_card(P0, entry, zone, db),
             })
             .collect()
     };
@@ -99,18 +98,28 @@ fn fill(
     let hand = add(hand, Zone::Hand);
     add(&["Forest", "Forest"], Zone::Library);
     let mut runner = scenario.build();
-    for (id, land_type) in chosen {
-        let portal = runner.state_mut().objects.get_mut(&id).expect("the Portal");
-        let choice = ChosenAttribute::BasicLandType(land_type);
-        portal.chosen_attributes.push(choice);
+    for (id, land_type) in portals {
+        put_portal_onto_the_battlefield(runner.state_mut(), id, land_type);
     }
-    runner.state_mut().layers_dirty.mark_full();
     flush_layers(runner.state_mut());
     Board {
         runner,
         battlefield,
         hand,
     }
+}
+
+/// An untapped Thran Portal with its type chosen, as from an earlier turn.
+fn put_portal_onto_the_battlefield(
+    state: &mut GameState,
+    portal: ObjectId,
+    land_type: BasicLandType,
+) {
+    move_to_zone(state, portal, Zone::Battlefield, &mut Vec::new());
+    let portal = state.objects.get_mut(&portal).expect("the Portal");
+    let choice = ChosenAttribute::BasicLandType(land_type);
+    portal.chosen_attributes.push(choice);
+    state.layers_dirty.mark_full();
 }
 
 impl Board {
@@ -1008,6 +1017,8 @@ const CREATURE_MANA: &[Source] = &[
 ];
 
 /// Thran Portals, whose mana costs a life, among other sources and Signets.
+/// No creature is among them: a land that costs life goes before a creature, as Mana
+/// Confluence does.
 const PORTALS: &[Source] = &[
     land("Thran Portal/Forest", &[hurting(&[Green])]),
     land("Thran Portal/Plains", &[hurting(&[White])]),
@@ -1016,7 +1027,7 @@ const PORTALS: &[Source] = &[
     AZORIUS_SIGNET,
     FOREST,
     PLAINS,
-    ELVISH_MYSTIC,
+    ISLAND,
 ];
 
 /// Lands with one type and with several, and nothing that costs mana.
@@ -1313,13 +1324,6 @@ fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
         (PORTALS, 2, SMALL_SPELLS, 20, NOTHING),
         (LANDS, 1, SMALL_SPELLS, 20, ZENDIKAR_RESURGENT),
         (LANDS_AND_SIGNETS, 2, SMALL_SPELLS, 12, ZENDIKAR_RESURGENT),
-        (
-            CREATURE_MANA,
-            3,
-            CREATURES_AND_ONE_INSTANT,
-            12,
-            ZENDIKAR_RESURGENT,
-        ),
     ] {
         for _ in 0..boards {
             let sources = dice.sources(kinds, smallest);

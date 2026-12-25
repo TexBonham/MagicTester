@@ -22079,6 +22079,16 @@ impl AbilityCost {
             repetitions: 1,
         }
     }
+
+    /// CR 118.8: this cost and `additional` besides, as one cost.
+    pub fn with_additional(self, additional: Self) -> Self {
+        let mut costs = match self {
+            Self::Composite { costs } => costs,
+            single => vec![single],
+        };
+        costs.push(additional);
+        Self::Composite { costs }
+    }
 }
 
 /// CR 608.2d: choices made while applying an effect must be legal; CR 118.12:

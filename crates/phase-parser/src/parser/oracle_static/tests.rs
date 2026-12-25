@@ -8422,13 +8422,39 @@ fn static_opponent_spells_targeting_self_cost_additional_life_to_cast() {
     assert!(matches!(filter, TargetFilter::SelfRef));
 }
 
+/// Thran Portal. The cost, the abilities and the permanents are read exactly: one
+/// life, mana abilities only, this land only.
 #[test]
-fn static_mana_abilities_cost_additional_life_to_activate_stays_gap() {
-    assert!(
-        parse_static_line("Mana abilities of this land cost an additional 1 life to activate.")
-            .is_none(),
-        "activation taxes need activation-pipeline support before coverage can claim them"
+fn static_mana_abilities_cost_additional_life_to_activate() {
+    let line = "Mana abilities of this land cost an additional 1 life to activate.";
+    let def = parse_static_line(line).expect("the line of Thran Portal");
+    assert_eq!(
+        def.mode,
+        StaticMode::ImposeAdditionalCost {
+            cost: AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: 1 },
+            },
+            spell_filter: None,
+            action: AdditionalCostTaxAction::Activate {
+                kind: ActivatedAbilityKind::Mana,
+            },
+        }
     );
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(def.condition, None);
+}
+
+/// Carth the Lion, Drought and Brutal Suppression: the same sentence with a cost that
+/// no payment charges yet. They stay unread, so that no card claims to work.
+#[test]
+fn other_additional_costs_to_activate_stay_a_gap() {
+    for line in [
+        "Planeswalkers' loyalty abilities you activate cost an additional [+1] to activate.",
+        "Activated abilities cost an additional \"Sacrifice a Swamp\" to activate for each black mana symbol in their activation costs.",
+        "Activated abilities of nontoken Rebels cost an additional \"Sacrifice a land\" to activate.",
+    ] {
+        assert!(parse_static_line(line).is_none(), "{line}");
+    }
 }
 
 #[test]
