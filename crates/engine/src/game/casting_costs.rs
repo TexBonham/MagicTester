@@ -55,6 +55,7 @@ use super::mana_abilities;
 use super::mana_payment;
 use super::mana_sources::{self, ManaSourceOption, SourceColorCapability};
 use super::priority;
+use super::replacement::ProducedManaReplacements;
 use super::restrictions;
 use super::sacrifice::{self, SacrificeConsult, SacrificeDelivery};
 use super::stack;
@@ -21894,16 +21895,23 @@ fn collect_sorted_auto_tap_source_options(
     };
     available.sort_by_key(source_sort_key);
 
-    let replaced_output = super::replacement::produced_mana_replacements_depend_on_the_source_only(
-        state,
-    )
-    .then(|| {
-        let board = super::replacement::indexed_for_many_lookups(state);
-        project_auto_tap_output(&board, &available, |board, player, option| {
-            if needs_live_output(board, option) {
-                mana_sources::live_mana_output_groups_for_option(board, player, option)
+    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    let replaced_output = replacements.as_ref().map(|replacements| {
+        project_auto_tap_output(state, &available, |player, option| {
+            if needs_live_output(state, option) {
+                mana_sources::live_mana_output_groups_for_option(
+                    state,
+                    player,
+                    option,
+                    Some(replacements),
+                )
             } else {
-                mana_sources::fixed_mana_output_groups_for_option(board, player, option)
+                mana_sources::fixed_mana_output_groups_for_option(
+                    state,
+                    player,
+                    option,
+                    replacements,
+                )
             }
         })
     });
@@ -22828,14 +22836,20 @@ fn auto_tap_output_projection(
     available: &[ManaSourceOption],
     required_supertype: Option<ManaSupertype>,
 ) -> Option<AutoTapOutput> {
-    let rows = project_auto_tap_output(
-        state,
-        available
-            .iter()
-            .filter(|option| required_supertype.is_some() || needs_live_output(state, option)),
-        mana_sources::live_mana_output_groups_for_option,
-    );
-    (!rows.is_empty()).then_some(rows)
+    let mut rows = available
+        .iter()
+        .filter(|option| required_supertype.is_some() || needs_live_output(state, option))
+        .peekable();
+    rows.peek()?;
+    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    Some(project_auto_tap_output(state, rows, |player, option| {
+        mana_sources::live_mana_output_groups_for_option(
+            state,
+            player,
+            option,
+            replacements.as_ref(),
+        )
+    }))
 }
 
 /// CR 106.3 + CR 608.2h: whether the row's own mana is not all that it adds, or
@@ -22849,14 +22863,14 @@ fn needs_live_output(state: &GameState, option: &ManaSourceOption) -> bool {
 fn project_auto_tap_output<'a>(
     state: &GameState,
     options: impl IntoIterator<Item = &'a ManaSourceOption>,
-    output: impl Fn(&GameState, PlayerId, &ManaSourceOption) -> mana_sources::LiveManaOutputGroups,
+    output: impl Fn(PlayerId, &ManaSourceOption) -> mana_sources::LiveManaOutputGroups,
 ) -> AutoTapOutput {
     let mut rows = AutoTapOutput::new();
     for option in options {
         let player = state.objects[&option.object_id].controller;
         rows.entry((option.object_id, option.ability_index))
             .or_default()
-            .push((option.clone(), output(state, player, option)));
+            .push((option.clone(), output(player, option)));
     }
     rows
 }
@@ -22889,6 +22903,29 @@ fn auto_tap_need_priority(
             acceptable.len()
         },
     )
+}
+
+/// The [`auto_tap_need_priority`] of each of `needs` at one point of a plan.
+/// Needs that ask for the same have the same priority, so a wide cost ({R} a
+/// thousand times) counts its sources once.
+fn auto_tap_need_priorities<'a>(
+    available: &'a [ManaSourceOption],
+    used: &'a HashSet<ObjectId>,
+    needs: &'a [AutoTapNeed],
+    output_projection: Option<&'a AutoTapOutput>,
+    payment_context: Option<&'a PaymentContext<'a>>,
+) -> impl FnMut(usize) -> (bool, usize, usize) + 'a {
+    let mut known: Vec<(&AutoTapNeed, (bool, usize, usize))> = Vec::new();
+    move |index| {
+        let need = &needs[index];
+        if let Some(&(_, priority)) = known.iter().find(|&&(other, _)| other == need) {
+            return priority;
+        }
+        let priority =
+            auto_tap_need_priority(available, used, need, output_projection, payment_context);
+        known.push((need, priority));
+        priority
+    }
 }
 
 /// Translate a cost's shards into auto-tap requirements. Returns the colored
@@ -23419,16 +23456,19 @@ fn plan_auto_tap_rows_with_bundle_order(
     // Phyrexian shards are deprioritized since they can be paid with life.
     // LCV: for each shard, prefer the least flexible source (fewest color options).
     for _ in 0..needs.len() {
-        #[expect(clippy::disallowed_methods, reason = "auto-tap search order")]
-        let best_idx = (0..needs.len()).filter(|&i| !assigned[i]).min_by_key(|&i| {
-            auto_tap_need_priority(
+        let best_idx = {
+            let mut priority = auto_tap_need_priorities(
                 available,
                 &used_sources,
-                &needs[i],
+                needs,
                 output_projection,
                 payment_context,
-            )
-        });
+            );
+            #[expect(clippy::disallowed_methods, reason = "auto-tap search order")]
+            (0..needs.len())
+                .filter(|&i| !assigned[i])
+                .min_by_key(|&i| priority(i))
+        };
         let Some(idx) = best_idx else { break };
         let (_, two_generic_fallback, _, _, _) = &needs[idx];
         if let Some(option) = find_least_flexible_source(
@@ -23478,14 +23518,15 @@ fn plan_auto_tap_rows_with_bundle_order(
                 .filter(|&i| i != idx && !assigned[i])
                 .collect();
             if matches!(bundle_need_order, BundleNeedOrder::Scarcity) {
-                remaining.sort_by_cached_key(|&i| {
-                    auto_tap_need_priority(
+                remaining.sort_by_cached_key({
+                    let mut priority = auto_tap_need_priorities(
                         available,
                         &used_sources,
-                        &needs[i],
+                        needs,
                         output_projection,
                         payment_context,
-                    )
+                    );
+                    move |&i| priority(i)
                 });
                 reordered_bundle_needs |= !remaining.is_sorted();
             }
@@ -24244,14 +24285,15 @@ fn assign_combination_sources(
             break;
         }
         if matches!(bundle_need_order, BundleNeedOrder::Scarcity) && outstanding.len() > 1 {
-            outstanding.sort_by_cached_key(|&index| {
-                auto_tap_need_priority(
+            outstanding.sort_by_cached_key({
+                let mut priority = auto_tap_need_priorities(
                     available,
                     used_sources,
-                    &needs[index],
+                    needs,
                     output_projection,
                     payment_context,
-                )
+                );
+                move |&index| priority(index)
             });
         }
 

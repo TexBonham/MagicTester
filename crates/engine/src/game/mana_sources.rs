@@ -44,6 +44,7 @@ use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrinc
 use super::mana_abilities;
 use super::mana_abilities::{ManaActivationPurpose, ManaPayabilityMode};
 use super::mana_payment;
+use super::replacement::ProducedManaReplacements;
 use super::restrictions;
 use super::triggers::trigger_source_context_for_latch;
 use super::turn_control;
@@ -904,14 +905,17 @@ pub(crate) struct LiveManaOutputGroups {
     pub triggers: Vec<(TriggerDefinitionRef, Vec<LiveManaOutputUnit>)>,
 }
 
+/// `replacements` are those of `state`, gathered by the caller, who may ask about
+/// many options.
 pub(crate) fn live_mana_output_groups_for_option(
     state: &GameState,
     player: PlayerId,
     option: &ManaSourceOption,
+    replacements: Option<&ProducedManaReplacements<'_>>,
 ) -> LiveManaOutputGroups {
     let mut base = live_base_mana_output(state, player, option);
-    if super::replacement::produced_mana_replacements_depend_on_the_source_only(state) {
-        base = base_output_after_replacements(state, player, option, base);
+    if let Some(replacements) = replacements {
+        base = base_output_after_replacements(state, player, option, base, replacements);
     }
     LiveManaOutputGroups {
         base,
@@ -935,6 +939,7 @@ pub(crate) fn fixed_mana_output_groups_for_option(
     state: &GameState,
     player: PlayerId,
     option: &ManaSourceOption,
+    replacements: &ProducedManaReplacements<'_>,
 ) -> LiveManaOutputGroups {
     let supertype =
         source_is_snow(state, option.object_id).then_some(crate::types::mana::ManaSupertype::Snow);
@@ -951,7 +956,7 @@ pub(crate) fn fixed_mana_output_groups_for_option(
         })
         .collect();
     LiveManaOutputGroups {
-        base: base_output_after_replacements(state, player, option, units),
+        base: base_output_after_replacements(state, player, option, units, replacements),
         triggers: Vec::new(),
     }
 }
@@ -959,13 +964,12 @@ pub(crate) fn fixed_mana_output_groups_for_option(
 /// CR 106.12b + CR 614.1a: `units`, the mana that `option`'s own ability makes,
 /// as it arrives in the pool: twice as much beside Mana Reflection. The mana of a
 /// triggered mana ability stays as it is, because it comes from no tap for mana.
-/// Valid while
-/// [`super::replacement::produced_mana_replacements_depend_on_the_source_only`].
 fn base_output_after_replacements(
     state: &GameState,
     player: PlayerId,
     option: &ManaSourceOption,
     units: Vec<LiveManaOutputUnit>,
+    replacements: &ProducedManaReplacements<'_>,
 ) -> Vec<LiveManaOutputUnit> {
     // CR 305.6: the intrinsic ability of a basic land type has `{T}` as its cost.
     let tap_state = ManaTapState::from_tap(option.ability_index.is_none_or(|index| {
@@ -976,13 +980,7 @@ fn base_output_after_replacements(
             .is_some_and(|ability| has_tap_component(&ability.cost))
     }));
     let mana_types: Vec<ManaType> = units.iter().map(|unit| unit.mana_type).collect();
-    let added = super::replacement::mana_added_after_replacements(
-        state,
-        option.object_id,
-        player,
-        &mana_types,
-        tap_state,
-    );
+    let added = replacements.mana_added(option.object_id, player, &mana_types, tap_state);
     units
         .into_iter()
         .zip(added)
@@ -997,7 +995,8 @@ pub(crate) fn live_mana_output_for_option(
     player: PlayerId,
     option: &ManaSourceOption,
 ) -> Vec<LiveManaOutputUnit> {
-    let groups = live_mana_output_groups_for_option(state, player, option);
+    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    let groups = live_mana_output_groups_for_option(state, player, option, replacements.as_ref());
     groups
         .base
         .into_iter()

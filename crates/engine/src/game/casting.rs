@@ -29989,13 +29989,11 @@ pub(super) fn effect_payment_simulated_ceiling(
 ) -> Option<u32> {
     // CR 106.12b: the planner counts multiplied mana, so the probe asks for it too.
     // Otherwise three Mountains beside Nyxbloom Ancient would look like two.
-    let multiplying_board =
-        super::replacement::produced_mana_replacements_depend_on_the_source_only(state)
-            .then(|| super::replacement::indexed_for_many_lookups(state));
+    let replacements =
+        super::replacement::ProducedManaReplacements::that_depend_on_the_source_only(state);
     let multiplier = |id: ObjectId| {
-        let added = multiplying_board.as_ref().map(|board| {
-            super::replacement::mana_added_after_replacements(
-                board,
+        let added = replacements.as_ref().map(|replacements| {
+            replacements.mana_added(
                 id,
                 payer,
                 &[crate::types::mana::ManaType::Colorless],
