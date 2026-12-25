@@ -612,6 +612,29 @@ fn sources_that_cost_mana_are_used_in_an_order_that_works() {
     }
 }
 
+/// {W}{U}{B}{R}{G} from eight different sources that all cost mana, started by the {C} of
+/// a filter land. Each of them can be the last one used, so hundreds of ways are looked
+/// at before the plan is there.
+#[test]
+fn a_plan_is_found_among_eight_different_sources_that_cost_mana() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let sources = [
+        "Simic Signet",
+        "Fetid Heath",
+        "Rakdos Signet",
+        "Azorius Signet",
+        "Selesnya Signet",
+        "Izzet Signet",
+        "Gruul Signet",
+        "Cascade Bluffs",
+    ];
+    let mut board = board(db, &sources, &["Maelstrom Nexus"]);
+    let used = sources_used(&mut board, &sources);
+    assert_eq!(used.len(), 5, "{used:?}");
+}
+
 /// Angus Mackenzie's {G}{W}{U} from Avacyn's Pilgrim and four Signets needs the
 /// Pilgrim, one Selesnya and one Azorius Signet. The other two stay untapped.
 #[test]

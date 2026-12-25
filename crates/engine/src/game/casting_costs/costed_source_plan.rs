@@ -43,17 +43,17 @@ use crate::types::mana::{
 /// and takes the best plan found so far, or none. Counted in steps and not in
 /// time, so the listing of a play and its payment always agree.
 ///
-/// Of 13,200 payments on random boards of 2 to 8 sources, with and without filter
-/// lands, hybrid costs and mana multipliers, none took more than 37 steps.
+/// Payments on boards with a few different sources that cost mana, and on the wide
+/// boards on which the listing is timed, take up to 37 steps. Many different ones take
+/// more, since each of them can be the last: of 160 costs of five to nine mana from 8 to
+/// 14 different Signets and filter lands beside up to 27 lands, the longest search took
+/// 415 steps, and {U}{U}{B}{B}{R} from five Signets and three filter lands takes 645.
 ///
-/// Boards with eight different sources that cost mana can need more: {U}{U}{B}{B}{R}
-/// from five Signets and three filter lands takes 645. There the search stops too
-/// early, and the payment uses a source or two more than necessary or is left to the
-/// player, although it could be made. That happened to 27 of 202 payable costs on
-/// random boards with six to eight sources, nearly all of them different. The limit
-/// is there for costs that pass the quick refusal ([`SourceLimits::least_price`]) and
-/// still can't be paid: each step may ask the ordinary planner up to three times.
-pub(super) const MAX_COSTED_SOURCE_PLAN_STEPS: usize = 128;
+/// Beyond the limit a payment may use a source or two more than necessary or be left to
+/// the player, although it could be made. The limit is there for costs that pass the
+/// quick refusal ([`SourceLimits::least_price`]) and still can't be paid: each step may
+/// ask the ordinary planner up to three times.
+pub(super) const MAX_COSTED_SOURCE_PLAN_STEPS: usize = 1024;
 
 /// The board and the payment that a plan is made for.
 pub(super) struct CostedSourceBoard<'a> {
