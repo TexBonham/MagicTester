@@ -38,8 +38,8 @@ export interface PermanentActivationOptions {
    *  `selectedAttackers` or takes it out. Called only with possible attackers. */
   onAttack?: (objectId: ObjectId) => void;
   /** What a further click on the pile does while the engine is still at work on the
-   *  last one: it asks the same of the same member, which counts once, or it goes
-   *  on with the next member. */
+   *  last one: it asks the same of the same member, which counts once, or, where it
+   *  is for mana, it goes on with the next member. */
   nextClick?: "sameMember" | "nextMember";
 }
 
@@ -65,9 +65,9 @@ export interface PermanentActivation {
 interface ClickStep {
   use: PermanentUse | null;
   run(press?: PermanentPress): void;
-  /** What it sends to the engine, where that is one action of the card's own. Asked
-   *  at the click: the board that was drawn can be older. */
-  sends?: () => GameAction | null;
+  /** What it sends to the engine, where that is a tap for mana or takes one back.
+   *  Asked at the click: the board that was drawn can be older. */
+  mana?: () => GameAction | null;
 }
 
 const NOTHING: ClickStep = { use: null, run: () => {} };
@@ -258,7 +258,8 @@ export function usePermanentActivation(
       return {
         use: "use",
         run: () => activateObject(id),
-        sends: () => {
+        mana: () => {
+          if (activatableObjectIds.has(id)) return null;
           const verdict = verdictOn(id);
           return verdict.kind === "dispatch" ? verdict.action : null;
         },
@@ -266,7 +267,7 @@ export function usePermanentActivation(
     }
     if (undoableTapObjectIds.has(id)) {
       const action: GameAction = { type: "UntapLandForMana", data: { object_id: id } };
-      return { use: "untap", run: () => dispatchAction(action), sends: () => action };
+      return { use: "untap", run: () => dispatchAction(action), mana: () => action };
     }
     return { use: null, run: look };
   };
@@ -277,8 +278,8 @@ export function usePermanentActivation(
     : objectId;
   const step = actsThrough === objectId ? own : clickStep(actsThrough);
 
-  const isPending = ({ sends }: ClickStep) => {
-    const action = sends?.() ?? null;
+  const isPending = ({ mana }: ClickStep) => {
+    const action = mana?.() ?? null;
     return action !== null && isActionPending(action);
   };
   /** The step at the moment of the click. Null while the engine has every member's still to do. */
