@@ -165,8 +165,20 @@ fn take_scheduled_successor(
 /// records an added unit when it is taken and drops the record when the unit's
 /// final step ends, and the turn boundary (`start_next_turn`) clears every
 /// record, so none is open at a step of the turn's own phases.
-fn in_added_unit(state: &GameState) -> bool {
+pub(super) fn in_added_unit(state: &GameState) -> bool {
     !state.extra_phase_resume.is_empty()
+}
+
+/// Whether the turn's own combat phase has not begun yet. While an added unit is
+/// in progress, the turn's own phases stand at the step the outermost unit was
+/// added after, whatever the label of the current step: a main phase added before
+/// combat is labelled postcombat, and an upkeep step can be added after combat.
+pub(super) fn own_combat_phase_is_ahead(state: &GameState) -> bool {
+    state
+        .extra_phase_resume
+        .first()
+        .map_or(state.phase, |unit| unit.anchor)
+        < Phase::BeginCombat
 }
 
 /// The successor of the step `leaving`, read without committing it (see

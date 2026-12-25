@@ -5,10 +5,11 @@ import { useTranslation } from "react-i18next";
 import type { PlayerId, WaitingFor } from "../../adapter/types.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
-import { getSeatColor } from "../../hooks/useSeatColor.ts";
+import { getSeatColor, seatTextColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 
 type BattleProtectorChoice = Extract<WaitingFor, { type: "BattleProtectorChoice" }>;
 
@@ -40,6 +41,7 @@ function BattleProtectorContent({ data }: { data: BattleProtectorChoice["data"] 
     (s) => s.gameState?.objects[data.battle_id]?.name ?? t("battleProtector.battleFallback"),
   );
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
+  const surface = useDialogSurface();
   const [selected, setSelected] = useState<PlayerId | null>(null);
 
   const handleConfirm = useCallback(() => {
@@ -63,7 +65,7 @@ function BattleProtectorContent({ data }: { data: BattleProtectorChoice["data"] 
           return aIdx - bIdx;
         }).map((candidateId, index) => {
           const isSelected = selected === candidateId;
-          const color = getSeatColor(candidateId, seatOrder);
+          const color = seatTextColor(getSeatColor(candidateId, seatOrder), surface);
           return (
             <motion.button
               key={candidateId}
