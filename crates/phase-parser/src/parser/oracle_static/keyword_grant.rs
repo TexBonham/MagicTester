@@ -1846,13 +1846,11 @@ pub(super) fn parse_continuous_modifications_for(
     // a `StaticMode` (`parse_denied_keywords`), which each caller adds in its form:
     // a static ability as a sibling definition, a resolving effect as a grant.
     if nom_primitives::scan_contains(&unquoted_lower, "can't have") {
-        for keyword in super::parse_denied_keywords(&unquoted_lower) {
-            // "Lose hexproof and can't have hexproof" takes it away once.
-            let removal = ContinuousModification::RemoveKeyword { keyword };
-            if !modifications.contains(&removal) {
-                modifications.push(removal);
-            }
-        }
+        modifications.extend(
+            super::parse_denied_keywords(&unquoted_lower)
+                .into_iter()
+                .map(|keyword| ContinuousModification::RemoveKeyword { keyword }),
+        );
     } else if let Some(keyword_text) = extract_keyword_clause(&unquoted_text) {
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             push_grant_clause_modifications(
@@ -1904,7 +1902,11 @@ pub(super) fn parse_continuous_modifications_for(
         // comes from `scan_loss_enumeration` (CR 205.1a + CR 613.1d).
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             if let Some(kw) = map_keyword(part.trim().trim_end_matches('.')) {
-                modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
+                // "Lose hexproof ... and can't have hexproof" takes it away once.
+                let removal = ContinuousModification::RemoveKeyword { keyword: kw };
+                if !modifications.contains(&removal) {
+                    modifications.push(removal);
+                }
             }
         }
     }

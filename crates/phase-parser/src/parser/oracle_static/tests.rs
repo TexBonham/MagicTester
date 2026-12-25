@@ -5109,6 +5109,29 @@ fn denied_keywords_are_read_from_the_cant_have_clause() {
     }
 }
 
+/// CR 613.1f: "lose X and can't have X" takes X away once, and still takes what only the first
+/// clause names.
+#[test]
+fn a_denied_keyword_is_removed_once() {
+    let removed = |text: &str| -> Vec<Keyword> {
+        parse_continuous_modifications(text)
+            .into_iter()
+            .map(|modification| match modification {
+                ContinuousModification::RemoveKeyword { keyword } => keyword,
+                other => panic!("{text}: {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(
+        removed("lose hexproof and shroud and can't have hexproof or shroud"),
+        [Keyword::Hexproof, Keyword::Shroud]
+    );
+    assert_eq!(
+        removed("lose flying and can't have or gain trample"),
+        [Keyword::Trample, Keyword::Flying]
+    );
+}
+
 /// The population "the last <type> card exiled with ~".
 fn last_exiled(card_types: &[TypeFilter]) -> CardTypeSetSource {
     CardTypeSetSource::LastExiledBySource {
