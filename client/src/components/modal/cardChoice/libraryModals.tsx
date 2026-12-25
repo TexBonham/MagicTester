@@ -731,7 +731,7 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
       })
       : data.constraint?.type === "MatchEachFilter"
       ? t("cardChoice.dig.subtitleOneOfEachKind", {
-        kinds: data.constraint.descriptions.join(", "),
+        kinds: data.constraint.kinds.map((kind) => kind.words).join(", "),
         destination: destLabel,
       })
       : t("cardChoice.dig.subtitleUpTo", { count: data.keep_count, destination: destLabel })

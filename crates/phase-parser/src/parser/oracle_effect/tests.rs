@@ -127456,21 +127456,17 @@ fn a_look_takes_at_most_one_card_of_each_printed_kind() {
         assert_eq!(*destination, Some(Zone::Hand), "{name}");
         assert_eq!(*rest_destination, Some(rest), "{name}");
         assert!(*reveal, "{name}");
-        let Some(ChooseFromZoneConstraint::MatchEachFilter {
-            filters,
-            descriptions,
-        }) = constraint
-        else {
+        let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds: read }) = constraint else {
             panic!("{name}: {constraint:?}");
         };
-        assert_eq!(filters.len(), kinds.len(), "{name}");
         // The player is shown the kinds in the printed words.
-        assert_eq!(descriptions, kinds, "{name}");
+        let words: Vec<_> = read.iter().map(|kind| kind.words.as_str()).collect();
+        assert_eq!(words, kinds, "{name}");
         // A card that fits one of the kinds may be taken.
         assert_eq!(
             filter,
             &TargetFilter::Or {
-                filters: filters.clone()
+                filters: read.iter().map(|kind| kind.filter.clone()).collect()
             },
             "{name}"
         );

@@ -124,11 +124,10 @@ describe("DigChoice modal", () => {
   it("says that one card of each kind may be taken", () => {
     setBattlefieldDig({
       type: "MatchEachFilter",
-      filters: [
-        { type: "Typed", type_filters: ["Creature"] },
-        { type: "Typed", type_filters: ["Land"] },
+      kinds: [
+        { filter: { type: "Typed", type_filters: ["Creature"] }, words: "creature card" },
+        { filter: { type: "Typed", type_filters: ["Land"] }, words: "land card" },
       ],
-      descriptions: ["creature card", "land card"],
     });
 
     render(<CardChoiceModal />);

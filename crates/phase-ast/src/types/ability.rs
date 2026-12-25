@@ -1232,13 +1232,15 @@ pub enum ChooseFromZoneConstraint {
     /// one of the printed descriptions, and each description takes one card at most. The
     /// chosen-set counterpart of [`SearchSelectionConstraint::MatchEachFilter`]; both are
     /// checked by the same matcher.
-    MatchEachFilter {
-        filters: Vec<TargetFilter>,
-        /// The printed words of each description, in the order of `filters` ("land card",
-        /// "instant or sorcery card"), for the player's prompt only.
-        #[serde(default)]
-        descriptions: Vec<String>,
-    },
+    MatchEachFilter { kinds: Vec<PrintedKind> },
+}
+
+/// One of the descriptions of [`ChooseFromZoneConstraint::MatchEachFilter`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintedKind {
+    pub filter: TargetFilter,
+    /// The words on the card ("instant or sorcery card"), for the player's prompt.
+    pub words: String,
 }
 
 /// Selection constraint applied to multi-card library searches at the

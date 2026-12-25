@@ -41,9 +41,10 @@ use crate::types::ability::{
     CounterSourceRider, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Duration, Effect,
     EffectScope, ExcessRecipient, ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp,
     ForEachCategoryAction, LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope,
-    PermissionGrantee, PlayerFilter, PtValue, QuantityExpr, QuantityRef, RevealUntilDisposition,
-    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
-    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
+    PermissionGrantee, PlayerFilter, PrintedKind, PtValue, QuantityExpr, QuantityRef,
+    RevealUntilDisposition, SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink,
+    TargetChoiceTiming, TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter,
+    TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -9745,20 +9746,20 @@ pub(super) fn parse_dig_from_among(
                     let words = sentence.slice(start, start + words.len());
                     words.original.to_owned()
                 };
-                let (descriptions, filters): (Vec<_>, Vec<_>) = kinds
+                let kinds: Vec<_> = kinds
                     .into_iter()
-                    .map(|(words, filter)| (printed(words), filter))
-                    .unzip();
+                    .map(|(words, filter)| PrintedKind {
+                        filter,
+                        words: printed(words),
+                    })
+                    .collect();
                 (
-                    PutCount::up(filters.len() as u32),
+                    PutCount::up(kinds.len() as u32),
                     TargetFilter::Or {
-                        filters: filters.clone(),
+                        filters: kinds.iter().map(|kind| kind.filter.clone()).collect(),
                     },
                     "",
-                    Some(ChooseFromZoneConstraint::MatchEachFilter {
-                        filters,
-                        descriptions,
-                    }),
+                    Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }),
                 )
             } else {
                 // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
@@ -16500,11 +16501,16 @@ mod tests {
             value: 4,
         };
         let one_of_each = ChooseFromZoneConstraint::MatchEachFilter {
-            filters: vec![
-                TargetFilter::Typed(TypedFilter::creature()),
-                TargetFilter::Typed(TypedFilter::land()),
+            kinds: vec![
+                PrintedKind {
+                    filter: TargetFilter::Typed(TypedFilter::creature()),
+                    words: "creature card".into(),
+                },
+                PrintedKind {
+                    filter: TargetFilter::Typed(TypedFilter::land()),
+                    words: "land card".into(),
+                },
             ],
-            descriptions: vec![],
         };
 
         for (label, constraint, up_to, keep) in [

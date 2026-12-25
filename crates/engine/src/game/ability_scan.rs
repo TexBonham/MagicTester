@@ -108,9 +108,9 @@ use crate::types::ability::{
     LibraryPosition, ManaProduction, ModalChoice, ModalSelectionCondition,
     ModalSelectionConstraint, MultiTargetSpec, NameStickerSet, ObjectScope, ParsedCondition,
     PendingEntersModifications, PerpetualGrantModification, PerpetualModification, PlayerFilter,
-    PlayerScope, PtValue, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation,
-    ReplacementCondition, ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility,
-    SearchSelectionConstraint, SolveCondition, SpellCastingOption,
+    PlayerScope, PrintedKind, PtValue, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole,
+    RepeatContinuation, ReplacementCondition, ResolutionCastCleanup, ResolutionCastSuccessAction,
+    ResolvedAbility, SearchSelectionConstraint, SolveCondition, SpellCastingOption,
     SpellStackToGraveyardReplacement, StaticCondition, TargetFilter, TokenAttackDestination,
     TrackedAnaphorSource, TriggerCondition, TriggerConstraint, TriggerDefinition,
     TriggerLimitSpend, TurnWindow, TypedFilter, UnlessPayModifier, UnlessPayScaling,
@@ -1438,13 +1438,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // Of the constraints on the kept set only the printed descriptions
             // carry filters; the rest (distinct card types / total mana value /
             // shared-quality relation) are leaf values.
-            if let Some(ChooseFromZoneConstraint::MatchEachFilter {
-                filters,
-                descriptions: _, // printed words, shown to the player
-            }) = constraint
-            {
-                for description in filters {
-                    acc = acc.or(scan_target_filter(description, target_ctx, mode));
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }) = constraint {
+                // `words` is only shown to the player.
+                for PrintedKind { filter, words: _ } in kinds {
+                    acc = acc.or(scan_target_filter(filter, target_ctx, mode));
                 }
             }
             acc
@@ -2659,13 +2656,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             {
                 acc = acc.or(Axes::CONSERVATIVE);
             }
-            if let Some(ChooseFromZoneConstraint::MatchEachFilter {
-                filters,
-                descriptions: _, // printed words, shown to the player
-            }) = constraint
-            {
-                for description in filters {
-                    acc = acc.or(scan_target_filter(description, target_ctx, mode));
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }) = constraint {
+                // `words` is only shown to the player.
+                for PrintedKind { filter, words: _ } in kinds {
+                    acc = acc.or(scan_target_filter(filter, target_ctx, mode));
                 }
             }
             acc

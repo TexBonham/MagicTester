@@ -21036,10 +21036,15 @@ mod tests {
     fn dig_choice_of_one_card_of_each_kind_answers_from_the_issued_domain() {
         use engine::types::ability::{TypeFilter, TypedFilter};
         let one_of_each = engine::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
-            filters: [TypeFilter::Creature, TypeFilter::Artifact]
-                .map(|kind| TargetFilter::Typed(TypedFilter::new(kind)))
-                .to_vec(),
-            descriptions: vec![],
+            kinds: [
+                (TypeFilter::Creature, "creature card"),
+                (TypeFilter::Artifact, "artifact card"),
+            ]
+            .map(|(kind, words)| engine::types::ability::PrintedKind {
+                filter: TargetFilter::Typed(TypedFilter::new(kind)),
+                words: words.into(),
+            })
+            .to_vec(),
         };
         let (mut state, pool) = budget_dig_state(Some(one_of_each));
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);
