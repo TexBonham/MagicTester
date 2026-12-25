@@ -9,7 +9,7 @@ import type { GameState, WaitingFor } from "../src/adapter/types.ts";
 import { createCards, inDebugPanel } from "./soloDebugPanel";
 import {
   chooseDeck, chooseInSoloMenu, expectView, keepHand, literally, moment, openHome, permanents, playable, PLAYER, reportFailedGames,
-  savedGame, saw, tablePart, undo,
+  savedGame, saw, tablePart, undo, type HomeOptions,
 } from "./soloGame";
 import { installProbe, untilQuiet } from "./soloSpeedProbe";
 
@@ -44,10 +44,10 @@ const watchBoards = (page: Page) => page.addInitScript(() => {
 const boardsDrawn = (page: Page) => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
 
 /** A game in the player's first main phase. It stops there on each of their turns, also with nothing to do. */
-async function start(page: Page, opponents: 1 | 3): Promise<void> {
+async function start(page: Page, opponents: 1 | 3, options: HomeOptions = {}): Promise<void> {
   await installProbe(page);
   await watchBoards(page);
-  await openHome(page, { phaseStops: [{ phase: "PreCombatMain", scope: "OwnTurn" }] });
+  await openHome(page, { phaseStops: [{ phase: "PreCombatMain", scope: "OwnTurn" }], ...options });
   await chooseDeck(page, "Green tokens", DECK);
   await page.getByRole("radio", { name: String(opponents), exact: true }).click();
   await page.getByRole("button", { name: /^(Start Practice|Play anyway)$/ }).click({ timeout: 120_000 });
@@ -156,6 +156,37 @@ test("the table is there from the first frame, and no quick click is lost", asyn
   await tiles(page, "Forest, ×6, Ready").click();
   await page.mouse.click(x + 50, y + 40);
   await state(page, "the Elves are cast", (now) => mine(now, "Llanowar Elves").length === 1);
+  await expectTableIsRight(page);
+});
+
+test("what is clicked in one go is done in that order: lands and Pay, lands and Undo", async ({ page }) => {
+  await start(page, 3, { spellPaymentMode: "manual" });
+  await inDebugPanel(page, async (panel) => {
+    await createCards(page, panel, "Forest", "Battlefield", 6);
+    await createCards(page, panel, "Trained Armodon", "Hand", 1);
+  });
+  const taps = (now: GameState) => mine(now, "Forest").filter((land) => land.tapped).length;
+
+  await playable(page, "Trained Armodon").click();
+  await state(page, "the payment", asks("ManaPayment"));
+  const pay = box(page).getByRole("button", { name: "Pay", exact: true });
+  await expect(pay).toBeEnabled();
+  await tiles(page, "Forest, ×6, Ready").click({ clickCount: 3 });
+  await pay.click();
+  await playUntil(page, (now) => mine(now, "Trained Armodon").length === 1);
+  const paid = await state(page, "the creature is there", inMain);
+  expect(taps(paid), "no land is tapped for nothing").toBe(3);
+  expect(paid.players[PLAYER].mana_pool.mana).toHaveLength(0);
+  await expectTableIsRight(page);
+
+  // One more land, and then two and Undo in one go: the first stays tapped.
+  await tiles(page, "Forest, ×3, Ready").click();
+  await state(page, "a fourth land is tapped", (now) => taps(now) === 4);
+  await tiles(page, "Forest, ×2, Ready").click({ clickCount: 2 });
+  await undo(page).click();
+  await untilQuiet(page, 600);
+  // Undo takes back the tap that the engine was at work on: the first of the two, or the second.
+  expect([4, 5]).toContain(taps((await savedGame(page))!));
   await expectTableIsRight(page);
 });
 

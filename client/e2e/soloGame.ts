@@ -40,9 +40,13 @@ export interface HomeOptions {
   /** Of the classic board. 1 is what a player starts with, 0 is off. The table view has no animations. */
   animationSpeedMultiplier?: number;
   phaseStops?: PhaseStop[];
+  /** Who taps for a spell: the app, as a player finds it, or the player. */
+  spellPaymentMode?: "auto" | "manual";
 }
 
-export async function openHome(page: Page, { view = "table", animationSpeedMultiplier = 0, phaseStops = [] }: HomeOptions = {}) {
+export async function openHome(
+  page: Page, { view = "table", animationSpeedMultiplier = 0, phaseStops = [], spellPaymentMode = "auto" }: HomeOptions = {},
+) {
   await page.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort());
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
@@ -58,7 +62,7 @@ export async function openHome(page: Page, { view = "table", animationSpeedMulti
     localStorage.setItem("phase-preferences", JSON.stringify({ version: 43, state: {
       language: "en", nativeEngineEnabled: false, ...chosen, masterVolume: 0, sfxVolume: 0, musicVolume: 0,
     } }));
-  }, { animationSpeedMultiplier, phaseStops, ...(view === "classic" && { soloView: view }) });
+  }, { animationSpeedMultiplier, phaseStops, spellPaymentMode, ...(view === "classic" && { soloView: view }) });
   await page.goto("/");
 }
 
