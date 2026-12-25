@@ -19,7 +19,7 @@
 //! the automatic one, listed by `legal_actions` and carried out by `apply`.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashSet};
 
 use engine::ai_support::legal_actions;
 use engine::database::card_db::CardDatabase;
@@ -28,7 +28,7 @@ use engine::game::layers::flush_layers;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::TapStateChange;
+use engine::types::ability::{BasicLandType, ChosenAttribute, TapStateChange};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::format::FormatConfig;
@@ -72,22 +72,39 @@ fn board(db: &CardDatabase, battlefield: &[&str], hand: &[&str]) -> Board {
     fill(db, scenario, battlefield, hand)
 }
 
+/// A name on the battlefield with a slash is a Thran Portal and the type chosen for it.
 fn fill(
     db: &CardDatabase,
     mut scenario: GameScenario,
     battlefield: &[&str],
     hand: &[&str],
 ) -> Board {
+    let mut chosen = Vec::new();
     let mut add = |names: &[&str], zone| -> Vec<ObjectId> {
         names
             .iter()
-            .map(|name| scenario.add_real_card(P0, name, zone, db))
+            .map(|entry| {
+                let (name, land_type) = entry.split_once('/').unwrap_or((entry, ""));
+                let id = scenario.add_real_card(P0, name, zone, db);
+                chosen.extend(
+                    land_type
+                        .parse::<BasicLandType>()
+                        .map(|chosen| (id, chosen)),
+                );
+                id
+            })
             .collect()
     };
     let battlefield = add(battlefield, Zone::Battlefield);
     let hand = add(hand, Zone::Hand);
     add(&["Forest", "Forest"], Zone::Library);
     let mut runner = scenario.build();
+    for (id, land_type) in chosen {
+        let portal = runner.state_mut().objects.get_mut(&id).expect("the Portal");
+        let choice = ChosenAttribute::BasicLandType(land_type);
+        portal.chosen_attributes.push(choice);
+    }
+    runner.state_mut().layers_dirty.mark_full();
     flush_layers(runner.state_mut());
     Board {
         runner,
@@ -759,6 +776,30 @@ fn mana_for_certain_payments_only_is_planned_beside_a_signet() {
             &["Omen Hawker", "Selesnya Signet"],
             &["Omen Hawker", "Selesnya Signet"],
         ),
+        // {2}{G}{W}: the Hawker's mana is no reason to give up the plan.
+        (
+            "Huatli, Radiant Champion",
+            &[
+                "Omen Hawker",
+                "Forest",
+                "Forest",
+                "Forest",
+                "Selesnya Signet",
+            ],
+            &["Forest", "Forest", "Forest", "Selesnya Signet"],
+        ),
+        // {G}{G}{W}, an instant. Vedalken Engineer's mana is for artifact spells and
+        // abilities of artifacts, and the Signets are artifacts.
+        (
+            "Congregation at Dawn",
+            &[
+                "Vedalken Engineer",
+                "Elvish Mystic",
+                "Selesnya Signet",
+                "Simic Signet",
+            ],
+            &["Elvish Mystic", "Selesnya Signet", "Simic Signet"],
+        ),
         // {4}{G}{G}, a creature: the Signet helps to start the Castle.
         (
             "Craw Wurm",
@@ -800,8 +841,34 @@ struct Price {
 struct Source {
     name: &'static str,
     is_creature: bool,
+    is_land: bool,
     abilities: &'static [Ability],
 }
+
+/// A permanent that changes what the sources of a random board add.
+struct Beside {
+    name: Option<&'static str>,
+    multiplier: usize,
+    /// "Whenever you tap a land for mana, add one mana of any type that land
+    /// produced."
+    adds_to_lands: bool,
+}
+
+const NOTHING: Beside = Beside {
+    name: None,
+    multiplier: 1,
+    adds_to_lands: false,
+};
+const MANA_REFLECTION: Beside = Beside {
+    name: Some("Mana Reflection"),
+    multiplier: 2,
+    adds_to_lands: false,
+};
+const ZENDIKAR_RESURGENT: Beside = Beside {
+    name: Some("Zendikar Resurgent"),
+    multiplier: 1,
+    adds_to_lands: true,
+};
 
 /// One of its mana abilities: the mana that pays its cost (one of `cost`, or
 /// none), the mana it adds, what that may pay for and the damage it deals to its
@@ -858,26 +925,33 @@ const fn permanent(name: &'static str, abilities: &'static [Ability]) -> Source 
     Source {
         name,
         is_creature: false,
+        is_land: false,
         abilities,
+    }
+}
+
+const fn land(name: &'static str, abilities: &'static [Ability]) -> Source {
+    Source {
+        is_land: true,
+        ..permanent(name, abilities)
     }
 }
 
 const fn creature(name: &'static str, abilities: &'static [Ability]) -> Source {
     Source {
-        name,
         is_creature: true,
-        abilities,
+        ..permanent(name, abilities)
     }
 }
 
-const PLAINS: Source = permanent("Plains", &[tap(&[White])]);
-const FOREST: Source = permanent("Forest", &[tap(&[Green])]);
-const ISLAND: Source = permanent("Island", &[tap(&[Blue])]);
+const PLAINS: Source = land("Plains", &[tap(&[White])]);
+const FOREST: Source = land("Forest", &[tap(&[Green])]);
+const ISLAND: Source = land("Island", &[tap(&[Blue])]);
 const SELESNYA_SIGNET: Source = permanent("Selesnya Signet", &[paid(ANY_MANA, &[Green, White])]);
 const AZORIUS_SIGNET: Source = permanent("Azorius Signet", &[paid(ANY_MANA, &[White, Blue])]);
 const ELVISH_MYSTIC: Source = creature("Elvish Mystic", &[tap(&[Green])]);
 /// Black and red are as good as any other color for generic mana.
-const ANCIENT_ZIGGURAT: Source = permanent(
+const ANCIENT_ZIGGURAT: Source = land(
     "Ancient Ziggurat",
     &[
         for_creature_spells(&[White]),
@@ -885,7 +959,7 @@ const ANCIENT_ZIGGURAT: Source = permanent(
         for_creature_spells(&[Green]),
     ],
 );
-const MYSTIC_GATE: Source = permanent(
+const MYSTIC_GATE: Source = land(
     "Mystic Gate",
     &[
         tap(&[Colorless]),
@@ -904,7 +978,7 @@ const SOURCES: &[Source] = &[
     SELESNYA_SIGNET,
     AZORIUS_SIGNET,
     permanent("Simic Signet", &[paid(ANY_MANA, &[Green, Blue])]),
-    permanent("Skycloud Expanse", &[paid(ANY_MANA, &[White, Blue])]),
+    land("Skycloud Expanse", &[paid(ANY_MANA, &[White, Blue])]),
     permanent("Sol Ring", &[tap(&[Colorless, Colorless])]),
     permanent(
         "Talisman of Unity",
@@ -931,6 +1005,38 @@ const CREATURE_MANA: &[Source] = &[
     FOREST,
     PLAINS,
     ELVISH_MYSTIC,
+];
+
+/// Thran Portals, whose mana costs a life, among other sources and Signets.
+const PORTALS: &[Source] = &[
+    land("Thran Portal/Forest", &[hurting(&[Green])]),
+    land("Thran Portal/Plains", &[hurting(&[White])]),
+    land("Thran Portal/Island", &[hurting(&[Blue])]),
+    SELESNYA_SIGNET,
+    AZORIUS_SIGNET,
+    FOREST,
+    PLAINS,
+    ELVISH_MYSTIC,
+];
+
+/// Lands with one type and with several, and nothing that costs mana.
+const LANDS: &[Source] = &[
+    land("Savannah", &[tap(&[Green]), tap(&[White])]),
+    land("Tundra", &[tap(&[White]), tap(&[Blue])]),
+    land("Tropical Island", &[tap(&[Green]), tap(&[Blue])]),
+    FOREST,
+    PLAINS,
+    ISLAND,
+];
+
+/// The same with Signets.
+const LANDS_AND_SIGNETS: &[Source] = &[
+    land("Savannah", &[tap(&[Green]), tap(&[White])]),
+    land("Tundra", &[tap(&[White]), tap(&[Blue])]),
+    FOREST,
+    ISLAND,
+    SELESNYA_SIGNET,
+    AZORIUS_SIGNET,
 ];
 
 /// A cost of the random boards: its colored mana and its generic mana.
@@ -1017,13 +1123,12 @@ fn slot(kind: ManaType) -> usize {
 
 /// The truth, found by trying every order of the mana abilities and every way to
 /// pay for them, the cheapest first: what the best payment of `cost` uses up, or
-/// `None` when `sources` can't pay it. Each mana that a source adds is
-/// multiplied by `multiplier`. `usable` is the mana that this cost may be paid
+/// `None` when `sources` can't pay it. `usable` is the mana that this cost may be paid
 /// with; the mana abilities on the way take [`PaysFor::Anything`] only.
 fn cheapest(
     sources: &[&Source],
     cost: &Cost,
-    multiplier: usize,
+    beside: &Beside,
     usable: &[PaysFor],
 ) -> Option<Price> {
     let nothing = Price {
@@ -1073,10 +1178,22 @@ fn cheapest(
                         })
                         .collect(),
                 };
-                for mut left in pools {
+                let adds_one_more = beside.adds_to_lands && source.is_land;
+                let more: BTreeSet<Option<usize>> = ability
+                    .adds
+                    .iter()
+                    .map(|&kind| adds_one_more.then(|| slot(kind)))
+                    .collect();
+                let results = pools
+                    .into_iter()
+                    .flat_map(|pool| more.iter().map(move |&more| (pool, more)));
+                for (mut left, more) in results {
                     for &kind in ability.adds {
                         let kept = usize::from(ability.pays_for != PaysFor::Anything);
-                        left[kept][slot(kind)] += multiplier;
+                        left[kept][slot(kind)] += beside.multiplier;
+                    }
+                    if let Some(kind) = more {
+                        left[0][kind] += 1;
                     }
                     let price = Price {
                         creatures: price.creatures + usize::from(source.is_creature),
@@ -1103,15 +1220,16 @@ impl Dice {
         ((self.0 >> 33) as usize) % sides
     }
 
-    /// `smallest` sources of `kinds` or up to three more, one of which costs mana.
+    /// `smallest` sources of `kinds` or up to three more, one of which costs mana if
+    /// some of `kinds` do.
     fn sources(&mut self, kinds: &'static [Source], smallest: usize) -> Vec<&'static Source> {
         loop {
             let sources: Vec<_> = (0..smallest + self.roll(4))
                 .map(|_| &kinds[self.roll(kinds.len())])
                 .collect();
             let costs_mana =
-                |source: &&Source| source.abilities.iter().any(|row| !row.cost.is_empty());
-            if sources.iter().any(costs_mana) {
+                |source: &Source| source.abilities.iter().any(|row| !row.cost.is_empty());
+            if !kinds.iter().any(costs_mana) || sources.iter().any(|source| costs_mana(source)) {
                 return sources;
             }
         }
@@ -1186,28 +1304,36 @@ fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
     let mut dice = Dice(1);
     let (mut payable, mut unpayable) = (0, 0);
     let mut wrong = Vec::new();
-    for (kinds, smallest, spells, boards, multiplier) in [
-        (SOURCES, 2, SMALL_SPELLS, 60, None),
-        (SOURCES, 5, BIG_SPELLS, 40, None),
-        (FILTER_LANDS, 3, SMALL_SPELLS, 12, None),
-        (SOURCES, 2, BIG_SPELLS, 8, Some("Mana Reflection")),
-        (CREATURE_MANA, 3, CREATURES_AND_ONE_INSTANT, 20, None),
+    for (kinds, smallest, spells, boards, beside) in [
+        (SOURCES, 2, SMALL_SPELLS, 60, NOTHING),
+        (SOURCES, 5, BIG_SPELLS, 40, NOTHING),
+        (FILTER_LANDS, 3, SMALL_SPELLS, 12, NOTHING),
+        (SOURCES, 2, BIG_SPELLS, 8, MANA_REFLECTION),
+        (CREATURE_MANA, 3, CREATURES_AND_ONE_INSTANT, 20, NOTHING),
+        (PORTALS, 2, SMALL_SPELLS, 20, NOTHING),
+        (LANDS, 1, SMALL_SPELLS, 20, ZENDIKAR_RESURGENT),
+        (LANDS_AND_SIGNETS, 2, SMALL_SPELLS, 12, ZENDIKAR_RESURGENT),
+        (
+            CREATURE_MANA,
+            3,
+            CREATURES_AND_ONE_INSTANT,
+            12,
+            ZENDIKAR_RESURGENT,
+        ),
     ] {
         for _ in 0..boards {
             let sources = dice.sources(kinds, smallest);
             let names: Vec<_> = sources.iter().map(|source| source.name).collect();
             let field: Vec<_> = std::iter::once("Halo Fountain")
-                .chain(multiplier)
+                .chain(beside.name)
                 .chain(names.iter().copied())
                 .collect();
             for (spell, cost) in spells {
                 let boards = [&[][..], HAND_OF_EVERY_COLOR]
                     .map(|others| board(db, &field, &[&[*spell][..], others].concat()));
                 let [for_an_ability, for_the_spell] =
-                    [&[PaysFor::Anything][..], boards[0].mana_for_the_spell()].map(|usable| {
-                        let multiplier = 1 + usize::from(multiplier.is_some());
-                        cheapest(&sources, cost, multiplier, usable)
-                    });
+                    [&[PaysFor::Anything][..], boards[0].mana_for_the_spell()]
+                        .map(|usable| cheapest(&sources, cost, &beside, usable));
                 match for_the_spell {
                     Some(_) => payable += 1,
                     None => unpayable += 1,
@@ -1246,14 +1372,14 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
     let mut dice = Dice(2);
     let (mut payable, mut unpayable) = (0, 0);
     let mut wrong = Vec::new();
-    for (kinds, boards) in [(SOURCES, 80), (FILTER_LANDS, 20)] {
+    for (kinds, boards) in [(SOURCES, 80), (FILTER_LANDS, 20), (PORTALS, 20)] {
         for _ in 0..boards {
             let sources = dice.sources(kinds, 3);
             let names: Vec<_> = sources.iter().map(|source| source.name).collect();
             let battlefield = [&["Halo Fountain"][..], &names].concat();
             let boards = ONE_CARD_OR_ALL.map(|hand| board(db, &battlefield, hand));
             for cost in ABILITY_COSTS {
-                let best = cheapest(&sources, cost, 1, &[PaysFor::Anything]);
+                let best = cheapest(&sources, cost, &NOTHING, &[PaysFor::Anything]);
                 match best {
                     Some(_) => payable += 1,
                     None => unpayable += 1,

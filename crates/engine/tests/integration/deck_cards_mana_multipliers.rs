@@ -4,6 +4,10 @@
 //! lands only). The payment knows what a source will really add and taps no more
 //! of them than the cost needs.
 //!
+//! The same for cards that add mana when a permanent is tapped for mana (Zendikar
+//! Resurgent, Mirari's Wake, Crypt Ghast, Badgermole Cub), and for the largest X that
+//! is offered beside all of them.
+//!
 //! Automatic payment beside such a card and Signets at once is compared with
 //! every other way to pay in `deck_cards_signet_payment`.
 //!
@@ -11,6 +15,7 @@
 //! automatic one, offered by `legal_actions` and carried out by `apply`.
 
 use engine::ai_support::legal_actions;
+use engine::database::card_db::CardDatabase;
 use engine::game::preview::preview_auto_payment_sources;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -29,17 +34,30 @@ struct Paid {
     floating: usize,
 }
 
-/// Casts `spell` with automatic payment from `sources`, beside `others`. The
-/// listing offers it, the preview names the sources that are then tapped, and
-/// the spell is on the stack without another question.
-fn cast(others: &[&'static str], sources: &[&'static str], spell: &str) -> Option<Paid> {
-    let db = shared_card_db()?;
-    let mut scenario = GameScenario::new();
+/// `spell` in hand, `others` and `sources` on the battlefield, and the action that
+/// casts the spell with automatic payment.
+fn board(
+    db: &CardDatabase,
+    others: &[&'static str],
+    sources: &[&'static str],
+    spell: &str,
+) -> (GameRunner, Vec<(ObjectId, &'static str)>, GameAction) {
+    board_in(GameScenario::new(), db, others, sources, spell)
+}
+
+/// [`board`] with what `scenario` holds already.
+fn board_in(
+    mut scenario: GameScenario,
+    db: &CardDatabase,
+    others: &[&'static str],
+    sources: &[&'static str],
+    spell: &str,
+) -> (GameRunner, Vec<(ObjectId, &'static str)>, GameAction) {
     scenario.at_phase(Phase::PreCombatMain);
     for name in others {
         scenario.add_real_card(P0, name, Zone::Battlefield, db);
     }
-    let sources: Vec<(ObjectId, &'static str)> = sources
+    let sources = sources
         .iter()
         .map(|&name| {
             (
@@ -49,12 +67,27 @@ fn cast(others: &[&'static str], sources: &[&'static str], spell: &str) -> Optio
         })
         .collect();
     let spell = scenario.add_real_card(P0, spell, Zone::Hand, db);
-    let mut runner: GameRunner = scenario.build();
+    let runner = scenario.build();
     let action = GameAction::CastSpell {
         object_id: spell,
         card_id: runner.state().objects[&spell].card_id,
         targets: vec![],
         payment_mode: CastPaymentMode::Auto,
+    };
+    (runner, sources, action)
+}
+
+/// Casts `spell` with automatic payment from `sources`, beside `others`. The
+/// listing offers it, the preview names the sources that are then tapped, and
+/// the spell is on the stack without another question.
+fn cast(others: &[&'static str], sources: &[&'static str], spell: &str) -> Option<Paid> {
+    let db = shared_card_db()?;
+    let (mut runner, sources, action) = board(db, others, sources, spell);
+    let GameAction::CastSpell {
+        object_id: spell, ..
+    } = action
+    else {
+        unreachable!("the action casts the spell")
     };
     assert!(
         legal_actions(runner.state()).iter().any(
@@ -64,6 +97,8 @@ fn cast(others: &[&'static str], sources: &[&'static str], spell: &str) -> Optio
     );
     let mut previewed = preview_auto_payment_sources(runner.state(), P0, &action)
         .expect("an offered spell has a preview");
+    // A permanent that adds mana to another's tap is named as well.
+    previewed.retain(|id| sources.iter().any(|(source, _)| source == id));
     previewed.sort_unstable();
 
     let after = runner.act(action).expect("an offered spell can be cast");
@@ -141,4 +176,217 @@ fn a_signet_adds_multiplied_mana_and_costs_as_much_as_before() {
             floating: 0
         }
     );
+}
+
+/// Casts a spell with {X} in its cost beside `others` and announces `choose` of the
+/// largest X on offer. The largest X, and whether the spell was then paid without
+/// another question; the error when X isn't accepted.
+fn cast_for_x(
+    db: &CardDatabase,
+    others: &[&'static str],
+    sources: &[&'static str],
+    spell: &str,
+    choose: impl Fn(u32) -> u32,
+) -> (u32, Result<bool, String>) {
+    let (mut runner, _, action) = board(db, others, sources, spell);
+    let asked = runner.act(action).expect("the spell can be cast");
+    let WaitingFor::ChooseXValue { min, max, .. } = asked.waiting_for else {
+        panic!("X is announced first: {:?}", asked.waiting_for);
+    };
+    assert_eq!(min, 0, "X = 0 is always possible");
+    let paid = runner
+        .act(GameAction::ChooseX { value: choose(max) })
+        .map(|after| matches!(after.waiting_for, WaitingFor::Priority { .. }))
+        .map_err(|error| format!("{error:?}"));
+    (max, paid)
+}
+
+/// The largest X on offer is the largest that can be paid: it counts all the mana
+/// that each source adds, and a multiplier only for the sources that it names.
+#[test]
+fn the_largest_x_counts_all_the_mana_that_the_sources_add() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(&[&'static str], &[&'static str], &str, u32)] = &[
+        // Genesis Wave costs {X}{G}{G}{G}.
+        (&[], &["Forest"; 8], "Genesis Wave", 5),
+        (&["Mana Reflection"], &["Forest"; 8], "Genesis Wave", 13),
+        (&["Nyxbloom Ancient"], &["Forest"; 8], "Genesis Wave", 21),
+        // Two basic lands make six mana, two creatures two.
+        (
+            &["Virtue of Strength"],
+            &["Forest", "Forest", "Elvish Mystic", "Elvish Mystic"],
+            "Genesis Wave",
+            5,
+        ),
+        // One of a Forest's mana pays for the Signet, which adds four.
+        (
+            &["Mana Reflection"],
+            &["Forest", "Forest", "Selesnya Signet"],
+            "Genesis Wave",
+            4,
+        ),
+        // {X}{X}
+        (&["Mana Reflection"], &["Forest"; 3], "Walking Ballista", 3),
+        (&["Nyxbloom Ancient"], &["Forest"], "Walking Ballista", 1),
+        // {X}{G}{U}
+        (
+            &["Mana Reflection"],
+            &["Forest", "Island", "Sol Ring"],
+            "Hydroid Krasis",
+            6,
+        ),
+        // Triggered mana abilities: for lands, for Swamps ({X}{B}{B}), for both at once.
+        (
+            &["Zendikar Resurgent"],
+            &["Forest", "Forest", "Forest", "Elvish Mystic"],
+            "Genesis Wave",
+            4,
+        ),
+        (
+            &["Crypt Ghast"],
+            &["Swamp", "Swamp", "Wastes"],
+            "Exsanguinate",
+            3,
+        ),
+        (
+            &["Zendikar Resurgent", "Mana Reflection"],
+            &["Forest", "Forest"],
+            "Genesis Wave",
+            3,
+        ),
+    ];
+    for &(others, sources, spell, largest) in rows {
+        let board = format!("{spell} from {sources:?} beside {others:?}");
+        let (max, paid) = cast_for_x(db, others, sources, spell, |max| max);
+        assert_eq!((max, paid), (largest, Ok(true)), "{board}");
+        let (_, zero) = cast_for_x(db, others, sources, spell, |_| 0);
+        assert_eq!(zero, Ok(true), "X = 0 for {board}");
+        let (_, more) = cast_for_x(db, others, sources, spell, |max| max + 1);
+        assert!(more.is_err(), "one more is refused for {board}");
+    }
+}
+
+/// Skeletal Scrying: "As an additional cost to cast this spell, exile X cards from your
+/// graveyard." Eight mana beside Mana Reflection don't make X larger than the graveyard.
+#[test]
+fn a_graveyard_limits_x_however_much_mana_there_is() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut scenario = GameScenario::new();
+    for name in ["Forest", "Island"] {
+        scenario.add_real_card(P0, name, Zone::Graveyard, db);
+    }
+    let swamps = ["Swamp"; 4];
+    let (mut runner, _, action) = board_in(
+        scenario,
+        db,
+        &["Mana Reflection"],
+        &swamps,
+        "Skeletal Scrying",
+    );
+    let asked = runner.act(action).expect("the spell can be cast");
+    let WaitingFor::ChooseXValue { max, .. } = asked.waiting_for else {
+        panic!("X is announced first: {:?}", asked.waiting_for);
+    };
+    assert_eq!(max, 2);
+}
+
+/// Beside Zendikar Resurgent or Mirari's Wake a land adds two mana of one type. Which
+/// type a land with several gives depends on what the others can give, whatever
+/// their order on the battlefield.
+#[test]
+fn a_land_that_adds_a_second_mana_gives_the_color_that_the_others_lack() {
+    if shared_card_db().is_none() {
+        return;
+    }
+    let rows: &[(&str, &[&'static str], usize)] = &[
+        // {G}{W}
+        ("Watchwolf", &["Savannah", "Plains"], 2),
+        ("Watchwolf", &["Plains", "Savannah"], 2),
+        // {1}{G}{W}
+        ("Loxodon Smiter", &["Savannah", "Plains"], 1),
+        // {G}{G}{W}: {G}{G} and {W}{W}, although {W}{W} would be of use twice.
+        ("Congregation at Dawn", &["Savannah", "Plains"], 1),
+        // {G}{W}{U}
+        ("Angus Mackenzie", &["Tundra", "Savannah", "Plains"], 3),
+    ];
+    for others in [&["Zendikar Resurgent"][..], &["Mirari's Wake"]] {
+        for &(spell, sources, floating) in rows {
+            let Some(paid) = cast(others, sources, spell) else {
+                return;
+            };
+            let tapped = sources.to_vec();
+            assert_eq!(paid, Paid { tapped, floating }, "{spell} beside {others:?}");
+        }
+    }
+}
+
+/// Mana from a trigger saves a tap: Badgermole Cub adds {G} when a creature is tapped for
+/// mana, Crypt Ghast {B} for a Swamp, and Zendikar Resurgent one more for a land. A
+/// source that the card doesn't name adds what it always did.
+#[test]
+fn mana_from_a_trigger_counts_for_the_sources_that_the_card_names() {
+    let rows: &[(
+        &[&'static str],
+        &[&'static str],
+        &str,
+        &[&'static str],
+        usize,
+    )] = &[
+        // {1}{G}
+        (
+            &["Badgermole Cub"],
+            &["Elvish Mystic", "Elvish Mystic"],
+            "Grizzly Bears",
+            &["Elvish Mystic"],
+            0,
+        ),
+        (
+            &["Badgermole Cub"],
+            &["Forest", "Forest"],
+            "Grizzly Bears",
+            &["Forest", "Forest"],
+            0,
+        ),
+        (
+            &["Zendikar Resurgent"],
+            &["Forest", "Forest"],
+            "Grizzly Bears",
+            &["Forest"],
+            0,
+        ),
+        // {1}{B}
+        (
+            &["Crypt Ghast"],
+            &["Swamp", "Swamp"],
+            "Walking Corpse",
+            &["Swamp"],
+            0,
+        ),
+        (
+            &["Crypt Ghast"],
+            &["Forest", "Swamp", "Forest"],
+            "Walking Corpse",
+            &["Swamp"],
+            0,
+        ),
+        // {4}{G}{G}: three Forests with two mana each.
+        (
+            &["Mirari's Wake"],
+            &["Forest"; 5],
+            "Craw Wurm",
+            &["Forest"; 3],
+            0,
+        ),
+    ];
+    for &(others, sources, spell, tapped, floating) in rows {
+        let Some(paid) = cast(others, sources, spell) else {
+            return;
+        };
+        let tapped = tapped.to_vec();
+        assert_eq!(paid, Paid { tapped, floating }, "{spell} beside {others:?}");
+    }
 }
