@@ -12,13 +12,14 @@ use engine::types::events::{GameEvent, PlayerActionKind};
 use engine::types::game_state::{ActionResult, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::KeywordKind;
-use engine::types::mana::ManaType::{Black, Blue, Colorless, Green, White};
+use engine::types::mana::ManaType::{Black, Blue, Colorless, Green, Red, White};
+use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
-    activate_until, cast, cast_until, library, power_toughness, reloaded, settle, settle_until,
-    zone, Answers, Table,
+    activate_until, cast, cast_until, library, mana_pool, pass_until, power_toughness, reloaded,
+    settle, settle_until, tap_for_mana, tapped, zone, Answers, Table,
 };
 
 const OPEN: GameAction = GameAction::DecideOptionalEffect { accept: true };
@@ -175,7 +176,7 @@ fn the_opened_library_joins_the_same_search_and_is_shuffled_whatever_is_taken() 
         // Cosi's Trickster may grow, which is not taken here.
         let mut answers = Answers::picking(&[found]);
         settle(&mut runner, &mut answers);
-        assert_eq!(answers.count("OptionalEffectChoice"), 1, "{answers:?}");
+        assert_eq!(answers.count("OptionalEffectChoice"), 1);
         assert_eq!(life(&runner, P0), 10);
         assert_eq!(zone(&runner, found), Zone::Graveyard, "sacrificed");
         order.retain(|&card| card != found);
@@ -663,4 +664,272 @@ fn library_and_graveyard_are_both_searched() {
     finish(&mut runner);
     assert_eq!(zone(&runner, nissa), Zone::Hand);
     assert_ne!(library(&runner, P0), order);
+}
+
+// Short cards of the class, each played with its whole text: once with the card in the graveyard
+// and the library left alone, once with the card in the library.
+
+/// What the rest of a card's text acts on.
+struct Board {
+    own_bear: ObjectId,
+    their_bear: ObjectId,
+    /// Tapped.
+    their_elves: ObjectId,
+    /// The card itself.
+    played: ObjectId,
+}
+
+struct Short {
+    name: &'static str,
+    finds: &'static str,
+    /// The targets it is cast with.
+    targets: fn(&Board) -> Vec<TargetRef>,
+    /// The rest of the card's text, once it has resolved.
+    rest: fn(&mut GameRunner, &Board),
+}
+
+fn no_targets(_: &Board) -> Vec<TargetRef> {
+    vec![]
+}
+
+fn their_bear(board: &Board) -> Vec<TargetRef> {
+    vec![TargetRef::Object(board.their_bear)]
+}
+
+fn both_bears(board: &Board) -> Vec<TargetRef> {
+    vec![
+        TargetRef::Object(board.own_bear),
+        TargetRef::Object(board.their_bear),
+    ]
+}
+
+fn creature(runner: &GameRunner, board: &Board, size: (i32, i32), keywords: &[KeywordKind]) {
+    assert_eq!(zone(runner, board.played), Zone::Battlefield);
+    assert_eq!(power_toughness(runner, board.played), size);
+    for &keyword in keywords {
+        assert!(runner.state().objects[&board.played].has_keyword_kind(keyword));
+    }
+}
+
+fn sizes(runner: &GameRunner, board: &Board) -> [(i32, i32); 2] {
+    [board.own_bear, board.their_bear].map(|bear| power_toughness(runner, bear))
+}
+
+const SHORT: &[Short] = &[
+    Short {
+        name: "Ashiok's Forerunner",
+        finds: "Ashiok, Sculptor of Fears",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (3, 3), &[KeywordKind::Flash]),
+    },
+    Short {
+        name: "Delivery Moogle",
+        finds: "Sol Ring",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (3, 2), &[KeywordKind::Flying]),
+    },
+    Short {
+        name: "Domri's Nodorog",
+        finds: "Domri, City Smasher",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (5, 2), &[KeywordKind::Trample]),
+    },
+    Short {
+        name: "Ethereal Elk",
+        finds: "Vivien, Nature's Avenger",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (3, 3), &[KeywordKind::Trample]),
+    },
+    Short {
+        name: "Fang-Druid Summoner",
+        finds: "Grizzly Bears",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (2, 4), &[KeywordKind::Reach]),
+    },
+    Short {
+        name: "Goldmane Griffin",
+        finds: "Ajani, Inspiring Leader",
+        targets: no_targets,
+        rest: |runner, board| {
+            let keywords = [KeywordKind::Flying, KeywordKind::Vigilance];
+            creature(runner, board, (3, 2), &keywords);
+        },
+    },
+    Short {
+        name: "Niambi, Faithful Healer",
+        finds: "Teferi, Timebender",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (2, 2), &[]),
+    },
+    Short {
+        name: "Rowan's Stalwarts",
+        finds: "Rowan, Fearless Sparkmage",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (5, 2), &[]),
+    },
+    Short {
+        name: "Sorin's Guide",
+        finds: "Sorin, Vampire Lord",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (4, 2), &[]),
+    },
+    Short {
+        name: "Sun-Blessed Mount",
+        finds: "Huatli, Dinosaur Knight",
+        targets: no_targets,
+        rest: |runner, board| creature(runner, board, (4, 4), &[]),
+    },
+    // "Creatures you control get +1/+1."
+    Short {
+        name: "Gideon's Resolve",
+        finds: "Gideon, Martial Paragon",
+        targets: no_targets,
+        rest: |runner, board| assert_eq!(sizes(runner, board), [(3, 3), (2, 2)]),
+    },
+    // "{T}: Add {U}, {B}, or {R}."
+    Short {
+        name: "Visage of Bolas",
+        finds: "Nicol Bolas, the Deceiver",
+        targets: no_targets,
+        rest: |runner, board| {
+            for colour in [Blue, Black, Red] {
+                let mut runner = GameRunner::from_state(runner.state().clone());
+                let before = mana_pool(&runner, P0).get(&colour).copied().unwrap_or(0);
+                tap_for_mana(&mut runner, board.played, Some(colour));
+                assert_eq!(mana_pool(&runner, P0)[&colour], before + 1);
+                assert!(tapped(&runner, board.played));
+            }
+        },
+    },
+    // "Destroy target creature. Angrath's Fury deals 3 damage to target player or planeswalker."
+    Short {
+        name: "Angrath's Fury",
+        finds: "Angrath, Minotaur Pirate",
+        targets: |board| vec![TargetRef::Object(board.their_bear), TargetRef::Player(P1)],
+        rest: |runner, board| {
+            assert_eq!(zone(runner, board.their_bear), Zone::Graveyard);
+            assert_eq!(life(runner, P1), 17);
+        },
+    },
+    // "Put a +1/+1 counter on each of up to two target creatures."
+    Short {
+        name: "Basri's Aegis",
+        finds: "Basri, Devoted Paladin",
+        targets: both_bears,
+        rest: |runner, board| assert_eq!(sizes(runner, board), [(3, 3), (3, 3)]),
+    },
+    // "Put up to one target tapped creature on top of its owner's library."
+    Short {
+        name: "Dovin's Dismissal",
+        finds: "Dovin, Architect of Law",
+        targets: |board| vec![TargetRef::Object(board.their_elves)],
+        rest: |runner, board| assert_eq!(library(runner, P1)[0], board.their_elves),
+    },
+    // "Put a +1/+1 counter on each creature you control."
+    Short {
+        name: "Gideon's Battle Cry",
+        finds: "Gideon, the Oathsworn",
+        targets: no_targets,
+        rest: |runner, board| assert_eq!(sizes(runner, board), [(3, 3), (2, 2)]),
+    },
+    // "Return up to two target creatures to their owner's hand."
+    Short {
+        name: "Grasping Current",
+        finds: "Jace, Ingenious Mind-Mage",
+        targets: both_bears,
+        rest: |runner, board| {
+            let bears = [board.own_bear, board.their_bear];
+            assert_eq!(bears.map(|bear| zone(runner, bear)), [Zone::Hand; 2]);
+        },
+    },
+    // "Destroy target creature."
+    Short {
+        name: "Liliana's Scorn",
+        finds: "Liliana, Death Mage",
+        targets: their_bear,
+        rest: |runner, board| assert_eq!(zone(runner, board.their_bear), Zone::Graveyard),
+    },
+    // "Creatures you control have base power and toughness 3/3 until end of turn."
+    Short {
+        name: "Oko's Hospitality",
+        finds: "Oko, the Trickster",
+        targets: no_targets,
+        rest: |runner, board| {
+            assert_eq!(sizes(runner, board), [(3, 3), (2, 2)]);
+            pass_until(runner, Phase::Upkeep, &mut Answers::default());
+            assert_eq!(sizes(runner, board), [(2, 2), (2, 2)]);
+        },
+    },
+    // "Return target creature to its owner's hand."
+    Short {
+        name: "Ral's Dispersal",
+        finds: "Ral, Caller of Storms",
+        targets: their_bear,
+        rest: |runner, board| assert_eq!(zone(runner, board.their_bear), Zone::Hand),
+    },
+    // "Destroy target creature. You gain life equal to its toughness."
+    Short {
+        name: "Vraska's Stoneglare",
+        finds: "Vraska, Regal Gorgon",
+        targets: their_bear,
+        rest: |runner, board| {
+            assert_eq!(zone(runner, board.their_bear), Zone::Graveyard);
+            assert_eq!(life(runner, P0), 22);
+        },
+    },
+];
+
+#[test]
+fn the_short_cards_of_the_class_play_as_they_read() {
+    for card in SHORT {
+        for from in [Zone::Graveyard, Zone::Library] {
+            let mut table = Table::new(2);
+            let played = table.hand(P0, card.name);
+            table.mana(P0, &[White, Blue, Black, Red, Green].map(|kind| (kind, 4)));
+            let board = Board {
+                own_bear: table.battlefield(P0, "Grizzly Bears"),
+                their_bear: table.battlefield(P1, "Grizzly Bears"),
+                their_elves: table.battlefield(P1, "Llanowar Elves"),
+                played,
+            };
+            for player in [P0, P1] {
+                table.library(player, &LANDS);
+            }
+            let found = table.add(P0, card.finds, from);
+            let mut runner = table.start();
+            let elves = runner.state_mut().objects.get_mut(&board.their_elves);
+            elves.expect("on the battlefield").tapped = true;
+            let order = library(&runner, P0);
+
+            let mut answers = Answers {
+                targets: (card.targets)(&board),
+                accept: true,
+                ..Default::default()
+            };
+            cast_until(&mut runner, played, SEARCH, &mut answers);
+            assert_eq!(answers.targets, vec![], "{}: a target is left", card.name);
+            if may_open(&runner) && from == Zone::Library {
+                act(&mut runner, OPEN);
+            }
+            assert_eq!(offered(&runner), vec![found], "{}, {from:?}", card.name);
+            let result = act(&mut runner, GameAction::SelectCards { cards: vec![found] });
+            let moves = result.events.iter().filter(|event| {
+                matches!(event, GameEvent::ZoneChanged { object_id, .. } if *object_id == found)
+            });
+            assert_eq!(moves.count(), 1, "{}, {from:?}", card.name);
+            let shuffles = count(&result.events, PlayerActionKind::ShuffledLibrary);
+            assert_eq!(
+                shuffles,
+                usize::from(from == Zone::Library),
+                "{}",
+                card.name
+            );
+            finish(&mut runner);
+            assert_eq!(zone(&runner, found), Zone::Hand, "{}, {from:?}", card.name);
+            if from == Zone::Graveyard {
+                assert_eq!(library(&runner, P0), order, "{}", card.name);
+            }
+            (card.rest)(&mut runner, &board);
+        }
+    }
 }
