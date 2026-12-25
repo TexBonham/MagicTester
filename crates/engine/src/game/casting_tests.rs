@@ -698,15 +698,38 @@ fn castability_follows_two_swamps_through_a_filter_land_payment() {
     let cost = state.objects[&spell].mana_cost.clone();
 
     assert!(
-        !can_pay_cost_after_auto_tap(&state, PlayerId(0), spell, &cost),
-        "the ordinary auto-tap probe does not sequence the filter-land payment"
+        can_pay_cost_after_auto_tap(&state, PlayerId(0), spell, &cost),
+        "automatic payment starts the filter land with one Swamp and keeps the other"
     );
     assert!(
         can_feasibly_pay_mana_cost(&state, PlayerId(0), Some(spell), &cost),
         "the exact two-step reducer witness must offer the legally payable spell"
     );
 
-    let cast_action = advertised_cast_for(&state, spell);
+    // The ordinary cast pays by itself, with these three lands and nothing else.
+    let mut cast_action = advertised_cast_for(&state, spell);
+    let mut paid_by_itself = state.clone();
+    let result = apply_as_current(&mut paid_by_itself, cast_action.clone())
+        .expect("the advertised cast is paid automatically");
+    assert!(matches!(result.waiting_for, WaitingFor::Priority { .. }));
+    assert_eq!(paid_by_itself.objects[&spell].zone, Zone::Stack);
+    let tapped: HashSet<ObjectId> = paid_by_itself
+        .objects
+        .values()
+        .filter(|object| object.tapped)
+        .map(|object| object.id)
+        .collect();
+    assert_eq!(
+        tapped,
+        HashSet::from([first_swamp, second_swamp, filter_land])
+    );
+    assert!(paid_by_itself.players[0].mana_pool.is_empty());
+
+    // The same by hand, through the payment window.
+    let GameAction::CastSpell { payment_mode, .. } = &mut cast_action else {
+        unreachable!("advertised_cast_for returns a cast");
+    };
+    *payment_mode = CastPaymentMode::Manual;
     let cast_result = apply_as_current(&mut state, cast_action)
         .expect("the advertised cast must enter manual mana payment");
     assert!(matches!(

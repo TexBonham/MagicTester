@@ -22000,11 +22000,14 @@ fn auto_tap_mana_sources_inner(
     // payment is executing (a mana ability's own sub-cost payment re-entering
     // auto-tap, or a payment resumed after a pause) is part of that payment and
     // takes its policy rather than deciding again.
-    let row_policy = match row_policy {
-        AutoTapRowPolicy::Choose => state
-            .active_auto_tap_row_policy
-            .unwrap_or(AutoTapRowPolicy::Choose),
-        AutoTapRowPolicy::WithoutAvoidableDrawbacks | AutoTapRowPolicy::AllRows => row_policy,
+    let (row_policy, is_part_of_a_payment) = match (row_policy, state.active_auto_tap_row_policy) {
+        (AutoTapRowPolicy::Choose, Some(active)) => (active, true),
+        (
+            AutoTapRowPolicy::Choose
+            | AutoTapRowPolicy::WithoutAvoidableDrawbacks
+            | AutoTapRowPolicy::AllRows,
+            _,
+        ) => (row_policy, parent.is_some() || sub_cost_demand.is_some()),
     };
 
     // CR 601.2g: A player may spend mana from their mana pool to pay costs.
@@ -22257,28 +22260,27 @@ fn auto_tap_mana_sources_inner(
 
     // CR 601.2g + CR 118.10: what this plan's sources cost themselves is planned
     // with it, for the payment as a whole. The payment of such a cost on the way
-    // (`parent`) belongs to a plan that is being carried out. With a permission to
-    // spend mana as though it had another color the costs on the way differ from
-    // the one they lead to, and the plan stays as it is.
-    let through_costed_sources =
-        (parent.is_none() && sub_cost_demand.is_none() && mana_spend_permission.is_none())
-            .then(|| {
-                let floating = state.players.iter().find(|p| p.id == player)?;
-                costed_source_plan::plan_through_costed_sources(
-                    &costed_source_plan::CostedSourceBoard {
-                        state,
-                        mana_trigger_sources: &snapshot.mana_trigger_sources,
-                        available,
-                        output_projection,
-                        pool: &floating.mana_pool,
-                        payment_context: effective_ctx,
-                        paid_for: deprioritize_source,
-                    },
-                    cost,
-                    &plan,
-                )
-            })
-            .flatten();
+    // belongs to a plan that is being carried out, and makes none of its own. With
+    // a permission to spend mana as though it had another color the costs on the way
+    // differ from the one they lead to, and the plan stays as it is.
+    let through_costed_sources = (!is_part_of_a_payment && mana_spend_permission.is_none())
+        .then(|| {
+            let floating = state.players.iter().find(|p| p.id == player)?;
+            costed_source_plan::plan_through_costed_sources(
+                &costed_source_plan::CostedSourceBoard {
+                    state,
+                    mana_trigger_sources: &snapshot.mana_trigger_sources,
+                    available,
+                    output_projection,
+                    pool: &floating.mana_pool,
+                    payment_context: effective_ctx,
+                    paid_for: deprioritize_source,
+                },
+                cost,
+                &plan,
+            )
+        })
+        .flatten();
     let (
         AutoTapPlan {
             mut to_tap,
@@ -28585,7 +28587,9 @@ mod tests {
             auto_tap_mana_sources(
                 runner.state_mut(),
                 P0,
-                &crate::types::mana::parse_mtgjson_mana_cost("{U}{B}{R}{G}"),
+                // With the generic mana all three lands are needed: Island's Aura
+                // could pay for Mossfire Valley otherwise, and Wastes stay untapped.
+                &crate::types::mana::parse_mtgjson_mana_cost("{1}{U}{B}{R}{G}"),
                 &mut payment_events,
                 None,
             );
