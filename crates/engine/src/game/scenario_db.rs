@@ -26,7 +26,9 @@ use crate::types::zones::Zone;
 
 /// Pre-existing-permanent setup: `add_real_card` models a card that entered on a
 /// prior turn, so any deferred as-enters `NamedChoice` / counter-branch prompt
-/// surfaced during the zone pipeline is abandoned without applying a value.
+/// surfaced during the zone pipeline is abandoned without applying a value, and
+/// an optional as-enters payment is declined. Answers `false` for every other
+/// prompt, and when the card isn't on the battlefield without the payment.
 fn abandon_as_enters_choice_for_scenario_setup(
     state: &mut GameState,
     controller: PlayerId,
@@ -53,6 +55,27 @@ fn abandon_as_enters_choice_for_scenario_setup(
             state.waiting_for = WaitingFor::Priority { player: controller };
         }
         return true;
+    }
+    // CR 118.12 + CR 614.12a: "You may pay 3 life. If you don't, it enters tapped"
+    // (The Black Gate, the shock lands). Nothing is paid for a setup. A card that is
+    // put into the graveyard instead (Mox Diamond) can't be set up this way.
+    if let Some(entrant) = crate::game::replacement::pending_entry_optional_payment(state) {
+        const DECLINE: usize = 1;
+        let mut events = Vec::new();
+        let settled = match crate::game::engine_replacement::handle_replacement_choice(
+            state,
+            DECLINE,
+            &mut events,
+        ) {
+            Ok(WaitingFor::Priority { .. }) => true,
+            Ok(_) => abandon_as_enters_choice_for_scenario_setup(state, controller),
+            Err(_) => false,
+        };
+        return settled
+            && state
+                .objects
+                .get(&entrant)
+                .is_some_and(|card| card.zone == Zone::Battlefield);
     }
     if !matches!(
         state.waiting_for,
