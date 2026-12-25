@@ -1520,11 +1520,18 @@ pub enum ChoiceType {
         restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
-    /// "Choose a player" — selects any player in the game. `distinctness`
-    /// (CR 608.2c) governs whether this pick must exclude players already
-    /// chosen by an earlier `Opponent`/`Player` choice in the same
+    /// "Choose a player" — selects any player in the game.
+    ///
+    /// `restriction`, when present, narrows the pick to the players matching the
+    /// embedded `PlayerFilter`, as it does for [`Self::Opponent`] (CR 608.2d):
+    /// "choose a player with the most life or tied for most life" (The Black
+    /// Gate).
+    ///
+    /// `distinctness` (CR 608.2c) governs whether this pick must exclude players
+    /// already chosen by an earlier `Opponent`/`Player` choice in the same
     /// resolution — see [`PlayerChoiceDistinctness`].
     Player {
+        restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
     /// "Choose two colors" — selects two distinct mana colors.
@@ -1695,6 +1702,7 @@ impl ChoiceType {
     /// resolution.
     pub fn player() -> Self {
         Self::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::Independent,
         }
     }
@@ -1703,6 +1711,7 @@ impl ChoiceType {
     /// must exclude players already chosen earlier in this resolution.
     pub fn player_distinct_from_prior() -> Self {
         Self::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }
@@ -1995,17 +2004,33 @@ impl Serialize for ChoiceType {
                     variant.end()
                 }
             }
-            // Serialize the default-distinctness form as the legacy unit
-            // variant "Player" so existing card-data JSON stays byte-stable;
-            // only emit the struct form when `distinctness` is non-default
-            // (Gluntch, the Bestower's ordinal-cued picks).
-            Self::Player { distinctness } => {
-                if *distinctness == PlayerChoiceDistinctness::Independent {
+            // Serialize the unrestricted, default-distinctness form as the legacy
+            // unit variant "Player" so existing card-data JSON stays byte-stable;
+            // the struct form names only what differs from it (Gluntch, the
+            // Bestower's ordinal-cued picks; The Black Gate's restriction).
+            Self::Player {
+                restriction,
+                distinctness,
+            } => {
+                let non_default_distinctness =
+                    *distinctness != PlayerChoiceDistinctness::Independent;
+                let field_count =
+                    usize::from(restriction.is_some()) + usize::from(non_default_distinctness);
+                if field_count == 0 {
                     serializer.serialize_unit_variant("ChoiceType", 10, "Player")
                 } else {
-                    let mut variant =
-                        serializer.serialize_struct_variant("ChoiceType", 10, "Player", 1)?;
-                    variant.serialize_field("distinctness", distinctness)?;
+                    let mut variant = serializer.serialize_struct_variant(
+                        "ChoiceType",
+                        10,
+                        "Player",
+                        field_count,
+                    )?;
+                    if restriction.is_some() {
+                        variant.serialize_field("restriction", restriction)?;
+                    }
+                    if non_default_distinctness {
+                        variant.serialize_field("distinctness", distinctness)?;
+                    }
                     variant.end()
                 }
             }
@@ -2104,6 +2129,8 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 distinctness: PlayerChoiceDistinctness,
             },
             Player {
+                #[serde(default)]
+                restriction: Option<Box<PlayerFilter>>,
                 #[serde(default)]
                 distinctness: PlayerChoiceDistinctness,
             },
@@ -2205,7 +2232,13 @@ impl<'de> Deserialize<'de> for ChoiceType {
                     restriction,
                     distinctness,
                 }),
-                ChoiceTypeData::Player { distinctness } => Ok(Self::Player { distinctness }),
+                ChoiceTypeData::Player {
+                    restriction,
+                    distinctness,
+                } => Ok(Self::Player {
+                    restriction,
+                    distinctness,
+                }),
                 ChoiceTypeData::Keyword { options, count } => Ok(Self::Keyword { options, count }),
                 ChoiceTypeData::CounterKind { options } => Ok(Self::CounterKind { options }),
             },
@@ -41327,6 +41360,7 @@ pub fn chosen_player_mana_production(ability: &AbilityDefinition) -> Option<&Abi
         Effect::Choose {
             chooser: ControllerRef::You,
             choice_type: ChoiceType::Player {
+                restriction: None,
                 distinctness: PlayerChoiceDistinctness::Independent,
             },
             persist: false,
@@ -54440,6 +54474,33 @@ mod tests {
     }
 
     #[test]
+    fn choice_type_player_with_restriction_serde_round_trips() {
+        // The Black Gate: "a player with the most life or tied for most life".
+        let original = ChoiceType::Player {
+            restriction: Some(Box::new(PlayerFilter::PlayerAttribute {
+                relation: PlayerRelation::All,
+                attr: Box::new(QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                }),
+                comparator: Comparator::GE,
+                value: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal {
+                        player: PlayerScope::AllPlayers {
+                            aggregate: AggregateFunction::Max,
+                            exclude: None,
+                        },
+                    },
+                }),
+            })),
+            distinctness: PlayerChoiceDistinctness::Independent,
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        assert!(json.starts_with(r#"{"Player":{"restriction":"#), "{json}");
+        assert!(!json.contains("distinctness"), "{json}");
+        assert_eq!(serde_json::from_str::<ChoiceType>(&json).unwrap(), original);
+    }
+
+    #[test]
     fn distinct_subtypes_restrict_absent_by_default_and_round_trips() {
         // CR 205.3: Subgoyf's committed old-shape node (no `restrict` key)
         // deserializes with `restrict: None` and re-serializes WITHOUT the key
@@ -61018,6 +61079,7 @@ mod mana_ability_sub_target_tests {
             Effect::Choose {
                 chooser: ControllerRef::You,
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent,
                 },
                 persist: false,

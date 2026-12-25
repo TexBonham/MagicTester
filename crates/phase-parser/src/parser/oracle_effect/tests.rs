@@ -91485,6 +91485,78 @@ fn counter_gate_guard_is_claimed_upstream_of_the_guard_ownership_seam() {
 // predicate shapes. Test the block across its input range, not one card
 // (CLAUDE.md).
 
+/// CR 608.2d + CR 119.3 / CR 402.3: the printed tie adds no player that the
+/// leader filter leaves out, but it must name the property of the "most".
+#[test]
+fn most_property_predicate_reads_the_printed_tie() {
+    for (text, rest) in [
+        ("with the most life or tied for most life", ""),
+        (
+            "with the most cards in hand or tied for most cards in hand",
+            "",
+        ),
+        ("with the most life.", "."),
+        (
+            "with the most life or tied for most cards in hand",
+            " or tied for most cards in hand",
+        ),
+    ] {
+        let (left, _) = parse_most_property_player_predicate(text, PlayerRelation::All)
+            .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        assert_eq!(left, rest, "{text}");
+    }
+}
+
+/// CR 608.2c + CR 608.2d + CR 509.1b: The Black Gate. The choice keeps its limit,
+/// and "that player" is the player chosen, not the controller.
+#[test]
+fn a_chosen_player_with_the_most_life_is_that_player_of_the_block_restriction() {
+    let def = parse_effect_chain(
+        "Choose a player with the most life or tied for most life. Target creature can't be \
+         blocked by creatures that player controls this turn.",
+        AbilityKind::Activated,
+    );
+    let Effect::Choose {
+        choice_type:
+            ChoiceType::Player {
+                restriction: Some(restriction),
+                ..
+            },
+        ..
+    } = &*def.effect
+    else {
+        panic!("a limited choice of a player, got {:?}", def.effect);
+    };
+    assert_eq!(
+        **restriction,
+        nom_quantity::player_property_leader_filter(
+            nom_quantity::PlayerProperty::Life,
+            PlayerRelation::All
+        )
+        .unwrap()
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*def
+        .sub_ability
+        .as_ref()
+        .expect("the block restriction")
+        .effect
+    else {
+        panic!("a granted restriction");
+    };
+    assert_eq!(
+        static_abilities[0].modifications,
+        [ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantBeBlockedBy {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature().controller(ControllerRef::ChosenPlayer { index: 0 })
+                ),
+            },
+        }]
+    );
+}
+
 /// S3 — `parse_opponent_most_life_restriction`'s ACCEPTED-INPUT SET must not
 /// widen. An `assert_eq!` on the constructed filter pins the *output* for
 /// one input, never the *accepted-input set*, so this test asserts

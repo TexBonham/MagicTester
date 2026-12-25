@@ -4159,6 +4159,46 @@ pub(crate) fn reanchor_filter_to_holder(filter: &mut TargetFilter, holder: Playe
     complete
 }
 
+/// CR 608.2c: names the players that this resolution has chosen (`chosen_players`) in a
+/// filter that outlives it: "creatures that player controls" after "choose a player" (The
+/// Black Gate) is read in combat, when nothing is resolving any more. Bound leaves:
+/// `Typed.controller` and `Owned` with a `ChosenPlayer { index }`; an index that nobody was
+/// chosen for stays, and matches nothing. Transactional like [`reanchor_filter_to_holder`].
+pub(crate) fn bind_chosen_players(filter: &mut TargetFilter, chosen_players: &[PlayerId]) -> bool {
+    let bind = |controller: &mut ControllerRef| {
+        if let ControllerRef::ChosenPlayer { index } = *controller {
+            if let Some(&id) = chosen_players.get(usize::from(index)) {
+                *controller = ControllerRef::SpecificPlayer { id };
+            }
+        }
+    };
+    let mut rewritten = filter.clone();
+    let mut complete = true;
+    rewrite_filter_props::<ResolvedAbility>(
+        &mut rewritten,
+        &mut |node, _, _| {
+            if let TargetFilter::Typed(typed) = node {
+                if let Some(controller) = typed.controller.as_mut() {
+                    bind(controller);
+                }
+            }
+        },
+        &mut |prop| {
+            if let FilterProp::Owned { controller } = prop {
+                bind(controller);
+            }
+        },
+        &mut |_| {},
+        &mut complete,
+        false,
+        None,
+    );
+    if complete {
+        *filter = rewritten;
+    }
+    complete
+}
+
 /// A player reference in a filter that names a declared player target of the
 /// enclosing ability chain: either a named declared group (`DeclaredPlayer`),
 /// or the unnamed first declared player target (`TargetPlayer` / `TargetOpponent`).
@@ -26308,6 +26348,40 @@ mod tests {
         let before = other.clone();
         assert!(bind_declaring_owner_authority(&mut other, PlayerId(0)));
         assert_eq!(other, before, "a complete unrelated owner stays untouched");
+    }
+
+    /// CR 608.2c: each chosen player is named at any depth; an index that nobody was
+    /// chosen for, and every other reference, stays.
+    #[test]
+    fn bind_chosen_players_names_the_chosen_players_only() {
+        let chosen = |index| ControllerRef::ChosenPlayer { index };
+        let typed =
+            |controller| TargetFilter::Typed(TypedFilter::creature().controller(controller));
+        let filter = |[first, second, third, owner]: [ControllerRef; 4]| TargetFilter::Or {
+            filters: vec![
+                typed(first),
+                TargetFilter::Not {
+                    filter: Box::new(typed(second)),
+                },
+                typed(third),
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .properties(vec![FilterProp::Owned { controller: owner }]),
+                ),
+            ],
+        };
+        let player = |id| ControllerRef::SpecificPlayer { id: PlayerId(id) };
+        let mut bound = filter([chosen(0), chosen(1), ControllerRef::You, chosen(1)]);
+        assert!(bind_chosen_players(&mut bound, &[PlayerId(2)]));
+        assert_eq!(
+            bound,
+            filter([player(2), chosen(1), ControllerRef::You, chosen(1)])
+        );
+        assert!(bind_chosen_players(&mut bound, &[PlayerId(2), PlayerId(1)]));
+        assert_eq!(
+            bound,
+            filter([player(2), player(1), ControllerRef::You, player(1)])
+        );
     }
 
     /// M10: boon holder re-anchoring reuses the shared traversal seam, so

@@ -13898,9 +13898,11 @@ fn choice_type_reads_filter_population(
         ChoiceType::Keyword { options, count: _ } => options
             .iter()
             .any(|keyword| keyword_reads_filter_population(keyword, leaf)),
-        ChoiceType::Opponent { restriction, .. } => restriction
-            .as_deref()
-            .is_some_and(|player| filter::player_filter_operands_contain(player, leaf)),
+        ChoiceType::Opponent { restriction, .. } | ChoiceType::Player { restriction, .. } => {
+            restriction
+                .as_deref()
+                .is_some_and(|player| filter::player_filter_operands_contain(player, leaf))
+        }
         ChoiceType::CreatureType { .. }
         | ChoiceType::Color { .. }
         | ChoiceType::OddOrEven
@@ -13912,7 +13914,6 @@ fn choice_type_reads_filter_population(
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
-        | ChoiceType::Player { .. }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist

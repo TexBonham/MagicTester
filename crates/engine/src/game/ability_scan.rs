@@ -3469,6 +3469,10 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         ChoiceType::Opponent {
             restriction,
             distinctness: _,
+        }
+        | ChoiceType::Player {
+            restriction,
+            distinctness: _,
         } => restriction
             .as_deref()
             .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),
@@ -3491,7 +3495,6 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
-        | ChoiceType::Player { distinctness: _ }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
