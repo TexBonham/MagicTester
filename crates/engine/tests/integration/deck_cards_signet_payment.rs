@@ -651,6 +651,14 @@ fn a_plan_spares_treasures_life_and_creatures_before_it_saves_taps() {
             &["Brushland", "Selesnya Signet", "Forest"],
             1,
         ),
+        // {1}{W} without a Signet: Brushland could give {C} for the generic mana,
+        // but that is no reason to take the white mana from the Treasure.
+        (
+            "Raise the Alarm",
+            &["Treasure", "Brushland", "Forest"],
+            &["Brushland", "Forest"],
+            1,
+        ),
         // Nothing else is left: the Treasure is sacrificed.
         (
             "White Knight",
@@ -1061,7 +1069,7 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
     let mut dice = Dice(2);
     let (mut payable, mut unpayable) = (0, 0);
     let mut wrong = Vec::new();
-    for (kinds, boards) in [(SOURCES, 18), (FILTER_LANDS, 12)] {
+    for (kinds, boards) in [(SOURCES, 30), (FILTER_LANDS, 20)] {
         for _ in 0..boards {
             let sources = dice.sources(kinds, 3);
             let names: Vec<_> = sources.iter().map(|source| source.name).collect();
@@ -1084,7 +1092,7 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
         }
     }
     assert!(
-        payable > 200 && unpayable > 100,
+        payable > 300 && unpayable > 100,
         "the boards show both answers: {payable} payable, {unpayable} not"
     );
     assert!(
