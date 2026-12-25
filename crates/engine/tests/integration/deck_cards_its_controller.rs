@@ -204,6 +204,42 @@ fn a_stolen_creature_pays_its_last_controller() {
 }
 
 #[test]
+fn a_board_of_mixed_owners_pays_the_last_controllers() {
+    // P0's bear goes to P1, and P1's bears and P2's wurm change places.
+    let mut board = Board::new(
+        "March of Souls",
+        &[(White, 8), (Blue, 8), (Red, 8)],
+        CREATURES,
+    );
+    let offering = board.table.hand(P0, "Harmless Offering");
+    let exchange = board.table.hand(P0, "Switcheroo");
+    let [bear, bears, giant, wurm] = [0, 1, 2, 3].map(|index| board.permanents[index]);
+    let mut runner = board.table.start();
+    let mut answers = Answers {
+        targets: vec![TargetRef::Player(P1), TargetRef::Object(bear)],
+        ..Default::default()
+    };
+    cast(&mut runner, offering, &mut answers);
+    cast(
+        &mut runner,
+        exchange,
+        &mut Answers::targeting(&[bears, wurm]),
+    );
+    let controllers = [bear, bears, giant, wurm].map(|id| runner.state().objects[&id].controller);
+    assert_eq!(controllers, [P1, P2, P1, P1]);
+
+    cast(&mut runner, board.spell, &mut Answers::default());
+    assert_eq!(tokens(&runner), [vec![], vec!["Spirit"; 3], vec!["Spirit"]]);
+    for (owner, id) in [(P0, bear), (P1, bears), (P1, giant), (P2, wurm)] {
+        let graveyard = &runner.state().players[usize::from(owner.0)].graveyard;
+        assert!(
+            graveyard.contains(&id),
+            "{id:?} is in its owner's graveyard"
+        );
+    }
+}
+
+#[test]
 fn only_what_was_destroyed_counts() {
     // An indestructible creature stays, so its controller gets nothing for it.
     let names = [
@@ -485,7 +521,7 @@ fn each_lands_controller_decides_for_that_land() {
             "OptionalEffectChoice",
             &mut answers,
         );
-        let mut shuffled = BTreeSet::new();
+        let mut shuffled = Vec::new();
         for (player, accept) in decisions {
             // The game is saved and loaded before each decision.
             runner = reloaded(&runner);
@@ -523,12 +559,109 @@ fn each_lands_controller_decides_for_that_land() {
                 assert_eq!(tapped(&runner, land), found && enters_tapped, "{card}");
             }
         }
-        assert_eq!(
-            shuffled,
-            BTreeSet::from([P0, P1]),
-            "{card}: \"each player who searched\""
-        );
+        shuffled.sort_unstable();
+        assert_eq!(shuffled, [P0, P1], "{card}: \"each player who searched\"");
     }
+}
+
+/// What a player does with the search for one of their lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Search {
+    Finds,
+    TakesNothing,
+    /// The library has no basic land, so there is nothing to choose.
+    NothingThere,
+    Declined,
+}
+
+/// "Then each player who searched their library this way shuffles": once, after the last land, and
+/// whatever its controller does.
+#[test]
+fn each_searcher_shuffles_once_after_the_last_land() {
+    use self::Search::{Declined, Finds, NothingThere, TakesNothing};
+    let lands = [
+        (P1, "Taiga"),
+        (P1, "Badlands"),
+        (P1, "Taiga"),
+        (P2, "Taiga"),
+        (P2, "Badlands"),
+    ];
+    // What each land's controller does, P2's library, and who has searched.
+    let with_basics: &[&str] = &LIBRARY;
+    let without_basics: &[&str] = &["Shock", "Taiga"];
+    let cases = [
+        ([Finds; 5], with_basics, vec![P1, P2]),
+        (
+            [Finds, Finds, Finds, Finds, TakesNothing],
+            with_basics,
+            vec![P1, P2],
+        ),
+        (
+            [Finds, Finds, Finds, NothingThere, NothingThere],
+            without_basics,
+            vec![P1, P2],
+        ),
+        (
+            [Finds, Declined, Finds, Finds, Declined],
+            with_basics,
+            vec![P1, P2],
+        ),
+        (
+            [Finds, Finds, Declined, Declined, Declined],
+            with_basics,
+            vec![P1],
+        ),
+        ([Declined; 5], with_basics, vec![]),
+    ];
+    // All shuffles of all cases, so that a failure shows each of them.
+    let mut shuffles = Vec::new();
+    let mut expected = Vec::new();
+    for (card, mana) in [
+        ("From the Ashes", (Red, 4)),
+        ("Wave of Vitriol", (Green, 7)),
+    ] {
+        for (searches, library_of_p2, searchers) in &cases {
+            let mut table = Table::new(3);
+            let spell = table.hand(P0, card);
+            for (player, land) in lands {
+                table.battlefield(player, land);
+            }
+            table.library(P1, &LIBRARY);
+            table.library(P2, library_of_p2);
+            table.mana(P0, &[mana]);
+            let mut runner = table.start();
+            let mut answers = Answers::default();
+            cast_until(&mut runner, spell, "OptionalEffectChoice", &mut answers);
+            let mut shuffled = Vec::new();
+            for ((player, _), search) in lands.into_iter().zip(searches) {
+                assert_eq!(runner.waiting_for_kind(), "OptionalEffectChoice", "{card}");
+                assert_eq!(runner.state().waiting_for.acting_player(), Some(player));
+                shuffled.extend(act(
+                    &mut runner,
+                    GameAction::DecideOptionalEffect {
+                        accept: *search != Declined,
+                    },
+                ));
+                let offered = match &runner.state().waiting_for {
+                    WaitingFor::SearchChoice { cards, .. } => cards.to_vec(),
+                    _ => vec![],
+                };
+                let chooses = matches!(search, Finds | TakesNothing);
+                assert_eq!(!offered.is_empty(), chooses, "{card}, {search:?}");
+                if chooses {
+                    let taken = usize::from(*search == Finds);
+                    let cards = offered.into_iter().take(taken).collect();
+                    shuffled.extend(act(&mut runner, GameAction::SelectCards { cards }));
+                }
+            }
+            assert_eq!(runner.waiting_for_kind(), "Priority", "{card}");
+            assert!(runner.state().stack.is_empty(), "{card}");
+            shuffled.sort_unstable();
+            shuffles.push((card, *searches, shuffled));
+            expected.push((card, *searches, searchers.clone()));
+        }
+    }
+    assert_eq!(shuffles, expected);
 }
 
 #[test]
@@ -549,6 +682,8 @@ fn stench_of_evil_hits_each_lands_controller_unless_they_pay() {
     let after = each_player(&runner, life);
     let lost = [0, 1, 2].map(|player| before[player] - after[player]);
     assert_eq!(lost, [1, 2, 0], "P2 pays for its one land");
+    // The caster chooses which land goes next, as long as there are two left.
+    assert_eq!(asked(&answers, "MemberOrderChoice"), [P0; 3]);
 }
 
 // ---------------------------------------------------------------------------------------------
