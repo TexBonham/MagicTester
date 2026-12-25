@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ManaType, ManaUnit, PlayerId } from "../../adapter/types.ts";
@@ -10,6 +10,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGroups.ts";
 import { shortName, usePlayerFacts, useWholeGameFacts, type GameFact } from "./playerFacts.ts";
 import { factPointing, leaveFact } from "./pointedFact.ts";
+import { ScrollHints } from "./ScrollHints.tsx";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 import { ZONES } from "./choosable.ts";
@@ -35,6 +36,8 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
   const life = useGameStore((s) => formatLifeReadout(lifeReadout(s.gameState, playerId)));
   const ofPlayer = usePlayerFacts(playerId);
   const facts = [...ofPlayer, ...useWholeGameFacts()];
+  const scroller = useRef<HTMLDivElement>(null);
+  const more = { label: t("solo.table.moreOfLine") };
   const lifeWord = t("solo.table.life");
   const nameAndLife = (
     <>
@@ -53,21 +56,26 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
       className="flex h-(--table-line) flex-none items-center gap-6 whitespace-nowrap rounded-md bg-table-panel pr-3 max-[1400px]:gap-3.5"
     >
       {/* What there is no room for is scrolled here; the zones beside it always stay in sight. */}
-      <div className="thin-scrollbar flex h-full min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden rounded-md px-3 max-[1400px]:gap-3.5">
-        {target ? (
-          <button
-            type="button"
-            onClick={(event) => { if (event.detail < 2) target.choose(); }}
-            aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
-            style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
-            className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}
-          >
-            {nameAndLife}
-            <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
-          </button>
-        ) : nameAndLife}
-        <Mana playerId={playerId} />
-        {facts.map((fact, index) => <Fact key={`${fact.text} ${index}`} fact={fact} />)}
+      <div className="relative h-full min-w-0 flex-1">
+        <div ref={scroller} className="thin-scrollbar h-full overflow-x-auto overflow-y-hidden rounded-md">
+          <div className="flex h-full w-max min-w-full items-center gap-6 px-3 max-[1400px]:gap-3.5">
+            {target ? (
+              <button
+                type="button"
+                onClick={(event) => { if (event.detail < 2) target.choose(); }}
+                aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
+                style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
+                className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}
+              >
+                {nameAndLife}
+                <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
+              </button>
+            ) : nameAndLife}
+            <Mana playerId={playerId} />
+            {facts.map((fact, index) => <Fact key={`${fact.text} ${index}`} fact={fact} />)}
+          </div>
+        </div>
+        <ScrollHints area={scroller} axis="x" before={more} after={more} />
       </div>
       <div className="-mr-3 flex h-full flex-none items-stretch max-[1400px]:-mr-1.5">
         {ZONES.map((zone) => (

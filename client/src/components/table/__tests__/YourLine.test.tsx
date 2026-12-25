@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -151,11 +151,23 @@ describe("what else counts in the game", () => {
     expect(line()).toHaveTextContent("Next spell costs 2 less");
     expect(line()).not.toHaveTextContent("Can't win");
     expect(explained()).toEqual([
-      ["Undercity: Lost Well — room 3 of 7", "Undercity: Lost Well — room 3 of 7. Scry 2."],
+      ["Undercity: Lost Well", "Undercity: Lost Well. Lost Well — room 3 of 7: Scry 2."],
       ["Can't lose life", "Can't lose life. (from Platinum Emperion)"],
       ["Storm: 3 copies", "Storm: 3 copies. A spell with storm that you cast now gets this many copies."],
       ["Practice", "Practice. You undid a play after seeing hidden cards, so this game counts as practice."],
     ]);
+  });
+
+  it("can be reached where the line has no room for all of it", () => {
+    show(EVERYTHING);
+    const area = screen.getByText("Undercity: Lost Well").closest(".overflow-x-auto")!;
+    for (const [name, value] of Object.entries({ clientWidth: 600, scrollWidth: 900, scrollLeft: 0 })) {
+      Object.defineProperty(area, name, { configurable: true, writable: true, value });
+    }
+    fireEvent.scroll(area);
+
+    fireEvent.click(within(line()).getByRole("button", { name: "Show the rest of your line" }));
+    expect(area.scrollLeft).toBeGreaterThan(0);
   });
 
   it("is not spoken of while there is nothing", () => {

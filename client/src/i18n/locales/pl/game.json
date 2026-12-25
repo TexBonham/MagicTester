@@ -1744,6 +1744,7 @@
       "landsReady": "gotowe: {{ready}} z {{all}}",
       "show": "Pokaż: {{name}}",
       "moreCards": "Więcej kart",
+      "moreOfLine": "Pokaż resztę swojego wiersza",
       "opponentShort": "Prz. {{number}}",
       "token": "{{name}} (żeton)",
       "emblem": "{{name}} (emblemat)",

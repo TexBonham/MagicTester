@@ -67,11 +67,11 @@ export function usePlayerFacts(playerId: PlayerId): readonly GameFact[] {
         ].join("\n"),
       }] : []),
       ...(dungeonRoom ? [{
-        text: `${dungeonRoom.dungeon_name}: ${t("badges.dungeonRoomTooltip", {
+        text: `${dungeonRoom.dungeon_name}: ${dungeonRoom.room.name}`,
+        why: `${t("badges.dungeonRoomTooltip", {
           // The engine counts the rooms from 0, players from 1.
           roomName: dungeonRoom.room.name, room: dungeonRoom.room.index + 1, total: dungeonRoom.room_count,
-        })}`,
-        why: dungeonRoom.room.text,
+        })}: ${dungeonRoom.room.text}`,
       }] : []),
       ...statusConditions.map(({ kind, source }) => ({ text: t(CONDITION_LABEL_KEY[kind.type]), why: from(source) })),
       ...pendingSpellLines(t, pendingSpellModifiers, pendingSpellReductions).map((text) => ({ text })),

@@ -1785,6 +1785,7 @@
       "landsReady": "{{ready}} of {{all}} ready",
       "show": "Show {{name}}",
       "moreCards": "More cards",
+      "moreOfLine": "Show the rest of your line",
       "opponentShort": "Opp. {{number}}",
       "token": "{{name}} token",
       "emblem": "{{name}} emblem",

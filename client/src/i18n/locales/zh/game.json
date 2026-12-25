@@ -2146,6 +2146,7 @@
       "landsReady": "{{all}} 块中 {{ready}} 块可用",
       "show": "显示{{name}}",
       "moreCards": "更多牌",
+      "moreOfLine": "显示你这一行的其余部分",
       "opponentShort": "对手{{number}}",
       "token": "{{name}}衍生物",
       "emblem": "{{name}}的徽记",

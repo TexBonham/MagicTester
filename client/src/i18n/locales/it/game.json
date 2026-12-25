@@ -1744,6 +1744,7 @@
       "landsReady": "{{ready}} su {{all}} pronte",
       "show": "Mostra {{name}}",
       "moreCards": "Altre carte",
+      "moreOfLine": "Mostra il resto della tua riga",
       "opponentShort": "Avv. {{number}}",
       "token": "{{name}} (pedina)",
       "emblem": "{{name}} (emblema)",

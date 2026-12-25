@@ -1785,6 +1785,7 @@
       "landsReady": "{{all}}枚中{{ready}}枚使用可",
       "show": "{{name}}を表示",
       "moreCards": "ほかのカード",
+      "moreOfLine": "自分の行の続きを表示",
       "opponentShort": "相手{{number}}",
       "token": "{{name}}・トークン",
       "emblem": "{{name}}の紋章",

@@ -1744,6 +1744,7 @@
       "landsReady": "{{ready}} von {{all}} bereit",
       "show": "{{name}} zeigen",
       "moreCards": "Weitere Karten",
+      "moreOfLine": "Rest deiner Zeile zeigen",
       "opponentShort": "Geg. {{number}}",
       "token": "{{name}} (Spielstein)",
       "emblem": "{{name}} (Emblem)",
