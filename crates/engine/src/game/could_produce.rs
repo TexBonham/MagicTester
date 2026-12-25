@@ -71,13 +71,12 @@
 //!   of the chosen color." defines none; Thriving Grove's "{T}: Add {G} or one
 //!   mana of the chosen color." keeps {G}).
 //! - **Replacements** (CR 614.1a + CR 616.1): each type is mapped through
-//!   `replacement::hypothetical_produced_mana_types`, in every order. Every
+//!   `replacement::ProducedManaTypes`, in every order. Every
 //!   production of a {T} mana ability's resolution is "tapped for mana"
 //!   (CR 106.12 + CR 106.12b: such a replacement applies "while such an
 //!   ability is resolving and producing mana"); a production of any other
-//!   ability is not. One scan per solve
-//!   (`replacement::produced_mana_may_be_replaced`) skips that lookup when no
-//!   replacement in the game could apply.
+//!   ability is not. The replacements are gathered once per solve, or once for
+//!   the many solves of a scan of mana sources (`mana_sources::SourceColors`).
 //! - **Referential clauses**: a permanent whose ability is itself a
 //!   could-produce clause reads its population's answers. The populations form a
 //!   graph that may be cyclic (two Reflecting Pools; an Orchard on each side), so
@@ -113,7 +112,7 @@ use super::mana_abilities::{
     cost_paid_object_candidates, inline_preamble_outcomes, instruction_outcomes, is_mana_ability,
 };
 use super::mana_sources::{has_tap_component, mana_options_from_production};
-use super::replacement::{hypothetical_produced_mana_types, produced_mana_may_be_replaced};
+use super::replacement::ProducedManaTypes;
 use super::restrictions::ability_usage_key;
 use super::triggers::{
     build_triggered_ability_from_context, check_trigger_condition_with_source,
@@ -199,7 +198,17 @@ struct HypotheticalProduction {
 /// CR 106.7: the mana types `object_id` could produce right now, in canonical
 /// order. Empty for an id with no object.
 pub(crate) fn could_produce(state: &GameState, object_id: ObjectId) -> Vec<ManaType> {
-    let solution = solve(state, &[object_id]);
+    could_produce_beside(state, object_id, &ProducedManaTypes::on(state))
+}
+
+/// [`could_produce`] for a caller that asks about many permanents of `state`, whose
+/// replacement effects `replaced` holds.
+pub(crate) fn could_produce_beside(
+    state: &GameState,
+    object_id: ObjectId,
+    replaced: &ProducedManaTypes<'_>,
+) -> Vec<ManaType> {
+    let solution = solve(state, &[object_id], replaced);
     solution.set_of(object_id).iter().collect()
 }
 
@@ -216,7 +225,7 @@ pub(crate) fn census(
             cost_paid_candidate_union(state, &members, ability)
         }
         _ => {
-            let solution = solve(state, &members);
+            let solution = solve(state, &members, &ProducedManaTypes::on(state));
             members.iter().fold(ManaTypeSet::EMPTY, |union, member| {
                 union.union(solution.set_of(*member))
             })
@@ -243,7 +252,7 @@ fn cost_paid_candidate_union(
             direction.is_untap() && requirement.fixed_count() == Some(1)
         });
     if !singular_untap {
-        let solution = solve(state, members);
+        let solution = solve(state, members, &ProducedManaTypes::on(state));
         return members.iter().fold(ManaTypeSet::EMPTY, |union, member| {
             union.union(solution.set_of(*member))
         });
@@ -257,7 +266,7 @@ fn cost_paid_candidate_union(
             return union;
         }
         super::layers::flush_layers(&mut projected);
-        let solution = solve(&projected, &[member]);
+        let solution = solve(&projected, &[member], &ProducedManaTypes::on(&projected));
         union.union(solution.set_of(member))
     })
 }
@@ -402,24 +411,9 @@ struct ReferentialRead {
 /// anchors a type" — an unanchored cycle stays empty. The lattice is six bits per
 /// node and every pass only grows a set, so it terminates within
 /// `6 · |closure| + 1` passes.
-fn solve(state: &GameState, roots: &[ObjectId]) -> Solution {
-    // CR 106.7 + CR 614.1a: one scan per solve decides whether any replacement
-    // could rewrite a production. On the common board none can, and each
-    // production then yields its own type — every amount read here is positive
-    // (`instruction_amount`), so that is exactly what the per-production lookup
-    // would answer, without its whole-game candidate scan per land and type.
-    let replacements_may_apply = produced_mana_may_be_replaced(state);
-    let produced_types = |source: ObjectId,
-                          controller: PlayerId,
-                          mana_type: ManaType,
-                          amount: u32,
-                          tap_state: ManaTapState| {
-        if !replacements_may_apply {
-            return ManaTypeSet::of(mana_type);
-        }
-        hypothetical_produced_mana_types(state, source, controller, mana_type, amount, tap_state)
-    };
-
+///
+/// `replaced` holds the replacement effects of `state`, gathered by the caller.
+fn solve(state: &GameState, roots: &[ObjectId], replaced: &ProducedManaTypes<'_>) -> Solution {
     let mut nodes: Vec<SolveNode> = Vec::new();
     let mut index: HashMap<ObjectId, usize> = HashMap::new();
     let mut worklist: VecDeque<ObjectId> = roots.iter().copied().collect();
@@ -427,6 +421,8 @@ fn solve(state: &GameState, roots: &[ObjectId]) -> Solution {
         if index.contains_key(&object_id) {
             continue;
         }
+        #[cfg(any(test, feature = "test-support"))]
+        super::replacement::count_replacement_work(|work| work.could_produce_questions += 1);
         let mut node = SolveNode {
             object_id,
             seed: ManaTypeSet::EMPTY,
@@ -442,7 +438,7 @@ fn solve(state: &GameState, roots: &[ObjectId]) -> Solution {
                 // replacement in `card-data.json` is `valid_card`-only).
                 ProductionReading::Direct(options) => {
                     for mana_type in options {
-                        node.seed = node.seed.union(produced_types(
+                        node.seed = node.seed.union(replaced.of(
                             object_id,
                             production.controller,
                             mana_type,
@@ -484,7 +480,7 @@ fn solve(state: &GameState, roots: &[ObjectId]) -> Solution {
                         union.union(sets[*member])
                     });
                 for mana_type in read.measure.project(union).iter() {
-                    next = next.union(produced_types(
+                    next = next.union(replaced.of(
                         node.object_id,
                         read.controller,
                         mana_type,
