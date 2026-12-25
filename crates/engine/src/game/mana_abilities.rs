@@ -3608,16 +3608,17 @@ fn parent_snapshot_with_current_cost_events(
 }
 
 /// What the outer costs of a cursor's activation need. A game saved before the
-/// output was kept knows only the whole of it.
+/// cursor kept the output says only what is needed in all.
 fn outer_cost_colors(cursor: &ManaAbilityCostCursor) -> Option<mana_payment::OuterCostColors> {
-    cursor.sub_cost_demand.map(|needed| {
-        let [beyond_own_output, beyond_planned_output] =
-            cursor.sub_cost_demand_beyond_output.unwrap_or([needed; 2]);
-        mana_payment::OuterCostColors {
-            needed,
-            beyond_own_output,
-            beyond_planned_output,
-        }
+    let needed = cursor.sub_cost_demand?;
+    let Some([beyond_own_output, beyond_planned_output]) = cursor.sub_cost_demand_beyond_output
+    else {
+        return Some(mana_payment::OuterCostColors::all_lost(needed));
+    };
+    Some(mana_payment::OuterCostColors {
+        needed,
+        beyond_own_output,
+        beyond_planned_output,
     })
 }
 
@@ -4300,7 +4301,7 @@ fn pay_mana_ability_cost_component(
                 .copied();
             let prior_waiting_for = state.waiting_for.clone();
             let component_event_start = events.len();
-            let outer_costs = outer_cost_colors(&cursor);
+            let outer_costs = outer_cost_colors(cursor);
             let component_progress = match pay_mana_ability_cost_with_choices(
                 state,
                 pending.source_id,
@@ -7663,6 +7664,38 @@ mod tests {
         }
     }
 
+    /// A mana ability whose cost is interrupted can be saved and loaded: it still
+    /// knows which colors come back, and an older save counts none of them.
+    #[test]
+    fn a_saved_cost_cursor_keeps_what_the_outer_costs_need() {
+        let outer_costs = mana_payment::OuterCostColors {
+            needed: [1, 1, 0, 0, 0],
+            beyond_own_output: [0, 1, 0, 0, 0],
+            beyond_planned_output: [0; 5],
+        };
+        let cursor = mana_ability_cost_cursor(
+            &None,
+            &HashSet::new(),
+            Some(&outer_costs),
+            ManaAbilityCostResolutionMode::AutoResolved,
+            None,
+        );
+        let mut saved = serde_json::to_value(&cursor).expect("the cursor can be saved");
+        let load = |saved: &serde_json::Value| -> ManaAbilityCostCursor {
+            serde_json::from_value(saved.clone()).expect("the cursor can be loaded")
+        };
+        assert_eq!(outer_cost_colors(&load(&saved)), Some(outer_costs));
+
+        saved
+            .as_object_mut()
+            .and_then(|fields| fields.remove("sub_cost_demand_beyond_output"))
+            .expect("the steps are saved in a field of their own");
+        assert_eq!(
+            outer_cost_colors(&load(&saved)),
+            Some(mana_payment::OuterCostColors::all_lost([1, 1, 0, 0, 0]))
+        );
+    }
+
     /// CR 601.2g + CR 605.3b: a mana ability's own sub-cost that funds an outer
     /// automatic payment (`sub_cost_demand` present) never chooses its rows on
     /// its own. With no live payment (its parent resumed after a pause) it plans
@@ -7704,7 +7737,7 @@ mod tests {
                 &[],
                 &mut Vec::new(),
                 &HashSet::new(),
-                demand.as_ref(),
+                demand.map(mana_payment::OuterCostColors::all_lost).as_ref(),
                 None,
             )
             .expect("reach: the {R} sub-cost is paid");

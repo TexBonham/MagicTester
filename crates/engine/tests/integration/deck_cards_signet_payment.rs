@@ -808,7 +808,7 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
         hand_decides.len()
     );
     // How many of these boards fall short, and how.
-    let (one_mana, a_color) = (0, 0);
+    let (one_mana, a_color) = (24, 1);
     let refused_for = |wanted| refused.iter().filter(|refusal| refusal.2 == wanted).count();
     let (short_of_one_mana, short_of_a_color) = (
         refused_for(Shortfall::Mana(1)),

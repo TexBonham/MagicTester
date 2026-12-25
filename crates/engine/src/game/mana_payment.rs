@@ -42,6 +42,15 @@ pub struct OuterCostColors {
 }
 
 impl OuterCostColors {
+    /// Needs of which nothing is known to come back.
+    pub(super) fn all_lost(needed: ColorDemand) -> Self {
+        Self {
+            needed,
+            beyond_own_output: needed,
+            beyond_planned_output: needed,
+        }
+    }
+
     /// The needs while one mana ability of a plan is paid for: those of the cost
     /// that the plan pays (`cost`) and those of the costs which that one is itself
     /// on the way to (`enclosing`). A Signet that pays for a Signet must keep the
@@ -2403,14 +2412,8 @@ fn reduce_cost_by_pool_from(
         mut quality_demand,
     } = continuation;
     let any_color = mana_spend_permission.is_some();
-    // Nothing is known here about mana that is still to come.
-    let keep = demand.map(|&needed| {
-        ColorsToKeep::for_outer_costs(&OuterCostColors {
-            needed,
-            beyond_own_output: needed,
-            beyond_planned_output: needed,
-        })
-    });
+    let keep =
+        demand.map(|&needed| ColorsToKeep::for_outer_costs(&OuterCostColors::all_lost(needed)));
     let mut scratch = pool.clone();
     #[cfg(test)]
     if fundable.is_some() {
