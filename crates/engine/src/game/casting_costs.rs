@@ -23122,6 +23122,15 @@ fn counted_single_color_bundle(
     base_width > 1
 }
 
+/// CR 106.12a: whether the row's own ability makes more than one mana, not counting
+/// what triggered mana abilities add to the tap.
+fn makes_several_mana_itself(option: &ManaSourceOption) -> bool {
+    option
+        .atomic_combination
+        .as_ref()
+        .is_some_and(|mana| mana.len() > option.taps_for_mana_overrides.len() + 1)
+}
+
 // CR 106.3: a flexible color choice remains flexible when an Aura adds a
 // separate unit. Its own quantity controls funding, not source assignment.
 fn single_color_choice_source(state: &GameState, option: &ManaSourceOption) -> bool {
@@ -23657,6 +23666,8 @@ fn plan_auto_tap_rows_with_bundle_order(
     //   class 1 — basic lands.
     //   class 2 — other flexible single-mana sources, including colorless rows
     //             of multicolor nonbasic lands.
+    //             A land that gets a second mana from a trigger is one of these:
+    //             it adds both whatever it is tapped for.
     //   class 3 — flexible (colored) combination sources: last resort. Burning
     //             a 2-mana colored combo on generic wastes half its output when
     //             a cheaper line exists, so a filter land's `{T}: Add {C}`
@@ -23696,7 +23707,7 @@ fn plan_auto_tap_rows_with_bundle_order(
             0
         } else if is_basic_land {
             1
-        } else if option.atomic_combination.is_none() {
+        } else if !makes_several_mana_itself(option) {
             2
         } else {
             3
@@ -24319,8 +24330,12 @@ fn assign_combination_sources(
     // Keep fixed output and filter combinations in their existing pre-pass.
     // Flexible one-color choices stay in the scarce-shard loop even when
     // an Aura adds a separate color; fixed output retains this pre-pass.
+    // A land that makes one mana itself and gets more from triggered mana abilities
+    // (Savannah beside Zendikar Resurgent) goes there too: this pass takes the
+    // sources in the order of the board, and Savannah would give {W}{W} although only
+    // it can give {G}.
     let prepass_combination = |option: &ManaSourceOption| {
-        option.atomic_combination.is_some()
+        makes_several_mana_itself(option)
             && !single_color_choice_source(state, option)
             // Nykthos's C plus Fertile Ground cannot commit the source
             // before its competing devotion bundle is considered.

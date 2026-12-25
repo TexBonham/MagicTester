@@ -961,6 +961,18 @@ pub(crate) fn fixed_mana_output_groups_for_option(
     }
 }
 
+/// CR 106.12: whether activating this row taps its source for mana.
+fn taps_its_source(state: &GameState, option: &ManaSourceOption) -> bool {
+    // CR 305.6: the intrinsic ability of a basic land type has `{T}` as its cost.
+    option.ability_index.is_none_or(|index| {
+        state
+            .objects
+            .get(&option.object_id)
+            .and_then(|object| object.abilities.get(index))
+            .is_some_and(|ability| has_tap_component(&ability.cost))
+    })
+}
+
 /// CR 106.12b + CR 614.1a: `units`, the mana that `option`'s own ability makes,
 /// as it arrives in the pool: twice as much beside Mana Reflection. The mana of a
 /// triggered mana ability stays as it is, because it comes from no tap for mana.
@@ -971,14 +983,7 @@ fn base_output_after_replacements(
     units: Vec<LiveManaOutputUnit>,
     replacements: &ProducedManaReplacements<'_>,
 ) -> Vec<LiveManaOutputUnit> {
-    // CR 305.6: the intrinsic ability of a basic land type has `{T}` as its cost.
-    let tap_state = ManaTapState::from_tap(option.ability_index.is_none_or(|index| {
-        state
-            .objects
-            .get(&option.object_id)
-            .and_then(|object| object.abilities.get(index))
-            .is_some_and(|ability| has_tap_component(&ability.cost))
-    }));
+    let tap_state = ManaTapState::from_tap(taps_its_source(state, option));
     let mana_types: Vec<ManaType> = units.iter().map(|unit| unit.mana_type).collect();
     let added = replacements.mana_added(option.object_id, player, &mana_types, tap_state);
     units
@@ -2919,6 +2924,7 @@ pub(crate) fn auto_tap_mana_options_gated(
             taps_for_mana_trigger_sources(state)
         }
     };
+    let options = with_taps_for_mana_typed_options(state, object_id, controller, options, &sources);
     with_taps_for_mana_echo_options(state, controller, options, &sources)
 }
 
@@ -4722,24 +4728,6 @@ fn land_mana_options(
         }
     }
 
-    // CR 605.1b + CR 106.12a: fold in bonus mana from TapsForMana-triggered
-    // auras (Wild Growth, Fertile Ground, Utopia Sprawl, Verdant Haven, etc.).
-    // Each aura fires atomically with the land's tap — so we extend each
-    // option's `atomic_combination` rather than adding a second option (which
-    // would let the planner double-tap the same land).
-    //
-    // For Fixed auras (Wild Growth: {G}): one bonus type → no fan-out, same
-    // number of options.
-    // For AnyOneColor auras (Fertile Ground: any color): N bonus choices →
-    // fan-out into N options per base option, one per reachable color, so the
-    // planner can pick whichever color satisfies the pending cost.
-    //
-    // `taps_for_mana_overrides` carries the per-aura choice so the auto-tap
-    // resolver can thread the correct `ProductionOverride` into the triggered
-    // mana ability at resolution time. `atomic_combination` includes one choice
-    // marker per Aura, not its produced quantity; live grouped output supplies
-    // the planner's complete units. `production_override_for_option`
-    // caps it to the land's own portion when dispatching the land's own ability.
     let local_sources;
     let sources = match aura_sources {
         Some(sources) => sources,
@@ -4748,49 +4736,86 @@ fn land_mana_options(
             &local_sources
         }
     };
-    let aura_bonus = taps_for_mana_aura_bonus_indexed(state, object_id, controller, sources);
+    let options = with_taps_for_mana_typed_options(state, object_id, controller, options, sources);
+    with_taps_for_mana_echo_options(state, controller, options, sources)
+}
+
+/// CR 605.1b + CR 106.12a: fold in bonus mana from TapsForMana-triggered
+/// auras (Wild Growth, Fertile Ground, Utopia Sprawl, Verdant Haven, etc.) and other
+/// permanents (Crypt Ghast for a Swamp, Badgermole Cub for a creature).
+/// Each aura fires atomically with the permanent's tap — so we extend each
+/// option's `atomic_combination` rather than adding a second option (which
+/// would let the planner double-tap the same permanent).
+///
+/// For Fixed auras (Wild Growth: {G}): one bonus type → no fan-out, same
+/// number of options.
+/// For AnyOneColor auras (Fertile Ground: any color): N bonus choices →
+/// fan-out into N options per base option, one per reachable color, so the
+/// planner can pick whichever color satisfies the pending cost.
+///
+/// `taps_for_mana_overrides` carries the per-aura choice so the auto-tap
+/// resolver can thread the correct `ProductionOverride` into the triggered
+/// mana ability at resolution time. `atomic_combination` includes one choice
+/// marker per Aura, not its produced quantity; live grouped output supplies
+/// the planner's complete units. `production_override_for_option`
+/// caps it to the land's own portion when dispatching the land's own ability.
+fn with_taps_for_mana_typed_options(
+    state: &GameState,
+    tapped_id: ObjectId,
+    controller: PlayerId,
+    mut options: Vec<ManaSourceOption>,
+    sources: &[ObjectId],
+) -> Vec<ManaSourceOption> {
+    let aura_bonus = taps_for_mana_aura_bonus_indexed(state, tapped_id, controller, sources);
     for (trigger_ref, aura_choices) in aura_bonus {
         // aura_choices: [ManaType; N] where N=1 for Fixed, N=5 for any-color.
         // Cross-product: replace each option with N options (one per choice).
         options = options
             .into_iter()
             .flat_map(|opt| {
+                // CR 106.12: a tapless sacrifice is not tapping a source for mana.
+                if !taps_its_source(state, &opt) {
+                    return vec![opt];
+                }
                 let trigger_ref = trigger_ref.clone();
-                aura_choices.iter().map(move |&bonus| {
-                    let mut combined = opt
-                        .atomic_combination
-                        .clone()
-                        .unwrap_or_else(|| vec![opt.mana_type]);
-                    combined.push(bonus);
-                    let distinct_color_count = combined
-                        .iter()
-                        .filter_map(|&mt| mana_type_to_color(mt))
-                        .collect::<std::collections::HashSet<_>>()
-                        .len();
-                    // Carry the existing overrides plus this aura's choice.
-                    let mut overrides = opt.taps_for_mana_overrides.clone();
-                    overrides.push((trigger_ref.clone(), ProductionOverride::SingleColor(bonus)));
-                    ManaSourceOption {
-                        object_id: opt.object_id,
-                        ability_index: opt.ability_index,
-                        mana_type: combined[0],
-                        source_could_produce_two_or_more_colors: opt
-                            .source_could_produce_two_or_more_colors
-                            || distinct_color_count >= 2,
-                        penalty: opt.penalty,
-                        atomic_combination: Some(combined),
-                        restrictions: opt.restrictions.clone(),
-                        taps_for_mana_overrides: overrides,
-                    }
-                })
+                aura_choices
+                    .iter()
+                    .map(move |&bonus| {
+                        let mut combined = opt
+                            .atomic_combination
+                            .clone()
+                            .unwrap_or_else(|| vec![opt.mana_type]);
+                        combined.push(bonus);
+                        let distinct_color_count = combined
+                            .iter()
+                            .filter_map(|&mt| mana_type_to_color(mt))
+                            .collect::<std::collections::HashSet<_>>()
+                            .len();
+                        // Carry the existing overrides plus this aura's choice.
+                        let mut overrides = opt.taps_for_mana_overrides.clone();
+                        overrides
+                            .push((trigger_ref.clone(), ProductionOverride::SingleColor(bonus)));
+                        ManaSourceOption {
+                            object_id: opt.object_id,
+                            ability_index: opt.ability_index,
+                            mana_type: combined[0],
+                            source_could_produce_two_or_more_colors: opt
+                                .source_could_produce_two_or_more_colors
+                                || distinct_color_count >= 2,
+                            penalty: opt.penalty,
+                            atomic_combination: Some(combined),
+                            restrictions: opt.restrictions.clone(),
+                            taps_for_mana_overrides: overrides,
+                        }
+                    })
+                    .collect()
             })
             .collect();
         // Deduplicate: if two base options already have the same combined
         // output (e.g., a land producing {G} twice), keep one.
         options.dedup();
     }
-
-    with_taps_for_mana_echo_options(state, controller, options, sources)
+    options
 }
 
 /// CR 106.3 + CR 106.12a + CR 608.2d: each firing echo chooses one of the
@@ -4822,9 +4847,7 @@ fn with_taps_for_mana_echo_options(
         .into_iter()
         .flat_map(|option| {
             // CR 106.12: a tapless sacrifice is not tapping a source for mana.
-            if option.ability_index.is_some_and(|index| {
-                !has_tap_component(&state.objects[&tapped_id].abilities[index].cost)
-            }) {
+            if !taps_its_source(state, &option) {
                 return vec![option];
             }
             let mut types: Vec<_> = live_base_mana_output(state, controller, &option)
