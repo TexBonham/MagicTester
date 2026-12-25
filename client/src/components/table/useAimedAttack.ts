@@ -43,7 +43,8 @@ export function useAimedAttack(attackers: readonly ObjectId[]): AimedAttack {
   );
   const { assignments, unspoken } = useMemo(() => {
     const unspoken = attackers.filter((id) => chosen.get(id) == null && reaches(id));
-    const assignments = new Map(attackers.map((id) => [id, chosen.get(id) ?? (unspoken.includes(id) ? aim : null)]));
+    const assignments = new Map<ObjectId, AttackTarget | null>(attackers.map((id) => [id, chosen.get(id) ?? null]));
+    for (const id of unspoken) assignments.set(id, aim);
     return { assignments, unspoken };
   }, [aim, attackers, chosen, reaches]);
 
@@ -58,7 +59,8 @@ export function useAimedAttack(attackers: readonly ObjectId[]): AimedAttack {
     withoutTarget: attackers.filter((id) => assignments.get(id) == null),
     totals: useMemo(() => attackTotals(attackers, assignments, previews), [assignments, attackers, previews]),
     sendEverything: () => {
-      const staying = able.filter((id) => !attackers.includes(id));
+      const attacking = new Set(attackers);
+      const staying = able.filter((id) => !attacking.has(id));
       selectAllAttackers([...attackers, ...staying]);
       if (aim !== null) aimAttackers((staying.length > 0 ? staying : attackers).filter(reaches), aim);
     },
