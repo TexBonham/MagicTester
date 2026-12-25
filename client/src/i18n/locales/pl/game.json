@@ -1586,7 +1586,7 @@
         "answerCount_many": "Możesz odpowiedzieć {{count}} kartami z ręki.",
         "answerCount_other": "Możesz odpowiedzieć {{count}} kartami z ręki.",
         "answerNone": "Żadna karta z twojej ręki nie może na to odpowiedzieć.",
-        "yourOwn": "Zadziała, gdy klikniesz „Rozpatrz”.",
+        "yourOwn": "Zadziała, gdy klikniesz „{{button}}”.",
         "chooseAttackers": "Wybierz atakujących",
         "attackers_one": "Atakujący: {{count}}",
         "attackers_few": "Atakujący: {{count}}",

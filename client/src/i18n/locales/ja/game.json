@@ -1627,7 +1627,7 @@
         "answerCount_many": "手札の{{count}}枚のカードで対応できます。",
         "answerCount_other": "手札の{{count}}枚のカードで対応できます。",
         "answerNone": "対応できる手札はありません。",
-        "yourOwn": "「解決」をクリックすると効果が発生します。",
+        "yourOwn": "「{{button}}」をクリックすると効果が発生します。",
         "chooseAttackers": "攻撃クリーチャーを選択",
         "attackers_one": "攻撃クリーチャー{{count}}体",
         "attackers_few": "攻撃クリーチャー{{count}}体",

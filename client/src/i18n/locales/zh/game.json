@@ -1988,7 +1988,7 @@
         "answerCount_many": "你可以用 {{count}} 张手牌来响应。",
         "answerCount_other": "你可以用 {{count}} 张手牌来响应。",
         "answerNone": "你没有可以响应的手牌。",
-        "yourOwn": "点击“结算”后生效。",
+        "yourOwn": "点击“{{button}}”后生效。",
         "chooseAttackers": "选择你的攻击者",
         "attackers_one": "{{count}} 个攻击者",
         "attackers_few": "{{count}} 个攻击者",

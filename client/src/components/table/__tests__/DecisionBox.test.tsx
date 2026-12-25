@@ -257,6 +257,12 @@ describe("the stack", () => {
     expect(box()).toHaveTextContent("It takes effect when you click Resolve.");
     cleanup();
 
+    // On another player's turn the same button only says that you pass.
+    show(stacked({ controller: 0 }, { seat: 1 }));
+    expect(button("Pass Priority")).toBeEnabled();
+    expect(box()).toHaveTextContent("It takes effect when you click Pass Priority.");
+    cleanup();
+
     show(stacked({ controller: 1 }, { kind: "Ability" }));
     expect(title()).toBe("Opponent 1's ability: Swords to Plowshares");
     expect(box()).toHaveTextContent("Draw a card.");

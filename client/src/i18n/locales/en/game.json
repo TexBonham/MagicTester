@@ -1627,7 +1627,7 @@
         "answerCount_many": "You can answer with {{count}} cards from your hand.",
         "answerCount_other": "You can answer with {{count}} cards from your hand.",
         "answerNone": "No card in your hand can answer it.",
-        "yourOwn": "It takes effect when you click Resolve.",
+        "yourOwn": "It takes effect when you click {{button}}.",
         "chooseAttackers": "Choose your attackers",
         "attackers_one": "{{count}} attacker",
         "attackers_few": "{{count}} attackers",

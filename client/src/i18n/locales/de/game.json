@@ -1586,7 +1586,7 @@
         "answerCount_many": "Du kannst mit {{count}} Karten aus deiner Hand antworten.",
         "answerCount_other": "Du kannst mit {{count}} Karten aus deiner Hand antworten.",
         "answerNone": "Keine Karte in deiner Hand kann darauf antworten.",
-        "yourOwn": "Es wirkt, wenn du auf „Auflösen“ klickst.",
+        "yourOwn": "Es wirkt, wenn du auf „{{button}}“ klickst.",
         "chooseAttackers": "Wähle deine Angreifer",
         "attackers_one": "{{count}} Angreifer",
         "attackers_few": "{{count}} Angreifer",

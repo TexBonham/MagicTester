@@ -43,7 +43,7 @@ export function PriorityDecision({ decision, top, undo }: PriorityDecisionProps)
         ...offer, action: `offer-${id}`, extra: cost && <ManaCostSymbols cost={cost} size="xs" className="ml-1.5 inline-flex gap-0.5 align-middle" />,
       }))}
     >
-      {top ? <AnswerText top={top} /> : <PlayableText />}
+      {top ? <AnswerText top={top} pass={decision.pass.label} /> : <PlayableText />}
     </DecisionCard>
   );
 }
@@ -141,14 +141,14 @@ function PlayableText() {
 }
 
 /** What the top of the stack does, where its name doesn't say it, and what can be played before it does. */
-function AnswerText({ top: { controller, kind } }: { top: DisplayStackEntry }) {
+function AnswerText({ top: { controller, kind }, pass }: { top: DisplayStackEntry; pass: string }) {
   const { t } = useTranslation("game");
   const me = usePlayerId();
   const namesOf = useCardNames();
   const list = useNameList();
   const answers = usePlayableHand();
   const named = namesOf(answers);
-  const text = controller.id === me ? t("solo.table.decide.yourOwn")
+  const text = controller.id === me ? t("solo.table.decide.yourOwn", { button: pass })
     : answers.length === 0 ? t("solo.table.decide.answerNone")
     : named.length <= NAMED_ANSWERS ? t("solo.table.decide.answerWith", { cards: list(named, "or") })
     : t("solo.table.decide.answerCount", { count: answers.length });

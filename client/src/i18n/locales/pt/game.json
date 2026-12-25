@@ -1586,7 +1586,7 @@
         "answerCount_many": "Você pode responder com {{count}} cartas da sua mão.",
         "answerCount_other": "Você pode responder com {{count}} cartas da sua mão.",
         "answerNone": "Nenhuma carta da sua mão pode responder.",
-        "yourOwn": "Tem efeito quando você clica em Resolver.",
+        "yourOwn": "Tem efeito quando você clica em {{button}}.",
         "chooseAttackers": "Escolha seus atacantes",
         "attackers_one": "{{count}} atacante",
         "attackers_few": "{{count}} atacantes",
