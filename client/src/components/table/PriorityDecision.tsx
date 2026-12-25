@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import type { ObjectId, PlayerId } from "../../adapter/types.ts";
-import { useHandPlay } from "../../game/board/useHandPlay.ts";
+import type { PlayerId } from "../../adapter/types.ts";
 import type { PriorityDecision as Priority, WaitingDecision as Waiting, PassingRequest } from "../../game/decision/useActionDecision.ts";
 import type { DisplayStackEntry } from "../../game/decision/useDisplayStack.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
@@ -10,6 +9,7 @@ import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { useCardNames, useNameList } from "./cardNames.ts";
 import { BoxText, DecisionCard, type BoxAction, type MainAction } from "./DecisionCard.tsx";
+import { usePlayableCards } from "./heldCards.ts";
 import { shortName } from "./playerFacts.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { STEPS, useTurnText } from "./turnSteps.ts";
@@ -19,7 +19,6 @@ import type { UndoAction } from "./useUndo.ts";
 const NAMED_ANSWERS = 3;
 /** So many targets are named in the title. The stack below names them all. */
 const NAMED_TARGETS = 2;
-const EMPTY_HAND: readonly ObjectId[] = [];
 
 interface PriorityDecisionProps {
   decision: Priority;
@@ -126,17 +125,9 @@ function useStackTitle(): (top: DisplayStackEntry) => string {
   };
 }
 
-/** The cards of the hand that the engine offers an action for. */
-function usePlayableHand(): readonly ObjectId[] {
-  const me = usePlayerId();
-  const { playable } = useHandPlay();
-  const hand = useGameStore((s) => s.gameState?.players[me]?.hand ?? EMPTY_HAND);
-  return hand.filter(playable);
-}
-
 function PlayableText() {
   const { t } = useTranslation("game");
-  const { length: count } = usePlayableHand();
+  const { length: count } = usePlayableCards(usePlayerId());
   return <BoxText>{count === 0 ? t("solo.table.decide.canPlayNone") : t("solo.table.decide.canPlay", { count })}</BoxText>;
 }
 
@@ -146,7 +137,7 @@ function AnswerText({ top: { controller, kind }, pass }: { top: DisplayStackEntr
   const me = usePlayerId();
   const namesOf = useCardNames();
   const list = useNameList();
-  const answers = usePlayableHand();
+  const answers = usePlayableCards(me);
   const named = namesOf(answers);
   const text = controller.id === me ? t("solo.table.decide.yourOwn", { button: pass })
     : answers.length === 0 ? t("solo.table.decide.answerNone")

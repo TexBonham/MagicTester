@@ -72,6 +72,36 @@ describe("what lies in the hand", () => {
     ]);
   });
 
+  describe("with a card that can be played from the top of the library", () => {
+    const [TOP, SECOND] = [80, 81].map((id) => gameObjectFactory.land().named(id === 80 ? "Island" : "Swamp").withId(id).inLibrary().build());
+    const game = (seen: { top: boolean; second?: boolean }) => {
+      const state = GAME.withObjects(
+        { ...TOP, display_visible_to_viewer: seen.top }, { ...SECOND, display_visible_to_viewer: seen.second ?? false },
+      ).build(ZONES);
+      return { ...state, players: state.players.map((player) => (player.id === 0 ? { ...player, library: [80, 81] } : player)) };
+    };
+    const offerLand = (...lands: GameObject[]) => ({ legalActionsByObject: Object.fromEntries(lands.map((card) => [card.id, [land(card)]])) });
+
+    it("shows it last, says where it lies, and plays it with a click", async () => {
+      show(game({ top: true }), offerLand(TOP));
+      expect(names().at(-1)).toBe("Island, Library, Land");
+
+      await userEvent.click(card("Island"));
+      expect(sent()).toEqual([land(TOP)]);
+    });
+
+    it.each([
+      ["the player doesn't see the card", { top: false }, [TOP]],
+      ["the engine offers nothing for it", { top: true }, []],
+      ["it is not on top", { top: false, second: true }, [SECOND]],
+    ])("shows nothing of the library while %s", (_why, seen, offered) => {
+      show(game(seen), offerLand(...offered));
+
+      expect(names()).toHaveLength(4);
+      expect(names().join()).not.toMatch(/Library|Island|Swamp/);
+    });
+  });
+
   it("shows what a card costs now, not what is printed on it", () => {
     show(GAME.build(), { ...offer(HOOF), spellCosts: { 12: { type: "Cost", shards: ["Green"], generic: 1 } } });
 
