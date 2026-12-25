@@ -27,6 +27,8 @@ use engine::types::zones::Zone;
 
 use crate::support::shared_card_db;
 
+type Names = &'static [&'static str];
+
 /// What a payment did: the sources it tapped and the mana it left floating.
 #[derive(Debug, PartialEq, Eq)]
 struct Paid {
@@ -208,7 +210,7 @@ fn the_largest_x_counts_all_the_mana_that_the_sources_add() {
     let Some(db) = shared_card_db() else {
         return;
     };
-    let rows: &[(&[&'static str], &[&'static str], &str, u32)] = &[
+    let rows: &[(Names, Names, &str, u32)] = &[
         // Genesis Wave costs {X}{G}{G}{G}.
         (&[], &["Forest"; 8], "Genesis Wave", 5),
         (&["Mana Reflection"], &["Forest"; 8], "Genesis Wave", 13),
@@ -302,7 +304,7 @@ fn a_land_that_adds_a_second_mana_gives_the_color_that_the_others_lack() {
     if shared_card_db().is_none() {
         return;
     }
-    let rows: &[(&str, &[&'static str], usize)] = &[
+    let rows: &[(&str, Names, usize)] = &[
         // {G}{W}
         ("Watchwolf", &["Savannah", "Plains"], 2),
         ("Watchwolf", &["Plains", "Savannah"], 2),
@@ -329,13 +331,7 @@ fn a_land_that_adds_a_second_mana_gives_the_color_that_the_others_lack() {
 /// source that the card doesn't name adds what it always did.
 #[test]
 fn mana_from_a_trigger_counts_for_the_sources_that_the_card_names() {
-    let rows: &[(
-        &[&'static str],
-        &[&'static str],
-        &str,
-        &[&'static str],
-        usize,
-    )] = &[
+    let rows: &[(Names, Names, &str, Names, usize)] = &[
         // {1}{G}
         (
             &["Badgermole Cub"],

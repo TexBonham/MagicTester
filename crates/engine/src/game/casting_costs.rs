@@ -24578,6 +24578,10 @@ pub(super) fn max_x_value_excluding(
     // color it is activated for is left out (fails closed). The per-permanent
     // sum can over-count chain-sacrifice configurations (tracked in #1235);
     // colored-shard non-tap feasibility is deferred separately (tracked in #1234).
+    //
+    // CR 106.12: a tap counts with all the mana that it adds, multiplied by Mana
+    // Reflection and with that of triggered mana abilities, as in the payment.
+    let mana_from_taps = mana_sources::ManaFromTaps::on(state);
     let permanent_capacity: u32 = state
         .battlefield
         .iter()
@@ -24589,6 +24593,7 @@ pub(super) fn max_x_value_excluding(
                 player,
                 spell_ctx.as_ref(),
                 object_id,
+                &mana_from_taps,
             );
             if mana != 0 {
                 return mana;

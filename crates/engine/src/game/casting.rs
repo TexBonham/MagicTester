@@ -29333,7 +29333,7 @@ pub(super) fn can_feasibly_pay_mana_cost_with_options(
     source_id: Option<ObjectId>,
     cost: &crate::types::mana::ManaCost,
     paused: PausedManaPayment,
-    capacity_use: super::mana_sources::CapacityUse,
+    capacity_use: super::mana_sources::CapacityUse<'_>,
 ) -> bool {
     // CR 107.1b: X = 0 is the cheapest concrete probe, as in the default entry.
     if source_id.is_some() && super::casting_costs::cost_has_x(cost) {
@@ -29359,7 +29359,7 @@ fn feasibly_payable_without_x(
     cost: &crate::types::mana::ManaCost,
     probe: Option<&PriorityCastProbe>,
     paused: PausedManaPayment,
-    capacity_use: super::mana_sources::CapacityUse,
+    capacity_use: super::mana_sources::CapacityUse<'_>,
 ) -> bool {
     // CR 117.1d: Auto-tap path remains the fast path. Anything that can be
     // paid with only `{T}` activations was castable before this predicate
@@ -29433,7 +29433,7 @@ fn manual_mana_payment_route(
     source_id: Option<ObjectId>,
     cost: &ManaCost,
     probe: Option<&PriorityCastProbe>,
-    capacity_use: super::mana_sources::CapacityUse,
+    capacity_use: super::mana_sources::CapacityUse<'_>,
 ) -> ManualPaymentRoute {
     // CR 117.1d + CR 601.2g + CR 605.3a + CR 605.3b: Before the residual approximation
     // rejects the cast for lacking a manually activated non-tap source, prove

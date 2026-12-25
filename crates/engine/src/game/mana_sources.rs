@@ -3090,8 +3090,8 @@ fn mana_ability_allowed_for_payment(
 }
 
 /// Which payment estimate a mana capacity serves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CapacityUse {
+#[derive(Clone, Copy)]
+pub(crate) enum CapacityUse<'a> {
     /// Castability: colored shards are assigned first, and a color chosen on
     /// activation is charged for what that color adds.
     Castability,
@@ -3103,7 +3103,91 @@ pub(crate) enum CapacityUse {
     /// The {X} ceiling sums capacities with no per-color accounting, so a
     /// source whose amount depends on the color it is activated for (Nyx Lotus
     /// with unequal devotion) is left out: the ceiling fails closed.
-    XCeiling,
+    ///
+    /// Counts what tapping the permanent really adds ([`ManaFromTaps`]).
+    XCeiling(&'a ManaFromTaps<'a>),
+}
+
+/// CR 106.12: what tapping a permanent for mana adds besides what its ability says.
+/// Replacement effects multiply that mana (Mana Reflection), and triggered mana
+/// abilities add to it at once (Zendikar Resurgent, Wild Growth). Gathered once, to
+/// be asked about many permanents of one board.
+pub(crate) struct ManaFromTaps<'a> {
+    state: &'a GameState,
+    replacements: Option<ProducedManaReplacements<'a>>,
+    trigger_sources: Vec<ObjectId>,
+}
+
+impl<'a> ManaFromTaps<'a> {
+    pub(crate) fn on(state: &'a GameState) -> Self {
+        Self {
+            state,
+            replacements: ProducedManaReplacements::that_depend_on_the_source_only(state),
+            trigger_sources: taps_for_mana_trigger_sources(state),
+        }
+    }
+
+    /// The mana that `controller` gets when an ability of `tapped_id` makes `amount`
+    /// mana: the same that automatic payment counts on for the rows of this
+    /// permanent ([`live_mana_output_groups_for_option`]).
+    fn mana_added(&self, tapped_id: ObjectId, controller: PlayerId, amount: u32) -> u32 {
+        // CR 106.12a: a tap that adds nothing triggers nothing.
+        if amount == 0 {
+            return 0;
+        }
+        // The factors don't depend on the type of the mana (`mana_added`).
+        let factor = self.replacements.as_ref().map_or(1, |replacements| {
+            replacements
+                .mana_added(
+                    tapped_id,
+                    controller,
+                    &[ManaType::Colorless],
+                    ManaTapState::FromTap,
+                )
+                .iter()
+                .map(|(_, count)| count)
+                .sum()
+        });
+        let from_triggers: u32 = self
+            .trigger_sources
+            .iter()
+            .filter(|&&source| source != tapped_id)
+            .filter_map(|source| self.state.objects.get(source))
+            .flat_map(|source| {
+                firing_taps_for_mana_triggers(self.state, source, tapped_id, controller)
+            })
+            .map(|(definition, trigger)| self.trigger_output(controller, &definition, trigger))
+            .sum();
+        amount.saturating_mul(factor).saturating_add(from_triggers)
+    }
+
+    fn trigger_output(
+        &self,
+        controller: PlayerId,
+        definition: &TriggerDefinitionRef,
+        trigger: &TriggerDefinition,
+    ) -> u32 {
+        if is_repeated_type_mana_trigger(trigger) {
+            return 1;
+        }
+        let Some(Effect::Mana { produced, .. }) =
+            trigger.execute.as_deref().map(|execute| &*execute.effect)
+        else {
+            return 0;
+        };
+        // The amount is the same for each type that the player may choose.
+        mana_options_from_production(
+            self.state,
+            controller,
+            definition.source.object_id,
+            produced,
+        )
+        .first()
+        .map_or(0, |&mana_type| {
+            let chosen = ProductionOverride::SingleColor(mana_type);
+            live_taps_for_mana_output(self.state, definition, &chosen).len() as u32
+        })
+    }
 }
 
 /// CR 107.3 + CR 601.2f: One permanent's mana capacity toward the largest {X}
@@ -3114,13 +3198,14 @@ pub(crate) fn x_ceiling_mana_capacity(
     controller: PlayerId,
     payment_context: Option<&PaymentContext<'_>>,
     casting_spell: Option<ObjectId>,
+    mana_from_taps: &ManaFromTaps<'_>,
 ) -> u32 {
     mana_capacity(
         state,
         object_id,
         controller,
         payment_context,
-        CapacityUse::XCeiling,
+        CapacityUse::XCeiling(mana_from_taps),
         casting_spell,
     )
 }
@@ -3161,7 +3246,7 @@ pub(crate) fn cast_mana_capacity(
     controller: PlayerId,
     payment_context: Option<&PaymentContext<'_>>,
     casting_spell: Option<ObjectId>,
-    capacity_use: CapacityUse,
+    capacity_use: CapacityUse<'_>,
 ) -> u32 {
     mana_capacity(
         state,
@@ -3179,7 +3264,7 @@ fn mana_capacity(
     object_id: ObjectId,
     controller: PlayerId,
     payment_context: Option<&PaymentContext<'_>>,
-    capacity_use: CapacityUse,
+    capacity_use: CapacityUse<'_>,
     casting_spell: Option<ObjectId>,
 ) -> u32 {
     let Some(obj) = state.objects.get(&object_id) else {
@@ -3212,7 +3297,7 @@ fn mana_capacity(
                 capacity_use,
                 casting_spell,
             )?;
-            Some(if capacity_use == CapacityUse::ReservedOffer {
+            Some(if matches!(capacity_use, CapacityUse::ReservedOffer) {
                 net.saturating_mul(repeatable_consuming_activations(
                     state, object_id, controller, ability,
                 ))
@@ -3532,7 +3617,7 @@ fn usable_mana_ability_net(
     object_id: ObjectId,
     controller: PlayerId,
     ability: &AbilityDefinition,
-    capacity_use: CapacityUse,
+    capacity_use: CapacityUse<'_>,
     casting_spell: Option<ObjectId>,
 ) -> Option<u32> {
     let production = crate::types::ability::chosen_player_mana_production(ability);
@@ -3612,7 +3697,7 @@ fn usable_mana_ability_net(
         }
     } else {
         let sizing = largest_sizing_resolution(state, ability, object_id, controller);
-        if capacity_use == CapacityUse::XCeiling
+        if matches!(capacity_use, CapacityUse::XCeiling(_))
             && sizing.as_ref().is_some_and(|(resolved, _)| {
                 activation_amount_depends_on_color(state, produced, resolved)
             })
@@ -3620,6 +3705,12 @@ fn usable_mana_ability_net(
             return None;
         }
         sizing.map_or(0, |(_, gross)| gross)
+    };
+    let gross = match capacity_use {
+        CapacityUse::XCeiling(mana_from_taps) if has_tap_component(&ability.cost) => {
+            mana_from_taps.mana_added(object_id, controller, gross)
+        }
+        CapacityUse::XCeiling(_) | CapacityUse::Castability | CapacityUse::ReservedOffer => gross,
     };
     // CR 605.3b: Net the mana paid to activate. Non-mana cost
     // components (Sacrifice / Discard / PayLife / Exile) have no
