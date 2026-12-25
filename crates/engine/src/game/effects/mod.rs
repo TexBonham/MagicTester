@@ -51481,6 +51481,39 @@ mod tests {
         }
     }
 
+    /// CR 608.2c: the sentence can hang below the question's own steps: "… may
+    /// search their library for a basic land card and put it onto the battlefield.
+    /// Then each player who searched their library this way shuffles." (From the
+    /// Ashes). The steps are repeated, the sentence is not.
+    #[test]
+    fn a_sentence_below_the_steps_of_a_per_member_question_waits_too() {
+        let node = |name: &str, sub_link| {
+            let mut node = ResolvedAbility::new(
+                Effect::unimplemented(name, name),
+                Vec::new(),
+                ObjectId(10),
+                PlayerId(0),
+            );
+            node.sub_link = sub_link;
+            node
+        };
+        for (iteration, sentence_kept) in [(0, false), (1, true)] {
+            let mut step = node("step", SubAbilityLink::ContinuationStep);
+            step.sub_ability = Some(Box::new(node(
+                "sentence",
+                SubAbilityLink::SequentialSibling,
+            )));
+            let mut ability = node("question", SubAbilityLink::ContinuationStep);
+            ability.optional = true;
+            ability.context.parent_target_iteration_members = Some(vec![ObjectId(1), ObjectId(2)]);
+            ability.sub_ability = Some(Box::new(step));
+            strip_sibling_tail_before_last_member(&mut ability, iteration, 2);
+            let step = ability.sub_ability.as_deref();
+            let step = step.expect("the step belongs to each repetition");
+            assert_eq!(step.sub_ability.is_some(), sentence_kept, "{iteration}");
+        }
+    }
+
     #[test]
     fn carried_member_rebind_retains_independent_player_target() {
         let mut ability = ResolvedAbility::new(
