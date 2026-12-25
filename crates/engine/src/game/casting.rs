@@ -29572,6 +29572,31 @@ fn ability_mana_payment_board_after_auto_tap(
     cost: &crate::types::mana::ManaCost,
     excluded_sources: &HashSet<ObjectId>,
 ) -> Option<GameState> {
+    let (mut simulated, payable) = ability_board_after_auto_tap(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        excluded_sources,
+    );
+    if !payable {
+        return None;
+    }
+    super::layers::flush_layers(&mut simulated);
+    Some(simulated)
+}
+
+/// The board on which automatic payment has tapped for an activated ability's
+/// `cost`, and whether the pool then pays that cost.
+fn ability_board_after_auto_tap(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &crate::types::mana::ManaCost,
+    excluded_sources: &HashSet<ObjectId>,
+) -> (GameState, bool) {
     #[cfg(feature = "test-support")]
     crate::game::perf_counters::record_ability_mana_auto_tap_probe_clone();
     let mut simulated = state.clone();
@@ -29588,11 +29613,29 @@ fn ability_mana_payment_board_after_auto_tap(
         Some(&activation_ctx),
         excluded_sources,
     );
-    if !payable {
-        return None;
-    }
-    super::layers::flush_layers(&mut simulated);
-    Some(simulated)
+    (simulated, payable)
+}
+
+/// The pool that automatic payment gathers for an activated ability's `cost`,
+/// and whether it pays the cost: lets a test say what a refused payment lacked.
+#[cfg(feature = "test-support")]
+pub fn ability_pool_after_auto_tap(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &crate::types::mana::ManaCost,
+) -> (crate::types::mana::ManaPool, bool) {
+    let (board, payable) = ability_board_after_auto_tap(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        &HashSet::new(),
+    );
+    let pool = &board.players[player.0 as usize].mana_pool;
+    (pool.clone(), payable)
 }
 
 pub fn can_pay_ability_mana_cost_after_auto_tap_excluding(
