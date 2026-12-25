@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ManaType, ManaUnit, PlayerId } from "../../adapter/types.ts";
@@ -8,7 +8,8 @@ import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGroups.ts";
-import { shortName, usePlayerFacts } from "./playerFacts.ts";
+import { shortName, usePlayerFacts, useWholeGameFacts, type GameFact } from "./playerFacts.ts";
+import { factPointing, leaveFact } from "./pointedFact.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 import { ZONES } from "./choosable.ts";
@@ -32,7 +33,8 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
   const name = useSeatNames()(playerId);
   const target = usePlayerTarget(playerId);
   const life = useGameStore((s) => formatLifeReadout(lifeReadout(s.gameState, playerId)));
-  const facts = usePlayerFacts(playerId);
+  const ofPlayer = usePlayerFacts(playerId);
+  const facts = [...ofPlayer, ...useWholeGameFacts()];
   const lifeWord = t("solo.table.life");
   const nameAndLife = (
     <>
@@ -65,7 +67,7 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
           </button>
         ) : nameAndLife}
         <Mana playerId={playerId} />
-        {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
+        {facts.map((fact, index) => <Fact key={`${fact.text} ${index}`} fact={fact} />)}
       </div>
       <div className="-mr-3 flex h-full flex-none items-stretch max-[1400px]:-mr-1.5">
         {ZONES.map((zone) => (
@@ -78,6 +80,24 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
     </section>
   );
 });
+
+/** A fact in words. One that needs an explanation is a button, which shows it in the preview and has it in its name. */
+function Fact({ fact }: { fact: GameFact }) {
+  const { text } = fact;
+  // When it is over, nobody leaves it.
+  useEffect(() => () => leaveFact(text), [text]);
+  if (!fact.why) return <span className="flex-none font-semibold">{fact.text}</span>;
+  return (
+    <button
+      type="button"
+      {...factPointing(fact)}
+      aria-label={`${fact.text}. ${fact.why}`}
+      className={`h-full flex-none cursor-pointer rounded-sm font-semibold hover:underline ${FOCUS_RING}`}
+    >
+      {fact.text}
+    </button>
+  );
+}
 
 const NO_MANA: ManaUnit[] = [];
 

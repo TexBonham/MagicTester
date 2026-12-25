@@ -1746,6 +1746,11 @@
       "moreCards": "Más cartas",
       "opponentShort": "Op. {{number}}",
       "token": "{{name}} (ficha)",
+      "emblem": "{{name}} (emblema)",
+      "andEmblems_one": "{{cards}} + {{count}} emblema",
+      "andEmblems_few": "{{cards}} + {{count}} emblemas",
+      "andEmblems_many": "{{cards}} + {{count}} emblemas",
+      "andEmblems_other": "{{cards}} + {{count}} emblemas",
       "state": {
         "tapped": "Girada",
         "justArrived": "Recién llegada",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} contadores {{kind}}",
         "counterKindEndless": "∞ contadores {{kind}}",
         "carries": "Anexadas: {{names}}",
-        "notNow": "No se puede jugar ahora"
+        "notNow": "No se puede jugar ahora",
+        "storm": "Un hechizo con tormenta que lances ahora tendrá esta cantidad de copias."
       }
     }
   },

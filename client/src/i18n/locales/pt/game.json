@@ -1746,6 +1746,11 @@
       "moreCards": "Mais cards",
       "opponentShort": "Op. {{number}}",
       "token": "{{name}} (ficha)",
+      "emblem": "{{name}} (emblema)",
+      "andEmblems_one": "{{cards}} + {{count}} emblema",
+      "andEmblems_few": "{{cards}} + {{count}} emblemas",
+      "andEmblems_many": "{{cards}} + {{count}} emblemas",
+      "andEmblems_other": "{{cards}} + {{count}} emblemas",
       "state": {
         "tapped": "Virada",
         "justArrived": "Recém-chegada",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} marcadores {{kind}}",
         "counterKindEndless": "∞ marcadores {{kind}}",
         "carries": "Anexadas: {{names}}",
-        "notNow": "Não pode ser jogado agora"
+        "notNow": "Não pode ser jogado agora",
+        "storm": "Uma mágica com tempestade conjurada agora recebe esse número de cópias."
       }
     }
   },

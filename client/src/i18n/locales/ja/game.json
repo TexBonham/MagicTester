@@ -1787,6 +1787,11 @@
       "moreCards": "ほかのカード",
       "opponentShort": "相手{{number}}",
       "token": "{{name}}・トークン",
+      "emblem": "{{name}}の紋章",
+      "andEmblems_one": "{{cards}} + {{count}}個の紋章",
+      "andEmblems_few": "{{cards}} + {{count}}個の紋章",
+      "andEmblems_many": "{{cards}} + {{count}}個の紋章",
+      "andEmblems_other": "{{cards}} + {{count}}個の紋章",
       "state": {
         "tapped": "タップ状態",
         "justArrived": "出たばかり",
@@ -1867,7 +1872,8 @@
         "counterKind_other": "{{kind}}カウンター{{count}}個",
         "counterKindEndless": "{{kind}}カウンター∞個",
         "carries": "付属: {{names}}",
-        "notNow": "今はプレイできない"
+        "notNow": "今はプレイできない",
+        "storm": "今ストームを持つ呪文を唱えると、この数だけコピーされます。"
       }
     }
   },

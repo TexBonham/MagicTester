@@ -1787,6 +1787,11 @@
       "moreCards": "More cards",
       "opponentShort": "Opp. {{number}}",
       "token": "{{name}} token",
+      "emblem": "{{name}} emblem",
+      "andEmblems_one": "{{cards}} + {{count}} emblem",
+      "andEmblems_few": "{{cards}} + {{count}} emblems",
+      "andEmblems_many": "{{cards}} + {{count}} emblems",
+      "andEmblems_other": "{{cards}} + {{count}} emblems",
       "state": {
         "tapped": "Tapped",
         "justArrived": "Just arrived",
@@ -1867,7 +1872,8 @@
         "counterKind_other": "{{count}} {{kind}} counters",
         "counterKindEndless": "∞ {{kind}} counters",
         "carries": "Attached: {{names}}",
-        "notNow": "Can't be played now"
+        "notNow": "Can't be played now",
+        "storm": "A spell with storm that you cast now gets this many copies."
       }
     }
   },

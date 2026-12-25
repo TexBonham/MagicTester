@@ -1746,6 +1746,11 @@
       "moreCards": "Weitere Karten",
       "opponentShort": "Geg. {{number}}",
       "token": "{{name}} (Spielstein)",
+      "emblem": "{{name}} (Emblem)",
+      "andEmblems_one": "{{cards}} + {{count}} Emblem",
+      "andEmblems_few": "{{cards}} + {{count}} Embleme",
+      "andEmblems_many": "{{cards}} + {{count}} Embleme",
+      "andEmblems_other": "{{cards}} + {{count}} Embleme",
       "state": {
         "tapped": "Getappt",
         "justArrived": "Neu im Spiel",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} {{kind}}-Marken",
         "counterKindEndless": "∞ {{kind}}-Marken",
         "carries": "Angelegt: {{names}}",
-        "notNow": "Jetzt nicht spielbar"
+        "notNow": "Jetzt nicht spielbar",
+        "storm": "So viele Kopien bekommt ein Zauber mit Sturm, den du jetzt wirkst."
       }
     }
   },

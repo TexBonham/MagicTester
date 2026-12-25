@@ -1746,6 +1746,11 @@
       "moreCards": "Autres cartes",
       "opponentShort": "Adv. {{number}}",
       "token": "{{name}} (jeton)",
+      "emblem": "{{name}} (emblème)",
+      "andEmblems_one": "{{cards}} + {{count}} emblème",
+      "andEmblems_few": "{{cards}} + {{count}} emblèmes",
+      "andEmblems_many": "{{cards}} + {{count}} emblèmes",
+      "andEmblems_other": "{{cards}} + {{count}} emblèmes",
       "state": {
         "tapped": "Engagé",
         "justArrived": "Vient d'arriver",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} marqueurs {{kind}}",
         "counterKindEndless": "∞ marqueurs {{kind}}",
         "carries": "Attachées : {{names}}",
-        "notNow": "Injouable maintenant"
+        "notNow": "Injouable maintenant",
+        "storm": "Un sort avec déluge que vous lancez maintenant reçoit ce nombre de copies."
       }
     }
   },

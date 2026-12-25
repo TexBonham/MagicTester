@@ -5,6 +5,7 @@ import type { GameObject } from "../../adapter/types.ts";
 import { useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
+import { emblemText } from "../../viewmodel/emblems.ts";
 import { CardArt } from "./CardArt.tsx";
 import { pictureOf, type CardPicture } from "./cardPicture.ts";
 import { HowMany, PileCount } from "./PileCount.tsx";
@@ -55,6 +56,8 @@ function Tile({ card, pile, asking }: CardTileProps & { card: GameObject }) {
     : offer === "undo" ? t("solo.table.use.untap")
     : offer === "choose" && chosen === 0 ? t("solo.table.canBeChosen") : null;
   const numbers = numbersOf(card, counters);
+  // There is no room for it on the card: it stands in the button's name, and beside the preview.
+  const ofEmblem = card.is_emblem ? emblemText(card) : null;
 
   const open = counts.length > 0 && asking.ids.has(card.id);
   const { close, toggle } = asking;
@@ -71,7 +74,7 @@ function Tile({ card, pile, asking }: CardTileProps & { card: GameObject }) {
     >
       <TileFace
         name={name}
-        label={[name, pile.count > 1 && `×${count}`, ...states, numbers, ...flags.map(({ text }) => text), offerText].filter(Boolean).join(", ")}
+        label={[name, pile.count > 1 && `×${count}`, ...states, ofEmblem, numbers, ...flags.map(({ text }) => text), offerText].filter(Boolean).join(", ")}
         state={outOfReach?.short ?? states.at(0) ?? ""}
         numbers={numbers}
         flag={flags.at(0)?.text ?? null}

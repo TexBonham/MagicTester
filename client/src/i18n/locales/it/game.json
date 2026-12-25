@@ -1746,6 +1746,11 @@
       "moreCards": "Altre carte",
       "opponentShort": "Avv. {{number}}",
       "token": "{{name}} (pedina)",
+      "emblem": "{{name}} (emblema)",
+      "andEmblems_one": "{{cards}} + {{count}} emblema",
+      "andEmblems_few": "{{cards}} + {{count}} emblemi",
+      "andEmblems_many": "{{cards}} + {{count}} emblemi",
+      "andEmblems_other": "{{cards}} + {{count}} emblemi",
       "state": {
         "tapped": "TAPpata",
         "justArrived": "Appena arrivata",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} segnalini {{kind}}",
         "counterKindEndless": "∞ segnalini {{kind}}",
         "carries": "Assegnate: {{names}}",
-        "notNow": "Non si può giocare ora"
+        "notNow": "Non si può giocare ora",
+        "storm": "Una magia con tempesta che lanci ora ottiene questo numero di copie."
       }
     }
   },

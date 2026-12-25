@@ -221,6 +221,44 @@ describe("a click", () => {
   });
 });
 
+describe("emblems", () => {
+  const emblem = (name: string, text: string, extra: Partial<GameObject> = {}) => gameObjectFactory.named("Emblem").build({
+    zone: "Command", card_types: { supertypes: [], core_types: [], subtypes: [] }, is_emblem: true, emblem_source: { name }, static_definitions: [{ description: text }], ...extra,
+  } as never);
+  const FLIGHT = "Creatures you control get +2/+2 and have flying.";
+  const game = (...emblems: GameObject[]) => {
+    const ring = gameObjectFactory.artifact().named("Sol Ring").build();
+    return PLAYERS.withObjects(ring, ...emblems).priority(0).build({ command_zone: ids(emblems) });
+  };
+
+  it("stand among the other permanents, equal ones as one pile, with what they do in their name", () => {
+    show(game(
+      emblem("Elspeth, Sun's Champion", FLIGHT), emblem("Nissa, Who Shakes the World", "Lands you control have indestructible."),
+      emblem("Elspeth, Sun's Champion", FLIGHT), emblem("Elspeth, Sun's Champion", FLIGHT, { controller: 1 }),
+    ));
+
+    const row = within(screen.getByRole("group", { name: "Other permanents" }));
+    expect(row.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Sol Ring, Ready",
+      `Elspeth, Sun's Champion emblem, ×2, ${FLIGHT}`,
+      "Nissa, Who Shakes the World emblem, Lands you control have indestructible.",
+    ]);
+    // They are no permanents, so they are counted apart.
+    expect(row.getByText("1 + 3 emblems")).toBeInTheDocument();
+  });
+
+  it("are used with a click, through the one of the pile that the engine names", async () => {
+    const momirs = many(2, () => emblem("Momir Vig, Simic Visionary", "{X}, Discard a card: Create a token."));
+    show(game(...momirs), { legalActionsByObject: { [momirs[1].id]: [ability(momirs[1].id)] } });
+
+    const tileOf = screen.getByRole("button", { name: /^Momir Vig/ });
+    expect(tileOf).toHaveAccessibleName(expect.stringMatching(/Can be used$/));
+    await userEvent.click(tileOf);
+
+    expect(sent()).toEqual([ability(momirs[1].id)]);
+  });
+});
+
 describe("a double click", () => {
   const quickly = (name: string, clicks = 2) => {
     for (let detail = 1; detail <= clicks; detail++) fireEvent.click(tile(name), { detail });

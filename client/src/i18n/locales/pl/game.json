@@ -1746,6 +1746,11 @@
       "moreCards": "Więcej kart",
       "opponentShort": "Prz. {{number}}",
       "token": "{{name}} (żeton)",
+      "emblem": "{{name}} (emblemat)",
+      "andEmblems_one": "{{cards}} + {{count}} emblemat",
+      "andEmblems_few": "{{cards}} + {{count}} emblematy",
+      "andEmblems_many": "{{cards}} + {{count}} emblematów",
+      "andEmblems_other": "{{cards}} + {{count}} emblematu",
       "state": {
         "tapped": "Tapnięta",
         "justArrived": "Nowa na stole",
@@ -1826,7 +1831,8 @@
         "counterKind_other": "{{count}} znacznika {{kind}}",
         "counterKindEndless": "∞ znaczników {{kind}}",
         "carries": "Dołączone: {{names}}",
-        "notNow": "Teraz nie można zagrać"
+        "notNow": "Teraz nie można zagrać",
+        "storm": "Tyle kopii otrzyma czar ze sztormem rzucony teraz."
       }
     }
   },

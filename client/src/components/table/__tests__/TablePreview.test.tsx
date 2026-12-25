@@ -11,6 +11,7 @@ import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameS
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { TableBoard } from "../TableBoard";
 import { TablePreview } from "../TablePreview";
+import { YourLine } from "../YourLine";
 
 const picture = vi.hoisted(() => ({ src: null as string | null }));
 vi.mock("../../../hooks/useCardImage.ts", () => ({ useCardImage: () => ({ ...picture, isLoading: false }) }));
@@ -173,6 +174,42 @@ describe("what it says beside the card", () => {
 
     act(() => useGameStore.setState({ legalActionsByObject: { 6: [{ type: "CastSpell", data: { object_id: 6, card_id: 6, targets: [] } }] } }));
     expect(within(slot()).queryAllByRole("listitem")).toEqual([]);
+  });
+});
+
+describe("something of the game that is no card", () => {
+  it("takes the place of the card while it is pointed at, with its explanation", async () => {
+    const Line = () => <TableBoard><YourLine onViewZone={vi.fn()} /><TablePreview density="full" /></TableBoard>;
+    setGameStoreForTest({ gameState: GAME.build({ monarch: 0 }), gameMode: "ai", soloPractice: true });
+    render(<Line />);
+    const monarch = screen.getByRole("button", { name: /^Monarch/ });
+
+    fireEvent.pointerEnter(monarch);
+    expect(title()).toBe("Monarch");
+    expect(slot()).toHaveTextContent("draws an extra card at end of turn");
+    fireEvent.pointerLeave(monarch);
+    expect(title()).toBe("Omnath, Locus of Mana");
+
+    act(() => monarch.focus());
+    expect(title()).toBe("Monarch");
+    point(TRACKER);
+    expect(title()).toBe("Tireless Tracker");
+    point(null);
+    await waitFor(() => expect(title()).toBe("Monarch"));
+    act(() => monarch.blur());
+    await waitFor(() => expect(title()).toBe("Omnath, Locus of Mana"));
+  });
+
+  it("says what an emblem does, beside the card that it comes from", () => {
+    const emblem = gameObjectFactory.named("Emblem").withId(40).build({
+      zone: "Command", card_types: { supertypes: [], core_types: [], subtypes: [] }, is_emblem: true, emblem_source: { name: "Elspeth, Sun's Champion" },
+      static_definitions: [{ description: "Creatures you control get +2/+2 and have flying." }],
+    } as never);
+    show(GAME.withObjects(emblem).build({ command_zone: [40] }));
+
+    point(emblem);
+    expect(title()).toBe("Elspeth, Sun's Champion emblem");
+    expect(facts()).toEqual(["Emblem: Creatures you control get +2/+2 and have flying."]);
   });
 });
 

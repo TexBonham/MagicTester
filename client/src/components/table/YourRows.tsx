@@ -7,7 +7,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { CardTile } from "./CardTile.tsx";
 import { ScrollHints } from "./ScrollHints.tsx";
-import { boardView, cardsIn, tableRows } from "./tableRows.ts";
+import { boardView, cardsIn, emblemPiles, tableRows } from "./tableRows.ts";
 import { pileKeys, useSplitPiles, type Asking } from "./useSplitPiles.ts";
 
 export interface YourRowsProps {
@@ -30,6 +30,7 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const { ready, waiting, others, lands } = useMemo(() => ({
     ready: split(found.ready), waiting: split(found.waiting), others: split(found.others), lands: split(found.lands),
   }), [found, split]);
+  const emblems = useMemo(() => emblemPiles(gameState, viewer), [gameState, viewer]);
 
   const creatures = (piles: readonly GroupedPermanent[]) => t("solo.table.creatures", { count: cardsIn(piles) });
   const attack = combatReady?.role === "Attack";
@@ -44,7 +45,12 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
       sum: creatures(waiting),
       piles: waiting,
     },
-    { name: t("solo.table.rows.others"), sum: String(cardsIn(others)), piles: others },
+    {
+      // An emblem is no permanent, so the sum has it apart.
+      name: t("solo.table.rows.others"),
+      sum: emblems.length === 0 ? String(cardsIn(others)) : t("solo.table.andEmblems", { cards: cardsIn(others), count: cardsIn(emblems) }),
+      piles: [...others, ...emblems],
+    },
     {
       name: t("solo.table.rows.lands"),
       sum: lands.length === 0 ? t("solo.table.noLands") : t("solo.table.landsReady", { ready: found.readyLands, all: cardsIn(lands) }),

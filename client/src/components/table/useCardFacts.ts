@@ -9,6 +9,7 @@ import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts"
 import { useGameStore } from "../../stores/gameStore.ts";
 import { buildGrantedKeywordSources, buildPTSources, formatPTDelta } from "../../viewmodel/attribution.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
+import { emblemText } from "../../viewmodel/emblems.ts";
 import { getKeywordDisplayText, getKeywordName, isGrantedKeyword, sortKeywords } from "../../viewmodel/keywordProps.ts";
 import { useSeatNames, useTargetedName } from "./seatNames.ts";
 import { useTableMarks } from "./tableMarks.ts";
@@ -17,12 +18,14 @@ import { useTileWords } from "./tileWords.ts";
 
 /** What the game knows of a card beyond what is printed on it, a line each, for the place beside the preview. */
 export function useCardFacts(card: GameObject | null): string[] {
+  const { t } = useTranslation("game");
   const entry = useDisplayStack().find(({ id, kind }) => id === card?.id && kind.type === "Spell");
   const ofPermanent = usePermanentFacts(card);
   const ofStack = useStackFacts(entry);
   const ofHand = useHandFacts(card);
   if (!card) return [];
   if (entry) return ofStack;
+  if (card.is_emblem) return [[t("zone.emblem"), emblemText(card)].filter(Boolean).join(": ")];
   return card.zone === "Battlefield" ? ofPermanent : ofHand;
 }
 

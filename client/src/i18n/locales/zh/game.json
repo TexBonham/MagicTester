@@ -2148,6 +2148,11 @@
       "moreCards": "更多牌",
       "opponentShort": "对手{{number}}",
       "token": "{{name}}衍生物",
+      "emblem": "{{name}}的徽记",
+      "andEmblems_one": "{{cards}} + {{count}}个徽记",
+      "andEmblems_few": "{{cards}} + {{count}}个徽记",
+      "andEmblems_many": "{{cards}} + {{count}}个徽记",
+      "andEmblems_other": "{{cards}} + {{count}}个徽记",
       "state": {
         "tapped": "已横置",
         "justArrived": "刚进场",
@@ -2228,7 +2233,8 @@
         "counterKind_other": "{{count}} 个 {{kind}} 指示物",
         "counterKindEndless": "∞ 个 {{kind}} 指示物",
         "carries": "附着:{{names}}",
-        "notNow": "现在不能使用"
+        "notNow": "现在不能使用",
+        "storm": "现在施放具有风暴的咒语会得到这么多个复制品。"
       }
     }
   },

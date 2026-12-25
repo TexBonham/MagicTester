@@ -1,6 +1,8 @@
 import type { AttachTarget, CombatReadyView, GameObject, GameState, ObjectCounterDisplay, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { splitPiles } from "../../game/board/combatPiles.ts";
 import { groupByName, type GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
+import { toCardProps } from "../../viewmodel/cardProps.ts";
+import { emblemsOf, groupEmblems } from "../../viewmodel/emblems.ts";
 
 /** A player's permanents in the order in which they came, and what else decides which of them are equal. */
 export interface BoardView {
@@ -81,3 +83,14 @@ export function tableRows(view: BoardView, combatReady: CombatReadyView | undefi
 }
 
 export const cardsIn = (piles: readonly GroupedPermanent[]) => piles.reduce((sum, pile) => sum + pile.count, 0);
+
+/** A player's emblems as piles of equal ones, for the row of the other permanents. */
+export function emblemPiles(gameState: GameState | null, playerId: PlayerId): GroupedPermanent[] {
+  return groupEmblems(emblemsOf(gameState, playerId), "", false).map(({ sourceName, members }) => ({
+    name: `Emblem ${sourceName ?? ""}`,
+    ids: members.map(({ id }) => id),
+    count: members.length,
+    representative: toCardProps(members[0]),
+    isUnboundedPile: false,
+  }));
+}

@@ -199,7 +199,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, zones, onToggl
       <button
         type="button"
         onClick={click}
-        aria-label={[name, `${life} ${t("solo.table.life")}`, hand, ...facts, permanents.join(" "), ...notes.map(({ text }) => text)].join(", ")}
+        aria-label={[name, `${life} ${t("solo.table.life")}`, hand, ...facts.map(({ text }) => text), permanents.join(" "), ...notes.map(({ text }) => text)].join(", ")}
         aria-disabled={nothingToDo || undefined}
         aria-expanded={target || attack ? undefined : open}
         aria-controls={target || attack || !open ? undefined : rowId}
@@ -213,7 +213,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, zones, onToggl
           <span className="text-[13px] text-table-quiet">{t("solo.table.life")}</span>
         </span>
         <span className="min-w-[62px] text-table-soft">{hand}</span>
-        {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
+        {facts.map(({ text, why }, index) => <span key={index} title={why} className="font-semibold">{text}</span>)}
         <span title={permanents.join(" ")} className="flex min-w-0 flex-1 text-table-soft">
           <span className="truncate">{lands}</span>
           {others !== undefined && <span className="flex-none whitespace-pre">{` ${others}`}</span>}

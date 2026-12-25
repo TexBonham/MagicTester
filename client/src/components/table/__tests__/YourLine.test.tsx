@@ -122,3 +122,45 @@ it("names counters on the player and what the player holds", () => {
 
   expect(line()).toHaveTextContent(/4 energy counters.*Monarch/);
 });
+
+describe("what else counts in the game", () => {
+  const DUNGEON = {
+    dungeon: "Undercity", dungeon_name: "Undercity", room_count: 7, rooms: [],
+    room: { index: 2, name: "Lost Well", text: "Scry 2." }, card: { oracle_id: "o", scryfall_id: "s", face_name: "Undercity" },
+  };
+  const EVERYTHING = GAME.withObjects(gameObjectFactory.creature(8, 8).named("Platinum Emperion").withId(70).build()).build({
+    derived: {
+      dungeon_rooms: { 0: DUNGEON }, storm_count: 3,
+      player_status: [
+        { player: 0, kind: { type: "CantLoseLife" }, source: 70 }, { player: 0, kind: { type: "CantCastSpells" } }, { player: 1, kind: { type: "CantWin" } },
+      ],
+    },
+    pending_next_spell_modifiers: [{ player: 0, modifier: { type: "CantBeCountered" } }],
+    pending_next_spell_cost_reductions: [{ player: 0, amount: 2 }],
+  } as never);
+  /** Everything that the line says by itself and explains: its words, and its name with the explanation. */
+  const explained = () => within(line()).getAllByRole("button")
+    .filter((button) => !button.hasAttribute("aria-haspopup")).map((button) => [button.textContent, button.getAttribute("aria-label")]);
+
+  it("stands in words on the line, with the explanation in the name of each", () => {
+    show(EVERYTHING);
+    act(() => useGameStore.setState({ soloPractice: true, practiceMarked: true }));
+
+    expect(line()).toHaveTextContent("Can't cast spells");
+    expect(line()).toHaveTextContent("Next spell can't be countered");
+    expect(line()).toHaveTextContent("Next spell costs 2 less");
+    expect(line()).not.toHaveTextContent("Can't win");
+    expect(explained()).toEqual([
+      ["Undercity: Lost Well — room 3 of 7", "Undercity: Lost Well — room 3 of 7. Scry 2."],
+      ["Can't lose life", "Can't lose life. (from Platinum Emperion)"],
+      ["Storm: 3 copies", "Storm: 3 copies. A spell with storm that you cast now gets this many copies."],
+      ["Practice", "Practice. You undid a play after seeing hidden cards, so this game counts as practice."],
+    ]);
+  });
+
+  it("is not spoken of while there is nothing", () => {
+    show(GAME.build());
+
+    expect(explained()).toEqual([]);
+  });
+});

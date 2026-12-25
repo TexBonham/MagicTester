@@ -3,7 +3,7 @@ import { AbilityChoiceRing } from "../card/AbilityChoiceRing.tsx";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { GameObject, PlayerId } from "../../adapter/types.ts";
+import type { PlayerId } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -12,12 +12,13 @@ import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { cardImageLookup, ownerPrintedRefOf, printingComparison } from "../../services/cardImageLookup.ts";
+import { cardImageLookup } from "../../services/cardImageLookup.ts";
 import {
   collectObjectActions,
   deriveActivationAffordances,
   resolveObjectActivation,
 } from "../../viewmodel/cardActionChoice.ts";
+import { emblemsOf, groupEmblems, type GroupedEmblem } from "../../viewmodel/emblems.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 
@@ -30,74 +31,6 @@ interface CommandZoneProps {
   playerId: PlayerId;
 }
 
-interface GroupedEmblem {
-  description: string;
-  sourceName: string | null;
-  /**
-   * EVERY emblem in the group, in command-zone order — never a lone
-   * representative plus a tally.
-   *
-   * CR 114.1: an emblem is a marker representing its OWN object; CR 114.4: its
-   * abilities function in the command zone. `legalActionsByObject` is keyed by
-   * exact object id, so a group that remembered only a representative could ask
-   * the activation authority about one id while the engine had published the
-   * legal action against a sibling — the chip rendered inert and the action was
-   * unreachable. The stack is a DISPLAY grouping; activation identity stays
-   * per-object. `.length` is the display count.
-   */
-  members: GameObject[];
-}
-
-/** The emblem's granted rules text ("what it does"). The engine attaches it to
- *  the produced ability definition's `description` — a static for static
- *  emblems, the first trigger for triggered emblems, and the activated ability
- *  for activatable emblems (the Momir Basic `{X}, Discard a card: …` emblem,
- *  CR 114.4) — so pull from all three definition lists. Falls back to the
- *  generic "Emblem" label only when no text is available. */
-function descriptionOf(emblem: GameObject, fallback: string): string {
-  const descriptionsOf = (defs: unknown[] | undefined): string[] =>
-    ((defs as Array<{ description?: string }> | undefined) ?? [])
-      .map((def) => def.description)
-      .filter((desc): desc is string => Boolean(desc));
-
-  const parts = [
-    ...descriptionsOf(emblem.static_definitions),
-    ...descriptionsOf(emblem.trigger_definitions),
-    ...descriptionsOf(emblem.abilities),
-  ];
-  return parts.join("; ") || fallback;
-}
-
-/** Display grouping only; source printing participates exactly when enabled. */
-function groupEmblems(
-  emblems: readonly GameObject[],
-  fallback: string,
-  showOwnerPrintings: boolean,
-): GroupedEmblem[] {
-  const byKey = new Map<string, GroupedEmblem>();
-  for (const emblem of emblems) {
-    const desc = descriptionOf(emblem, fallback);
-    const sourceName = emblem.emblem_source?.name ?? null;
-    const legacyKey = `${sourceName ?? ""}|${desc}`;
-    let key = legacyKey;
-    if (showOwnerPrintings) {
-      const lookup = cardImageLookup(emblem);
-      const p = lookup.ownerPrinting;
-      const ref = ownerPrintedRefOf(lookup);
-      const ownerArtKey = printingComparison(p, ref);
-      key = JSON.stringify([legacyKey, ownerArtKey]);
-    }
-    const existing = byKey.get(key);
-    if (existing) {
-      // Activation remains reachable on every member, not just the image representative.
-      existing.members.push(emblem);
-    } else {
-      byKey.set(key, { description: desc, sourceName, members: [emblem] });
-    }
-  }
-  return [...byKey.values()];
-}
-
 /**
  * Renders emblems in the command zone as a compact horizontal strip.
  * Identical emblems are stacked with a count badge (CR 114).
@@ -108,17 +41,7 @@ export function CommandZone({ playerId }: CommandZoneProps) {
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
 
   const groups = useMemo(() => {
-    if (!gameState) return [];
-
-    const commandZoneIds = gameState.command_zone ?? [];
-    const emblems: GameObject[] = commandZoneIds
-      .map((id) => gameState.objects[id])
-      .filter(
-        (obj): obj is GameObject =>
-          obj != null && obj.is_emblem === true && obj.controller === playerId,
-      );
-
-    return groupEmblems(emblems, t("zone.emblemFallback"), showOwnerPrintings);
+    return groupEmblems(emblemsOf(gameState, playerId), t("zone.emblemFallback"), showOwnerPrintings);
   }, [gameState, playerId, t, showOwnerPrintings]);
 
   if (groups.length === 0) return null;
