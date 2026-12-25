@@ -17,7 +17,9 @@ import {
 } from "./soloGame";
 
 const DOGS = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n99 Plains";
-const DOGS_WITH_UNSUPPORTED = "Commander\n1 Isamaru, Hound of Konda\n\nDeck\n1 Planar Nexus\n98 Plains";
+/** A card that the engine still marks as wrong (crates/phase-ast/data/confirmed-misparses.toml). Once it is fixed, name another one here. */
+const UNSUPPORTED = "Adarkar Valkyrie";
+const DOGS_WITH_UNSUPPORTED = `Commander\n1 Isamaru, Hound of Konda\n\nDeck\n1 ${UNSUPPORTED}\n98 Plains`;
 const COMMANDER = "Isamaru, Hound of Konda";
 
 reportFailedGames();
@@ -182,13 +184,13 @@ test("Undo after the opponents' turns goes back to the player's last decision an
 
 test("names an unsupported card before the start, and Play anyway starts the game", async ({ page }) => {
   await openHome(page);
-  await chooseDeck(page, "Nexus", DOGS_WITH_UNSUPPORTED);
+  await chooseDeck(page, "Marked card", DOGS_WITH_UNSUPPORTED);
 
-  await expect(page.getByRole("list", { name: "1 card may not work correctly" })).toContainText("Planar Nexus");
+  await expect(page.getByRole("list", { name: "1 card may not work correctly" })).toContainText(UNSUPPORTED);
   await expect(page.getByRole("button", { name: "Start Practice", exact: true })).toHaveCount(0);
 
   const state = await startSolo(page, 1, "Play anyway");
-  expect(Object.values(state.objects).filter(({ name, owner }) => owner === PLAYER && name === "Planar Nexus")).toHaveLength(1);
+  expect(Object.values(state.objects).filter(({ name, owner }) => owner === PLAYER && name === UNSUPPORTED)).toHaveLength(1);
 });
 
 test.describe("a deck under the names printed on alternate-art cards", () => {
@@ -287,8 +289,8 @@ test("New shuffle keeps the game's own deck after another deck was made active",
   const dogs = gameId(page);
 
   await page.goto("/");
-  await chooseDeck(page, "Nexus", DOGS_WITH_UNSUPPORTED);
-  await expect(page.getByText("Planar Nexus").first()).toBeVisible();
+  await chooseDeck(page, "Marked card", DOGS_WITH_UNSUPPORTED);
+  await expect(page.getByText(UNSUPPORTED).first()).toBeVisible();
   await page.goto("/");
   await page.getByRole("button", { name: /Resume Game/ }).click();
   await expect.poll(() => gameId(page)).toBe(dogs);
@@ -300,7 +302,7 @@ test("New shuffle keeps the game's own deck after another deck was made active",
 
   const second = await myMainPhase(page);
   expect.soft(deck(second)).toEqual(deck(first));
-  expect(deck(second)).not.toContain("Planar Nexus");
+  expect(deck(second)).not.toContain(UNSUPPORTED);
 });
 
 /** Compare the Events list of the Solo menu: the player's own turn, and each event with what the app says about it. */
