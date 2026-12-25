@@ -13,7 +13,7 @@ use engine::game::layers::flush_layers;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::TargetRef;
+use engine::types::ability::{ChoiceType, TargetRef};
 use engine::types::actions::{AlternativeCastDecision, CastChoice, GameAction};
 use engine::types::game_state::{
     CastPaymentMode, ManaChoice, ManaChoicePrompt, PersistedGameState,
@@ -67,6 +67,8 @@ impl Table {
     }
     pub fn start(self) -> GameRunner {
         let mut runner = self.scenario.build();
+        // As in a game that is started with decks; a scenario leaves it empty.
+        runner.state_mut().all_creature_types = db().creature_type_vocabulary().to_vec();
         flush_layers(runner.state_mut());
         runner
     }
@@ -96,6 +98,8 @@ pub struct Answers {
     pub replacement: usize,
     /// Colours for mana of any colour, in order.
     pub mana: Vec<ManaType>,
+    /// The player to choose where a player is chosen.
+    pub player: Option<PlayerId>,
     /// Play the back face of a modal double-faced card.
     pub back_face: bool,
     pub asked: Vec<Asked>,
@@ -285,6 +289,15 @@ impl Answers {
             WaitingFor::OrderTriggers { triggers, .. } => GameAction::OrderTriggers {
                 order: (0..triggers.len()).collect(),
             },
+            WaitingFor::NamedChoice {
+                choice_type: ChoiceType::Player { .. },
+                options,
+                ..
+            } => {
+                let choice = self.player.expect("a player to choose").0.to_string();
+                assert!(options.contains(&choice), "{choice} is not in {options:?}");
+                GameAction::ChooseOption { choice }
+            }
             other => panic!("unexpected prompt: {other:?}"),
         };
         self.asked.push(Asked {
@@ -368,13 +381,28 @@ pub fn play_land(runner: &mut GameRunner, land: ObjectId, answers: &mut Answers)
     play(runner, action, answers);
 }
 
-pub fn activate(runner: &mut GameRunner, source: ObjectId, index: usize, answers: &mut Answers) {
-    let action = GameAction::ActivateAbility {
+fn activate_action(source: ObjectId, index: usize) -> GameAction {
+    GameAction::ActivateAbility {
         source_id: source,
         ability_index: index,
         payment_mode: CastPaymentMode::Auto,
-    };
-    play(runner, action, answers);
+    }
+}
+
+pub fn activate(runner: &mut GameRunner, source: ObjectId, index: usize, answers: &mut Answers) {
+    play(runner, activate_action(source, index), answers);
+}
+
+/// Activates an ability and stops at the first prompt of this kind.
+pub fn activate_until(
+    runner: &mut GameRunner,
+    source: ObjectId,
+    index: usize,
+    prompt: &str,
+    answers: &mut Answers,
+) {
+    begin(runner, activate_action(source, index));
+    settle_until(runner, prompt, answers);
 }
 
 /// Uses the first mana action offered on a permanent: the one for `colour` when it is given.
