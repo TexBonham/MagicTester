@@ -23,14 +23,14 @@ export async function goToAttack(): Promise<void> {
 
 /**
  * The board after the player's pass, once the opponents have passed as well and somebody has to decide something. Null
- * when the pass is taken back, or its game is left, before that.
+ * when its game is left before that.
  */
 function afterTheOpponents(): Promise<GameState | null> {
-  const { gameSessionGeneration, rewindCount } = useGameStore.getState();
+  const { gameSessionGeneration } = useGameStore.getState();
   const me = getPlayerId();
   return new Promise((resolve) => {
     const look = (now: GameStore) => {
-      const gone = now.gameSessionGeneration !== gameSessionGeneration || now.rewindCount !== rewindCount;
+      const gone = now.gameSessionGeneration !== gameSessionGeneration;
       if (!gone && now.waitingFor?.type === "Priority" && now.waitingFor.data.player !== me) return;
       stop();
       resolve(gone ? null : now.gameState);
