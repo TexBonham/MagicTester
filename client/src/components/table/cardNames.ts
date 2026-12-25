@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { joinSeatNames } from "../../viewmodel/seatList.ts";
 import { useTileWords } from "./tileWords.ts";
 
 /** What the table calls these cards, each name once, in the given order. */
@@ -19,8 +20,7 @@ export function useCardNames(): (ids: readonly ObjectId[]) => string[] {
 export function useNameList(): (names: readonly string[], link?: "and" | "or") => string {
   const { i18n } = useTranslation();
   return useCallback(
-    (names, link = "and") =>
-      new Intl.ListFormat(i18n.language, { type: link === "and" ? "conjunction" : "disjunction" }).format(names),
+    (names, link) => joinSeatNames(names, i18n.language, link),
     [i18n.language],
   );
 }

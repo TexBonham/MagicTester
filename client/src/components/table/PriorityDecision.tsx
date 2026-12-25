@@ -56,7 +56,7 @@ function useQuestion(top: DisplayStackEntry | undefined): string {
   const turn = useGameStore((s) => s.gameState?.turn_number);
   const phase = useGameStore((s) => s.gameState?.phase);
   if (!top) return `turn ${turn} ${phase}`;
-  return top.controller.id === me ? `own ${top.name}` : `entry ${top.memberIds.at(-1)}`;
+  return top.controller === me ? `own ${top.name}` : `entry ${top.memberIds.at(-1)}`;
 }
 
 /** The game goes on, or stops going on. In a window with a stack, Undo stands beside Resolve. */
@@ -109,8 +109,8 @@ function useStackTitle(): (top: DisplayStackEntry) => string {
   const targetName = (id: PlayerId, mine: boolean) =>
     id !== me ? nameOf(id) : mine ? t("solo.table.decide.onYourself") : t("solo.table.decide.onYou");
   return ({ controller, kind, name: card, targets, targetRefs }) => {
-    const mine = controller.id === me;
-    const name = nameOf(controller.id);
+    const mine = controller === me;
+    const name = nameOf(controller);
     if (kind.type === "Ability") return mine ? t("solo.table.decide.yourAbility", { card }) : t("solo.table.decide.ability", { name, card });
     if (targets.length === 0) return mine ? t("solo.table.decide.youCast", { card }) : t("solo.table.decide.casts", { name, card });
     const aimedAt = targets.length > NAMED_TARGETS
@@ -139,7 +139,7 @@ function AnswerText({ top: { controller, kind }, pass }: { top: DisplayStackEntr
   const list = useNameList();
   const answers = usePlayableCards(me);
   const named = namesOf(answers);
-  const text = controller.id === me ? t("solo.table.decide.yourOwn", { button: pass })
+  const text = controller === me ? t("solo.table.decide.yourOwn", { button: pass })
     : answers.length === 0 ? t("solo.table.decide.answerNone")
     : named.length <= NAMED_ANSWERS ? t("solo.table.decide.answerWith", { cards: list(named, "or") })
     : t("solo.table.decide.answerCount", { count: answers.length });

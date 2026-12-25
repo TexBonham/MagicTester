@@ -7,6 +7,7 @@ import type {
   StackDisplayGroup,
   StackEntry,
   StackEntryDisplay,
+  StackPaidFactView,
 } from "../../adapter/types.ts";
 import { printingComparison } from "../../services/cardImageLookup.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
@@ -152,4 +153,26 @@ export function stackTargetLabels(details: StackEntryDisplay | undefined, viewer
  */
 export function stackController(entry: StackEntry, details: StackEntryDisplay | undefined): PlayerId {
   return details?.controller ?? entry.controller;
+}
+
+/** One thing that was chosen or paid for a spell as it was cast: "X=4", "kicked ×2". */
+export function formatPaidFact(fact: StackPaidFactView, t: TFunction<"game">): string {
+  switch (fact.type) {
+    case "XValue":
+      return t("stack.paidXValue", { value: fact.data.value });
+    case "ManaSpent":
+      return t("stack.paidManaSpent", { amount: fact.data.amount });
+    case "ColorsSpent":
+      return t("stack.paidColorsSpent", { count: fact.data.distinct });
+    case "Kicked":
+      return fact.data.count > 1 ? t("stack.paidKickedTimes", { count: fact.data.count }) : t("stack.paidKicked");
+    case "AdditionalCostPaid":
+      return t("stack.paidAdditionalCost");
+    case "CastVariant":
+      return fact.data.variant;
+    case "Convoked":
+      return t("stack.paidConvoked", { count: fact.data.count });
+    default:
+      return "";
+  }
 }

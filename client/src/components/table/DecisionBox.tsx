@@ -91,5 +91,5 @@ function Decision({ decision, top, undo }: {
 
 function toneOf(decision: ActionDecision, top: DisplayStackEntry | undefined, me: number): BoxTone {
   if (decision.type === "attack" || decision.type === "block") return "attack";
-  return top && top.controller.id !== me ? "aimed" : "plain";
+  return top && top.controller !== me ? "aimed" : "plain";
 }

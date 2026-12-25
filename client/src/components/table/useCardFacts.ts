@@ -78,7 +78,7 @@ export function useStackFacts(entry: DisplayStackEntry | undefined): string[] {
   const targets = useGameStore((s) => (entry ? s.gameState?.derived?.stack_entry_details?.[String(entry.id)]?.targets : undefined));
   if (!entry) return [];
 
-  const mine = entry.controller.id === me, name = seatName(entry.controller.id);
+  const mine = entry.controller === me, name = seatName(entry.controller);
   const names = (targets ?? []).map(({ target, label }) => {
     if ("Player" in target) return targetName(target.Player);
     const object = objects?.[target.Object];
@@ -88,7 +88,9 @@ export function useStackFacts(entry: DisplayStackEntry | undefined): string[] {
     entry.kind.type === "Spell"
       ? mine ? t("solo.table.facts.castByYou") : t("solo.table.facts.castBy", { name })
       : mine ? t("solo.table.facts.yourAbility") : t("solo.table.facts.abilityOf", { name }),
+    ...entry.paid,
     ...(names.length > 0 ? [t("solo.table.facts.aimedAt", { names: names.join(", ") })] : []),
+    ...entry.modes,
     ...(entry.kind.type === "Ability" && entry.kind.description ? [entry.kind.description] : []),
   ];
 }

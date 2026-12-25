@@ -91,30 +91,49 @@ describe("useDisplayStack", () => {
     expect(list).toEqual([
       {
         id: 21, sourceId: 201, memberIds: [21], name: "Swords to Plowshares",
-        controller: { id: 1, name: "Opp 2" },
+        controller: 1,
         kind: { type: "Spell" },
         targets: ["Omnath, Locus of Mana", "You"],
         targetRefs: [{ Object: 500 }, { Player: 0 }],
+        paid: [],
+        modes: [],
         choice: null,
       },
       {
         id: 20, sourceId: 200, memberIds: [20], name: "Scute Swarm",
-        controller: { id: 0, name: "You" },
+        controller: 0,
         kind: { type: "Ability", label: "Triggered ability", description: "Create a token that's a copy of Scute Swarm." },
         targets: [],
         targetRefs: [],
+        paid: [],
+        modes: [],
         choice: null,
       },
     ]);
   });
 
-  it("names a player as the lobby does and follows a changed controller", () => {
-    act(() => useMultiplayerStore.setState({ playerNames: new Map([[2, "Mira"]]) }));
+  it("follows a changed controller", () => {
     const [entry] = showStack([buildStackEntry({ id: 21, source_id: 201, controller: 1 })], {
       details: { "21": { source_name: "Commandeer", kind_label: "Spell", controller: 2 } },
     }).current;
 
-    expect(entry.controller).toEqual({ id: 2, name: "Mira" });
+    expect(entry.controller).toBe(2);
+  });
+
+  it("says what was chosen and paid for a spell, but not how much mana", () => {
+    const [entry] = showStack([buildStackEntry({ id: 21, source_id: 201, controller: 1 })], {
+      details: { "21": {
+        source_name: "Inscription of Abundance", kind_label: "Spell",
+        paid: [
+          { type: "XValue", data: { value: 4 } }, { type: "ManaSpent", data: { amount: 8 } },
+          { type: "Kicked", data: { count: 1 } }, { type: "AdditionalCostPaid" },
+        ],
+        selected_mode_labels: ["Put two +1/+1 counters on target creature.", "Target player gains X life."],
+      } },
+    }).current;
+
+    expect(entry.paid).toEqual(["X=4", "kicked", "extra cost"]);
+    expect(entry.modes).toEqual(["Put two +1/+1 counters on target creature.", "Target player gains X life."]);
   });
 
   it("draws a group of the engine as one entry with all its members", () => {

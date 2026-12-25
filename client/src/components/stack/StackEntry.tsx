@@ -7,7 +7,6 @@ import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { UnimplementedMechanicsBadge } from "../card/UnimplementedMechanicsBadge.tsx";
@@ -26,7 +25,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
-import { stackAbilityLabel, stackController, stackSourceName, stackTargetLabels } from "../../game/decision/stackView.ts";
+import { formatPaidFact, stackAbilityLabel, stackController, stackSourceName, stackTargetLabels } from "../../game/decision/stackView.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { triggerArrival } from "./triggerArrival.ts";
@@ -51,7 +50,6 @@ import type {
   ObjectId,
   StackEntry as StackEntryType,
   StackEntryDisplay,
-  StackPaidFactView,
 } from "../../adapter/types.ts";
 
 interface StackEntryProps {
@@ -1359,27 +1357,6 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
 // Bell (will stop for this trigger) vs. bell-off (auto-passing / muted). An SVG
 // glyph is theme-aware via `currentColor` and crisp at badge size, unlike an
 // emoji whose rendering varies by platform. Paths adapted from Lucide (MIT).
-function formatPaidFact(fact: StackPaidFactView, t: TFunction<"game">): string {
-  switch (fact.type) {
-    case "XValue":
-      return t("stack.paidXValue", { value: fact.data.value });
-    case "ManaSpent":
-      return t("stack.paidManaSpent", { amount: fact.data.amount });
-    case "ColorsSpent":
-      return t("stack.paidColorsSpent", { count: fact.data.distinct });
-    case "Kicked":
-      return fact.data.count > 1 ? t("stack.paidKickedTimes", { count: fact.data.count }) : t("stack.paidKicked");
-    case "AdditionalCostPaid":
-      return t("stack.paidAdditionalCost");
-    case "CastVariant":
-      return fact.data.variant;
-    case "Convoked":
-      return t("stack.paidConvoked", { count: fact.data.count });
-    default:
-      return "";
-  }
-}
-
 
 /**
  * An ability's text in its bubble, capped at 40% of the screen's height. When it is longer it

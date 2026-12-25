@@ -268,7 +268,7 @@ function useNotes(
     .filter((target) => target.type === "Player" && target.data === playerId).length);
 
   if (offered) return [{ text: t("solo.table.canBeChosen"), edge: "aimed" }];
-  if (top?.kind.type === "Spell" && top.controller.id === playerId) {
+  if (top?.kind.type === "Spell" && top.controller === playerId) {
     return [{ text: t("solo.table.casts", { card: top.name }), edge: "aimed" }];
   }
   const notes: Note[] = [];
