@@ -1183,6 +1183,7 @@ function GamePageContent({
   // the page once and the attack has one owner. What measures the classic board below rests while it isn't there.
   const view = useSoloView();
   const classicBoard = view === "classic";
+  const soloPractice = useGameStore((s) => s.soloPractice);
   useKeepPicksAcross(view);
   // The prompts lie over the classic board, and stand in the table's decision box.
   const promptElement = usePromptElement();
@@ -2822,8 +2823,10 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
-          {/* The table view has the same guard around its box. */}
-          {classicBoard && <QuestionGuard><PromptPlace element={promptElement} /></QuestionGuard>}
+          {/* The table view, which only solo games have, has the same guard around its box. */}
+          {classicBoard && (soloPractice
+            ? <QuestionGuard><PromptPlace element={promptElement} /></QuestionGuard>
+            : <PromptPlace element={promptElement} />)}
           {createPortal(
           <DialogSurfaceCtx value={classicBoard ? "overlay" : "box"}>
           <DialogHost>

@@ -777,7 +777,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
           return (
             <motion.button
               disabled={!isSelectable}
-              className={`relative shrink-0 rounded-lg transition ${
+              className={`group/searched relative shrink-0 rounded-lg transition ${
                 isSelected
                   ? "z-10 ring-2 ring-emerald-400/80"
                   : isSelectable
@@ -800,8 +800,9 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
                 className={CHOICE_CARD_IMAGE_CLASS}
               />
               {zoneBadge && (
-                // Across the lower edge: the card's name and cost stay in view.
-                <span className="absolute inset-x-0 bottom-0 rounded-b-lg bg-slate-950/90 py-0.5 text-center text-[13px] leading-tight font-semibold text-slate-100">
+                // Over the picture, just under the name: name, cost, power and toughness stay in view. The tile that
+                // stands in for a missing picture has a longer name there, and nothing at its lower edge.
+                <span className="absolute inset-x-0 top-[12%] group-has-data-without-picture/searched:top-auto group-has-data-without-picture/searched:bottom-0 group-has-data-without-picture/searched:rounded-b-lg bg-slate-950/90 py-0.5 text-center text-[13px] leading-tight font-semibold text-slate-100">
                   {zoneBadge}
                 </span>
               )}

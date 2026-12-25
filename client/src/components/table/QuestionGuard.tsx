@@ -5,10 +5,17 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { useCornerPressGuard } from "../board/useCornerPressGuard.ts";
 
 /** The question that a prompt's buttons answer: another one, once the engine or a click has asked the next. A payment
- *  stays the same one while lands are tapped for it, although each tap brings a new board. */
+ *  stays the same one while lands are tapped for it, or while its phrase is said again and again (Toy Boat), although
+ *  each tap and each saying brings a new board. */
 const openQuestion = () => {
-  const { waitingFor } = useGameStore.getState();
-  return useUiStore.getState().pendingAbilityChoice ?? (waitingFor?.type === "ManaPayment" ? waitingFor.type : waitingFor);
+  const { waitingFor, gameState } = useGameStore.getState();
+  const opened = useUiStore.getState().pendingAbilityChoice;
+  if (opened) return opened;
+  if (waitingFor?.type === "ManaPayment") return waitingFor.type;
+  if (waitingFor?.type === "UnlessPayment" && waitingFor.data.cost.type === "SayPhrase") {
+    return `${waitingFor.data.cost.type} ${gameState?.say_payment?.id}`;
+  }
+  return waitingFor;
 };
 
 const TEXT_FIELD = "input, textarea, [contenteditable]";
@@ -27,10 +34,13 @@ function dropHeldKey(event: KeyboardEvent): void {
 }
 
 /**
- * Around the place where the game's questions are answered one after the other: the table view's box and stack, and the
- * prompts over the classic board. The next one stands in the same place, so the second click of a double click and a
+ * Around the place where a solo game's questions are answered one after the other: the table view's box and stack, and
+ * the prompts over the classic board. The next one stands in the same place, so the second click of a double click and a
  * held key would answer it too, unread. It stays there between the questions, or it would not know the click before. The
  * listeners are the browser's own: the prompts are drawn in that place by the page, and React would not tell it.
+ *
+ * Not for other games: their boards also change through the others, each with a new object for the question that is
+ * still open, and presses on it would be lost.
  */
 export function QuestionGuard({ children }: { children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null);
