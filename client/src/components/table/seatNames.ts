@@ -31,7 +31,8 @@ export function usePublishSeatNames(): void {
   const nameOf = useSeatNames();
   const seats = useGameStore(useShallow((s) => s.gameState?.players.map(({ id }) => id) ?? []));
   useLayoutEffect(() => {
-    useMultiplayerStore.setState({ viewNames: new Map(seats.map((id) => [id, nameOf(id)])) });
-    return () => useMultiplayerStore.setState({ viewNames: null });
+    const { setState } = useMultiplayerStore;
+    setState({ viewNames: new Map(seats.map((id) => [id, nameOf(id)])) });
+    return () => { setState({ viewNames: null }); };
   }, [nameOf, seats]);
 }

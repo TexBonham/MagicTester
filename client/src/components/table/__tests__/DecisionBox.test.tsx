@@ -371,7 +371,7 @@ describe("an attack", () => {
   });
 
   it("names the creatures that must attack until they do", () => {
-    show(attack({ constraints: { 11: { kind: "MustAttack", sources: [] } } }));
+    show(attack({ constraints: { 11: { kind: "MustAttack", defenders: [] } } }));
     expect(box()).toHaveTextContent("Must attack: Craw Wurm.");
     act(() => ui().aimAttackers([11], seat(1)));
     expect(box()).not.toHaveTextContent("Must attack");
