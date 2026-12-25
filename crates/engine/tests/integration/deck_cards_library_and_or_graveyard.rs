@@ -941,11 +941,11 @@ const SHORT: &[Short] = &[
         targets: their_bear,
         rest: |runner, board| assert_eq!(zone(runner, board.their_bear), Zone::Hand),
     },
-    // "Target opponent loses 4 life."
+    // "Target opponent loses 4 life." The only opponent is the target without a question.
     Short {
         name: "Vraska's Scorn",
         finds: "Vraska, Scheming Gorgon",
-        targets: |_| vec![TargetRef::Player(P1)],
+        targets: no_targets,
         rest: |runner, _| assert_eq!(life(runner, P1), 16),
     },
     // "Destroy target creature. You gain life equal to its toughness."
