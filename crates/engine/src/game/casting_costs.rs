@@ -61,6 +61,7 @@ use super::sacrifice::{self, SacrificeConsult, SacrificeDelivery};
 use super::stack;
 use super::triggers::trigger_matcher;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
+use costed_source_plan::PlanPrice;
 
 use super::ability_utils::{
     assign_selected_slots_in_chain, auto_select_targets_for_ability,
@@ -21287,13 +21288,14 @@ fn record_auto_tap_row_work(
 /// A surplus-only bundle has no advantage for a one-pip requirement. Ties use
 /// the existing sorted order of `available`: card/deprioritized tier precedes
 /// within-tier penalties. Do not promote those penalties above the card tier.
-/// A reserved source is passed over for another that stays in play, never for one
-/// that would be sacrificed: a painland's `{C}` isn't worth a Treasure.
+/// A reserved source is passed over for another that stays in play. Whether it is for
+/// one that would be sacrificed says `reserved_until`.
 #[allow(clippy::too_many_arguments)]
 fn find_least_flexible_source(
     available: &[ManaSourceOption],
     used: &HashSet<ObjectId>,
     generic_reservations: &HashSet<ObjectId>,
+    reserved_until: ReservedUntil,
     needs: &[AutoTapNeed],
     assigned: &[bool],
     need_idx: usize,
@@ -21349,7 +21351,12 @@ fn find_least_flexible_source(
             })
             .cloned();
         match least_flexible {
-            Some(option) if option.penalty.tier_byte() == 0 => return Some(option),
+            Some(option)
+                if option.penalty.tier_byte() == 0
+                    || matches!(reserved_until, ReservedUntil::NothingElseIsLeft) =>
+            {
+                return Some(option);
+            }
             option => sacrificed = sacrificed.or(option),
         }
     }
@@ -22304,7 +22311,7 @@ fn auto_tap_mana_sources_inner(
             AutoTapPlan {
                 to_tap: planned.to_tap,
                 used_sources: planned.used_sources,
-                activation_order: AutoTapActivationOrder::FreeSourcesFirst,
+                activation_order: AutoTapActivationOrder::AsPlanned,
                 covers_cost: true,
             },
             AutoTapRowPolicy::AllRows,
@@ -22326,17 +22333,25 @@ fn auto_tap_mana_sources_inner(
     // sub-cost is planned against the same empty pool and unused sources the
     // check planned it against, before any of this plan's mana floats.
     // This preserves the plan and `used_sources` reservation; it changes only order.
-    let sub_cost_rows_first = activation_order == AutoTapActivationOrder::ManaCostsFirst;
-    to_tap.sort_by_key(|option| {
-        let has_sub_cost = option.ability_index.is_some_and(|ability_index| {
-            state
-                .objects
-                .get(&option.object_id)
-                .and_then(|object| object.abilities.get(ability_index))
-                .is_some_and(|ability| mana_abilities::mana_sub_cost_of(&ability.cost).is_some())
+    let sub_cost_rows_first = match activation_order {
+        AutoTapActivationOrder::FreeSourcesFirst => Some(false),
+        AutoTapActivationOrder::ManaCostsFirst => Some(true),
+        AutoTapActivationOrder::AsPlanned => None,
+    };
+    if let Some(sub_cost_rows_first) = sub_cost_rows_first {
+        to_tap.sort_by_key(|option| {
+            let has_sub_cost = option.ability_index.is_some_and(|ability_index| {
+                state
+                    .objects
+                    .get(&option.object_id)
+                    .and_then(|object| object.abilities.get(ability_index))
+                    .is_some_and(|ability| {
+                        mana_abilities::mana_sub_cost_of(&ability.cost).is_some()
+                    })
+            });
+            has_sub_cost != sub_cost_rows_first
         });
-        has_sub_cost != sub_cost_rows_first
-    });
+    }
 
     // Publish this payment's policy for the activations below: a selected mana
     // ability's own sub-cost payment re-enters auto-tap through the resolver
@@ -22409,7 +22424,7 @@ fn auto_tap_mana_sources_inner(
                         return mana_payment::OuterCostColors::leaving(
                             &state.players[player.0 as usize].mana_pool,
                             &left,
-                            costed_source_plan::least_mana(sub_cost).0,
+                            costed_source_plan::least_mana(sub_cost),
                             effective_ctx,
                         );
                     }
@@ -23053,6 +23068,8 @@ struct AutoTapPlan {
 enum AutoTapActivationOrder {
     FreeSourcesFirst,
     ManaCostsFirst,
+    /// The plan names its rows in the order of their activation.
+    AsPlanned,
 }
 
 /// Only a plan whose activation costs have independent funding may spend all
@@ -23074,6 +23091,18 @@ enum AutoTapSourceOrder {
 enum BundleNeedOrder {
     Scarcity,
     Original,
+}
+
+/// How long a source stays reserved for generic mana, as a painland is for its
+/// `{C}`, while a colored symbol looks for a source.
+#[derive(Clone, Copy)]
+enum ReservedUntil {
+    /// Until only sources that would be sacrificed are left: `{C}` without damage
+    /// isn't worth a Treasure.
+    OnlySacrificesAreLeft,
+    /// Until no other source is left. For payments that need the Treasure in any
+    /// case: it pays the colored symbol, and the painland gives `{C}`.
+    NothingElseIsLeft,
 }
 
 /// CR 106.3: classify the counted single-color bundles whose newly visible
@@ -23319,8 +23348,11 @@ fn plan_auto_tap_rows(
 }
 
 /// Plan which of `available` (sorted by `collect_sorted_auto_tap_source_options`)
-/// pay `needs` plus `generic_units` generic mana. CR 107.4h: snow stays a
-/// separate provenance requirement even when a bundle has unused units.
+/// pay `needs` plus `generic_units` generic mana.
+///
+/// A reserved source is used before another one is sacrificed. That only makes sense
+/// when it saves the sacrifice: a plan that still has one, and damage besides, is
+/// compared with the plan that keeps the reserved source for generic mana.
 #[allow(clippy::too_many_arguments)]
 fn plan_auto_tap_rows_in_order(
     state: &GameState,
@@ -23332,6 +23364,52 @@ fn plan_auto_tap_rows_in_order(
     funding: AutoTapFunding,
     output_projection: Option<&AutoTapOutput>,
 ) -> AutoTapPlan {
+    let plan = |reserved_until| {
+        plan_auto_tap_rows_reserving(
+            state,
+            mana_trigger_sources,
+            available,
+            requirements,
+            payment_context,
+            source_order,
+            reserved_until,
+            funding,
+            output_projection,
+        )
+    };
+    let price = |plan: &AutoTapPlan| PlanPrice::of_rows(state, &plan.to_tap, None);
+    let sparing = plan(ReservedUntil::OnlySacrificesAreLeft);
+    if sparing
+        .to_tap
+        .iter()
+        .all(|option| option.penalty.tier_byte() == 0)
+    {
+        return sparing;
+    }
+    let sparing_price = price(&sparing);
+    if sparing_price.hurts_besides_a_sacrifice() {
+        let reserving = plan(ReservedUntil::NothingElseIsLeft);
+        if (!reserving.covers_cost, price(&reserving)) < (!sparing.covers_cost, sparing_price) {
+            return reserving;
+        }
+    }
+    sparing
+}
+
+/// The plan for one way to treat reserved sources. CR 107.4h: snow stays a
+/// separate provenance requirement even when a bundle has unused units.
+#[allow(clippy::too_many_arguments)]
+fn plan_auto_tap_rows_reserving(
+    state: &GameState,
+    mana_trigger_sources: &[ObjectId],
+    available: &[ManaSourceOption],
+    requirements: &AutoTapRequirements<'_>,
+    payment_context: Option<&PaymentContext<'_>>,
+    source_order: AutoTapSourceOrder,
+    reserved_until: ReservedUntil,
+    funding: AutoTapFunding,
+    output_projection: Option<&AutoTapOutput>,
+) -> AutoTapPlan {
     let plan = |bundle_need_order| {
         plan_auto_tap_rows_with_bundle_order(
             state,
@@ -23340,6 +23418,7 @@ fn plan_auto_tap_rows_in_order(
             requirements.generic_units,
             payment_context,
             source_order,
+            reserved_until,
             funding,
             output_projection,
             bundle_need_order,
@@ -23387,6 +23466,7 @@ fn plan_auto_tap_rows_with_bundle_order(
     generic_units: usize,
     payment_context: Option<&PaymentContext<'_>>,
     source_order: AutoTapSourceOrder,
+    reserved_until: ReservedUntil,
     funding: AutoTapFunding,
     output_projection: Option<&AutoTapOutput>,
     bundle_need_order: BundleNeedOrder,
@@ -23475,6 +23555,7 @@ fn plan_auto_tap_rows_with_bundle_order(
             available,
             &used_sources,
             &generic_reservations,
+            reserved_until,
             needs,
             &assigned,
             idx,

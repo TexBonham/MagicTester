@@ -720,12 +720,12 @@ fn sources_and_damage<'a>(
     (used, life - board.runner.state().players[0].life)
 }
 
-/// Mana that only certain spells may use pays for such a spell, and never for the
-/// Signet beside it: Delighted Halfling's any color for legendary spells, Ancient
+/// Mana for certain payments only has its place beside a Signet, and no Treasure is
+/// sacrificed for want of it: Delighted Halfling's any color for legendary spells, Ancient
 /// Ziggurat's for creature spells, Castle Garenbrig's six {G}, which cost
-/// {2}{G}{G} themselves. The Treasure is not needed.
+/// {2}{G}{G} themselves.
 #[test]
-fn mana_for_certain_spells_is_planned_beside_a_signet() {
+fn mana_for_certain_payments_only_is_planned_beside_a_signet() {
     let Some(db) = shared_card_db() else {
         return;
     };
@@ -752,19 +752,31 @@ fn mana_for_certain_spells_is_planned_beside_a_signet() {
             &["Treasure", "Ancient Ziggurat", "Forest", "Simic Signet"],
             &["Forest", "Simic Signet"],
         ),
-        // {4}{G}{G}, a creature. The Signet is in the way of nothing.
+        // {G}{W}. Omen Hawker's {C}{U} is for abilities only, so it pays for the
+        // Signet and not for the spell.
+        (
+            "Watchwolf",
+            &["Omen Hawker", "Selesnya Signet"],
+            &["Omen Hawker", "Selesnya Signet"],
+        ),
+        // {4}{G}{G}, a creature: the Signet helps to start the Castle.
         (
             "Craw Wurm",
             &[
                 "Treasure",
+                "Forest",
+                "Forest",
+                "Forest",
                 "Castle Garenbrig",
-                "Forest",
-                "Forest",
-                "Forest",
-                "Forest",
                 "Selesnya Signet",
             ],
-            &["Castle Garenbrig", "Forest", "Forest", "Forest", "Forest"],
+            &[
+                "Forest",
+                "Forest",
+                "Forest",
+                "Castle Garenbrig",
+                "Selesnya Signet",
+            ],
         ),
     ];
     for &(spell, sources, expected) in rows {
