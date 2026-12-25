@@ -29589,7 +29589,7 @@ fn ability_mana_payment_board_after_auto_tap(
 
 /// The board on which automatic payment has tapped for an activated ability's
 /// `cost`, and whether the pool then pays that cost.
-fn ability_board_after_auto_tap(
+pub fn ability_board_after_auto_tap(
     state: &GameState,
     player: PlayerId,
     source_id: ObjectId,
