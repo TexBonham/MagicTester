@@ -13,18 +13,24 @@ const openQuestion = () => {
 
 const TEXT_FIELD = "input, textarea, [contenteditable]";
 
+/** An option that drops them itself, and has to hear of them for that (`ChoiceModal`). */
+const DROPS_HELD_KEYS = "[data-drops-held-keys]";
+
 /** The repeats of a held Enter or Space: they would press the button that has the focus again, at the next question. */
 function dropHeldKey(event: KeyboardEvent): void {
   if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
-  if (event.key === " " && (event.target as Element).matches(TEXT_FIELD)) return;
+  const target = event.target as Element;
+  if (event.key === " " && target.matches(TEXT_FIELD)) return;
+  if (target.closest(DROPS_HELD_KEYS)) return;
   event.preventDefault();
   event.stopPropagation();
 }
 
 /**
- * Around the box and the stack, where the game's questions are answered one after the other. The next one stands in the
- * same place, so the second click of a double click and a held key would answer it too, unread. The listeners are the
- * browser's own: the prompts are drawn in the box by the page, and React would not tell the box.
+ * Around the place where the game's questions are answered one after the other: the table view's box and stack, and the
+ * prompts over the classic board. The next one stands in the same place, so the second click of a double click and a
+ * held key would answer it too, unread. It stays there between the questions, or it would not know the click before. The
+ * listeners are the browser's own: the prompts are drawn in that place by the page, and React would not tell it.
  */
 export function QuestionGuard({ children }: { children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null);

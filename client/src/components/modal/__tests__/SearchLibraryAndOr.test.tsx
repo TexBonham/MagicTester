@@ -8,6 +8,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { setWindowSize } from "../../../test/helpers/windowSize.ts";
+import { QuestionGuard } from "../../table/QuestionGuard.tsx";
 import { CardChoiceModal } from "../CardChoiceModal.tsx";
 import { DialogSurfaceCtx, type DialogSurface } from "../dialogSurface.ts";
 
@@ -40,9 +41,12 @@ function show(data: Partial<Search>) {
   });
   useGameStore.setState({ gameMode: "online", gameState, waitingFor });
 }
+/** The window as the page draws it, inside the guard that both views have around their prompts. */
+const prompts = (surface: DialogSurface) =>
+  <QuestionGuard><DialogSurfaceCtx value={surface}><CardChoiceModal /></DialogSurfaceCtx></QuestionGuard>;
 function open(data: Partial<Search>, surface: DialogSurface = "overlay") {
   show(data);
-  return render(<DialogSurfaceCtx value={surface}><CardChoiceModal /></DialogSurfaceCtx>);
+  return render(prompts(surface));
 }
 
 const title = () => screen.getByRole("dialog").getAttribute("aria-labelledby");
@@ -81,7 +85,7 @@ describe.each<DialogSurface>(["overlay", "box"])("the search window as %s", (sur
     expect(dispatchMock.mock.calls).toEqual([[OPEN]]);
 
     show(OPENED);
-    rerender(<DialogSurfaceCtx value={surface}><CardChoiceModal /></DialogSurfaceCtx>);
+    rerender(prompts(surface));
     expect(heading()).toBe("Search Library");
     expect(openLibrary()).toBeNull();
     // Nothing is chosen yet, and only the card that isn't in the library says where it is.
@@ -100,6 +104,14 @@ describe.each<DialogSurface>(["overlay", "box"])("the search window as %s", (sur
     expect(dispatchMock.mock.calls).toEqual([[{ type: "SelectCards", data: { cards: [] } }]]);
   });
 
+  it("doesn't say so above cards that fit, where none of them may be taken", () => {
+    // Nylea's Intervention with X = 0: "Search your library for up to X land cards".
+    open({ cards: [44], count: 0, up_to: true, library_owner: 0 }, surface);
+    expect(card("Craterhoof Behemoth")).toBeEnabled();
+    expect(screen.queryByText("No card here fits")).toBeNull();
+    expect(screen.getByText("Choose up to 0 cards")).toBeInTheDocument();
+  });
+
   it("offers nothing only where the engine takes it", () => {
     const { unmount } = open(CLOSED, surface);
     expect(screen.queryByRole("button", { name: "Take nothing" })).toBeNull();
@@ -112,13 +124,11 @@ describe.each<DialogSurface>(["overlay", "box"])("the search window as %s", (sur
   });
 
   it("does not take the second click of a double click for an answer to the opened library", () => {
-    // In the table view the guard stands around the box; the page's tests press it there.
-    if (surface === "box") return;
     const { rerender } = open(CLOSED, surface);
     fireEvent.pointerDown(openLibrary()!);
     fireEvent.click(openLibrary()!, { detail: 1 });
     show(OPENED);
-    rerender(<DialogSurfaceCtx value={surface}><CardChoiceModal /></DialogSurfaceCtx>);
+    rerender(prompts(surface));
     const nothing = screen.getByRole("button", { name: "Take nothing" });
     fireEvent.pointerDown(nothing);
     fireEvent.click(nothing, { detail: 2 });

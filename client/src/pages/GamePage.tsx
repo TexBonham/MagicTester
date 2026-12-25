@@ -250,6 +250,7 @@ import { useExitAfterConcede } from "../hooks/useConcedeHandler.ts";
 import { useRematch } from "../hooks/useRematch.ts";
 import { NewShuffleButton, SoloToolbar } from "../components/solo/SoloToolbar.tsx";
 import { WrongCardDialog } from "../components/solo/WrongCardDialog.tsx";
+import { QuestionGuard } from "../components/table/QuestionGuard.tsx";
 import { TableView } from "../components/table/TableView.tsx";
 import { useKeepPicksAcross } from "../components/table/useKeepPicksAcross.ts";
 import { useSoloView } from "../components/table/useSoloView.ts";
@@ -2821,7 +2822,8 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
-          {classicBoard && <PromptPlace element={promptElement} />}
+          {/* The table view has the same guard around its box. */}
+          {classicBoard && <QuestionGuard><PromptPlace element={promptElement} /></QuestionGuard>}
           {createPortal(
           <DialogSurfaceCtx value={classicBoard ? "overlay" : "box"}>
           <DialogHost>
