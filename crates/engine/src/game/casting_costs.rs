@@ -27353,6 +27353,7 @@ mod tests {
         let AutoTapSourceSnapshot {
             sources: available,
             mana_trigger_sources,
+            ..
         } = collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None);
         let maze_rows: Vec<_> = available
             .iter()
@@ -27568,6 +27569,7 @@ mod tests {
             let AutoTapSourceSnapshot {
                 sources: available,
                 mana_trigger_sources,
+                ..
             } = collect_sorted_auto_tap_source_options(
                 runner.state(),
                 P0,

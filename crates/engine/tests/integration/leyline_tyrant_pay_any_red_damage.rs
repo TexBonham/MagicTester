@@ -661,6 +661,28 @@ fn ceiling_n3_two_mountains_under_nyxbloom() {
     assert_all_red_spent(&runner);
 }
 
+/// Row N3, wider: automatic payment knows that each Mountain makes three, and the
+/// offer still counts all three Mountains.
+#[test]
+fn ceiling_n3_three_mountains_under_nyxbloom() {
+    let Some((mut runner, ids)) = board_runner(&mine(&[
+        "Nyxbloom Ancient",
+        "Mountain",
+        "Mountain",
+        "Mountain",
+    ])) else {
+        return;
+    };
+    let max = prompt_max(&mut runner);
+    assert_eq!(max, 9, "three tripled Mountains");
+    assert_offer_is_payable(&mut runner, max);
+    assert!(
+        ids[1..].iter().all(|&id| tapped(&runner, id)),
+        "all Mountains were tapped to pay"
+    );
+    assert_all_red_spent(&runner);
+}
+
 /// Row N7: "If you tap a permanent for mana" refers to its controller, so an
 /// opponent's Nyxbloom Ancient does not triple my Mountain (pair: N1).
 #[test]

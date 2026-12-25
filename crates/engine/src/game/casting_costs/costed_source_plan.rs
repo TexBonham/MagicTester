@@ -17,17 +17,18 @@
 use std::collections::{BTreeSet, HashSet};
 
 use super::{
-    option_units_for_context, plan_auto_tap_rows, AutoTapFunding, AutoTapOutput, AutoTapPlan,
-    AutoTapRequirements,
+    auto_tap_needs, counted_single_color_bundle, match_auto_tap_output, option_units_for_context,
+    plan_auto_tap_rows, rows_without_avoidable_drawback_combinations, AutoTapFunding,
+    AutoTapOutput, AutoTapPlan, AutoTapRequirements, AutoTapUnit,
 };
 use crate::game::mana_payment::{self, ColorDemand, ShardRequirement};
-use crate::game::mana_sources::{self, ManaSourceOption, SourceColorCapability};
+use crate::game::mana_sources::{self, ManaSourceOption};
 use crate::game::{mana_abilities, restrictions};
 use crate::types::ability::AbilityCost;
 use crate::types::card_type::CoreType;
 use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
-use crate::types::mana::{ManaCost, ManaCostShard, ManaPool, ManaType, ManaUnit, PaymentContext};
+use crate::types::mana::{ManaCost, ManaCostShard, ManaPool, ManaType, PaymentContext};
 
 /// How many amounts owed the search looks at for one payment before it stops
 /// and takes the best plan found so far, or none. Counted in steps and not in
@@ -39,7 +40,7 @@ use crate::types::mana::{ManaCost, ManaCostShard, ManaPool, ManaType, ManaUnit, 
 /// cost mana took 32 as well. Four times that leaves room for larger boards. The
 /// limit is for costs that pass the quick refusal
 /// ([`SourceLimits::least_price`]) and still can't be paid: each step may ask the
-/// ordinary planner twice.
+/// ordinary planner up to three times.
 pub(super) const MAX_COSTED_SOURCE_PLAN_STEPS: usize = 128;
 
 /// The board and the payment that a plan is made for.
@@ -78,6 +79,9 @@ struct PlanPrice {
     /// damage, exertion.
     drawbacks: usize,
     creatures: usize,
+    /// Sources that make several mana of any one color (Gilded Lotus), which are
+    /// worth more later.
+    bundles: usize,
     taps: usize,
 }
 
@@ -88,6 +92,7 @@ impl std::iter::Sum for PlanPrice {
             paid_for: sum.paid_for + price.paid_for,
             drawbacks: sum.drawbacks + price.drawbacks,
             creatures: sum.creatures + price.creatures,
+            bundles: sum.bundles + price.bundles,
             taps: sum.taps + price.taps,
         })
     }
@@ -107,13 +112,18 @@ impl CostedSourceBoard<'_> {
                 self.state, option,
             )),
             creatures: usize::from(is_creature),
+            bundles: usize::from(self.is_bundle(option)),
             taps: 1,
         }
     }
 
+    fn is_bundle(&self, option: &ManaSourceOption) -> bool {
+        counted_single_color_bundle(self.state, option, None)
+    }
+
     /// The mana that one activation of `option` adds; `None` when some of it may
     /// be spent on certain things only.
-    fn output(&self, option: &ManaSourceOption) -> Option<ManaPool> {
+    fn output(&self, option: &ManaSourceOption) -> Option<Vec<AutoTapUnit>> {
         let restricted = !option.restrictions.is_empty()
             || super::projected_mana_output(option, self.output_projection).is_some_and(|groups| {
                 groups
@@ -122,19 +132,7 @@ impl CostedSourceBoard<'_> {
                     .chain(groups.triggers.iter().flat_map(|(_, units)| units))
                     .any(|unit| !unit.restrictions.is_empty())
             });
-        (!restricted).then(|| {
-            option_units_for_context(option, None, self.output_projection)
-                .into_iter()
-                .map(|unit| {
-                    let mut mana =
-                        ManaUnit::new(unit.mana_type, option.object_id, false, Vec::new());
-                    mana.supertype = unit.supertype;
-                    mana.source_could_produce_two_or_more_colors =
-                        unit.source_color_capability == SourceColorCapability::TwoOrMore;
-                    mana
-                })
-                .collect()
-        })
+        (!restricted).then(|| option_units_for_context(option, None, self.output_projection))
     }
 
     /// The mana cost of an activation of `option`, when it can be planned: one
@@ -181,7 +179,10 @@ fn can_be_planned(cost: &ManaCost) -> bool {
 /// without such a source are complete, and count as something to beat.
 ///
 /// `None` when the ordinary choice should stand: no source costs mana, the
-/// payment is not one that can be planned here, or nothing better was found.
+/// payment is not one that can be planned here, or nothing better was found. A
+/// source whose amount of mana can change (a Nykthos, Gilded Lotus) has rules of its
+/// own in the ordinary planner, which also checks how its cost is paid
+/// (`plan_all_auto_tap_rows`): a complete plan with one stands as well.
 pub(super) fn plan_through_costed_sources(
     board: &CostedSourceBoard<'_>,
     cost: &ManaCost,
@@ -199,6 +200,7 @@ fn plan_within(
 ) -> Option<CostedSourcePlan> {
     let costs_mana = |option: &ManaSourceOption| board.mana_cost(option).is_some();
     if !board.available.iter().any(costs_mana)
+        || (ordinary.covers_cost && ordinary.to_tap.iter().any(|row| board.is_bundle(row)))
         || !can_be_planned(cost)
         || !board.mana_is_unrestricted()
     {
@@ -213,11 +215,12 @@ fn plan_within(
     });
     let mut search = CostedSourceSearch::new(board, steps, to_beat);
     let owed = strictest_first(cost.clone());
-    // The sources that the ordinary planner chose come first, and stand among
-    // plans of one price.
+    // The sources that the ordinary planner chose come first, in its order, and
+    // stand among plans of one price. The search names the last one first.
     let chosen: Vec<usize> = ordinary
         .to_tap
         .iter()
+        .rev()
         .filter_map(|option| search.costed.iter().position(|row| row.option == option))
         .collect();
     if !chosen.is_empty() {
@@ -229,8 +232,8 @@ fn plan_within(
     search.found
 }
 
-/// `cost` with the symbols that only one color pays in front, since the pool
-/// pays symbols in their order and a unit should go to the strictest.
+/// `cost` with the symbols that only one color pays in front: [`left_after`]
+/// serves them in this order.
 fn strictest_first(cost: ManaCost) -> ManaCost {
     match cost {
         ManaCost::Cost {
@@ -242,6 +245,33 @@ fn strictest_first(cost: ManaCost) -> ManaCost {
         }
         other => other,
     }
+}
+
+/// What `mana` leaves of `owed` when it pays as many symbols as it can, the first
+/// ones first, and generic mana with the rest.
+fn left_after(mana: &[AutoTapUnit], owed: &ManaCost) -> ManaCost {
+    let ManaCost::Cost { shards, generic } = owed else {
+        return owed.clone();
+    };
+    let (needs, _) = auto_tap_needs(shards, None);
+    let paid = match_auto_tap_output(mana, &needs, 0..needs.len());
+    let spare = u32::try_from(mana.len() - paid.len()).unwrap_or(u32::MAX);
+    ManaCost::Cost {
+        shards: shards
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !paid.contains(index))
+            .map(|(_, &shard)| shard)
+            .collect(),
+        generic: generic.saturating_sub(spare),
+    }
+}
+
+/// How much of `mana` has the color in demand slot `slot`.
+fn count_of_color(mana: &[AutoTapUnit], slot: usize) -> usize {
+    mana.iter()
+        .filter(|unit| unit.mana_type == ManaType::ALL[slot])
+        .count()
 }
 
 /// The slot of the one color that pays `shard`.
@@ -293,6 +323,7 @@ impl SourceLimits {
                 paid_for: limit.price.paid_for.min(row.price.paid_for),
                 drawbacks: limit.price.drawbacks.min(row.price.drawbacks),
                 creatures: limit.price.creatures.min(row.price.creatures),
+                bundles: limit.price.bundles.min(row.price.bundles),
                 taps: limit.price.taps.min(row.price.taps),
             };
         }
@@ -305,14 +336,14 @@ impl SourceLimits {
     fn least_price(
         &self,
         cost: &ManaCost,
-        pool: &ManaPool,
+        pool: &[AutoTapUnit],
         used: &[ObjectId],
     ) -> Option<PlanPrice> {
         let (mana, colors) = least_mana(cost);
         let mut least =
-            self.least_price_of(mana.saturating_sub(pool.total()), used, |limit| limit.mana)?;
+            self.least_price_of(mana.saturating_sub(pool.len()), used, |limit| limit.mana)?;
         for (slot, needed) in colors.into_iter().enumerate() {
-            let missing = (needed as usize).saturating_sub(pool.count_color(ManaType::ALL[slot]));
+            let missing = (needed as usize).saturating_sub(count_of_color(pool, slot));
             let of_color =
                 self.least_price_of(missing, used, |limit| limit.colors[slot] as usize)?;
             least = PlanPrice {
@@ -320,6 +351,7 @@ impl SourceLimits {
                 paid_for: least.paid_for.max(of_color.paid_for),
                 drawbacks: least.drawbacks.max(of_color.drawbacks),
                 creatures: least.creatures.max(of_color.creatures),
+                bundles: least.bundles.max(of_color.bundles),
                 taps: least.taps.max(of_color.taps),
             };
         }
@@ -370,6 +402,7 @@ impl SourceLimits {
             paid_for: fewest(|price| price.paid_for),
             drawbacks: fewest(|price| price.drawbacks),
             creatures: fewest(|price| price.creatures),
+            bundles: fewest(|price| price.bundles),
             taps: fewest(|price| price.taps),
         })
     }
@@ -379,7 +412,7 @@ impl SourceLimits {
 struct CostedRow<'a> {
     option: &'a ManaSourceOption,
     cost: &'a ManaCost,
-    output: ManaPool,
+    output: Vec<AutoTapUnit>,
     price: PlanPrice,
 }
 
@@ -388,25 +421,22 @@ impl CostedRow<'_> {
     fn is_twin_of(&self, other: &Self) -> bool {
         self.option.object_id != other.option.object_id
             && self.option.ability_index == other.option.ability_index
-            && self.option.mana_type == other.option.mana_type
-            && self.option.atomic_combination == other.option.atomic_combination
+            && self.output == other.output
             && self.cost == other.cost
             && self.price == other.price
-            && self
-                .output
-                .shapes()
-                .map(|(_, count)| count)
-                .eq(other.output.shapes().map(|(_, count)| count))
     }
 }
 
 struct CostedSourceSearch<'a> {
     board: &'a CostedSourceBoard<'a>,
+    /// The mana that is floating already.
+    pool: Vec<AutoTapUnit>,
     costed: Vec<CostedRow<'a>>,
-    /// The rows that cost no mana, in the ordinary planner's order and with those
-    /// that add the most in front.
-    free: Vec<ManaSourceOption>,
-    free_widest_first: Vec<ManaSourceOption>,
+    /// The rows that cost no mana, in the ways the ordinary planner is asked for
+    /// them: without those that sacrifice or hurt while the source has another
+    /// row; the same with those that add the most in front, because it taps a
+    /// Talisman before Sol Ring if that came first; and all of them.
+    free_orders: Vec<Vec<ManaSourceOption>>,
     /// What all sources can do, and what they can do without mana.
     limits: SourceLimits,
     free_limits: SourceLimits,
@@ -442,8 +472,8 @@ impl<'a> CostedSourceSearch<'a> {
             let price = board.price(option);
             let limit = |own_cost: usize| SourceLimit {
                 object_id: option.object_id,
-                mana: output.total().saturating_sub(own_cost),
-                colors: std::array::from_fn(|slot| output.count_color(ManaType::ALL[slot]) as u32),
+                mana: output.len().saturating_sub(own_cost),
+                colors: std::array::from_fn(|slot| count_of_color(&output, slot) as u32),
                 price,
             };
             if let Some(cost) = board.mana_cost(option) {
@@ -460,16 +490,34 @@ impl<'a> CostedSourceSearch<'a> {
                 free.push(option.clone());
             }
         }
-        let mut free_widest_first = free.clone();
-        free_widest_first.sort_by_cached_key(|option| {
+        let spared = rows_without_avoidable_drawback_combinations(
+            board.state,
+            &free,
+            board.output_projection,
+        );
+        let mut widest_first = spared.as_ref().unwrap_or(&free).clone();
+        widest_first.sort_by_cached_key(|option| {
             let mana = option_units_for_context(option, None, board.output_projection).len();
             std::cmp::Reverse(mana)
         });
+        let free_orders = match spared {
+            Some(spared) => vec![spared, widest_first, free],
+            None => vec![free, widest_first],
+        };
+        let pool = board
+            .pool
+            .units()
+            .map(|unit| AutoTapUnit {
+                mana_type: unit.color,
+                supertype: unit.supertype,
+                source_color_capability: unit.source_could_produce_two_or_more_colors.into(),
+            })
+            .collect();
         Self {
             board,
+            pool,
             costed,
-            free,
-            free_widest_first,
+            free_orders,
             limits: SourceLimits::new(limits),
             free_limits: SourceLimits::new(free_limits),
             steps_left,
@@ -504,7 +552,7 @@ impl<'a> CostedSourceSearch<'a> {
         self.steps_left -= 1;
         let so_far: PlanPrice = path.iter().map(|step| self.costed[step.row].price).sum();
         let at_least = |limits: &SourceLimits| {
-            let rest = limits.least_price(owed, self.board.pool, &used)?;
+            let rest = limits.least_price(owed, &self.pool, &used)?;
             Some([so_far, rest].into_iter().sum::<PlanPrice>())
         };
         if !at_least(&self.limits).is_some_and(|price| self.beats_best(price)) {
@@ -513,9 +561,8 @@ impl<'a> CostedSourceSearch<'a> {
         let free_price = (path.len() >= fewest_rows)
             .then(|| at_least(&self.free_limits))
             .flatten();
-        for order in [&self.free, &self.free_widest_first] {
-            // The second order is asked only while the first one's plan could be
-            // cheaper: it taps a Talisman before Sol Ring if that came first.
+        for order in &self.free_orders {
+            // Each is asked only while the plans before it could be cheaper.
             if !free_price.is_some_and(|price| self.beats_best(price)) {
                 break;
             }
@@ -540,13 +587,7 @@ impl<'a> CostedSourceSearch<'a> {
             {
                 continue;
             }
-            let left = strictest_first(mana_payment::reduce_cost_by_pool(
-                &row.output,
-                owed,
-                None,
-                None,
-                None,
-            ));
+            let left = left_after(&row.output, owed);
             let next = strictest_first(restrictions::add_mana_cost(&left, row.cost));
             // Pays nothing, or nothing but its own cost.
             if left == *owed || next == *owed {
@@ -566,7 +607,7 @@ impl<'a> CostedSourceSearch<'a> {
         owed: &ManaCost,
         used: &[ObjectId],
     ) -> Option<Vec<ManaSourceOption>> {
-        let owed = mana_payment::reduce_cost_by_pool(self.board.pool, owed, None, None, None);
+        let owed = left_after(&self.pool, owed);
         if least_mana(&owed).0 == 0 {
             return Some(Vec::new());
         }
@@ -665,10 +706,9 @@ mod tests {
         (names(&ordinary.to_tap), plans)
     }
 
-    /// `{G}{G}{W}` from Elvish Mystic, a Selesnya and a Simic Signet takes four
-    /// steps: the cost, two wrong ways through one Signet and the right one through
-    /// both. With fewer there is no plan, and the ordinary one stands; from there on
-    /// the plan is whole and stays the same.
+    /// `{G}{G}{W}` from Elvish Mystic, a Selesnya and a Simic Signet needs more than
+    /// one step. With too few there is no plan, and the ordinary one stands; from
+    /// there on the plan is whole and stays the same.
     #[test]
     fn a_search_that_runs_out_of_steps_leaves_the_ordinary_plan() {
         let (ordinary, plans) = plans_by_steps(
@@ -683,35 +723,53 @@ mod tests {
             .expect("the search finds a plan within its limit");
         assert!(needed > 1, "reach: a shorter search finds nothing");
         assert!(plans[..needed].iter().all(Option::is_none));
-        let whole: Vec<String> = ["Elvish Mystic", "Simic Signet", "Selesnya Signet"]
-            .map(str::to_string)
-            .to_vec();
+        let whole = ["Elvish Mystic", "Simic Signet", "Selesnya Signet"].map(str::to_string);
         assert!(plans[needed..]
             .iter()
-            .all(|plan| *plan == Some(whole.clone())));
+            .all(|plan| plan.as_deref() == Some(&whole[..])));
     }
 
-    /// Two steps are enough for a plan with a creature, and more of them find the
-    /// one with a third land. A plan that a longer search replaces is whole as well.
+    /// A longer search never ends with a worse plan: none is the worst, then one
+    /// that taps the Pilgrim, then one with more taps.
     #[test]
-    fn more_steps_only_ever_find_a_cheaper_plan() {
-        let (_, plans) = plans_by_steps(
-            &[
-                "Avacyn's Pilgrim",
-                "Selesnya Signet",
-                "Azorius Signet",
-                "Forest",
-                "Forest",
-            ],
-            vec![White, White],
-            1,
-        );
-        let last = plans.last().expect("one plan for each limit");
-        assert_eq!(
-            last.as_deref().map(<[String]>::len),
-            Some(3),
-            "a land and two Signets: {last:?}"
-        );
-        assert!(last.iter().flatten().all(|name| name != "Avacyn's Pilgrim"));
+    fn more_steps_never_make_the_plan_worse() {
+        for (sources, shards, generic, best) in [
+            (
+                &[
+                    "Avacyn's Pilgrim",
+                    "Selesnya Signet",
+                    "Azorius Signet",
+                    "Forest",
+                    "Forest",
+                ][..],
+                vec![White, White],
+                1,
+                (false, 3),
+            ),
+            (
+                &[
+                    "Avacyn's Pilgrim",
+                    "Selesnya Signet",
+                    "Talisman of Unity",
+                    "Sol Ring",
+                ],
+                vec![Green],
+                3,
+                (false, 3),
+            ),
+        ] {
+            let (_, plans) = plans_by_steps(sources, shards, generic);
+            let worth: Vec<(bool, usize)> = plans
+                .iter()
+                .map(|plan| {
+                    plan.as_ref().map_or((true, usize::MAX), |plan| {
+                        let taps_the_pilgrim = plan.iter().any(|name| name == "Avacyn's Pilgrim");
+                        (taps_the_pilgrim, plan.len())
+                    })
+                })
+                .collect();
+            assert!(worth.is_sorted_by(|shorter, longer| shorter >= longer));
+            assert_eq!(worth.last(), Some(&best), "{sources:?}: {:?}", plans.last());
+        }
     }
 }

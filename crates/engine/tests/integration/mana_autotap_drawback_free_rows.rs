@@ -57,6 +57,8 @@ Whenever a land you control enters, if you control seven or more lands, up to on
 you control becomes a 3/3 Elemental creature with haste. It's still a land.";
 const AZORIUS_FIRST_WING_ORACLE: &str = "Flying, protection from enchantments";
 const FETID_HEATH_ORACLE: &str = "{T}: Add {C}.\n{W/B}, {T}: Add {W}{W}, {W}{B}, or {B}{B}.";
+const TRUEFIRE_CAPTAIN_ORACLE: &str = "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)\n\
+     Whenever this creature is dealt damage, it deals that much damage to target player.";
 
 /// Transient `CantUntap` effects aimed at `id` (the shape an exert cost installs).
 fn exert_markers(state: &GameState, id: ObjectId) -> usize {
@@ -412,9 +414,13 @@ fn cairns_heath_board() -> (GameRunner, [ObjectId; 4], ObjectId) {
 /// each filter ability's hybrid sub-cost needs its own funding source. Auto-pay
 /// must not fund Cairns' {B/R} with the Swamp that Heath's {W/B} needs: the
 /// cast is affordable and resolves through the default automatic payment.
+///
+/// It doesn't need both of them, though. Swamp's {B} starts Cairns, whose {R}{R}
+/// and the Ruins' plain {R} pay for the spell, and Heath stays untapped: a payment
+/// taps no source that it can do without. A spell that needs both follows below.
 #[test]
 fn two_filter_land_sub_costs_are_funded_together() {
-    let (mut runner, [cairns, heath, _ruins, _swamp], hobgoblin) = cairns_heath_board();
+    let (mut runner, [cairns, heath, ruins, _swamp], hobgoblin) = cairns_heath_board();
     assert!(
         engine::ai_support::legal_actions(runner.state())
             .iter()
@@ -426,20 +432,14 @@ fn two_filter_land_sub_costs_are_funded_together() {
     );
 
     let outcome = runner.cast(hobgoblin).resolve();
-    let filter_outputs: Vec<(ObjectId, ManaType)> = mana_added(outcome.events())
-        .into_iter()
-        .filter(|(source, _)| *source == cairns || *source == heath)
-        .collect();
+    let untapped_filter_lands = [cairns, heath]
+        .iter()
+        .filter(|&land| !outcome.state().objects[land].tapped)
+        .count();
     assert_eq!(
-        filter_outputs,
-        vec![
-            (cairns, ManaType::Red),
-            (cairns, ManaType::Red),
-            (heath, ManaType::White),
-            (heath, ManaType::White),
-        ],
-        "reach: the selected filter outputs are Cairns {{R}}{{R}}, then Heath {{W}}{{W}}; all mana \
-         added {:?}",
+        (untapped_filter_lands, outcome.zone_of(ruins)),
+        (1, Zone::Battlefield),
+        "one filter land is enough and nothing is sacrificed; all mana added {:?}",
         mana_added(outcome.events()),
     );
     assert_eq!(
@@ -484,6 +484,71 @@ fn two_filter_land_sub_costs_manual_control() {
     let outcome = runner.cast(hobgoblin).resolve();
     assert_eq!(outcome.zone_of(hobgoblin), Zone::Battlefield);
     assert_eq!(outcome.zone_of(ruins), Zone::Battlefield);
+}
+
+/// CR 601.2g + CR 605.3b: Truefire Captain ({R}{R}{W}{W}) from the same four lands
+/// needs both filter lands. Heath's {W/B} can only be paid by the Swamp, so
+/// Cairns' {B/R} has to take the Ruins' plain {R}, although either would do for it
+/// alone. The Ruins are not sacrificed.
+#[test]
+fn two_filter_lands_do_not_take_each_others_funding() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let cairns = scenario
+        .add_land_from_oracle(P0, "Graven Cairns", GRAVEN_CAIRNS_ORACLE)
+        .id();
+    let heath = scenario
+        .add_land_from_oracle(P0, "Fetid Heath", FETID_HEATH_ORACLE)
+        .id();
+    let ruins = scenario
+        .add_land_from_oracle(P0, "Dwarven Ruins", DWARVEN_RUINS_ORACLE)
+        .id();
+    let swamp = scenario.add_basic_land(P0, ManaColor::Black);
+    let captain = scenario
+        .add_creature_to_hand_from_oracle(P0, "Truefire Captain", 4, 3, TRUEFIRE_CAPTAIN_ORACLE)
+        .with_mana_cost(cost(
+            &[
+                ManaCostShard::Red,
+                ManaCostShard::Red,
+                ManaCostShard::White,
+                ManaCostShard::White,
+            ],
+            0,
+        ))
+        .id();
+    let mut runner = build_untapped(scenario, &[cairns, heath, ruins, swamp]);
+    assert!(
+        engine::ai_support::legal_actions(runner.state())
+            .iter()
+            .any(
+                |action| matches!(action, GameAction::CastSpell { object_id, .. }
+                if *object_id == captain)
+            ),
+        "Truefire Captain must be affordable under automatic payment"
+    );
+
+    let outcome = runner.cast(captain).resolve();
+    assert_eq!(
+        mana_added_by(outcome.events(), &[cairns, heath]),
+        vec![
+            (cairns, ManaType::Red),
+            (cairns, ManaType::Red),
+            (heath, ManaType::White),
+            (heath, ManaType::White),
+        ],
+        "Cairns {{R}}{{R}}, then Heath {{W}}{{W}}; all mana added {:?}",
+        mana_added(outcome.events()),
+    );
+    assert_eq!(
+        (
+            mana_added_by(outcome.events(), &[swamp]),
+            mana_added_by(outcome.events(), &[ruins])
+        ),
+        (vec![(swamp, ManaType::Black)], vec![(ruins, ManaType::Red)]),
+        "the Swamp and the Ruins' plain {{R}} pay for the filter lands"
+    );
+    assert_eq!(outcome.zone_of(ruins), Zone::Battlefield);
+    assert_eq!(outcome.zone_of(captain), Zone::Battlefield);
 }
 
 // --- A payment that pauses keeps the payment's row policy when it resumes ---
