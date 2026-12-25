@@ -9,6 +9,7 @@
 use engine::ai_support::{legal_actions, legal_actions_full};
 use engine::database::card_db::CardDatabase;
 use engine::game::layers::flush_layers;
+use engine::game::perf_counters;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones::move_to_zone;
@@ -487,6 +488,43 @@ fn the_last_life_is_left_to_the_player() {
             cast,
             Cast::Refused,
             "{spell} at {life} life from {battlefield:?}"
+        );
+    }
+}
+
+/// The listing sees that the last life pays before it plays out every route through a Signet
+/// or a filter land: beside them it tries no more payments than without them.
+#[test]
+fn signets_make_the_listing_try_no_more_payments_at_the_last_life() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(i32, &[&str], &str)] = &[
+        (1, &["Brushland", "Forest", "Forest"], "Alaborn Trooper"),
+        (
+            2,
+            &["Thran Portal/Plains", "Brushland", "Forest", "Forest"],
+            "Angel of Condemnation",
+        ),
+    ];
+    let signets = [
+        "Golgari Signet",
+        "Gruul Signet",
+        "Simic Signet",
+        "Graven Cairns",
+    ];
+    for &(life, lands, spell) in rows {
+        let payments_tried = |battlefield: &[&str]| {
+            let mut game = game(db, P0, battlefield, &[spell]);
+            game.set_life(life);
+            perf_counters::reset();
+            assert!(game.offers_spell(game.hand[0]), "{spell} at {life} life");
+            perf_counters::snapshot().auto_payment_borrowed_wrapper_calls
+        };
+        assert_eq!(
+            payments_tried(&[lands, &signets[..]].concat()),
+            payments_tried(lands),
+            "{spell} at {life} life"
         );
     }
 }

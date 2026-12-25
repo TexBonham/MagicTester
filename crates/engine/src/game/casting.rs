@@ -29503,22 +29503,23 @@ fn manual_mana_payment_route(
     probe: Option<&PriorityCastProbe>,
     capacity_use: super::mana_sources::CapacityUse<'_>,
 ) -> ManualPaymentRoute {
-    // CR 117.1d + CR 601.2g + CR 605.3a + CR 605.3b: Before the residual approximation
-    // rejects the cast for lacking a manually activated non-tap source, prove
-    // the narrow producer -> filter-land route by executing both abilities on
-    // a clone through their normal reducer actions and exact choice prompts.
     if let Some(sid) = source_id {
+        // CR 704.5a: automatic payment leaves a life. When the mana takes the last one, the
+        // player pays by hand. This comes before the witnesses below, which say the same but
+        // play out every route through a Signet or a filter land.
+        if takes_the_last_life(state, player, sid, cost, probe) {
+            return ManualPaymentRoute::Feasible;
+        }
+
+        // CR 117.1d + CR 601.2g + CR 605.3a + CR 605.3b: Before the residual approximation
+        // rejects the cast for lacking a manually activated non-tap source, prove
+        // the narrow producer -> filter-land route by executing both abilities on
+        // a clone through their normal reducer actions and exact choice prompts.
         if has_held_tap_untap_payment_witness(state, player, sid, cost)
             || has_exact_filter_land_payment_witness(state, player, sid, cost, probe)
         {
             return ManualPaymentRoute::Feasible;
         }
-    }
-
-    // CR 704.5a: automatic payment leaves a life. When the mana takes the last one, the
-    // player pays by hand.
-    if source_id.is_some_and(|sid| takes_the_last_life(state, player, sid, cost, probe)) {
-        return ManualPaymentRoute::Feasible;
     }
 
     let spell_meta = source_id.and_then(|sid| build_spell_meta(state, player, sid));
