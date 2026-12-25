@@ -26,7 +26,6 @@
    on every screen, while `sm:` and `lg:` go by the window, so these win over them. */
 @custom-variant in-dialog-box ([data-dialog-surface="box"] &);
 
-
 /* A tap area of 44x44px or more on a phone, centred on the control and drawn
    by the control's own ::before, so the control keeps its size and look. A tap
    on the area is a tap on the control. The control must be positioned. The area
