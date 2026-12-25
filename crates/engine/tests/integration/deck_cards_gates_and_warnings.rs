@@ -71,6 +71,7 @@ fn attack(runner: &mut GameRunner, attackers: &[ObjectId]) -> Vec<ObjectId> {
 fn played_cards_carry_no_warning() {
     let db = shared_card_db().expect("the fixture loads");
     for name in [
+        "Mana Reflection",
         "Moment's Peace",
         "Omnath, Locus of All",
         "Sylvan Primordial",
@@ -534,4 +535,71 @@ fn sylvan_primordial_has_reach() {
     table.battlefield(P1, "Hill Giant");
     let mut runner = table.start();
     assert_eq!(attack(&mut runner, &[flier]), [primordial]);
+}
+
+// ----------------------------------------------------------- Mana Reflection
+
+const REFLECTION: &str = "Mana Reflection";
+
+#[test]
+fn mana_reflection_doubles_the_mana_of_a_permanent_you_tap() {
+    for (source, colour, amount) in [
+        ("Forest", Green, 2usize),
+        ("Tropical Island", Blue, 2),
+        ("Tropical Island", Green, 2),
+        ("Sol Ring", Colorless, 4),
+        ("Llanowar Elves", Green, 2),
+        ("Lotus Petal", White, 2),
+    ] {
+        let mut table = Table::new(2);
+        table.battlefield(P0, REFLECTION);
+        let source_id = table.battlefield(P0, source);
+        let mut runner = table.start();
+        tap_for_mana(&mut runner, source_id, Some(colour));
+        assert_eq!(
+            mana_pool(&runner, P0),
+            BTreeMap::from([(colour, amount)]),
+            "{source}"
+        );
+    }
+    // Two of them: four times as much (ruling).
+    let mut table = Table::new(2);
+    table.battlefield(P0, REFLECTION);
+    table.battlefield(P0, REFLECTION);
+    let forest = table.battlefield(P0, "Forest");
+    let mut runner = table.start();
+    tap_for_mana(&mut runner, forest, Some(Green));
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Green, 4)]));
+}
+
+#[test]
+fn mana_reflection_leaves_other_mana_alone() {
+    // An opponent's Reflection.
+    let mut table = Table::new(2);
+    table.battlefield(P1, REFLECTION);
+    let forest = table.battlefield(P0, "Forest");
+    let mut runner = table.start();
+    tap_for_mana(&mut runner, forest, Some(Green));
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Green, 1)]));
+
+    // A mana ability without {T}: Ashnod's Altar.
+    let mut table = Table::new(2);
+    table.battlefield(P0, REFLECTION);
+    let altar = table.battlefield(P0, "Ashnod's Altar");
+    let bear = table.battlefield(P0, "Grizzly Bears");
+    let mut runner = table.start();
+    activate(&mut runner, altar, 0, &mut Answers::picking(&[bear]));
+    assert_eq!(zone(&runner, bear), Zone::Graveyard);
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Colorless, 2)]));
+
+    // Mana from an ability that triggers on the tapping: Wild Growth (ruling).
+    let mut table = Table::new(2);
+    table.battlefield(P0, REFLECTION);
+    let forest = table.battlefield(P0, "Forest");
+    let growth = table.hand(P0, "Wild Growth");
+    table.mana(P0, &[(Green, 1)]);
+    let mut runner = table.start();
+    cast(&mut runner, growth, &mut Answers::targeting(&[forest]));
+    tap_for_mana(&mut runner, forest, Some(Green));
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Green, 3)]));
 }
