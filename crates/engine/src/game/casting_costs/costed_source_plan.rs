@@ -654,30 +654,28 @@ mod tests {
     use crate::game::scenario_db::GameScenarioDbExt;
     use crate::test_support::shared_card_db;
     use crate::types::zones::Zone;
-    use ManaCostShard::{Green, White};
+    use ManaCostShard::{Blue, Green, White};
 
-    /// The ordinary planner's choice for `cost` from `sources`, and for each limit
-    /// from 0 to the real one what the search makes of it: the names of the
-    /// sources in the order of their activation.
-    fn plans_by_steps(
+    /// Hands `then` the board with `sources` on it and the ordinary planner's choice
+    /// for `cost`.
+    fn on_a_board_with<T>(
         sources: &[&str],
-        shards: Vec<ManaCostShard>,
-        generic: u32,
-    ) -> (Vec<String>, Vec<Option<Vec<String>>>) {
+        cost: &ManaCost,
+        then: impl FnOnce(&CostedSourceBoard<'_>, &AutoTapPlan) -> T,
+    ) -> T {
         let mut scenario = GameScenario::new();
         for name in sources {
             scenario.add_real_card(P0, name, Zone::Battlefield, shared_card_db());
         }
         let runner = scenario.build();
         let state = runner.state();
-        let cost = ManaCost::Cost { shards, generic };
         let snapshot =
             collect_sorted_auto_tap_source_options(state, P0, None, &HashSet::new(), None);
         let (ordinary, _) = choose_auto_tap_plan(
             state,
             &snapshot.mana_trigger_sources,
             &snapshot.sources,
-            &AutoTapRequirements::new(&cost, None).expect("a mana cost"),
+            &AutoTapRequirements::new(cost, None).expect("a mana cost"),
             None,
             AutoTapRowPolicy::Choose,
             false,
@@ -692,17 +690,76 @@ mod tests {
             payment_context: None,
             paid_for: None,
         };
-        let names = |rows: &[ManaSourceOption]| -> Vec<String> {
-            rows.iter()
-                .map(|row| state.objects[&row.object_id].name.clone())
-                .collect()
-        };
-        let plans = (0..=MAX_COSTED_SOURCE_PLAN_STEPS)
-            .map(|steps| {
-                plan_within(steps, &board, &cost, &ordinary).map(|plan| names(&plan.to_tap))
-            })
-            .collect();
-        (names(&ordinary.to_tap), plans)
+        then(&board, &ordinary)
+    }
+
+    /// The ordinary planner's choice for a cost from `sources`, and for each limit
+    /// from 0 to the real one what the search makes of it: the names of the
+    /// sources in the order of their activation.
+    fn plans_by_steps(
+        sources: &[&str],
+        shards: Vec<ManaCostShard>,
+        generic: u32,
+    ) -> (Vec<String>, Vec<Option<Vec<String>>>) {
+        let cost = ManaCost::Cost { shards, generic };
+        on_a_board_with(sources, &cost, |board, ordinary| {
+            let names = |rows: &[ManaSourceOption]| -> Vec<String> {
+                rows.iter()
+                    .map(|row| board.state.objects[&row.object_id].name.clone())
+                    .collect()
+            };
+            let plans = (0..=MAX_COSTED_SOURCE_PLAN_STEPS)
+                .map(|steps| {
+                    plan_within(steps, board, &cost, ordinary).map(|plan| names(&plan.to_tap))
+                })
+                .collect();
+            (names(&ordinary.to_tap), plans)
+        })
+    }
+
+    /// How many steps the whole search for a cost from `sources` takes, and whether
+    /// it finds a plan.
+    fn steps_taken(sources: &[&str], shards: Vec<ManaCostShard>, generic: u32) -> (usize, bool) {
+        let cost = ManaCost::Cost { shards, generic };
+        on_a_board_with(sources, &cost, |board, _| {
+            let mut search = CostedSourceSearch::new(board, MAX_COSTED_SOURCE_PLAN_STEPS, None);
+            let every_row: Vec<usize> = (0..search.costed.len()).collect();
+            search.explore(
+                &strictest_first(cost.clone()),
+                &mut Vec::new(),
+                &every_row,
+                0,
+            );
+            (
+                MAX_COSTED_SOURCE_PLAN_STEPS - search.steps_left,
+                search.found.is_some(),
+            )
+        })
+    }
+
+    /// `{3}{W}{W}{U}{U}` beside two lands for white or blue: there is enough of each
+    /// color by itself, but not of the two together, however many Signets of other
+    /// colors there are. That is seen in the first step. With two more lands for
+    /// those colors the cost is payable.
+    #[test]
+    fn colors_that_only_the_same_sources_make_are_counted_together() {
+        let lands_and_signets = [
+            "Adarkar Wastes",
+            "Adarkar Wastes",
+            "Forest",
+            "Forest",
+            "Forest",
+            "Forest",
+            "Gruul Signet",
+            "Golgari Signet",
+            "Rakdos Signet",
+        ];
+        let cost = || vec![White, White, Blue, Blue];
+        assert_eq!(steps_taken(&lands_and_signets, cost(), 3), (1, false));
+
+        let two_more = [&lands_and_signets[..], &["Plains", "Island"]].concat();
+        let (_, paid) = steps_taken(&two_more, cost(), 3);
+        assert!(paid);
     }
 
     /// `{G}{G}{W}` from Elvish Mystic, a Selesnya and a Simic Signet needs more than
