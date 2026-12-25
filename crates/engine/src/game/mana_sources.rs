@@ -9216,7 +9216,10 @@ mod source_colors_tests {
             }
         }
         scenario.add_real_card(P1, "Island", Zone::Battlefield, db);
-        scenario.build()
+        let mut runner = scenario.build();
+        runner.state_mut().layers_dirty.mark_full();
+        crate::game::layers::flush_layers(runner.state_mut());
+        runner
     }
 
     /// The types that `source` could produce, with every card of the game searched
@@ -9245,6 +9248,27 @@ mod source_colors_tests {
             "Selesnya Signet",
             "Grizzly Bears",
         ];
+        // Reach-guard: what these cards do to a Savannah.
+        for (others, types) in [
+            (&[][..], 2),
+            (&[DRYAD], 5),
+            (&["Prismatic Omen"], 5),
+            (&["Chromatic Lantern"], 5),
+            (&[URBORG], 3),
+            (&["Blood Moon"], 1),
+            (&["Contamination"], 1),
+            (&[DRYAD, "Contamination"], 1),
+        ] {
+            let cards: Vec<&str> = ["Savannah"].iter().chain(others).copied().collect();
+            let runner = board(&cards);
+            let savannah = runner.state().battlefield[0];
+            assert_eq!(
+                asked_anew(runner.state(), savannah).len(),
+                types,
+                "Savannah beside {others:?}"
+            );
+        }
+
         let (mut two_or_more, mut fewer) = (0, 0);
         for others in [
             &[][..],
