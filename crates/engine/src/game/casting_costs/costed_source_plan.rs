@@ -43,11 +43,12 @@ use crate::types::mana::{
 /// and takes the best plan found so far, or none. Counted in steps and not in
 /// time, so the listing of a play and its payment always agree.
 ///
-/// Payments on boards with a few different sources that cost mana, and on the wide
-/// boards on which the listing is timed, take up to 37 steps. Many different ones take
-/// more, since each of them can be the last: of 160 costs of five to nine mana from 8 to
-/// 14 different Signets and filter lands beside up to 27 lands, the longest search took
-/// 415 steps, and {U}{U}{B}{B}{R} from five Signets and three filter lands takes 645.
+/// How many it takes depends on the different sources that cost mana, since each of them
+/// can be the last. With four of them no search on wide boards took more than 23 steps,
+/// and none of 13,200 payments on small boards more than 37. With more it can be any
+/// number: {U}{U}{B}{B}{R} from five Signets and three filter lands takes 645 steps, and
+/// with 5 to 12 of them among 60 to 80 permanents 16 of 104 searches took more than 128,
+/// of which three stopped here.
 ///
 /// Beyond the limit a payment may use a source or two more than necessary or be left to
 /// the player, although it could be made. The limit is there for costs that pass the

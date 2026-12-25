@@ -27642,6 +27642,7 @@ struct AutoTapProbeOptions<'a> {
     /// fails.
     paused: PausedManaPayment,
     phyrexian_life_budget: ProbeLifeBudget,
+    life: casting_costs::LifeForMana,
 }
 
 /// CR 107.4f + CR 119.4: the life total an auto-tap probe's Phyrexian life
@@ -27683,6 +27684,7 @@ fn can_pay_mana_cost_after_auto_tap_with_context_and_cache(
         ctx,
         excluded_sources,
         options.source_cache,
+        options.life,
     );
 
     // CR 601.2g + CR 605.3b + CR 616.1: A costed mana source may stop the
@@ -28437,7 +28439,67 @@ pub fn can_pay_cost_after_auto_tap_with_probe(
         probe,
         // Casts suspend through `pending_cast`; the live payment resumes.
         PausedManaPayment::Resumable,
+        casting_costs::LifeForMana::default(),
     )
+}
+
+/// CR 704.5a: whether `cost` can be paid, but not automatically, because its mana takes the
+/// last life of `player`. Automatic payment never does that; the player can.
+fn takes_the_last_life(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    cost: &ManaCost,
+    probe: Option<&PriorityCastProbe>,
+) -> bool {
+    use casting_costs::LifeForMana;
+
+    super::mana_sources::life_is_short_for_mana(state, player)
+        && auto_tap_probe(
+            state,
+            player,
+            source_id,
+            cost,
+            probe,
+            PausedManaPayment::Resumable,
+            LifeForMana::TheLastIfNeeded,
+        )
+        && !auto_tap_probe(
+            state,
+            player,
+            source_id,
+            cost,
+            probe,
+            PausedManaPayment::Resumable,
+            LifeForMana::SpareTheLast,
+        )
+}
+
+/// CR 704.5a: whether `player` can pay for the spell `object_id` only with the last life,
+/// for {X} = 0. A player may do that; a bot shouldn't.
+pub fn cast_takes_the_last_life(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
+    if !super::mana_sources::life_is_short_for_mana(state, player) {
+        return false;
+    }
+    castable_spell_verdict_with_probe(state, player, object_id, None).is_some_and(|verdict| {
+        verdict.prepared_cost.as_ref().is_some_and(|cost| {
+            let mut cost = cost.clone();
+            cost.concretize_x(0);
+            let board = verdict.payment_state.as_ref().unwrap_or(state);
+            takes_the_last_life(board, player, object_id, &cost, None)
+        })
+    })
+}
+
+/// [`cast_takes_the_last_life`] for the spell that is being cast, with `x` for its {X}.
+pub fn chosen_x_takes_the_last_life(state: &GameState, player: PlayerId, x: u32) -> bool {
+    super::mana_sources::life_is_short_for_mana(state, player)
+        && state.pending_cast.as_deref().is_some_and(|pending| {
+            pending.activation_ability_index.is_none() && {
+                let cost = recompute_pending_mana_total(state, player, pending, Some(x));
+                takes_the_last_life(state, player, pending.object_id, &cost, None)
+            }
+        })
 }
 
 fn auto_tap_probe(
@@ -28447,6 +28509,7 @@ fn auto_tap_probe(
     cost: &crate::types::mana::ManaCost,
     probe: Option<&PriorityCastProbe>,
     paused: PausedManaPayment,
+    life: casting_costs::LifeForMana,
 ) -> bool {
     crate::game::perf_counters::record_auto_payment_borrowed_wrapper();
     let mut simulated = state.clone();
@@ -28472,6 +28535,7 @@ fn auto_tap_probe(
             explicit_tap_payment_mode: None,
             paused,
             phyrexian_life_budget: ProbeLifeBudget::AfterAutoTap,
+            life,
         },
     )
 }
@@ -28506,6 +28570,7 @@ pub(crate) fn can_pay_pending_cast_after_auto_tap_in_scratch(
             // The pending cast owns a typed continuation for the choice.
             paused: PausedManaPayment::Resumable,
             phyrexian_life_budget: ProbeLifeBudget::AfterAutoTap,
+            life: Default::default(),
         },
     )
 }
@@ -28627,6 +28692,7 @@ fn feasibly_payable_with_tap_payment_mode_in_context(
             // Spell-context feasibility: casts suspend and resume.
             paused: PausedManaPayment::Resumable,
             phyrexian_life_budget: ProbeLifeBudget::AfterAutoTap,
+            life: Default::default(),
         },
     ) {
         return true;
@@ -29366,7 +29432,8 @@ fn feasibly_payable_without_x(
     // paid with only `{T}` activations was castable before this predicate
     // existed and must continue to be castable now.
     if let Some(sid) = source_id {
-        if auto_tap_probe(state, player, sid, cost, probe, paused) {
+        let life = casting_costs::LifeForMana::default();
+        if auto_tap_probe(state, player, sid, cost, probe, paused, life) {
             return true;
         }
     }
@@ -29448,6 +29515,12 @@ fn manual_mana_payment_route(
         }
     }
 
+    // CR 704.5a: automatic payment leaves a life. When the mana takes the last one, the
+    // player pays by hand.
+    if source_id.is_some_and(|sid| takes_the_last_life(state, player, sid, cost, probe)) {
+        return ManualPaymentRoute::Feasible;
+    }
+
     let spell_meta = source_id.and_then(|sid| build_spell_meta(state, player, sid));
     let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
 
@@ -29517,20 +29590,32 @@ fn manual_mana_payment_route(
     // under-count was the original #562 bug — is intentional. A bounded-
     // flow model that respects sacrifice/discard/life supply is tracked in
     // issue #1235.
+    //
+    // CR 106.12: a tap counts with all the mana that it adds (Mana Reflection, Wild
+    // Growth), as it does for the largest {X}.
     let excluded = source_id;
+    let mana_from_taps = super::mana_sources::ManaFromTaps::on(state);
     let capacity: u32 = state
         .battlefield
         .iter()
         .filter(|id| Some(**id) != excluded)
         .map(|&id| {
-            super::mana_sources::cast_mana_capacity(
-                state,
-                id,
-                player,
-                spell_ctx.as_ref(),
-                source_id,
+            [
                 capacity_use,
-            )
+                super::mana_sources::CapacityUse::XCeiling(&mana_from_taps),
+            ]
+            .map(|capacity_use| {
+                super::mana_sources::cast_mana_capacity(
+                    state,
+                    id,
+                    player,
+                    spell_ctx.as_ref(),
+                    source_id,
+                    capacity_use,
+                )
+            })
+            .into_iter()
+            .fold(0, u32::max)
         })
         .sum();
 
@@ -29573,14 +29658,16 @@ fn ability_mana_payment_board_after_auto_tap(
     ability_index: Option<usize>,
     cost: &crate::types::mana::ManaCost,
     excluded_sources: &HashSet<ObjectId>,
+    life: casting_costs::LifeForMana,
 ) -> Option<GameState> {
-    let (mut simulated, payable) = ability_board_after_auto_tap(
+    let (mut simulated, payable) = ability_board_after_auto_tap_for_life(
         state,
         player,
         source_id,
         ability_index,
         cost,
         excluded_sources,
+        life,
     );
     if !payable {
         return None;
@@ -29599,6 +29686,27 @@ pub fn ability_board_after_auto_tap(
     cost: &crate::types::mana::ManaCost,
     excluded_sources: &HashSet<ObjectId>,
 ) -> (GameState, bool) {
+    ability_board_after_auto_tap_for_life(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        excluded_sources,
+        casting_costs::LifeForMana::default(),
+    )
+}
+
+/// [`ability_board_after_auto_tap`] with a decision on the last life.
+fn ability_board_after_auto_tap_for_life(
+    state: &GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    ability_index: Option<usize>,
+    cost: &crate::types::mana::ManaCost,
+    excluded_sources: &HashSet<ObjectId>,
+    life: casting_costs::LifeForMana,
+) -> (GameState, bool) {
     #[cfg(feature = "test-support")]
     crate::game::perf_counters::record_ability_mana_auto_tap_probe_clone();
     let mut simulated = state.clone();
@@ -29607,13 +29715,17 @@ pub fn ability_board_after_auto_tap(
     let activation_context = activation_payment_context(&simulated, source_id, ability_index);
     let activation_ctx = activation_context.as_payment_context();
 
-    let payable = can_pay_mana_cost_after_auto_tap_with_context_in_place(
+    let payable = can_pay_mana_cost_after_auto_tap_with_context_and_cache(
         &mut simulated,
         player,
         Some(source_id),
         cost,
         Some(&activation_ctx),
         excluded_sources,
+        AutoTapProbeOptions {
+            life,
+            ..Default::default()
+        },
     );
     (simulated, payable)
 }
@@ -29633,6 +29745,7 @@ pub fn can_pay_ability_mana_cost_after_auto_tap_excluding(
         ability_index,
         cost,
         excluded_sources,
+        casting_costs::LifeForMana::default(),
     )
     .is_some()
 }
@@ -34739,6 +34852,7 @@ fn automatic_activation_phyrexian_life_payable_now(
             // resume after a costed-source choice.
             paused: PausedManaPayment::Resumable,
             phyrexian_life_budget: ProbeLifeBudget::BeforeAutoTap,
+            life: Default::default(),
         },
     )
 }
@@ -35814,6 +35928,8 @@ fn manual_activation_untap_window_witness_inner(
             ability_index,
             cost,
             &mana_cost,
+            // The player pays in the window, and can pay with the last life there.
+            casting_costs::LifeForMana::TheLastIfNeeded,
         )?;
         payment_board_preserves_untap_cost(
             &payment_board,
@@ -35900,6 +36016,7 @@ fn witness_mana_payment_board(
     ability_index: Option<usize>,
     cost: &AbilityCost,
     mana_cost: &ManaCost,
+    life: casting_costs::LifeForMana,
 ) -> Option<GameState> {
     if mana_cost.is_without_paying_mana() {
         return Some(state.clone());
@@ -35912,6 +36029,7 @@ fn witness_mana_payment_board(
         ability_index,
         mana_cost,
         &excluded_sources,
+        life,
     )
 }
 
@@ -35972,7 +36090,15 @@ fn automatic_untap_cost_preserved_after_mana_payment(
     if mana_cost.is_without_paying_mana() {
         return true;
     }
-    match witness_mana_payment_board(state, player, source_id, ability_index, cost, &mana_cost) {
+    match witness_mana_payment_board(
+        state,
+        player,
+        source_id,
+        ability_index,
+        cost,
+        &mana_cost,
+        casting_costs::LifeForMana::default(),
+    ) {
         None => false,
         Some(payment_board) => payment_board_preserves_untap_cost(
             &payment_board,

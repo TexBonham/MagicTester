@@ -894,6 +894,18 @@ fn a_mana_ability_without_a_tap_is_offered_only_with_the_mana_it_costs() {
             &["Forest", "Forest", "Forest", "Forest", "Prismite"],
             true,
         ),
+        // {W}: one Forest is enough when it adds two mana.
+        ("Savannah Lions", &["Forest", "Prismite"], false),
+        (
+            "Savannah Lions",
+            &["Forest", "Prismite", "Mana Reflection"],
+            true,
+        ),
+        (
+            "Savannah Lions",
+            &["Forest", "Prismite", "Zendikar Resurgent"],
+            true,
+        ),
     ];
     for &(spell, sources, payable) in rows {
         let board = board(db, sources, &[spell]);
@@ -922,25 +934,38 @@ struct Source {
 struct Beside {
     name: Option<&'static str>,
     multiplier: usize,
-    /// "Whenever you tap a land for mana, add one mana of any type that land
-    /// produced."
-    adds_to_lands: bool,
+    adds_one_more: AddsOneMore,
+}
+
+/// When a triggered mana ability adds one more mana of a type that the tap produced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddsOneMore {
+    Never,
+    /// "Whenever you tap a land for mana, add one mana of any type that land produced."
+    ForALand,
+    /// "Whenever you tap a permanent for {C}, add an additional {C}."
+    ForColorless,
 }
 
 const NOTHING: Beside = Beside {
     name: None,
     multiplier: 1,
-    adds_to_lands: false,
+    adds_one_more: AddsOneMore::Never,
 };
 const MANA_REFLECTION: Beside = Beside {
     name: Some("Mana Reflection"),
     multiplier: 2,
-    adds_to_lands: false,
+    adds_one_more: AddsOneMore::Never,
 };
 const ZENDIKAR_RESURGENT: Beside = Beside {
     name: Some("Zendikar Resurgent"),
     multiplier: 1,
-    adds_to_lands: true,
+    adds_one_more: AddsOneMore::ForALand,
+};
+const FORSAKEN_MONUMENT: Beside = Beside {
+    name: Some("Forsaken Monument"),
+    multiplier: 1,
+    adds_one_more: AddsOneMore::ForColorless,
 };
 
 /// One of its mana abilities: the mana that pays its cost (one of `cost`, or
@@ -1114,6 +1139,44 @@ const LANDS_AND_SIGNETS: &[Source] = &[
     AZORIUS_SIGNET,
 ];
 
+/// Lands that cost life or hurt, beside a creature, a Signet and an artifact that is
+/// sacrificed.
+const SOURCES_FOR_LOW_LIFE: &[Source] = &[
+    land("Thran Portal/Forest", &[hurting(&[Green])]),
+    land("Thran Portal/Plains", &[hurting(&[White])]),
+    BRUSHLAND,
+    BRUSHLAND,
+    FOREST,
+    ELVISH_MYSTIC,
+    SELESNYA_SIGNET,
+    permanent("Lotus Petal", &[tap(&[White]), tap(&[Blue]), tap(&[Green])]),
+];
+const BRUSHLAND: Source = land(
+    "Brushland",
+    &[tap(&[Colorless]), hurting(&[Green]), hurting(&[White])],
+);
+
+/// Lands that cost life or hurt, and nothing that costs mana.
+const LANDS_FOR_LOW_LIFE: &[Source] = &[
+    land("Thran Portal/Forest", &[hurting(&[Green])]),
+    land("Thran Portal/Island", &[hurting(&[Blue])]),
+    BRUSHLAND,
+    FOREST,
+    ISLAND,
+    ELVISH_MYSTIC,
+];
+
+/// Sources of colorless mana, of colors and of either.
+const COLORS_AND_COLORLESS: &[Source] = &[
+    FOREST,
+    FOREST,
+    ISLAND,
+    BRUSHLAND,
+    land("Wastes", &[tap(&[Colorless])]),
+    permanent("Sol Ring", &[tap(&[Colorless, Colorless])]),
+    ELVISH_MYSTIC,
+];
+
 /// A cost of the random boards: its colored mana and its generic mana.
 struct Cost {
     colored: &'static [ManaType],
@@ -1207,13 +1270,15 @@ fn slot(kind: ManaType) -> usize {
 
 /// The truth, found by trying every order of the mana abilities and every way to
 /// pay for them, the cheapest first: what the best payment of `cost` uses up, or
-/// `None` when `sources` can't pay it. `usable` is the mana that this cost may be paid
-/// with; the mana abilities on the way take [`PaysFor::Anything`] only.
+/// `None` when `sources` can't pay it for at most `life` damage. `usable` is the mana that
+/// this cost may be paid with; the mana abilities on the way take [`PaysFor::Anything`]
+/// only.
 fn cheapest(
     sources: &[&Source],
     cost: &Cost,
     beside: &Beside,
     usable: &[PaysFor],
+    life: usize,
 ) -> Option<Price> {
     let nothing = Price {
         creatures: 0,
@@ -1247,7 +1312,7 @@ fn cheapest(
                 continue;
             }
             for ability in source.abilities {
-                if !usable.contains(&ability.pays_for) {
+                if !usable.contains(&ability.pays_for) || price.damage + ability.damage > life {
                     continue;
                 }
                 let pools = match ability.cost {
@@ -1262,12 +1327,17 @@ fn cheapest(
                         })
                         .collect(),
                 };
-                let adds_one_more = beside.adds_to_lands && source.is_land;
-                let more: BTreeSet<Option<usize>> = ability
-                    .adds
-                    .iter()
-                    .map(|&kind| adds_one_more.then(|| slot(kind)))
-                    .collect();
+                let more: BTreeSet<Option<usize>> = match beside.adds_one_more {
+                    AddsOneMore::ForALand if source.is_land => {
+                        ability.adds.iter().map(|&kind| Some(slot(kind))).collect()
+                    }
+                    AddsOneMore::ForColorless if ability.adds.contains(&Colorless) => {
+                        BTreeSet::from([Some(slot(Colorless))])
+                    }
+                    AddsOneMore::Never | AddsOneMore::ForALand | AddsOneMore::ForColorless => {
+                        BTreeSet::from([None])
+                    }
+                };
                 let results = pools
                     .into_iter()
                     .flat_map(|pool| more.iter().map(move |&more| (pool, more)));
@@ -1291,6 +1361,9 @@ fn cheapest(
     }
     None
 }
+
+/// More than any payment here costs.
+const ENOUGH_LIFE: usize = 20;
 
 /// The random boards, from a fixed seed.
 struct Dice(u64);
@@ -1416,7 +1489,7 @@ fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
                     .map(|others| board(db, &field, &[&[*spell][..], others].concat()));
                 let [for_an_ability, for_the_spell] =
                     [&[PaysFor::Anything][..], boards[0].mana_for_the_spell()]
-                        .map(|usable| cheapest(&sources, cost, &beside, usable));
+                        .map(|usable| cheapest(&sources, cost, &beside, usable, ENOUGH_LIFE));
                 match for_the_spell {
                     Some(_) => payable += 1,
                     None => unpayable += 1,
@@ -1462,7 +1535,7 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
             let battlefield = [&["Halo Fountain"][..], &names].concat();
             let boards = ONE_CARD_OR_ALL.map(|hand| board(db, &battlefield, hand));
             for cost in ABILITY_COSTS {
-                let best = cheapest(&sources, cost, &NOTHING, &[PaysFor::Anything]);
+                let best = cheapest(&sources, cost, &NOTHING, &[PaysFor::Anything], ENOUGH_LIFE);
                 match best {
                     Some(_) => payable += 1,
                     None => unpayable += 1,
@@ -1485,5 +1558,139 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
         wrong.is_empty(),
         "of {payable} payable costs, the cost, the board, the best payment and the ones made with \
          {ONE_CARD_OR_ALL:?} in hand: {wrong:#?}"
+    );
+}
+
+/// How a payment for at most `life` damage has to come out: made automatically if a
+/// life is left, by the player's own clicks if it takes all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtLowLife {
+    Automatic,
+    ByHand,
+    Refused,
+}
+
+fn at_low_life(sources: &[&Source], cost: &Cost, beside: &Beside, life: usize) -> AtLowLife {
+    let payable = |damage| cheapest(sources, cost, beside, &[PaysFor::Anything], damage).is_some();
+    if payable(life - 1) {
+        AtLowLife::Automatic
+    } else if payable(life) {
+        AtLowLife::ByHand
+    } else {
+        AtLowLife::Refused
+    }
+}
+
+/// CR 704.5a: with 1 to 3 life, random boards of lands that cost life or hurt. Automatic
+/// payment leaves a life and is made whenever one can be left.
+#[test]
+fn no_automatic_payment_costs_the_last_life_on_random_boards() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut dice = Dice(3);
+    let mut seen = [0; 3];
+    let mut wrong = Vec::new();
+    for board_number in 0..90 {
+        let life = 1 + board_number % 3;
+        let kinds = [SOURCES_FOR_LOW_LIFE, LANDS_FOR_LOW_LIFE][board_number / 3 % 2];
+        let sources = dice.sources(kinds, 1);
+        let names: Vec<_> = sources.iter().map(|source| source.name).collect();
+        for (spell, cost) in SMALL_SPELLS {
+            let expected = at_low_life(&sources, cost, &NOTHING, life);
+            seen[expected as usize] += 1;
+            let mut board = board(db, &names, &[spell]);
+            board.runner.state_mut().players[0].life = life as i32;
+            let cast = match price_for_the_spell(&mut board, &sources) {
+                SpellPayment::Paid(_) => AtLowLife::Automatic,
+                SpellPayment::Window => AtLowLife::ByHand,
+                SpellPayment::Refused => AtLowLife::Refused,
+            };
+            let left = board.runner.state().players[0].life;
+            if cast != expected || left < 1 {
+                wrong.push((*spell, life, names.clone(), expected, cast, left));
+            }
+        }
+    }
+    assert!(
+        seen.iter().all(|&count| count > 20),
+        "automatic, by hand, refused: {seen:?}"
+    );
+    assert!(
+        wrong.is_empty(),
+        "the spell, the life, the board, what is right, what happened and the life left: \
+         {wrong:#?}"
+    );
+}
+
+/// The largest X on offer can be paid, and one more could not: beside Forsaken Monument,
+/// which adds to colorless mana only, and with little life.
+#[test]
+fn the_largest_x_on_offer_is_the_largest_that_can_be_paid_on_random_boards() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    // The colored mana, and how often {X} is paid.
+    let spells: &[(&str, &'static [ManaType], usize)] = &[
+        ("Hydroid Krasis", &[Green, Blue], 1),
+        ("Genesis Wave", &[Green, Green, Green], 1),
+        ("Walking Ballista", &[], 2),
+    ];
+    let mut dice = Dice(4);
+    let mut castable = 0;
+    let mut wrong = Vec::new();
+    for (kinds, beside, life, boards) in [
+        (COLORS_AND_COLORLESS, FORSAKEN_MONUMENT, ENOUGH_LIFE, 40),
+        (LANDS_FOR_LOW_LIFE, NOTHING, 1, 20),
+        (LANDS_FOR_LOW_LIFE, NOTHING, 2, 20),
+        (COLORS_AND_COLORLESS, FORSAKEN_MONUMENT, 1, 10),
+    ] {
+        for _ in 0..boards {
+            let sources = dice.sources(kinds, 2);
+            let names: Vec<_> = beside
+                .name
+                .into_iter()
+                .chain(sources.iter().map(|source| source.name))
+                .collect();
+            for &(spell, colored, times) in spells {
+                let for_x = |x: usize| {
+                    let cost = cost(colored, x * times);
+                    at_low_life(&sources, &cost, &beside, life)
+                };
+                let largest = (0..).take_while(|&x| for_x(x) != AtLowLife::Refused).last();
+                let mut board = board(db, &names, &[spell]);
+                board.runner.state_mut().players[0].life = life as i32;
+                let id = board.hand[0];
+                if !board.offers_spell(id) {
+                    if largest.is_some() {
+                        wrong.push((spell, life, names.clone(), largest, None, "refused"));
+                    }
+                    continue;
+                }
+                castable += 1;
+                let asked = board.cast(id);
+                let WaitingFor::ChooseXValue { max, .. } = asked else {
+                    panic!("X is announced first: {asked:?}");
+                };
+                if Some(max as usize) != largest {
+                    wrong.push((spell, life, names.clone(), largest, Some(max), "largest X"));
+                    continue;
+                }
+                let after = board
+                    .runner
+                    .act(GameAction::ChooseX { value: max })
+                    .expect("an X on offer");
+                let paid = matches!(after.waiting_for, WaitingFor::Priority { .. });
+                if paid != (for_x(max as usize) == AtLowLife::Automatic) {
+                    wrong.push((spell, life, names.clone(), largest, Some(max), "payment"));
+                }
+            }
+        }
+    }
+    assert!(castable > 100, "{castable} spells could be cast");
+    assert!(
+        wrong.is_empty(),
+        "the spell, the life, the board, the largest X that can be paid, the one on offer and \
+         what is wrong: {wrong:#?}"
     );
 }

@@ -17,6 +17,7 @@
 use engine::ai_support::legal_actions;
 use engine::database::card_db::CardDatabase;
 use engine::game::effects::attach::attach_to;
+use engine::game::game_object::AttachTarget;
 use engine::game::preview::preview_auto_payment_sources;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -25,6 +26,7 @@ use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
+use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use crate::support::shared_card_db;
@@ -109,11 +111,26 @@ fn cast(others: &[&'static str], sources: &[&'static str], spell: &str) -> Optio
         ),
         "the spell is offered from {sources:?} beside {others:?}"
     );
-    let mut previewed = preview_auto_payment_sources(runner.state(), P0, &action)
-        .expect("an offered spell has a preview");
-    // A permanent that adds mana to another's tap is named as well.
-    previewed.retain(|id| sources.iter().any(|(source, _)| source == id));
+    let (mut previewed, add_mana): (Vec<ObjectId>, Vec<ObjectId>) =
+        preview_auto_payment_sources(runner.state(), P0, &action)
+            .expect("an offered spell has a preview")
+            .into_iter()
+            .partition(|id| sources.iter().any(|(source, _)| source == id));
     previewed.sort_unstable();
+    // A permanent that adds mana to another's tap is named as well, and nothing else.
+    for id in add_mana {
+        let permanent = &runner.state().objects[&id];
+        let is_beside = others.contains(&permanent.name.as_str())
+            || sources
+                .iter()
+                .any(|(source, _)| permanent.attached_to == Some(AttachTarget::Object(*source)));
+        let mut triggers = permanent.trigger_definitions.iter_all();
+        assert!(
+            is_beside && triggers.any(|entry| entry.definition().mode == TriggerMode::TapsForMana),
+            "the preview names {} from {sources:?} beside {others:?}",
+            permanent.name
+        );
+    }
 
     let after = runner.act(action).expect("an offered spell can be cast");
     let state = runner.state();
@@ -269,6 +286,34 @@ fn the_largest_x_counts_all_the_mana_that_the_sources_add() {
             &["Forest", "Forest"],
             "Genesis Wave",
             3,
+        ),
+        // Forsaken Monument: "Whenever you tap a permanent for {C}, add an additional
+        // {C}." Nothing for green mana, and nothing for the Brushland that has to give {G}.
+        (
+            &["Forsaken Monument"],
+            &["Forest", "Forest", "Forest", "Forest"],
+            "Genesis Wave",
+            1,
+        ),
+        (
+            &["Forsaken Monument"],
+            &["Forest", "Forest", "Forest", "Wastes", "Sol Ring"],
+            "Genesis Wave",
+            5,
+        ),
+        (
+            &["Forsaken Monument"],
+            &["Forest", "Forest", "Brushland", "Brushland"],
+            "Genesis Wave",
+            2,
+        ),
+        // Regal Behemoth: "... while you're the monarch, add an additional one mana of
+        // any color." Nobody is.
+        (
+            &["Regal Behemoth"],
+            &["Forest", "Forest", "Forest", "Forest"],
+            "Genesis Wave",
+            1,
         ),
     ];
     for &(others, sources, spell, largest) in rows {

@@ -297,6 +297,257 @@ fn one_life_pays_for_one_portal() {
     assert_eq!(game.life(P0), 0);
 }
 
+/// What becomes of a spell that is cast with automatic payment.
+#[derive(Debug, PartialEq, Eq)]
+enum Cast {
+    Refused,
+    /// Paid without a question: the places that were tapped or left the battlefield.
+    Paid(Vec<usize>),
+    /// Nothing is paid yet, and the player is asked to pay by hand.
+    Window,
+}
+
+fn cast_at(db: &CardDatabase, life: i32, battlefield: &[&str], spell: &str) -> (Cast, Game) {
+    let mut game = game(db, P0, battlefield, &[spell]);
+    game.set_life(life);
+    let spell = game.hand[0];
+    if !game.offers_spell(spell) {
+        return (Cast::Refused, game);
+    }
+    let after = game
+        .runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id: game.runner.state().objects[&spell].card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("an offered spell can be cast");
+    let used = |place: &usize| {
+        let object = &game.runner.state().objects[&game.battlefield[*place]];
+        object.tapped || object.zone != Zone::Battlefield
+    };
+    let used: Vec<usize> = (0..battlefield.len()).filter(used).collect();
+    let cast = match after.waiting_for {
+        WaitingFor::Priority { .. } => Cast::Paid(used),
+        WaitingFor::ManaPayment { .. } => {
+            assert!(used.is_empty(), "{battlefield:?}: {used:?} tapped already");
+            Cast::Window
+        }
+        other => panic!("{battlefield:?}: the cast stopped at {other:?}"),
+    };
+    (cast, game)
+}
+
+/// CR 704.5a: a player with 0 life loses the game. So automatic payment leaves 1 life:
+/// another source pays, be it a creature or one that is sacrificed.
+#[test]
+fn automatic_payment_never_spends_the_last_life() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    // The life, the board, the spell, the places that pay and the life that is left.
+    type Names<'a> = &'a [&'a str];
+    let rows: &[(i32, Names, &str, &[usize], i32)] = &[
+        // {G}
+        (
+            1,
+            &["Thran Portal/Forest", "Elvish Mystic"],
+            "Elvish Mystic",
+            &[1],
+            1,
+        ),
+        (
+            1,
+            &["Thran Portal/Forest", "Lotus Petal"],
+            "Elvish Mystic",
+            &[1],
+            1,
+        ),
+        (
+            1,
+            &["Mana Confluence", "Elvish Mystic"],
+            "Elvish Mystic",
+            &[1],
+            1,
+        ),
+        (1, &["Brushland", "Elvish Mystic"], "Elvish Mystic", &[1], 1),
+        // {1}{G}
+        (
+            1,
+            &["Thran Portal/Forest", "Forest", "Elvish Mystic"],
+            "Grizzly Bears",
+            &[1, 2],
+            1,
+        ),
+        (
+            1,
+            &[
+                "Thran Portal/Forest",
+                "Mana Confluence",
+                "Elvish Mystic",
+                "Elvish Mystic",
+            ],
+            "Grizzly Bears",
+            &[2, 3],
+            1,
+        ),
+        // Brushland's {C} is free.
+        (
+            1,
+            &["Brushland", "Elvish Mystic"],
+            "Grizzly Bears",
+            &[0, 1],
+            1,
+        ),
+        (
+            2,
+            &["Thran Portal/Forest", "Mana Confluence", "Elvish Mystic"],
+            "Grizzly Bears",
+            &[0, 2],
+            1,
+        ),
+        // Life to spare: the land goes before the creature, as ever.
+        (
+            2,
+            &["Thran Portal/Forest", "Elvish Mystic"],
+            "Elvish Mystic",
+            &[0],
+            1,
+        ),
+        (
+            3,
+            &["Thran Portal/Forest", "Mana Confluence", "Elvish Mystic"],
+            "Grizzly Bears",
+            &[0, 1],
+            1,
+        ),
+    ];
+    for &(life, battlefield, spell, places, left) in rows {
+        let (cast, game) = cast_at(db, life, battlefield, spell);
+        assert_eq!(
+            (cast, game.life(P0)),
+            (Cast::Paid(places.to_vec()), left),
+            "{spell} at {life} life from {battlefield:?}"
+        );
+    }
+}
+
+/// When nothing but the last life pays, the player pays by hand, or cancels. More life
+/// than there is isn't asked for.
+#[test]
+fn the_last_life_is_left_to_the_player() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    for (life, battlefield, spell) in [
+        (1, &["Thran Portal/Forest"][..], "Elvish Mystic"),
+        (1, &["Brushland"], "Elvish Mystic"),
+        (1, &["Thran Portal/Forest", "Forest"], "Grizzly Bears"),
+        (2, &["Thran Portal/Forest", "Brushland"], "Watchwolf"),
+    ] {
+        let board = format!("{spell} at {life} life from {battlefield:?}");
+        let (cast, mut game) = cast_at(db, life, battlefield, spell);
+        assert_eq!((cast, game.life(P0)), (Cast::Window, life), "{board}");
+
+        // The player's own clicks: every land for the color that it has.
+        for (place, name) in battlefield.iter().enumerate() {
+            let color = if *name == "Brushland" && spell == "Watchwolf" {
+                ManaType::White
+            } else {
+                ManaType::Green
+            };
+            game.tap_for(game.battlefield[place], color);
+        }
+        game.runner
+            .act(GameAction::PassPriority)
+            .expect("the mana pays for the spell");
+        assert_eq!(game.life(P0), 0, "{board}");
+        assert!(
+            matches!(game.runner.state().waiting_for, WaitingFor::GameOver { .. }),
+            "{board}: {:?}",
+            game.runner.state().waiting_for
+        );
+    }
+    for (life, battlefield, spell) in [
+        (
+            1,
+            &["Thran Portal/Forest", "Mana Confluence"][..],
+            "Grizzly Bears",
+        ),
+        (1, &["Brushland", "Brushland"], "Watchwolf"),
+        (
+            2,
+            &["Thran Portal/Forest", "Brushland", "Mana Confluence"],
+            "Angus Mackenzie",
+        ),
+    ] {
+        let (cast, _) = cast_at(db, life, battlefield, spell);
+        assert_eq!(
+            cast,
+            Cast::Refused,
+            "{spell} at {life} life from {battlefield:?}"
+        );
+    }
+}
+
+/// The largest X on offer needs no more life than there is. The one that needs all of it
+/// is left to the player.
+#[test]
+fn the_largest_x_needs_no_more_life_than_there_is() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    // {X}{G}{U}: the largest X, and the largest that is paid automatically.
+    let portal = "Thran Portal/Forest";
+    let rows: &[(i32, &[&str], u32, Option<u32>)] = &[
+        (
+            20,
+            &["Forest", "Island", portal, portal, portal],
+            3,
+            Some(3),
+        ),
+        (4, &["Forest", "Island", portal, portal, portal], 3, Some(3)),
+        (3, &["Forest", "Island", portal, portal, portal], 3, Some(2)),
+        (2, &["Forest", "Island", portal, portal, portal], 2, Some(1)),
+        (1, &["Forest", "Island", portal, portal, portal], 1, Some(0)),
+        // The last life goes into {G}, so none is left for {X}.
+        (1, &["Island", portal, portal], 0, None),
+        // Brushland's {C} is free.
+        (1, &["Brushland", "Island", portal], 1, None),
+        (1, &["Brushland", "Forest", "Island", portal], 2, Some(1)),
+    ];
+    for &(life, battlefield, largest, automatic) in rows {
+        for value in 0..=largest {
+            let board = format!("X = {value} at {life} life from {battlefield:?}");
+            let mut game = game(db, P0, battlefield, &["Hydroid Krasis"]);
+            game.set_life(life);
+            let spell = game.hand[0];
+            assert!(game.offers_spell(spell), "{board}");
+            let asked = game
+                .runner
+                .act(GameAction::CastSpell {
+                    object_id: spell,
+                    card_id: game.runner.state().objects[&spell].card_id,
+                    targets: vec![],
+                    payment_mode: CastPaymentMode::Auto,
+                })
+                .expect("an offered spell can be cast");
+            let WaitingFor::ChooseXValue { max, .. } = asked.waiting_for else {
+                panic!("X is announced first: {:?}", asked.waiting_for);
+            };
+            assert_eq!(max, largest, "{board}");
+            let after = game
+                .runner
+                .act(GameAction::ChooseX { value })
+                .expect("an X on offer");
+            let paid = matches!(after.waiting_for, WaitingFor::Priority { .. });
+            assert_eq!(paid, Some(value) <= automatic, "{board}");
+            assert!(game.life(P0) > 0, "{board}");
+        }
+    }
+}
+
 /// An opponent's Portal costs that opponent the life. "If you control more than one
 /// Thran Portal, the last ability of each of them applies only to itself" (ruling).
 #[test]

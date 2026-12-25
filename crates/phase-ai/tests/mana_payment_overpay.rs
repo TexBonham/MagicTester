@@ -628,3 +628,43 @@ fn adamant_continuation_stays_searchable_once_the_pass_pays() {
         "three red spent: adamant deals 4 and the Baloth dies"
     );
 }
+
+/// CR 704.5a: at 1 life the bot can pay for its creature only with the last life. It passes
+/// instead, without starting a cast that it would have to give up.
+#[test]
+fn the_last_life_is_not_a_payment_for_the_bot() {
+    for (land, text) in [
+        (
+            "Mana Confluence",
+            "{T}, Pay 1 life: Add one mana of any color.",
+        ),
+        (
+            "Llanowar Wastes",
+            "{T}: Add {C}.\n{T}: Add {B} or {G}. This land deals 1 damage to you.",
+        ),
+    ] {
+        for difficulty in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+            for seed in 0..SWEEP_SEEDS {
+                let mut sc = GameScenario::new();
+                sc.at_phase(Phase::PreCombatMain);
+                sc.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+                sc.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+                sc.with_life(P0, 1);
+                sc.add_land_from_oracle(P0, land, text);
+                sc.add_creature_to_hand(P0, "Grizzly Cub", 2, 2)
+                    .with_mana_cost(cost(vec![ManaCostShard::Green], 0));
+                let mut state = sc.build().state().clone();
+                let config = create_config(difficulty, Platform::Native);
+                let mut rng = SmallRng::seed_from_u64(seed);
+                let action = choose_action(&state, P0, &config, &mut rng).expect("the AI decides");
+                assert_eq!(
+                    action,
+                    GameAction::PassPriority,
+                    "{land}, {difficulty:?}, seed {seed}"
+                );
+                apply_as_current_for_simulation(&mut state, action).expect("passing is legal");
+                assert_eq!(state.players[0].life, 1);
+            }
+        }
+    }
+}

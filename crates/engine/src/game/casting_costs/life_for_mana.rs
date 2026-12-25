@@ -1,0 +1,291 @@
+//! How much life automatic payment may spend on mana: Mana Confluence's `Pay 1 life`,
+//! Thran Portal's additional life, a painland's damage.
+//!
+//! CR 704.5a: a player with 0 life loses the game. So automatic payment leaves one life if
+//! it can: another source pays, be it a creature or one that is sacrificed. For a spell or
+//! an ability the last life is the player's own decision: when nothing else pays,
+//! automatic payment doesn't either, and the player taps the source by hand.
+
+use std::collections::HashSet;
+
+use super::costed_source_plan::PlanPrice;
+use super::{mana_source_has_mana_sub_cost, AutoTapActivationOrder, PlannedPayment};
+use crate::game::{players, sba, static_abilities};
+use crate::types::game_state::GameState;
+use crate::types::identifiers::ObjectId;
+use crate::types::player::PlayerId;
+
+use crate::game::mana_sources::ManaSourceOption;
+
+/// How many choices of sources that cost life are planned for one payment. Eight such
+/// lands of which four may be used make 70. Beyond that the best plan found so far
+/// counts, or the player pays by hand.
+const MAX_LIFE_CHOICES: usize = 64;
+
+/// Whether the sources of one payment may cost the last life.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::game) enum LifeForMana {
+    /// Never. For spells and abilities, which the player can pay for by hand.
+    #[default]
+    SpareTheLast,
+    /// When nothing else pays. For payments that are only made automatically (foretelling, a
+    /// tax on attacking), and to ask whether the player can pay by hand.
+    TheLastIfNeeded,
+}
+
+/// CR 119.4 + CR 120.3: the life that `player` can spend. Mana costs none of it for a player
+/// who can't lose life (Platinum Emperion).
+pub(in crate::game) fn life_to_spend(state: &GameState, player: PlayerId) -> u32 {
+    if static_abilities::player_has_cant_lose_life(state, player) {
+        return u32::MAX;
+    }
+    u32::try_from(players::team_life_total(state, player).max(0)).unwrap_or(0)
+}
+
+/// CR 704.5a: [`life_to_spend`] without the last one, which only a player who can't lose
+/// the game has to spare (Platinum Angel).
+pub(in crate::game) fn life_to_spare(state: &GameState, player: PlayerId) -> u32 {
+    let life = life_to_spend(state, player);
+    if life == u32::MAX || sba::player_has_cant_lose(state, player) {
+        life
+    } else {
+        life.saturating_sub(1)
+    }
+}
+
+/// What a plan comes to, the best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Outcome {
+    /// It pays the cost, and what its sources cost themselves.
+    Paid,
+    /// It pays the cost, but what a source on the way costs (a Signet's `{1}`) wasn't
+    /// looked at.
+    PaidIfItsSourcesAre,
+    FallsShort,
+}
+
+impl Outcome {
+    fn of(state: &GameState, planned: &PlannedPayment) -> Self {
+        let plan = &planned.plan;
+        if !plan.covers_cost {
+            return Self::FallsShort;
+        }
+        // The other orders belong to plans that were made or checked with those costs.
+        match plan.activation_order {
+            AutoTapActivationOrder::FreeSourcesFirst
+                if plan
+                    .to_tap
+                    .iter()
+                    .any(|option| mana_source_has_mana_sub_cost(state, option)) =>
+            {
+                Self::PaidIfItsSourcesAre
+            }
+            AutoTapActivationOrder::FreeSourcesFirst
+            | AutoTapActivationOrder::ManaCostsFirst
+            | AutoTapActivationOrder::AsPlanned => Self::Paid,
+        }
+    }
+}
+
+/// The sources of `available` that can cost life, each with the most that one of its rows
+/// costs. Those with the fewest rows come first: Mana Confluence is worth more later than a
+/// land for one color.
+fn life_sources(available: &[ManaSourceOption]) -> Vec<(ObjectId, u32)> {
+    let mut sources: Vec<(ObjectId, u32)> = Vec::new();
+    for option in available {
+        let life = option.penalty.expected_life_cost();
+        if life == 0 {
+            continue;
+        }
+        match sources.iter_mut().find(|(id, _)| *id == option.object_id) {
+            Some((_, most)) => *most = life.max(*most),
+            None => sources.push((option.object_id, life)),
+        }
+    }
+    sources.sort_by_key(|(id, _)| {
+        available
+            .iter()
+            .filter(|option| option.object_id == *id)
+            .count()
+    });
+    sources
+}
+
+/// The payment that `plan` makes from the rows of `available` for no more life than
+/// `life` allows.
+///
+/// With enough life for every source, that is the plan itself. Otherwise the usual plan
+/// stands as long as it leaves enough, and if it doesn't, the best one from a choice of
+/// sources that together cost no more. A source outside the choice keeps the rows that
+/// cost nothing (Brushland's `{C}`).
+pub(super) fn plan_within_life(
+    state: &GameState,
+    player: PlayerId,
+    life: LifeForMana,
+    available: &[ManaSourceOption],
+    paid_for: Option<ObjectId>,
+    plan: impl Fn(&[ManaSourceOption]) -> Option<PlannedPayment>,
+) -> Option<PlannedPayment> {
+    let sources = life_sources(available);
+    if sources.is_empty() {
+        return plan(available);
+    }
+    let all_of_them = sources
+        .iter()
+        .fold(0u32, |sum, (_, life)| sum.saturating_add(*life));
+    let to_spare = life_to_spare(state, player);
+    if all_of_them <= to_spare {
+        return plan(available);
+    }
+    let usual = plan(available)?;
+    let within = |budget| plan_within(state, available, &sources, budget, paid_for, &usual, &plan);
+    let sparing = within(to_spare);
+    let is_paid = |planned: &PlannedPayment| Outcome::of(state, planned) == Outcome::Paid;
+    if life == LifeForMana::SpareTheLast || sparing.as_ref().is_some_and(is_paid) {
+        return sparing;
+    }
+    within(life_to_spend(state, player))
+        .filter(is_paid)
+        .or(sparing)
+}
+
+/// [`plan_within_life`] for at most `budget` life, which isn't enough for all `sources`.
+/// `usual` is the plan from all rows.
+fn plan_within(
+    state: &GameState,
+    available: &[ManaSourceOption],
+    sources: &[(ObjectId, u32)],
+    budget: u32,
+    paid_for: Option<ObjectId>,
+    usual: &PlannedPayment,
+    plan: &impl Fn(&[ManaSourceOption]) -> Option<PlannedPayment>,
+) -> Option<PlannedPayment> {
+    let costs = usual
+        .plan
+        .to_tap
+        .iter()
+        .map(|option| option.penalty.expected_life_cost())
+        .sum::<u32>();
+    if costs <= budget {
+        let spared = sources
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !usual.plan.used_sources.contains(id))
+            .collect();
+        return Some(PlannedPayment {
+            spared,
+            ..usual.clone()
+        });
+    }
+    // Fewer rows pay for no more. What falls short may still be a part of the payment
+    // (convoke), so it keeps to the limit as well.
+    let choices = if usual.plan.covers_cost {
+        MAX_LIFE_CHOICES
+    } else {
+        1
+    };
+    let mut best: Option<(Outcome, PlanPrice, PlannedPayment)> = None;
+    for chosen in choices_within(sources, budget, choices) {
+        let rows: Vec<ManaSourceOption> = available
+            .iter()
+            .filter(|option| {
+                option.penalty.expected_life_cost() == 0 || chosen.contains(&option.object_id)
+            })
+            .cloned()
+            .collect();
+        let Some(planned) = plan(&rows) else {
+            continue;
+        };
+        let outcome = Outcome::of(state, &planned);
+        let price = PlanPrice::of_rows(state, &planned.plan.to_tap, paid_for);
+        if best
+            .as_ref()
+            .is_none_or(|(other, best, _)| (outcome, price) < (*other, *best))
+        {
+            let spared = sources
+                .iter()
+                .map(|(id, _)| *id)
+                .filter(|id| !chosen.contains(id))
+                .collect();
+            best = Some((outcome, price, PlannedPayment { spared, ..planned }));
+        }
+    }
+    best.map(|(_, _, planned)| planned)
+}
+
+/// The largest choices of `sources` that cost at most `budget` together, no more than
+/// `limit` of them. Each other choice is a part of one of these.
+fn choices_within(
+    sources: &[(ObjectId, u32)],
+    budget: u32,
+    limit: usize,
+) -> Vec<HashSet<ObjectId>> {
+    fn choose(
+        rest: &[(ObjectId, u32)],
+        left: u32,
+        chosen: &mut Vec<ObjectId>,
+        cheapest_skipped: u32,
+        limit: usize,
+        found: &mut Vec<HashSet<ObjectId>>,
+    ) {
+        if found.len() == limit {
+            return;
+        }
+        let Some((&(source, life), rest)) = rest.split_first() else {
+            // With room for a source that was skipped it is a part of a larger choice.
+            if cheapest_skipped > left {
+                found.push(chosen.iter().copied().collect());
+            }
+            return;
+        };
+        if life <= left {
+            chosen.push(source);
+            choose(rest, left - life, chosen, cheapest_skipped, limit, found);
+            chosen.pop();
+        }
+        let skipped = cheapest_skipped.min(life);
+        choose(rest, left, chosen, skipped, limit, found);
+    }
+    let mut found = Vec::new();
+    choose(
+        sources,
+        budget,
+        &mut Vec::new(),
+        u32::MAX,
+        limit,
+        &mut found,
+    );
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every choice that fits is a part of one that is found, and none that is found
+    /// has room for another source.
+    #[test]
+    fn choices_within_the_budget_are_the_largest_ones() {
+        let sources: Vec<(ObjectId, u32)> = [1, 1, 2, 3]
+            .into_iter()
+            .zip(1..)
+            .map(|(life, id)| (ObjectId(id), life))
+            .collect();
+        let found = |budget, limit| -> Vec<Vec<u64>> {
+            choices_within(&sources, budget, limit)
+                .into_iter()
+                .map(|chosen| {
+                    let mut ids: Vec<u64> = chosen.into_iter().map(|id| id.0).collect();
+                    ids.sort_unstable();
+                    ids
+                })
+                .collect()
+        };
+        assert_eq!(found(0, 64), vec![Vec::<u64>::new()]);
+        assert_eq!(found(1, 64), [[1], [2]]);
+        assert_eq!(found(2, 64), [vec![1, 2], vec![3]]);
+        assert_eq!(found(3, 64), [vec![1, 2], vec![1, 3], vec![2, 3], vec![4]]);
+        assert_eq!(found(7, 64), [[1, 2, 3, 4]]);
+        assert_eq!(found(3, 2), [[1, 2], [1, 3]]);
+    }
+}
