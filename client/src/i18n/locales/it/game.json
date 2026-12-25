@@ -3284,6 +3284,7 @@
     "titleLabel": "Etichetta giocatore",
     "titleVote": "Vota",
     "subtitleLabel": "Scegli un'etichetta per {{name}}",
+    "subtitleLabelYourself": "Scegli un'etichetta per te",
     "subtitleVoteRemaining": "Esprimi un voto ({{count}} rimanenti)",
     "subtitleVote": "Esprimi il tuo voto"
   },

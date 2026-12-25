@@ -3284,6 +3284,7 @@
     "titleLabel": "Rotular Jogador",
     "titleVote": "Votar",
     "subtitleLabel": "Escolha um rótulo para {{name}}",
+    "subtitleLabelYourself": "Escolha um rótulo para você",
     "subtitleVoteRemaining": "Dê um voto ({{count}} restantes)",
     "subtitleVote": "Dê seu voto"
   },

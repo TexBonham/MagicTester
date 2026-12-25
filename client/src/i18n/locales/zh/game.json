@@ -3442,6 +3442,7 @@
   "voteChoice": {
     "subjectName": "牌手 {{number}}",
     "subtitleLabel": "为{{name}}选择一个标签",
+    "subtitleLabelYourself": "为自己选择一个标签",
     "subtitleVote": "投出你的一票",
     "subtitleVoteRemaining": "投票（剩余{{count}}票）",
     "titleLabel": "标注牌手",

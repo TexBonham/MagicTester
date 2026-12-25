@@ -3284,6 +3284,7 @@
     "titleLabel": "Spieler kennzeichnen",
     "titleVote": "Abstimmen",
     "subtitleLabel": "Wähle eine Kennzeichnung für {{name}}",
+    "subtitleLabelYourself": "Wähle eine Kennzeichnung für dich",
     "subtitleVoteRemaining": "Gib eine Stimme ab ({{count}} verbleibend)",
     "subtitleVote": "Gib deine Stimme ab"
   },

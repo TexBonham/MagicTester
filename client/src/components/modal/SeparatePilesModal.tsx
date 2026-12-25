@@ -248,7 +248,7 @@ export function SeparatePilesChoiceModal({
     dispatch({ type: "ChoosePile", data: { pile: { type: "B" } } });
   }, [dispatch]);
 
-  const subjectName = t("separatePiles.chooserName", { number: data.current.subject + 1 });
+  const subjectName = getViewName(data.current.subject) ?? t("separatePiles.chooserName", { number: data.current.subject + 1 });
   const pendingCount = data.pending.length;
   const subtitle = pendingCount > 0
     ? t("separatePiles.chooseSubtitleRemaining", { subject: subjectName, count: pendingCount })

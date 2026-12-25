@@ -3284,6 +3284,7 @@
     "titleLabel": "Oznacz gracza",
     "titleVote": "Głosuj",
     "subtitleLabel": "Wybierz oznaczenie dla {{name}}",
+    "subtitleLabelYourself": "Wybierz oznaczenie dla siebie",
     "subtitleVoteRemaining": "Oddaj głos (pozostało {{count}})",
     "subtitleVote": "Oddaj swój głos"
   },
