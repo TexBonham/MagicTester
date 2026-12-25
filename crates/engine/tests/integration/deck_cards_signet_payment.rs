@@ -894,6 +894,18 @@ fn a_mana_ability_without_a_tap_is_offered_only_with_the_mana_it_costs() {
             &["Forest", "Forest", "Forest", "Forest", "Prismite"],
             true,
         ),
+        // {W}: one Forest is enough when it adds two mana.
+        ("Savannah Lions", &["Forest", "Prismite"], false),
+        (
+            "Savannah Lions",
+            &["Forest", "Prismite", "Mana Reflection"],
+            true,
+        ),
+        (
+            "Savannah Lions",
+            &["Forest", "Prismite", "Zendikar Resurgent"],
+            true,
+        ),
     ];
     for &(spell, sources, payable) in rows {
         let board = board(db, sources, &[spell]);

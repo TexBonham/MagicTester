@@ -29590,20 +29590,32 @@ fn manual_mana_payment_route(
     // under-count was the original #562 bug — is intentional. A bounded-
     // flow model that respects sacrifice/discard/life supply is tracked in
     // issue #1235.
+    //
+    // CR 106.12: a tap counts with all the mana that it adds (Mana Reflection, Wild
+    // Growth), as it does for the largest {X}.
     let excluded = source_id;
+    let mana_from_taps = super::mana_sources::ManaFromTaps::on(state);
     let capacity: u32 = state
         .battlefield
         .iter()
         .filter(|id| Some(**id) != excluded)
         .map(|&id| {
-            super::mana_sources::cast_mana_capacity(
-                state,
-                id,
-                player,
-                spell_ctx.as_ref(),
-                source_id,
+            [
                 capacity_use,
-            )
+                super::mana_sources::CapacityUse::XCeiling(&mana_from_taps),
+            ]
+            .map(|capacity_use| {
+                super::mana_sources::cast_mana_capacity(
+                    state,
+                    id,
+                    player,
+                    spell_ctx.as_ref(),
+                    source_id,
+                    capacity_use,
+                )
+            })
+            .into_iter()
+            .fold(0, u32::max)
         })
         .sum();
 
