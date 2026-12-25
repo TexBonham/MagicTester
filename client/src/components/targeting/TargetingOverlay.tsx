@@ -206,7 +206,7 @@ function TargetingBox() {
   const { cancel, confirm, skip } = prompt;
   return (
     <DialogShell
-      title={<RichLabel text={prompt.text} />}
+      title={<RichLabel text={prompt.sentence} />}
       footer={(confirm || cancel || skip || prompt.keep.length > 0) && (
         <div className="flex">
           {confirm && (

@@ -33,6 +33,10 @@ export interface TableSizes {
 }
 
 export const TILE_WIDTH = 142;
+/** A basic land of an opponent: its short name and its number. */
+export const LAND_WIDTH = 100;
+export const ZONE_WIDTH = 84;
+export const ZONE_GAP = 6;
 export const TURN_BAR_HEIGHT = 40;
 export const SIDE_WIDTH = 340;
 /** Between the rows and the column beside them. */
@@ -40,6 +44,8 @@ export const SIDE_GAP = 10;
 /** The name at the start of a row, the distance to its first card, and the room after its last. */
 export const ROW_NAME_WIDTH = 104;
 export const ROW_SIDE_GAP = 8;
+/** The line below a scrolled area that says what lies outside it (`ScrollHints`). */
+export const HINT_LINE = 30;
 
 const FULL_FROM_HEIGHT = 840;
 
@@ -74,26 +80,43 @@ const PLAIN_TILE = 56;
 
 type Frame = typeof FULL;
 
-/** The lines that a row of piles takes at this width. An empty row still takes one. */
-function linesOf(piles: number, { page, tileGap }: Frame, width: number): number {
+/** What stands in a row: so many piles, or the width of each thing where not all of them are as wide as a card. */
+export type RowContent = number | readonly number[];
+
+/** The width of an open row's zone buttons, which stay on one line. */
+export const zonesWidth = (zones: number) => zones * ZONE_WIDTH + (zones - 1) * ZONE_GAP;
+
+/** The lines that a row takes at this width, filled as the browser fills them. An empty row still takes one. */
+function linesOf(content: RowContent, { page, tileGap }: Frame, width: number): number {
   const room = rowsWidth(width, page) - ROW_NAME_WIDTH - 2 * ROW_SIDE_GAP;
-  const perLine = Math.max(1, Math.floor((room + tileGap) / (TILE_WIDTH + tileGap)));
-  return Math.max(1, Math.ceil(piles / perLine));
+  const widths = typeof content === "number" ? Array<number>(content).fill(TILE_WIDTH) : content;
+  let lines = 1, used = 0;
+  for (const thing of widths) {
+    if (used > 0 && used + tileGap + thing > room) [lines, used] = [lines + 1, 0];
+    used += used > 0 ? tileGap + thing : thing;
+  }
+  return lines;
 }
 
-/**
- * The sizes for a view of `room`, whose rows hold `pilesPerRow` piles. An opponent's open row counts as one of them.
- */
-export function tableSizes(room: TableRoom, pilesPerRow: readonly number[], opponents = 3): TableSizes {
+/** So many lines of the player's own cards stay in sight, however much of the opponents' is open. */
+const OWN_LINES_KEPT = 2;
+
+/** The least height of the player's rows, with the line that says how to reach the others. */
+export function rowsMinimum({ tile, rowPad, rowGap }: TableSizes): number {
+  return OWN_LINES_KEPT * (tile + 2 * rowPad) + (OWN_LINES_KEPT - 1) * rowGap + HINT_LINE;
+}
+
+/** The sizes for a view of `room` with these rows. An opponent's open row counts as one of them. */
+export function tableSizes(room: TableRoom, rows: readonly RowContent[], opponents = 3): TableSizes {
   /** Everything but the cards themselves, and how many lines of cards there are. */
   const measure = (frame: Frame) => {
-    const lines = pilesPerRow.map((piles) => linesOf(piles, frame, room.width));
+    const lines = rows.map((content) => linesOf(content, frame, room.width));
     const cardLines = lines.reduce((sum, count) => sum + count, 0);
     const around = 2 * frame.page + 4 * frame.gap
       + opponents * frame.line + Math.max(0, opponents - 1) * frame.lineGap
       + TURN_BAR_HEIGHT + frame.line + frame.hand
-      + pilesPerRow.length * 2 * frame.rowPad + Math.max(0, pilesPerRow.length - 1) * frame.rowGap
-      + (cardLines - pilesPerRow.length) * frame.tileGap;
+      + rows.length * 2 * frame.rowPad + Math.max(0, rows.length - 1) * frame.rowGap
+      + (cardLines - rows.length) * frame.tileGap;
     return { cardLines, around };
   };
 
@@ -110,8 +133,4 @@ export function tableSizes(room: TableRoom, pilesPerRow: readonly number[], oppo
     return { ...LOW, density: "low", tile, needed: low.around + low.cardLines * tile };
   }
   return { ...LOW, density: "plain", tile: PLAIN_TILE, needed: low.around + low.cardLines * PLAIN_TILE };
-}
-
-export function tableDensity(room: TableRoom, pilesPerRow: readonly number[], opponents?: number): TableDensity {
-  return tableSizes(room, pilesPerRow, opponents).density;
 }

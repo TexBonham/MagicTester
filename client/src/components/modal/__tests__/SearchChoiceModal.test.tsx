@@ -7,6 +7,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { CardChoiceModal } from "../CardChoiceModal.tsx";
+import { DialogSurfaceCtx, type DialogSurface } from "../dialogSurface.ts";
 
 const dispatchMock = vi.fn();
 
@@ -73,6 +74,26 @@ describe("SearchChoice modal", () => {
       eligibleCard.compareDocumentPosition(ineligibleCard) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it.each<[DialogSurface, number, string]>([
+    ["box", 12, "has no room to filter"], ["box", 13, "can filter"], ["overlay", 12, "can filter"],
+  ])("in the %s, with %i cards, the player %s", (surface, count, expected) => {
+    const cards = Array.from({ length: count }, (_, index) => index + 1);
+    const waitingFor: WaitingFor = { type: "SearchChoice", data: { player: 0, cards, count: 1 } };
+    useGameStore.setState({
+      gameMode: "online", waitingFor,
+      gameState: buildGameState({
+        players: [buildPlayer({ id: 0, library: cards }), buildPlayer({ id: 1 })],
+        objects: Object.fromEntries(cards.map((id) => [id, makeObject(id, `Card ${id}`)])),
+        waiting_for: waitingFor,
+      }),
+    });
+
+    render(<DialogSurfaceCtx value={surface}><CardChoiceModal /></DialogSurfaceCtx>);
+
+    expect(screen.getByLabelText(/Card 12$/)).toBeInTheDocument();
+    expect(screen.queryAllByRole("searchbox")).toHaveLength(expected === "can filter" ? 1 : 0);
   });
 
   it("filters the displayed library locally without changing selection or legality", () => {

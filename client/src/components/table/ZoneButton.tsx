@@ -3,11 +3,9 @@ import { useTranslation } from "react-i18next";
 import type { PlayerId } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerZoneIds } from "../../viewmodel/gameStateView.ts";
-import { useChoosableIds } from "./choosable.ts";
+import { offeringZones, useChoosableIds, type TableZone } from "./choosable.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 
-export const ZONES = ["library", "graveyard", "exile"] as const;
-export type TableZone = (typeof ZONES)[number];
 /** Opens the window with a player's cards in that zone. The button gets the focus back when it closes. */
 export type ViewZone = (zone: TableZone, playerId: PlayerId, launcher?: HTMLButtonElement) => void;
 
@@ -23,8 +21,7 @@ export function ZoneButton({ zone, playerId, onViewZone, className }: ZoneButton
   const { t } = useTranslation("game");
   const choosable = useChoosableIds();
   const cards = useGameStore((s) => getPlayerZoneIds(s.gameState, zone, playerId).length);
-  const offersCard = useGameStore((s) =>
-    choosable.size > 0 && getPlayerZoneIds(s.gameState, zone, playerId).some((id) => choosable.has(id)));
+  const offersCard = useGameStore((s) => offeringZones(s.gameState, choosable, playerId).includes(zone));
   const name = t(`solo.table.${zone}`, { count: cards });
   return (
     <button

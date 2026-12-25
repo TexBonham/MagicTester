@@ -39,7 +39,7 @@ const ZONES = { command_zone: [20], exile: [23] };
 
 const show = (gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) => {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
-  return render(<YourHand density="full" />);
+  return render(<YourHand />);
 };
 const cards = () => within(screen.getByRole("region", { name: "Your hand" })).queryAllByRole("button");
 const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
@@ -70,6 +70,36 @@ describe("what lies in the hand", () => {
       "Past in Flames, Graveyard, Sorcery, costs 3 R",
       "Bonecrusher Giant, Exile, Creature, 4/3, costs 2 R",
     ]);
+  });
+
+  describe("with a card that can be played from the top of the library", () => {
+    const [TOP, SECOND] = [80, 81].map((id) => gameObjectFactory.land().named(id === 80 ? "Island" : "Swamp").withId(id).inLibrary().build());
+    const game = (seen: { top: boolean; second?: boolean }) => {
+      const state = GAME.withObjects(
+        { ...TOP, display_visible_to_viewer: seen.top }, { ...SECOND, display_visible_to_viewer: seen.second ?? false },
+      ).build(ZONES);
+      return { ...state, players: state.players.map((player) => (player.id === 0 ? { ...player, library: [80, 81] } : player)) };
+    };
+    const offerLand = (...lands: GameObject[]) => ({ legalActionsByObject: Object.fromEntries(lands.map((card) => [card.id, [land(card)]])) });
+
+    it("shows it last, says where it lies, and plays it with a click", async () => {
+      show(game({ top: true }), offerLand(TOP));
+      expect(names().at(-1)).toBe("Island, Library, Land");
+
+      await userEvent.click(card("Island"));
+      expect(sent()).toEqual([land(TOP)]);
+    });
+
+    it.each([
+      ["the player doesn't see the card", { top: false }, [TOP]],
+      ["the engine offers nothing for it", { top: true }, []],
+      ["it is not on top", { top: false, second: true }, [SECOND]],
+    ])("shows nothing of the library while %s", (_why, seen, offered) => {
+      show(game(seen), offerLand(...offered));
+
+      expect(names()).toHaveLength(4);
+      expect(names().join()).not.toMatch(/Library|Island|Swamp/);
+    });
   });
 
   it("shows what a card costs now, not what is printed on it", () => {
@@ -158,7 +188,7 @@ describe("a click on a card", () => {
 it("does not draw the hand again while the pointer goes from card to card", () => {
   setGameStoreForTest({ gameState: GAME.build(), ...offer(WAVE) });
   const drawn = vi.fn();
-  render(<Profiler id="hand" onRender={drawn}><YourHand density="full" /></Profiler>);
+  render(<Profiler id="hand" onRender={drawn}><YourHand /></Profiler>);
   drawn.mockClear();
 
   for (const name of ["Genesis Wave", "Forest"]) {

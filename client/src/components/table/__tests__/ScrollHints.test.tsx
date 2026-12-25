@@ -71,4 +71,13 @@ describe("what lies outside a scrolled area", () => {
 
     expect(area.scrollLeft).toBe(870);
   });
+
+  it("goes the right way in an area that is narrower than a card too", () => {
+    render(<Area axis="x" />);
+    const area = measure({ clientWidth: 100, scrollWidth: 600, scrollLeft: 0 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show Lands" }));
+
+    expect(area.scrollLeft).toBe(50);
+  });
 });

@@ -11,6 +11,7 @@ import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
+import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
 import { gameStateFactory } from "../../test/factories/gameStateFactory";
 import { setGameStoreForTest } from "../../test/helpers/gameStoreHelpers";
@@ -314,6 +315,27 @@ describe("a change of the view", () => {
 });
 
 describe("the page behind the table", () => {
+  it("offers to show the opponents' hands only on the classic board, which has a place for them", async () => {
+    const setDebugHandReveal = vi.fn(async () => undefined);
+    open(PRIORITY);
+    act(() => useGameStore.setState({ adapter: Object.assign(buildEngineAdapterMock(PRIORITY), { setDebugHandReveal }) }));
+    const offer = async () => {
+      await userEvent.click(screen.getByRole("button", { name: "Game menu" }));
+      return screen.queryByText("Show AI Hand");
+    };
+    expect(await offer()).toBeNull();
+    expect(screen.getByText("Settings")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    show("classic");
+    await userEvent.click((await offer())!);
+    expect(setDebugHandReveal).toHaveBeenLastCalledWith(true);
+
+    // The table shows no hand but the player's own, so nothing is asked of the engine there.
+    show("table");
+    expect(setDebugHandReveal).toHaveBeenLastCalledWith(false);
+  });
+
   it("offers nothing in the right-click menu that belongs to the classic board", async () => {
     open(PRIORITY);
     fireEvent.contextMenu(screen.getByTestId("table-view"));

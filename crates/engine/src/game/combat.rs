@@ -9455,11 +9455,14 @@ pub fn is_on_attacking_team(state: &GameState, player: PlayerId) -> bool {
     active_attacking_team(state).contains(&player)
 }
 
-/// CR 500.1 + CR 506.1 + CR 508.1: whether the declare-attackers step of the
-/// combat phase this turn is IN — or has not yet reached — is still ahead with
-/// the attacking team yet to declare. A combat phase that is merely scheduled,
-/// and the one the turn goes back to after a phase or step that an effect added,
-/// are further arms of `pending_attack_declarations`.
+/// CR 500.1 + CR 506.1 + CR 508.1: whether the attacking team has yet to declare
+/// in the combat phase in progress, or in the turn's own one, going by the step
+/// the turn is at. In an added step or phase that is labelled as one before
+/// combat, this answers for the turn's own combat phase too, where that is still
+/// to come. `pending_attack_declarations` has further arms for what the label
+/// does not tell: the turn's own combat phase after an added main phase, which is
+/// labelled postcombat, the combat phase that an added step interrupted, and each
+/// combat phase that is merely scheduled.
 ///
 /// CR 508.1 performs the declaration once per combat phase as a turn-based
 /// action, and CR 508.2 gives priority only afterwards, so a creature not chosen

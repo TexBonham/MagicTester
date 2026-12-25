@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackTarget, CombatRequirement, GameObject, GameState, ObjectAction, Phase, StackEntryDisplay } from "../../../adapter/types";
 import { dispatchAction, dispatchResolveAll, undoLastAction } from "../../../game/dispatch";
+import { goToAttack } from "../../../game/goToAttack";
 import { dispatchPassTurn } from "../../../game/passTurnRequest";
 import { useGameStore, type GameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
@@ -18,6 +19,7 @@ import { DecisionBox } from "../DecisionBox";
 import { QuestionGuard } from "../QuestionGuard";
 
 vi.mock("../../../game/dispatch", () => ({ dispatchAction: vi.fn(), dispatchResolveAll: vi.fn(), undoLastAction: vi.fn() }));
+vi.mock("../../../game/goToAttack", () => ({ goToAttack: vi.fn() }));
 vi.mock("../../../game/passTurnRequest", () => ({ dispatchPassTurn: vi.fn() }));
 
 const creature = (id: number, name: string, power = 2, owner = 0) =>
@@ -126,11 +128,21 @@ describe("your turn", () => {
     show(turn("PreCombatMain"));
 
     expect(title()).toBe("Your main phase");
-    expect(box()).toHaveTextContent("You can play 2 cards from your hand. What you can use now has a yellow edge.");
+    expect(box()).toHaveTextContent("You can play 2 cards. What you can use now has a yellow edge.");
     press("Attack");
-    expect(sent()).toEqual([{ type: "PassPriority" }]);
+    expect(goToAttack).toHaveBeenCalledOnce();
     press("End turn");
     expect(dispatchPassTurn).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([]);
+  });
+
+  it("offers the choice of attackers where the game has stopped at the beginning of combat", () => {
+    show(turn("BeginCombat", { pass_destination: { type: "Step", data: "DeclareAttackers" } }));
+
+    expect(names().slice(0, 2)).toEqual(["Choose attackers", "End turn"]);
+    press("Choose attackers");
+    expect(sent()).toEqual([{ type: "PassPriority" }]);
+    expect(goToAttack).not.toHaveBeenCalled();
   });
 
   it("offers no attack without a creature that could attack: the button says where the pass leads", () => {
@@ -146,11 +158,32 @@ describe("your turn", () => {
 
   it("says so when no card can be played, and counts one card as one", () => {
     show(turn("PreCombatMain"), { legalActionsByObject: {} });
-    expect(box()).toHaveTextContent("No card in your hand can be played now.");
+    expect(box()).toHaveTextContent("No card can be played now.");
     cleanup();
 
     show(turn("PreCombatMain"), { legalActionsByObject: offers(90, 10) });
-    expect(box()).toHaveTextContent("You can play 1 card from your hand.");
+    expect(box()).toHaveTextContent("You can play 1 card.");
+  });
+
+  it("counts what can be played from elsewhere like the cards in hand", () => {
+    const elsewhere = [
+      gameObjectFactory.commander().named("Omnath, Locus of Mana").withId(95).build(),
+      gameObjectFactory.instant().named("Think Twice").withId(96).inGraveyard().build(),
+      gameObjectFactory.creature(4, 3).named("Bonecrusher Giant").withId(97).inExile().build(),
+      { ...gameObjectFactory.artifact().named("Sol Ring").withId(98).inLibrary().build(), display_visible_to_viewer: true },
+    ];
+    const state = turn("PreCombatMain");
+    const all: GameState = {
+      ...state, command_zone: [95], exile: [97],
+      objects: { ...state.objects, ...Object.fromEntries(elsewhere.map((card) => [card.id, card])) },
+      players: state.players.map((player) => (player.id === 0 ? { ...player, graveyard: [96], library: [98] } : player)),
+    };
+    show(all, { legalActionsByObject: offers(95) });
+    expect(box()).toHaveTextContent("You can play 1 card.");
+    cleanup();
+
+    show(all, { legalActionsByObject: offers(90, 95, 96, 97, 98) });
+    expect(box()).toHaveTextContent("You can play 5 cards.");
   });
 
   it("names every other moment by turn and step, as the turn bar does", () => {
@@ -205,6 +238,26 @@ describe("cards that lie revealed in a library", () => {
   it("are not spoken of when there are none", () => {
     show(revealed(90));
     expect(box()).not.toHaveTextContent("Revealed");
+    expect(box()).not.toHaveTextContent("Top of your library");
+  });
+
+  it("include the player's own top card when only the player sees it, and no card below it", () => {
+    const state = revealed();
+    const seen = (id: number) => ({ ...state.objects[id], display_visible_to_viewer: true });
+    const below = { ...gameObjectFactory.land().named("Island").withId(82).inLibrary().build(), display_visible_to_viewer: true };
+    const mine = (objects: GameState["objects"], ...ids: number[]): GameState => ({
+      ...state, revealed_cards: ids, objects: { ...state.objects, ...objects },
+      players: state.players.map((player) => (player.id === 0 ? { ...player, library: [80, 82] } : player)),
+    });
+    show(mine({ 80: seen(80), 81: seen(81), 82: below }));
+    expect(box()).toHaveTextContent("Top of your library: Forest");
+    expect(box()).not.toHaveTextContent(/Island|Swamp|Revealed/);
+    cleanup();
+
+    // Everybody sees it: it is named once.
+    show(mine({ 80: seen(80) }, 80));
+    expect(box()).toHaveTextContent("Revealed: Forest");
+    expect(box()).not.toHaveTextContent("Top of your library");
   });
 });
 
@@ -231,11 +284,11 @@ describe("the stack", () => {
 
   it("counts the answers when they are many, and says when there are none", () => {
     show(stacked(onOmnath), { legalActionsByObject: offers(90, 91, 92, 93) });
-    expect(box()).toHaveTextContent("You can answer with 4 cards from your hand.");
+    expect(box()).toHaveTextContent("You can answer with 4 cards.");
     cleanup();
 
     show(stacked(onOmnath), { legalActionsByObject: {} });
-    expect(box()).toHaveTextContent("No card in your hand can answer it.");
+    expect(box()).toHaveTextContent("No card can answer it.");
   });
 
   it("names players and several targets", () => {
@@ -311,6 +364,15 @@ describe("passing", () => {
     show(TABLE.gameOver(0).build());
     expect(title()).toBe("The game is over");
     expect(names()).not.toContain("Waiting");
+  });
+
+  it("asks nothing any more when the game ends while the turn was being passed", () => {
+    const { plainOwnRequest } = passTurnEnvelopes;
+    show({ ...TABLE.gameOver(0).build(), auto_pass: envelopeAutoPass(plainOwnRequest) }, {
+      viewerInteraction: { ...plainOwnRequest.viewerInteraction, canSubmit: false },
+    });
+    expect(title()).toBe("The game is over");
+    expect(names()).not.toContain("Stop passing");
   });
 });
 
@@ -510,9 +572,9 @@ describe("a second press", () => {
 
     then(turn("PreCombatMain"));
     click(button("Attack"), 2);
-    expect(sent()).toHaveLength(2);
+    expect(goToAttack).not.toHaveBeenCalled();
     click(button("Attack"), 1);
-    expect(sent()).toHaveLength(3);
+    expect(goToAttack).toHaveBeenCalledOnce();
   });
 
   it("goes on through your own triggers of one name as fast as you click, and stops at another", () => {

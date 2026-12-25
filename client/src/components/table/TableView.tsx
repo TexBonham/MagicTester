@@ -27,7 +27,8 @@ import { YourRows } from "./YourRows.tsx";
 import type { ViewZone } from "./ZoneButton.tsx";
 import { usePublishSeatNames } from "./seatNames.ts";
 import {
-  SIDE_GAP, SIDE_WIDTH, TILE_INSIDE, TILE_WIDTH, rowsWidth, tilePicture, tableSizes, type TableRoom, type TableSizes,
+  HINT_LINE, LAND_WIDTH, SIDE_GAP, SIDE_WIDTH, TILE_INSIDE, TILE_WIDTH, ZONE_WIDTH, rowsMinimum, rowsWidth, tilePicture,
+  tableSizes, type RowContent, type TableRoom, type TableSizes,
 } from "./tableDensity.ts";
 
 interface TableViewProps {
@@ -42,8 +43,9 @@ interface TableViewProps {
   bannerHeight?: number;
 }
 
-/** Until the rows have said how many piles they hold: four rows, each on one line. */
-const NO_PILES: readonly number[] = [0, 0, 0, 0];
+/** Until the rows have said what they hold: four rows, each on one line. */
+const EMPTY_ROWS: readonly RowContent[] = [0, 0, 0, 0];
+const NO_ROWS: readonly RowContent[] = [];
 
 /**
  * A solo game as a table: the opponents as lines, the player's cards in fixed rows, and beside them the card that is
@@ -58,11 +60,11 @@ export function TableView({ prompts, menu, onViewZone, connectionLost = false, b
   const viewer = usePerspectivePlayerId();
   const opponents = useGameStore((s) => getAllOpponentIds(s.gameState, viewer).length);
   const room = useWindowRoom();
-  const [ownPiles, setOwnPiles] = usePileCounts(NO_PILES);
-  const [openPiles, setOpenPiles] = usePileCounts([]);
+  const [ownRows, setOwnRows] = useRowContents(EMPTY_ROWS);
+  const [openRows, setOpenRows] = useRowContents(NO_ROWS);
   const sizes = useMemo(
-    () => tableSizes({ ...room, height: room.height - bannerHeight }, [...ownPiles, ...openPiles], opponents),
-    [bannerHeight, openPiles, opponents, ownPiles, room],
+    () => tableSizes({ ...room, height: room.height - bannerHeight }, [...ownRows, ...openRows], opponents),
+    [bannerHeight, openRows, opponents, ownRows, room],
   );
   return (
     <div
@@ -78,11 +80,11 @@ export function TableView({ prompts, menu, onViewZone, connectionLost = false, b
         <main inert={connectionLost} className="flex min-w-0 flex-1 flex-col gap-(--table-gap)">
           {loaded ? (
             <>
-              <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenPiles} />
+              <OpponentLines onViewZone={onViewZone} onOpenPiles={setOpenRows} />
               <TurnBar />
-              <YourRows density={sizes.density} onPiles={setOwnPiles} />
+              <YourRows onPiles={setOwnRows} />
               <YourLine onViewZone={onViewZone} />
-              <YourHand density={sizes.density} />
+              <YourHand />
             </>
           ) : <p className="m-auto text-table-quiet">{t("board.waitingForGame")}</p>}
         </main>
@@ -129,12 +131,12 @@ function useWindowRoom(): TableRoom {
   return room;
 }
 
-/** Piles per row, which stay the same object for as long as the numbers do. */
-function usePileCounts(initial: readonly number[]): [readonly number[], (piles: readonly number[]) => void] {
-  const [piles, setPiles] = useState(initial);
-  const put = useCallback((next: readonly number[]) =>
-    setPiles((before) => (before.join() === next.join() ? before : next)), []);
-  return [piles, put];
+/** What the rows hold, which stays the same object for as long as it is the same. */
+function useRowContents(initial: readonly RowContent[]): [readonly RowContent[], (rows: readonly RowContent[]) => void] {
+  const [rows, setRows] = useState(initial);
+  const put = useCallback((next: readonly RowContent[]) =>
+    setRows((before) => (JSON.stringify(before) === JSON.stringify(next) ? before : next)), []);
+  return [rows, put];
 }
 
 function cssSizes(sizes: TableSizes, room: TableRoom, bannerHeight: number): CSSProperties {
@@ -148,10 +150,14 @@ function cssSizes(sizes: TableSizes, room: TableRoom, bannerHeight: number): CSS
     "--table-hand": px(sizes.hand),
     "--table-tile": px(sizes.tile),
     "--table-tile-width": px(TILE_WIDTH),
+    "--table-land-width": px(LAND_WIDTH),
+    "--table-zone-width": px(ZONE_WIDTH),
     "--table-tile-gap": px(sizes.tileGap),
     "--table-row-pad": px(sizes.rowPad),
     "--table-row-gap": px(sizes.rowGap),
     "--table-rows-width": px(rowsWidth(room.width, sizes.page)),
+    "--table-rows-min": px(rowsMinimum(sizes)),
+    "--table-hint-line": px(HINT_LINE),
     "--table-tile-top": px(TILE_INSIDE[sizes.density].top),
     "--table-tile-name": px(TILE_INSIDE[sizes.density].name),
     "--table-tile-foot": px(TILE_INSIDE[sizes.density].foot),

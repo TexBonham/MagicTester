@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ManaType, ManaUnit, PlayerId } from "../../adapter/types.ts";
@@ -8,10 +8,13 @@ import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGroups.ts";
-import { shortName, usePlayerFacts } from "./playerFacts.ts";
+import { shortName, usePlayerFacts, useWholeGameFacts, type GameFact } from "./playerFacts.ts";
+import { factPointing, leaveFact } from "./pointedFact.ts";
+import { ScrollHints } from "./ScrollHints.tsx";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
-import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
+import { ZONES } from "./choosable.ts";
+import { ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
 const MANA: Record<ManaType, { color: string; letter: string }> = {
   White: { color: "#efe6c2", letter: "W" },
@@ -21,8 +24,6 @@ const MANA: Record<ManaType, { color: string; letter: string }> = {
   Green: { color: "#57b36f", letter: "G" },
   Colorless: { color: "#b9c2cb", letter: "C" },
 };
-/** More kinds of mana than this are shown as symbols: in words they would push the zones out of the line. */
-const MANA_IN_WORDS = 2;
 
 /** The player's own line: life, mana, what else counts, the three zones, and the commander. */
 export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: ViewZone }) {
@@ -31,7 +32,10 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
   const name = useSeatNames()(playerId);
   const target = usePlayerTarget(playerId);
   const life = useGameStore((s) => formatLifeReadout(lifeReadout(s.gameState, playerId)));
-  const facts = usePlayerFacts(playerId);
+  const ofPlayer = usePlayerFacts(playerId);
+  const facts = [...ofPlayer, ...useWholeGameFacts()];
+  const scroller = useRef<HTMLDivElement>(null);
+  const more = { label: t("solo.table.moreOfLine") };
   const lifeWord = t("solo.table.life");
   const nameAndLife = (
     <>
@@ -49,22 +53,30 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
       data-testid={`player-area-${playerId}`}
       className="flex h-(--table-line) flex-none items-center gap-6 whitespace-nowrap rounded-md bg-table-panel pr-3 max-[1400px]:gap-3.5"
     >
-      {/* What there is no room for is scrolled here; the zones beside it always stay in sight. */}
-      <div className="thin-scrollbar flex h-full min-w-0 flex-1 items-center gap-6 overflow-x-auto overflow-y-hidden rounded-md px-3 max-[1400px]:gap-3.5">
+      <div className="flex h-full flex-none items-center gap-6 pl-3 max-[1400px]:gap-3.5">
         {target ? (
           <button
             type="button"
             onClick={(event) => { if (event.detail < 2) target.choose(); }}
             aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
             style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
-            className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}
+            className={`-ml-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}
           >
             {nameAndLife}
-            <span className="font-semibold" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
+            {/* In a narrow window the edge says it alone, as on a card. */}
+            <span className="font-semibold max-[1280px]:hidden" style={{ color: EDGE.aimed }}>{t("solo.table.canBeChosen")}</span>
           </button>
         ) : nameAndLife}
         <Mana playerId={playerId} />
-        {facts.map((fact) => <span key={fact} className="font-semibold">{fact}</span>)}
+      </div>
+      {/* The facts that there is no room for are scrolled here; what stands beside them always stays in sight. */}
+      <div className={`relative h-full flex-1 ${facts.length > 0 ? "min-w-32" : "min-w-0"}`}>
+        <div ref={scroller} className="thin-scrollbar h-full overflow-x-auto overflow-y-hidden rounded-md">
+          <div className="flex h-full w-max min-w-full items-center gap-6 max-[1400px]:gap-3.5">
+            {facts.map((fact, index) => <Fact key={`${fact.text} ${index}`} fact={fact} />)}
+          </div>
+        </div>
+        <ScrollHints area={scroller} axis="x" before={more} after={more} />
       </div>
       <div className="-mr-3 flex h-full flex-none items-stretch max-[1400px]:-mr-1.5">
         {ZONES.map((zone) => (
@@ -78,6 +90,36 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
   );
 });
 
+/** A fact in words. One that needs an explanation is a button, which shows it in the preview and has it in its name. */
+function Fact({ fact }: { fact: GameFact }) {
+  const { text } = fact;
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // A finger that tapped it is gone before the click shows it, so the next press elsewhere is what leaves it.
+    const press = (event: PointerEvent) => {
+      if (!button.current?.contains(event.target as Node)) leaveFact(text);
+    };
+    document.addEventListener("pointerdown", press, true);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      // When the fact is over, nobody leaves it.
+      leaveFact(text);
+    };
+  }, [text]);
+  if (!fact.why) return <span className="flex-none font-semibold">{fact.text}</span>;
+  return (
+    <button
+      ref={button}
+      type="button"
+      {...factPointing(fact)}
+      aria-label={`${fact.text}. ${fact.why}`}
+      className={`h-full flex-none cursor-pointer rounded-sm font-semibold hover:underline ${FOCUS_RING}`}
+    >
+      {fact.text}
+    </button>
+  );
+}
+
 const NO_MANA: ManaUnit[] = [];
 
 function Mana({ playerId }: { playerId: PlayerId }) {
@@ -85,15 +127,17 @@ function Mana({ playerId }: { playerId: PlayerId }) {
   const units = useGameStore((s) => s.gameState?.players[playerId]?.mana_pool.mana ?? NO_MANA);
   const unbounded = usePlayerDesignations(playerId).unboundedFamilies.some(({ family }) => family === "mana");
   const groups = useMemo(() => groupManaPoolUnits(units), [units]);
+  if (groups.length === 0 && !unbounded) return null;
   return (
-    <>
+    <div className="flex items-center gap-4 max-[1400px]:gap-2">
       {groups.map((group, index) => {
         const count = group.pipIds.length;
         const mana = t(`solo.table.mana.${group.color}`, { count });
         const limit = manaGroupTooltip((key, options) => t(key, options), group);
         const inWords = limit ? t("solo.table.mana.limited", { mana, limit }) : mana;
         const { color, letter } = MANA[group.color];
-        return groups.length > MANA_IN_WORDS ? (
+        // The mana always stays in sight. Several kinds in words, or what one can't pay for, would take the room of the rest.
+        return groups.length > 1 || limit ? (
           <span key={index} data-mana={group.color} title={inWords} className="flex-none">
             <span className="sr-only">{inWords}</span>
             <span aria-hidden className="flex items-center gap-1.5">
@@ -109,12 +153,12 @@ function Mana({ playerId }: { playerId: PlayerId }) {
         ) : (
           <span key={index} data-mana={group.color} className="flex items-center gap-2">
             <span aria-hidden className="size-3.5 flex-none rounded-full" style={{ background: color }} />
-            <strong className="font-semibold">{inWords}</strong>
+            <strong className="font-semibold">{mana}</strong>
           </span>
         );
       })}
       {unbounded && <strong className="font-semibold">{t("badges.unboundedManaPoolMarker")}</strong>}
-    </>
+    </div>
   );
 }
 
@@ -133,12 +177,10 @@ function Commanders({ playerId }: { playerId: PlayerId }) {
   );
   return commanders.map(({ id, name }) => {
     const count = casts?.[id] ?? 0;
-    return (
-      <span key={id} className="text-table-soft">
-        {commanders.length === 1
-          ? t(`solo.table.commander.${castsKey(count)}`, { count })
-          : t(`solo.table.namedCommander.${castsKey(count)}`, { count, name: shortName(name) })}
-      </span>
-    );
+    const text = commanders.length === 1
+      ? t(`solo.table.commander.${castsKey(count)}`, { count })
+      : t(`solo.table.namedCommander.${castsKey(count)}`, { count, name: shortName(name) });
+    // In a narrow window this gives way, not the zones.
+    return <span key={id} title={text} className="min-w-0 truncate text-table-soft">{text}</span>;
   });
 }

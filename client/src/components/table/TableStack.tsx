@@ -53,7 +53,7 @@ function Entries({ stack }: { stack: readonly DisplayStackEntry[] }) {
   );
 }
 
-function Entry({ entry: { name, memberIds, controller, kind, targets, targetRefs, choice } }: { entry: DisplayStackEntry }) {
+function Entry({ entry: { name, memberIds, controller, kind, targets, targetRefs, paid, modes, choice } }: { entry: DisplayStackEntry }) {
   const { t } = useTranslation("game");
   const me = usePlayerId();
   const nameOf = useSeatNames();
@@ -65,24 +65,25 @@ function Entry({ entry: { name, memberIds, controller, kind, targets, targetRefs
     return "Player" in ref ? targetName(ref.Player) : target;
   });
   const title = memberIds.length > 1 ? t("solo.table.pile", { name, count: memberIds.length }) : name;
-  const by = [nameOf(controller.id), kind.type === "Ability" && kind.label].filter(Boolean).join(", ");
+  const by = [nameOf(controller), kind.type === "Ability" && kind.label, ...paid].filter(Boolean).join(", ");
   const line = aimedAt.length > 0 ? t("solo.table.stackTargets", { name: by, targets: list(aimedAt) }) : by;
   const description = kind.type === "Ability" ? kind.description : undefined;
   const words = (
     <>
       <strong className="font-semibold">{title}</strong>
       <span className="block text-table-entry-ink">{line}</span>
+      {modes.map((mode, index) => <span key={index} className="block text-[13px]"><RichLabel text={mode} size="xs" /></span>)}
       {description && <span title={description} className="line-clamp-3 text-[13px]"><RichLabel text={description} size="xs" /></span>}
     </>
   );
   // Blue is what an opponent does. The line says so too.
-  const look = `block w-full rounded-[5px] border px-[11px] py-[9px] text-left [overflow-wrap:anywhere] ${controller.id === me ? "border-table-outline bg-table-step" : "bg-table-entry"}`;
-  const edge = controller.id === me ? undefined : EDGE.aimed;
+  const look = `block w-full rounded-[5px] border px-[11px] py-[9px] text-left [overflow-wrap:anywhere] ${controller === me ? "border-table-outline bg-table-step" : "bg-table-entry"}`;
+  const edge = controller === me ? undefined : EDGE.aimed;
   if (choice === null) return <div className={look} style={{ borderColor: edge }}>{words}</div>;
   return (
     <button
       type="button"
-      aria-label={[title, line, t("solo.table.canBeChosen")].join(", ")}
+      aria-label={[title, line, ...modes, t("solo.table.canBeChosen")].join(", ")}
       onClick={() => void dispatchAction({ type: "ChooseTarget", data: { target: { Object: choice } } })}
       className={`${look} cursor-pointer hover:brightness-110 ${FOCUS_RING}`}
       style={{ borderColor: EDGE.aimed }}

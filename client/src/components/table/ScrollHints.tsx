@@ -59,7 +59,7 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
     const element = area.current;
     if (!element) return;
     if (axis === "y") element.scrollTop = forward ? element.scrollHeight : 0;
-    else element.scrollLeft += (forward ? 1 : -1) * (element.clientWidth - ONE_CARD);
+    else element.scrollLeft += (forward ? 1 : -1) * Math.max(element.clientWidth - ONE_CARD, element.clientWidth / 2);
   };
   const button = (side: "before" | "after", { label, text, detail }: Hint, place: string) => hidden[side] && (
     <button
@@ -89,9 +89,9 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
   if (!hidden.before && !hidden.after) return null;
   return (
     <>
-      {shade("before", "inset-x-0 top-0 h-6 bg-linear-to-b")}
-      <div ref={line} className="relative h-[30px] flex-none">
-        {shade("after", "inset-x-0 bottom-full h-6 bg-linear-to-t")}
+      {shade("before", "inset-x-0 top-0 h-3 bg-linear-to-b")}
+      <div ref={line} className="relative h-(--table-hint-line) flex-none">
+        {shade("after", "inset-x-0 bottom-full h-3 bg-linear-to-t")}
         {button("before", before, `${IN_LINE} right-0`)}
         {button("after", after, `${IN_LINE} left-0`)}
       </div>

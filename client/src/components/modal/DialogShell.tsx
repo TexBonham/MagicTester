@@ -17,9 +17,11 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { FocusScope } from "../ui/FocusScope.tsx";
 import { BoxFrame } from "./BoxFrame.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { ScrollEdgeFades } from "./ScrollEdgeFades.tsx";
 import { useDialogSurface } from "./dialogSurface.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
 import { PEEK_OPTION_CLEARANCE, PEEK_TAB_PLACEMENT, type PeekTabPlacement } from "./peekTabGeometry.ts";
+import { useScrollEdges } from "./useScrollEdges.ts";
 
 interface DialogShellProps {
   eyebrow?: ReactNode;
@@ -151,6 +153,8 @@ function DialogBox({
 }: DialogShellProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrollEdges = useScrollEdges(bodyRef, children);
   const inspectHoverProps = useInspectHoverProps();
   useEscapeToClose(onClose, true);
 
@@ -171,7 +175,10 @@ function DialogBox({
         subtitle={subtitle}
         onClose={onClose}
       />
-      <div data-dialog-body="" className={BODY_CLASS}>{children}</div>
+      <div className="relative flex min-h-11 flex-1 flex-col">
+        <div ref={bodyRef} data-dialog-body="" className={BODY_CLASS}>{children}</div>
+        <ScrollEdgeFades {...scrollEdges} />
+      </div>
       {footer ? <div data-dialog-footer="" className="shrink-0">{footer}</div> : null}
     </div>
   );

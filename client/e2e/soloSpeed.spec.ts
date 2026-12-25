@@ -13,6 +13,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { GameState, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
+import { createCards, createTokens, field, inDebugPanel, openForm } from "./soloDebugPanel";
 import { installProbe, setupCalls, timeAction, untilQuiet, type Goal } from "./soloSpeedProbe";
 import { profile } from "./soloSpeedProfile";
 import { measure, type Measured, type Results } from "./soloSpeedTable";
@@ -22,20 +23,21 @@ const PLAYER = 0;
 /** After one of each kind that does not count, because the browser may still be compiling what it needs. */
 const TIMES = 3;
 
+/** Made up for this test: a green deck of creatures, mana and tokens. */
 const DECK = `Commander
-1 Omnath, Locus of Mana
+1 Multani, Maro-Sorcerer
 
 Deck
 40 Forest
-${`Scute Swarm|Avenger of Zendikar|Doubling Cube|Freyalise, Llanowar's Fury|Llanowar Elves|Elvish Mystic|Fyndhorn Elves
-Priest of Titania|Elvish Archdruid|Joraga Treespeaker|Arbor Elf|Sol Ring|Worldspine Wurm|Craterhoof Behemoth
-Rampaging Baloths|Vigor|Oracle of Mul Daya|Azusa, Lost but Seeking|Courser of Kruphix|Eternal Witness|Reclamation Sage
-Acidic Slime|Terastodon|Woodfall Primus|Vorinclex, Voice of Hunger|Kalonian Hydra|Managorger Hydra|Genesis Wave|Cultivate
-Kodama's Reach|Rampant Growth|Farseek|Explosive Vegetation|Skyshroud Claim|Boundless Realms|Harmonize|Rishkar's Expertise
-Shamanic Revelation|Garruk Wildspeaker|Garruk, Primal Hunter|Nissa, Who Shakes the World|Burgeoning|Exploration
-Lifecrafter's Bestiary|Zendikar Resurgent|Mana Reflection|Lightning Greaves|Swiftfoot Boots|The Great Henge
-Vanquisher's Banner|Beast Whisperer|Guardian Project|Yavimaya Elder|Sakura-Tribe Elder|Wood Elves|Solemn Simulacrum
-Hornet Queen|Thragtusk|Reliquary Tower`.split(/[|\n]/).map((name) => `1 ${name}`).join("\n")}`;
+${`Acidic Slime|Arbor Elf|Beast Whisperer|Bestial Menace|Bonesplitter|Boreal Druid|Boundless Realms
+Collective Unconscious|Colossal Dreadmaw|Concordant Crossroads|Courser of Kruphix|Darksteel Ingot
+Decanter of Endless Water|Elfhame Druid|Elvish Archdruid|Elvish Visionary|Enormous Baloth|Explosive Vegetation
+Fyndhorn Elder|Fyndhorn Elves|Garruk Wildspeaker|Greenweaver Druid|Guardian Project|Heartbeat of Spring|Hornet Nest
+Hornet Queen|Imperious Perfect|Joraga Treespeaker|Kalonian Hydra|Kodama's Reach|Lifecrafter's Bestiary
+Loxodon Warhammer|Managorger Hydra|Manalith|Overrun|Priest of Titania|Primal Vigor|Primordial Hydra|Rampant Growth
+Reclamation Sage|Regal Behemoth|Sakura-Tribe Elder|Shamanic Revelation|Skyshroud Claim|Sporemound|Sylvan Advocate
+Terastodon|Thragtusk|Undergrowth Champion|Upwelling|Vanquisher's Banner|Vernal Bloom|Vigor|Vinelasher Kudzu
+Vivien Reid|Wood Elves|Woodfall Primus|Worldspine Wurm|Yavimaya Elder`.split(/[|\n]/).map((name) => `1 ${name}`).join("\n")}`;
 
 async function openHome(page: Page) {
   await installProbe(page);
@@ -95,7 +97,7 @@ async function startGame(page: Page): Promise<void> {
   // Until the engine is compiled and has read its cards, the button is off.
   await page.getByRole("button", { name: /^Solo Practice/ }).click({ timeout: 300_000 });
   await page.getByRole("button", { name: /Import Deck/ }).first().click();
-  await page.getByPlaceholder("Deck name").fill("Omnath");
+  await page.getByPlaceholder("Deck name").fill("Green creatures");
   await page.getByPlaceholder(/Paste deck list here/).fill(DECK);
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByRole("radio", { name: "3", exact: true }).click();
@@ -110,62 +112,21 @@ async function startGame(page: Page): Promise<void> {
   await gameWhere(page, "the first main phase", inMain);
 }
 
-// The app's own debug panel, which any game against the computer offers.
-
-async function inDebugPanel(page: Page, fill: (panel: Locator) => Promise<void>) {
-  await page.keyboard.press("Backquote");
-  const panel = page.locator("div.fixed").filter({ has: page.getByText("Debug Panel", { exact: true }) }).last();
-  await panel.getByRole("button", { name: "actions", exact: true }).click();
-  await fill(panel);
-  await panel.getByRole("button", { name: "×", exact: true }).click();
-  await expect(panel).toBeHidden();
-  await untilQuiet(page);
-}
-const field = (panel: Locator, label: string) =>
-  panel.locator("label").filter({ hasText: new RegExp(`^${label}$`) }).locator("xpath=..");
-
-async function openForm(panel: Locator, tab: string, form: RegExp) {
-  await panel.getByRole("button", { name: tab, exact: true }).click();
-  const header = panel.getByRole("button", { name: form });
-  if ((await header.textContent())!.endsWith("+")) await header.click();
-}
-
-async function createCards(page: Page, panel: Locator, name: string, zone: "Hand" | "Battlefield", count: number, asToken = false) {
-  await openForm(panel, "Create", /^Create Card\s*[+−]$/);
-  await field(panel, "Card Name").getByRole("textbox").fill(name);
-  const zones = field(panel, "Zone").getByRole("button");
-  if ((await zones.textContent())!.trim() !== zone) {
-    await zones.click();
-    await page.getByRole("option", { name: zone, exact: true }).click();
-  }
-  await field(panel, "Copies").getByRole("spinbutton").fill(String(count));
-  if (zone === "Battlefield") await panel.getByRole("checkbox", { name: "Create as token" }).setChecked(asToken);
-  await panel.getByRole("button", { name: "Create Card", exact: true }).click();
-  await expect(panel.getByText("CreateCard applied", { exact: true })).toBeVisible({ timeout: 120_000 });
-}
-
-async function createTokens(panel: Locator, source: string, body: RegExp, count: number) {
-  await openForm(panel, "Create", /^Create Token \(Catalog\)\s*[+−]$/);
-  await field(panel, "Search").getByRole("textbox").fill(source);
-  await panel.getByRole("button", { name: body }).first().click();
-  await field(panel, "Copies").getByRole("spinbutton").fill(String(count));
-  await panel.getByRole("button", { name: "Create Selected Token", exact: true }).click();
-  await expect(panel.getByText("CreateToken applied", { exact: true })).toBeVisible({ timeout: 120_000 });
-}
-
-/** What the player had beside the Scute Swarms: 6 Plants, 6 Wurms, Doubling Cube, Freyalise and 9 lands, one of which keeps his hand. */
+/**
+ * What stands beside the crowd: 9 lands, a planeswalker, 12 tokens of two kinds, and an artifact that makes mana and lets the
+ * player keep a full hand, so that no turn ends with a question.
+ */
 async function commonBoard(page: Page, panel: Locator) {
-  await createCards(page, panel, "Forest", "Battlefield", 8);
-  await createCards(page, panel, "Reliquary Tower", "Battlefield", 1);
-  await createCards(page, panel, "Doubling Cube", "Battlefield", 1);
-  await createCards(page, panel, "Freyalise, Llanowar's Fury", "Battlefield", 1);
-  await createTokens(panel, "Avenger of Zendikar", /^0\/1 G Plant/, 6);
-  await createTokens(panel, "Sandwurm Convergence", /^5\/5 G Wurm/, 6);
+  await createCards(page, panel, "Forest", "Battlefield", 9);
+  await createCards(page, panel, "Decanter of Endless Water", "Battlefield", 1);
+  await createCards(page, panel, "Garruk Wildspeaker", "Battlefield", 1);
+  await createTokens(panel, "Khalni Garden", /^0\/1 G Plant/, 6);
+  await createTokens(panel, "Garruk Wildspeaker", /^3\/3 G Beast/, 6);
 }
-/** The four Elf Druids, as the same card, and the commander. 63 cards are left in the library. */
-async function elvesAndOmnath(page: Page, panel: Locator) {
-  await createCards(page, panel, "Llanowar Elves", "Battlefield", 4, true);
-  await createCards(page, panel, "Omnath, Locus of Mana", "Battlefield", 1);
+/** Four creatures that make mana, and the commander, whose size counts the cards in all hands. 63 cards are left in the library. */
+async function elvesAndCommander(page: Page, panel: Locator) {
+  await createCards(page, panel, "Fyndhorn Elves", "Battlefield", 4, true);
+  await createCards(page, panel, "Multani, Maro-Sorcerer", "Battlefield", 1);
   const { library } = (await savedGame(page))!.players[PLAYER];
   await openForm(panel, "Player", /^Mill\s*[+−]$/);
   await field(panel, "Count").getByRole("spinbutton").fill(String(library.length - 63));
@@ -186,8 +147,10 @@ async function tapCreatures(page: Page, name: string, count: number) {
   await page.keyboard.press("k");
 }
 
+/** The board on screen. */
+let view: Measured["view"] = "classic";
 let speed = 0;
-/** The speed of animations, by the slider in the app's settings. The page stays, as the player's does through a long game. */
+/** The speed of animations, by the slider in the app's settings. The page stays, as in a long game. */
 async function setSpeed(page: Page, multiplier: 0 | 1) {
   speed = multiplier;
   await page.getByRole("button", { name: "Game menu", exact: true }).click();
@@ -223,20 +186,21 @@ type Timer = (goal: Goal, act: () => Promise<void>, event?: "click" | "dblclick"
 
 /** Time one kind of action several times over. `run` brings the board to it, times it once, and takes it back. */
 async function repeat(page: Page, action: string, run: (time: Timer) => Promise<void>, times = TIMES) {
-  await test.step(`${action} (animations ${speed ? "on" : "off"})`, async () => {
+  const where = view === "table" ? "table view" : `animations ${speed ? "on" : "off"}`;
+  await test.step(`${action} (${where})`, async () => {
     try {
       for (let round = 0; round <= times; round += 1) {
         await run(async (goal, act, event, limit) => {
           const permanents = (await savedGame(page))!.battlefield.length;
           const span = await timeAction(page, goal, act, event, limit);
-          measured.push(measure(span, { action, speed, warmUp: times > 0 && round === 0, permanents }));
+          measured.push(measure(span, { action, speed, view, warmUp: times > 0 && round === 0, permanents }));
           writeResults(test.info().title);
         });
       }
     } catch (error) {
       // The other actions are still worth timing. The test fails at its end.
-      problems.push(`${action} (animations ${speed ? "on" : "off"}): ${error instanceof Error ? error.message : String(error)}`);
-      await page.screenshot({ path: test.info().outputPath(`${action}-${speed}.png`) });
+      problems.push(`${action} (${where}): ${error instanceof Error ? error.message : String(error)}`);
+      await page.screenshot({ path: test.info().outputPath(`${action}-${where}.png`) });
       await reload(page);
     }
   });
@@ -248,12 +212,22 @@ async function takeBack(page: Page, what: string, holds: (state: GameState) => b
   await gameWhere(page, what, holds);
 }
 
-async function playFromHand(page: Page, id: number) {
+/** Rest on a card of the hand, and give the gesture that plays it: a double-click, and in the table view a click. */
+async function playFromHand(page: Page, id: number): Promise<[act: () => Promise<void>, event: "click" | "dblclick"]> {
+  if (view === "table") {
+    const card = page.locator(`[data-player-hand] [data-object-id="${id}"] > button`);
+    await card.hover();
+    await page.waitForTimeout(500);
+    return [() => card.click(), "click"];
+  }
   const card = page.locator(`[data-hand-card][data-object-id="${id}"]`);
+  // In a full hand the next card lies over the middle of this one.
+  const { width, height } = (await card.boundingBox())!;
+  const position = { x: width * 0.2, y: height / 2 };
   // Rest on the card first, as a player does: it lifts under the pointer.
-  await card.hover();
+  await card.hover({ position });
   await page.waitForTimeout(500);
-  return () => card.dblclick();
+  return [() => card.dblclick({ position }), "dblclick"];
 }
 
 /** A button of the corner panel. It drops a press while its words are still changing, which a player waits out. */
@@ -264,16 +238,18 @@ async function corner(page: Page, name: string | RegExp): Promise<Locator> {
   return button;
 }
 
-const NEXT_MAIN: Goal = { kind: "button", says: "Go to (Combat|Attackers)$" };
-const SECOND_MAIN: Goal = { kind: "button", says: "Go to (End Step|Next Turn)$" };
+// In the table view the pass that leads to an attack is called "Attack", and the one that leads to the next turn "End turn".
+const NEXT_MAIN: Goal = { kind: "button", says: "(^Attack|Go to (Combat|Attackers))$" };
+const SECOND_MAIN: Goal = { kind: "button", says: "(^End turn|Go to (End Step|Next Turn))$" };
 
 async function tapLands(page: Page) {
   let taps = 0;
   await repeat(page, "tap a land for mana", async (time) => {
     const state = (await savedGame(page))!;
-    const forest = named(state, "Forest").filter(({ tapped }) => !tapped).map(({ id }) => `[data-permanent-card="${id}"]`);
+    const attribute = view === "table" ? "data-object-id" : "data-permanent-card";
+    const forest = named(state, "Forest").filter(({ tapped }) => !tapped).map(({ id }) => `[${attribute}="${id}"]`);
     const card = page.locator(forest.join(",")).first();
-    const id = Number(await card.getAttribute("data-permanent-card"));
+    const id = Number(await card.getAttribute(attribute));
     await time({ kind: "tapped", id }, () => card.click());
     taps += 1;
   });
@@ -286,7 +262,7 @@ async function tapLands(page: Page) {
 async function castCreature(page: Page) {
   await repeat(page, "cast a creature", async (time) => {
     const id = inHand((await savedGame(page))!, "Grizzly Bears");
-    await time({ kind: "onBattlefield", id }, await playFromHand(page, id), "dblclick");
+    await time({ kind: "onBattlefield", id }, ...await playFromHand(page, id));
     await takeBack(page, "the creature in the hand", (now) => inMain(now) && now.players[PLAYER].hand.includes(id));
   });
 }
@@ -294,30 +270,43 @@ async function castCreature(page: Page) {
 async function playLand(page: Page, action: string, tokens: number, times = TIMES) {
   await repeat(page, action, async (time) => {
     const id = inHand((await savedGame(page))!, "Forest");
-    await time({ kind: "gained", count: 1 + tokens }, await playFromHand(page, id), "dblclick", tokens > 6 ? 900_000 : undefined);
+    await time({ kind: "gained", count: 1 + tokens }, ...await playFromHand(page, id), tokens > 6 ? 900_000 : undefined);
     if (times > 0) await takeBack(page, "the land in the hand", (now) => inMain(now) && now.players[PLAYER].hand.includes(id));
   }, times);
 }
 
+/** All 18 against one opponent. The button that sends them is still to be pressed. */
+async function declareOnClassicBoard(page: Page): Promise<Locator> {
+  await (await corner(page, "Attack with All")).click();
+  await (await corner(page, "Confirm Attackers (18)")).click();
+  return page.getByRole("dialog", { name: "Choose Attack Target" }).getByRole("button", { name: /^Attack .+ with 18 creatures$/ }).first();
+}
+async function declareInTable(page: Page): Promise<Locator> {
+  await (await corner(page, "Attack with everything")).click();
+  await expect(page.getByRole("heading", { name: /^18 attackers,/ })).toBeVisible();
+  return corner(page, "Confirm attack");
+}
+
 async function attack(page: Page) {
-  await (await corner(page, /^Go to (Combat|Attackers)/)).click();
+  await (await corner(page, view === "table" ? "Attack" : /^Go to (Combat|Attackers)/)).click();
   const declaring = (state: GameState) => state.waiting_for.type === "DeclareAttackers";
   await gameWhere(page, "the declaration of attackers", declaring);
   await repeat(page, "declare 18 attackers", async (time) => {
-    await (await corner(page, "Attack with All")).click();
-    await (await corner(page, "Confirm Attackers (18)")).click();
-    const target = page.getByRole("dialog", { name: "Choose Attack Target" }).getByRole("button", { name: /^Attack .+ with 18 creatures$/ }).first();
-    await time(SECOND_MAIN, () => target.click());
+    const confirm = await (view === "table" ? declareInTable(page) : declareOnClassicBoard(page));
+    await time(SECOND_MAIN, () => confirm.click());
     await takeBack(page, "the declaration of attackers", declaring);
   });
   if (declaring((await savedGame(page))!)) await takeBack(page, "the main phase before combat", inMain);
 }
 
+/** Each time from the same turn, since the opponents have more permanents after it. */
 async function passTurns(page: Page) {
   await repeat(page, "pass the turn", async (time) => {
+    const { turn_number } = (await savedGame(page))!;
     const endTurn = await corner(page, "End turn");
     await time(NEXT_MAIN, () => endTurn.click());
-    await gameWhere(page, "the next main phase", inMain);
+    await gameWhere(page, "the next main phase", (now) => inMain(now) && now.turn_number > turn_number);
+    await takeBack(page, "the turn that was passed", (now) => inMain(now) && now.turn_number === turn_number);
   });
 }
 
@@ -328,6 +317,7 @@ const pageErrors: string[] = [];
 test.beforeEach(({ page }) => {
   measured = [];
   setup = {};
+  view = "classic";
   pageErrors.length = 0;
   problems.length = 0;
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -347,20 +337,24 @@ async function keepSetup(page: Page) {
   for (const { type, started, done } of await setupCalls(page)) setup[type] ??= done - started;
 }
 
-/** The player's board, after a turn in which most of his Scute Swarms were tapped. */
-async function longGame(page: Page) {
+/** A creature with landfall, which makes a token for each land. */
+const LANDFALL = "Sporemound";
+
+/** The board of a long game, after a turn in which most of the crowd was tapped. */
+async function longGame(page: Page, crowd = LANDFALL) {
   await startGame(page);
   await keepSetup(page);
   await inDebugPanel(page, async (panel) => {
     await commonBoard(page, panel);
-    await createCards(page, panel, "Scute Swarm", "Battlefield", 34, true);
+    await createCards(page, panel, crowd, "Battlefield", 34, true);
   });
   await (await corner(page, "End turn")).click();
   await gameWhere(page, "the second turn", (now) => inMain(now) && now.players[PLAYER].turns_taken === 2);
-  // What came last turn can attack: the 6 Plants, the 6 Wurms and 6 of the Scute Swarms. The other 28 are tapped.
-  await tapCreatures(page, "Scute Swarm", 28);
+  // What came last turn can attack: the 6 Plants, the 6 Beasts and 6 of the crowd. The other 28 are tapped. Together the 18
+  // deal less than 40 damage, so that an attack on one opponent doesn't end the game for them.
+  await tapCreatures(page, crowd, 28);
   await inDebugPanel(page, async (panel) => {
-    await elvesAndOmnath(page, panel);
+    await elvesAndCommander(page, panel);
     await createCards(page, panel, "Grizzly Bears", "Hand", 1);
   });
 }
@@ -379,9 +373,9 @@ test("a long game", async ({ page }) => {
     await setSpeed(page, multiplier);
     await passTurns(page);
   }
-  // Every Scute Swarm makes another one, as in the player's own game. Only once: the board is another one after it.
+  // Each of the crowd makes a token. Only once: the board is another one after it.
   await inDebugPanel(page, (panel) => createCards(page, panel, "Forest", "Hand", 1));
-  await playLand(page, "play a land with 34 Scute Swarms", 34, 0);
+  await playLand(page, "play a land with 34 landfall creatures", 34, 0);
   expect(problems).toEqual([]);
 });
 
@@ -392,17 +386,57 @@ test("a land drop", async ({ page }) => {
     await commonBoard(page, panel);
     // As many creatures as in the long game, but none with landfall.
     await createCards(page, panel, "Grizzly Bears", "Battlefield", 34, true);
-    await elvesAndOmnath(page, panel);
+    await elvesAndCommander(page, panel);
     await createCards(page, panel, "Forest", "Hand", 1);
   });
   for (const multiplier of [1, 0] as const) {
     await setSpeed(page, multiplier);
     await playLand(page, "play a land, no landfall", 0);
   }
-  await inDebugPanel(page, (panel) => createCards(page, panel, "Scute Swarm", "Battlefield", 6, true));
+  await inDebugPanel(page, (panel) => createCards(page, panel, LANDFALL, "Battlefield", 6, true));
   for (const multiplier of [0, 1] as const) {
     if (multiplier !== speed) await setSpeed(page, multiplier);
-    await playLand(page, "play a land with 6 Scute Swarms", 6);
+    await playLand(page, "play a land with 6 landfall creatures", 6);
+  }
+  expect(problems).toEqual([]);
+});
+
+/** Cards that stand alone in their piles. None does anything by itself, or can do anything at an instant's speed: the game would stop for it. */
+const ONE_OF_A_KIND = [
+  "Boreal Druid", "Fyndhorn Elder", "Greenweaver Druid", "Priest of Titania", "Elvish Archdruid", "Elvish Warrior", "Norwood Ranger",
+  "Worldspine Wurm", "Centaur Courser", "Trained Armodon", "Alpine Grizzly", "Kalonian Tusker", "Darksteel Ingot", "Manalith",
+];
+
+/** The other board, by the Solo menu, as a player changes it in the middle of a game. */
+async function showView(page: Page, next: Measured["view"]) {
+  if (view !== next) {
+    await page.getByRole("button", { name: "Solo", exact: true }).filter({ visible: true }).click();
+    await page.getByRole("menuitem", { name: next === "table" ? "Table view" : "Classic board", exact: true }).click();
+    view = next;
+  }
+  await expect(page.getByTestId("table-view")).toHaveCount(next === "table" ? 1 : 0);
+  await untilQuiet(page);
+}
+
+test("the table view against the classic board", async ({ page }) => {
+  // Creatures without landfall, so that playing a land is one step. All the actions start from this one board.
+  await longGame(page, "Runeclaw Bear");
+  await inDebugPanel(page, async (panel) => {
+    for (const name of ONE_OF_A_KIND) await createCards(page, panel, name, "Battlefield", 1);
+    await createCards(page, panel, "Forest", "Hand", 1);
+  });
+  await keepSetup(page);
+  for (const next of ["classic", "table"] as const) {
+    await showView(page, next);
+    await page.screenshot({ path: test.info().outputPath(`board-${next}.png`) });
+    await tapLands(page);
+    await castCreature(page);
+    await playLand(page, "play a land", 0);
+    await attack(page);
+  }
+  for (const next of ["table", "classic"] as const) {
+    await showView(page, next);
+    await passTurns(page);
   }
   expect(problems).toEqual([]);
 });
@@ -427,7 +461,7 @@ test("a profile", async ({ page, browser }) => {
   });
   const bears = inHand((await savedGame(page))!, "Grizzly Bears");
   const cast = await playFromHand(page, bears);
-  await under("cast a creature", () => timeAction(page, { kind: "onBattlefield", id: bears }, cast, "dblclick"));
+  await under("cast a creature", () => timeAction(page, { kind: "onBattlefield", id: bears }, ...cast));
   const endTurn = await corner(page, "End turn");
   await under("pass the turn", () => timeAction(page, NEXT_MAIN, () => endTurn.click()));
 });

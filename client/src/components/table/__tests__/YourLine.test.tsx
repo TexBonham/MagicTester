@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,7 +54,15 @@ describe("mana", () => {
     ]);
   });
 
-  it("is a symbol and a number for each of three colors or more, which leaves room for the rest", () => {
+  it.each([
+    ["two colors", [...mana("White", 1), ...mana("Green", 12)], ["W1", "G12"]],
+    ["mana that can't pay for everything", mana("Green", 12, ["OnlyForXCosts"]), ["G12*"]],
+  ])("is short for %s too: it is always in sight, so it must leave room for the facts and the zones", (_, units, short) => {
+    show(withMana(GAME.build(), ...units));
+    expect([...document.querySelectorAll("[data-mana] > [aria-hidden]")].map((pip) => pip.textContent)).toEqual(short);
+  });
+
+  it("is a symbol and a number for each of several colors, and in words for a screen reader", () => {
     show(withMana(GAME.build(), ...mana("White", 1), ...mana("Blue", 2), ...mana("Green", 12, ["OnlyForXCosts"])));
 
     const pips = [...document.querySelectorAll("[data-mana]")];
@@ -121,4 +129,66 @@ it("names counters on the player and what the player holds", () => {
   show({ ...game, players: game.players.map((player) => (player.id === 0 ? { ...player, energy: 4 } : player)) });
 
   expect(line()).toHaveTextContent(/4 energy counters.*Monarch/);
+});
+
+describe("what else counts in the game", () => {
+  const DUNGEON = {
+    dungeon: "Undercity", dungeon_name: "Undercity", room_count: 7, rooms: [],
+    room: { index: 2, name: "Lost Well", text: "Scry 2." }, card: { oracle_id: "o", scryfall_id: "s", face_name: "Undercity" },
+  };
+  const EVERYTHING = GAME.withObjects(gameObjectFactory.creature(8, 8).named("Platinum Emperion").withId(70).build()).build({
+    derived: {
+      dungeon_rooms: { 0: DUNGEON }, storm_count: 3,
+      player_status: [
+        { player: 0, kind: { type: "CantLoseLife" }, source: 70 }, { player: 0, kind: { type: "CantCastSpells" } }, { player: 1, kind: { type: "CantWin" } },
+      ],
+    },
+    pending_next_spell_modifiers: [{ player: 0, modifier: { type: "CantBeCountered" } }],
+    pending_next_spell_cost_reductions: [{ player: 0, amount: 2 }],
+  } as never);
+  /** Everything that the line says by itself and explains: its words, and its name with the explanation. */
+  const explained = () => within(line()).getAllByRole("button")
+    .filter((button) => !button.hasAttribute("aria-haspopup")).map((button) => [button.textContent, button.getAttribute("aria-label")]);
+
+  it("stands in words on the line, with the explanation in the name of each", () => {
+    show(EVERYTHING);
+    act(() => useGameStore.setState({ soloPractice: true, practiceMarked: true }));
+
+    expect(line()).toHaveTextContent("Can't cast spells");
+    expect(line()).toHaveTextContent("Next spell can't be countered");
+    expect(line()).toHaveTextContent("Next spell costs 2 less");
+    expect(line()).not.toHaveTextContent("Can't win");
+    expect(explained()).toEqual([
+      ["Undercity: Lost Well", "Undercity: Lost Well. Lost Well — room 3 of 7: Scry 2."],
+      ["Can't lose life", "Can't lose life. (from Platinum Emperion)"],
+      ["Storm: 3 copies", "Storm: 3 copies. A spell with storm that you cast now gets this many copies."],
+      ["Practice", "Practice. You undid a play after seeing hidden cards, so this game counts as practice."],
+    ]);
+  });
+
+  it("can be reached where the line has no room for all of it", () => {
+    show(EVERYTHING);
+    const area = screen.getByText("Undercity: Lost Well").closest(".overflow-x-auto")!;
+    for (const [name, value] of Object.entries({ clientWidth: 600, scrollWidth: 900, scrollLeft: 0 })) {
+      Object.defineProperty(area, name, { configurable: true, writable: true, value });
+    }
+    fireEvent.scroll(area);
+
+    fireEvent.click(within(line()).getByRole("button", { name: "Show the rest of your line" }));
+    expect(area.scrollLeft).toBeGreaterThan(0);
+  });
+
+  it("never takes the name, the life or the mana along when it is scrolled", () => {
+    show(withMana(EVERYTHING, ...mana("Green", 11)));
+    const area = screen.getByText("Undercity: Lost Well").closest(".overflow-x-auto")!;
+
+    for (const text of ["You", "38", "11 green mana"]) expect(area).not.toContainElement(within(line()).getByText(text));
+    expect(area).toHaveTextContent("Next spell can't be countered");
+  });
+
+  it("is not spoken of while there is nothing", () => {
+    show(GAME.build());
+
+    expect(explained()).toEqual([]);
+  });
 });

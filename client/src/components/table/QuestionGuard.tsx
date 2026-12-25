@@ -4,8 +4,12 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCornerPressGuard } from "../board/useCornerPressGuard.ts";
 
-/** The question that a prompt's buttons answer: another one, once the engine or a click has asked the next. */
-const openQuestion = () => useUiStore.getState().pendingAbilityChoice ?? useGameStore.getState().waitingFor;
+/** The question that a prompt's buttons answer: another one, once the engine or a click has asked the next. A payment
+ *  stays the same one while lands are tapped for it, although each tap brings a new board. */
+const openQuestion = () => {
+  const { waitingFor } = useGameStore.getState();
+  return useUiStore.getState().pendingAbilityChoice ?? (waitingFor?.type === "ManaPayment" ? waitingFor.type : waitingFor);
+};
 
 const TEXT_FIELD = "input, textarea, [contenteditable]";
 

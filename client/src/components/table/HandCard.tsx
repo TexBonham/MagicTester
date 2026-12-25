@@ -5,6 +5,7 @@ import type { GameObject } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { CardArt } from "./CardArt.tsx";
 import { pictureOf, type CardPicture } from "./cardPicture.ts";
+import type { HandSource } from "./heldCards.ts";
 import { costSigns, ManaPips } from "./ManaPips.tsx";
 import { EDGE, FOCUS_RING, nameType, tileColors, UNPLAYABLE_OPACITY, type TileColors } from "./tableTheme.ts";
 import { samePropsAndPicture } from "./samePropsAndPicture.ts";
@@ -13,8 +14,9 @@ import { useTileWords } from "./tileWords.ts";
 import { useCardPointing } from "./useCardPointing.ts";
 import { useLatest } from "./useLatest.ts";
 
-/** Where a card of the hand really lies. */
-export type HandSource = "command" | "hand" | "graveyard" | "exile";
+const MARK = {
+  command: "zone.commander", graveyard: "zone.graveyard", exile: "zone.exile", library: "zone.library",
+} as const satisfies Record<Exclude<HandSource, "hand">, string>;
 
 interface TableHandCardProps {
   card: GameObject;
@@ -32,9 +34,7 @@ export function TableHandCard({ card, source, playable, onPress }: TableHandCard
 
   const signs = costSigns(cost, card.mana_cost);
   const numbers = numbersOf(card);
-  const mark = source === "hand" ? null
-    : source === "command" ? t("zone.commander")
-    : source === "graveyard" ? t("zone.graveyard") : t("zone.exile");
+  const mark = source === "hand" ? null : t(MARK[source]);
   const name = nameOf(card), type = typeOf(card);
   return (
     <div {...useCardPointing(card.id)} data-object-id={card.id} className="h-full w-[122px] flex-none">

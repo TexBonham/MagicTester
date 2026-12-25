@@ -6,16 +6,17 @@ import type {
   StackDisplayGroup,
   StackEntry,
   StackEntryDisplay,
+  StackPaidFactView,
   TargetRef,
 } from "../../adapter/types.ts";
 import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
-import { stackAbilityLabel, stackController, stackPiles, stackSourceName, stackTargetLabels } from "./stackView.ts";
+import { formatPaidFact, stackAbilityLabel, stackController, stackPiles, stackSourceName, stackTargetLabels } from "./stackView.ts";
 
 export type DisplayStackKind =
   | { type: "Spell" }
@@ -32,15 +33,25 @@ export interface DisplayStackEntry {
   memberIds: readonly ObjectId[];
   /** The card's name, in the player's language. */
   name: string;
-  controller: { id: PlayerId; name: string };
+  controller: PlayerId;
   kind: DisplayStackKind;
   /** What it is aimed at, as names. */
   targets: readonly string[];
   /** The same targets, one for one, for a view with names of its own for the players. */
   targetRefs: readonly TargetRef[];
+  /** What was chosen and paid for a spell, as far as it matters to an answer (`TOLD`): "X=4", "kicked". */
+  paid: readonly string[];
+  /** The modes that were chosen for a spell, in the card's words. */
+  modes: readonly string[];
   /** What to send as `ChooseTarget`'s object while this player may choose this line, else `null`. */
   choice: ObjectId | null;
 }
+
+/**
+ * What a line says of the choices and payments for a spell. The mana and its colors would stand on nearly every
+ * spell, and `CastVariant` can be a text of the engine's own.
+ */
+const TOLD: ReadonlySet<StackPaidFactView["type"]> = new Set(["XValue", "Kicked", "AdditionalCostPaid", "Convoked"] as const);
 
 const EMPTY_STACK: StackEntry[] = [];
 const EMPTY_GROUPS: StackDisplayGroup[] = [];
@@ -61,7 +72,7 @@ export function useDisplayStack(): DisplayStackEntry[] {
   const waitingFor = useGameStore((s) => s.waitingFor);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const localizedName = useCardNameLocalizer();
-  // Subscribe for lobby-name updates; the store helper owns display-name fallback.
+  // Subscribe for the players' names, which the targets carry.
   useMultiplayerStore((s) => s.playerNames);
 
   const choiceIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
@@ -70,13 +81,12 @@ export function useDisplayStack(): DisplayStackEntry[] {
     const details = detailsByEntry[String(entry.id)];
     const sourceName = stackSourceName(entry, details, objects?.[entry.source_id]);
     const name = localizedName(sourceName);
-    const controller = stackController(entry, details);
     return {
       id: entry.id,
       sourceId: entry.source_id,
       memberIds: groupedObjectIds ?? [entry.id],
       name,
-      controller: { id: controller, name: getPlayerDisplayName(controller, playerId) },
+      controller: stackController(entry, details),
       kind: entry.kind.type === "Spell" ? { type: "Spell" } : {
         type: "Ability",
         label: stackAbilityLabel(entry, details, name, t),
@@ -84,6 +94,8 @@ export function useDisplayStack(): DisplayStackEntry[] {
       },
       targets: stackTargetLabels(details, playerId),
       targetRefs: details?.targets?.map(({ target }) => target) ?? [],
+      paid: details?.paid?.filter(({ type }) => TOLD.has(type)).map((fact) => formatPaidFact(fact, t)) ?? [],
+      modes: entry.kind.type === "Spell" ? details?.selected_mode_labels ?? [] : [],
       choice: canAct && choiceIds.has(choiceObjectId) ? choiceObjectId : null,
     };
   }).reverse();

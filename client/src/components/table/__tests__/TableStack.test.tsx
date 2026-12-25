@@ -27,16 +27,17 @@ const DETAILS: Record<string, StackEntryDisplay> = {
 interface Around {
   groups?: { representative: number; count: number; member_ids: number[] }[];
   waitingFor?: WaitingFor;
+  details?: Record<string, StackEntryDisplay>;
   connectionLost?: boolean;
 }
-function show(stack: StackEntry[], { groups, waitingFor, connectionLost = false }: Around = {}) {
+function show(stack: StackEntry[], { groups, waitingFor, details = DETAILS, connectionLost = false }: Around = {}) {
   const state = gameStateFactory.withPlayers(0, 1, 2)
     .withObjects(
       gameObjectFactory.creature(1, 1).named("Omnath, Locus of Mana").withId(10).build(),
       gameObjectFactory.instant().named("Swords to Plowshares").ownedBy(1).withId(40).build({ zone: "Stack" }),
     )
     .priority(0)
-    .build({ derived: { stack_entry_details: DETAILS, stack_display_groups: groups } } as never);
+    .build({ derived: { stack_entry_details: details, stack_display_groups: groups } } as never);
   setGameStoreForTest({ gameState: { ...state, stack, ...(waitingFor ? { waiting_for: waitingFor } : {}) } as GameState, gameMode: "ai", soloPractice: true });
   return render(<TableStack connectionLost={connectionLost} />);
 }
@@ -70,6 +71,17 @@ describe("the stack of the table view", () => {
     expect(entries()[0]).toHaveTextContent("Swords to PlowsharesOpponent 1, aimed at Omnath, Locus of Mana and you");
     expect(entries()[1]).toHaveTextContent("Scute SwarmYou, Triggered abilityCreate a token that's a copy of Scute Swarm.");
     expect(within(panel()).queryByRole("button")).toBeNull();
+  });
+
+  it("says X, the kicker and the chosen modes", () => {
+    const [detail, modes] = [DETAILS[40], ["Exile target creature.", "Its controller gains life."]];
+    show([SWORDS], { details: { 40: {
+      ...detail, targets: [], selected_mode_labels: modes, paid: [{ type: "XValue", data: { value: 4 } }, { type: "Kicked", data: { count: 2 } }],
+    } }, waitingFor: SWORDS_CAN_BE_CHOSEN });
+
+    expect(entries()[0]).toHaveTextContent("Swords to PlowsharesOpponent 1, X=4, kicked ×2Exile target creature.Its controller gains life.");
+    expect(within(panel()).getByRole("button")).toHaveAccessibleName(
+      "Swords to Plowshares, Opponent 1, X=4, kicked ×2, Exile target creature., Its controller gains life., Can be chosen");
   });
 
   it("counts entries that the engine folds into one", () => {

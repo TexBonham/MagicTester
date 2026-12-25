@@ -39,6 +39,10 @@ export function useTileWords(): TileWords {
   return useMemo(() => {
     const nameOf = (card: GameObject): string => {
       if (liesFaceDown(card)) return faceDownMarkerName(true, card.face_down_cause) ?? t("card.faceDownName");
+      if (card.is_emblem) {
+        const { emblem_source: source } = card;
+        return source ? t("solo.table.emblem", { name: localizedName(source.name) }) : t("zone.emblem");
+      }
       const name = localizedName(card.name);
       return card.is_token ? t("solo.table.token", { name }) : name;
     };

@@ -137,8 +137,10 @@ export interface TargetingCaption {
 }
 
 export interface TargetingPrompt {
-  /** The instruction. It may hold mana symbols, for `RichLabel`. */
+  /** The instruction. It may hold mana symbols, for `RichLabel`. Of a target it says only what is to be chosen: "a creature". */
   text: string;
+  /** The same as a whole sentence: "Choose a creature". */
+  sentence: string;
   /** What the effect does, where the instruction can't say it. */
   effect: string | null;
   /** Which spell or permanent a payment protects. */
@@ -379,6 +381,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
                         ? t("targeting.chooseTargetOf", { current: Math.min(currentTargetSlot + 1, targetSlots.length), total: targetSlots.length })
                         : t("targeting.chooseTarget")
                       );
+  const namesTarget = targetPrompt !== null && overlayPrompt === targetPrompt && activeSlot?.legal_targets.length !== 0;
   const affectedObject = boardChoice?.affectedObject != null
     ? objects?.[boardChoice.affectedObject]
     : undefined;
@@ -419,6 +422,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
 
   return {
     text: overlayPrompt,
+    sentence: namesTarget ? t("solo.table.decide.choose", { what: overlayPrompt }) : overlayPrompt,
     effect: boardChoice?.effectDescription || null,
     protects: affectedObject ? t("boardChoice.prompt.protectedObject", { object: affectedObject.name }) : null,
     caption,

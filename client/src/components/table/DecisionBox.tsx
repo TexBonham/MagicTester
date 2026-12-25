@@ -9,7 +9,7 @@ import { usePromptOpen } from "../modal/DialogHost.tsx";
 import { AttackDecision } from "./AttackDecision.tsx";
 import { BlockDecision } from "./BlockDecision.tsx";
 import { BoxTools } from "./BoxTools.tsx";
-import { BOX_LOOK, type BoxTone } from "./DecisionCard.tsx";
+import { BOX_LOOK, DecisionCard, type BoxTone } from "./DecisionCard.tsx";
 import { PassingDecision, PriorityDecision, WaitingDecision } from "./PriorityDecision.tsx";
 import { RevealedCards } from "./RevealedCards.tsx";
 import { useUndo } from "./useUndo.ts";
@@ -75,6 +75,10 @@ function Decision({ decision, top, undo }: {
   top: DisplayStackEntry | undefined;
   undo: ReturnType<typeof useUndo>;
 }) {
+  const { t } = useTranslation("game");
+  // Whatever was going on, as a turn that was being passed.
+  const over = useGameStore((s) => s.waitingFor?.type === "GameOver");
+  if (over) return <DecisionCard title={t("solo.table.decide.gameOver")} />;
   switch (decision.type) {
     case "attack":
       return <AttackDecision decision={decision} />;
@@ -91,5 +95,5 @@ function Decision({ decision, top, undo }: {
 
 function toneOf(decision: ActionDecision, top: DisplayStackEntry | undefined, me: number): BoxTone {
   if (decision.type === "attack" || decision.type === "block") return "attack";
-  return top && top.controller.id !== me ? "aimed" : "plain";
+  return top && top.controller !== me ? "aimed" : "plain";
 }

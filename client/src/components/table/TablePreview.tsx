@@ -13,11 +13,13 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { hoveredCard } from "../../utils/cardHoverProbe.ts";
 import { formatTypeLine } from "../../viewmodel/cardProps.ts";
+import { emblemText } from "../../viewmodel/emblems.ts";
 import { CardPreview } from "../card/CardPreview.tsx";
 import { previewNames } from "../card/previewNames.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { hiddenFaceOf, liesFaceDown, pictureOf, pictureOfName, useCardPicture } from "./cardPicture.ts";
 import type { TableDensity } from "./tableDensity.ts";
+import { usePointedFact } from "./pointedFact.ts";
 import { tileColors } from "./tableTheme.ts";
 import { numbersOf } from "./tileState.ts";
 import { useTileWords } from "./tileWords.ts";
@@ -45,6 +47,8 @@ export const TablePreview = memo(function TablePreview({ density }: TablePreview
   const box = useRef<HTMLElement>(null);
   const pointedAt = usePointedAt();
   const { card, name, ability } = useSubject(useLingering(pointedAt, LINGER_MS));
+  // A card that is pointed at while the keyboard's focus is on a fact comes first.
+  const fact = usePointedFact((s) => (pointedAt === null ? s.fact : null));
   const facts = useCardFacts(card);
   const ofAbility = useStackFacts(ability);
   const lines = ability ? ofAbility : facts;
@@ -59,7 +63,7 @@ export const TablePreview = memo(function TablePreview({ density }: TablePreview
       aria-label={t("solo.table.sections.preview")}
       data-card-hover
       onPointerEnter={(event) => {
-        if (event.pointerType === "touch" || subject === null) return;
+        if (event.pointerType === "touch" || subject === null || fact) return;
         setEntered(true);
         useUiStore.getState().inspectObject(subject);
       }}
@@ -70,7 +74,12 @@ export const TablePreview = memo(function TablePreview({ density }: TablePreview
       className="flex flex-none gap-3 rounded-md bg-table-panel"
       style={{ height: HEIGHT[density], padding: PADDING }}
     >
-      {subject === null ? <p className="m-auto text-center text-table-quiet">{t("solo.table.facts.nothing")}</p> : (
+      {fact ? (
+        <div className="thin-scrollbar flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto [overflow-wrap:anywhere]">
+          <h2 className="text-base/[1.3] font-semibold">{fact.text}</h2>
+          <p className="whitespace-pre-line text-table-soft"><RichLabel text={fact.why ?? ""} size="xs" /></p>
+        </div>
+      ) : subject === null ? <p className="m-auto text-center text-table-quiet">{t("solo.table.facts.nothing")}</p> : (
         <>
           <div className="flex-none" style={{ width: Math.round(height * CARD_SHAPE), height }}>
             <WholeCard card={card} name={name} density={density} />
@@ -162,7 +171,7 @@ function WrittenCard({ card, name, density }: { card: GameObject | null; name: s
   const text = useEngineCardData(face ? face.name : card ? (liesFaceDown(card) ? null : card.name) : name);
   const { paper, art, ink } = card ? tileColors({ ...card, tapped: false }) : NO_COLORS;
   const { card_types: types, keywords } = face ?? card ?? {};
-  const rules = card?.token_rules_text ?? text?.oracle_text;
+  const rules = card?.is_emblem ? emblemText(card) : card?.token_rules_text ?? text?.oracle_text;
   return (
     <div
       className={`flex size-full flex-col rounded-[11px] font-table-card font-semibold ${density === "full" ? "gap-2 p-2.5" : "gap-1.5 p-2"}`}

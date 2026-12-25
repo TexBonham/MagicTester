@@ -1,3 +1,6 @@
+/** A set this size or smaller is read card by card: its tiles are large, and a box leaves the room of the controls to them. */
+export const LARGE_TILE_LIMIT = 12;
+
 interface GridFit {
   width: number;
   height: number;

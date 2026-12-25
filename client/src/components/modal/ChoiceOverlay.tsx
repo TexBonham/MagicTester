@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ReactElement, RefObject } from "react";
+import type { ReactElement } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { MotionProps } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -10,75 +10,10 @@ import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { BoxFrame } from "./BoxFrame.tsx";
 import { DialogBoxHeader, PeekButton } from "./DialogShell.tsx";
+import { ScrollEdgeFades } from "./ScrollEdgeFades.tsx";
 import { DIALOG_BOX_CARDS, useDialogSurface } from "./dialogSurface.ts";
+import { useScrollEdges } from "./useScrollEdges.ts";
 import type { ObjectId } from "../../adapter/types.ts";
-
-type ScrollEdges = {
-  canScrollUp: boolean;
-  canScrollDown: boolean;
-};
-
-/**
- * Whether `scrollerRef`'s element can scroll further up or down. Overlay
- * scrollbars (macOS, touch) are invisible until the user scrolls, so a clipped
- * list reads as complete; ScrollEdgeFades makes the overflow explicit.
- * `content` re-subscribes when what the scroller holds changes.
- */
-function useScrollEdges(scrollerRef: RefObject<HTMLElement | null>, content: unknown): ScrollEdges {
-  const [canScrollUp, setCanScrollUp] = useState(false);
-  const [canScrollDown, setCanScrollDown] = useState(false);
-
-  const updateScrollState = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    setCanScrollUp(el.scrollTop > 1);
-    setCanScrollDown(el.scrollTop < el.scrollHeight - el.clientHeight - 1);
-  }, [scrollerRef]);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    updateScrollState();
-    const observer = new ResizeObserver(updateScrollState);
-    observer.observe(el);
-    for (const child of Array.from(el.children)) observer.observe(child);
-    el.addEventListener("scroll", updateScrollState, { passive: true });
-    return () => {
-      observer.disconnect();
-      el.removeEventListener("scroll", updateScrollState);
-    };
-  }, [scrollerRef, updateScrollState, content]);
-
-  return { canScrollUp, canScrollDown };
-}
-
-/**
- * Fades over a scroller's top and bottom edges while it can scroll that way,
- * the bottom one with a chevron. Place it after the scroller, inside a
- * `relative` wrapper the scroller fills.
- */
-function ScrollEdgeFades({ canScrollUp, canScrollDown }: ScrollEdges) {
-  return (
-    <>
-      <div
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[#0b1020] in-dialog-box:from-(--dialog-box-ground) to-transparent transition-opacity duration-150 ${
-          canScrollUp ? "opacity-100" : "opacity-0"
-        }`}
-      />
-      <div
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center bg-gradient-to-t from-[#0b1020] in-dialog-box:from-(--dialog-box-ground) to-transparent pb-1 transition-opacity duration-150 ${
-          canScrollDown ? "opacity-100" : "opacity-0"
-        }`}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5 text-white/70">
-          <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-        </svg>
-      </div>
-    </>
-  );
-}
 
 type ChoiceOverlayProps = {
   title: string;

@@ -1358,7 +1358,8 @@ function GamePageContent({
       adapter.setAiDecisionDiagnosticsEnabled(false);
     };
   }, [adapter, aiDecisionCaptureEnabled]);
-  useDebugHandReveal(showAiHand);
+  // Only the classic board has a place for those hands.
+  useDebugHandReveal(showAiHand && classicBoard);
   // The AUTHORITATIVE game mode. The URL-derived `mode` prop structurally
   // cannot contain `native-ai` (desktop solo arrives as `rawMode === "ai"`), so
   // it cannot answer "is anyone else at this table?".
@@ -2070,7 +2071,7 @@ function GamePageContent({
     <GameMenu
       gameId={gameId}
       placement={classicBoard ? "corner" : "inline"}
-      isAiMode={mode === "ai" && supportsDebugHandReveal(adapter)}
+      isAiMode={classicBoard && mode === "ai" && supportsDebugHandReveal(adapter)}
       isOnlineMode={isOnlineMode}
       showAiHand={showAiHand}
       onToggleAiHand={() => setShowAiHand((v) => !v)}

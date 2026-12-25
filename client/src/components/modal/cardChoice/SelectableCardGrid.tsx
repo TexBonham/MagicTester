@@ -7,7 +7,7 @@ import { CardImage } from "../../card/CardImage.tsx";
 import { objectImageProps } from "../../../services/cardImageLookup.ts";
 import { useDialogSurface } from "../dialogSurface.ts";
 import { applyBulk, rangeAdd } from "./gridSelection.ts";
-import { fitGridCardWidth } from "./gridSizing.ts";
+import { fitGridCardWidth, LARGE_TILE_LIMIT } from "./gridSizing.ts";
 import { useCardOrganizer } from "./useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "./CardOrganizerToolbar.tsx";
 
@@ -38,9 +38,6 @@ export interface SelectableCardGridProps {
   /** Controls the prompt adds at the start of the toolbar row, such as its own mode toggle. */
   toolbarStart?: ReactNode;
 }
-
-/** A set this size or smaller is read card by card, so its tiles are large. */
-const LARGE_TILE_LIMIT = 12;
 
 // Keep the nominal width separate from the fitted width: desktop dialogs are
 // content-sized, so observing their current height as a limit causes feedback.
@@ -180,6 +177,35 @@ export default function SelectableCardGrid({
     [ordered, value, cap, onChange],
   );
 
+  const organizes = surface === "overlay" || cards.length > LARGE_TILE_LIMIT;
+  const toolbar = showToolbar !== false && (organizes || toolbarStart) && (
+    // Touch sizing is set on the row, so it reaches every control in it,
+    // whichever component draws that control.
+    <div
+      className={`flex flex-wrap items-center gap-2 px-1 text-xs${
+        toolbarControlSize === "touch" ? " [&_button]:min-h-11 [&_select]:min-h-11" : ""
+      }`}
+    >
+      {toolbarStart}
+      {organizes && (
+        <>
+          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("all")}>{t("cardChoice.bulk.selectAll")}</button>
+          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("invert")}>{t("cardChoice.bulk.invert")}</button>
+          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("clear")}>{t("cardChoice.bulk.clear")}</button>
+          <CardOrganizerToolbar
+            className="ml-auto flex items-center gap-2 text-slate-300"
+            sort={sort}
+            onSortChange={setSort}
+            group={group}
+            onGroupChange={setGroup}
+            showSort
+            showGroup
+          />
+        </>
+      )}
+    </div>
+  );
+
   // The root is `relative` to contain the screen-reader-only counter, which
   // `sr-only` positions absolutely, so it never reaches an ancestor's scroll range.
   return (
@@ -211,30 +237,9 @@ export default function SelectableCardGrid({
       >
         {counterText}
       </div>
-      {showToolbar !== false && (
-        // Touch sizing is set on the row, so it reaches every control in it,
-        // whichever component draws that control.
-        <div
-          className={`flex flex-wrap items-center gap-2 px-1 text-xs${
-            toolbarControlSize === "touch" ? " [&_button]:min-h-11 [&_select]:min-h-11" : ""
-          }`}
-        >
-          {toolbarStart}
-          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("all")}>{t("cardChoice.bulk.selectAll")}</button>
-          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("invert")}>{t("cardChoice.bulk.invert")}</button>
-          <button type="button" className="rounded-md border border-white/15 bg-black/30 px-2 py-1 hover:bg-white/10" onClick={() => bulk("clear")}>{t("cardChoice.bulk.clear")}</button>
-          <CardOrganizerToolbar
-            className="ml-auto flex items-center gap-2 text-slate-300"
-            sort={sort}
-            onSortChange={setSort}
-            group={group}
-            onGroupChange={setGroup}
-            showSort
-            showGroup
-          />
-        </div>
-      )}
+      {surface === "overlay" && toolbar}
       <div ref={scrollerRef} style={surface === "box" ? undefined : gridTileVars(cards.length)} className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1">
+        {surface === "box" && toolbar}
         <div ref={nominalRef} aria-hidden className="pointer-events-none absolute invisible" style={{ width: "var(--grid-card-nominal-w)", height: "var(--card-h)" }} />
         {groups.map((g) => (
           <div key={g.key || "all"} className="flex shrink-0 flex-col gap-1">

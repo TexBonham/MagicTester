@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -95,7 +95,7 @@ jobs:
         env:
           SOLO_APP_CARDS: "1"
           SOLO_APP_BUILD: ${{ steps.newest.outputs.sha || github.sha }}
-        run: pnpm test:e2e --config playwright.solo.config.ts --shard=${{ matrix.part }}/3
+        run: pnpm test:e2e --config playwright.solo.config.ts --shard=${{ matrix.part }}/4
         working-directory: client
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
