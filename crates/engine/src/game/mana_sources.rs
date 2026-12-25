@@ -32,8 +32,8 @@ use crate::types::game_state::{
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::{
-    ManaColor, ManaCostShard, ManaPip, ManaRestriction, ManaSourceOutput, ManaSourceQuantity,
-    ManaSourceSelection, ManaType, PaymentContext, TapsForManaSelection,
+    ManaColor, ManaCost, ManaCostShard, ManaPip, ManaRestriction, ManaSourceOutput,
+    ManaSourceQuantity, ManaSourceSelection, ManaType, PaymentContext, TapsForManaSelection,
 };
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -4144,12 +4144,12 @@ fn activatable_mana_profiles_for_object(
         return Vec::new();
     }
 
-    // CR 601.2g: A tap mana ability that itself needs mana (such as a filter
-    // land) must stay with the exact auto-tap payment probe. A standalone
-    // profile cannot represent the mana it consumes to activate, and would let
-    // that mana cover the spell as well. Plain tap sources remain here so they
-    // can combine with a manual-choice mana ability during the same
-    // cost-payment step. Such abilities still count toward the object's
+    // CR 601.2g: A tap mana ability that itself needs colored mana (such as a
+    // filter land) must stay with the exact auto-tap payment probe. A profile
+    // says how much mana it consumes to activate ([`PaidProfile`]), not which.
+    // Plain tap sources and those that need generic mana (a Signet) remain here
+    // so they can combine with a manual-choice mana ability during the same
+    // cost-payment step. The others still count toward the object's
     // capacity (the same total `feasible_mana_capacity` reports).
     let (profiled, capacity_only): (Vec<_>, Vec<_>) = obj
         .abilities
@@ -4158,7 +4158,9 @@ fn activatable_mana_profiles_for_object(
         .filter(|(_, ability)| is_payment_mana_ability(ability))
         .partition(|(_, ability)| {
             !(has_tap_component(&ability.cost)
-                && mana_abilities::mana_sub_cost_of(&ability.cost).is_some())
+                && mana_abilities::mana_sub_cost_of(&ability.cost).is_some_and(
+                    |cost| !matches!(cost, ManaCost::Cost { shards, .. } if shards.is_empty()),
+                ))
         });
 
     let mut capacity = 0;
