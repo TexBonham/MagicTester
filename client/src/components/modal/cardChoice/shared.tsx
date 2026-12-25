@@ -1,6 +1,6 @@
 import type { ParseKeys, TFunction } from "i18next";
 
-import type { GameObject, ObjectId, WaitingFor } from "../../../adapter/types";
+import type { GameObject, ObjectId, WaitingFor, Zone } from "../../../adapter/types";
 import { CancelButton } from "../ChoiceOverlay";
 
 export const CHOICE_CARD_IMAGE_CLASS = "";
@@ -66,7 +66,29 @@ export function canAssignDistinctCardTypes(
   return assign(0);
 }
 
+/** The searched zones by name, as long as the library isn't one of them. */
+export function searchChoiceTitle(data: SearchChoice["data"], t: TFunction<"game">): string {
+  if (data.library_owner == null) {
+    const hand = data.other_zones?.includes("Hand");
+    if (data.other_zones?.includes("Graveyard")) {
+      return t(hand ? "cardChoice.search.titleGraveyardAndHand" : "cardChoice.search.titleGraveyard");
+    }
+    if (hand) return t("cardChoice.search.titleHand");
+  }
+  return t("cardChoice.search.title");
+}
+
+/** Where a card on offer lies, for the ones outside the library when a search goes through several zones. */
+export function searchedZoneBadge(data: SearchChoice["data"], zone: Zone, t: TFunction<"game">): string | null {
+  const zones = (data.other_zones?.length ?? 0) + (data.library_owner == null ? 0 : 1);
+  if (zones < 2) return null;
+  if (zone === "Graveyard") return t("cardChoice.badges.graveyard");
+  return zone === "Hand" ? t("cardChoice.badges.hand") : null;
+}
+
 export function searchChoiceSubtitle(data: SearchChoice["data"], t: TFunction<"game">): string {
+  if (data.cards.length === 0) return t("cardChoice.search.nothingFits");
+
   const constraint = data.constraint;
   const allowsPartialFind = searchChoiceAllowsPartialFind(data);
   const opts = { count: data.count };

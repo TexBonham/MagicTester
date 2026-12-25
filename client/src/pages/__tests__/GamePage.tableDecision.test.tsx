@@ -330,7 +330,9 @@ describe("opening the library in the middle of a search", () => {
     open(CLOSED);
     expect(openLibrary()).not.toHaveFocus();
     await userEvent.keyboard("{Enter} ");
-    expect(sent()).toEqual([]);
+    // Enter is the shortcut for "to the end of my turn", at any question. It answers none.
+    expect(sent().map(({ type }) => type)).not.toContain("DecideOptionalEffect");
+    expect(sent().map(({ type }) => type)).not.toContain("SelectCards");
   });
 });
 
