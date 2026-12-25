@@ -44,11 +44,15 @@ use crate::types::mana::{
 /// time, so the listing of a play and its payment always agree.
 ///
 /// Of 13,200 payments on random boards of 2 to 8 sources, with and without filter
-/// lands, hybrid costs and mana multipliers, none took more than 37 steps. On a board
-/// of 69 permanents with seven sources that cost mana, beside Mana Reflection, it
-/// was 32. More than three times that leaves room for larger boards. The limit is
-/// for costs that pass the quick refusal ([`SourceLimits::least_price`]) and still
-/// can't be paid: each step may ask the ordinary planner up to three times.
+/// lands, hybrid costs and mana multipliers, none took more than 37 steps.
+///
+/// Boards with eight different sources that cost mana can need more: {U}{U}{B}{B}{R}
+/// from five Signets and three filter lands takes 645. There the search stops too
+/// early, and the payment uses a source or two more than necessary or is left to the
+/// player, although it could be made. That happened to 27 of 202 payable costs on
+/// random boards with six to eight sources, nearly all of them different. The limit
+/// is there for costs that pass the quick refusal ([`SourceLimits::least_price`]) and
+/// still can't be paid: each step may ask the ordinary planner up to three times.
 pub(super) const MAX_COSTED_SOURCE_PLAN_STEPS: usize = 128;
 
 /// The board and the payment that a plan is made for.
