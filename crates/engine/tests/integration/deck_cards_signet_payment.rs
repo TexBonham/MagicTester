@@ -838,6 +838,47 @@ fn mana_for_certain_payments_only_is_planned_beside_a_signet() {
     }
 }
 
+/// Prismite: "{2}: Add one mana of any color." Its ability has no {T}, so the player
+/// pays with it by hand, and a spell that needs it is offered only when the two mana
+/// are there as well.
+#[test]
+fn a_mana_ability_without_a_tap_is_offered_only_with_the_mana_it_costs() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(&str, &[&str], bool)] = &[
+        // {W}{W}: Prismite would need two mana, and only the Forest is left.
+        ("White Knight", &["Forest", "Plains", "Prismite"], false),
+        (
+            "White Knight",
+            &["Forest", "Forest", "Plains", "Prismite"],
+            true,
+        ),
+        // {W}{W} through two Prismites takes four mana, or three with a Plains.
+        (
+            "White Knight",
+            &["Elvish Mystic", "Forest", "Prismite", "Prismite"],
+            false,
+        ),
+        // {1}{G}{W} from three lands: the white mana costs two of them.
+        (
+            "Loxodon Smiter",
+            &["Forest", "Forest", "Forest", "Prismite"],
+            false,
+        ),
+        (
+            "Loxodon Smiter",
+            &["Forest", "Forest", "Forest", "Forest", "Prismite"],
+            true,
+        ),
+    ];
+    for &(spell, sources, payable) in rows {
+        let board = board(db, sources, &[spell]);
+        let offered = board.offers_spell(board.hand[0]);
+        assert_eq!(offered, payable, "{spell} from {sources:?}");
+    }
+}
+
 /// What a payment uses up, in the order in which the player would rather keep it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Price {

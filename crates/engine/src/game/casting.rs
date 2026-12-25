@@ -29492,9 +29492,6 @@ fn manual_mana_payment_route(
     if !residual_shards.is_empty() && !shards_covered {
         return ManualPaymentRoute::Infeasible;
     }
-    if residual_generic == 0 {
-        return ManualPaymentRoute::Feasible;
-    }
 
     // CR 117.1d + CR 605.3a: Sum the per-permanent feasible mana capacity
     // across the controller's untapped non-excluded battlefield permanents.
@@ -29502,11 +29499,12 @@ fn manual_mana_payment_route(
     // controller could currently activate (covering Sacrifice / Discard /
     // PayLife costs that auto-tap cannot simulate).
     //
-    // Subtract the capacity shard coverage used up, so one activation is not
-    // counted twice (issue #583 review: power-2 Vivi must not cover {1}
-    // generic after paying {U}{R}), and an activation is credited only with
+    // It has to cover the capacity that shard coverage used up as well, so one
+    // activation is not counted twice (issue #583 review: power-2 Vivi must not
+    // cover {1} generic after paying {U}{R}), an activation is credited only with
     // the color it was planned to make (blue from Nyx Lotus adds its blue
-    // amount, not its larger green amount).
+    // amount, not its larger green amount), and the mana that it costs is there
+    // (Prismite's {2} for one {W}).
     //
     // The per-permanent sum over-counts in chain-sacrifice configurations
     // (e.g. 2× KCI + 1 fodder reports cap=4 when the actual reachable yield
@@ -29529,10 +29527,9 @@ fn manual_mana_payment_route(
                 capacity_use,
             )
         })
-        .sum::<u32>()
-        .saturating_sub(shard_charge);
+        .sum();
 
-    if capacity >= residual_generic {
+    if capacity >= shard_charge + residual_generic {
         ManualPaymentRoute::Feasible
     } else {
         ManualPaymentRoute::Infeasible

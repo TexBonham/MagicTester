@@ -3914,7 +3914,15 @@ struct ActivatableManaProfile {
     /// the generic-mana sum counts for it. A shard assignment that uses an
     /// activation producing less than this is charged the difference.
     capacity: u32,
+    plan: PaidProfile,
+}
+
+/// CR 118.1: an activation and the mana that it costs (Prismite's {2}). Which mana pays
+/// for it is not looked at, only how much.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PaidProfile {
     kind: ActivatableManaProfileKind,
+    activation_cost: u32,
 }
 
 /// One way to spend an activation on colored shards.
@@ -4154,7 +4162,7 @@ fn activatable_mana_profiles_for_object(
         });
 
     let mut capacity = 0;
-    let mut kinds: Vec<ActivatableManaProfileKind> = Vec::new();
+    let mut plans: Vec<PaidProfile> = Vec::new();
     for (idx, ability) in profiled {
         if !mana_ability_usable_for_payment(
             state,
@@ -4166,6 +4174,12 @@ fn activatable_mana_profiles_for_object(
         ) {
             continue;
         }
+        let activation_cost =
+            mana_abilities::mana_sub_cost_of(&ability.cost).map_or(0, |cost| cost.mana_value());
+        let paid = |kind| PaidProfile {
+            kind,
+            activation_cost,
+        };
         let production = crate::types::ability::chosen_player_mana_production(ability);
         let Effect::Mana { .. } = &*production.unwrap_or(ability).effect else {
             // CR 605.3a + CR 107.1c: a reveal-then-mana ability's production
@@ -4211,8 +4225,9 @@ fn activatable_mana_profiles_for_object(
                                 profile_kind_allowed_for_context(kind, payment_context)
                             })
                         {
-                            if !kinds.contains(&kind) {
-                                kinds.push(kind);
+                            let plan = paid(kind);
+                            if !plans.contains(&plan) {
+                                plans.push(plan);
                             }
                         }
                     }
@@ -4238,10 +4253,11 @@ fn activatable_mana_profiles_for_object(
                 }
                 let repeated_type_bonus =
                     taps_for_mana_repeated_type_bonus(state, object_id, controller);
-                kinds.extend(revealed.into_iter().flat_map(|kind| {
+                plans.extend(revealed.into_iter().flat_map(|kind| {
                     kind.with_repeated_type_bonus(repeated_type_bonus)
                         .into_iter()
                         .filter_map(|kind| profile_kind_allowed_for_context(kind, payment_context))
+                        .map(paid)
                 }));
             }
             continue;
@@ -4276,9 +4292,9 @@ fn activatable_mana_profiles_for_object(
                 ability_kinds.push(kind);
             }
         }
-        kinds.extend(ability_kinds);
+        plans.extend(ability_kinds.into_iter().map(paid));
     }
-    if kinds.is_empty() {
+    if plans.is_empty() {
         return Vec::new();
     }
     for (idx, ability) in capacity_only {
@@ -4302,12 +4318,12 @@ fn activatable_mana_profiles_for_object(
             }
         }
     }
-    kinds
+    plans
         .into_iter()
-        .map(|kind| ActivatableManaProfile {
+        .map(|plan| ActivatableManaProfile {
             object_id,
             capacity,
-            kind,
+            plan,
         })
         .collect()
 }
@@ -4399,21 +4415,21 @@ fn shard_payment_options(shard: ManaCostShard) -> Option<Vec<ManaType>> {
 
 fn group_profiles_by_object(
     profiles: Vec<ActivatableManaProfile>,
-) -> Vec<(ObjectId, u32, Vec<ActivatableManaProfileKind>)> {
+) -> Vec<(ObjectId, u32, Vec<PaidProfile>)> {
     // Issue #4878: BTreeMap (not HashMap) so the grouped Vec below is
     // ObjectId-sorted and deterministic across processes, rather than
     // following per-process HashMap iteration order.
     use std::collections::BTreeMap;
-    let mut grouped: BTreeMap<ObjectId, (u32, Vec<ActivatableManaProfileKind>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<ObjectId, (u32, Vec<PaidProfile>)> = BTreeMap::new();
     for profile in profiles {
         let entry = grouped
             .entry(profile.object_id)
             .or_insert_with(|| (profile.capacity, Vec::new()));
-        entry.1.push(profile.kind);
+        entry.1.push(profile.plan);
     }
     grouped
         .into_iter()
-        .map(|(object_id, (capacity, kinds))| (object_id, capacity, kinds))
+        .map(|(object_id, (capacity, plans))| (object_id, capacity, plans))
         .collect()
 }
 
@@ -4519,13 +4535,13 @@ fn place_units(
 /// covered shard costs one unit; an activation whose output is below the
 /// object's planned capacity (blue from Nyx Lotus when green would add more)
 /// also forgoes the difference, and its unassigned units stay available for
-/// generic.
+/// generic. The mana that an activation costs is used up as well.
 ///
 /// Each (object index, residual shards) subproblem has one exact minimum, so
 /// it is solved once per invocation: identical profiles reach the same
 /// residuals by many paths.
 struct ResidualShardSearch<'a> {
-    objects: &'a [(ObjectId, u32, Vec<ActivatableManaProfileKind>)],
+    objects: &'a [(ObjectId, u32, Vec<PaidProfile>)],
     memo: std::collections::HashMap<(usize, Vec<Vec<ManaType>>), Option<u32>>,
     /// Subproblems actually solved (memo misses).
     #[cfg(test)]
@@ -4533,7 +4549,7 @@ struct ResidualShardSearch<'a> {
 }
 
 impl<'a> ResidualShardSearch<'a> {
-    fn new(objects: &'a [(ObjectId, u32, Vec<ActivatableManaProfileKind>)]) -> Self {
+    fn new(objects: &'a [(ObjectId, u32, Vec<PaidProfile>)]) -> Self {
         Self {
             objects,
             memo: std::collections::HashMap::new(),
@@ -4578,9 +4594,14 @@ impl<'a> ResidualShardSearch<'a> {
         }
         let objects = self.objects;
         let (_, capacity, profiles) = &objects[object_index];
-        for profile in profiles {
-            for application in profile_applications(profile, requirements) {
-                let charge = application.assigned + capacity.saturating_sub(application.output);
+        for PaidProfile {
+            kind,
+            activation_cost,
+        } in profiles
+        {
+            for application in profile_applications(kind, requirements) {
+                let charge = application.assigned
+                    + (capacity + activation_cost).saturating_sub(application.output);
                 let lower_bound = charge + application.remaining.len() as u32;
                 if best.is_some_and(|best| lower_bound >= best) {
                     continue;
@@ -5802,7 +5823,13 @@ mod tests {
             options: vec![(ManaType::Green, 3), (ManaType::Blue, 1)],
         };
         let objects: Vec<_> = (0..OBJECTS)
-            .map(|index| (ObjectId(index as u64 + 1), 3, vec![lotus.clone()]))
+            .map(|index| {
+                let lotus = PaidProfile {
+                    kind: lotus.clone(),
+                    activation_cost: 0,
+                };
+                (ObjectId(index as u64 + 1), 3, vec![lotus])
+            })
             .collect();
         let mut search = ResidualShardSearch::new(&objects);
         let charge = search.min_charge(0, vec![vec![ManaType::Blue]; SHARDS]);
@@ -8879,7 +8906,7 @@ mod paid_object_label_tests {
         let (runner, id) = board(member, others);
         activatable_mana_profiles_for_object(runner.state(), id, P0, None, None)
             .into_iter()
-            .map(|profile| profile.kind)
+            .map(|profile| profile.plan.kind)
             .collect()
     }
 
