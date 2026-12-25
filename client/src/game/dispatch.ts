@@ -636,7 +636,8 @@ const NO_DECISION: ReadonlySet<DispatchCommand["type"]> = new Set<DispatchComman
   "SetTriggerOrderTemplate", "ReorderHand", "UnAction", "SayPhrase",
 ]);
 
-/** How many decisions the engine has taken. Each one can close a question; a tap for mana and a setting leave it open. */
+/** How many of the player's decisions the engine has taken. Each one can close a question. A tap for mana and a setting leave
+ *  it open, and so does an opponent's answer to one that is asked of all, as with the opening hands. */
 let decisions = 0;
 const KEEPS_QUESTION: ReadonlySet<string> = new Set<DispatchCommand["type"]>([
   ...NO_DECISION, "CancelAutoPass",
@@ -1466,7 +1467,7 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
             next.pass,
             next.observer,
           );
-          if (outcome.status === "applied") countDecision(next.action);
+          if (outcome.status === "applied" && isPlayerDecision(next)) countDecision(next.action);
           next.settle(outcome);
         } finally {
           if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
@@ -1740,7 +1741,7 @@ async function admitAction(
       submittedAction, actor, generation, session, proposal, proposalOutcome, automated, selection, retry, undefined, pass,
       observer,
     );
-    if (outcome.status === "applied") countDecision(submittedAction);
+    if (outcome.status === "applied" && decision) countDecision(submittedAction);
     return outcome;
   } catch (e) {
     if (!isDispatchContextCurrent(generation, session)) return decide({ status: "superseded", cause: lostContextCause() });

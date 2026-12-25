@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, WaitingFor } from "../../adapter/types";
-import { abandonPendingDispatches, dispatchActionWithOutcome, isDispatchIdle } from "../../game/dispatch";
+import { abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, isDispatchIdle } from "../../game/dispatch";
 import { waitingForFactory } from "../../test/factories/gameStateFactory";
-import { BEARS, goldfishBoard, goldfishEngine, HUMAN } from "../../test/helpers/goldfishEngine";
+import { BEARS, goldfishBoard, goldfishEngine, HUMAN, OPPONENT } from "../../test/helpers/goldfishEngine";
 import { useGameStore } from "../gameStore";
 
 vi.mock("../../services/gamePersistence", async (importOriginal) => ({
@@ -19,12 +19,10 @@ let engine: ReturnType<typeof goldfishEngine>;
 const dispatch = (action: GameAction) => useGameStore.getState().dispatch(action);
 const sent = () => engine.mutateLocal.mock.calls.flatMap(([{ command }]) => (command.kind === "action" ? [command.action] : []));
 
+const TARGET = { type: "TriggerTargetSelection", data: { player: HUMAN, target_slots: [], selection: { current_slot: 0 } } } as unknown as WaitingFor;
 /** Every answer leads to a question that looks the same, as when two triggers of one permanent ask for a target. */
-async function start({ solo = true } = {}): Promise<void> {
-  engine = goldfishEngine({
-    ...goldfishBoard(),
-    waiting_for: { type: "TriggerTargetSelection", data: { player: HUMAN, target_slots: [], selection: { current_slot: 0 } } } as unknown as WaitingFor,
-  });
+async function start({ solo = true, question = TARGET }: { solo?: boolean; question?: WaitingFor } = {}): Promise<void> {
+  engine = goldfishEngine({ ...goldfishBoard(), waiting_for: question });
   useGameStore.getState().setGameMode("ai");
   useGameStore.setState({ soloPractice: solo });
   await expect(useGameStore.getState().initGame("repeats", engine.adapter)).resolves.toBe("installed");
@@ -78,6 +76,17 @@ describe("an answer that is given again before the engine has taken it", () => {
     const clicks = [dispatchActionWithOutcome({ type: "CancelCast" }), dispatchActionWithOutcome(cast)];
     answer();
     await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "applied" }]);
+  });
+
+  it("counts when an opponent has answered the same question meanwhile, as with the opening hands", async () => {
+    await start({ question: { type: "MulliganDecision", data: { pending: [{ player: HUMAN }, { player: OPPONENT }] } } as unknown as WaitingFor });
+    const keep: GameAction = { type: "MulliganDecision", data: { choice: { type: "Keep" } } };
+    engine.offer(keep);
+    const answer = engine.keepBusy();
+    void dispatchAction(keep, OPPONENT);
+    const kept = dispatchActionWithOutcome(keep);
+    answer();
+    await expect(kept).resolves.toEqual({ status: "applied" });
   });
 
   it("lets another answer through when the engine has refused the first", async () => {
