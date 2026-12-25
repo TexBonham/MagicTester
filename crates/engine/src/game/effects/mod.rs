@@ -23038,6 +23038,11 @@ fn pin_member_loop_tail_to_set(ability: &mut ResolvedAbility, set_id: TrackedSet
 /// library …" — Disorienting Choice), unless the following sentence reads that
 /// member's decision. A loop over a battlefield query repeats its whole text for
 /// each member and keeps the sentence.
+///
+/// The sentence can hang below the question's own steps: "… may search their
+/// library for a basic land card and put it onto the battlefield. Then each player
+/// who searched their library this way shuffles." (From the Ashes). Those steps
+/// belong to each repetition and stay.
 fn strip_sibling_tail_before_last_member(
     ability: &mut ResolvedAbility,
     iteration: usize,
@@ -23045,24 +23050,35 @@ fn strip_sibling_tail_before_last_member(
 ) {
     let asks_for_each_published_member = ability.unless_pay.is_some()
         || (ability.optional && ability.context.parent_target_iteration_members.is_some());
-    if iteration + 1 < total_iterations
-        && asks_for_each_published_member
-        && has_independent_sibling_tail(ability)
+    if iteration + 1 >= total_iterations
+        || !asks_for_each_published_member
+        || sentence_after_question(ability).is_none()
     {
-        ability.sub_ability = None;
+        return;
     }
+    let mut last_step = ability;
+    while last_step
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| !starts_independent_instruction(sub))
+    {
+        last_step = last_step
+            .sub_ability
+            .as_deref_mut()
+            .expect("the loop's condition found a step");
+    }
+    last_step.sub_ability = None;
 }
 
-/// Whether the next sentence is an instruction of its own, which doesn't read the
-/// answer to this instruction's "you may".
-fn has_independent_sibling_tail(ability: &ResolvedAbility) -> bool {
-    ability.sub_ability.as_deref().is_some_and(|sub| {
-        sub.sub_link == SubAbilityLink::SequentialSibling
-            && !(ability.optional
-                && sub
-                    .condition
-                    .as_ref()
-                    .is_some_and(AbilityCondition::reads_optional_effect_performed))
+/// The next sentence after `ability` and its own steps, unless it reads the answer
+/// to this instruction's "you may".
+fn sentence_after_question(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
+    next_independent_instruction(ability.sub_ability.as_deref()).filter(|sentence| {
+        !(ability.optional
+            && sentence
+                .condition
+                .as_ref()
+                .is_some_and(AbilityCondition::reads_optional_effect_performed))
     })
 }
 
@@ -23251,6 +23267,11 @@ fn has_member_driven_repeat(ability: &ResolvedAbility) -> bool {
 /// creature destroyed this way, its controller creates …" (March of Souls),
 /// "for each of those cards, put that card …" (Sword-Point Diplomacy). Each
 /// iteration binds its own member.
+///
+/// Beware of Devouring Rage: "For each Spirit sacrificed this way, that creature
+/// gets an additional +3/+0" means the spell's target, not the Spirit. Its loop
+/// has no member today, because the sacrifice paid as a cost isn't in the set. If
+/// that changes, the target must stay the referent here.
 fn iterates_tracked_set_members(ability: &ResolvedAbility) -> bool {
     matches!(
         ability.repeat_for,
@@ -35318,7 +35339,11 @@ fn resolve_chain_body(
                 // following sentence after; the generic tail below runs it.
                 && !(iterations == 0
                     && has_tracked_set_optional_member_loop(effective)
-                    && has_independent_sibling_tail(effective));
+                    && effective
+                        .sub_ability
+                        .as_deref()
+                        .is_some_and(starts_independent_instruction)
+                    && sentence_after_question(effective).is_some());
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
             let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);

@@ -5724,9 +5724,10 @@ fn filtered_tracked_set_members(
 }
 
 /// CR 608.2c + CR 400.7: the members of the most recent tracked set that "each
-/// [filter] [cause] this way" names, in the set's order. The one authority for
-/// `QuantityRef::FilteredTrackedSetSize`'s count and for the loop that acts for
-/// each counted member ([`counted_tracked_set_members`]).
+/// [filter] [cause] this way" names, in the set's order. Shared by the count of
+/// `QuantityRef::FilteredTrackedSetSize` and the loop that acts for each counted
+/// member ([`counted_tracked_set_members`]). Settled discards are counted from
+/// their own record instead (`settled_discards_this_way`).
 // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
 // instruction published" — the ordering argument is written once, on
 // `effects::publish_tracked_set`. Deliberately not routed through
