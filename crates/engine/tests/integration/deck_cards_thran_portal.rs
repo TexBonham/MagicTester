@@ -347,7 +347,8 @@ fn automatic_payment_never_spends_the_last_life() {
         return;
     };
     // The life, the board, the spell, the places that pay and the life that is left.
-    let rows: &[(i32, &[&str], &str, &[usize], i32)] = &[
+    type Names<'a> = &'a [&'a str];
+    let rows: &[(i32, Names, &str, &[usize], i32)] = &[
         // {G}
         (
             1,

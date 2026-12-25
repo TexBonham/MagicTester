@@ -45,6 +45,7 @@ use crate::types::statics::{CostModifyMode, CostReductionReach, StaticMode, Stat
 use crate::types::zones::{ExileCostSourceZone, Zone};
 
 mod costed_source_plan;
+mod life_for_mana;
 
 use super::announcement_triggers::stage_with_pending_owner;
 use super::casting::{
@@ -53,7 +54,7 @@ use super::casting::{
 use super::engine::EngineError;
 use super::mana_abilities;
 use super::mana_payment;
-use super::mana_sources::{self, ManaSourceOption, SourceColorCapability};
+use super::mana_sources::{self, ManaForLife, ManaSourceOption, SourceColorCapability};
 use super::priority;
 use super::replacement::ProducedManaReplacements;
 use super::restrictions;
@@ -62,6 +63,7 @@ use super::stack;
 use super::triggers::trigger_matcher;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
 use costed_source_plan::PlanPrice;
+pub(super) use life_for_mana::{life_to_spare, life_to_spend, LifeForMana};
 
 use super::ability_utils::{
     assign_selected_slots_in_chain, auto_select_targets_for_ability,
@@ -21427,6 +21429,7 @@ pub(super) fn auto_tap_mana_sources_excluding(
         None,
         None,
         AutoTapRowPolicy::Choose,
+        LifeForMana::default(),
     );
 }
 
@@ -21503,6 +21506,7 @@ pub(super) fn auto_tap_mana_sources_with_context_excluding_and_resume(
         resume,
         parent,
         AutoTapRowPolicy::Choose,
+        LifeForMana::default(),
     );
 }
 
@@ -21529,6 +21533,7 @@ pub(super) fn auto_tap_mana_sources_with_context_excluding(
         None,
         None,
         AutoTapRowPolicy::Choose,
+        LifeForMana::default(),
     );
 }
 
@@ -21562,6 +21567,7 @@ pub(super) fn auto_tap_non_sacrificial_mana_sources(
         resume,
         None,
         AutoTapRowPolicy::Choose,
+        LifeForMana::default(),
     );
 }
 
@@ -21753,6 +21759,7 @@ pub(super) fn auto_tap_mana_sources_with_context_excluding_cached(
     payment_context: Option<&PaymentContext<'_>>,
     excluded_sources: &HashSet<ObjectId>,
     source_cache: Option<&AutoTapSourceCache>,
+    life: LifeForMana,
 ) {
     auto_tap_mana_sources_inner(
         state,
@@ -21768,6 +21775,7 @@ pub(super) fn auto_tap_mana_sources_with_context_excluding_cached(
         None,
         None,
         AutoTapRowPolicy::Choose,
+        life,
     );
 }
 
@@ -22013,6 +22021,7 @@ fn auto_tap_mana_sources_inner(
     resume: Option<&crate::types::game_state::ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
     row_policy: AutoTapRowPolicy,
+    life: LifeForMana,
 ) {
     use crate::types::mana::ManaCost;
 
@@ -22048,6 +22057,15 @@ fn auto_tap_mana_sources_inner(
         deprioritize_source.and_then(|sid| super::casting::build_spell_meta(state, player, sid));
     let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
     let effective_ctx = payment_context.or(spell_ctx.as_ref());
+    // The last life is the player's own decision where the player can pay by hand. The
+    // payments on the way go by the one that they are a part of.
+    let life = match effective_ctx {
+        _ if is_part_of_a_payment => life,
+        Some(PaymentContext::Spell(_) | PaymentContext::Activation { .. }) => life,
+        Some(PaymentContext::Effect | PaymentContext::SpecialAction(_)) | None => {
+            LifeForMana::TheLastIfNeeded
+        }
+    };
     // CR 609.4b: Auto-tap planning must use the same spend-as-any-color authority
     // as legality dry-runs and real payment (`player_mana_spend_permission_for_payment`),
     // including activation-source-filtered grants (Agatha's Soul Cauldron class).
@@ -22148,122 +22166,36 @@ fn auto_tap_mana_sources_inner(
         .iter()
         .find(|p| p.id == player)
         .is_some_and(|p| p.mana_pool.total() > 0);
-    // One immutable source/context snapshot owns these exact-cost results.
-    // Keep unsuccessful plans too: the partial fallback must not repeat them.
-    let residual_plans: std::cell::RefCell<Vec<(ManaCost, (AutoTapPlan, AutoTapRowPolicy))>> =
-        std::cell::RefCell::new(Vec::new());
-    let fundable = |candidate: &ManaCost| {
-        let Some(requirements) = AutoTapRequirements::new(candidate, mana_spend_permission) else {
-            return matches!(candidate, ManaCost::NoCost);
-        };
-        #[cfg(test)]
-        PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
-            if let (Some(counts), Some(invocation)) = (counts, invocation) {
-                counts
-                    .residuals
-                    .push((invocation, candidate.clone(), "request", false));
-            }
-        });
-        if let Some((_, (plan, _))) = residual_plans
-            .borrow()
-            .iter()
-            .find(|(saved, _)| saved == candidate)
-        {
-            return plan.covers_cost;
-        }
-        let plan = choose_auto_tap_plan(
-            state,
-            &snapshot.mana_trigger_sources,
-            available,
-            &requirements,
-            effective_ctx,
-            row_policy,
-            floating_mana,
-            output_projection,
-        );
-        let covers_cost = plan.0.covers_cost;
-        #[cfg(test)]
-        PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
-            if let (Some(counts), Some(invocation)) = (counts, invocation) {
-                counts
-                    .residuals
-                    .push((invocation, candidate.clone(), "evaluation", covers_cost));
-            }
-        });
-        residual_plans.borrow_mut().push((candidate.clone(), plan));
-        covers_cost
-    };
-    // CR 107.4e + CR 609.4b: pool allocations are scratch continuations;
-    // the same source planner decides which complete residual it can fund.
-    let alternate_pool_assignment = if let ManaCost::Cost { shards, .. } = cost {
-        shards.iter().any(|&shard| {
-            use mana_payment::ShardRequirement;
-            let requirement = mana_payment::shard_to_mana_type(shard);
-            matches!(
-                requirement,
-                ShardRequirement::Hybrid(..)
-                    | ShardRequirement::HybridPhyrexian(..)
-                    | ShardRequirement::ColorlessHybrid(..)
-            ) || mana_payment::filtered_single_policy(&requirement, mana_spend_permission).is_some()
-        })
-    } else {
-        false
-    };
-    let residual = if alternate_pool_assignment && pool_residual != *cost {
-        #[cfg(test)]
-        PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
-            if let (Some(counts), Some(invocation)) = (counts, invocation) {
-                counts.alternatives.push(invocation);
-            }
-        });
-        state
-            .players
-            .iter()
-            .find(|p| p.id == player)
-            .map(|p| {
-                mana_payment::reduce_cost_by_pool_with_fundability(
-                    &p.mana_pool,
-                    cost,
-                    effective_ctx,
-                    mana_spend_permission,
-                    sub_cost_demand.map(|outer| &outer.needed),
-                    Some(&fundable),
-                )
-            })
-            .unwrap_or_else(|| cost.clone())
-    } else {
-        pool_residual
-    };
-    let Some(requirements) = AutoTapRequirements::new(&residual, mana_spend_permission) else {
-        return;
-    };
-    if requirements.needs.is_empty() && requirements.generic_units == 0 {
-        return;
-    }
-    // The row policy is decided once for the whole payment and inherited by every
-    // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
-    // that was verified for them together.
-    let (plan, nested_row_policy) = residual_plans
-        .into_inner()
-        .into_iter()
-        .find(|(chosen, _)| *chosen == residual)
-        .map(|(_, plan)| {
+    // The payment made from some of the rows: all of them, unless the player has little
+    // life.
+    let board: &GameState = state;
+    let plan_from = |available: &[ManaSourceOption]| -> Option<PlannedPayment> {
+        // One immutable source/context snapshot owns these exact-cost results.
+        // Keep unsuccessful plans too: the partial fallback must not repeat them.
+        let residual_plans: std::cell::RefCell<Vec<(ManaCost, (AutoTapPlan, AutoTapRowPolicy))>> =
+            std::cell::RefCell::new(Vec::new());
+        let fundable = |candidate: &ManaCost| {
+            let Some(requirements) = AutoTapRequirements::new(candidate, mana_spend_permission)
+            else {
+                return matches!(candidate, ManaCost::NoCost);
+            };
             #[cfg(test)]
             PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
                 if let (Some(counts), Some(invocation)) = (counts, invocation) {
-                    counts.residuals.push((
-                        invocation,
-                        residual.clone(),
-                        "final reuse",
-                        plan.0.covers_cost,
-                    ));
+                    counts
+                        .residuals
+                        .push((invocation, candidate.clone(), "request", false));
                 }
             });
-            plan
-        })
-        .unwrap_or_else(|| {
+            if let Some((_, (plan, _))) = residual_plans
+                .borrow()
+                .iter()
+                .find(|(saved, _)| saved == candidate)
+            {
+                return plan.covers_cost;
+            }
             let plan = choose_auto_tap_plan(
-                state,
+                board,
                 &snapshot.mana_trigger_sources,
                 available,
                 &requirements,
@@ -22272,64 +22204,177 @@ fn auto_tap_mana_sources_inner(
                 floating_mana,
                 output_projection,
             );
+            let covers_cost = plan.0.covers_cost;
             #[cfg(test)]
             PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
                 if let (Some(counts), Some(invocation)) = (counts, invocation) {
                     counts.residuals.push((
                         invocation,
-                        residual.clone(),
+                        candidate.clone(),
                         "evaluation",
-                        plan.0.covers_cost,
+                        covers_cost,
                     ));
                 }
             });
-            plan
-        });
-
-    // CR 601.2g + CR 118.10: what this plan's sources cost themselves is planned
-    // with it, for the payment as a whole. The payment of such a cost on the way
-    // belongs to a plan that is being carried out, and makes none of its own. With
-    // a permission to spend mana as though it had another color the costs on the way
-    // differ from the one they lead to, and the plan stays as it is.
-    let through_costed_sources = (!is_part_of_a_payment && mana_spend_permission.is_none())
-        .then(|| {
-            let floating = state.players.iter().find(|p| p.id == player)?;
-            costed_source_plan::plan_through_costed_sources(
-                &costed_source_plan::CostedSourceBoard {
-                    state,
-                    mana_trigger_sources: &snapshot.mana_trigger_sources,
+            residual_plans.borrow_mut().push((candidate.clone(), plan));
+            covers_cost
+        };
+        // CR 107.4e + CR 609.4b: pool allocations are scratch continuations;
+        // the same source planner decides which complete residual it can fund.
+        let alternate_pool_assignment = if let ManaCost::Cost { shards, .. } = cost {
+            shards.iter().any(|&shard| {
+                use mana_payment::ShardRequirement;
+                let requirement = mana_payment::shard_to_mana_type(shard);
+                matches!(
+                    requirement,
+                    ShardRequirement::Hybrid(..)
+                        | ShardRequirement::HybridPhyrexian(..)
+                        | ShardRequirement::ColorlessHybrid(..)
+                ) || mana_payment::filtered_single_policy(&requirement, mana_spend_permission)
+                    .is_some()
+            })
+        } else {
+            false
+        };
+        let residual = if alternate_pool_assignment && pool_residual != *cost {
+            #[cfg(test)]
+            PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
+                if let (Some(counts), Some(invocation)) = (counts, invocation) {
+                    counts.alternatives.push(invocation);
+                }
+            });
+            board
+                .players
+                .iter()
+                .find(|p| p.id == player)
+                .map(|p| {
+                    mana_payment::reduce_cost_by_pool_with_fundability(
+                        &p.mana_pool,
+                        cost,
+                        effective_ctx,
+                        mana_spend_permission,
+                        sub_cost_demand.map(|outer| &outer.needed),
+                        Some(&fundable),
+                    )
+                })
+                .unwrap_or_else(|| cost.clone())
+        } else {
+            pool_residual.clone()
+        };
+        let requirements = AutoTapRequirements::new(&residual, mana_spend_permission)?;
+        if requirements.needs.is_empty() && requirements.generic_units == 0 {
+            return None;
+        }
+        // The row policy is decided once for the whole payment and inherited by every
+        // nested mana sub-cost payment, so sibling sub-costs are funded under the plan
+        // that was verified for them together.
+        let (plan, nested_row_policy) = residual_plans
+            .into_inner()
+            .into_iter()
+            .find(|(chosen, _)| *chosen == residual)
+            .map(|(_, plan)| {
+                #[cfg(test)]
+                PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
+                    if let (Some(counts), Some(invocation)) = (counts, invocation) {
+                        counts.residuals.push((
+                            invocation,
+                            residual.clone(),
+                            "final reuse",
+                            plan.0.covers_cost,
+                        ));
+                    }
+                });
+                plan
+            })
+            .unwrap_or_else(|| {
+                let plan = choose_auto_tap_plan(
+                    board,
+                    &snapshot.mana_trigger_sources,
                     available,
+                    &requirements,
+                    effective_ctx,
+                    row_policy,
+                    floating_mana,
                     output_projection,
-                    pool: &floating.mana_pool,
-                    payment_context: effective_ctx,
-                    paid_for: deprioritize_source,
+                );
+                #[cfg(test)]
+                PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
+                    if let (Some(counts), Some(invocation)) = (counts, invocation) {
+                        counts.residuals.push((
+                            invocation,
+                            residual.clone(),
+                            "evaluation",
+                            plan.0.covers_cost,
+                        ));
+                    }
+                });
+                plan
+            });
+
+        // CR 601.2g + CR 118.10: what this plan's sources cost themselves is planned
+        // with it, for the payment as a whole. The payment of such a cost on the way
+        // belongs to a plan that is being carried out, and makes none of its own. With
+        // a permission to spend mana as though it had another color the costs on the way
+        // differ from the one they lead to, and the plan stays as it is.
+        let through_costed_sources = (!is_part_of_a_payment && mana_spend_permission.is_none())
+            .then(|| {
+                let floating = board.players.iter().find(|p| p.id == player)?;
+                costed_source_plan::plan_through_costed_sources(
+                    &costed_source_plan::CostedSourceBoard {
+                        state: board,
+                        mana_trigger_sources: &snapshot.mana_trigger_sources,
+                        available,
+                        output_projection,
+                        pool: &floating.mana_pool,
+                        payment_context: effective_ctx,
+                        paid_for: deprioritize_source,
+                    },
+                    cost,
+                    &plan,
+                )
+            })
+            .flatten();
+        Some(match through_costed_sources {
+            Some(planned) => PlannedPayment {
+                plan: AutoTapPlan {
+                    to_tap: planned.to_tap,
+                    used_sources: planned.used_sources,
+                    activation_order: AutoTapActivationOrder::AsPlanned,
+                    covers_cost: true,
                 },
-                cost,
-                &plan,
-            )
+                nested_row_policy: AutoTapRowPolicy::AllRows,
+                left_to_pay: planned.left_to_pay,
+                spared: HashSet::new(),
+            },
+            None => PlannedPayment {
+                plan,
+                nested_row_policy,
+                left_to_pay: Vec::new(),
+                spared: HashSet::new(),
+            },
         })
-        .flatten();
-    let (
-        AutoTapPlan {
-            mut to_tap,
-            used_sources,
-            activation_order,
-            ..
-        },
+    };
+    let Some(PlannedPayment {
+        plan:
+            AutoTapPlan {
+                mut to_tap,
+                used_sources,
+                activation_order,
+                ..
+            },
         nested_row_policy,
         left_to_pay,
-    ) = match through_costed_sources {
-        Some(planned) => (
-            AutoTapPlan {
-                to_tap: planned.to_tap,
-                used_sources: planned.used_sources,
-                activation_order: AutoTapActivationOrder::AsPlanned,
-                covers_cost: true,
-            },
-            AutoTapRowPolicy::AllRows,
-            planned.left_to_pay,
-        ),
-        None => (plan, nested_row_policy, Vec::new()),
+        spared,
+    }) = life_for_mana::plan_within_life(
+        board,
+        player,
+        life,
+        available,
+        deprioritize_source,
+        plan_from,
+    )
+    else {
+        return;
     };
     let mut left_to_pay = left_to_pay.into_iter();
 
@@ -22458,8 +22503,10 @@ fn auto_tap_mana_sources_inner(
                     )
                 });
                 let excluded: &HashSet<ObjectId> = if sub_cost.is_some() {
+                    // The sources that this payment has no life for stay out of it too.
                     excluded_buf = excluded_sources
                         .union(&used_sources)
+                        .chain(&spared)
                         .copied()
                         .collect::<HashSet<ObjectId>>();
                     &excluded_buf
@@ -22546,6 +22593,7 @@ fn auto_tap_mana_sources_inner(
                         resume,
                         Some(&prepared_parent),
                         nested_row_policy,
+                        life,
                     );
                     if super::casting::mana_ability_cost_payment_is_paused(state) {
                         state.active_auto_tap_row_policy = enclosing_row_policy;
@@ -22725,6 +22773,7 @@ fn auto_tap_mana_sources_inner(
                 resume,
                 parent,
                 nested_row_policy,
+                life,
             );
             state.active_auto_tap_row_policy = enclosing_row_policy;
             return;
@@ -23069,6 +23118,7 @@ impl<'a> AutoTapRequirements<'a> {
 
 /// The rows one auto-tap plan activates (Phases 0-2 of
 /// [`auto_tap_mana_sources_inner`]). Pure: nothing is tapped here.
+#[derive(Clone)]
 struct AutoTapPlan {
     to_tap: Vec<ManaSourceOption>,
     used_sources: HashSet<ObjectId>,
@@ -23077,6 +23127,19 @@ struct AutoTapPlan {
     /// Mana sub-costs of the planned rows are not included; see
     /// [`planned_mana_sub_costs_fundable`].
     covers_cost: bool,
+}
+
+/// A plan with what carrying it out needs to know.
+#[derive(Clone)]
+struct PlannedPayment {
+    plan: AutoTapPlan,
+    /// The policy that the payments on the way inherit.
+    nested_row_policy: AutoTapRowPolicy,
+    /// See [`costed_source_plan::CostedSourcePlan::left_to_pay`].
+    left_to_pay: Vec<ManaCost>,
+    /// The sources that cost more life than is left for them
+    /// ([`life_for_mana::plan_within_life`]).
+    spared: HashSet<ObjectId>,
 }
 
 /// Execution order belongs to this proven plan, not to the allowed-row policy.
@@ -24615,7 +24678,7 @@ pub(super) fn max_x_value_excluding(
     // max(mana yield, tap-keyword yield), never the sum, or the X cap inflates
     // above what the caster can actually pay.
     //
-    // CR 117.1d + CR 601.2g: Use `x_ceiling_mana_capacity` (the feasible
+    // CR 117.1d + CR 601.2g: Use `x_ceiling_mana_capacities` (the feasible
     // capacity, not the auto-tap-only `max_mana_yield`) so sacrifice-/discard-/
     // life-cost mana abilities the controller could activate manually are
     // counted. Without this, KCI (and similar non-tap mana sources) understate
@@ -24627,12 +24690,12 @@ pub(super) fn max_x_value_excluding(
     // CR 106.12: a tap counts with all the mana that it adds, multiplied by Mana
     // Reflection and with that of triggered mana abilities, as in the payment.
     let mana_from_taps = mana_sources::ManaFromTaps::on(state);
-    let permanent_capacity: u32 = state
+    let choices: Vec<Vec<ManaForLife>> = state
         .battlefield
         .iter()
         .filter(|id| !excluded_sources.contains(id))
         .map(|&id| {
-            let mana = mana_sources::x_ceiling_mana_capacity(
+            let mana = mana_sources::x_ceiling_mana_capacities(
                 state,
                 id,
                 player,
@@ -24640,18 +24703,27 @@ pub(super) fn max_x_value_excluding(
                 object_id,
                 &mana_from_taps,
             );
-            if mana != 0 {
+            if mana.iter().any(|choice| choice.mana != 0) {
                 return mana;
             }
             // CR 101.2 + CR 701.26a: a prohibition on tapping overrides tap-payment permission.
-            u32::from(tap_mode.is_some_and(|mode| {
+            let is_tapped_instead = tap_mode.is_some_and(|mode| {
                 state.objects.get(&id).is_some_and(|object| {
                     super::casting::tap_payment_eligible(state, object, player, mode)
                         && !super::restrictions::object_cant_tap(state, id)
                 })
-            }))
+            });
+            vec![ManaForLife {
+                mana: u32::from(is_tapped_instead),
+                life: 0,
+            }]
         })
-        .sum();
+        .collect();
+    // CR 119.4: X takes no more life than there is. An X that takes all of it is the
+    // player's own decision, as any such payment is ([`LifeForMana`]).
+    let life = life_to_spend(state, player);
+    let permanent_capacity = mana_sources::most_mana_for_life(&choices, life);
+    let life_is_short = mana_sources::life_for_all(&choices) > life;
     // CR 702.66a-b: Delve applies after total cost is determined and can pay
     // only generic mana by exiling cards from the caster's graveyard. Unlike
     // tap-payment keywords, this is an additional graveyard-card channel rather
@@ -24761,11 +24833,30 @@ pub(super) fn max_x_value_excluding(
             <= available
     };
     let x_in_mana = cost_has_x(base_cost) || pending.declared_mana_additions.iter().any(cost_has_x);
-    if x_in_mana {
+    let by_amount = if x_in_mana {
         largest_x_satisfying(formula_max, predicate)
     } else {
         largest_x_satisfying_at_most(formula_max, predicate)
+    };
+    // Only the amount of the mana is counted so far. When a source gives less for a color
+    // than for `{C}` (Forsaken Monument), or a color costs life that {X} would need, the
+    // colored part of the cost decides as well. Then the payment itself is asked, for a
+    // spell that nothing but mana helps to pay.
+    let colors_decide = life_is_short || mana_from_taps.depends_on_the_type();
+    let only_mana_pays = tap_mode.is_none() && delve_capacity == 0 && exile_reduction_capacity == 0;
+    if !colors_decide || !only_mana_pays || pending.activation_ability_index.is_some() {
+        return by_amount;
     }
+    largest_x_satisfying_at_most(by_amount, |x| {
+        super::casting::can_feasibly_pay_mana_cost_with_options(
+            state,
+            player,
+            Some(spell_id),
+            &super::casting::recompute_pending_mana_total(state, player, pending, Some(x)),
+            super::casting::PausedManaPayment::Resumable,
+            mana_sources::CapacityUse::Castability,
+        )
+    })
 }
 
 /// Largest `x` for which `predicate(x)` holds, given `predicate` is a monotone

@@ -39,6 +39,7 @@ use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 use crate::types::TriggerMode;
 
+use super::casting_costs::life_to_spare;
 use super::could_produce;
 use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrincipal};
 use super::mana_abilities;
@@ -2937,7 +2938,7 @@ pub(crate) fn auto_tap_mana_options_gated(
 /// Counts multi-mana producers (Sol Ring, Ravnica bounce lands, `{T}: Add {C}
 /// for each ~`) at their full output instead of a flat one-mana-per-producer
 /// (`effect_payment_mana_capacity` and `phase-llm`'s board renderer read this
-/// bound; `max_x_value` now uses `x_ceiling_mana_capacity`). Netting the
+/// bound; `max_x_value` now uses `x_ceiling_mana_capacities`). Netting the
 /// activation cost keeps cost-bearing sources (filter lands' `{1}, {T}: Add two
 /// mana`) from overstating net available mana.
 pub fn max_mana_yield(state: &GameState, object_id: ObjectId, controller: PlayerId) -> u32 {
@@ -3024,7 +3025,7 @@ fn land_tap_aura_bonus(
 ///
 /// Colour-dependent sources (Nyx Lotus) are covered because
 /// [`CapacityUse::Castability`] does not exclude them; they are sized at their
-/// best colour, unlike [`x_ceiling_mana_capacity`]. Mana-multiplying
+/// best colour, unlike [`x_ceiling_mana_capacities`]. Mana-multiplying
 /// replacement effects are NOT included, same as the previous X-based bound.
 /// This is the floor of `casting::effect_payment_ceiling` (which raises it with
 /// the simulated production) and the input that sizes its probe.
@@ -3095,6 +3096,28 @@ fn mana_ability_allowed_for_payment(
         .all(|restriction| restriction.allows(ctx))
 }
 
+/// CR 704.5a: whether the mana abilities of `player`'s permanents can cost more life
+/// together than automatic payment may spend ([`life_to_spare`]).
+pub(super) fn life_is_short_for_mana(state: &GameState, player: PlayerId) -> bool {
+    let life = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| object.controller == player)
+        .map(|object| {
+            object
+                .abilities
+                .iter()
+                .filter(|ability| is_payment_mana_ability(ability))
+                .map(|ability| {
+                    object_mana_ability_penalty(state, object.id, ability).expected_life_cost()
+                })
+                .fold(0, u32::max)
+        })
+        .fold(0, u32::saturating_add);
+    life > 0 && life > life_to_spare(state, player)
+}
+
 /// Which payment estimate a mana capacity serves.
 #[derive(Clone, Copy)]
 pub(crate) enum CapacityUse<'a> {
@@ -3134,9 +3157,14 @@ impl<'a> ManaFromTaps<'a> {
     }
 
     /// The mana that `controller` gets when an ability of `tapped_id` makes `amount`
-    /// mana: the same that automatic payment counts on for the rows of this
-    /// permanent ([`live_mana_output_groups_for_option`]).
-    fn mana_added(&self, tapped_id: ObjectId, controller: PlayerId, amount: u32) -> u32 {
+    /// mana, of one of the types in `could_make`.
+    fn mana_added(
+        &self,
+        tapped_id: ObjectId,
+        controller: PlayerId,
+        amount: u32,
+        could_make: Vec<ManaType>,
+    ) -> u32 {
         // CR 106.12a: a tap that adds nothing triggers nothing.
         if amount == 0 {
             return 0;
@@ -3154,33 +3182,43 @@ impl<'a> ManaFromTaps<'a> {
                 .map(|(_, count)| count)
                 .sum()
         });
-        let from_triggers: u32 = self
+        let others = self
             .trigger_sources
             .iter()
-            .filter(|&&source| source != tapped_id)
+            .copied()
+            .filter(|&source| source != tapped_id);
+        let from_triggers: u32 =
+            triggers_fired_by_a_tap(self.state, others, tapped_id, controller, could_make)
+                .iter()
+                .map(|(definition, ability)| self.trigger_output(controller, definition, ability))
+                .sum();
+        amount.saturating_mul(factor).saturating_add(from_triggers)
+    }
+
+    /// Whether a trigger here depends on what the tap makes (Forsaken Monument). Then a
+    /// source can add less for a color than the most that is counted for it.
+    pub(crate) fn depends_on_the_type(&self) -> bool {
+        self.trigger_sources
+            .iter()
             .filter_map(|source| self.state.objects.get(source))
             .flat_map(|source| {
-                firing_taps_for_mana_triggers(self.state, source, tapped_id, controller)
+                super::functioning_abilities::active_trigger_definitions(self.state, source)
             })
-            .map(|(definition, trigger)| self.trigger_output(controller, &definition, trigger))
-            .sum();
-        amount.saturating_mul(factor).saturating_add(from_triggers)
+            .any(|active| active.definition.taps_for_mana_produced.is_some())
     }
 
     fn trigger_output(
         &self,
         controller: PlayerId,
         definition: &TriggerDefinitionRef,
-        trigger: &TriggerDefinition,
+        ability: &ResolvedAbility,
     ) -> u32 {
-        if is_repeated_type_mana_trigger(trigger) {
-            return 1;
-        }
-        let Some(Effect::Mana { produced, .. }) =
-            trigger.execute.as_deref().map(|execute| &*execute.effect)
-        else {
+        let Effect::Mana { produced, .. } = &ability.effect else {
             return 0;
         };
+        if matches!(produced, ManaProduction::TriggerEventManaType) {
+            return 1;
+        }
         // The amount is the same for each type that the player may choose.
         mana_options_from_production(
             self.state,
@@ -3196,17 +3234,18 @@ impl<'a> ManaFromTaps<'a> {
     }
 }
 
-/// CR 107.3 + CR 601.2f: One permanent's mana capacity toward the largest {X}
-/// the controller can announce (see [`CapacityUse::XCeiling`]).
-pub(crate) fn x_ceiling_mana_capacity(
+/// CR 107.3 + CR 601.2f: What one permanent can add toward the largest {X} the
+/// controller can announce (see [`CapacityUse::XCeiling`]), one entry for each of its mana
+/// abilities.
+pub(crate) fn x_ceiling_mana_capacities(
     state: &GameState,
     object_id: ObjectId,
     controller: PlayerId,
     payment_context: Option<&PaymentContext<'_>>,
     casting_spell: Option<ObjectId>,
     mana_from_taps: &ManaFromTaps<'_>,
-) -> u32 {
-    mana_capacity(
+) -> Vec<ManaForLife> {
+    mana_capacities(
         state,
         object_id,
         controller,
@@ -3214,6 +3253,53 @@ pub(crate) fn x_ceiling_mana_capacity(
         CapacityUse::XCeiling(mana_from_taps),
         casting_spell,
     )
+}
+
+/// The most mana that permanents add together for at most `life` life, each by one of its
+/// own `choices` or not at all.
+pub(crate) fn most_mana_for_life(choices: &[Vec<ManaForLife>], life: u32) -> u32 {
+    // For each permanent the most mana, and the least life that this costs.
+    let most = choices
+        .iter()
+        .filter_map(|choices| {
+            choices
+                .iter()
+                .map(|choice| (choice.mana, std::cmp::Reverse(choice.life)))
+                .fold(None, |best, choice| best.max(Some(choice)))
+        })
+        .fold(
+            (0u32, 0u32),
+            |(mana, life), (more, std::cmp::Reverse(costs))| {
+                (mana.saturating_add(more), life.saturating_add(costs))
+            },
+        );
+    if most.1 <= life {
+        return most.0;
+    }
+    // The most mana for each amount of life from 0 to `life`.
+    let mut for_life = vec![0u32; life as usize + 1];
+    for choices in choices {
+        for_life = (0..for_life.len())
+            .map(|life| {
+                choices
+                    .iter()
+                    .filter_map(|choice| {
+                        let left = life.checked_sub(choice.life as usize)?;
+                        Some(for_life[left].saturating_add(choice.mana))
+                    })
+                    .fold(for_life[life], u32::max)
+            })
+            .collect();
+    }
+    for_life.last().copied().unwrap_or(0)
+}
+
+/// The life that permanents can cost together, each by one of its own `choices`.
+pub(crate) fn life_for_all(choices: &[Vec<ManaForLife>]) -> u32 {
+    choices
+        .iter()
+        .map(|choices| choices.iter().map(|choice| choice.life).fold(0, u32::max))
+        .fold(0, u32::saturating_add)
 }
 
 pub(crate) fn feasible_mana_capacity(
@@ -3264,7 +3350,6 @@ pub(crate) fn cast_mana_capacity(
     )
 }
 
-#[expect(clippy::disallowed_methods, reason = "mana capacity search")]
 fn mana_capacity(
     state: &GameState,
     object_id: ObjectId,
@@ -3273,11 +3358,40 @@ fn mana_capacity(
     capacity_use: CapacityUse<'_>,
     casting_spell: Option<ObjectId>,
 ) -> u32 {
+    mana_capacities(
+        state,
+        object_id,
+        controller,
+        payment_context,
+        capacity_use,
+        casting_spell,
+    )
+    .into_iter()
+    .map(|capacity| capacity.mana)
+    .fold(0, u32::max)
+}
+
+/// The most mana that one activation is counted for, and the life that it costs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ManaForLife {
+    pub mana: u32,
+    pub life: u32,
+}
+
+/// [`mana_capacity`] for each mana ability of the permanent by itself.
+fn mana_capacities(
+    state: &GameState,
+    object_id: ObjectId,
+    controller: PlayerId,
+    payment_context: Option<&PaymentContext<'_>>,
+    capacity_use: CapacityUse<'_>,
+    casting_spell: Option<ObjectId>,
+) -> Vec<ManaForLife> {
     let Some(obj) = state.objects.get(&object_id) else {
-        return 0;
+        return Vec::new();
     };
     if obj.zone != Zone::Battlefield || obj.controller != controller {
-        return 0;
+        return Vec::new();
     }
 
     obj.abilities
@@ -3303,16 +3417,17 @@ fn mana_capacity(
                 capacity_use,
                 casting_spell,
             )?;
-            Some(if matches!(capacity_use, CapacityUse::ReservedOffer) {
+            let mana = if matches!(capacity_use, CapacityUse::ReservedOffer) {
                 net.saturating_mul(repeatable_consuming_activations(
                     state, object_id, controller, ability,
                 ))
             } else {
                 net
-            })
+            };
+            let life = object_mana_ability_penalty(state, object_id, ability).expected_life_cost();
+            Some(ManaForLife { mana, life })
         })
-        .max()
-        .unwrap_or(0)
+        .collect()
 }
 
 /// CR 601.2g + CR 605.3a: how many times a repeatable consuming mana ability
@@ -3714,7 +3829,8 @@ fn usable_mana_ability_net(
     };
     let gross = match capacity_use {
         CapacityUse::XCeiling(mana_from_taps) if has_tap_component(&ability.cost) => {
-            mana_from_taps.mana_added(object_id, controller, gross)
+            let could_make = mana_options_from_production(state, controller, object_id, produced);
+            mana_from_taps.mana_added(object_id, controller, gross, could_make)
         }
         CapacityUse::XCeiling(_) | CapacityUse::Castability | CapacityUse::ReservedOffer => gross,
     };
@@ -4804,15 +4920,19 @@ fn with_taps_for_mana_typed_options(
     mut options: Vec<ManaSourceOption>,
     sources: &[ObjectId],
 ) -> Vec<ManaSourceOption> {
-    let aura_bonus = taps_for_mana_aura_bonus_indexed(state, tapped_id, controller, sources);
-    for (trigger_ref, aura_choices) in aura_bonus {
+    let aura_bonus = typed_trigger_bonuses(state, tapped_id, controller, sources);
+    for (trigger_ref, trigger, aura_choices) in aura_bonus {
         // aura_choices: [ManaType; N] where N=1 for Fixed, N=5 for any-color.
         // Cross-product: replace each option with N options (one per choice).
         options = options
             .into_iter()
             .flat_map(|opt| {
                 // CR 106.12: a tapless sacrifice is not tapping a source for mana.
-                if !taps_its_source(state, &opt) {
+                let own_mana = || own_mana_of(&opt);
+                let trigger = (&trigger_ref, trigger);
+                if !taps_its_source(state, &opt)
+                    || !goes_off_for(state, trigger, tapped_id, controller, own_mana)
+                {
                     return vec![opt];
                 }
                 let trigger_ref = trigger_ref.clone();
@@ -4876,7 +4996,6 @@ fn with_taps_for_mana_echo_options(
         .filter(|source| source.zone == Zone::Battlefield)
         .flat_map(|source| firing_taps_for_mana_triggers(state, source, tapped_id, controller))
         .filter(|(_, trigger)| is_repeated_type_mana_trigger(trigger))
-        .map(|(definition, _)| definition)
         .collect();
     if echoes.is_empty() {
         return options;
@@ -4906,7 +5025,12 @@ fn with_taps_for_mana_echo_options(
             let mut rows = vec![(Vec::<(usize, usize)>::new(), option)];
             #[cfg(any(test, feature = "test-support"))]
             let mut work = (0, 0);
-            for definition in &echoes {
+            for (definition, trigger) in &echoes {
+                if !goes_off_for(state, (definition, trigger), tapped_id, controller, || {
+                    types.clone()
+                }) {
+                    continue;
+                }
                 let choices: Vec<_> = types
                     .iter()
                     .map(|&mana_type| {
@@ -5608,6 +5732,57 @@ pub(super) fn firing_taps_for_mana_triggers<'a>(
         .map(|active| (active.definition_ref, active.definition))
 }
 
+/// CR 106.12a + CR 605.1b: the triggered mana abilities of `sources` that go off when
+/// `controller` taps `tapped_id` for mana of the types `produced`, asked of the authority
+/// that sets them off: with the type of mana that Forsaken Monument asks for ({C}) and the
+/// condition of Regal Behemoth ("while you're the monarch").
+fn triggers_fired_by_a_tap(
+    state: &GameState,
+    sources: impl IntoIterator<Item = ObjectId>,
+    tapped_id: ObjectId,
+    controller: PlayerId,
+    produced: Vec<ManaType>,
+) -> Vec<(TriggerDefinitionRef, ResolvedAbility)> {
+    let tap = GameEvent::TappedForMana {
+        player_id: controller,
+        source_id: tapped_id,
+        produced,
+        tap_state: ManaTapState::FromTap,
+    };
+    super::triggers::inline_tap_mana_trigger_abilities(state, &tap, sources)
+}
+
+/// Whether the trigger `definition`, which names `tapped_id` and its player, also goes off
+/// for a tap that makes `produced` ([`triggers_fired_by_a_tap`]).
+fn goes_off_for(
+    state: &GameState,
+    (definition, trigger): (&TriggerDefinitionRef, &TriggerDefinition),
+    tapped_id: ObjectId,
+    controller: PlayerId,
+    produced: impl FnOnce() -> Vec<ManaType>,
+) -> bool {
+    if trigger.taps_for_mana_produced.is_none() && trigger.condition.is_none() {
+        return true;
+    }
+    let source = [definition.source.object_id];
+    triggers_fired_by_a_tap(state, source, tapped_id, controller, produced())
+        .iter()
+        .any(|(fired, _)| fired == definition)
+}
+
+/// The mana that `option`'s own ability makes, without what triggers add.
+fn own_mana_of(option: &ManaSourceOption) -> Vec<ManaType> {
+    match &option.atomic_combination {
+        Some(mana) => {
+            let own = mana
+                .len()
+                .saturating_sub(option.taps_for_mana_overrides.len());
+            mana[..own].to_vec()
+        }
+        None => vec![option.mana_type],
+    }
+}
+
 fn is_repeated_type_mana_trigger(trigger: &TriggerDefinition) -> bool {
     trigger.execute.as_deref().is_some_and(|execute| {
         matches!(
@@ -5659,7 +5834,20 @@ pub(crate) fn taps_for_mana_aura_bonus_indexed(
     controller: PlayerId,
     sources: &[ObjectId],
 ) -> Vec<(TriggerDefinitionRef, Vec<ManaType>)> {
-    let mut per_aura: Vec<(TriggerDefinitionRef, Vec<ManaType>)> = Vec::new();
+    typed_trigger_bonuses(state, land_id, controller, sources)
+        .into_iter()
+        .map(|(definition_ref, _, choices)| (definition_ref, choices))
+        .collect()
+}
+
+/// [`taps_for_mana_aura_bonus_indexed`] with the triggers themselves.
+fn typed_trigger_bonuses<'a>(
+    state: &'a GameState,
+    land_id: ObjectId,
+    controller: PlayerId,
+    sources: &[ObjectId],
+) -> Vec<(TriggerDefinitionRef, &'a TriggerDefinition, Vec<ManaType>)> {
+    let mut per_aura = Vec::new();
     for &object_id in sources.iter() {
         // Skip the land itself — we're looking for OTHER permanents whose
         // TapsForMana trigger fires when `land_id` is tapped.
@@ -5687,7 +5875,7 @@ pub(crate) fn taps_for_mana_aura_bonus_indexed(
             // `mana_options_from_production` already does this enumeration.
             let choices = mana_options_from_production(state, controller, object_id, produced);
             if !choices.is_empty() {
-                per_aura.push((definition_ref, choices));
+                per_aura.push((definition_ref, trigger, choices));
             }
         }
     }
