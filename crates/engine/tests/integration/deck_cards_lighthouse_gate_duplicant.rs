@@ -17,7 +17,7 @@ use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
     activate, activate_until, cast, mana_pool, pass_until, play_land, power_toughness, reloaded,
-    settle, tap_for_mana, tapped, zone, Answers, Table,
+    settle, settle_until, tap_for_mana, tapped, zone, Answers, Table,
 };
 
 const P2: PlayerId = PlayerId(2);
@@ -246,6 +246,40 @@ fn an_archetype_stops_a_spell_from_giving_its_keyword_for_good() {
     assert_eq!(zone(&runner, archetype), Zone::Hand);
     assert!(hexproof(&runner, bogle), "its own hexproof is back");
     assert!(!hexproof(&runner, bear), "the spell's part never began");
+}
+
+/// "Gain that ability", for an ability that was chosen, gives nothing either, now or later.
+/// Another choice shows that the creature is reached.
+#[test]
+fn an_archetype_stops_a_chosen_keyword_for_good() {
+    for (choice, kind, gained) in [
+        ("First Strike", KeywordKind::FirstStrike, false),
+        ("Vigilance", KeywordKind::Vigilance, true),
+    ] {
+        let mut table = Table::new(2);
+        let archetype = table.battlefield(P0, "Archetype of Courage");
+        let unsummon = table.hand(P0, "Unsummon");
+        table.battlefield(P1, "Angelic Skirmisher");
+        let bear = table.battlefield(P1, "Grizzly Bears");
+        let mut runner = table.start();
+        let mut answers = Answers::default();
+        pass_until(&mut runner, Phase::BeginCombat, &mut answers);
+        settle_until(&mut runner, "NamedChoice", &mut answers);
+        runner
+            .act(GameAction::ChooseOption {
+                choice: choice.to_owned(),
+            })
+            .expect("the ability is chosen");
+        settle(&mut runner, &mut answers);
+        assert_eq!(has(&runner, bear, kind), gained, "{choice}");
+
+        let blue = ManaUnit::new(Blue, ObjectId(0), false, vec![]);
+        runner.state_mut().players[0].mana_pool.add(blue);
+        cast(&mut runner, unsummon, &mut Answers::targeting(&[archetype]));
+        assert_eq!(zone(&runner, archetype), Zone::Hand);
+        assert_eq!(runner.state().phase, Phase::BeginCombat);
+        assert_eq!(has(&runner, bear, kind), gained, "{choice}, later");
+    }
 }
 
 // The Black Gate: "{1}{B}, {T}: Choose a player with the most life or tied for most life. Target
@@ -616,6 +650,66 @@ fn duplicant_follows_the_star_of_the_exiled_card() {
     pass(&mut runner);
     cast(&mut runner, viper, &mut Answers::default());
     assert_eq!(looks(&runner, duplicant), like(4, 4, &types));
+}
+
+/// Dress Down takes the ability away, but its effect has begun with the creature types and goes
+/// on: it still looks at the card in exile, and a star there is still counted. The same for a
+/// copy of Duplicant.
+#[test]
+fn duplicant_keeps_its_looks_when_it_loses_its_abilities() {
+    let soldier = ["Human", "Shapeshifter", "Soldier"];
+    let cases = [
+        // As many as P1 has creatures: three, then two.
+        (
+            "Crusader of Odric",
+            like(3, 3, &soldier),
+            like(2, 2, &soldier),
+        ),
+        (
+            "Craw Wurm",
+            like(6, 4, &["Shapeshifter", "Wurm"]),
+            like(6, 4, &["Shapeshifter", "Wurm"]),
+        ),
+    ];
+    for (name, expected, later) in cases {
+        for copied in [false, true] {
+            let mut table = Table::new(2);
+            let duplicant = table.hand(P0, "Duplicant");
+            let clone = table.hand(P0, "Clone");
+            let dress_down = table.hand(P0, "Dress Down");
+            let bolt = table.hand(P0, "Lightning Bolt");
+            let exiled = table.battlefield(P1, name);
+            let bears = ["Grizzly Bears"; 3].map(|bear| table.battlefield(P1, bear));
+            table.mana(P0, &[(Colorless, 10), (Blue, 2), (Red, 1)]);
+            libraries(&mut table, &[P0, P1]);
+            let mut runner = table.start();
+            let looker = if copied {
+                // The first one exiles nothing.
+                let mut answers = Answers::targeting(&[exiled]);
+                cast(&mut runner, duplicant, &mut answers);
+                let mut answers = Answers {
+                    picks: vec![duplicant],
+                    ..exiling(&[exiled])
+                };
+                cast(&mut runner, clone, &mut answers);
+                clone
+            } else {
+                cast(&mut runner, duplicant, &mut exiling(&[exiled]));
+                duplicant
+            };
+            assert_eq!(zone(&runner, exiled), Zone::Exile);
+            assert_eq!(looks(&runner, looker), expected, "{name}, {copied}");
+
+            cast(&mut runner, dress_down, &mut Answers::default());
+            assert_eq!(zone(&runner, dress_down), Zone::Battlefield);
+            assert_eq!(zone(&runner, looker), Zone::Battlefield, "{name}, {copied}");
+            assert_eq!(looks(&runner, looker), expected, "{name}, {copied}");
+
+            cast(&mut runner, bolt, &mut Answers::targeting(&bears[..1]));
+            assert_eq!(zone(&runner, bears[0]), Zone::Graveyard);
+            assert_eq!(looks(&runner, looker), later, "{name}, {copied}, later");
+        }
+    }
 }
 
 /// Changeling makes the exiled card every creature type.
