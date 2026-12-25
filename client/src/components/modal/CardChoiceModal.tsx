@@ -58,7 +58,6 @@ import {
   SeparatePilesPartitionModal,
 } from "./SeparatePilesModal.tsx";
 import { DungeonChoiceModal, RoomChoiceModal } from "./DungeonChoiceModal.tsx";
-import { QuestionGuard } from "../table/QuestionGuard.tsx";
 import {
   BlockerDamageAssignmentModal,
   DamageAssignmentModal,
@@ -706,7 +705,10 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     ? selectedOrder.length <= data.count
     : selectedOrder.length === data.count;
   const title = searchChoiceTitle(data, t);
-  const subtitle = searchChoiceSubtitle(data, t);
+  // By the cards, not by the count: that is 0 too where X is, above cards that fit.
+  const subtitle = data.cards.length === 0
+    ? t("cardChoice.search.nothingFits")
+    : searchChoiceSubtitle(data, t);
   const confirmLabel =
     selectedOrder.length === 0 && countValid && (data.unopened_library || data.other_zones?.length)
       ? t("cardChoice.search.takeNothing")
@@ -741,8 +743,8 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     }
   }, [countValid, dispatch, selectedOrder]);
 
-  // Looking into the library can't be taken back: it is shuffled afterwards. So it has a button of
-  // its own, which goes away with the question it belongs to and is never the one in focus.
+  // Looking into the library costs its order: it is shuffled afterwards. So it has a button of its
+  // own, which goes away with the question it belongs to and is never the one in focus.
   const openLibrary = data.unopened_library
     ? () => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
     : undefined;
@@ -775,7 +777,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
           return (
             <motion.button
               disabled={!isSelectable}
-              className={`relative shrink-0 rounded-lg transition ${
+              className={`group/searched relative shrink-0 rounded-lg transition ${
                 isSelected
                   ? "z-10 ring-2 ring-emerald-400/80"
                   : isSelectable
@@ -798,7 +800,9 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
                 className={CHOICE_CARD_IMAGE_CLASS}
               />
               {zoneBadge && (
-                <span className="absolute inset-x-1 top-1 mx-auto w-fit rounded-full bg-slate-950/85 px-2 py-0.5 text-xs font-semibold text-slate-100">
+                // Over the picture, just under the name: name, cost, power and toughness stay in view. The tile that
+                // stands in for a missing picture has a longer name there, and nothing at its lower edge.
+                <span className="absolute inset-x-0 top-[12%] group-has-data-without-picture/searched:top-auto group-has-data-without-picture/searched:bottom-0 group-has-data-without-picture/searched:rounded-b-lg bg-slate-950/90 py-0.5 text-center text-[13px] leading-tight font-semibold text-slate-100">
                   {zoneBadge}
                 </span>
               )}
@@ -832,7 +836,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   // zones before it because the instruction alone does not say where the cards
   // come from, and the buttons sit at the end of that line. The filter row
   // stays as it is.
-  const prompt = isCompactHeight ? (
+  return isCompactHeight ? (
     <ChoiceOverlay
       title={t("choiceOverlay.titleWithInstruction", { title, instruction: subtitle })}
       headerActions={
@@ -874,10 +878,6 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
       {body}
     </ChoiceOverlay>
   );
-
-  // The opened library is the next question in the same window: the second click of a double click
-  // must not answer it. The box of the table view has this guard around it already.
-  return surface === "box" ? prompt : <QuestionGuard>{prompt}</QuestionGuard>;
 }
 
 function SearchPartitionModal({

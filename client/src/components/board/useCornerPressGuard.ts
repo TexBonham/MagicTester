@@ -52,7 +52,7 @@ const coveredByFading = (event: PressDown, button: HTMLElement | null) => {
  *   picture of an old button that is still fading out (the offer that slid into its place shows its own words already);
  * - it is the fast second click of a double click, and the first one landed on another action (End turn turns into
  *   Stop passing in the same place, and Attack with None into its confirmation: the second click would act on words
- *   the player had not read).
+ *   the player had not read), or outside the panel, such as on the board under a prompt that has just come up.
  * Any other press acts at once: during the rest of the movement, and whenever no crossfade runs (the panel's first
  * buttons, a change of screen size, no animations). Actions are told apart by `data-corner-press`.
  *
@@ -85,7 +85,7 @@ export function useCornerPressGuard(openQuestion: () => unknown = nothingElse) {
       const began = down.current, previous = clicked.current;
       down.current = null;
       const dropped = (began !== null && (began.early || began.press !== press))
-        || (event.detail > 1 && previous !== null && previous !== press);
+        || (event.detail > 1 && previous !== press);
       if (!dropped) {
         clicked.current = press;
         return;

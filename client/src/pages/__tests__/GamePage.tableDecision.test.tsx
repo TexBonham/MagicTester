@@ -336,6 +336,54 @@ describe("opening the library in the middle of a search", () => {
   });
 });
 
+describe.each(["table", "classic"] as const)("a press that began before the search window was there (%s view)", (view) => {
+  const search = (data: object) => asks({ type: "SearchChoice", data: { player: 0, cards: [70], count: 1, other_zones: ["Graveyard"], ...data } });
+  const CLOSED = search({ unopened_library: { owner: 0 } });
+  const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
+  const MAY = asks({ type: "OptionalEffectChoice", data: { player: 0, source_id: 10, description: "You may search your library and/or graveyard." } });
+  const OPEN = { type: "DecideOptionalEffect", data: { accept: true } };
+  const openLibrary = () => screen.getByRole("button", { name: "Search library too (shuffles it)" });
+  beforeEach(() => act(() => usePreferencesStore.getState().setSoloView(view)));
+
+  it("does not open the library with the second click on a yes", () => {
+    open(MAY);
+    click(screen.getByRole("button", { name: /^Yes/ }), 1);
+    expect(sent()).toEqual([OPEN]);
+    next(CLOSED);
+    click(openLibrary(), 2);
+    expect(sent()).toEqual([OPEN]);
+    click(openLibrary(), 1);
+    expect(sent()).toEqual([OPEN, OPEN]);
+  });
+
+  it("does not open it with the second click of a double click that began elsewhere", () => {
+    open(CLOSED);
+    click(openLibrary(), 2);
+    expect(sent()).toEqual([]);
+  });
+
+  it("does not open it with a key that is still held", () => {
+    open(MAY);
+    next(CLOSED);
+    for (const key of ["Enter", " "]) {
+      const event = createEvent.keyDown(openLibrary(), { key, repeat: true });
+      fireEvent(openLibrary(), event);
+      expect(event.defaultPrevented, key).toBe(true);
+    }
+  });
+
+  it("does not answer the opened library with the click that opened it", () => {
+    open(CLOSED);
+    click(openLibrary(), 1);
+    next(OPENED);
+    const nothing = () => screen.getByRole("button", { name: "Take nothing" });
+    click(nothing(), 2);
+    expect(sent()).toEqual([OPEN]);
+    click(nothing(), 1);
+    expect(sent()).toEqual([OPEN, { type: "SelectCards", data: { cards: [] } }]);
+  });
+});
+
 describe("a key that is held on a button of the box", () => {
   it("presses it once", () => {
     open(PRIORITY);
