@@ -3065,11 +3065,7 @@ fn before_combat_step(
             let ahead = if state.phase.is_combat() {
                 state.phase < step
             } else {
-                state
-                    .extra_phase_resume
-                    .first()
-                    .map_or(state.phase, |unit| unit.anchor)
-                    < Phase::BeginCombat
+                super::turns::own_combat_phase_is_ahead(state)
                     || state
                         .extra_phases
                         .iter()

@@ -18,7 +18,7 @@ use engine::types::format::FormatConfig;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaColor, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -233,6 +233,37 @@ fn a_pacified_creature_can_neither_attack_nor_block() {
     runner.cast(pacifism).target_object(pacified).resolve();
 
     assert_eq!(combat_ready(&runner, P0), attack([free]));
+    drive(&mut runner, &[], settled_in(Phase::PostCombatMain));
+    assert_eq!(combat_ready(&runner, P0), block([free]));
+}
+
+/// An opponent detains one of the viewer's creatures in the viewer's main phase.
+#[test]
+fn a_detained_creature_can_neither_attack_nor_block() {
+    let mut scenario = main_phase();
+    let detained = scenario.add_creature(P0, "Detained", 2, 2).id();
+    let free = scenario.add_creature(P0, "Free", 2, 2).id();
+    let detain = scenario
+        .add_spell_to_hand_from_oracle(P1, "Jailer's Writ", true, "Detain target permanent.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    assert_eq!(combat_ready(&runner, P0), attack([detained, free]));
+
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    runner.cast(detain).target_object(detained).resolve();
+
+    assert!(
+        runner.state().objects[&detained].detained_by.contains(&P1),
+        "the spell detained the creature"
+    );
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    assert_eq!(combat_ready(&runner, P0), attack([free]));
+    drive(&mut runner, &[], asked_to_attack);
+    assert_eq!(combat_ready(&runner, P0), attack([free]));
+    runner
+        .declare_attackers(&[(detained, AttackTarget::Player(P1))])
+        .expect_err("a detained creature can't be declared as an attacker");
     drive(&mut runner, &[], settled_in(Phase::PostCombatMain));
     assert_eq!(combat_ready(&runner, P0), block([free]));
 }
