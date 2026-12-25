@@ -21898,11 +21898,12 @@ fn collect_sorted_auto_tap_source_options(
         state,
     )
     .then(|| {
-        project_auto_tap_output(state, &available, |state, player, option| {
-            if needs_live_output(state, option) {
-                mana_sources::live_mana_output_groups_for_option(state, player, option)
+        let board = super::replacement::indexed_for_many_lookups(state);
+        project_auto_tap_output(&board, &available, |board, player, option| {
+            if needs_live_output(board, option) {
+                mana_sources::live_mana_output_groups_for_option(board, player, option)
             } else {
-                mana_sources::fixed_mana_output_groups_for_option(state, player, option)
+                mana_sources::fixed_mana_output_groups_for_option(board, player, option)
             }
         })
     });

@@ -9578,6 +9578,15 @@ pub(crate) fn produced_mana_replacements_depend_on_the_source_only(state: &GameS
         && !any_production_watching_replacement(state, |repl_def| repl_def.condition.is_some())
 }
 
+/// A copy of the board with its replacement index built, for asking about many
+/// events on one board. Without the index each lookup
+/// ([`find_applicable_replacements`]) walks through every card of the game.
+pub(crate) fn indexed_for_many_lookups(state: &GameState) -> Box<GameState> {
+    let mut board = Box::new(state.clone());
+    prepare_replacement_index_for_pipeline(&mut board);
+    board
+}
+
 /// CR 106.12b + CR 614.1a + CR 616.1f: the type and amount that each mana of
 /// `mana_types`, added by one activation of `source`, has in `player`'s pool.
 /// Read-only: what `mana_payment::produce_mana` would add, told without adding
