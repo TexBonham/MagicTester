@@ -23781,10 +23781,7 @@ fn self_ref_every_land_type_is_cda() {
 #[test]
 fn every_land_type_on_other_lands_needs_the_additive_wording() {
     let bare = parse_static_line("Lands you control are every nonbasic land type.");
-    assert!(bare.is_none_or(|def| !def
-        .modifications
-        .iter()
-        .any(|m| matches!(m, ContinuousModification::AddAllLandTypes { .. }))),);
+    assert_eq!(bare, None);
     let additive =
         parse_static_line("Enchanted land is every land type in addition to its other types.")
             .unwrap();

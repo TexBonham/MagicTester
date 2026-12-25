@@ -13428,11 +13428,15 @@ fn effect_fields_read_filter_population(
         Effect::Dig {
             player,
             filter,
+            conditional_enter_with_counters,
             rest_split_top_count,
             ..
         } => {
             has_filter(player)
                 || has_filter(filter)
+                || conditional_enter_with_counters
+                    .iter()
+                    .any(|(gate, _, _)| has_filter(gate))
                 || rest_split_top_count.as_ref().is_some_and(|quantity| {
                     quantity_expr_counts_population_matching(quantity, leaf)
                 })
@@ -47190,6 +47194,7 @@ mod tests {
             enters_attacking: false,
             source,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         };
@@ -69044,6 +69049,7 @@ mod tests {
                     enters_attacking: false,
                     source: DigSource::Library,
                     enter_with_counters: vec![],
+                    conditional_enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
                 }),
@@ -70392,6 +70398,7 @@ mod tests {
                     enters_attacking: false,
                     source: crate::types::ability::DigSource::Library,
                     enter_with_counters: vec![],
+                    conditional_enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
                 })),
@@ -79278,6 +79285,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -80729,6 +80737,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -86602,6 +86611,7 @@ mod parser_oracle_effect_tests {
                 enters_attacking: false,
                 source: crate::types::ability::DigSource::default(),
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },

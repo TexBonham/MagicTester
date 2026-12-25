@@ -1978,6 +1978,7 @@
       "subtitleUpTo_other": "Seleziona fino a {{count}} carte da mettere {{destination}}",
       "subtitleManaValueUpTo_one": "Seleziona fino a {{count}} carta con valore di mana totale di {{value}} o meno da mettere {{destination}}",
       "subtitleManaValueUpTo_other": "Seleziona fino a {{count}} carte con valore di mana totale di {{value}} o meno da mettere {{destination}}",
+      "subtitleOneOfEachKind": "Seleziona al massimo una carta di ciascuno di questi tipi da mettere {{destination}}: {{kinds}}",
       "destinationTop": "in cima al tuo grimorio",
       "destinationBattlefield": "sul campo di battaglia",
       "destinationHand": "nella tua mano",

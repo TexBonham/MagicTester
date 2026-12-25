@@ -216,15 +216,19 @@ pub fn selection_satisfies_constraint(
             comparator.evaluate(total, *value)
         }
         SearchSelectionConstraint::MatchEachFilter { filters } => {
-            selection_matches_each_filter(state, chosen, filters)
+            selection_matches_each_filter(state, chosen, &filters.iter().collect::<Vec<_>>())
         }
     }
 }
 
-fn selection_matches_each_filter(
+/// Whether each chosen card can fill a printed description of its own ("a black
+/// card, a green card, and a blue card"; "a creature card and/or a land card").
+/// Descriptions may stay unfilled. Shared by searches and by choices from a
+/// looked-at or revealed set.
+pub(super) fn selection_matches_each_filter(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
-    filters: &[TargetFilter],
+    filters: &[&TargetFilter],
 ) -> bool {
     // CR 701.23b: stated-quality search may fail to find some or all cards.
     // A short (or empty) selection is legal as long as every chosen card can
@@ -246,7 +250,7 @@ fn selection_matches_each_filter(
 fn assign_each_chosen_to_distinct_slot(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
-    filters: &[TargetFilter],
+    filters: &[&TargetFilter],
     used: &mut [bool],
     card_idx: usize,
 ) -> bool {
@@ -257,7 +261,7 @@ fn assign_each_chosen_to_distinct_slot(
     let filter_ctx = FilterContext::neutral();
     let card_id = chosen[card_idx];
     (0..filters.len()).any(|slot_idx| {
-        if used[slot_idx] || !matches_target_filter(state, card_id, &filters[slot_idx], &filter_ctx)
+        if used[slot_idx] || !matches_target_filter(state, card_id, filters[slot_idx], &filter_ctx)
         {
             return false;
         }

@@ -707,8 +707,8 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
         ? t("cardChoice.dig.destinationBattlefield")
         : t("cardChoice.dig.destinationHand");
 
-  // The engine validates the kept set's total mana value on submission; the
-  // modal only shows the printed budget.
+  // The engine validates the kept set on submission, its total mana value or
+  // one card of each kind; the modal only shows the printed limit.
   const budget =
     data.constraint?.type === "TotalManaValue" && data.constraint.comparator === "LE"
       ? data.constraint.value
@@ -719,6 +719,11 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
       ? t("cardChoice.dig.subtitleManaValueUpTo", {
         count: data.keep_count,
         value: budget,
+        destination: destLabel,
+      })
+      : data.constraint?.type === "MatchEachFilter"
+      ? t("cardChoice.dig.subtitleOneOfEachKind", {
+        kinds: data.constraint.kinds.map((kind) => kind.words).join(", "),
         destination: destLabel,
       })
       : t("cardChoice.dig.subtitleUpTo", { count: data.keep_count, destination: destLabel })

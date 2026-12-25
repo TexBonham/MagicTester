@@ -5084,14 +5084,23 @@ impl ResolvedAbility {
     }
 
     /// CR 608.2b: an illegally emptied announcement supplies no referents.
-    /// A fresh populated binding supersedes absence; other producer reasons
-    /// retain their existing, operation-specific fallback policies.
+    /// A fresh populated binding supersedes absence. The other reasons why there
+    /// is no referent are in [`Self::parent_target_is_absent`].
     pub(crate) fn has_authoritative_empty_binding(&self) -> bool {
         self.targets.is_empty()
             && matches!(
                 self.parent_target_missing_reason,
                 Some(ParentTargetMissingReason::IllegalAnnouncement { .. })
             )
+    }
+
+    /// CR 608.2b + CR 608.2c + CR 609.3: whether `ParentTarget` ("that card") is
+    /// bound to nothing: an announcement that was illegally emptied, or a card that
+    /// an earlier instruction was to produce and didn't (a look that kept none, an
+    /// empty choice, a failed search). Neither the trigger event nor the source
+    /// stands in for it, now or in a later step.
+    pub(crate) fn parent_target_is_absent(&self) -> bool {
+        self.targets.is_empty() && self.parent_target_missing_reason.is_some()
     }
 
     /// Immediate live children in declaration order; no definition templates.

@@ -2936,6 +2936,7 @@ fn raise_second_dig_keep_choice(
         enter_tapped: pending.enter_tapped,
         enters_attacking: pending.enters_attacking,
         enter_with_counters: pending.enter_with_counters,
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: pending.prior_kept,
         constraint: None,
@@ -6178,6 +6179,7 @@ pub(super) fn handle_resolution_choice(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                card_entry_counters,
                 second_keep,
                 prior_kept,
                 source_id: dig_source_id,
@@ -6499,7 +6501,11 @@ pub(super) fn handle_resolution_choice(
                             // battlefield entry only — a keep routed elsewhere
                             // never carries them (the parser only reads the
                             // tail on battlefield keeps).
-                            request.mods.enter_with_counters = enter_with_counters.clone();
+                            request.mods.enter_with_counters = effects::dig::entry_counters_of(
+                                obj_id,
+                                &enter_with_counters,
+                                &card_entry_counters,
+                            );
                         }
                         request
                     })
@@ -13486,6 +13492,7 @@ pub(crate) fn run_batch_completion(
             enter_tapped,
             enters_attacking,
             enter_with_counters,
+            card_entry_counters,
         } => {
             crate::game::effects::dig::move_mass_put_all_selected(
                 state,
@@ -13496,6 +13503,7 @@ pub(crate) fn run_batch_completion(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                card_entry_counters,
                 events,
             );
             crate::game::zone_pipeline::BatchMoveResult::Done
@@ -17762,6 +17770,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -17854,6 +17863,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -17903,6 +17913,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -18689,6 +18700,7 @@ mod tests {
                     enter_tapped: false,
                     enters_attacking: false,
                     enter_with_counters: vec![],
+                    card_entry_counters: vec![],
                     second_keep: None,
                     prior_kept: vec![],
                     constraint: None,

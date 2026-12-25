@@ -1978,6 +1978,7 @@
       "subtitleUpTo_other": "Wähle bis zu {{count}} Karten, um sie {{destination}} zu legen",
       "subtitleManaValueUpTo_one": "Wähle bis zu {{count}} Karte mit einem Gesamtmanawert von {{value}} oder weniger, um sie {{destination}} zu legen",
       "subtitleManaValueUpTo_other": "Wähle bis zu {{count}} Karten mit einem Gesamtmanawert von {{value}} oder weniger, um sie {{destination}} zu legen",
+      "subtitleOneOfEachKind": "Wähle von jeder dieser Arten höchstens eine Karte, um sie {{destination}} zu legen: {{kinds}}",
       "destinationTop": "oben auf deine Bibliothek",
       "destinationBattlefield": "auf das Schlachtfeld",
       "destinationHand": "auf deine Hand",

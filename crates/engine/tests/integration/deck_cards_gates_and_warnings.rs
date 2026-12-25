@@ -11,6 +11,7 @@ use engine::game::coverage::card_face_coverage;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, P0, P1};
 use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
 use engine::types::confirmed_misparse::ConfirmedMisparses;
 use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
@@ -370,6 +371,35 @@ fn gate_colossus_triggers_only_in_the_graveyard_and_for_your_gates() {
     }
 }
 
+/// "From your graveyard": returned to the battlefield in response, it stays there.
+#[test]
+fn gate_colossus_that_left_the_graveyard_stays_where_it_is() {
+    let mut table = Table::new(2);
+    let colossus = table.add(P0, "Gate Colossus", Zone::Graveyard);
+    let island = table.library(P0, &["Island"]);
+    let gate = table.hand(P0, "Azorius Guildgate");
+    let recovery = table.hand(P0, "Miraculous Recovery");
+    table.mana(P0, &[(White, 5)]);
+    let mut runner = table.start();
+    let card_id = runner.state().objects[&gate].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: gate,
+            card_id,
+        })
+        .expect("the Gate is played");
+    assert_eq!(runner.state().stack.len(), 1, "the trigger waits");
+    let mut answers = Answers {
+        accept: true,
+        ..Answers::targeting(&[colossus])
+    };
+    cast(&mut runner, recovery, &mut answers);
+    assert_eq!(zone(&runner, recovery), Zone::Graveyard);
+    assert_eq!(zone(&runner, colossus), Zone::Battlefield);
+    assert_eq!(power_toughness(&runner, colossus), (9, 9));
+    assert_eq!(library(&runner, P0), island);
+}
+
 #[test]
 fn gate_colossus_costs_less_for_gates_and_small_creatures_cannot_block_it() {
     let mut table = Table::new(2);
@@ -506,6 +536,24 @@ fn syrix_may_be_cast_from_the_graveyard_when_another_phoenix_dies() {
         let left: usize = mana_pool(&runner, P0).values().sum();
         assert_eq!(left, if cast_it { 0 } else { 4 });
     }
+}
+
+/// It must be in the graveyard already when the other Phoenix dies (ruling).
+#[test]
+fn syrix_dying_with_another_phoenix_is_not_cast() {
+    let mut table = Table::new(2);
+    let syrix = table.battlefield(P0, "Syrix, Carrier of the Flame");
+    let phoenix = table.battlefield(P0, "Flamewake Phoenix");
+    let wrath = table.hand(P0, "Day of Judgment");
+    // {2}{W}{W} for the sweeper; {2}{B}{R} for Syrix would be left.
+    table.mana(P0, &[(White, 4), (Red, 3), (Black, 3)]);
+    let mut runner = table.start();
+    let mut answers = Answers::yes();
+    cast(&mut runner, wrath, &mut answers);
+    assert_eq!(zone(&runner, phoenix), Zone::Graveyard);
+    assert_eq!(zone(&runner, syrix), Zone::Graveyard);
+    assert_eq!(answers.asked, []);
+    assert_eq!(mana_pool(&runner, P0).values().sum::<usize>(), 6);
 }
 
 // ------------------------------------------------------ Omnath, Locus of All

@@ -5412,6 +5412,7 @@ impl AdvanceOperands for WaitingFor {
                 enter_tapped: _,
                 enters_attacking: _,
                 enter_with_counters: _,
+                card_entry_counters: _,
                 second_keep: _,
                 prior_kept: _,
                 constraint: _,

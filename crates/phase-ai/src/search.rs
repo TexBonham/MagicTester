@@ -20891,6 +20891,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -20968,6 +20969,7 @@ mod tests {
                 enters_attacking: false,
                 source: engine::types::ability::DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint,
             },
@@ -21026,6 +21028,42 @@ mod tests {
             state.waiting_for,
             WaitingFor::Priority { player: P0 }
         ));
+    }
+
+    /// CR 608.2d: "a creature card and/or an artifact card" from the same three cards. The
+    /// top-N heuristic would keep both creatures; the bot keeps one card of each kind.
+    #[test]
+    fn dig_choice_of_one_card_of_each_kind_answers_from_the_issued_domain() {
+        use engine::types::ability::{TypeFilter, TypedFilter};
+        let one_of_each = engine::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
+            kinds: [
+                (TypeFilter::Creature, "creature card"),
+                (TypeFilter::Artifact, "artifact card"),
+            ]
+            .map(|(kind, words)| engine::types::ability::PrintedKind {
+                filter: TargetFilter::Typed(TypedFilter::new(kind)),
+                words: words.into(),
+            })
+            .to_vec(),
+        };
+        let (mut state, pool) = budget_dig_state(Some(one_of_each));
+        let config = create_config(AiDifficulty::VeryHard, Platform::Native);
+        let action = deterministic_choice(
+            &state,
+            P0,
+            &config,
+            &engine::ai_support::legal_actions(&state),
+            None,
+        )
+        .expect("the AI must answer the keep");
+        let GameAction::SelectCards { cards } = &action else {
+            panic!("expected SelectCards, got {action:?}");
+        };
+        assert_eq!(cards.len(), 2, "{cards:?} of {pool:?}");
+        assert!(cards.contains(&pool[2]), "the artifact is worth keeping");
+        assert!(AiDecisionContract::issue(&state, P0).contains_action(&state, &action));
+        engine::game::engine::apply_as_current(&mut state, action)
+            .expect("the engine must accept one card of each kind");
     }
 
     /// Sibling: without a budget the top-N heuristic is unchanged and keeps
@@ -21181,6 +21219,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -21211,6 +21250,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -23818,6 +23858,7 @@ mod tests {
             enters_attacking: false,
             source: engine::types::ability::DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         });

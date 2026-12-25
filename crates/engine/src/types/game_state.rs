@@ -13281,6 +13281,10 @@ pub enum BatchCompletion {
         /// cards enter with, resolved at apply time.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 122.6 + CR 614.1c: further counters of single cards, as in
+        /// `WaitingFor::DigChoice.card_entry_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
     },
     /// CR 608.2c + CR 616.1: Every selected card of a deterministic mass Dig
     /// has settled. Publish only cards that actually reached `destination`, then
@@ -30560,6 +30564,14 @@ pub enum WaitingFor {
         /// every dig whose keep clause names no counters.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 122.6 + CR 614.1c: further counters that single cards enter the battlefield with
+        /// if they are kept, from `Effect::Dig.conditional_enter_with_counters` ("If that card
+        /// has mana value 3 or less, it enters with three additional +1/+1 counters on it" —
+        /// Turntimber Symbiosis). Which card gets them is settled as the prompt is raised, while
+        /// the card lies in the library: the answer has no `ResolvedAbility` to read the gate
+        /// with. Empty on every dig without such a rider.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
         /// CR 701.20e + CR 608.2c: a pending second keep over the remainder
         /// pile (see [`DigSecondKeepPrompt`]). Carried through the kept
         /// delivery into the `RevealRestPile` completion, which raises the
@@ -60442,6 +60454,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -81508,6 +81521,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,

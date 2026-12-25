@@ -6078,6 +6078,8 @@ fn rw_effect(
             enters_attacking: _,
             source: _,
             enter_with_counters,
+            // Each gate is read on a looked-at card, like `filter`.
+            conditional_enter_with_counters,
             second_keep,
             // The whole-set keep constraint is a fixed printed bound over the
             // looked-at cards (like `filter`); it reads no quantity.
@@ -6096,6 +6098,9 @@ fn rw_effect(
             }
             // Entry-counter counts resolve against game state like `count`.
             for (_counter_type, qty) in enter_with_counters {
+                p.merge(rw_quantity_expr(qty));
+            }
+            for (_gate, _counter_type, qty) in conditional_enter_with_counters {
                 p.merge(rw_quantity_expr(qty));
             }
             if let Some(second) = second_keep {

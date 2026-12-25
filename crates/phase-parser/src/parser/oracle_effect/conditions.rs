@@ -7640,6 +7640,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         rest_order: prev_rest_order,
         reveal: prev_reveal,
         enter_with_counters: prev_enter_with_counters,
+        conditional_enter_with_counters: prev_conditional_enter_with_counters,
         second_keep: prev_second_keep,
         ..
     } = &*prev.effect
@@ -7851,6 +7852,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         // different keep params — entry counters and a second keep ride along
         // from the base branch it replaces.
         enter_with_counters: prev_enter_with_counters.clone(),
+        conditional_enter_with_counters: prev_conditional_enter_with_counters.clone(),
         second_keep: prev_second_keep.clone(),
         constraint: None,
     };

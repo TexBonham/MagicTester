@@ -1021,6 +1021,7 @@ fn a_library_bound_remainder_with_no_split_routes_uniformly() {
         enter_tapped: false,
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,
@@ -1080,6 +1081,7 @@ fn non_splitting_dig_still_auto_routes_its_whole_remainder() {
         enter_tapped: false,
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,
@@ -1165,6 +1167,7 @@ fn cross_player_split_cast_revealing(
         enters_attacking: false,
         source: DigSource::Library,
         enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
         second_keep: None,
         constraint: None,
     });
