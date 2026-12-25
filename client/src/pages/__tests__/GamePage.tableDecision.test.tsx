@@ -314,11 +314,14 @@ describe("a key that is held on a button of the box", () => {
     window.removeEventListener("keydown", heard);
   });
 
-  it("writes on in a text field", () => {
+  it("writes on in a text field, but answers nothing from there", () => {
     open(asks({ type: "NamedChoice", data: { player: 0, choice_type: { NumberRange: { min: 2, max: 9 } }, options: [], source_id: 10, free_entry: { kind: "Number", min: 2, max: 9 } } }));
     const field = within(box()).getByRole("textbox");
     expect(fireEvent.keyDown(field, { key: " ", repeat: true })).toBe(true);
     expect(fireEvent.keyDown(field, { key: "e", repeat: true })).toBe(true);
-    expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false);
+    fireEvent.keyDown(field, { key: "Enter", repeat: true });
+    expect(sent()).toEqual([]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(sent()).toEqual([{ type: "ChooseOption", data: { choice: "2" } }]);
   });
 });
