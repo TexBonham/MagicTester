@@ -26,6 +26,8 @@ jobs:
         include:
           - name: Engine unit tests
             command: cargo test --locked -p phase-engine --lib
+          - name: Parser tests
+            command: cargo test --locked -p phase-parser -p phase-ast --lib
           - name: Engine integration 2
             command: cargo test --locked -p phase-engine --test integration_2
           - name: Engine integration 3
