@@ -29492,6 +29492,10 @@ fn manual_mana_payment_route(
     if !residual_shards.is_empty() && !shards_covered {
         return ManualPaymentRoute::Infeasible;
     }
+    // The activations found pay the shards, and nothing else is owed.
+    if residual_generic == 0 && !super::mana_sources::controls_mana_cost_source(state, player) {
+        return ManualPaymentRoute::Feasible;
+    }
 
     // CR 117.1d + CR 605.3a: Sum the per-permanent feasible mana capacity
     // across the controller's untapped non-excluded battlefield permanents.

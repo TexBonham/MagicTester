@@ -4638,6 +4638,21 @@ fn assign_profiles_to_shards(
     ResidualShardSearch::new(&grouped).min_charge(0, requirements)
 }
 
+/// CR 118.1: whether `player` controls a permanent with a mana ability that costs mana
+/// itself (Prismite, a Signet).
+pub(crate) fn controls_mana_cost_source(state: &GameState, player: PlayerId) -> bool {
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| object.controller == player)
+        .flat_map(|object| object.abilities.iter())
+        .any(|ability| {
+            is_payment_mana_ability(ability)
+                && mana_abilities::mana_sub_cost_of(&ability.cost).is_some()
+        })
+}
+
 /// CR 117.1d + CR 601.2g: Whether residual mana shards could be paid by
 /// activating currently legal mana abilities (non-tap sources like Vivi
 /// Ornitier's {0} combination mana, unrestricted discard mana, etc.).
