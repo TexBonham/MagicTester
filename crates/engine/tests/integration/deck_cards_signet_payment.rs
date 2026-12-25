@@ -1133,6 +1133,15 @@ const SMALL_SPELLS: &[(&str, Cost)] = &[
     ("Glorious Anthem", cost(&[White, White], 1)),
 ];
 
+/// Spells for lands that give one color or another: most need a different one from each.
+const SPELLS_OF_SEVERAL_COLORS: &[(&str, Cost)] = &[
+    ("Watchwolf", cost(&[Green, White], 0)),
+    ("Growth Spiral", cost(&[Green, Blue], 0)),
+    ("Loxodon Smiter", cost(&[Green, White], 1)),
+    ("Angus Mackenzie", cost(&[Green, White, Blue], 0)),
+    ("White Knight", cost(&[White, White], 0)),
+];
+
 /// Spells for boards of five to eight sources.
 const BIG_SPELLS: &[(&str, Cost)] = &[
     ("Serra Angel", cost(&[White, White], 3)),
@@ -1386,8 +1395,14 @@ fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
         (SOURCES, 2, BIG_SPELLS, 8, MANA_REFLECTION),
         (CREATURE_MANA, 3, CREATURES_AND_ONE_INSTANT, 20, NOTHING),
         (PORTALS, 2, SMALL_SPELLS, 20, NOTHING),
-        (LANDS, 1, SMALL_SPELLS, 20, ZENDIKAR_RESURGENT),
-        (LANDS_AND_SIGNETS, 2, SMALL_SPELLS, 12, ZENDIKAR_RESURGENT),
+        (LANDS, 1, SPELLS_OF_SEVERAL_COLORS, 20, ZENDIKAR_RESURGENT),
+        (
+            LANDS_AND_SIGNETS,
+            2,
+            SPELLS_OF_SEVERAL_COLORS,
+            12,
+            ZENDIKAR_RESURGENT,
+        ),
     ] {
         for _ in 0..boards {
             let sources = dice.sources(kinds, smallest);
