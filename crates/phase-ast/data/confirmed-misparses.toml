@@ -2112,7 +2112,6 @@ face = [
   { key = "the caretaker", class = "other", clauses = ["You may cast that card without paying its mana cost."] },
   { key = "the city on the edge of forever", class = "condition_wrong", clauses = ["If you do, you gain 5 life."] },
   { key = "the colossal dreadmaw", class = "missing_effect", clauses = ["You may cast creature cards from your hand as though they were the card Colossal Dreadmaw."] },
-  { key = "the curse of fenric", class = "wrong_player", clauses = ["For each creature destroyed this way, its controller creates a 3/3 green Mutant creature token with deathtouch."] },
   { key = "the dalek emperor", class = "wrong_player", clauses = ["Other Daleks you control have haste.", "At the beginning of combat on your turn, each opponent faces a villainous choice — That player sacrifices a creature of their choice, or you create a 3/3 black Dalek artifact creature token with menace."] },
   { key = "the dawning archaic", class = "missing_effect", clauses = ["If that spell would be put into your graveyard, exile it instead."] },
   { key = "the day of the doctor", class = "dropped_qualifier", clauses = ["Put the rest of those exiled cards on the bottom of your library in a random order."] },
