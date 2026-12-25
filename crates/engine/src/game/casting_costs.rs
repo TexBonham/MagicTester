@@ -21095,7 +21095,9 @@ fn handle_resolution_cast_rejection(
 }
 
 /// CR 106.3 + CR 107.4h: count distinct sources whose units satisfy the
-/// acceptable mana types and any required snow provenance.
+/// acceptable mana types and any required snow provenance, and the ways of tapping
+/// them that do. A Forest with Fertile Ground gives {G} however its second mana is
+/// chosen, and {U} in one way only.
 fn count_available_sources(
     available: &[ManaSourceOption],
     used: &HashSet<ObjectId>,
@@ -21104,8 +21106,9 @@ fn count_available_sources(
     required_supertype: Option<ManaSupertype>,
     output_projection: Option<&AutoTapOutput>,
     payment_context: Option<&PaymentContext<'_>>,
-) -> usize {
+) -> (usize, usize) {
     let mut seen = HashSet::new();
+    let mut ways = 0;
     for opt in available {
         // CR 605.3b: Filter-land combination rows contribute multi-mana
         // atomically. Any color in their combination satisfies the shard.
@@ -21120,9 +21123,10 @@ fn count_available_sources(
             )
         {
             seen.insert(opt.object_id);
+            ways += 1;
         }
     }
-    seen.len()
+    (seen.len(), ways)
 }
 
 /// CR 107.4h: a source option must supply the required snow provenance as
@@ -21292,6 +21296,7 @@ fn record_auto_tap_row_work(
 /// one that would be sacrificed says `reserved_until`.
 #[allow(clippy::too_many_arguments)]
 fn find_least_flexible_source(
+    state: &GameState,
     available: &[ManaSourceOption],
     used: &HashSet<ObjectId>,
     generic_reservations: &HashSet<ObjectId>,
@@ -21305,6 +21310,10 @@ fn find_least_flexible_source(
 ) -> Option<ManaSourceOption> {
     let (acceptable, _, requires_two_or_more_color_source, _, required_supertype) =
         &needs[need_idx];
+    let coverage = |option: &ManaSourceOption| {
+        let units = option_units_for_context(option, payment_context, output_projection);
+        score_combination(&units, needs, assigned).0
+    };
     let mut sacrificed = None;
     for exclude_reserved in [true, false] {
         #[expect(clippy::disallowed_methods, reason = "auto-tap source preference")]
@@ -21337,16 +21346,19 @@ fn find_least_flexible_source(
                     {
                         1
                     }
-                    AutoTapSourceOrder::FullOutput => {
-                        let units =
-                            option_units_for_context(opt, payment_context, output_projection);
-                        score_combination(&units, needs, assigned).0
-                    }
+                    AutoTapSourceOrder::FullOutput => coverage(opt),
                 };
+                // A land that gets more mana from a trigger (Fertile Ground on it,
+                // Mirari's Wake) goes before a source that gives one, and is tapped
+                // for what pays the most.
+                let adds_from_trigger =
+                    is_land(state, opt) && adds_trigger_mana_to_one_of_its_own(opt);
                 (
                     opt.penalty.tier_byte(),
                     std::cmp::Reverse(covered),
+                    !adds_from_trigger,
                     flexibility,
+                    std::cmp::Reverse(if adds_from_trigger { coverage(opt) } else { 0 }),
                 )
             })
             .cloned();
@@ -22892,33 +22904,37 @@ fn project_auto_tap_output<'a>(
 
 /// Use the same scarcity order for the first unit and its bundle leftovers.
 /// CR 107.4f: Non-Phyrexian needs precede life-payable ones; narrower requirements win
-/// ties so an earlier hybrid cannot consume a strict pip's only mana.
+/// ties so an earlier hybrid cannot consume a strict pip's only mana. Then the need that
+/// fewer ways of tapping those sources meet: {U} before {G} for a Forest with Fertile
+/// Ground, which is then tapped for both.
 fn auto_tap_need_priority(
     available: &[ManaSourceOption],
     used: &HashSet<ObjectId>,
     need: &AutoTapNeed,
     output_projection: Option<&AutoTapOutput>,
     payment_context: Option<&PaymentContext<'_>>,
-) -> (bool, usize, usize) {
+) -> AutoTapNeedPriority {
     let (acceptable, _, requires_two_or_more_color_source, is_phyrexian, required_supertype) = need;
-    (
-        *is_phyrexian,
-        count_available_sources(
-            available,
-            used,
-            acceptable,
-            *requires_two_or_more_color_source,
-            *required_supertype,
-            output_projection,
-            payment_context,
-        ),
-        if acceptable.is_empty() {
-            usize::MAX
-        } else {
-            acceptable.len()
-        },
-    )
+    let (sources, ways) = count_available_sources(
+        available,
+        used,
+        acceptable,
+        *requires_two_or_more_color_source,
+        *required_supertype,
+        output_projection,
+        payment_context,
+    );
+    let accepted = if acceptable.is_empty() {
+        usize::MAX
+    } else {
+        acceptable.len()
+    };
+    (*is_phyrexian, sources, accepted, ways)
 }
+
+/// Whether life can pay it, its sources, the mana types it accepts, and the ways of
+/// tapping those sources that meet it: the lowest is met first.
+type AutoTapNeedPriority = (bool, usize, usize, usize);
 
 /// The [`auto_tap_need_priority`] of each of `needs` at one point of a plan.
 /// Needs that ask for the same have the same priority, so a wide cost ({R} a
@@ -22929,8 +22945,8 @@ fn auto_tap_need_priorities<'a>(
     needs: &'a [AutoTapNeed],
     output_projection: Option<&'a AutoTapOutput>,
     payment_context: Option<&'a PaymentContext<'a>>,
-) -> impl FnMut(usize) -> (bool, usize, usize) + 'a {
-    let mut known: Vec<(&AutoTapNeed, (bool, usize, usize))> = Vec::new();
+) -> impl FnMut(usize) -> AutoTapNeedPriority + 'a {
+    let mut known: Vec<(&AutoTapNeed, AutoTapNeedPriority)> = Vec::new();
     move |index| {
         let need = &needs[index];
         if let Some(&(_, priority)) = known.iter().find(|&&(other, _)| other == need) {
@@ -23129,6 +23145,19 @@ fn makes_several_mana_itself(option: &ManaSourceOption) -> bool {
         .atomic_combination
         .as_ref()
         .is_some_and(|mana| mana.len() > option.taps_for_mana_overrides.len() + 1)
+}
+
+/// CR 106.12a: whether the row's own ability makes one mana and triggered mana
+/// abilities add more.
+fn adds_trigger_mana_to_one_of_its_own(option: &ManaSourceOption) -> bool {
+    option.atomic_combination.is_some() && !makes_several_mana_itself(option)
+}
+
+fn is_land(state: &GameState, option: &ManaSourceOption) -> bool {
+    state
+        .objects
+        .get(&option.object_id)
+        .is_some_and(|object| object.card_types.core_types.contains(&CoreType::Land))
 }
 
 // CR 106.3: a flexible color choice remains flexible when an Aura adds a
@@ -23561,6 +23590,7 @@ fn plan_auto_tap_rows_with_bundle_order(
         let Some(idx) = best_idx else { break };
         let (_, two_generic_fallback, _, _, _) = &needs[idx];
         if let Some(option) = find_least_flexible_source(
+            state,
             available,
             &used_sources,
             &generic_reservations,
@@ -27618,7 +27648,8 @@ mod tests {
                 needs[0].4,
                 Some(&output),
                 Some(&context)
-            ),
+            )
+            .0,
             1
         );
         let plan = plan_auto_tap_rows(
@@ -27846,14 +27877,37 @@ mod tests {
                 Some(&output),
                 BundleNeedOrder::Scarcity,
             );
-            assert_eq!(assigned, vec![with_fertile]);
-            assert_eq!(selected.len(), usize::from(with_fertile));
-            assert_eq!(used.contains(&wastes), with_fertile);
-            // CR 118.10: only the sole qualified Aura unit is assigned to Z;
-            // every other actual unit is surplus once, including fixed G/G.
-            assert_eq!(surplus, if with_fertile { units.len() - 1 } else { 0 });
+            // The first pass takes sources in the order of the board. A land that
+            // makes one mana itself and gets the rest from triggers is left to the
+            // pass that looks at the scarcest color first, since what it is tapped
+            // for depends on what the others can give.
+            assert_eq!(assigned, vec![false]);
+            assert!(selected.is_empty());
+            assert!(used.is_empty());
+            assert_eq!(surplus, 0);
             if with_fertile {
-                assert_eq!(selected[0], *row);
+                // CR 118.10: only the sole qualified Aura unit is assigned to Z;
+                // every other actual unit is surplus once, including fixed G/G. So
+                // the Wastes alone pays that many generic mana beside Z, and no more.
+                let spare = units.len() as u32 - 1;
+                for (generic, covered) in [(1, true), (spare, true), (spare + 1, false)] {
+                    let cost = ManaCost::Cost {
+                        shards: shards.clone(),
+                        generic,
+                    };
+                    let plan = plan_auto_tap_rows(
+                        runner.state(),
+                        &mana_trigger_sources,
+                        &available,
+                        &AutoTapRequirements::new(&cost, None).unwrap(),
+                        Some(&context),
+                        AutoTapFunding::Conservative,
+                        Some(&output),
+                    );
+                    assert_eq!(plan.covers_cost, covered, "{generic} generic mana");
+                    let tapped: Vec<_> = plan.to_tap.iter().map(|row| row.object_id).collect();
+                    assert_eq!(tapped, [wastes], "{generic} generic mana");
+                }
             }
         }
 

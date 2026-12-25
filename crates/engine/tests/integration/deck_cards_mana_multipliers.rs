@@ -16,9 +16,11 @@
 
 use engine::ai_support::legal_actions;
 use engine::database::card_db::CardDatabase;
+use engine::game::effects::attach::attach_to;
 use engine::game::preview::preview_auto_payment_sources;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::zones::move_to_zone;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -37,7 +39,8 @@ struct Paid {
 }
 
 /// `spell` in hand, `others` and `sources` on the battlefield, and the action that
-/// casts the spell with automatic payment.
+/// casts the spell with automatic payment. A source's name with a plus is a permanent
+/// and the Aura on it.
 fn board(
     db: &CardDatabase,
     others: &[&'static str],
@@ -59,17 +62,26 @@ fn board_in(
     for name in others {
         scenario.add_real_card(P0, name, Zone::Battlefield, db);
     }
+    let mut attached = Vec::new();
     let sources = sources
         .iter()
-        .map(|&name| {
-            (
-                scenario.add_real_card(P0, name, Zone::Battlefield, db),
-                name,
-            )
+        .map(|&entry| {
+            let (permanent, aura) = entry
+                .split_once('+')
+                .map_or((entry, None), |(permanent, aura)| (permanent, Some(aura)));
+            let source = scenario.add_real_card(P0, permanent, Zone::Battlefield, db);
+            if let Some(aura) = aura {
+                attached.push((scenario.add_real_card(P0, aura, Zone::Hand, db), source));
+            }
+            (source, entry)
         })
         .collect();
     let spell = scenario.add_real_card(P0, spell, Zone::Hand, db);
-    let runner = scenario.build();
+    let mut runner = scenario.build();
+    for (aura, permanent) in attached {
+        move_to_zone(runner.state_mut(), aura, Zone::Battlefield, &mut Vec::new());
+        attach_to(runner.state_mut(), aura, permanent);
+    }
     let action = GameAction::CastSpell {
         object_id: spell,
         card_id: runner.state().objects[&spell].card_id,
@@ -323,6 +335,32 @@ fn a_land_that_adds_a_second_mana_gives_the_color_that_the_others_lack() {
             let tapped = sources.to_vec();
             assert_eq!(paid, Paid { tapped, floating }, "{spell} beside {others:?}");
         }
+    }
+}
+
+/// Fertile Ground: "Whenever enchanted land is tapped for mana, its controller adds an
+/// additional one mana of any color." The color is the one that no other source gives.
+#[test]
+fn the_color_that_an_aura_adds_is_the_one_that_the_others_lack() {
+    // {G}{W}{U}: a Pilgrim gives {W} only, so the Aura's mana has to be {U}.
+    for (others, sources, floating) in [
+        (
+            &[][..],
+            &["Avacyn's Pilgrim", "Forest+Fertile Ground"][..],
+            0,
+        ),
+        (
+            &["Mirari's Wake"],
+            &["Avacyn's Pilgrim", "Forest+Fertile Ground"],
+            1,
+        ),
+        (&["Mirari's Wake"], &["Plains", "Forest+Fertile Ground"], 2),
+    ] {
+        let Some(paid) = cast(others, sources, "Angus Mackenzie") else {
+            return;
+        };
+        let tapped = sources.to_vec();
+        assert_eq!(paid, Paid { tapped, floating }, "beside {others:?}");
     }
 }
 
