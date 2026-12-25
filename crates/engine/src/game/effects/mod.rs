@@ -13898,9 +13898,11 @@ fn choice_type_reads_filter_population(
         ChoiceType::Keyword { options, count: _ } => options
             .iter()
             .any(|keyword| keyword_reads_filter_population(keyword, leaf)),
-        ChoiceType::Opponent { restriction, .. } => restriction
-            .as_deref()
-            .is_some_and(|player| filter::player_filter_operands_contain(player, leaf)),
+        ChoiceType::Opponent { restriction, .. } | ChoiceType::Player { restriction, .. } => {
+            restriction
+                .as_deref()
+                .is_some_and(|player| filter::player_filter_operands_contain(player, leaf))
+        }
         ChoiceType::CreatureType { .. }
         | ChoiceType::Color { .. }
         | ChoiceType::OddOrEven
@@ -13912,7 +13914,6 @@ fn choice_type_reads_filter_population(
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
-        | ChoiceType::Player { .. }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
@@ -14886,6 +14887,9 @@ fn continuous_modification_reads_filter_population(
         ContinuousModification::AddDynamicKeyword { value, .. } => has_quantity(value),
         ContinuousModification::AddStaticMode { mode } => has_static_mode(mode),
         ContinuousModification::AddCounterOnEnter { count, .. } => has_quantity(count),
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            filter::characteristic_source_operands_contain(source, leaf)
+        }
         // Nested definitions (`CopyValues`, the grants) are the caller's walk;
         // every other modification carries no filter, keyword, mode or quantity.
         ContinuousModification::CopyValues { .. }

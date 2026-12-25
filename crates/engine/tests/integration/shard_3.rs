@@ -29,6 +29,7 @@ mod debug_create_intrinsic_counters;
 mod debug_modify_pt_counters;
 mod deck_cards_gates_and_warnings;
 mod deck_cards_its_controller;
+mod deck_cards_lighthouse_gate_duplicant;
 mod deck_cards_looks;
 mod deck_cards_mana_multipliers;
 mod deck_cards_signet_payment;

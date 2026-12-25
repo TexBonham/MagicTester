@@ -13521,6 +13521,16 @@ fn parse_most_property_player_predicate(
     relation: PlayerRelation,
 ) -> OracleResult<'_, PlayerFilter> {
     let (rest, property) = parse_most_property_tail(input)?;
+    // "... or tied for most life" (The Black Gate) spells out what the leader
+    // filter's `>=` says already; it only has to name the same property.
+    let (rest, _) = opt(verify(
+        preceded(
+            tag(" or tied for most "),
+            nom_quantity::parse_player_property_keyword,
+        ),
+        |tied| *tied == property,
+    ))
+    .parse(rest)?;
     let filter = nom_quantity::player_property_leader_filter(property, relation)
         .ok_or_else(|| oracle_err(input))?;
     Ok((rest, filter))
@@ -13610,7 +13620,13 @@ pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> 
             None => (i, PlayerChoiceDistinctness::Independent),
         };
         let (i, _) = tag::<_, _, OracleError<'_>>("player").parse(i)?;
-        Ok::<_, nom::Err<OracleError<'_>>>((i, ChoiceType::Player { distinctness }))
+        Ok::<_, nom::Err<OracleError<'_>>>((
+            i,
+            ChoiceType::Player {
+                restriction: None,
+                distinctness,
+            },
+        ))
     };
     // CR 608.2c + CR 608.2d: "a different player/opponent" — the second
     // distinctness signal beside the ordinal. Tried first (more specific).
@@ -13739,6 +13755,19 @@ fn try_parse_choose_player_to_verb(
                     None => after_player,
                 }
             }
+        }
+    } else if let ChoiceType::Player { restriction, .. } = &mut choice_type {
+        // CR 608.2d: "choose a player with the most life or tied for most life".
+        match preceded(tag(" "), |input| {
+            parse_most_property_player_predicate(input, PlayerRelation::All)
+        })
+        .parse(after_player)
+        {
+            Ok((rest, filter)) => {
+                *restriction = Some(Box::new(filter));
+                rest
+            }
+            Err(_) => after_player,
         }
     } else {
         after_player
@@ -71660,7 +71689,10 @@ mod choose_different_player_tests {
         let mut cursor = gluntch.triggers[0].execute.as_deref();
         while let Some(node) = cursor {
             if let Effect::Choose {
-                choice_type: ChoiceType::Player { distinctness: d },
+                choice_type:
+                    ChoiceType::Player {
+                        distinctness: d, ..
+                    },
                 ..
             } = &*node.effect
             {
@@ -71690,7 +71722,8 @@ mod choose_different_player_tests {
             &*node.effect,
             Effect::Choose {
                 choice_type: ChoiceType::Player {
-                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
+                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
+                    ..
                 } | ChoiceType::Opponent {
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
                     ..

@@ -3469,6 +3469,10 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         ChoiceType::Opponent {
             restriction,
             distinctness: _,
+        }
+        | ChoiceType::Player {
+            restriction,
+            distinctness: _,
         } => restriction
             .as_deref()
             .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),
@@ -3491,7 +3495,6 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
-        | ChoiceType::Player { distinctness: _ }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
@@ -3585,7 +3588,8 @@ fn scan_property_aggregate_source(source: &CardTypeSetSource, mode: ScanMode) ->
                 CardTypeSetSource::Zone { zone: _, scope } => {
                     Axes::CONSERVATIVE.or(scan_count_scope(scope))
                 }
-                CardTypeSetSource::ExiledBySource => Axes::CONSERVATIVE,
+                CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. } => Axes::CONSERVATIVE,
                 CardTypeSetSource::AnyOf { .. } => Axes::NONE,
             }
             .detached());
@@ -4564,6 +4568,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             // filter cannot narrow a conservative verdict.
             population @ (crate::types::ability::CardTypeSetSource::Zone { .. }
             | crate::types::ability::CardTypeSetSource::ExiledBySource
+            | crate::types::ability::CardTypeSetSource::LastExiledBySource {
+                ..
+            }
             | crate::types::ability::CardTypeSetSource::TrackedSet { .. }
             | crate::types::ability::CardTypeSetSource::TurnJournal { .. }
             | crate::types::ability::CardTypeSetSource::AnyOf { .. }) => {
@@ -9388,6 +9395,10 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             counter_type: _,
             if_type: _,
         } => scan_quantity_expr(count, mode),
+        // CR 607.2a: reads the population its types are taken from.
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            scan_property_aggregate_source(source, mode)
+        }
         // descend the granted keyword (routes through the same authority)
         ContinuousModification::AddKeyword { keyword }
         | ContinuousModification::RemoveKeyword { keyword } => scan_keyword(keyword, mode),

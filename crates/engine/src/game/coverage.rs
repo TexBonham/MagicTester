@@ -2087,6 +2087,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 )
             }
             CardTypeSetSource::ExiledBySource
+            | CardTypeSetSource::LastExiledBySource { .. }
             | CardTypeSetSource::Objects { .. }
             // A member filter renders through the bounded population
             // renderer below, which names the restriction.
@@ -3108,6 +3109,13 @@ fn fmt_characteristic_population(source: &CardTypeSetSource) -> String {
             format!("cards in {} {}", fmt_count_scope(scope), fmt_zone_ref(zone))
         }
         CardTypeSetSource::ExiledBySource => "cards exiled with source".into(),
+        CardTypeSetSource::LastExiledBySource { card_types } if card_types.is_empty() => {
+            "last card exiled with source".into()
+        }
+        CardTypeSetSource::LastExiledBySource { card_types } => {
+            let types: Vec<_> = card_types.iter().map(fmt_type_filter).collect();
+            format!("last {} card exiled with source", types.join(" or "))
+        }
         CardTypeSetSource::Objects { filter } => fmt_target(filter),
         CardTypeSetSource::TrackedSet {
             caused_by, filter, ..
@@ -6192,6 +6200,12 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
             format!("derived-cost keyword {kind:?}")
         }
         ContinuousModification::AddAllCreatureTypes => "all creature types".into(),
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            format!(
+                "creature types of {}",
+                fmt_characteristic_population(source)
+            )
+        }
         ContinuousModification::AddAllBasicLandTypes => "all basic land types".into(),
         ContinuousModification::AddAllLandTypes { set } => match set {
             crate::types::card_type::LandTypeSet::Every => "all land types".into(),

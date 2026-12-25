@@ -4499,6 +4499,22 @@ fn parse_cards_prefixed_source(input: &str) -> OracleResult<'_, CardTypeSetSourc
     .parse(input)
 }
 
+/// CR 607.2a + CR 109.2a: "the last [<card type>] card exiled with ~" as the population of
+/// that one card (Duplicant).
+pub(crate) fn parse_last_card_exiled_with_source(
+    input: &str,
+) -> OracleResult<'_, CardTypeSetSource> {
+    let (rest, type_text) =
+        preceded(tag("the last "), take_until("card exiled with ")).parse(input)?;
+    let card_types = super::condition::parse_zone_card_type_text(type_text);
+    // A type word that isn't understood must not widen the reference to any card.
+    if card_types.is_empty() != type_text.is_empty() {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = preceded(tag("card exiled with "), parse_exile_link_self_ref).parse(rest)?;
+    Ok((rest, CardTypeSetSource::LastExiledBySource { card_types }))
+}
+
 /// CR 607.2a: the self-reference naming the exile link ("~", "it", "this X").
 fn parse_exile_link_self_ref(input: &str) -> OracleResult<'_, &str> {
     alt((

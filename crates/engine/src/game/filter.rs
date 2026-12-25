@@ -22,15 +22,16 @@ use crate::game::quantity::{
 use crate::game::targeting::{DeclaredSlotBinding, SlotReferent};
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    filter_contains, filter_grammar_any, filter_prop_grammar_any, player_filter_grammar_any,
-    quantity_expr_grammar_any, quantity_ref_grammar_any, rewrite_filter_prop, rewrite_filter_props,
-    rewrite_player_filter_props, rewrite_quantity_expr_filter_props, AbilityCondition,
-    AttachmentKind, AttachmentReferent, AttackerBlockStatus, BlockPairDirection, CardTypeSetSource,
-    CastManaSpentMetric, ChoiceValue, ChosenAttribute, ChosenColorBy, ChosenCreatureTypeBy,
-    CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, TargetFilter, TargetRef, TypeFilter, TypedFilter,
+    card_type_set_source_grammar_any, filter_contains, filter_grammar_any, filter_prop_grammar_any,
+    player_filter_grammar_any, quantity_expr_grammar_any, quantity_ref_grammar_any,
+    rewrite_filter_prop, rewrite_filter_props, rewrite_player_filter_props,
+    rewrite_quantity_expr_filter_props, AbilityCondition, AttachmentKind, AttachmentReferent,
+    AttackerBlockStatus, BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue,
+    ChosenAttribute, ChosenColorBy, ChosenCreatureTypeBy, CombatRelation, CombatRelationSubject,
+    ContinuousModification, ControllerRef, CountScope, CrewRelation, FilterGrammarNode, FilterProp,
+    Parity, ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
+    TargetRef, TypeFilter, TypedFilter,
 };
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, Supertype};
@@ -3099,6 +3100,14 @@ pub(crate) fn quantity_ref_operands_contain(
     quantity_ref_grammar_any(qty, &|node| operand_leaf(node, leaf))
 }
 
+/// [`quantity_ref_operands_contain`] for a population on its own.
+pub(crate) fn characteristic_source_operands_contain(
+    source: &CardTypeSetSource,
+    leaf: &dyn Fn(&TargetFilter) -> bool,
+) -> bool {
+    card_type_set_source_grammar_any(source, &|node| operand_leaf(node, leaf))
+}
+
 /// The operand-closed entries' visitor: a `TargetFilter` node is tested
 /// against `leaf`; a `FilterProp` or `PlayerFilter` node is only a step of the
 /// walk.
@@ -4023,7 +4032,9 @@ fn card_type_set_source_contains_input(
                         slot_context,
                     )
             }),
-            CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
+            CardTypeSetSource::Zone { .. }
+            | CardTypeSetSource::ExiledBySource
+            | CardTypeSetSource::LastExiledBySource { .. } => false,
             // CR 608.2c + CR 115.1: a targeted-objects population's predicate
             // reachability is the reachability of its canonical slot filter —
             // routed through the single `targeted_objects_filter` authority.
@@ -4146,6 +4157,46 @@ pub(crate) fn reanchor_filter_to_holder(filter: &mut TargetFilter, holder: Playe
                 *prop = FilterProp::Owned {
                     controller: ControllerRef::SpecificPlayer { id: holder },
                 };
+            }
+        },
+        &mut |_| {},
+        &mut complete,
+        false,
+        None,
+    );
+    if complete {
+        *filter = rewritten;
+    }
+    complete
+}
+
+/// CR 608.2c: names the players that this resolution has chosen (`chosen_players`) in a
+/// filter that outlives it: "creatures that player controls" after "choose a player" (The
+/// Black Gate) is read in combat, when nothing is resolving any more. Bound leaves:
+/// `Typed.controller` and `Owned` with a `ChosenPlayer { index }`; an index that nobody was
+/// chosen for stays, and matches nothing. Transactional like [`reanchor_filter_to_holder`].
+pub(crate) fn bind_chosen_players(filter: &mut TargetFilter, chosen_players: &[PlayerId]) -> bool {
+    let bind = |controller: &mut ControllerRef| {
+        if let ControllerRef::ChosenPlayer { index } = *controller {
+            if let Some(&id) = chosen_players.get(usize::from(index)) {
+                *controller = ControllerRef::SpecificPlayer { id };
+            }
+        }
+    };
+    let mut rewritten = filter.clone();
+    let mut complete = true;
+    rewrite_filter_props::<ResolvedAbility>(
+        &mut rewritten,
+        &mut |node, _, _| {
+            if let TargetFilter::Typed(typed) = node {
+                if let Some(controller) = typed.controller.as_mut() {
+                    bind(controller);
+                }
+            }
+        },
+        &mut |prop| {
+            if let FilterProp::Owned { controller } = prop {
+                bind(controller);
             }
         },
         &mut |_| {},
@@ -10383,7 +10434,7 @@ fn object_matches_subtype(obj: &GameObject, subtype: &str, all_creature_types: &
             .any(|known| known.eq_ignore_ascii_case(subtype))
 }
 
-fn object_creature_subtypes<'a>(
+pub(super) fn object_creature_subtypes<'a>(
     obj: &'a GameObject,
     all_creature_types: &'a [String],
 ) -> impl Iterator<Item = &'a String> {
@@ -26308,6 +26359,40 @@ mod tests {
         let before = other.clone();
         assert!(bind_declaring_owner_authority(&mut other, PlayerId(0)));
         assert_eq!(other, before, "a complete unrelated owner stays untouched");
+    }
+
+    /// CR 608.2c: each chosen player is named at any depth; an index that nobody was
+    /// chosen for, and every other reference, stays.
+    #[test]
+    fn bind_chosen_players_names_the_chosen_players_only() {
+        let chosen = |index| ControllerRef::ChosenPlayer { index };
+        let typed =
+            |controller| TargetFilter::Typed(TypedFilter::creature().controller(controller));
+        let filter = |[first, second, third, owner]: [ControllerRef; 4]| TargetFilter::Or {
+            filters: vec![
+                typed(first),
+                TargetFilter::Not {
+                    filter: Box::new(typed(second)),
+                },
+                typed(third),
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .properties(vec![FilterProp::Owned { controller: owner }]),
+                ),
+            ],
+        };
+        let player = |id| ControllerRef::SpecificPlayer { id: PlayerId(id) };
+        let mut bound = filter([chosen(0), chosen(1), ControllerRef::You, chosen(1)]);
+        assert!(bind_chosen_players(&mut bound, &[PlayerId(2)]));
+        assert_eq!(
+            bound,
+            filter([player(2), chosen(1), ControllerRef::You, chosen(1)])
+        );
+        assert!(bind_chosen_players(&mut bound, &[PlayerId(2), PlayerId(1)]));
+        assert_eq!(
+            bound,
+            filter([player(2), player(1), ControllerRef::You, player(1)])
+        );
     }
 
     /// M10: boon holder re-anchoring reuses the shared traversal seam, so

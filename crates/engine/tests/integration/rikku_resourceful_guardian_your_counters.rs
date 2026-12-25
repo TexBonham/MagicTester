@@ -10,7 +10,10 @@ use engine::game::combat::{
 use engine::game::functioning_abilities::static_kind_present;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::{ChoiceType, TargetFilter, TargetRef};
+use engine::types::ability::{
+    AggregateFunction, ChoiceType, Comparator, PlayerChoiceDistinctness, PlayerFilter,
+    PlayerRelation, PlayerScope, QuantityExpr, QuantityRef, TargetFilter, TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
@@ -436,7 +439,28 @@ fn black_gate_choice_preserves_the_activators_blocker() {
         );
     };
     assert_eq!(*player, P0);
-    assert_eq!(*choice_type, ChoiceType::player());
+    // "Choose a player with the most life or tied for most life."
+    assert_eq!(
+        *choice_type,
+        ChoiceType::Player {
+            restriction: Some(Box::new(PlayerFilter::PlayerAttribute {
+                relation: PlayerRelation::All,
+                attr: Box::new(QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                }),
+                comparator: Comparator::GE,
+                value: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal {
+                        player: PlayerScope::AllPlayers {
+                            aggregate: AggregateFunction::Max,
+                            exclude: None,
+                        },
+                    },
+                }),
+            })),
+            distinctness: PlayerChoiceDistinctness::Independent,
+        }
+    );
     assert_eq!(options, &["0", "1", "2"]);
     runner
         .act(GameAction::ChooseOption {

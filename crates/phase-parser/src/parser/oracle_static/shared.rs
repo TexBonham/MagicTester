@@ -1069,6 +1069,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
@@ -3501,22 +3502,20 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     defs
 }
 
-/// CR 613.1f / CR 702: "... can't have or gain [keyword]" (Theros Archetype cycle,
-/// Arcane Lighthouse) both strips the keyword now — a `RemoveKeyword` continuous
+/// CR 613.1f / CR 702: "... can't have or gain [keyword]" (Theros Archetype cycle)
+/// both strips the keyword now — a `RemoveKeyword` continuous
 /// modification on the base `Continuous` static — AND denies it going forward, so a
 /// concurrent anthem can't grant it back. The forward denial is a Layer 6
 /// `StaticMode::CantHaveKeyword` static (enforced by `apply_cant_have_keyword_denials`
 /// in `layers.rs`). Emit it as a sibling of the continuous static, reusing that
 /// static's `affected`/`condition` so it covers exactly the same objects.
 fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>) {
-    // Identify the SPECIFIC keyword the line denies, parsed from the clause
-    // "... can't have or gain [keyword]" / "... can't have [keyword]". Keying the
-    // emission off any `RemoveKeyword` alone would mis-target a line that removes
-    // one keyword but denies a different one ("lose flying ... can't have or gain
-    // trample"); the denied keyword must come from the can't-have clause itself.
-    let Some(denied) = parse_cant_have_or_gain_keyword(&text.to_lowercase()) else {
-        return;
-    };
+    // Identify the SPECIFIC keywords the line denies, parsed from the clause
+    // "... can't have [or gain] [keywords]". Keying the emission off any
+    // `RemoveKeyword` alone would mis-target a line that removes one keyword but
+    // denies a different one ("lose flying ... can't have or gain trample"); the
+    // denied keywords must come from the can't-have clause itself.
+    let denied = parse_denied_keywords(&text.to_lowercase());
     let mut siblings: Vec<StaticDefinition> = Vec::new();
     for def in defs.iter() {
         if !matches!(def.mode, StaticMode::Continuous) {
@@ -3524,35 +3523,40 @@ fn append_cant_have_keyword_denials(text: &str, defs: &mut Vec<StaticDefinition>
         }
         // Reuse the affected/condition scope of the continuous static that strips
         // the denied keyword now, so the forward denial covers identical objects.
-        let strips_denied = def.modifications.iter().any(|m| {
-            matches!(m, ContinuousModification::RemoveKeyword { keyword } if *keyword == denied)
-        });
-        if strips_denied {
-            siblings.push(StaticDefinition {
-                mode: StaticMode::CantHaveKeyword {
-                    keyword: denied.clone(),
-                },
-                modifications: Vec::new(),
-                ..def.clone()
-            });
-        }
+        siblings.extend(
+            denied
+                .iter()
+                .filter(|&denied| {
+                    def.modifications.iter().any(|m| {
+                        matches!(m, ContinuousModification::RemoveKeyword { keyword } if keyword == denied)
+                    })
+                })
+                .map(|keyword| StaticDefinition {
+                    mode: StaticMode::CantHaveKeyword {
+                        keyword: keyword.clone(),
+                    },
+                    modifications: Vec::new(),
+                    ..def.clone()
+                }),
+        );
     }
     defs.extend(siblings);
 }
 
-/// Extract the keyword denied by a "... can't have or gain [keyword]" /
-/// "... can't have [keyword]" clause from the already-lowercased line, using the
-/// canonical keyword combinator rather than coincidentally matching a removal.
-fn parse_cant_have_or_gain_keyword(lower: &str) -> Option<Keyword> {
-    let tail =
-        if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have or gain ") {
-            after
-        } else if let Ok((_, (_, after))) = nom_primitives::split_once_on(lower, "can't have ") {
-            after
-        } else {
-            return None;
-        };
-    crate::parser::oracle_keyword::parse_granted_keyword_fragment(tail.trim().trim_end_matches('.'))
+/// CR 613.1f: the keywords that a "... can't have [or gain] <keyword>[, <keyword>]* or <keyword>"
+/// clause of the already-lowercased text denies (the Theros Archetypes, Arcane Lighthouse), or none.
+pub(crate) fn parse_denied_keywords(lower: &str) -> Vec<Keyword> {
+    fn denial(input: &str) -> OracleResult<'_, Vec<Keyword>> {
+        preceded(
+            (tag("can't have "), opt(tag("or gain "))),
+            separated_list1(
+                alt((tag(", or "), tag(" or "), tag(", "))),
+                nom_primitives::parse_named_keyword,
+            ),
+        )
+        .parse(input)
+    }
+    nom_primitives::scan_at_word_boundaries(lower, denial).unwrap_or_default()
 }
 
 pub(crate) fn push_or_filter_branch(filters: &mut Vec<TargetFilter>, filter: TargetFilter) {

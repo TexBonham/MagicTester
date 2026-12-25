@@ -710,6 +710,21 @@ fn visit_characteristic_leaf<'s>(
                 }
             }
         }
+        // CR 607.2a: the pile is in the order of the exiles.
+        CardTypeSetSource::LastExiledBySource { card_types } => {
+            let last = linked_exile_for_context(state, &ctx)
+                .into_iter()
+                .rev()
+                .filter_map(|linked| state.objects.get(&linked.exiled_id))
+                .find(|card| matches_zone_card_filter(state, card, card_types, None, filter_ctx));
+            if let Some(card) = last {
+                visit(
+                    CharacteristicMember::Object(card.id),
+                    CharacteristicView::Object(card),
+                    false,
+                );
+            }
+        }
         // The shared object-population authority preserves explicit zones,
         // boolean branch defaults, LastZoneChanged/TrackedSet populations, and
         // the triggering-object exclusion. Property aggregates must enumerate
@@ -1047,6 +1062,49 @@ fn visit_characteristic_source<'s>(
             visit,
         );
     });
+}
+
+/// CR 205.3m: every creature type that a member of `source` has, each once, in the order of
+/// the members. A card with changeling has all of them in every zone (CR 702.73a).
+pub(crate) fn creature_types_among(
+    state: &GameState,
+    source: &CardTypeSetSource,
+    controller: PlayerId,
+    source_id: ObjectId,
+) -> Vec<String> {
+    let mut types: Vec<String> = Vec::new();
+    visit_characteristic_source(
+        state,
+        source,
+        QuantityContext::new(source_id),
+        CharacteristicFilterContexts {
+            base: &FilterContext::from_source_with_controller(source_id, controller),
+            scoped_owned_exile: None,
+        },
+        controller,
+        controller,
+        &mut |_, view, _| {
+            let mut add = |subtype: &String| {
+                if !types.contains(subtype) {
+                    types.push(subtype.clone());
+                }
+            };
+            match view {
+                CharacteristicView::Object(object) => {
+                    super::filter::object_creature_subtypes(object, &state.all_creature_types)
+                        .for_each(add);
+                }
+                CharacteristicView::Lki(_)
+                | CharacteristicView::AttackDeclaration(_)
+                | CharacteristicView::SpellRecord(_) => view
+                    .subtypes()
+                    .iter()
+                    .filter(|subtype| state.all_creature_types.contains(subtype))
+                    .for_each(&mut add),
+            }
+        },
+    );
+    types
 }
 
 fn filter_binds_owned_you(filter: &TargetFilter) -> bool {
@@ -2789,6 +2847,7 @@ pub(crate) fn continuous_modification_dynamic_quantity(
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
@@ -3163,7 +3222,10 @@ pub(crate) fn quantity_expr_characteristic_reads_at(
 /// a walk in a bounded chain that does not itself decrement is the kind of
 /// inconsistency that stops being harmless the moment a caller passes a
 /// hand-built source.
-fn characteristic_source_reads_at(source: &CardTypeSetSource, depth: u32) -> CharacteristicKinds {
+pub(crate) fn characteristic_source_reads_at(
+    source: &CardTypeSetSource,
+    depth: u32,
+) -> CharacteristicKinds {
     let mut kinds = CharacteristicKinds::EMPTY;
     let complete = source.try_for_each_member(depth, &mut |leaf| {
         kinds = kinds.union(characteristic_leaf_reads_at(leaf, depth));
@@ -3202,9 +3264,9 @@ fn characteristic_leaf_reads_at(source: &CardTypeSetSource, depth: u32) -> Chara
         // CR 608.2c + CR 115.1: a targeted-objects population reads exactly
         // what its canonical slot filter reads, via the single
         // `targeted_objects_filter` authority — never a hardcoded constant.
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => {
-            CharacteristicKinds::EMPTY
-        }
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => CharacteristicKinds::EMPTY,
         CardTypeSetSource::TargetedObjects { slot } => target_filter_characteristic_reads_at(
             &CardTypeSetSource::targeted_objects_filter(slot),
             depth,
@@ -3494,7 +3556,7 @@ pub(crate) fn entered_object_perturbs_quantity_expr(
 /// (`finalize_cast`, CR 601.2a), so its entry adds nothing, and a permanent put
 /// onto the battlefield without being cast is never journaled at all. `AnyOf`
 /// is perturbed iff any member is.
-fn characteristic_source_perturbed_by_entry(
+pub(crate) fn characteristic_source_perturbed_by_entry(
     state: &GameState,
     entered: &crate::game::game_object::GameObject,
     ctx: &FilterContext<'_>,
@@ -3521,6 +3583,7 @@ fn characteristic_leaf_perturbed_by_entry(
         // adds no members to it, so the verdict stands with or without one.
         CardTypeSetSource::Zone { .. }
         | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. }
         | CardTypeSetSource::TrackedSet { .. }
         | CardTypeSetSource::TurnJournal { .. } => false,
         // CR 608.2c + CR 115.1: the entered object perturbs the aggregate

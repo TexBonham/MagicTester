@@ -12867,19 +12867,10 @@ fn parse_keyword_list(input: &str) -> nom::IResult<&str, Vec<Keyword>, OracleErr
         ))
         .parse(i)
     };
-    // A single keyword: name → `Keyword`. `parse_keyword_name` only matches
-    // evergreen-vocabulary words, so the `FromStr` parse below cannot fail.
-    let one_keyword = |i| -> nom::IResult<&str, Keyword, OracleError<'_>> {
-        let (rest, name) = parse_keyword_name(i)?;
-        let keyword: Keyword = name
-            .parse()
-            .map_err(|_| nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::Fail)))?;
-        Ok((rest, keyword))
-    };
-    let (mut rest, first) = one_keyword(input)?;
+    let (mut rest, first) = nom_primitives::parse_named_keyword(input)?;
     let mut keywords = vec![first];
     while let Ok((after_sep, ())) = separator(rest) {
-        let Ok((after_kw, keyword)) = one_keyword(after_sep) else {
+        let Ok((after_kw, keyword)) = nom_primitives::parse_named_keyword(after_sep) else {
             break;
         };
         keywords.push(keyword);
@@ -22072,6 +22063,7 @@ mod choice_assignment_gains_control_tests {
 
     fn player_choice() -> ChoiceType {
         ChoiceType::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }
