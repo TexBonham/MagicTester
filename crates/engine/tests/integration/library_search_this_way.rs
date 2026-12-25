@@ -1218,6 +1218,27 @@ fn library_search_shuffles_once_for_every_member() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// CR 608.2d + CR 701.23a + CR 701.24a: with the card in the graveyard or hand and a library that may be
+/// searched, taking it there elects those zones only: the library is neither searched nor shuffled.
+#[test]
+fn a_find_outside_the_library_leaves_it_alone_for_every_member() {
+    let mut failures = Vec::new();
+    for spec in SPECS {
+        for variant in spec.variants.iter().filter(|v| matches!(**v, "G" | "H")) {
+            let o = run_case(spec, variant);
+            // Reach guard: the search offered the found card and it left its start zone.
+            let found_it = o.pick_offered
+                && o.moves_of_found >= 1
+                && matches!(o.found_zone, Some(Zone::Hand | Zone::Battlefield));
+            if o.stuck.is_some() || !o.completed || !found_it || o.searched != 0 || o.shuffles != 0
+            {
+                failures.push(format!("{} ({variant}): {o:?}", spec.name));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// CR 701.23b + CR 701.24a: a library search that finds no card is still a search of the library, so the
 /// shuffle stays (the found card is exiled, outside every searchable zone).
 #[test]

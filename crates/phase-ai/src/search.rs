@@ -14542,6 +14542,52 @@ mod tests {
         assert_eq!(action, Some(GameAction::SelectCards { cards: vec![titan] }));
     }
 
+    /// Finale of Devastation: "Search your library and/or graveyard for a creature card with mana
+    /// value X or less". The bot looks everywhere and takes the best card, wherever it lies, with
+    /// one answer for each step.
+    #[test]
+    fn an_and_or_search_opens_the_library_and_takes_the_best_card_of_both_zones() {
+        let db = shared_integration_card_db();
+        for (difficulty, best_in) in [
+            (AiDifficulty::VeryEasy, Zone::Library),
+            (AiDifficulty::Medium, Zone::Library),
+            (AiDifficulty::Medium, Zone::Graveyard),
+            (AiDifficulty::VeryHard, Zone::Library),
+        ] {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::PreCombatMain);
+            let finale = scenario.add_real_card(P0, "Finale of Devastation", Zone::Hand, db);
+            let green = ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]);
+            scenario.with_mana_pool(P0, vec![green; 10]);
+            let best = scenario.add_real_card(P0, "Craterhoof Behemoth", best_in, db);
+            for zone in [Zone::Library, Zone::Graveyard] {
+                scenario.add_real_card(P0, "Llanowar Elves", zone, db);
+            }
+            let mut runner = scenario.build();
+            runner.cast(finale).x(8).resolve();
+
+            let config = create_config(difficulty, Platform::Native);
+            let mut answers = Vec::new();
+            while matches!(runner.state().waiting_for, WaitingFor::SearchChoice { .. }) {
+                assert!(answers.len() < 2, "the search never ends: {answers:?}");
+                let mut rng = SmallRng::seed_from_u64(3);
+                let answer = choose_action(runner.state(), P0, &config, &mut rng)
+                    .expect("the bot has an answer");
+                runner.act(answer.clone()).expect("the engine takes it");
+                answers.push(answer);
+            }
+            assert_eq!(
+                answers,
+                vec![
+                    GameAction::DecideOptionalEffect { accept: true },
+                    GameAction::SelectCards { cards: vec![best] },
+                ],
+                "{difficulty:?}, {best_in:?}"
+            );
+            assert_eq!(runner.state().objects[&best].zone, Zone::Battlefield);
+        }
+    }
+
     #[test]
     fn self_targeting_is_penalized() {
         let state = make_state();

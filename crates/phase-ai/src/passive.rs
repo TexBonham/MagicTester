@@ -140,7 +140,7 @@ mod tests {
         ReplacementChoiceKind, ResolutionOptionalPaymentOption, WaitingFor,
     };
     use engine::types::identifiers::ObjectId;
-    use engine::types::mana::{ManaColor, ManaCost};
+    use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
     use engine::types::phase::Phase;
     use engine::types::player::PlayerId;
     use engine::types::zones::Zone;
@@ -297,6 +297,49 @@ mod tests {
             .act(play)
             .expect_err("reach guard: the engine refuses the land");
         assert_always_answers(runner.state(), P0, &GameAction::PassPriority);
+    }
+
+    /// Auditore Ambush: "Target player searches their library and/or graveyard for a card named Ezio,
+    /// Blade of Vengeance". The seat never looks into its library. It finds nothing, or the card that
+    /// lies in its graveyard, which is public and has to be found.
+    #[test]
+    fn leaves_the_library_closed_in_an_and_or_search() {
+        let db = shared_integration_card_db();
+        for in_graveyard in [false, true] {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::PreCombatMain);
+            let ambush = scenario.add_real_card(P0, "Auditore Ambush", Zone::Hand, db);
+            scenario.with_mana_pool(
+                P0,
+                [
+                    ManaType::Blue,
+                    ManaType::Black,
+                    ManaType::Black,
+                    ManaType::Black,
+                ]
+                .map(|kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+                .to_vec(),
+            );
+            scenario.add_real_card(P1, "Ezio, Blade of Vengeance", Zone::Library, db);
+            let buried = in_graveyard.then(|| {
+                scenario.add_real_card(P1, "Ezio, Blade of Vengeance", Zone::Graveyard, db)
+            });
+            let mut runner = scenario.build();
+            runner.cast(ambush).modes(&[1]).target_player(P1).resolve();
+
+            assert!(
+                issued(runner.state(), P1)
+                    .contains(&GameAction::DecideOptionalEffect { accept: true }),
+                "reach guard: the library is on offer"
+            );
+            assert_always_answers(
+                runner.state(),
+                P1,
+                &GameAction::SelectCards {
+                    cards: buried.into_iter().collect(),
+                },
+            );
+        }
     }
 
     #[test]

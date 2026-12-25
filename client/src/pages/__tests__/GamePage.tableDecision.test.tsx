@@ -282,6 +282,58 @@ describe("a prompt in the box", () => {
   });
 });
 
+/** Finale of Devastation: "Search your library and/or graveyard …". Opening the library shuffles it in the end. */
+describe("opening the library in the middle of a search", () => {
+  const search = (data: object) => asks({ type: "SearchChoice", data: { player: 0, cards: [70], count: 1, other_zones: ["Graveyard"], ...data } });
+  const CLOSED = search({ unopened_library: { owner: 0 } });
+  // Taking nothing is an answer now, so a press too many would end the search.
+  const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
+  const OPEN = { type: "DecideOptionalEffect", data: { accept: true } };
+  const openLibrary = () => button("Search library too (shuffles it)");
+
+  it("takes one click, and the next click of a double click answers nothing", () => {
+    open(CLOSED);
+    click(openLibrary(), 1);
+    expect(sent()).toEqual([OPEN]);
+
+    next(OPENED);
+    expect(within(box()).queryByRole("button", { name: /Search library too/ })).toBeNull();
+    click(button("Take nothing"), 2);
+    expect(sent()).toEqual([OPEN]);
+    click(button("Take nothing"), 1);
+    expect(sent()).toEqual([OPEN, { type: "SelectCards", data: { cards: [] } }]);
+  });
+
+  it("does not finish a press that began on the closed library", () => {
+    open(CLOSED);
+    fireEvent.pointerDown(openLibrary());
+    next(OPENED);
+    fireEvent.click(button("Take nothing"), { detail: 1 });
+    expect(sent()).toEqual([]);
+  });
+
+  it("does not come from the click before: neither its double click nor a held key opens the library", () => {
+    open(PRIORITY);
+    click(button("Go to End Step"), 1);
+    const answered = sent().length;
+    next(CLOSED);
+    click(openLibrary(), 2);
+    for (const key of ["Enter", " "]) {
+      const event = createEvent.keyDown(openLibrary(), { key, repeat: true });
+      fireEvent(openLibrary(), event);
+      expect(event.defaultPrevented, key).toBe(true);
+    }
+    expect(sent()).toHaveLength(answered);
+  });
+
+  it("is never what Enter or Space presses by itself", async () => {
+    open(CLOSED);
+    expect(openLibrary()).not.toHaveFocus();
+    await userEvent.keyboard("{Enter} ");
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe("a key that is held on a button of the box", () => {
   it("presses it once", () => {
     open(PRIORITY);
