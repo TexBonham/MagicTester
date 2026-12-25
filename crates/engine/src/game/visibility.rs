@@ -3705,6 +3705,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         ref constraint,
         ref split,
         ordering_hint,
+        ref other_zones,
+        ref unopened_library,
     } = state.waiting_for
     {
         let scoped = state
@@ -3739,6 +3741,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 constraint: constraint.clone(),
                 ordering_hint,
                 split: split.clone(),
+                other_zones: other_zones.clone(),
+                unopened_library: unopened_library.clone(),
             };
         }
     }
@@ -12859,6 +12863,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(0));
@@ -12894,6 +12900,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: crate::types::ability::SearchOrderingHint::OrderedToLibraryTop,
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(1));
@@ -13035,6 +13043,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let p0_view = filter_state_for_viewer(&state, p0);
@@ -13269,6 +13279,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         for (viewer, can_see_p0_search) in [
@@ -14073,6 +14085,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(2));

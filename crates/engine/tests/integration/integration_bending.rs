@@ -1048,6 +1048,7 @@ fn test_search_changezone_shuffle_continuation_completes() {
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![engine::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         },
         sub_ability: Some(Box::new(change_zone_ability)),
         ..ResolvedAbility::new(
@@ -1065,6 +1066,7 @@ fn test_search_changezone_shuffle_continuation_completes() {
                 selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![engine::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             source_id,
@@ -1394,6 +1396,7 @@ fn test_earthbender_ascension_etb_completes_with_landfall() {
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![engine::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         },
         sub_ability: Some(Box::new(change_zone_ability)),
         ..ResolvedAbility::new(
@@ -1411,6 +1414,7 @@ fn test_earthbender_ascension_etb_completes_with_landfall() {
                 selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![engine::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             enchantment_id,

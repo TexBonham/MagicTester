@@ -3947,7 +3947,8 @@ impl<'a> AbilityActivation<'a> {
 // ---------------------------------------------------------------------------
 
 /// What the resolution driver does when it reaches a `SearchChoice`
-/// (CR 701.23 — Search) prompt.
+/// (CR 701.23 — Search) prompt. Unless it stops there, it opens a library that
+/// "and/or" offers, so that every named zone is searched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SearchPolicy {
     /// Submit the first `count` legal candidates (a deterministic tutor).
@@ -4187,6 +4188,18 @@ fn drive_resolution(
                 )?;
             }
             // CR 701.23: search the library per the declared search policy.
+            // CR 608.2d + CR 701.23a: a driven tutor looks through every zone
+            // that the card names, so it opens an "and/or" library first.
+            WaitingFor::SearchChoice {
+                unopened_library: Some(_),
+                ..
+            } if policy.search_pick != SearchPolicy::Stop => {
+                act_collect(
+                    runner,
+                    GameAction::DecideOptionalEffect { accept: true },
+                    &mut events,
+                )?;
+            }
             WaitingFor::SearchChoice { cards, count, .. } => match policy.search_pick {
                 SearchPolicy::Stop => break,
                 SearchPolicy::None => {

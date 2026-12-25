@@ -2828,6 +2828,11 @@ fn drive_to_empty_stack(runner: &mut GameRunner, picks: &[ObjectId]) -> Vec<Game
             WaitingFor::OptionalEffectChoice { .. } => {
                 GameAction::DecideOptionalEffect { accept: true }
             }
+            // CR 608.2d: an "and/or" search goes through the library as well.
+            WaitingFor::SearchChoice {
+                unopened_library: Some(_),
+                ..
+            } => GameAction::DecideOptionalEffect { accept: true },
             WaitingFor::SearchChoice { cards, count, .. }
             | WaitingFor::ChooseFromZoneChoice { cards, count, .. } => GameAction::SelectCards {
                 cards: picks

@@ -13910,6 +13910,8 @@ mod tests {
             constraint: Default::default(),
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         assert!(matches!(
             issue_and_submit_public_proposal(search, player),

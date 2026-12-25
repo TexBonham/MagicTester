@@ -1878,6 +1878,7 @@ fn sacrifice_self() -> Effect {
 fn search_own_creatures() -> Effect {
     Effect::SearchLibrary {
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
         filter: creature(),
         count: QuantityExpr::UpTo {
             max: Box::new(qfix(2)),

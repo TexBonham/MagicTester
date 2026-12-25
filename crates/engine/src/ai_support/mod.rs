@@ -5624,6 +5624,8 @@ mod tests {
                 constraint: SearchSelectionConstraint::None,
                 ordering_hint: Default::default(),
                 split: None,
+                other_zones: Vec::new(),
+                unopened_library: None,
             };
             // CR 701.23b + CR 701.23d: quality/up-to permits short finds; quantity does not.
             for (chosen, valid) in [
@@ -5659,6 +5661,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         assert!(!cheap_reject_candidate(
@@ -5700,6 +5704,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         assert!(cheap_reject_candidate(
@@ -5828,6 +5834,8 @@ mod tests {
             },
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         // Empty (full fail-to-find) is legal and must survive cheap-reject.

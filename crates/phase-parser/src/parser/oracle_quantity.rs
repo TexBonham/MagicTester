@@ -3211,6 +3211,20 @@ fn parse_searched_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, Oracl
     Ok((input, PlayerActionKind::SearchedLibrary))
 }
 
+/// CR 608.2c + CR 701.23a: "they search their library this way", the third-person counterpart of
+/// [`parse_you_action_this_way`] after an instruction to one named player ("Target player searches
+/// their library and/or graveyard for … If they search their library this way, they shuffle.").
+pub(crate) fn parse_they_action_this_way(
+    input: &str,
+) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {
+    let (input, _) = tag("they ").parse(input)?;
+    let (input, _) = tag("search ").parse(input)?;
+    let (input, _) = tag("their ").parse(input)?;
+    let (input, _) = tag("library").parse(input)?;
+    let (input, _) = tag(" this way").parse(input)?;
+    Ok((input, PlayerActionKind::SearchedLibrary))
+}
+
 /// "search your library" → `SearchedLibrary`: the active-voice, controller-subject form of
 /// [`parse_searched_arm`] ("If you search your library this way, shuffle.").
 fn parse_you_searched_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {

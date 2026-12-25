@@ -332,6 +332,7 @@ mod tests {
             AbilityKind::Spell,
             Effect::SearchLibrary {
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
                 filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Card)),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,

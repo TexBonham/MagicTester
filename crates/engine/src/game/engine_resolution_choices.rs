@@ -6913,6 +6913,31 @@ pub(super) fn handle_resolution_choice(
         }
         (
             WaitingFor::SearchChoice {
+                unopened_library, ..
+            },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            // CR 608.2d + CR 701.23a: opening the library is the one thing left
+            // to agree to here. Leaving it closed is the plain card choice.
+            let unopened = unopened_library.ok_or_else(|| {
+                EngineError::InvalidAction(
+                    "This search has no library left to open: choose from the cards shown"
+                        .to_string(),
+                )
+            })?;
+            if !accept {
+                return Err(EngineError::InvalidAction(
+                    "To leave the library closed, choose from the cards shown, or none where \
+                     the search allows it"
+                        .to_string(),
+                ));
+            }
+            effects::search_library::open_library(state, &unopened, events)
+                .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+        }
+        (
+            WaitingFor::SearchChoice {
                 player,
                 library_owner,
                 cards,
@@ -16298,6 +16323,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_choice: Default::default(),
                 },
                 Vec::new(),
                 source,
@@ -16518,6 +16544,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_choice: Default::default(),
             },
             Vec::new(),
             ObjectId(90_099),
@@ -16955,6 +16982,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_choice: Default::default(),
             },
             Vec::new(),
             ObjectId(90_122),
@@ -17277,6 +17305,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         super::super::engine::apply_as_current(

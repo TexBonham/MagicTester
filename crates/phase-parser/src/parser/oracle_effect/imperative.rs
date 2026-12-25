@@ -70,9 +70,10 @@ use crate::types::ability::{
     ObjectSelectionEligibility, OutsideGameSourcePool, PerPlayerScope, PlayerFilter,
     PlayerRelation, PlayerScope, PossessionAxis, PreventionAmount, PreventionScope, PtStat,
     PtValue, QuantityExpr, QuantityRef, ReassembleControlMode, ReturnResultReadSpec,
-    SearchSelectionConstraint, StaticDefinition, StickerTicketCostPayment, TapCreaturesRequirement,
-    TapStateChange, TargetChoiceTiming, TargetFilter, TargetSelectionMode, ThisWayCause,
-    TokenAttackDestination, TypeFilter, TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
+    SearchSelectionConstraint, SearchZoneChoice, StaticDefinition, StickerTicketCostPayment,
+    TapCreaturesRequirement, TapStateChange, TargetChoiceTiming, TargetFilter, TargetSelectionMode,
+    ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter, ZoneChoiceCandidateSource,
+    ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
 use crate::types::card_type::CoreType;
@@ -4862,9 +4863,9 @@ pub(super) fn parse_search_and_creation_ast(
         .is_some()
     {
         let details = super::parse_search_library_details(lower, ctx);
-        let source_zones = match details.source_zones {
-            SearchZoneList::Unlisted => vec![Zone::Library],
-            SearchZoneList::Zones(zones) => zones,
+        let (source_zones, zone_choice) = match details.source_zones {
+            SearchZoneList::Unlisted => (vec![Zone::Library], SearchZoneChoice::All),
+            SearchZoneList::Zones { zones, choice } => (zones, choice),
             // CR 701.23a: a zone list naming a zone the engine can't search
             // ("search your library, graveyard, and/or outside the game" —
             // Invasion of Arcavios). Searching only the readable zones would
@@ -4889,6 +4890,7 @@ pub(super) fn parse_search_and_creation_ast(
             multi_enter_tapped: details.multi_enter_tapped,
             split: details.split,
             source_zones,
+            zone_choice,
         });
     }
     // CR 701.20e + CR 701.20a: "look at the top N" (private) and "reveal the top N" (public)
@@ -5262,6 +5264,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             multi_enter_tapped: _,
             split,
             source_zones,
+            zone_choice,
         } => Effect::SearchLibrary {
             filter,
             // CR 107.1c + CR 701.23d: Lower the AST `up_to: bool` into the
@@ -5276,6 +5279,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             selection_constraint,
             split,
             source_zones,
+            zone_choice,
         },
         SearchCreationImperativeAst::SearchOutsideGame {
             filter,
@@ -5439,6 +5443,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             };
             Effect::SearchLibrary {
                 source_zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                zone_choice: Default::default(),
                 filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
                     crate::types::ability::FilterProp::SameNameAsParentTarget,
                 ])),
@@ -13146,6 +13151,7 @@ pub(super) fn lower_multi_filter_search_library(
             selection_constraint: SearchSelectionConstraint::MatchEachFilter { filters },
             split: None,
             source_zones: vec![crate::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         });
     }
 
@@ -13193,6 +13199,7 @@ pub(super) fn lower_multi_filter_search_library(
                 selection_constraint: selection_constraint.clone(),
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
         );
         search_def.sub_ability = tail;
@@ -13212,6 +13219,7 @@ pub(super) fn lower_multi_filter_search_library(
         selection_constraint,
         split: None,
         source_zones: vec![crate::types::zones::Zone::Library],
+        zone_choice: Default::default(),
     });
     clause.sub_ability = tail;
     clause
@@ -13278,6 +13286,7 @@ fn lower_target_referenced_search_library(
             selection_constraint,
             split: None,
             source_zones: vec![crate::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         })
     } else {
         lower_multi_filter_search_library(
@@ -20513,6 +20522,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 split: _,
                 // Reference-target searches are library-only (default).
                 source_zones: _,
+                zone_choice: _,
             },
         )) => lower_target_referenced_search_library(
             reference_target,
@@ -20547,6 +20557,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 split: _,
                 // Multi-filter searches are library-only (default).
                 source_zones: _,
+                zone_choice: _,
             },
         )) if !extra_filters.is_empty() => lower_multi_filter_search_library(
             filter,

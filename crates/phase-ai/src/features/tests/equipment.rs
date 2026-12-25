@@ -56,6 +56,7 @@ fn equipment(name: &str) -> CardFace {
 fn search_equipment() -> Effect {
     Effect::SearchLibrary {
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
         filter: equipment_filter(),
         count: QuantityExpr::Fixed { value: 1 },
         reveal: true,
@@ -150,6 +151,7 @@ fn anyof_equipment_tutor_is_payoff() {
     let mut c = face("Open the Armory", vec![CoreType::Sorcery], vec![]);
     c.abilities.push(spell(Effect::SearchLibrary {
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
         filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::AnyOf(vec![
             TypeFilter::Subtype("Aura".to_string()),
             TypeFilter::Subtype("Equipment".to_string()),

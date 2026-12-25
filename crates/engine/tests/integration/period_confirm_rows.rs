@@ -15080,6 +15080,13 @@ fn the_five_doctors_unkicked_puts_the_doctors_into_the_hand() {
         .id();
     let mut runner = scenario.build();
     let mut events = runner.cast(spell).resolve().events().to_vec();
+    // CR 608.2d: the graveyard is empty; the library is elected too.
+    events.extend(
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("the library is opened")
+            .events,
+    );
     let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
         panic!(
             "expected SearchChoice, got {:?}",

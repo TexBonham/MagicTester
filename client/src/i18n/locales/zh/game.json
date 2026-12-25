@@ -508,6 +508,7 @@
       "evidence": "证据",
       "exile": "放逐",
       "graveyard": "坟墓场",
+      "hand": "手牌",
       "keep": "保留",
       "manifest": "显化",
       "put": "放置",
@@ -968,7 +969,13 @@
       "subtitleMatchUpTo_other": "至多选择{{count}}张符合所列搜寻条件的牌",
       "subtitleUpTo_one": "至多选择{{count}}张牌",
       "subtitleUpTo_other": "至多选择{{count}}张牌",
-      "title": "搜寻牌库"
+      "title": "搜寻牌库",
+      "titleGraveyard": "搜寻坟墓场",
+      "titleHand": "搜寻手牌",
+      "titleGraveyardAndHand": "搜寻坟墓场和手牌",
+      "openLibrary": "同时搜寻牌库（之后洗牌）",
+      "nothingFits": "这里没有符合的牌",
+      "takeNothing": "不拿取"
     },
     "searchPartition": {
       "subtitle_one": "选择{{count}}张牌置于{{primary}}{{tapped}}；其余的置于{{rest}}",

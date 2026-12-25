@@ -7424,12 +7424,13 @@ pub(super) fn condition_names_an_event(cond_text: &str) -> bool {
     nom_primitives::scan_contains(&cond_text.to_lowercase(), "would")
 }
 
-/// CR 701.23a + CR 608.2c: the whole guard text is "you search your library this way" (a plain
-/// leading guard of a `Shuffle`, with no "instead"); `lower_instead_condition` is the one authority
-/// that lowers leading guard text of this kind.
+/// CR 701.23a + CR 608.2c: the whole guard text is "you search your library this way", or "they
+/// search their library this way" after a named player's search (a plain leading guard of a
+/// `Shuffle`, with no "instead"); `lower_instead_condition` is the one authority that lowers
+/// leading guard text of this kind.
 fn parse_search_library_this_way_condition_text(cond_text: &str) -> Option<AbilityCondition> {
     nom_parse_lower(&cond_text.trim().to_lowercase(), |input| {
-        all_consuming(nom_condition::parse_you_search_library_this_way_condition).parse(input)
+        all_consuming(nom_condition::parse_search_library_this_way_condition).parse(input)
     })
 }
 

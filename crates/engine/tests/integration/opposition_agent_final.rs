@@ -187,6 +187,7 @@ fn direct_search_definition(
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones,
+            zone_choice: Default::default(),
         },
     )
 }

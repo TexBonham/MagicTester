@@ -58,6 +58,7 @@ import {
   SeparatePilesPartitionModal,
 } from "./SeparatePilesModal.tsx";
 import { DungeonChoiceModal, RoomChoiceModal } from "./DungeonChoiceModal.tsx";
+import { QuestionGuard } from "../table/QuestionGuard.tsx";
 import {
   BlockerDamageAssignmentModal,
   DamageAssignmentModal,
@@ -91,6 +92,8 @@ import {
   canAssignDistinctCardTypes,
   searchChoiceAllowsPartialFind,
   searchChoiceSubtitle,
+  searchChoiceTitle,
+  searchedZoneBadge,
   type EffectZoneMode,
 } from "./cardChoice/shared.tsx";
 import { useManaValues } from "./cardChoice/useManaValues.ts";
@@ -702,7 +705,12 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   const countValid = searchChoiceAllowsPartialFind(data)
     ? selectedOrder.length <= data.count
     : selectedOrder.length === data.count;
+  const title = searchChoiceTitle(data, t);
   const subtitle = searchChoiceSubtitle(data, t);
+  const confirmLabel =
+    selectedOrder.length === 0 && countValid && (data.unopened_library || data.other_zones?.length)
+      ? t("cardChoice.search.takeNothing")
+      : undefined;
 
   useEffect(() => {
     setSelectedOrder([]);
@@ -733,11 +741,18 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     }
   }, [countValid, dispatch, selectedOrder]);
 
+  // Looking into the library can't be taken back: it is shuffled afterwards. So it has a button of
+  // its own, which goes away with the question it belongs to and is never the one in focus.
+  const openLibrary = data.unopened_library
+    ? () => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
+    : undefined;
+  const openLibraryLabel = t("cardChoice.search.openLibrary");
+
   if (!objects) return null;
 
   const body = (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {(surface === "overlay" || displayedCards.length > LARGE_TILE_LIMIT) && (
+      {((surface === "overlay" && displayedCards.length > 0) || displayedCards.length > LARGE_TILE_LIMIT) && (
         <CardOrganizerToolbar
           className="mx-auto flex items-center gap-2 text-xs text-slate-300"
           sort={sort}
@@ -756,6 +771,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
           const selectedIndex = selectedOrder.indexOf(id);
           const isSelected = selectedIndex >= 0;
           const isSelectable = selectableCards.has(id);
+          const zoneBadge = searchedZoneBadge(data, obj.zone, t);
           return (
             <motion.button
               disabled={!isSelectable}
@@ -781,6 +797,11 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
                 size="normal"
                 className={CHOICE_CARD_IMAGE_CLASS}
               />
+              {zoneBadge && (
+                <span className="absolute inset-x-1 top-1 mx-auto w-fit rounded-full bg-slate-950/85 px-2 py-0.5 text-xs font-semibold text-slate-100">
+                  {zoneBadge}
+                </span>
+              )}
               {isSelected && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-emerald-500/20">
                   <span className="rounded-full bg-emerald-500/90 px-3 py-1 text-xs font-bold text-white">
@@ -807,33 +828,56 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   );
 
   // On a short screen (a landscape phone) every line of chrome takes height
-  // from the cards. One header line carries the instruction, with "Search
-  // Library" before it because the instruction alone does not say where the
-  // cards come from, and the confirm sits at the end of that line. The filter
-  // row stays as it is.
-  if (isCompactHeight) {
-    return (
-      <ChoiceOverlay
-        title={t("choiceOverlay.titleWithInstruction", {
-          title: t("cardChoice.search.title"),
-          instruction: subtitle,
-        })}
-        headerActions={<ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} />}
-      >
-        {body}
-      </ChoiceOverlay>
-    );
-  }
-
-  return (
+  // from the cards. One header line carries the instruction, with the searched
+  // zones before it because the instruction alone does not say where the cards
+  // come from, and the buttons sit at the end of that line. The filter row
+  // stays as it is.
+  const prompt = isCompactHeight ? (
     <ChoiceOverlay
-      title={t("cardChoice.search.title")}
+      title={t("choiceOverlay.titleWithInstruction", { title, instruction: subtitle })}
+      headerActions={
+        <div className="flex items-center gap-2">
+          {openLibrary && (
+            <button
+              type="button"
+              onClick={openLibrary}
+              className={menuButtonClass({ tone: "slate", size: "sm" })}
+            >
+              {openLibraryLabel}
+            </button>
+          )}
+          <ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
+        </div>
+      }
+    >
+      {body}
+    </ChoiceOverlay>
+  ) : (
+    <ChoiceOverlay
+      title={title}
       subtitle={subtitle}
-      footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} />}
+      footer={
+        <div className="flex flex-col gap-2">
+          {openLibrary && (
+            <button
+              type="button"
+              onClick={openLibrary}
+              className={menuButtonClass({ tone: "slate", size: "md", className: "mx-auto w-full max-w-xs shrink-0 text-balance" })}
+            >
+              {openLibraryLabel}
+            </button>
+          )}
+          <ConfirmButton onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
+        </div>
+      }
     >
       {body}
     </ChoiceOverlay>
   );
+
+  // The opened library is the next question in the same window: the second click of a double click
+  // must not answer it. The box of the table view has this guard around it already.
+  return surface === "box" ? prompt : <QuestionGuard>{prompt}</QuestionGuard>;
 }
 
 function SearchPartitionModal({

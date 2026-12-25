@@ -1292,6 +1292,24 @@ impl SearchSelectionConstraint {
     }
 }
 
+/// CR 608.2d + CR 701.23a: How a search reads the zones that it names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SearchZoneChoice {
+    /// Every named zone is searched ("your graveyard, hand, and library").
+    #[default]
+    All,
+    /// The searcher picks one or more of the named zones as the search begins
+    /// ("your library and/or graveyard").
+    AnyOf,
+}
+
+impl SearchZoneChoice {
+    fn is_all(&self) -> bool {
+        matches!(self, SearchZoneChoice::All)
+    }
+}
+
 /// CR 400.11 + CR 406.3: Candidate pool for outside-game searches. The
 /// baseline pool is the player's sideboard; Karn/Coax-class text widens that
 /// pool to include owned face-up exile cards that match the same filter.
@@ -27455,6 +27473,11 @@ pub enum Effect {
             skip_serializing_if = "is_default_search_zones"
         )]
         source_zones: Vec<Zone>,
+        /// CR 608.2d + CR 701.23a: Whether the search looks through every one of
+        /// `source_zones` or through the ones that the searcher picks ("your
+        /// library and/or graveyard").
+        #[serde(default, skip_serializing_if = "SearchZoneChoice::is_all")]
+        zone_choice: SearchZoneChoice,
         /// What cards can be found.
         filter: TargetFilter,
         /// How many cards to find (usually 1). `QuantityExpr` so the count can be

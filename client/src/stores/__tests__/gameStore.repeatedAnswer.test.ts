@@ -67,6 +67,20 @@ describe("an answer that is given again before the engine has taken it", () => {
     await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "superseded", cause: "queue-dropped" }]);
   });
 
+  it("doesn't end a search whose library has just been opened", async () => {
+    const search = (data: object) => ({ type: "SearchChoice", data: { player: HUMAN, cards: [], count: 0, other_zones: ["Graveyard"], ...data } }) as WaitingFor;
+    await start({ question: search({ unopened_library: { owner: HUMAN } }) });
+    const open: GameAction = { type: "DecideOptionalEffect", data: { accept: true } };
+    const nothing: GameAction = { type: "SelectCards", data: { cards: [] } };
+    const answer = engine.keepBusy();
+    engine.scriptNext((state) => ({ state: { ...state, waiting_for: search({ library_owner: HUMAN }) } }));
+    const clicks = [dispatch(open), dispatch(open), dispatch(nothing)];
+    answer();
+    await Promise.all(clicks);
+
+    expect(sent()).toEqual([open]);
+  });
+
   it("lets the player concede while an answer is on its way: conceding answers no question", async () => {
     await start();
     const concede: GameAction = { type: "Concede", data: { player_id: HUMAN } };

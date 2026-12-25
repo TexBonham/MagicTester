@@ -88,6 +88,8 @@ pub struct Answers {
     /// Wanted targets, one per slot. A slot that none of them fits is declined if it is optional.
     pub targets: Vec<TargetRef>,
     pub x: u32,
+    /// The modes to choose, by their place on the card.
+    pub modes: Vec<usize>,
     /// Cast it for its alternative cost: overload.
     pub alternative: bool,
     /// "You may": take it. "Unless they pay", and an optional extra cost: pay.
@@ -201,6 +203,12 @@ impl Answers {
                 GameAction::ChooseTarget { target }
             }
             WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: self.x },
+            WaitingFor::ModeChoice { .. } => {
+                assert!(!self.modes.is_empty(), "no mode wanted");
+                GameAction::SelectModes {
+                    indices: self.modes.clone(),
+                }
+            }
             WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
                 accept: self.accept,
             },

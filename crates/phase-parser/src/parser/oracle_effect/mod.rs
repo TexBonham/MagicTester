@@ -23608,6 +23608,7 @@ fn parse_threshold_land_balance_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -23839,6 +23840,7 @@ fn parse_uneven_land_search_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -55014,6 +55016,7 @@ fn commit_inherited_search_delivery(
                 search.parsed.effect,
                 Effect::SearchLibrary {
                     ref source_zones,
+                    zone_choice: _,
                     filter: TargetFilter::Typed(_),
                     count: QuantityExpr::Fixed { value: 1 },
                     reveal: false,
@@ -61855,14 +61858,11 @@ fn parse_effect_chain_ir_body(
             }
             search_hand_fold_owners(&non_absorbed)
         })();
-        let effective_prev_is_search_destination_exile = absorbed_choice_prev.is_none()
+        let effective_prev_is_search_destination = absorbed_choice_prev.is_none()
             && non_absorbed.first().is_some_and(|previous| {
                 matches!(
                     previous.disposition.intrinsic(),
-                    Some(ContinuationAst::SearchDestination {
-                        destination: Zone::Exile,
-                        ..
-                    })
+                    Some(ContinuationAst::SearchDestination { .. })
                 )
             });
         let effective_prev_effect =
@@ -62099,7 +62099,7 @@ fn parse_effect_chain_ir_body(
                         normalized_text,
                         eff,
                         ctx,
-                        effective_prev_is_search_destination_exile,
+                        effective_prev_is_search_destination,
                     )
                     .or_else(|| {
                         let previous = *non_absorbed.first()?;
