@@ -479,6 +479,8 @@ face = [
   { key = "desperate research", class = "dropped_qualifier", clauses = ["Choose a card name other than a basic land card name.", "Reveal the top seven cards of your library and put all of them with that name into your hand."] },
   { key = "determined", class = "wrong_object", clauses = ["Other spells you control can't be countered this turn."] },
   { key = "devastating mastery", class = "wrong_player", clauses = ["If the {2}{W}{W} cost was paid, an opponent chooses up to two nonland permanents they control and returns them to their owner's hand."] },
+  # Manual, played: with two Spirits sacrificed the target still gets only +3/+0.
+  { key = "devouring rage", class = "missing_effect", clauses = ["For each Spirit sacrificed this way, that creature gets an additional +3/+0 until end of turn."] },
   { key = "diabolical salvation", class = "missing_effect", clauses = ["Create four 4/4 red Devil creature tokens with haste and \"When this creature dies, create a colorless Treasure artifact token with '{T}, Sacrifice this artifact: Add one mana of any color.'\"", "Sacrifice the Devil tokens at the beginning of the next end step."] },
   { key = "diamond knight", class = "dropped_qualifier", clauses = ["Whenever you cast a spell of the chosen color, put a +1/+1 counter on this creature."] },
   { key = "diamond mare", class = "dropped_qualifier", clauses = ["Whenever you cast a spell of the chosen color, you gain 1 life."] },
@@ -873,6 +875,8 @@ face = [
   { key = "haunted angel", class = "missing_effect", clauses = ["and each other player creates a 3/3 black Angel creature token with flying."] },
   { key = "haunted plate mail", class = "missing_effect", clauses = ["{0}: Until end of turn, this permanent becomes a 4/4 Spirit artifact creature that's no longer an Equipment."] },
   { key = "haunting echoes", class = "dropped_qualifier", clauses = ["Exile all cards from target player's graveyard other than basic land cards.", "For each card exiled this way, search that player's library for all cards with the same name as that card and exile them.", "Then that player shuffles."] },
+  # Manual, played: it goes back to the hand also when creature cards were revealed and their tokens made.
+  { key = "haunting imitation", class = "condition_wrong", clauses = ["If no creature cards were revealed this way, return Haunting Imitation to its owner's hand."] },
   { key = "haunting wind", class = "trigger_wrong", clauses = ["Whenever an artifact becomes tapped or a player activates an artifact's ability without {T} in its activation cost, this enchantment deals 1 damage to that artifact's controller."] },
   { key = "head banger", class = "missing_effect", clauses = ["Whenever you crank this Contraption, target creature must be blocked this turn if able."] },
   { key = "head of the class", class = "condition_wrong", clauses = ["The first spell you cast during each of your turns that targets a creature costs {W}{B} less to cast.", "Repartee — Whenever you cast an instant or sorcery spell that targets a creature, this creature perpetually gets +1/+1."] },
@@ -1105,7 +1109,8 @@ face = [
   { key = "killian, spotlight chaser", class = "target_wrong", clauses = ["Whenever a source you control deals noncombat damage to an opponent, seek a card with mana value equal to the damage dealt."] },
   { key = "killing wave", class = "cost_wrong", clauses = ["For each creature, its controller sacrifices it unless they pay X life."] },
   { key = "kindly cognician", class = "dropped_qualifier", clauses = ["Spells you cast that refer to artifacts or Contraptions in their rules text cost {1} less to cast."] },
-  { key = "kiora, master of the depths", class = "wrong_count", clauses = ["You may put a creature card and/or a land card from among them into your hand."] },
+  # Manual, played: the +1 and -2 work; the emblem asks for a target and for a yes, and then nobody fights.
+  { key = "kiora, master of the depths", class = "missing_effect", clauses = ["You get an emblem with \"Whenever a creature you control enters, you may have it fight target creature.\""] },
   { key = "kiora, sovereign of the deep", class = "wrong_object", clauses = ["You may cast a spell with mana value less than X from among them without paying its mana cost.", "Put the rest on the bottom of your library in a random order."] },
   { key = "kiora, the tide's fury", class = "wrong_duration", clauses = ["Prevent all damage that would be dealt to and dealt by that permanent until your next turn."] },
   { key = "kirtar's desire", class = "wrong_object", clauses = ["Threshold — Enchanted creature can't block as long as there are seven or more cards in your graveyard."] },
@@ -1129,7 +1134,8 @@ face = [
   { key = "kratos, stoic father", class = "dropped_qualifier", clauses = ["Partner—Father & son"] },
   { key = "kraven the hunter", class = "wrong_player", clauses = ["Whenever a creature an opponent controls with the greatest power among creatures that player controls dies, draw a card and put a +1/+1 counter on Kraven the Hunter."] },
   { key = "krazy kow", class = "condition_wrong", clauses = ["If you a roll a 1, sacrifice this creature and it deals 3 damage to each creature and each player."] },
-  { key = "krenko's buzzcrusher", class = "missing_effect", clauses = ["For each land destroyed this way, its controller may search their library for a basic land card, put it onto the battlefield tapped, then shuffle."] },
+  # Manual, played: only a land of the controller can be chosen, never another player's.
+  { key = "krenko's buzzcrusher", class = "target_wrong", clauses = ["When this creature enters, for each player, destroy up to one nonbasic land that player controls."] },
   { key = "krond the dawn-clad", class = "target_wrong", clauses = ["Whenever Krond attacks, if it's enchanted, exile target permanent."] },
   { key = "kry shield", class = "target_wrong", clauses = ["{2}, {T}: Prevent all damage that would be dealt this turn by target creature you control.", "That creature gets +0/+X until end of turn, where X is its mana value."] },
   { key = "kumano's blessing", class = "wrong_object", clauses = ["If a creature dealt damage by enchanted creature this turn would die, exile it instead."] },
@@ -1243,6 +1249,8 @@ face = [
   { key = "manticore of the gauntlet", class = "target_wrong", clauses = ["This creature deals 3 damage to target opponent or planeswalker."] },
   { key = "march from velis vel", class = "missing_effect", clauses = ["Choose a nonbasic land type.", "Each land you control of that type becomes a copy of target creature you control until end of turn and gains haste until end of turn."] },
   { key = "march of burgeoning life", class = "dropped_qualifier", clauses = ["Choose target creature with mana value less than X."] },
+  # Manual, played: no token for either cost, and the overloaded spell still asks for one target.
+  { key = "march of progress", class = "missing_effect", clauses = ["For each creature chosen this way, create a token that's a copy of it.", "Overload {6}{U}"] },
   { key = "march of the canonized", class = "condition_wrong", clauses = ["At the beginning of your upkeep, if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying."] },
   { key = "margle, cousin of yargle", class = "missing_effect", clauses = ["can't gain abilities,"] },
   { key = "marina vendrell's grimoire", class = "extra_effect", clauses = ["You have no maximum hand size", "and don't lose the game for having 0 or less life.", "Whenever you lose life, discard that many cards."] },
@@ -1325,6 +1333,8 @@ face = [
   { key = "mogg assassin", class = "wrong_object", clauses = ["If you win the flip, destroy the creature you chose. If you lose the flip, destroy the creature your opponent chose."] },
   { key = "mogg maniac", class = "target_wrong", clauses = ["Whenever this creature is dealt damage, it deals that much damage to target opponent or planeswalker."] },
   { key = "mogis, god of slaughter", class = "wrong_player", clauses = ["At the beginning of each opponent's upkeep, Mogis deals 2 damage to that player unless they sacrifice a creature of their choice."] },
+  # Manual, played: the first ability works; the end step trigger asks for its cost and then exiles nothing.
+  { key = "mohiam, imperial truthsayer", class = "missing_effect", clauses = ["When you do, exile the top card of two target players' libraries.", "For each nonland card exiled this way, its owner loses life equal to its mana value and it becomes plotted."] },
   { key = "moku, meandering drummer", class = "wrong_object", clauses = ["If you do, Moku gets +2/+1 and creatures you control gain haste until end of turn."] },
   { key = "moldgraf monstrosity", class = "wrong_count", clauses = ["When this creature dies, exile it, then return two creature cards at random from your graveyard to the battlefield."] },
   { key = "molten disaster", class = "condition_wrong", clauses = ["If this spell was kicked, it has split second."] },
@@ -1571,6 +1581,8 @@ face = [
   { key = "primaris chaplain", class = "wrong_duration", clauses = ["Battle cry"] },
   { key = "prime minister's cabinet room", class = "wrong_player", clauses = ["Will of the council — Whenever chaos ensues, starting with you, each player votes for a creature you don't control."] },
   { key = "primordial ooze", class = "cost_wrong", clauses = ["Then you may pay {X}, where X is the number of +1/+1 counters on it."] },
+  # Manual, played: after the land is found nobody is asked for a target and no counter is placed.
+  { key = "prishe's wanderings", class = "trigger_wrong", clauses = ["When you search your library this way, put a +1/+1 counter on target creature you control."] },
   { key = "prism ring", class = "dropped_qualifier", clauses = ["Whenever you cast a spell of the chosen color, you gain 1 life."] },
   { key = "prismatic circle", class = "dropped_qualifier", clauses = ["{1}: The next time a source of your choice of the chosen color would deal damage to you this turn, prevent that damage."] },
   { key = "prismatic lace", class = "wrong_count", clauses = ["Target permanent becomes the color or colors of your choice."] },
