@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,5 +90,54 @@ describe("the cards of an opponent", () => {
     await userEvent.click(theirs().getByRole("button", { name: "How many of Ogre?" }));
     await userEvent.click(screen.getByRole("button", { name: "One more" }));
     expect(blocks()).toEqual([[60, [50, 51]]]);
+  });
+
+  it("are piles of their own when different creatures block them", () => {
+    const target = { type: "Player" as const, data: 0 };
+    setGameStoreForTest({
+      gameState: PLAYERS.priority(0).build({
+        combat: {
+          attackers: [50, 51, 52].map((object_id) => ({ object_id, defending_player: 0, attack_target: target })),
+          blocker_to_attacker: { 60: [50], 61: [51] },
+        } as never,
+        derived: { attack_targets: { 50: target, 51: target, 52: target } },
+      }),
+      gameMode: "ai", soloPractice: true,
+    });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: /^Opponent 1, / }));
+
+    expect(theirs().getAllByRole("button", { name: /^Ogre,/ }).map((button) => button.closest("[data-object-id]")!.getAttribute("data-object-id")))
+      .toEqual(["50", "51", "52"]);
+  });
+
+  it("are counted apart where they differ for the block, and each count says of whom", async () => {
+    setGameStoreForTest({
+      gameState: PLAYERS.inPhase("DeclareBlockers").waitingFor({
+        type: "DeclareBlockers", data: { player: 0, valid_blocker_ids: [60], valid_block_targets: { 60: [50, 51, 52] } },
+      }).build({
+        combat: {
+          attackers: [50, 51, 52].map((object_id) => ({
+            object_id, defending_player: 0, attack_target: { type: "Player", data: 0 }, band_id: object_id === 50 ? null : 7,
+          })),
+        } as never,
+        derived: { combat_ready: { role: "Block", creatures: [60] } },
+      }),
+      gameMode: "ai", soloPractice: true,
+    });
+    seedBlockRooms({ 60: [3, 2, 1] });
+    act(() => {
+      useUiStore.getState().setCombatMode("blockers");
+      useUiStore.setState({ pendingBlocker: 60 });
+    });
+    show();
+
+    await userEvent.click(theirs().getByRole("button", { name: "How many of Ogre?" }));
+    const question = within(screen.getByRole("group", { name: "How many of Ogre?" }));
+    expect(question.getAllByRole("group").map((part) => part.getAttribute("aria-label"))).toEqual(["You · Unblocked", "You · Band 1"]);
+    expect(question.getByText("You · Band 1")).toBeVisible();
+    await userEvent.click(within(question.getByRole("group", { name: "You · Band 1" })).getByRole("button", { name: "One more" }));
+
+    expect(blocks()).toEqual([[60, [51]]]);
   });
 });

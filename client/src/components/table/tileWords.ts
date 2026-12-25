@@ -19,8 +19,8 @@ export interface TileWords {
   shortNameOf(card: GameObject | undefined): string;
   /** "to Opponent 1" and in short "to Opp. 1", "to you", "to Freyalise". */
   attackText(target: AttackTarget): { text: string; short?: string };
-  /** "Opponent 1", "Freyalise". */
-  targetName(target: AttackTarget): string;
+  /** "Opponent 1" or in short "Opp. 1", "Freyalise". */
+  targetName(target: AttackTarget, length?: "full" | "short"): string;
   stateText(state: TileState): string;
   /** The kind of card in one word. Of an artifact creature that is the creature: the last one is the noun. */
   typeOf(card: GameObject): string;
@@ -43,14 +43,16 @@ export function useTileWords(): TileWords {
       return card.is_token ? t("solo.table.token", { name }) : name;
     };
     const shortNameOf = (card: GameObject | undefined) => (card ? shortName(liesFaceDown(card) ? nameOf(card) : localizedName(card.name)) : "");
-    const targetName = (target: AttackTarget) =>
-      (target.type === "Player" ? seatName(target.data) : shortNameOf(objects?.[target.data]));
+    const targetName = (target: AttackTarget, length: "full" | "short" = "full") => {
+      if (target.type !== "Player") return shortNameOf(objects?.[target.data]);
+      return length === "full" ? seatName(target.data) : shortSeatName(target.data);
+    };
     const attackText = (target: AttackTarget) => {
       if (target.type !== "Player") return { text: t("solo.table.flag.to", { name: targetName(target) }) };
       if (target.data === me) return { text: t("solo.table.flag.toYou") };
       return {
-        text: t("solo.table.flag.to", { name: seatName(target.data) }),
-        short: t("solo.table.flag.to", { name: shortSeatName(target.data) }),
+        text: t("solo.table.flag.to", { name: targetName(target) }),
+        short: t("solo.table.flag.to", { name: targetName(target, "short") }),
       };
     };
     const onPlayer = (host: PlayerId) => (host === me ? t("solo.table.state.onYou") : t("solo.table.state.on", { name: seatName(host) }));

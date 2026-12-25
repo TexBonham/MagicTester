@@ -221,6 +221,72 @@ describe("a click", () => {
   });
 });
 
+describe("a double click", () => {
+  const quickly = (name: string, clicks = 2) => {
+    for (let detail = 1; detail <= clicks; detail++) fireEvent.click(tile(name), { detail });
+  };
+  /** The game as it answers every click before the next one: the card that was used is gone, or tapped. */
+  const answers = (left: () => GameObject[], store: () => Partial<Omit<GameStore, "gameState">>) => {
+    const show = () => { setGameStoreForTest({ gameState: PLAYERS.withObjects(...left()).priority(0).build(), ...store() }); };
+    vi.mocked(dispatchAction).mockImplementation(async () => show());
+    return show;
+  };
+  afterEach(() => { vi.mocked(dispatchAction).mockImplementation(async () => undefined); });
+
+  it("uses one card of a pile, also when the next one has taken its place", () => {
+    const clues = [clue(), clue(), clue()];
+    const left = () => clues.slice(sent().length);
+    answers(left, () => ({ legalActionsByObject: Object.fromEntries(ids(left()).map((id) => [id, [ability(id)]])) }))();
+    render(rows);
+
+    quickly("Clue token", 3);
+    expect(sent()).toEqual([ability(clues[0].id)]);
+
+    quickly("Clue token", 1);
+    expect(sent()).toEqual([ability(clues[0].id), ability(clues[1].id)]);
+  });
+
+  it("taps one land of a pile after the other, and doesn't untap the last", () => {
+    const lands = many(3, () => forest({ has_mana_ability: true }));
+    const state = () => lands.map((land, at) => ({ ...land, tapped: at < sent().length }));
+    answers(state, () => ({ legalActionsByObject: Object.fromEntries(ids(lands.slice(sent().length)).map((id) => [id, [tap(id)]])) }))();
+    render(rows);
+
+    quickly("Forest", 1);
+    fireEvent.click(tiles("Forest")[0], { detail: 2 });
+    fireEvent.click(tiles("Forest")[0], { detail: 3 });
+    fireEvent.click(tiles("Forest")[0], { detail: 4 });
+
+    expect(sent()).toEqual(ids(lands).map(tap));
+  });
+
+  it("sends a pile into the attack and leaves it there", () => {
+    const beasts = many(2, () => creature("Beast"));
+    act(() => ui().setCombatMode("attackers"));
+    show(PLAYERS.withObjects(...beasts).inPhase("DeclareAttackers").declareAttackers({
+      player: 0, valid_attacker_ids: ids(beasts), valid_attack_targets: [seat(1)],
+    }).build({ derived: readyTo("Attack", beasts) }));
+
+    quickly("Beast");
+    expect(ui().selectedAttackers).toEqual(ids(beasts));
+
+    quickly("Beast", 1);
+    expect(ui().selectedAttackers).toEqual([]);
+  });
+
+  it("takes one card of a pile for a choice of several", () => {
+    const beasts = many(5, () => creature("Beast"));
+    show(PLAYERS.withObjects(...beasts).effectZoneChoice({
+      player: 0, cards: ids(beasts), count: 3, source_id: 1, effect_kind: "Sacrifice", zone: "Battlefield", destination: null,
+    }).build());
+
+    quickly("Beast");
+    expect(ui().selectedCardIds).toHaveLength(1);
+    quickly("Beast", 1);
+    expect(ui().selectedCardIds).toHaveLength(2);
+  });
+});
+
 describe("the player's attack", () => {
   const beasts = many(4, () => creature("Beast", { power: 4, toughness: 4 }));
   const swarm = many(18, () => creature("Scute Swarm"));
@@ -271,7 +337,7 @@ describe("the player's attack", () => {
 
     act(() => ui().setAttackAim(seat(2)));
     expect(labels("Goaded Ogre")).toEqual(["Goaded Ogre, Can't attack Opponent 2, 1/1"]);
-    expect(tile("Goaded Ogre")).toHaveTextContent("Can't attack Opponent 2");
+    expect(tile("Goaded Ogre")).toHaveTextContent("Not Opp. 2");
     await userEvent.click(tile("Goaded Ogre"));
 
     expect(ui().selectedAttackers).toEqual([]);

@@ -1678,6 +1678,7 @@
         "cantAttack": "Ne peut pas attaquer",
         "cantBlock": "Ne peut pas bloquer",
         "cantAttackTarget": "Pas contre {{name}}",
+        "cantAttackTargetShort": "Pas {{name}}",
         "phasedOut": "Hors phase",
         "on": "sur {{name}}",
         "onYou": "sur vous",

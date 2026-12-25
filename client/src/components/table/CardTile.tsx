@@ -36,13 +36,14 @@ function Tile({ card, pile, asking }: CardTileProps & { card: GameObject }) {
   const { nameOf, stateText } = useTileWords();
   const marks = useTableMarks();
   const counters = useCounterDisplay(card.id);
-  const { offer, outOfReach, chosen, counts, press } = useTableUse(pile.ids);
+  const { offer, chosen, counts, press } = useTableUse(pile.ids);
   const pointing = useCardPointing(card.id);
 
   const name = nameOf(card);
   const count = pile.isUnboundedPile ? "∞" : pile.count;
   const states = tileStates(card, { standing: marks.standingOf(card), counters, fighting: marks.fights(card.id) }).map(stateText);
-  if (outOfReach && marks.aim) states.unshift(t("solo.table.state.cantAttackTarget", { name: marks.aim.name }));
+  const outOfReach = marks.outOfReach(card.id);
+  if (outOfReach) states.unshift(outOfReach.text);
   const flags: TileFlag[] = [
     ...(chosen > 0 ? [{
       edge: "aimed" as const, text: pile.count === 1 ? t("solo.table.flag.chosen") : t("solo.table.flag.someChosen", { count: chosen }),
@@ -71,7 +72,7 @@ function Tile({ card, pile, asking }: CardTileProps & { card: GameObject }) {
       <TileFace
         name={name}
         label={[name, pile.count > 1 && `×${count}`, ...states, numbers, ...flags.map(({ text }) => text), offerText].filter(Boolean).join(", ")}
-        state={states.at(0) ?? ""}
+        state={outOfReach?.short ?? states.at(0) ?? ""}
         numbers={numbers}
         flag={flags.at(0)?.text ?? null}
         shortFlag={flags.at(0)?.short ?? flags.at(0)?.text ?? null}

@@ -8,6 +8,7 @@ import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { attackTargetKey, blockersByAttacker } from "../../utils/combat.ts";
+import { useBoardInteractionState } from "../board/BoardInteractionContext.tsx";
 import { useAttackAim } from "./attackAim.ts";
 import { useTileWords } from "./tileWords.ts";
 import type { EDGE } from "./tableTheme.ts";
@@ -24,7 +25,6 @@ export interface TileFlag {
 /** Where the next attackers go while the player declares an attack. */
 export interface AttackAim {
   target: AttackTarget;
-  name: string;
   /** The engine lets this creature attack it. */
   reaches(id: ObjectId): boolean;
   /** This creature is picked to attack it. */
@@ -39,6 +39,8 @@ export interface TableMarks {
   /** Equal cards share a pile only where they get the same answer here: aimed at, attacking and blocking alike. */
   partOf(id: ObjectId): string;
   fights(id: ObjectId): boolean;
+  /** Said of a creature that could attack, but not what the player aims at. */
+  outOfReach(id: ObjectId): { text: string; short: string } | null;
   standingOf(card: GameObject): CombatStanding;
 }
 
@@ -49,6 +51,7 @@ export const TableMarksContext = createContext<TableMarks>({
   flagsOf: () => NO_FLAGS,
   partOf: () => "",
   fights: () => false,
+  outOfReach: () => null,
   standingOf: () => ({ type: "unknown" }),
 });
 export const useTableMarks = (): TableMarks => useContext(TableMarksContext);
@@ -63,7 +66,8 @@ export function useTableMarksValue(): TableMarks {
   const targeted = useTargetsOfTheStack();
   const combatReady = useGameStore((s) => s.gameState?.derived?.combat_ready);
   const objects = useGameStore((s) => s.gameState?.objects);
-  const { attackText, shortNameOf } = useTileWords();
+  const { validAttackerIds } = useBoardInteractionState();
+  const { attackText, shortNameOf, targetName } = useTileWords();
 
   return useMemo(() => {
     const isReady = new Set(combatReady?.creatures);
@@ -87,19 +91,23 @@ export function useTableMarksValue(): TableMarks {
         return [
           attack ? attackTargetKey(attack) : attack === null,
           [...attackersOf.get(id) ?? []],
-          blockersOf.get(id)?.length,
+          blockersOf.get(id),
           id === pending,
           targeted.has(id),
           aim?.reaches(id),
         ].join("|");
       },
       fights: (id) => attacks.has(id) || attackersOf.has(id),
+      outOfReach: (id) => (aim && validAttackerIds.has(id) && !aim.reaches(id) ? {
+        text: t("solo.table.state.cantAttackTarget", { name: targetName(aim.target) }),
+        short: t("solo.table.state.cantAttackTargetShort", { name: targetName(aim.target, "short") }),
+      } : null),
       standingOf: (card) => {
         if (card.controller !== viewer) return { type: "opponent" };
         return combatReady ? { type: "own", role: combatReady.role, ready: isReady.has(card.id) } : { type: "unknown" };
       },
     };
-  }, [aim, attackText, attackersOf, attacks, blockersOf, combatReady, objects, pending, shortNameOf, t, targeted, viewer]);
+  }, [aim, attackText, attackersOf, attacks, blockersOf, combatReady, objects, pending, shortNameOf, t, targetName, targeted, validAttackerIds, viewer]);
 }
 
 function useAim(): AttackAim | null {
@@ -108,7 +116,6 @@ function useAim(): AttackAim | null {
     s.waitingFor?.type === "DeclareAttackers" ? s.waitingFor.data.valid_attack_targets_by_attacker : undefined);
   const selected = useUiStore((s) => s.selectedAttackers);
   const assigned = useUiStore((s) => s.attackTargetAssignments);
-  const { targetName } = useTileWords();
   return useMemo(() => {
     if (target === null) return null;
     const key = attackTargetKey(target);
@@ -116,12 +123,11 @@ function useAim(): AttackAim | null {
     const isTarget = (other: AttackTarget | null | undefined) => other != null && attackTargetKey(other) === key;
     return {
       target,
-      name: targetName(target),
       // Without the list by attacker, every attacker may attack every target that is offered.
       reaches: (id) => byAttacker === undefined || (byAttacker[id] ?? []).some(isTarget),
       gets: (id) => attackers.has(id) && isTarget(assigned.get(id)),
     };
-  }, [assigned, byAttacker, selected, target, targetName]);
+  }, [assigned, byAttacker, selected, target]);
 }
 
 /** Who blocks whom: as the engine has it, and as the player has picked so far. */

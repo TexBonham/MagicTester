@@ -42,8 +42,10 @@ function usePermanentFacts(card: GameObject | null): string[] {
   const keywordSources = buildGrantedKeywordSources(attribution, card.id, deref);
   const { power, toughness, base_power, base_toughness } = card;
   const changed = base_power != null && base_toughness != null && (power !== base_power || toughness !== base_toughness);
+  const outOfReach = marks.outOfReach(card.id);
   const carried = card.attachments.flatMap((id) => (objects?.[id] ? [nameOf(objects[id])] : []));
   return [
+    ...(outOfReach ? [outOfReach.text] : []),
     // Counters and attached cards have lines of their own here, by kind and by name.
     ...tileStates(card, { standing: marks.standingOf(card), counters, fighting: marks.fights(card.id) })
       .filter(({ type }) => type !== "counters" && type !== "attached").map(stateText),

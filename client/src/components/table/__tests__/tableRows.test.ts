@@ -44,6 +44,21 @@ describe("which row a card stands in", () => {
       .toEqual({ ready: ["Dryad Arbor"], waiting: ["Animated Rock"], others: [], lands: ["Forest"] });
   });
 
+  it("puts equal attached cards into one pile only where they are on the same card or player", () => {
+    const [bear, boar] = [creature("Bear"), creature("Boar")];
+    const on = (type: "Object" | "Player", data: number) => ({ attached_to: { type, data } });
+    const role = (extra: Partial<GameObject>) => of("enchantment", "Monster Role", { ...types(["Enchantment"], ["Aura", "Role"]), is_token: true, ...extra });
+    const boots = (extra: Partial<GameObject> = {}) => of("artifact", "Boots", { ...types(["Artifact"], ["Equipment"]), ...extra });
+    const cards = [
+      boots(on("Object", bear.id)), role(on("Object", bear.id)), boots(), role(on("Object", boar.id)), role(on("Object", bear.id)),
+      boots(), role(on("Player", bear.id)),
+    ];
+
+    const { others } = rowsOf(table(bear, boar, ...cards), undefined);
+
+    expect(others.map(({ ids }) => ids)).toEqual([[0], [2, 5], [1, 4], [3], [6]].map((pile) => pile.map((at) => cards[at].id)));
+  });
+
   it("gives every other permanent a place of its own, also attached cards", () => {
     const bear = creature("Bear");
     const sword = of("artifact", "Sword", { ...types(["Artifact"], ["Equipment"]), attached_to: { type: "Object", data: bear.id } });

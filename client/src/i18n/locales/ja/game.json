@@ -1719,6 +1719,7 @@
         "cantAttack": "攻撃できない",
         "cantBlock": "ブロックできない",
         "cantAttackTarget": "{{name}}を攻撃できない",
+        "cantAttackTargetShort": "{{name}}は不可",
         "phasedOut": "フェイズ・アウト",
         "on": "{{name}}に付与",
         "onYou": "あなたに付与",

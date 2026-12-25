@@ -78,6 +78,19 @@ describe("what lies in the hand", () => {
     expect(card("Craterhoof Behemoth")).toHaveAccessibleName("Craterhoof Behemoth, Creature, 5/5, costs 1 G");
   });
 
+  it.each([
+    ["six", cost(0, ...Array<string>(6).fill("Green")), "GGGGGG"],
+    ["a number and five", cost(3, "White", "Blue", "Black", "Red", "Green"), "3WUBRG"],
+    ["eight equal", cost(0, ...Array<string>(8).fill("Green")), "G×8"],
+    ["nine of two kinds and a number", cost(12, ...Array<string>(5).fill("Black"), ...Array<string>(3).fill("Red")), "12B×5R×3"],
+    ["ten of five kinds", cost(0, "White", "White", "Blue", "Blue", "Black", "Black", "Red", "Red", "Green", "Green"), "WWUUBBRRGG"],
+  ])("leaves no sign of a long cost out: %s", (_what, price, signs) => {
+    const dear = gameObjectFactory.instant().named("Dear").inHand().withId(14).build(price);
+    show(gameStateFactory.withPlayers({ id: 0, hand: [14] }, 1).withObjects(dear).priority(0).build());
+
+    expect(card("Dear")).toHaveTextContent(`Dear${signs}Instant`);
+  });
+
   it("leaves out the card that is being cast", () => {
     show(GAME.waitingFor(targetSelectionWaitingForFactory.withData({
       player: 0, pending_cast: { object_id: 11, card_id: 11, ability: { targets: [] }, cost: WAVE.mana_cost } as never,

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PileCount as Count } from "../../game/board/usePilePicker.ts";
+import { useBlockStackLabel } from "../../game/board/useBlockStackLabel.ts";
 import { FOCUS_RING } from "./tableTheme.ts";
+import type { TileCount } from "./useTableUse.ts";
 
 const BADGE = "absolute -right-1 -top-1 z-1 flex h-[26px] min-w-[30px] items-center justify-center rounded-xl bg-table-ink px-[7px] font-table-card text-base/none font-bold tabular-nums text-table-page";
 
@@ -37,13 +38,14 @@ export function PileCount({ count, name, onAsk, asking }: PileCountProps) {
 
 interface HowManyProps {
   name: string;
-  counts: readonly Count[];
+  counts: readonly TileCount[];
   onClose: () => void;
 }
 
 /** The question on the card itself. Every step counts at once, so there is nothing to confirm. */
 export function HowMany({ name, counts, onClose }: HowManyProps) {
   const { t } = useTranslation("game");
+  const labelOf = useBlockStackLabel();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const pressed = (event: PointerEvent) => {
@@ -74,12 +76,22 @@ export function HowMany({ name, counts, onClose }: HowManyProps) {
       className="absolute inset-x-0 top-0 flex min-h-full flex-col justify-between rounded-md bg-table-panel text-table-ink shadow-[0_0_0_2px_var(--color-table-ink)]"
     >
       <span aria-hidden className="px-[7px] text-[13px]/[15px] font-semibold">{t("solo.table.howMany.title")}</span>
-      {counts.map((count, index) => <Stepper key={index} count={count} autoFocus={index === 0} />)}
+      {counts.map((count, index) => {
+        const stepper = <Stepper key={index} count={count} autoFocus={index === 0} />;
+        if (counts.length === 1 || !count.stack) return stepper;
+        const label = labelOf(count.stack);
+        return (
+          <div key={count.stack.key} role="group" aria-label={label} className="mt-1 border-t border-table-hairline pt-1">
+            <span aria-hidden className="block px-[7px] text-[13px]/[15px] text-table-soft [overflow-wrap:anywhere]">{label}</span>
+            {stepper}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function Stepper({ count: { picked, max, commit }, autoFocus }: { count: Count; autoFocus: boolean }) {
+function Stepper({ count: { picked, max, commit }, autoFocus }: { count: TileCount; autoFocus: boolean }) {
   const { t } = useTranslation("game");
   // An empty field, on the way from 3 to 12, counts as none and stays empty.
   const [empty, setEmpty] = useState(false);

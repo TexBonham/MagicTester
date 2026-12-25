@@ -52,6 +52,17 @@ describe("what lies outside a scrolled area", () => {
     expect(area.scrollTop).toBe(600);
   });
 
+  it("is not announced where its own line is all that would hide something", () => {
+    render(<Area axis="y" />);
+    measure({ clientHeight: 400, scrollHeight: 600, scrollTop: 0 });
+    Object.defineProperty(screen.getByRole("button", { name: "Show Lands" }).parentElement!, "offsetHeight", { configurable: true, value: 28 });
+
+    measure({ clientHeight: 372, scrollHeight: 402, scrollTop: 0 });
+    expect(hints()).toEqual(["Show Lands"]);
+    measure({ scrollHeight: 400 });
+    expect(hints()).toEqual([]);
+  });
+
   it("goes on by a page where there is more to the side", () => {
     render(<Area axis="x" />);
     const area = measure({ clientWidth: 1000, scrollWidth: 2600, scrollLeft: 0 });
