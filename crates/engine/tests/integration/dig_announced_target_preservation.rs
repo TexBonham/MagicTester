@@ -480,6 +480,8 @@ fn whiskervale_real_target_trigger_uses_direct_dig_choice_result() {
             cards,
             selectable_cards,
             kept_destination,
+            rest_destination,
+            rest_order,
             ..
         } = &runner.state().waiting_for
         else {
@@ -488,29 +490,10 @@ fn whiskervale_real_target_trigger_uses_direct_dig_choice_result() {
         assert_eq!(*kept_destination, None);
         assert!(cards.contains(&rest));
         assert!(selectable_cards.contains(&chosen));
-        let mut node = Some(
-            runner
-                .state()
-                .active_ability_continuation()
-                .unwrap()
-                .chain
-                .as_ref(),
-        );
-        let mut tracked_bottom = false;
-        while let Some(current) = node {
-            tracked_bottom |= matches!(
-                &current.effect,
-                Effect::PutAtLibraryPosition {
-                    target: engine::types::ability::TargetFilter::TrackedSet { .. },
-                    ..
-                }
-            );
-            node = current.sub_ability.as_deref();
-        }
-        assert!(
-            tracked_bottom,
-            "None destination plus tracked-bottom descendant reaches direct writer"
-        );
+        // The look puts the rest away itself, and later instructions say where the kept card goes.
+        assert_eq!(*rest_destination, Some(Zone::Library));
+        assert_eq!(*rest_order, DigRestOrder::Random);
+        assert!(runner.state().active_ability_continuation().is_some());
         let result = runner
             .act(GameAction::SelectCards {
                 cards: vec![chosen],
