@@ -1,15 +1,99 @@
 //! Cards of the five Commander decks, each played with its whole text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use engine::game::scenario::{P0, P1};
+use engine::game::combat::AttackTarget;
+use engine::game::coverage::card_face_coverage;
+use engine::game::object_reads::Reader;
+use engine::game::scenario::{GameRunner, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::confirmed_misparse::ConfirmedMisparses;
+use engine::types::counter::CounterType;
+use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaType::{Blue, Colorless};
+use engine::types::mana::ManaType::{self, Black, Blue, Colorless, Green, Red, White};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
-    activate, mana_pool, play_land, tap_for_mana, tapped, zone, Answers, Table,
+    activate, cast, mana_pool, pass_until, play_land, power_toughness, settle, tap_for_mana,
+    tapped, zone, Answers, Table,
 };
+use crate::support::shared_card_db;
+
+const P2: PlayerId = PlayerId(2);
+
+fn subtypes(runner: &GameRunner, id: ObjectId) -> BTreeSet<&str> {
+    runner.state().objects[&id]
+        .card_types
+        .subtypes
+        .iter()
+        .map(String::as_str)
+        .collect()
+}
+
+fn named(runner: &GameRunner, name: &str) -> ObjectId {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == name)
+        .unwrap_or_else(|| panic!("{name} is on the battlefield"))
+}
+
+/// Attacks player 1 with `attackers` and returns the creatures that may block.
+fn attack(runner: &mut GameRunner, attackers: &[ObjectId]) -> Vec<ObjectId> {
+    runner.advance_to_combat();
+    let attacks: Vec<_> = attackers
+        .iter()
+        .map(|&attacker| (attacker, AttackTarget::Player(P1)))
+        .collect();
+    runner.declare_attackers(&attacks).expect("a legal attack");
+    settle(runner, &mut Answers::default());
+    for _ in 0..4 {
+        if let WaitingFor::DeclareBlockers {
+            valid_blocker_ids, ..
+        } = &runner.state().waiting_for
+        {
+            return valid_blocker_ids.clone();
+        }
+        runner.pass_both_players();
+    }
+    panic!("no block prompt: {:?}", runner.state().waiting_for);
+}
+
+// ------------------------------------------------------------------ warnings
+
+/// None of these cards is warned about: the parse is complete and no row calls it wrong.
+#[test]
+fn played_cards_carry_no_warning() {
+    let db = shared_card_db().expect("the fixture loads");
+    for name in [
+        "Moment's Peace",
+        "Omnath, Locus of All",
+        "Sylvan Primordial",
+        "Talon Gates of Madara",
+        "The Wandering Minstrel",
+        "Ugin, the Spirit Dragon",
+    ] {
+        let face = db.get_face_by_name(name).expect(name);
+        let coverage = card_face_coverage(face);
+        assert!(
+            coverage.is_supported(),
+            "{name}: {:?}",
+            coverage.gap_handlers()
+        );
+        assert_eq!(face.metadata.confirmed_misparse, None, "{name}");
+        assert!(
+            ConfirmedMisparses::committed()
+                .get(&name.to_lowercase())
+                .is_none(),
+            "{name}"
+        );
+    }
+}
 
 // ----------------------------------------------------- Talon Gates of Madara
 
@@ -69,4 +153,385 @@ fn talon_gates_makes_mana_and_comes_from_the_hand_for_four() {
         mana_pool(&runner, P0),
         BTreeMap::from([(Blue, 1), (Colorless, 1)])
     );
+}
+
+// ------------------------------------------------------ Omnath, Locus of All
+
+/// Player 0 draws a Forest for the turn and reaches the first main phase with `top` on top.
+fn omnath_looks_at(top: &str, answers: &mut Answers) -> (GameRunner, ObjectId) {
+    let mut table = Table::new(2);
+    table.scenario.at_phase(Phase::Upkeep);
+    table.battlefield(P0, "Omnath, Locus of All");
+    let cards = table.library(P0, &["Forest", top, "Island"]);
+    let mut runner = table.start();
+    pass_until(&mut runner, Phase::PreCombatMain, answers);
+    settle(&mut runner, answers);
+    assert_eq!(zone(&runner, cards[0]), Zone::Hand);
+    (runner, cards[1])
+}
+
+#[test]
+fn omnath_adds_three_mana_for_a_card_with_three_colored_symbols() {
+    for (top, mana) in [
+        // {R}{R}{R}; {R/G}{R/G}{R/G}; {5}{U}{R}{G}: any combination of its colors.
+        ("Ball Lightning", vec![Red, Red, Red]),
+        ("Boggart Ram-Gang", vec![Red, Green, Red]),
+        ("Maelstrom Wanderer", vec![Blue, Red, Green]),
+        ("Maelstrom Wanderer", vec![Green, Green, Blue]),
+    ] {
+        let mut answers = Answers {
+            mana: mana.clone(),
+            ..Answers::yes()
+        };
+        let (runner, card) = omnath_looks_at(top, &mut answers);
+        assert_eq!(answers.count("OptionalEffectChoice"), 1, "{top}");
+        assert_eq!(zone(&runner, card), Zone::Hand, "{top}");
+        let mut wanted: BTreeMap<ManaType, usize> = BTreeMap::new();
+        for kind in mana {
+            *wanted.entry(kind).or_default() += 1;
+        }
+        assert_eq!(mana_pool(&runner, P0), wanted, "{top}");
+    }
+}
+
+#[test]
+fn omnath_puts_the_card_into_the_hand_without_mana_otherwise() {
+    // {1}{G/W}{G/W}; {3}{C}{C}{C}, whose symbols aren't colored; a land.
+    for top in ["Kitchen Finks", "Echoes of Eternity", "Forest"] {
+        let mut answers = Answers::yes();
+        let (runner, card) = omnath_looks_at(top, &mut answers);
+        assert_eq!(answers.count("OptionalEffectChoice"), 0, "{top}");
+        assert_eq!(zone(&runner, card), Zone::Hand, "{top}");
+        assert_eq!(mana_pool(&runner, P0), BTreeMap::new(), "{top}");
+    }
+    let mut answers = Answers::default();
+    let (runner, card) = omnath_looks_at("Ball Lightning", &mut answers);
+    assert_eq!(answers.count("OptionalEffectChoice"), 1);
+    assert_eq!(zone(&runner, card), Zone::Hand);
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::new());
+}
+
+#[test]
+fn omnath_turns_unspent_mana_black() {
+    for (with_omnath, left) in [
+        (true, BTreeMap::from([(Black, 3)])),
+        (false, BTreeMap::new()),
+    ] {
+        let mut table = Table::new(2);
+        if with_omnath {
+            table.battlefield(P0, "Omnath, Locus of All");
+        }
+        table.mana(P0, &[(Red, 2), (Green, 1)]);
+        let mut runner = table.start();
+        pass_until(&mut runner, Phase::PostCombatMain, &mut Answers::default());
+        assert_eq!(mana_pool(&runner, P0), left);
+    }
+}
+
+// ----------------------------------------------------- The Wandering Minstrel
+
+const MINSTREL: &str = "The Wandering Minstrel";
+
+/// Player 0 plays `land` beside a Minstrel of `owner`. `first` is the replacement effect to apply
+/// first: 0 the Minstrel's, 1 the land's own.
+fn minstrel_land(owner: PlayerId, land: &str, first: usize) -> (GameRunner, ObjectId, Answers) {
+    let mut table = Table::new(2);
+    table.battlefield(owner, MINSTREL);
+    let land = table.hand(P0, land);
+    let mut runner = table.start();
+    let mut answers = Answers {
+        replacement: first,
+        ..Default::default()
+    };
+    play_land(&mut runner, land, &mut answers);
+    assert_eq!(zone(&runner, land), Zone::Battlefield);
+    (runner, land, answers)
+}
+
+#[test]
+fn minstrel_lets_your_lands_enter_untapped() {
+    // The player orders the two effects, so a tapped land may enter either way (ruling).
+    for (first, enters_tapped) in [(0, true), (1, false)] {
+        let (runner, land, answers) = minstrel_land(P0, "Azorius Guildgate", first);
+        assert_eq!(answers.count("ReplacementChoice"), 1);
+        assert_eq!(tapped(&runner, land), enters_tapped);
+    }
+    // A shock land without paying life.
+    let (runner, land, _) = minstrel_land(P0, "Breeding Pool", 1);
+    assert!(!tapped(&runner, land));
+    assert_eq!(runner.life(P0), 20);
+    // An opponent's Minstrel does nothing for you.
+    let (runner, land, answers) = minstrel_land(P1, "Azorius Guildgate", 1);
+    assert_eq!(answers.count("ReplacementChoice"), 0);
+    assert!(tapped(&runner, land));
+}
+
+/// Put onto the battlefield tapped by an effect, it always enters untapped (ruling).
+#[test]
+fn minstrel_untaps_a_land_that_an_effect_puts_onto_the_battlefield_tapped() {
+    for with_minstrel in [true, false] {
+        let mut table = Table::new(2);
+        if with_minstrel {
+            table.battlefield(P0, MINSTREL);
+        }
+        let farseek = table.hand(P0, "Farseek");
+        let cards = table.library(P0, &["Island", "Grizzly Bears"]);
+        table.mana(P0, &[(Green, 2)]);
+        let mut runner = table.start();
+        cast(&mut runner, farseek, &mut Answers::picking(&cards[..1]));
+        assert_eq!(zone(&runner, cards[0]), Zone::Battlefield);
+        assert_eq!(tapped(&runner, cards[0]), !with_minstrel);
+    }
+}
+
+#[test]
+fn minstrel_counts_towns() {
+    for towns in [4usize, 5] {
+        let mut table = Table::new(2);
+        let minstrel = table.battlefield(P0, MINSTREL);
+        for _ in 0..towns {
+            table.battlefield(P0, "Capital City");
+        }
+        table.battlefield(P0, "Forest");
+        let bear = table.battlefield(P0, "Grizzly Bears");
+        let theirs = table.battlefield(P1, "Grizzly Bears");
+        table.mana(
+            P0,
+            &[
+                (White, 1),
+                (Blue, 1),
+                (Black, 1),
+                (Red, 1),
+                (Green, 1),
+                (Colorless, 3),
+            ],
+        );
+        let mut runner = table.start();
+        activate(&mut runner, minstrel, 0, &mut Answers::default());
+        let size = 2 + i32::try_from(towns).unwrap();
+        assert_eq!(power_toughness(&runner, bear), (size, size));
+        assert_eq!(power_toughness(&runner, minstrel), (1, 3));
+        assert_eq!(power_toughness(&runner, theirs), (2, 2));
+
+        let before = runner.state().battlefield.len();
+        pass_until(&mut runner, Phase::BeginCombat, &mut Answers::default());
+        settle(&mut runner, &mut Answers::default());
+        let made = runner.state().battlefield.len() - before;
+        assert_eq!(made, usize::from(towns == 5), "{towns} Towns");
+        if made == 1 {
+            let token = named(&runner, "Elemental");
+            let object = &runner.state().objects[&token];
+            assert!(object.is_token);
+            assert_eq!(object.color.len(), 5);
+            assert!(subtypes(&runner, token).contains("Elemental"));
+            assert_eq!(power_toughness(&runner, token), (2, 2));
+        }
+    }
+}
+
+// ------------------------------------------------------------ Moment's Peace
+
+#[test]
+fn moments_peace_prevents_all_combat_damage_from_hand_and_from_the_graveyard() {
+    // {1}{G}; flashback {2}{G}, then it is exiled.
+    for (from, mana, after) in [
+        (Zone::Hand, 2, Zone::Graveyard),
+        (Zone::Graveyard, 3, Zone::Exile),
+    ] {
+        let mut table = Table::new(2);
+        let peace = table.add(P0, "Moment's Peace", from);
+        let blocked = table.battlefield(P0, "Craw Wurm");
+        let unblocked = table.battlefield(P0, "Hill Giant");
+        let blocker = table.battlefield(P1, "Hill Giant");
+        table.mana(P0, &[(Green, mana)]);
+        let mut runner = table.start();
+        cast(&mut runner, peace, &mut Answers::default());
+        assert_eq!(zone(&runner, peace), after);
+        assert_eq!(mana_pool(&runner, P0), BTreeMap::new());
+
+        assert_eq!(attack(&mut runner, &[blocked, unblocked]), [blocker]);
+        runner.declare_blockers(&[(blocker, blocked)]).unwrap();
+        pass_until(&mut runner, Phase::PostCombatMain, &mut Answers::default());
+        assert_eq!(runner.life(P1), 20);
+        assert_eq!(zone(&runner, blocker), Zone::Battlefield);
+    }
+}
+
+// --------------------------------------------------- Ugin, the Spirit Dragon
+
+const UGIN: &str = "Ugin, the Spirit Dragon";
+
+fn loyalty(runner: &GameRunner, id: ObjectId) -> Option<u32> {
+    runner.state().objects[&id].loyalty(Reader::Outside)
+}
+
+#[test]
+fn ugin_deals_three_damage_to_any_target() {
+    for at_creature in [false, true] {
+        let mut table = Table::new(2);
+        let ugin = table.battlefield(P0, UGIN);
+        let giant = table.battlefield(P1, "Hill Giant");
+        let mut runner = table.start();
+        let target = if at_creature {
+            TargetRef::Object(giant)
+        } else {
+            TargetRef::Player(P1)
+        };
+        activate(
+            &mut runner,
+            ugin,
+            0,
+            &mut Answers {
+                targets: vec![target],
+                ..Default::default()
+            },
+        );
+        assert_eq!(loyalty(&runner, ugin), Some(9));
+        assert_eq!(runner.life(P1), if at_creature { 20 } else { 17 });
+        assert_eq!(
+            zone(&runner, giant),
+            if at_creature {
+                Zone::Graveyard
+            } else {
+                Zone::Battlefield
+            }
+        );
+    }
+}
+
+#[test]
+fn ugin_exiles_each_colored_permanent_with_mana_value_x_or_less() {
+    let mut table = Table::new(2);
+    let ugin = table.battlefield(P0, UGIN);
+    let exiled = [
+        table.battlefield(P0, "Llanowar Elves"),
+        table.battlefield(P1, "Grizzly Bears"),
+        table.battlefield(P1, "Blood Moon"),
+    ];
+    let stays = [
+        ugin,
+        table.battlefield(P1, "Hill Giant"), // mana value 4
+        table.battlefield(P1, "Sol Ring"),   // colorless
+        table.battlefield(P1, "Island"),
+    ];
+    let mut runner = table.start();
+    let mut answers = Answers {
+        x: 3,
+        ..Default::default()
+    };
+    activate(&mut runner, ugin, 1, &mut answers);
+    assert_eq!(answers.count("ChooseXValue"), 1);
+    assert_eq!(loyalty(&runner, ugin), Some(4));
+    assert_eq!(exiled.map(|id| zone(&runner, id)), [Zone::Exile; 3]);
+    assert_eq!(stays.map(|id| zone(&runner, id)), [Zone::Battlefield; 4]);
+}
+
+#[test]
+fn ugin_gains_seven_draws_seven_and_puts_down_up_to_seven_permanents() {
+    let mut table = Table::new(2);
+    let ugin = table.battlefield(P0, UGIN);
+    table.scenario.with_counter(ugin, CounterType::Loyalty, 10);
+    let shock = table.hand(P0, "Shock");
+    let put = ["Grizzly Bears", "Sol Ring", "Island"].map(|name| table.hand(P0, name));
+    let drawn = table.library(P0, &["Forest"; 8]);
+    let mut runner = table.start();
+    let before = loyalty(&runner, ugin).expect("a planeswalker");
+    assert!(before >= 10, "enough loyalty, got {before}");
+    let mut answers = Answers::picking(&put);
+    activate(&mut runner, ugin, 2, &mut answers);
+    assert_eq!(runner.life(P0), 27);
+    assert!(drawn[..7].iter().all(|id| zone(&runner, *id) == Zone::Hand));
+    assert_eq!(zone(&runner, drawn[7]), Zone::Library);
+    assert_eq!(put.map(|id| zone(&runner, id)), [Zone::Battlefield; 3]);
+    // The cards just drawn may be put down too, an instant may not.
+    let offered = &answers.asked.last().expect("a choice of cards").offered;
+    assert!(offered.contains(&drawn[0]) && !offered.contains(&shock));
+    assert_eq!(zone(&runner, shock), Zone::Hand);
+}
+
+// --------------------------------------------------------- Sylvan Primordial
+
+#[test]
+fn sylvan_primordial_destroys_one_permanent_of_each_opponent() {
+    let mut table = Table::new(3);
+    let primordial = table.hand(P0, "Sylvan Primordial");
+    let ring = table.battlefield(P1, "Sol Ring");
+    let island = table.battlefield(P1, "Island");
+    table.battlefield(P1, "Grizzly Bears");
+    let stone = table.battlefield(P2, "Mind Stone");
+    table.battlefield(P0, "Swamp");
+    let cards = table.library(P0, &["Island", "Forest", "Tropical Island", "Forest"]);
+    table.mana(P0, &[(Green, 7)]);
+    let mut runner = table.start();
+    let mut answers = Answers {
+        picks: vec![cards[1], cards[2], cards[3]],
+        ..Answers::targeting(&[ring, stone])
+    };
+    cast(&mut runner, primordial, &mut answers);
+
+    // One slot for each opponent, with that player's noncreature permanents only.
+    let slots: BTreeSet<BTreeSet<ObjectId>> = answers
+        .asked
+        .iter()
+        .filter(|asked| asked.prompt == "TriggerTargetSelection")
+        .map(|asked| asked.offered.iter().copied().collect())
+        .collect();
+    assert_eq!(
+        slots,
+        BTreeSet::from([BTreeSet::from([ring, island]), BTreeSet::from([stone])])
+    );
+    assert_eq!(zone(&runner, ring), Zone::Graveyard);
+    assert_eq!(zone(&runner, stone), Zone::Graveyard);
+    assert_eq!(zone(&runner, island), Zone::Battlefield);
+
+    // Two were destroyed: up to two Forest cards, a dual land among them, enter tapped.
+    let search = answers
+        .asked
+        .iter()
+        .find(|asked| asked.prompt == "SearchChoice")
+        .expect("one search");
+    assert_eq!(
+        BTreeSet::from_iter(search.offered.iter().copied()),
+        BTreeSet::from([cards[1], cards[2], cards[3]])
+    );
+    assert_eq!(answers.count("SearchChoice"), 1);
+    for forest in &cards[1..3] {
+        assert_eq!(zone(&runner, *forest), Zone::Battlefield);
+        assert!(tapped(&runner, *forest));
+    }
+    assert_eq!(zone(&runner, cards[3]), Zone::Library);
+}
+
+/// A permanent that isn't destroyed gives no Forest (ruling).
+#[test]
+fn sylvan_primordial_counts_only_destroyed_permanents() {
+    let mut table = Table::new(3);
+    let primordial = table.hand(P0, "Sylvan Primordial");
+    let relic = table.battlefield(P1, "Darksteel Relic");
+    let ring = table.battlefield(P2, "Sol Ring");
+    let cards = table.library(P0, &["Forest", "Forest"]);
+    table.mana(P0, &[(Green, 7)]);
+    let mut runner = table.start();
+    let mut answers = Answers {
+        picks: cards.clone(),
+        ..Answers::targeting(&[relic, ring])
+    };
+    cast(&mut runner, primordial, &mut answers);
+    assert_eq!(zone(&runner, relic), Zone::Battlefield);
+    assert_eq!(zone(&runner, ring), Zone::Graveyard);
+    let found = cards
+        .iter()
+        .filter(|id| zone(&runner, **id) == Zone::Battlefield)
+        .count();
+    assert_eq!(found, 1);
+}
+
+#[test]
+fn sylvan_primordial_has_reach() {
+    let mut table = Table::new(2);
+    let flier = table.battlefield(P0, "Air Elemental");
+    let primordial = table.battlefield(P1, "Sylvan Primordial");
+    table.battlefield(P1, "Hill Giant");
+    let mut runner = table.start();
+    assert_eq!(attack(&mut runner, &[flier]), [primordial]);
 }
