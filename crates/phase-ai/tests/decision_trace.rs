@@ -96,6 +96,7 @@ fn make_fetch_ability() -> AbilityDefinition {
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![engine::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         },
     );
     ability.cost = Some(AbilityCost::Composite {

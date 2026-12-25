@@ -333,6 +333,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
         );
         ability.sub_ability = Some(Box::new(AbilityDefinition::new(
@@ -522,6 +523,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
         );
         ability.sub_ability = Some(Box::new(AbilityDefinition::new(
@@ -569,6 +571,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
         );
         fetch_ability.cost = Some(AbilityCost::Composite {

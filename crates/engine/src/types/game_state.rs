@@ -9576,6 +9576,16 @@ impl PendingScopedLibrarySearch {
     }
 }
 
+/// CR 608.2d + CR 701.23a: A library that a search may still take in, because the
+/// card names it with "and/or".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnopenedLibrary {
+    /// Whose library it is.
+    pub owner: PlayerId,
+    /// The resolving search, which goes on with the library once that is opened.
+    pub search: Box<ResolvedAbility>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedScopedLibrarySearchChoice {
     pub player: PlayerId,
@@ -30775,6 +30785,17 @@ pub enum WaitingFor {
         /// `constraint` carries selection metadata onto the choice state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         split: Option<SearchDestinationSplit>,
+        /// CR 701.23a: The zones besides a library that `cards` come from
+        /// (Graveyard, Hand), for the prompt's words. Empty for a plain tutor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        other_zones: Vec<Zone>,
+        /// CR 608.2d + CR 701.23a: The library that "and/or" still leaves to the
+        /// searcher. While it is set, `cards` comes from the other zones only and
+        /// says nothing about the library. `SelectCards` ends the search without
+        /// it; `DecideOptionalEffect { accept: true }` searches it as well, and
+        /// this prompt goes on with the cards of all zones.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unopened_library: Option<UnopenedLibrary>,
     },
     /// CR 701.23a + CR 608.2c: After a split-destination search finds more cards
     /// than `primary_count`, the searcher chooses which `primary_count` cards go

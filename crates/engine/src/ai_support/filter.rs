@@ -2242,6 +2242,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         state
     }

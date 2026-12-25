@@ -1564,6 +1564,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
         };
         let put_in_play = AbilityDefinition::new(
             AbilityKind::Activated,

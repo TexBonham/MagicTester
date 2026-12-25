@@ -79,6 +79,16 @@ pub fn choose_passive(state: &GameState, contract: &AiDecisionContract) -> Optio
                 }
             )
         }),
+        // Taking nothing refuses a search that allows it. Otherwise the library
+        // stays closed and a card that fits is taken from the graveyard. A search
+        // that is already through the library is left to the ordinary chooser.
+        WaitingFor::SearchChoice {
+            unopened_library: Some(_),
+            ..
+        } => {
+            issued(|action| matches!(action, GameAction::SelectCards { cards } if cards.is_empty()))
+                .or_else(|| issued(|action| matches!(action, GameAction::SelectCards { .. })))
+        }
         // Paying nothing is how "you may pay any amount" and a request to assist
         // are refused. A minimum above zero makes the payment forced.
         WaitingFor::PayAmountChoice { min: 0, .. } => {

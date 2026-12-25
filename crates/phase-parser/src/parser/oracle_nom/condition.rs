@@ -13785,6 +13785,35 @@ pub fn parse_you_search_library_this_way_condition(
     .parse(input)
 }
 
+/// CR 701.23a + CR 608.2c: Parse "they search their library this way": the same guard after a
+/// search by one named player ("Target player searches their library and/or graveyard for …").
+/// The chain's performed-action snapshot holds only what its own earlier instructions did, so the
+/// player who searched is the one that the instruction named, whoever that is.
+pub fn parse_they_search_library_this_way_condition(
+    input: &str,
+) -> OracleResult<'_, AbilityCondition> {
+    map(
+        crate::parser::oracle_quantity::parse_they_action_this_way,
+        |action| AbilityCondition::ScopedPlayerMatches {
+            filter: PlayerFilter::PerformedActionThisWay {
+                relation: PlayerRelation::All,
+                action,
+            },
+        },
+    )
+    .parse(input)
+}
+
+/// The guard of a conditional shuffle, whoever searched: the controller or the
+/// player that the search names.
+pub fn parse_search_library_this_way_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
+    alt((
+        parse_you_search_library_this_way_condition,
+        parse_they_search_library_this_way_condition,
+    ))
+    .parse(input)
+}
+
 /// CR 603.12 + CR 608.2c: the affirmative connector set. Literal "when you do"
 /// creates a reflexive triggered ability; literal "if ... do" continues the
 /// resolving effect when its preceding instruction was performed.
@@ -28626,6 +28655,31 @@ mod tests {
         ] {
             assert!(
                 parse_you_search_library_this_way_condition(text).is_err(),
+                "{text}"
+            );
+        }
+        // A named player's search has its own guard, for "they" alone.
+        let they = parse_search_library_this_way_condition("they search their library this way");
+        assert_eq!(
+            they.unwrap(),
+            (
+                "",
+                AbilityCondition::ScopedPlayerMatches {
+                    filter: PlayerFilter::PerformedActionThisWay {
+                        relation: PlayerRelation::All,
+                        action: PlayerActionKind::SearchedLibrary,
+                    },
+                }
+            )
+        );
+        for text in [
+            "they search your library this way",
+            "they searched their library this way",
+            "they search their graveyard this way",
+            "an opponent searches their library this way",
+        ] {
+            assert!(
+                parse_search_library_this_way_condition(text).is_err(),
                 "{text}"
             );
         }

@@ -110396,6 +110396,7 @@ mod carried_player_reference_tests {
     fn search(target_player: TargetFilter) -> Effect {
         Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -119900,20 +119901,13 @@ fn search_this_way_guard_rung_does_not_widen() {
 
 /// The two sentences above are constructed: no printed card says "an opponent searches their library this way"
 /// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). The printed neighbours of
-/// the clause are pinned here with their verbatim Oracle text: Auditore Ambush ("they", a targeted player's
-/// search) keeps an unguarded `Shuffle`, and
-/// Prishe's Wanderings (a "when you search your library this way" reflexive trigger) is not turned into a
-/// guard either. Each has a reach guard: the parse still carries its `Shuffle` or its counter effect.
+/// the clause is pinned here with its verbatim Oracle text: Prishe's Wanderings (a "when you search your
+/// library this way" reflexive trigger) is not turned into a guard. It has a reach guard: the parse still
+/// carries its counter effect. "They", a targeted player's search, is a guard of its own:
+/// `a_named_players_search_guards_that_players_shuffle`.
 #[test]
 fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
     let cases = [
-        (
-            "Auditore Ambush",
-            "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
-            "Sorcery",
-            "\"Shuffle\"",
-            "reach guard: the modal ability parsed a Shuffle",
-        ),
         (
             "Prishe's Wanderings",
             "Search your library for a basic land card or Town card, put it onto the battlefield tapped, then shuffle. When you search your library this way, put a +1/+1 counter on target creature you control.",
@@ -119936,6 +119930,117 @@ fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
             "{name}: the printed neighbour must not gain a PerformedActionThisWay guard"
         );
     }
+}
+
+/// CR 701.23a + CR 608.2c: after a search of several zones, ", and put it into your hand" is the search's own
+/// move, so the found card moves once.
+#[test]
+fn a_search_of_several_zones_puts_what_it_finds_into_the_hand_once() {
+    for (zones, put) in [
+        (
+            "your library and/or graveyard",
+            "reveal it, and put it into your hand",
+        ),
+        (
+            "your library and/or graveyard",
+            "reveal it, then put it into your hand",
+        ),
+        (
+            "your graveyard, hand, and/or library",
+            "reveal it, and put it into your hand",
+        ),
+        (
+            "your library and graveyard",
+            "reveal it, and put it into your hand",
+        ),
+    ] {
+        let text = format!(
+            "Search {zones} for a card named Sol Ring, {put}. If you search your library this way, shuffle."
+        );
+        let root = parse_effect_chain(&text, AbilityKind::Spell);
+        let nodes = chain_nodes(&root);
+        assert!(
+            matches!(
+                nodes.iter().map(|node| &*node.effect).collect::<Vec<_>>()[..],
+                [
+                    Effect::SearchLibrary { reveal: true, .. },
+                    Effect::ChangeZone {
+                        origin: None,
+                        destination: Zone::Hand,
+                        ..
+                    },
+                    Effect::Shuffle { .. },
+                ]
+            ),
+            "{text}: {nodes:#?}"
+        );
+    }
+}
+
+/// CR 608.2c + CR 608.2d + CR 701.23a: Auditore Ambush. The target player searches, picks the zones, and
+/// shuffles their own library if it was one of them; the card that they find is the one revealed.
+#[test]
+fn a_named_players_search_guards_that_players_shuffle() {
+    use crate::types::ability::PlayerRelation;
+    let parsed = parse_oracle_text(
+        "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
+        "Auditore Ambush",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let search = &parsed.abilities[1];
+    let Effect::SearchLibrary {
+        source_zones,
+        zone_choice,
+        reveal,
+        target_player,
+        ..
+    } = search.effect.as_ref()
+    else {
+        panic!("a search: {search:?}");
+    };
+    assert_eq!(source_zones, &[Zone::Graveyard, Zone::Library]);
+    assert_eq!(*zone_choice, crate::types::ability::SearchZoneChoice::AnyOf);
+    assert!(*reveal);
+    assert_eq!(target_player, &Some(TargetFilter::Player));
+
+    let mut chain = Vec::new();
+    let mut next = search.sub_ability.as_deref();
+    while let Some(node) = next {
+        chain.push(node);
+        next = node.sub_ability.as_deref();
+    }
+    assert!(
+        !chain
+            .iter()
+            .any(|node| matches!(*node.effect, Effect::RevealTop { .. })),
+        "nobody's top card is revealed: {chain:?}"
+    );
+    let shuffle = chain.last().expect("the search has a chain");
+    assert!(
+        matches!(
+            shuffle.effect.as_ref(),
+            Effect::Shuffle {
+                target: TargetFilter::DeclaredPlayer { .. }
+            }
+        ),
+        "the target player shuffles: {shuffle:?}"
+    );
+    assert_eq!(
+        shuffle.condition,
+        Some(AbilityCondition::ScopedPlayerMatches {
+            filter: PlayerFilter::PerformedActionThisWay {
+                relation: PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::SearchedLibrary,
+            },
+        })
+    );
 }
 
 /// CR 603.2b + CR 608.2c + CR 611.2a + CR 702.1d: the shared-predicate
@@ -124343,6 +124448,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: true,
             target_player: None,
             source_zones: vec![],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124367,6 +124473,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124393,6 +124500,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },

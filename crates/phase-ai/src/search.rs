@@ -5292,7 +5292,20 @@ pub(crate) fn deterministic_choice_with_deadline(
     // already produced every legal combination and already applied the CR 608.2c
     // selection constraint, so ranking its output covers both the single-card
     // and combinatorial cases without a second local beam.
-    if matches!(state.waiting_for, WaitingFor::SearchChoice { .. }) {
+    if let WaitingFor::SearchChoice {
+        unopened_library, ..
+    } = &state.waiting_for
+    {
+        // CR 608.2d + CR 701.23a: "your library and/or graveyard". The library
+        // only adds cards to pick from, so it is opened first and the best card
+        // of both zones taken after that. What it holds is not known until then,
+        // so the cards on offer can't be weighed against it.
+        if unopened_library.is_some() {
+            let open = GameAction::DecideOptionalEffect { accept: true };
+            if actions.contains(&open) {
+                return Some(open);
+            }
+        }
         let mut scored: Vec<_> = issued_selections(actions)
             .map(|cards| {
                 (
@@ -14533,6 +14546,8 @@ mod tests {
             constraint: engine::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);
@@ -15389,6 +15404,8 @@ mod tests {
             },
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);
@@ -21350,6 +21367,8 @@ mod tests {
             constraint: engine::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         });
         // The row above cannot discriminate the tutor defect: a 3-card pool is
         // under the engine's combinatorial cap, so it is issued whole and ANY
@@ -21382,6 +21401,8 @@ mod tests {
                 constraint: engine::types::ability::SearchSelectionConstraint::None,
                 ordering_hint: Default::default(),
                 split: None,
+                other_zones: Vec::new(),
+                unopened_library: None,
             }
         });
         push("ChooseFromZoneChoice", &|state| {

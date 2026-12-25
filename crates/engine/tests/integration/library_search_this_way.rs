@@ -9,12 +9,9 @@
 //! production cast / activate / trigger path; the found card is a real printed card loaded from the
 //! card database by name, a textless filler, the printed Rune of Sustenance where the found card's
 //! own text matters, or the synthetic `FICTIONAL_CHOICE_AURA` where no printed card's text parses.
-//! Not asserted: a shuffle after a graveyard or hand find with the library searchable. The engine
-//! pools the zones into one search and has no action for the printed zone election (CR 608.2d: the
-//! player announces the choice while applying the effect), so the 37 cards keep their
-//! `confirmed-misparses.toml` rows and stay unsupported; this file proves the guard, not the
-//! election. For the two peers, as for the 37 cards, a graveyard-only election is not proven here;
-//! they are not claimed beyond their existing coverage status.
+//! The printed zone election (CR 608.2d: the player announces the choice while applying the effect)
+//! is played for each card as well: a find in the graveyard or hand leaves a searchable library
+//! alone. What the election looks like to the player is in `deck_cards_library_and_or_graveyard.rs`.
 //!
 //! Dark Supplicant and Arachnus Spinner are not claimed: their printed found cards are Scion of
 //! Darkness and Arachnus Web, which the committed card data does not faithfully parse
@@ -871,6 +868,14 @@ fn drive(
             WaitingFor::OptionalEffectChoice { player: P0, .. } => {
                 obs.prompts.push(name);
                 runner.act(GameAction::DecideOptionalEffect { accept })
+            }
+            // CR 608.2d: the card isn't in the graveyard or hand, so the library is elected too.
+            WaitingFor::SearchChoice {
+                cards,
+                unopened_library: Some(_),
+                ..
+            } if !cards.contains(&found) => {
+                runner.act(GameAction::DecideOptionalEffect { accept: true })
             }
             WaitingFor::SearchChoice { cards, .. } => {
                 obs.prompts.push(name);

@@ -5740,8 +5740,8 @@ fn strip_represented_search_guard_sentences(cleaned: &str, evidence: &UnitEviden
 }
 
 /// Is THIS sentence exactly the represented guard ("If you search your library this way,
-/// <body>")? Composed from the same combinator the parser lowers, so the past tense and the
-/// third person never match. A second `if`/`unless`/`as long as` after the guard keeps the
+/// <body>")? Composed from the same combinator the parser lowers, so the past tense never
+/// matches. A second `if`/`unless`/`as long as` after the guard keeps the
 /// whole sentence: a sibling guard in the same sentence must still reach the detectors.
 fn is_exactly_represented_search_guard_sentence(sentence: &str) -> bool {
     use super::oracle_effect::conditions::{
@@ -5754,7 +5754,7 @@ fn is_exactly_represented_search_guard_sentence(sentence: &str) -> bool {
     let Some(condition_text) = parse_leading_conditional_prefix(&guard) else {
         return false;
     };
-    all_consuming(super::oracle_nom::condition::parse_you_search_library_this_way_condition)
+    all_consuming(super::oracle_nom::condition::parse_search_library_this_way_condition)
         .parse(condition_text)
         .is_ok()
         && !scan_at_word_boundaries(&body, |input| {

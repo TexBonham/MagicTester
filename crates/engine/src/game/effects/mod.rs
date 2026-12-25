@@ -43,10 +43,10 @@ use crate::types::ability::{
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
     RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    SearchZoneChoice, SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext,
+    StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -10044,6 +10044,7 @@ fn resolve_optional_effect_decision_step(
     }
     if choice == AutoMayChoice::Accept {
         lower_accepted_optional_effect(&mut ability);
+        search_library::elect_only_useful_library(state, &mut ability)?;
     } else {
         ability.optional = false;
     }
@@ -16815,6 +16816,7 @@ fn shuffle_then_place_completion(ability: &ResolvedAbility) -> Option<LibraryPos
     let Effect::SearchLibrary {
         filter,
         source_zones,
+        zone_choice: SearchZoneChoice::All,
         count: QuantityExpr::Fixed { value: 1 },
         reveal: false,
         target_player: None,
@@ -32612,6 +32614,7 @@ fn synchronous_search_delivery_player(
             &ability.effect,
             Effect::SearchLibrary {
                 source_zones,
+                zone_choice: SearchZoneChoice::All,
                 filter: TargetFilter::Typed(_),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -38531,6 +38534,28 @@ pub(crate) fn record_player_actions_performed(state: &mut GameState, new_events:
     }
 }
 
+/// CR 608.2c + CR 701.23a: The player actions that an instruction performed after its prompt had
+/// already parked the rest of its chain: for the ledger, and for a "this way" gate in that rest,
+/// which reads the chain's own context.
+pub(crate) fn record_player_actions_performed_while_parked(
+    state: &mut GameState,
+    new_events: &[GameEvent],
+) {
+    record_player_actions_performed(state, new_events);
+    let actions: Vec<_> = performed_actions_in(new_events).collect();
+    let frame = if state.active_ability_continuation().is_some() {
+        state.active_ability_continuation_frame_mut()
+    } else {
+        state.outer_ability_continuation_of_active_post_replacement_draw_mut()
+    };
+    if let Some(frame) = frame {
+        let chain = &mut frame.pending.chain;
+        if !actions.is_empty() && chain.has_performed_action_this_way_gate() {
+            chain.record_performed_actions_this_way_recursive(&actions);
+        }
+    }
+}
+
 /// CR 608.2e: "it" in a co-scoped second action — the members of the created
 /// referent the acting seat's instruction created. The typed carrier of the
 /// split-time proof (`mark_co_scoped_created_referent_consumer`); it rides the
@@ -41738,15 +41763,17 @@ fn scoped_player_matches_filter(
         // `scoped_player` (and sometimes `controller`) to the iterated player, while "you" is
         // the printed controller (Travel Through Caradhras: each Redhorn ballot searches the
         // spell controller's library, and the guard asks whether THAT player searched).
-        // Only the `Controller` relation is emitted for this guard.
-        PlayerFilter::PerformedActionThisWay { relation, action } => {
-            crate::game::players::matches_relation(state, controller, controller, *relation)
-                && ability
-                    .context
-                    .performed_actions_this_way
-                    .iter()
-                    .any(|recorded| *recorded == (controller, *action))
-        }
+        // `Controller` is emitted for "you", and `All` for "they" after an instruction to one
+        // named player ("Target player searches …. If they search their library this way, they
+        // shuffle."): only that player can have acted in the chain's snapshot.
+        PlayerFilter::PerformedActionThisWay { relation, action } => ability
+            .context
+            .performed_actions_this_way
+            .iter()
+            .any(|(player, performed)| {
+                performed == action
+                    && crate::game::players::matches_relation(state, *player, controller, *relation)
+            }),
         // Set-valued / event-context / aggregate variants: not used by
         // decline-tail today. Fail closed (mirrors the
         // `TriggerCondition::DuringPlayersTurn` fallthrough pattern).
@@ -46651,6 +46678,7 @@ mod tests {
     fn declined_search_test_search() -> ResolvedAbility {
         let mut search = declined_search_test_ability(Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -51730,6 +51758,7 @@ mod tests {
         for property in properties {
             let effect = Effect::SearchLibrary {
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
                 filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![property])),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -52972,6 +53001,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_choice: Default::default(),
                 },
                 vec![],
                 source,
@@ -64138,6 +64168,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64360,6 +64391,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64678,6 +64710,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64891,6 +64924,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![TargetRef::Object(destroyed_land)],
             ObjectId(9000),
@@ -72720,6 +72754,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -85681,6 +85716,7 @@ mod resolution_progress_contract_tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             source,

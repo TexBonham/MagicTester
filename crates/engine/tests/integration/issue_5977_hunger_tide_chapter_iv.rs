@@ -164,6 +164,16 @@ fn resolve_chapter_iv_choices(
                     );
                 }
             }
+            // CR 608.2d: the card isn't in the graveyard, so the library is elected too.
+            WaitingFor::SearchChoice {
+                cards,
+                unopened_library: Some(_),
+                ..
+            } if !cards.contains(&search_pick) => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("the library is opened");
+            }
             WaitingFor::SearchChoice {
                 player,
                 cards,

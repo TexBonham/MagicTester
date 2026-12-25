@@ -187,7 +187,7 @@ fn is_search_result_reveal_clause(lower: &str) -> bool {
 
 pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> {
     all_consuming(delimited(
-        tag::<_, _, OracleError<'_>>("reveal "),
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
         alt((
             value(
                 AnaphorNumber::Singular,
@@ -355,6 +355,17 @@ fn is_search_result_put_onto_battlefield_restatement(lower: &str) -> bool {
     parse_search_result_put_onto_battlefield_restatement(bare)
         .map(|(rest, _)| rest.trim().is_empty())
         .unwrap_or(false)
+}
+
+/// CR 701.23a + CR 608.2c: "put it into your hand", said again after a search
+/// whose own move already does that.
+fn is_search_result_put_into_hand_restatement(lower: &str) -> bool {
+    all_consuming(terminated(
+        parse_search_result_put_into_hand_restatement,
+        opt(tag(".")),
+    ))
+    .parse(strip_search_result_subject(lower.trim()))
+    .is_ok()
 }
 
 /// CR 608.2c: True when `before_lower` contains "draft a card from " followed by
@@ -11237,7 +11248,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     text: &str,
     previous_effect: &Effect,
     ctx: &mut ParseContext,
-    previous_is_search_destination_exile: bool,
+    previous_is_search_destination: bool,
 ) -> Option<ContinuationAst> {
     let lower = text.to_lowercase();
     let face_down_profile_spec =
@@ -12054,7 +12065,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             destination: Zone::Exile,
             ..
         } if (matches!(origin, Some(Zone::Library))
-            || (origin.is_none() && previous_is_search_destination_exile))
+            || (origin.is_none() && previous_is_search_destination))
             && parse_exile_search_result_clause(&lower) == Some(true) =>
         {
             Some(ContinuationAst::ExileSearchResultFaceDown)
@@ -12064,8 +12075,20 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             destination: Zone::Exile,
             ..
         } if (matches!(origin, Some(Zone::Library))
-            || (origin.is_none() && previous_is_search_destination_exile))
+            || (origin.is_none() && previous_is_search_destination))
             && parse_exile_search_result_clause(&lower) == Some(false) =>
+        {
+            Some(ContinuationAst::SearchResultClauseHandled)
+        }
+        // CR 701.23a + CR 608.2c: a search of several zones ("your library and/or
+        // graveyard") moves what it finds with `origin: None`. ", and put it into
+        // your hand" after it is that same move, not a second one.
+        Effect::ChangeZone {
+            origin: None,
+            destination: Zone::Hand,
+            ..
+        } if previous_is_search_destination
+            && is_search_result_put_into_hand_restatement(&lower) =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }
@@ -13331,8 +13354,12 @@ mod tests {
                 )));
             }
         }
+        // A named player who searches "reveals it" (Auditore Ambush).
+        assert!(is_search_result_reveal_clause("reveals it"));
+        assert!(is_search_result_reveal_clause("reveals them."));
         for text in [
             "reveal a creature card",
+            "each player reveals it",
             "reveal it and gain 2 life",
             "reveal it..",
             "reveal that card if you control a creature",
@@ -19795,6 +19822,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Put the chosen cards on top of your library in any order.",
@@ -19819,6 +19847,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Exile the rest.",
@@ -19838,6 +19867,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
         };
         assert_eq!(
             parse_followup_continuation_ast(
