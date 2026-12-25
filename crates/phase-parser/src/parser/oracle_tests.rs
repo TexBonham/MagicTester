@@ -4176,7 +4176,7 @@ fn compound_target_player_continuations_share_one_target() {
 use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AggregateFunction, BasicLandType, Comparator,
     ContinuousModification, ControllerRef, DamageAssignmentBasis, DelayedTriggerCondition,
-    DevotionColors, Duration, Effect, EffectScope, FilterProp, ManaProduction,
+    DevotionColors, DigRestOrder, Duration, Effect, EffectScope, FilterProp, ManaProduction,
     ManaSpendRestriction, ModalSelectionConstraint, MultiTargetSpec, ObjectProperty, ObjectScope,
     ParsedCondition, PlayerFilter, PlayerScope, PreventionAmount, PtStat, PtValue, PtValueScope,
     QuantityExpr, QuantityRef, ReplacementCondition, RoundingMode, SacrificeCost,
@@ -42015,13 +42015,20 @@ fn break_out_that_card_mana_value_gate() {
         "hand branch keeps its did-not-put gate, got {:?}",
         hand.condition
     );
-    let rest = hand.sub_ability.as_deref().expect("rest branch");
+    assert!(hand.sub_ability.is_none());
+    // CR 608.2c: the rest are the cards of the look that weren't revealed.
     assert!(
-        matches!(rest.effect.as_ref(), Effect::PutAtLibraryPosition { .. }),
-        "expected rest-to-bottom, got {:?}",
-        rest.effect
+        matches!(
+            root.effect.as_ref(),
+            Effect::Dig {
+                rest_destination: Some(Zone::Library),
+                rest_order: DigRestOrder::Random,
+                ..
+            }
+        ),
+        "expected rest-to-bottom on the look, got {:?}",
+        root.effect
     );
-    assert!(rest.sub_ability.is_none());
 }
 
 /// Turntimber Symbiosis (verbatim ZNR sorcery face): the same "that card has

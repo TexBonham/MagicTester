@@ -1057,6 +1057,57 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c: may a "put the rest …" be carried ACROSS this clause to an earlier
+/// look? "The rest" are the looked-at cards that nobody took, so the look stays its
+/// antecedent as long as nothing in between puts forward cards of its own, which would
+/// have a rest of their own: a second look, a search, a mill, a choice from a zone, or a
+/// clause that wasn't read at all.
+///
+/// Like [`clause_preserves_reveal_population`], whose effects qualify here too, this is an
+/// allow-list: these act on the card that was taken, on a player, or on the revealed cards
+/// by a filter ("Put all non-Aura permanent cards revealed this way onto the battlefield").
+pub(super) fn clause_leaves_looked_at_rest(effect: &Effect) -> bool {
+    clause_preserves_reveal_population(effect)
+        || matches!(
+            effect,
+            Effect::LoseLife { .. }
+                | Effect::PutCounter { .. }
+                | Effect::Attach { .. }
+                | Effect::Transform { .. }
+                | Effect::Conjure { .. }
+                | Effect::ApplyPerpetual { .. }
+                | Effect::CastFromZone { .. }
+                | Effect::ChangeZone {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+                | Effect::ChangeZoneAll {
+                    target: TargetFilter::TrackedSetFiltered { .. } | TargetFilter::LastRevealed,
+                    ..
+                }
+        )
+}
+
+/// CR 608.2c + CR 701.20e: whether `look`, with the clauses that continue it applied, still
+/// has a rest that no instruction has named. Its choice has been read ("You may put a creature
+/// card from among them onto the battlefield"), or it is a public reveal whose cards later
+/// instructions pick out by a filter. A look with neither has no known rest: the unread or
+/// different instruction after it may have taken cards.
+pub(super) fn look_has_unnamed_rest(look: &Effect) -> bool {
+    let Effect::Dig {
+        keep_count,
+        keep_count_expr,
+        rest_destination: None,
+        ..
+    } = look
+    else {
+        return false;
+    };
+    keep_count.is_some_and(|keep| keep > 0)
+        || keep_count_expr.is_some()
+        || dig_needs_last_revealed_rest_sibling(look)
+}
+
 /// CR 608.2c: The destination a "revealed this way" remainder clause states
 /// ("the other cards revealed this way", or "all cards revealed this way that
 /// weren't put <zone>"), read through the shared partition-destination grammar
@@ -1116,8 +1167,9 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
     ))
 }
 
-/// Whole-line dig continuation "put the rest on the bottom of <owner's> library
-/// [in a random order | in any order]" following a `Dig` or `ChooseFromZone`.
+/// Whole-line dig continuation "put the rest [of the cards] on the bottom [of
+/// <owner's> library] [in a random order | in any order]" following a `Dig` or
+/// `ChooseFromZone`.
 ///
 /// CR 400.5 + CR 608.2c: "in a random order" is an instruction distinct from
 /// the player-chosen ordering in "in any order".
@@ -1128,10 +1180,15 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
 /// random order" / "... of that library in a random order").
 fn parse_put_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
-        tag("put the rest on the bottom of "),
-        alt((
-            value((), tag("that library")),
-            value((), (parse_partition_owner_possessive, tag("library"))),
+        tag("put the rest"),
+        opt(alt((tag(" of the cards"), tag(" of those cards")))),
+        tag(" on the bottom"),
+        opt(preceded(
+            tag(" of "),
+            alt((
+                value((), tag("that library")),
+                value((), (parse_partition_owner_possessive, tag("library"))),
+            )),
         )),
     )
         .parse(input)?;
@@ -1927,7 +1984,9 @@ fn parse_exile_looked_at_card(lower: &str) -> Option<bool> {
 /// selects exactly that many of the N looked-at cards. Returns the number
 /// alongside the counter riders. The "face down" suffix is the
 /// CR 406.3 hidden-information marker required by this class; pure-peek Digs
-/// (Delver of Secrets — no exile clause) never reach this recognizer.
+/// (Delver of Secrets — no exile clause) never reach this recognizer. "Of them"
+/// may be left out: "exile one face down" (Clone Shell; Vivien, Champion of the
+/// Wilds) can only mean one of the cards just looked at.
 ///
 /// CR 122.1: An optional counter rider ("... face down with a hatching counter
 /// on it", The Dragon-Kami Reborn) may follow "face down". `Some(entries)`
@@ -1941,12 +2000,14 @@ fn parse_exile_n_of_them_face_down(lower: &str) -> Option<(u32, Vec<(CounterType
     // CR 701.20e + CR 406.3: "exile <number> of them|those cards face down" — the number
     // axis is the shared `parse_number` ("one" for Gonti, "two" for Black Cat), never
     // a per-count tag. Zero is not an exile instruction.
-    let (rest, (_, count, _, _, _, _)) = (
+    let (rest, (_, count, _, _)) = (
         tag::<_, _, OracleError<'_>>("exile "),
         verify(nom_primitives::parse_number, |n: &u32| *n >= 1),
-        multispace1,
-        tag("of "),
-        alt((tag("them"), tag("those cards"))),
+        opt((
+            multispace1,
+            tag("of "),
+            alt((tag("them"), tag("those cards"))),
+        )),
         multispace1,
     )
         .parse(trimmed)
@@ -6804,7 +6865,7 @@ pub(super) fn apply_clause_continuation(
                 if !reorder_all && dig_needs_last_revealed_rest_sibling(&defs[bound_index].effect) {
                     let library_position =
                         (destination == Zone::Library).then_some(LibraryPosition::Bottom);
-                    defs.push(AbilityDefinition::new(
+                    let mut rest = AbilityDefinition::new(
                         kind,
                         Effect::ChangeZoneAll {
                             actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -6822,7 +6883,13 @@ pub(super) fn apply_clause_continuation(
                             random_order: matches!(rest_order, DigRestOrder::Random),
                             host_restriction: None,
                         },
-                    ));
+                    );
+                    // An instruction in between may be optional ("You may cast a spell … from
+                    // among cards revealed this way"). The rest goes away without it too.
+                    if bound_index + 1 < defs.len() {
+                        rest.sub_link = SubAbilityLink::SequentialSibling;
+                    }
+                    defs.push(rest);
                     return;
                 }
                 // CR 401.4 + CR 701.20e: "put the rest on top" is the degenerate
@@ -15922,6 +15989,63 @@ mod tests {
         }
     }
 
+    /// CR 608.2c: "the rest" reaches back over clauses about the taken card, a player, or a
+    /// filtered part of the revealed cards. A clause with cards of its own, or one that was
+    /// not read, ends the search.
+    #[test]
+    fn clauses_that_leave_the_looked_at_rest() {
+        let effects = |text: &str| {
+            let def = crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+            *def.effect
+        };
+        for text in [
+            "You gain 3 life.",
+            "You lose 3 life.",
+            "Put a +1/+1 counter on target creature.",
+        ] {
+            let effect = effects(text);
+            assert!(clause_leaves_looked_at_rest(&effect), "{text}: {effect:?}");
+        }
+        for text in [
+            "Draw a card.",
+            "Mill three cards.",
+            "Look at the top three cards of your library.",
+            "Search your library for a card, then shuffle.",
+        ] {
+            let effect = effects(text);
+            assert!(!clause_leaves_looked_at_rest(&effect), "{text}: {effect:?}");
+        }
+        assert!(!clause_leaves_looked_at_rest(&Effect::unimplemented(
+            "test", "unread"
+        )));
+    }
+
+    /// CR 608.2c + CR 701.20e: a look has an unnamed rest once its choice is known, and none
+    /// before that or after an instruction has named it.
+    #[test]
+    fn a_look_has_an_unnamed_rest_only_after_its_choice() {
+        let look = |keep: Option<u32>, rest: Option<Zone>| {
+            let mut effect = make_dig_effect();
+            if let Effect::Dig {
+                keep_count,
+                rest_destination,
+                ..
+            } = &mut effect
+            {
+                *keep_count = keep;
+                *rest_destination = rest;
+            }
+            effect
+        };
+        assert!(look_has_unnamed_rest(&look(Some(1), None)));
+        assert!(!look_has_unnamed_rest(&look(None, None)));
+        assert!(!look_has_unnamed_rest(&look(Some(0), None)));
+        assert!(!look_has_unnamed_rest(&look(Some(1), Some(Zone::Library))));
+        assert!(!look_has_unnamed_rest(&Effect::unimplemented(
+            "test", "unread"
+        )));
+    }
+
     /// CR 608.2d + CR 107.1c: only an "or less" budget on an up-to keep of a
     /// literal count above zero is enforceable (the empty set is always legal);
     /// every other budgeted keep shape is refused, and a keep without a budget
@@ -21123,6 +21247,67 @@ mod tests {
                 Some(DigRestOrder::PlayerChoice),
                 "{text}"
             );
+        }
+    }
+
+    /// CR 608.2c: "the rest", "the rest of the cards" and "the rest of those cards" name the
+    /// same cards, and the library may go unnamed (Ojer Kaslem: "on the bottom in a random
+    /// order"). The rest of something else, or a rest that goes elsewhere, is another line.
+    #[test]
+    fn put_the_rest_on_the_bottom_reads_each_naming_of_the_rest() {
+        for (text, order) in [
+            (
+                "put the rest of the cards on the bottom of your library in a random order",
+                DigRestOrder::Random,
+            ),
+            (
+                "put the rest of those cards on the bottom of your library in any order",
+                DigRestOrder::PlayerChoice,
+            ),
+            (
+                "put the rest on the bottom in a random order",
+                DigRestOrder::Random,
+            ),
+            ("put the rest on the bottom", DigRestOrder::Preserve),
+        ] {
+            assert_eq!(
+                parse_put_rest_on_bottom_line(text)
+                    .ok()
+                    .map(|(_, order)| order),
+                Some(order),
+                "{text}"
+            );
+        }
+        for text in [
+            "put the rest of the tokens on the bottom of your library",
+            "put the rest on top of your library in any order",
+            "put the rest into your graveyard",
+        ] {
+            assert!(parse_put_rest_on_bottom_line(text).is_err(), "{text}");
+        }
+    }
+
+    /// CR 406.3: after a look, "exile one face down" is one of the cards looked at, with or
+    /// without "of them"; "of" something else is another instruction.
+    #[test]
+    fn exile_n_face_down_may_leave_out_of_them() {
+        for (text, count) in [
+            ("exile one face down", 1),
+            ("exile one of them face down", 1),
+            ("exile two face down.", 2),
+        ] {
+            assert_eq!(
+                parse_exile_n_of_them_face_down(text),
+                Some((count, Vec::new())),
+                "{text}"
+            );
+        }
+        for text in [
+            "exile one of your creatures face down",
+            "exile one",
+            "exile it face down",
+        ] {
+            assert_eq!(parse_exile_n_of_them_face_down(text), None, "{text}");
         }
     }
 

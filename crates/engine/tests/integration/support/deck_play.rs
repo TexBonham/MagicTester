@@ -14,8 +14,11 @@ use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
-use engine::types::actions::{AlternativeCastDecision, CastChoice, GameAction};
-use engine::types::game_state::{CastPaymentMode, ManaChoice, ManaChoicePrompt, WaitingFor};
+use engine::types::actions::{CastChoice, GameAction};
+use engine::types::game_state::{
+    CastPaymentMode, ManaChoice, ManaChoicePrompt, PersistedGameState,
+    PersistedRestoreFinalization, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -91,8 +94,8 @@ pub struct Answers {
     pub replacement: usize,
     /// Colours for mana of any colour, in order.
     pub mana: Vec<ManaType>,
-    /// Cast for the alternative cost (flashback).
-    pub alternative: bool,
+    /// Play the back face of a modal double-faced card.
+    pub back_face: bool,
     pub asked: Vec<Asked>,
 }
 
@@ -224,13 +227,23 @@ impl Answers {
                 offered = choices.to_vec();
                 self.cards(&offered, *count)
             }
-            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
-                choice: if self.alternative {
-                    AlternativeCastDecision::Alternative
-                } else {
-                    AlternativeCastDecision::Normal
-                },
+            // Cards going to the bottom "in any order": as offered.
+            WaitingFor::DigBottomOrder { cards, .. } => {
+                offered = cards.to_vec();
+                GameAction::SelectCards {
+                    cards: cards.to_vec(),
+                }
+            }
+            WaitingFor::ModalFaceChoice { .. } => GameAction::ChooseModalFace {
+                back_face: self.back_face,
             },
+            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
+                offered = valid_targets.to_vec();
+                let copied = self.picks.iter().find(|card| offered.contains(card));
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(*copied.expect("a creature to copy"))),
+                }
+            }
             WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement {
                 index: self.replacement,
             },
@@ -264,7 +277,26 @@ impl Answers {
 
 /// Answers prompts and passes priority until the stack is empty.
 pub fn settle(runner: &mut GameRunner, answers: &mut Answers) {
+    answer_while(runner, answers, |_| true);
+}
+
+/// The same, but stops at the next prompt of this kind and leaves it open.
+pub fn settle_until(runner: &mut GameRunner, prompt: &str, answers: &mut Answers) {
+    answer_while(runner, answers, |runner| {
+        runner.waiting_for_kind() != prompt
+    });
+    assert_eq!(runner.waiting_for_kind(), prompt);
+}
+
+fn answer_while(
+    runner: &mut GameRunner,
+    answers: &mut Answers,
+    go_on: impl Fn(&GameRunner) -> bool,
+) {
     for _ in 0..300 {
+        if !go_on(runner) {
+            return;
+        }
         let Some(action) = answers.answer(runner) else {
             return;
         };
@@ -275,21 +307,36 @@ pub fn settle(runner: &mut GameRunner, answers: &mut Answers) {
     panic!("the game never settles: {:?}", runner.state().waiting_for);
 }
 
-fn play(runner: &mut GameRunner, action: GameAction, answers: &mut Answers) {
+fn begin(runner: &mut GameRunner, action: GameAction) {
     runner
         .act(action.clone())
         .unwrap_or_else(|error| panic!("{action:?} was refused: {error:?}"));
+}
+
+fn play(runner: &mut GameRunner, action: GameAction, answers: &mut Answers) {
+    begin(runner, action);
     settle(runner, answers);
 }
 
-pub fn cast(runner: &mut GameRunner, spell: ObjectId, answers: &mut Answers) {
-    let action = GameAction::CastSpell {
+fn cast_action(runner: &GameRunner, spell: ObjectId) -> GameAction {
+    GameAction::CastSpell {
         object_id: spell,
         card_id: runner.state().objects[&spell].card_id,
         targets: vec![],
         payment_mode: CastPaymentMode::Auto,
-    };
+    }
+}
+
+pub fn cast(runner: &mut GameRunner, spell: ObjectId, answers: &mut Answers) {
+    let action = cast_action(runner, spell);
     play(runner, action, answers);
+}
+
+/// Casts a spell and stops at the first prompt of this kind.
+pub fn cast_until(runner: &mut GameRunner, spell: ObjectId, prompt: &str, answers: &mut Answers) {
+    let action = cast_action(runner, spell);
+    begin(runner, action);
+    settle_until(runner, prompt, answers);
 }
 
 pub fn play_land(runner: &mut GameRunner, land: ObjectId, answers: &mut Answers) {
@@ -359,6 +406,19 @@ pub fn pass_until(runner: &mut GameRunner, phase: Phase, answers: &mut Answers) 
             .unwrap_or_else(|error| panic!("{action:?} was refused: {error:?}"));
     }
     panic!("{phase:?} never comes");
+}
+
+/// The game as it comes back from a save, which is also what an undo restores.
+pub fn reloaded(runner: &GameRunner) -> GameRunner {
+    let save = serde_json::to_string(&PersistedGameState::capture(runner.state().clone()))
+        .expect("the game is saved");
+    let state = serde_json::from_str::<PersistedGameState>(&save)
+        .expect("the save is read")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+        .expect("the save is accepted")
+        .finalize_after_rehydration(|_| Ok(()))
+        .expect("the game goes on");
+    GameRunner::from_state(state)
 }
 
 pub fn can_cast(runner: &GameRunner, spell: ObjectId) -> bool {

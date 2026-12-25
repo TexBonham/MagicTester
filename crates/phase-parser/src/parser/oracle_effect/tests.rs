@@ -78020,10 +78020,20 @@ fn glimpse_of_tomorrow_keeps_aura_partition_and_rest_placement() {
         !json.contains("\"Unimplemented\""),
         "Glimpse's handled sentence must not leave an unimplemented clause: {json}"
     );
+    // The rest are the revealed cards that are still in the library.
+    let defs = chain_definitions(&parsed.abilities);
     assert!(
-        // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
-        json.contains("\"type\":\"PutAtLibraryPosition\"")
-            && json.contains("\"position\":{\"type\":\"Bottom\"}"),
+        defs.iter().any(|def| matches!(
+            &*def.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Library),
+                destination: Zone::Library,
+                target: TargetFilter::LastRevealed,
+                library_position: Some(LibraryPosition::Bottom),
+                random_order: true,
+                ..
+            }
+        )),
         "Glimpse must retain the later rest-on-bottom placement: {json}"
     );
 }
@@ -85216,8 +85226,8 @@ fn the_other_cards_revealed_this_way_is_a_batch_bottom_placement() {
 
 /// CR 401.4 + CR 608.2c: "put the rest of the cards revealed this way on the
 /// bottom of your library in any order" (Aethermage's Touch) is ONE batch move
-/// to the library bottom: the clause's subject is the rest, so there is no
-/// second "and the rest …" half to emit.
+/// to the library bottom, made by the look: the clause's subject is the rest, so
+/// there is no second "and the rest …" half to emit.
 #[test]
 fn the_rest_of_the_cards_revealed_this_way_is_one_bottom_batch() {
     const AETHERMAGES_TOUCH: &str = "Reveal the top four cards of your library. You may put a \
@@ -85231,26 +85241,25 @@ fn the_rest_of_the_cards_revealed_this_way_is_one_bottom_batch() {
         &["Instant".to_string()],
         &[],
     );
-    let ability = parsed.abilities.first().expect("spell ability");
-    let mut cursor = ability;
-    while let Some(sub) = cursor.sub_ability.as_deref() {
-        cursor = sub;
-    }
-    let Effect::ChangeZoneAll {
-        destination,
-        library_position,
-        target,
-        ..
-    } = cursor.effect.as_ref()
-    else {
-        panic!("the last step is the batch move, got {:?}", cursor.effect);
-    };
-    assert_eq!(*destination, Zone::Library);
-    assert_eq!(*library_position, Some(LibraryPosition::Bottom));
+    let defs = chain_definitions(&parsed.abilities);
     assert!(
-        matches!(target, TargetFilter::TrackedSetFiltered { filter, .. }
-            if !matches!(filter.as_ref(), TargetFilter::Not { .. })),
-        "the move is the rest itself, not an empty complement: {target:?}"
+        matches!(
+            &*defs[0].effect,
+            Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                rest_destination: Some(Zone::Library),
+                rest_order: DigRestOrder::PlayerChoice,
+                ..
+            }
+        ),
+        "the look puts the rest away, got {:?}",
+        defs[0].effect
+    );
+    assert!(
+        !defs
+            .iter()
+            .any(|def| matches!(&*def.effect, Effect::ChangeZoneAll { .. })),
+        "the rest is moved once: {defs:?}"
     );
 }
 
@@ -127252,4 +127261,172 @@ fn tracked_set_member_picks_are_resolution_timed() {
         ),
         "{nodes:?}"
     );
+}
+
+/// Every ability of a printed card, as one list of chain nodes.
+fn printed_chain_effects(parsed: &ParsedAbilities) -> Vec<&Effect> {
+    let mut defs = Vec::new();
+    for ability in parsed.abilities.iter().chain(
+        parsed
+            .triggers
+            .iter()
+            .filter_map(|trigger| trigger.execute.as_deref()),
+    ) {
+        walk_ability_chain(ability, &mut defs);
+    }
+    defs.into_iter().map(|def| &*def.effect).collect()
+}
+
+fn printed_look(parsed: &ParsedAbilities) -> &Effect {
+    let looks: Vec<_> = printed_chain_effects(parsed)
+        .into_iter()
+        .filter(|effect| matches!(effect, Effect::Dig { .. }))
+        .collect();
+    let [look] = looks.as_slice() else {
+        panic!("one look, got {looks:?}");
+    };
+    look
+}
+
+/// CR 608.2c + CR 401.4: "the rest" after an instruction about the taken card, or about a
+/// player, are the cards looked at that nobody took. The look carries them, and no other
+/// instruction moves a "rest" of its own.
+#[test]
+fn the_rest_after_an_instruction_in_between_is_the_rest_of_the_look() {
+    for (name, types, text, kept_to, order) in [
+        (
+            "Aethermage's Touch",
+            "Instant",
+            "Reveal the top four cards of your library. You may put a creature card from among them onto the battlefield. It gains \"At the beginning of your end step, return this creature to its owner's hand.\" Then put the rest of the cards revealed this way on the bottom of your library in any order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::PlayerChoice,
+        ),
+        (
+            "Winota, Joiner of Forces",
+            "Creature",
+            "Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
+        (
+            "Ellywick Tumblestrum",
+            "Planeswalker",
+            "[\u{2212}2]: Look at the top six cards of your library. You may reveal a creature card from among them and put it into your hand. If it's legendary, you gain 3 life. Put the rest on the bottom of your library in a random order.",
+            Some(Zone::Hand),
+            DigRestOrder::Random,
+        ),
+        (
+            "Armored Skyhunter",
+            "Creature",
+            "Whenever this creature attacks, look at the top six cards of your library. You may put an Aura or Equipment card from among them onto the battlefield. If an Equipment is put onto the battlefield this way, you may attach it to a creature you control. Put the rest of those cards on the bottom of your library in a random order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
+        (
+            "Break Out",
+            "Sorcery",
+            "Look at the top six cards of your library. You may reveal a creature card from among them. If that card has mana value 2 or less, you may put it onto the battlefield and it gains haste until end of turn. If you didn't put the revealed card onto the battlefield this way, put it into your hand. Put the rest on the bottom of your library in a random order.",
+            None,
+            DigRestOrder::Random,
+        ),
+        (
+            "Clone Shell",
+            "Creature",
+            "Imprint \u{2014} When this creature enters, look at the top four cards of your library, exile one face down, then put the rest on the bottom of your library in any order.",
+            Some(Zone::Exile),
+            DigRestOrder::PlayerChoice,
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        let Effect::Dig {
+            keep_count,
+            destination,
+            rest_destination,
+            rest_order,
+            ..
+        } = printed_look(&parsed)
+        else {
+            unreachable!()
+        };
+        assert_eq!(*keep_count, Some(1), "{name}");
+        assert_eq!(*destination, kept_to, "{name}");
+        assert_eq!(*rest_destination, Some(Zone::Library), "{name}");
+        assert_eq!(*rest_order, order, "{name}");
+        let effects = printed_chain_effects(&parsed);
+        assert!(
+            !effects.iter().any(|effect| matches!(
+                effect,
+                Effect::PutAtLibraryPosition { .. } | Effect::Unimplemented { .. }
+            )),
+            "{name}: {effects:?}"
+        );
+    }
+}
+
+/// CR 608.2c: where the choice between the look and "the rest" was not read, no card is known
+/// to be taken, so the look gets no rest either.
+#[test]
+fn the_rest_after_an_unread_choice_is_not_given_to_the_look() {
+    for (name, types, text) in [
+        (
+            "Advice from the Fae",
+            "Sorcery",
+            "Look at the top five cards of your library. If you control more creatures than each other player, put two of those cards into your hand. Otherwise, put one of them into your hand. Then put the rest on the bottom of your library in any order.",
+        ),
+        (
+            "Coralhelm Chronicler",
+            "Creature",
+            "When this creature enters, look at the top five cards of your library. You may reveal a card with a kicker ability from among them and put it into your hand. Put the rest on the bottom of your library in a random order.",
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        assert!(
+            matches!(
+                printed_look(&parsed),
+                Effect::Dig {
+                    rest_destination: None,
+                    ..
+                }
+            ),
+            "{name}: {:?}",
+            printed_look(&parsed)
+        );
+    }
+}
+
+/// CR 608.2c: the cards revealed that nobody cast go to the bottom whether or not the player
+/// casts one, so the instruction doesn't hang on the optional one before it.
+#[test]
+fn the_rest_of_a_reveal_does_not_hang_on_an_optional_cast() {
+    let parsed = parse_printed(
+        "Sunbird's Invocation",
+        &["Enchantment"],
+        &[],
+        "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.",
+    );
+    let mut defs = Vec::new();
+    walk_ability_chain(
+        parsed.triggers[0].execute.as_deref().expect("an effect"),
+        &mut defs,
+    );
+    let [reveal, cast, rest] = defs.as_slice() else {
+        panic!("a reveal, a cast and the rest, got {defs:?}");
+    };
+    assert!(matches!(&*reveal.effect, Effect::Dig { .. }));
+    assert!(matches!(&*cast.effect, Effect::CastFromZone { .. }) && cast.optional);
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Library),
+                destination: Zone::Library,
+                target: TargetFilter::LastRevealed,
+                library_position: Some(LibraryPosition::Bottom),
+                random_order: true,
+                ..
+            }
+        ),
+        "{rest:?}"
+    );
+    assert_eq!(rest.sub_link, SubAbilityLink::SequentialSibling);
 }
