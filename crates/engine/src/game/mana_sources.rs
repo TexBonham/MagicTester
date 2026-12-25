@@ -13,6 +13,9 @@
 //! inline resolution — which is why any irreversible sub-effect (damage,
 //! life loss, sacrifice) disqualifies a source from UI-level undo.
 
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::game::object_reads::Reader;
 use crate::types::ability::{cost_has_component, ManaSpendRestriction};
@@ -44,7 +47,7 @@ use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrinc
 use super::mana_abilities;
 use super::mana_abilities::{ManaActivationPurpose, ManaPayabilityMode};
 use super::mana_payment;
-use super::replacement::ProducedManaReplacements;
+use super::replacement::{ProducedManaReplacements, ProducedManaTypes};
 use super::restrictions;
 use super::triggers::trigger_source_context_for_latch;
 use super::turn_control;
@@ -453,6 +456,7 @@ pub fn mana_actions_for_player(
 ) -> Vec<GameAction> {
     let aura_sources = taps_for_mana_trigger_sources(state);
     let mana_activation_gates = mana_abilities::ManaActivationGates::compute_for(state, purpose);
+    let colors = SourceColors::on(state);
     let suspend_hand = super::casting::reserved_suspend_card(state, player)
         .map(|_| &state.players[player.0 as usize].hand);
     let mut actions = Vec::new();
@@ -474,12 +478,13 @@ pub fn mana_actions_for_player(
         if object.zone == Zone::Battlefield
             && object.card_types.core_types.contains(&CoreType::Land)
         {
-            let options = activatable_land_mana_options_indexed_gated(
+            let options = activatable_land_mana_options_in_scan(
                 state,
                 object_id,
                 player,
                 &aura_sources,
                 &mana_activation_gates,
+                &colors,
             );
             for option in options {
                 if let Some(ability_index) = option.ability_index {
@@ -636,6 +641,7 @@ pub(crate) fn mana_source_selections(
 ) -> Vec<ManaSourceSelection> {
     let aura_sources = taps_for_mana_trigger_sources(state);
     let gates = mana_abilities::ManaActivationGates::compute_for(state, purpose);
+    let colors = SourceColors::on(state);
     let mut selections = Vec::new();
 
     for &object_id in &state.battlefield {
@@ -646,7 +652,14 @@ pub(crate) fn mana_source_selections(
             continue;
         }
 
-        let options = current_mana_source_options(state, player, object_id, &aura_sources, &gates);
+        let options = current_mana_source_options_in_scan(
+            state,
+            player,
+            object_id,
+            &aura_sources,
+            &gates,
+            &colors,
+        );
         for option in options {
             let Some(selection) = manual_selection_for_option(state, &option) else {
                 continue;
@@ -673,6 +686,19 @@ fn current_mana_source_options(
     aura_sources: &[ObjectId],
     gates: &mana_abilities::ManaActivationGates,
 ) -> Vec<ManaSourceOption> {
+    let colors = SourceColors::on(state);
+    current_mana_source_options_in_scan(state, player, object_id, aura_sources, gates, &colors)
+}
+
+/// [`current_mana_source_options`] for a scan of many sources.
+fn current_mana_source_options_in_scan(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    aura_sources: &[ObjectId],
+    gates: &mana_abilities::ManaActivationGates,
+    colors: &SourceColors<'_>,
+) -> Vec<ManaSourceOption> {
     let Some(object) = state.objects.get(&object_id) else {
         return Vec::new();
     };
@@ -681,9 +707,9 @@ fn current_mana_source_options(
     }
 
     let mut options = if object.card_types.core_types.contains(&CoreType::Land) {
-        activatable_land_mana_options_indexed_gated(state, object_id, player, aura_sources, gates)
+        activatable_land_mana_options_in_scan(state, object_id, player, aura_sources, gates, colors)
     } else {
-        auto_tap_mana_options(state, object_id, player)
+        auto_tap_mana_options_gated(state, object_id, player, None, colors)
     };
 
     for (ability_index, ability) in object.abilities.iter().enumerate() {
@@ -706,8 +732,7 @@ fn current_mana_source_options(
         }
 
         let penalty = object_mana_ability_penalty(state, object_id, ability);
-        let source_could_produce_two_or_more_colors =
-            source_could_produce_two_or_more_colors(state, object_id);
+        let source_could_produce_two_or_more_colors = colors.could_be_two_or_more(object_id);
         let mut rows = emit_source_rows(
             state,
             player,
@@ -905,16 +930,15 @@ pub(crate) struct LiveManaOutputGroups {
     pub triggers: Vec<(TriggerDefinitionRef, Vec<LiveManaOutputUnit>)>,
 }
 
-/// `replacements` are those of `state`, gathered by the caller, who may ask about
-/// many options.
+/// `colors` are those of `state`, held by the caller, who may ask about many options.
 pub(crate) fn live_mana_output_groups_for_option(
     state: &GameState,
     player: PlayerId,
     option: &ManaSourceOption,
-    replacements: Option<&ProducedManaReplacements<'_>>,
+    colors: &SourceColors<'_>,
 ) -> LiveManaOutputGroups {
-    let mut base = live_base_mana_output(state, player, option);
-    if let Some(replacements) = replacements {
+    let mut base = live_base_mana_output(state, player, option, colors);
+    if let Some(replacements) = colors.replacements() {
         base = base_output_after_replacements(state, player, option, base, replacements);
     }
     LiveManaOutputGroups {
@@ -1000,8 +1024,8 @@ pub(crate) fn live_mana_output_for_option(
     player: PlayerId,
     option: &ManaSourceOption,
 ) -> Vec<LiveManaOutputUnit> {
-    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
-    let groups = live_mana_output_groups_for_option(state, player, option, replacements.as_ref());
+    let groups =
+        live_mana_output_groups_for_option(state, player, option, &SourceColors::on(state));
     groups
         .base
         .into_iter()
@@ -1067,11 +1091,11 @@ fn live_base_mana_output(
     state: &GameState,
     player: PlayerId,
     option: &ManaSourceOption,
+    colors: &SourceColors<'_>,
 ) -> Vec<LiveManaOutputUnit> {
     // CR 106.3 + CR 106.7: the activated ability's source is the object,
     // not a canonical row widened with another producer's Aura output.
-    let source_could_produce_two_or_more_colors =
-        source_could_produce_two_or_more_colors(state, option.object_id);
+    let source_could_produce_two_or_more_colors = colors.could_be_two_or_more(option.object_id);
     let Some(ability_index) = option.ability_index else {
         return vec![LiveManaOutputUnit {
             mana_type: option.mana_type,
@@ -2519,6 +2543,7 @@ pub fn activatable_land_mana_options(
         ManaPayabilityMode::Current,
         None,
         None,
+        &SourceColors::on(state),
     )
 }
 
@@ -2529,6 +2554,26 @@ pub(crate) fn activatable_land_mana_options_indexed_gated(
     aura_sources: &[ObjectId],
     gates: &mana_abilities::ManaActivationGates,
 ) -> Vec<ManaSourceOption> {
+    let colors = SourceColors::on(state);
+    activatable_land_mana_options_in_scan(
+        state,
+        object_id,
+        controller,
+        aura_sources,
+        gates,
+        &colors,
+    )
+}
+
+/// [`activatable_land_mana_options_indexed_gated`] for a scan of many sources.
+fn activatable_land_mana_options_in_scan(
+    state: &GameState,
+    object_id: ObjectId,
+    controller: PlayerId,
+    aura_sources: &[ObjectId],
+    gates: &mana_abilities::ManaActivationGates,
+    colors: &SourceColors<'_>,
+) -> Vec<ManaSourceOption> {
     land_mana_options(
         state,
         object_id,
@@ -2537,6 +2582,7 @@ pub(crate) fn activatable_land_mana_options_indexed_gated(
         ManaPayabilityMode::Current,
         Some(aura_sources),
         Some(gates),
+        colors,
     )
 }
 
@@ -2551,7 +2597,15 @@ pub(crate) fn auto_tap_land_mana_options_indexed(
     controller: PlayerId,
     aura_sources: &[ObjectId],
 ) -> Vec<ManaSourceOption> {
-    auto_tap_land_mana_options_indexed_gated(state, object_id, controller, aura_sources, None)
+    let colors = SourceColors::on(state);
+    auto_tap_land_mana_options_indexed_gated(
+        state,
+        object_id,
+        controller,
+        aura_sources,
+        None,
+        &colors,
+    )
 }
 
 pub(crate) fn auto_tap_land_mana_options_indexed_gated(
@@ -2560,6 +2614,7 @@ pub(crate) fn auto_tap_land_mana_options_indexed_gated(
     controller: PlayerId,
     aura_sources: &[ObjectId],
     gates: Option<&mana_abilities::ManaActivationGates>,
+    colors: &SourceColors<'_>,
 ) -> Vec<ManaSourceOption> {
     land_mana_options(
         state,
@@ -2569,6 +2624,7 @@ pub(crate) fn auto_tap_land_mana_options_indexed_gated(
         ManaPayabilityMode::Planning,
         Some(aura_sources),
         gates,
+        colors,
     )
 }
 
@@ -2860,15 +2916,8 @@ pub fn activatable_mana_options(
         controller,
         ManaPayabilityMode::Current,
         None,
+        &SourceColors::on(state),
     )
-}
-
-pub(crate) fn auto_tap_mana_options(
-    state: &GameState,
-    object_id: ObjectId,
-    controller: PlayerId,
-) -> Vec<ManaSourceOption> {
-    auto_tap_mana_options_gated(state, object_id, controller, None)
 }
 
 pub(crate) fn auto_tap_mana_options_gated(
@@ -2876,6 +2925,7 @@ pub(crate) fn auto_tap_mana_options_gated(
     object_id: ObjectId,
     controller: PlayerId,
     gates: Option<&mana_abilities::ManaActivationGates>,
+    colors: &SourceColors<'_>,
 ) -> Vec<ManaSourceOption> {
     let Some(obj) = state.objects.get(&object_id) else {
         return Vec::new();
@@ -2906,6 +2956,7 @@ pub(crate) fn auto_tap_mana_options_gated(
         controller,
         ManaPayabilityMode::Planning,
         gates,
+        colors,
     );
     if options.is_empty() {
         return options;
@@ -2925,7 +2976,7 @@ pub(crate) fn auto_tap_mana_options_gated(
         }
     };
     let options = with_taps_for_mana_typed_options(state, object_id, controller, options, &sources);
-    with_taps_for_mana_echo_options(state, controller, options, &sources)
+    with_taps_for_mana_echo_options(state, controller, options, &sources, colors)
 }
 
 /// CR 605.1a + CR 605.3 + CR 602.2b + CR 118.3a: Maximum *net* mana a
@@ -4678,6 +4729,7 @@ pub(crate) fn can_cover_shards_with_activatable_mana(
         .unwrap_or((false, 0))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn land_mana_options(
     state: &GameState,
     object_id: ObjectId,
@@ -4690,6 +4742,7 @@ fn land_mana_options(
     // same trigger-bearing permanents.
     aura_sources: Option<&[ObjectId]>,
     gates: Option<&mana_abilities::ManaActivationGates>,
+    colors: &SourceColors<'_>,
 ) -> Vec<ManaSourceOption> {
     let Some(obj) = state.objects.get(&object_id) else {
         return Vec::new();
@@ -4710,8 +4763,15 @@ fn land_mana_options(
         return Vec::new();
     }
 
-    let mut options =
-        scan_mana_abilities(state, obj, object_id, controller, payability_mode, gates);
+    let mut options = scan_mana_abilities(
+        state,
+        obj,
+        object_id,
+        controller,
+        payability_mode,
+        gates,
+        colors,
+    );
 
     // CR 305.6 + CR 602.5: Legacy fallback for basic-land subtype-only objects that
     // carry NO EXPLICIT mana ability at all (a nonbasic granted a basic land
@@ -4755,8 +4815,7 @@ fn land_mana_options(
                     object_id,
                     ability_index: None,
                     mana_type,
-                    source_could_produce_two_or_more_colors:
-                        source_could_produce_two_or_more_colors(state, object_id),
+                    source_could_produce_two_or_more_colors: colors.could_be_two_or_more(object_id),
                     penalty: ManaSourcePenalty::None,
                     atomic_combination: None,
                     restrictions: Vec::new(),
@@ -4775,7 +4834,7 @@ fn land_mana_options(
         }
     };
     let options = with_taps_for_mana_typed_options(state, object_id, controller, options, sources);
-    with_taps_for_mana_echo_options(state, controller, options, sources)
+    with_taps_for_mana_echo_options(state, controller, options, sources, colors)
 }
 
 /// CR 605.1b + CR 106.12a: fold in bonus mana from TapsForMana-triggered
@@ -4865,6 +4924,7 @@ fn with_taps_for_mana_echo_options(
     controller: PlayerId,
     options: Vec<ManaSourceOption>,
     sources: &[ObjectId],
+    colors: &SourceColors<'_>,
 ) -> Vec<ManaSourceOption> {
     let Some(first) = options.first() else {
         return options;
@@ -4888,7 +4948,7 @@ fn with_taps_for_mana_echo_options(
             if !taps_its_source(state, &option) {
                 return vec![option];
             }
-            let mut types: Vec<_> = live_base_mana_output(state, controller, &option)
+            let mut types: Vec<_> = live_base_mana_output(state, controller, &option, colors)
                 .into_iter()
                 .map(|unit| unit.mana_type)
                 .collect();
@@ -5110,6 +5170,7 @@ fn scan_mana_abilities(
     controller: PlayerId,
     payability_mode: ManaPayabilityMode,
     gates: Option<&mana_abilities::ManaActivationGates>,
+    colors: &SourceColors<'_>,
 ) -> Vec<ManaSourceOption> {
     let mut options = Vec::new();
     for (ability_index, ability) in obj.abilities.iter().enumerate() {
@@ -5126,8 +5187,7 @@ fn scan_mana_abilities(
         }
 
         let penalty = object_mana_ability_penalty(state, object_id, ability);
-        let source_could_produce_two_or_more_colors =
-            source_could_produce_two_or_more_colors(state, object_id);
+        let source_could_produce_two_or_more_colors = colors.could_be_two_or_more(object_id);
         for row in emit_source_rows(
             state,
             controller,
@@ -5495,13 +5555,63 @@ pub(crate) fn source_is_snow(state: &GameState, source_id: ObjectId) -> bool {
         .is_some_and(|obj| obj.card_types.supertypes.contains(&Supertype::Snow))
 }
 
+/// [`source_could_produce_two_or_more_colors`] for one scan of the mana sources of
+/// a board, which asks about each ability of each source. The answer is the
+/// source's, so each source is looked at once, and the replacement effects in play
+/// are gathered once for all of them.
+///
+/// Holds the state it answers for, so no answer outlives a change of that state.
+pub(crate) struct SourceColors<'a> {
+    state: &'a GameState,
+    replaced: OnceCell<ProducedManaTypes<'a>>,
+    two_or_more: RefCell<HashMap<ObjectId, bool>>,
+}
+
+impl<'a> SourceColors<'a> {
+    pub(crate) fn on(state: &'a GameState) -> Self {
+        Self {
+            state,
+            replaced: OnceCell::new(),
+            two_or_more: RefCell::default(),
+        }
+    }
+
+    fn replaced(&self) -> &ProducedManaTypes<'a> {
+        self.replaced
+            .get_or_init(|| ProducedManaTypes::on(self.state))
+    }
+
+    /// The replacement effects on produced mana, where they depend on the source
+    /// only ([`ProducedManaReplacements::that_depend_on_the_source_only`]).
+    pub(crate) fn replacements(&self) -> Option<&ProducedManaReplacements<'a>> {
+        self.replaced().by_source()
+    }
+
+    fn could_be_two_or_more(&self, source: ObjectId) -> bool {
+        if let Some(&known) = self.two_or_more.borrow().get(&source) {
+            return known;
+        }
+        let answer = two_or_more_colors(could_produce::could_produce_beside(
+            self.state,
+            source,
+            self.replaced(),
+        ));
+        self.two_or_more.borrow_mut().insert(source, answer);
+        answer
+    }
+}
+
 /// CR 106.7: Count distinct colors after applicable replacements, even if
 /// the source's abilities cannot currently be activated.
 pub(crate) fn source_could_produce_two_or_more_colors(
     state: &GameState,
     object_id: ObjectId,
 ) -> bool {
-    super::could_produce::could_produce(state, object_id)
+    two_or_more_colors(could_produce::could_produce(state, object_id))
+}
+
+fn two_or_more_colors(could_produce: Vec<ManaType>) -> bool {
+    could_produce
         .into_iter()
         .filter(|&mana_type| mana_type != ManaType::Colorless)
         .nth(1)
@@ -9071,5 +9181,217 @@ mod paid_object_label_tests {
             can_cover_shards_with_activatable_mana(state, P0, None, None, &[ManaCostShard::Green]),
             (false, 0)
         );
+    }
+}
+
+/// [`SourceColors`]: one question for each source and one search for the
+/// replacement effects, with the answers of asking anew each time.
+#[cfg(test)]
+mod source_colors_tests {
+    use super::*;
+    use crate::game::replacement::{measure_replacement_work, ReplacementWork};
+    use crate::game::scenario::{GameRunner, GameScenario, P0, P1};
+    use crate::game::scenario_db::GameScenarioDbExt;
+
+    const DRYAD: &str = "Dryad of the Ilysian Grove";
+    const VORINCLEX: &str = "Vorinclex, Voice of Hunger";
+    const URBORG: &str = "Urborg, Tomb of Yawgmoth";
+
+    /// `cards` on P0's battlefield, beside a land of the opponent.
+    fn board(cards: &[&str]) -> GameRunner {
+        let db = crate::test_support::shared_card_db();
+        let mut scenario = GameScenario::new();
+        for &name in cards {
+            if name == DRYAD {
+                scenario.add_creature_from_oracle(
+                    P0,
+                    DRYAD,
+                    2,
+                    4,
+                    "You may play an additional land on each of your turns.\n\
+                     Lands you control are every basic land type in addition to their other types.",
+                );
+            } else {
+                scenario.add_real_card(P0, name, Zone::Battlefield, db);
+            }
+        }
+        scenario.add_real_card(P1, "Island", Zone::Battlefield, db);
+        scenario.build()
+    }
+
+    /// The types that `source` could produce, with every card of the game searched
+    /// for replacement effects for each color, as it was before they were gathered.
+    fn asked_anew(state: &GameState, source: ObjectId) -> Vec<ManaType> {
+        could_produce::could_produce_beside(state, source, &ProducedManaTypes::LookedUpAnew(state))
+    }
+
+    /// CR 106.7: beside effects that multiply mana, replace its type, or change what
+    /// lands are, the shared answer is the old one for each permanent, for each row
+    /// of its mana abilities, and for the mana that the row adds.
+    #[test]
+    fn a_scan_answers_as_asking_anew_for_each_ability() {
+        const SOURCES: [&str; 13] = [
+            "Forest",
+            "Savannah",
+            "Mystic Gate",
+            "Brushland",
+            "Reflecting Pool",
+            "Exotic Orchard",
+            "Command Tower",
+            "Mana Confluence",
+            "Elvish Mystic",
+            "Birds of Paradise",
+            "Gilded Lotus",
+            "Selesnya Signet",
+            "Grizzly Bears",
+        ];
+        let (mut two_or_more, mut fewer) = (0, 0);
+        for others in [
+            &[][..],
+            &[DRYAD],
+            &["Nyxbloom Ancient"],
+            &["Virtue of Strength"],
+            &["Mana Reflection"],
+            &["Blood Moon"],
+            &["Chromatic Lantern"],
+            &[VORINCLEX],
+            &["Contamination"],
+            &["Fertile Ground"],
+            &[DRYAD, "Virtue of Strength"],
+            &[DRYAD, "Virtue of Strength", "Nyxbloom Ancient"],
+            &[DRYAD, "Virtue of Strength", "Nyxbloom Ancient", VORINCLEX],
+            &[DRYAD, "Mana Reflection", VORINCLEX, "Zendikar Resurgent"],
+            &[DRYAD, "Contamination", "Mana Reflection"],
+            &[DRYAD, "Blood Moon", "Nyxbloom Ancient"],
+            &["Blood Moon", "Chromatic Lantern", "Mana Reflection"],
+            &["Chromatic Lantern", "Contamination", VORINCLEX],
+            &["Prismatic Omen", "Nyxbloom Ancient"],
+            &[URBORG, "Contamination", "Nyxbloom Ancient"],
+        ] {
+            let cards: Vec<&str> = SOURCES.iter().chain(others).copied().collect();
+            let runner = board(&cards);
+            let state = runner.state();
+            let auras = taps_for_mana_trigger_sources(state);
+            let gates = mana_abilities::ManaActivationGates::compute(state);
+            let colors = SourceColors::on(state);
+            for &id in &state.battlefield {
+                let name = &state.objects[&id].name;
+                let controller = state.objects[&id].controller;
+                let anew = asked_anew(state, id);
+                let answer = two_or_more_colors(anew.clone());
+                assert_eq!(
+                    could_produce::could_produce(state, id),
+                    anew,
+                    "{name} beside {others:?}"
+                );
+                // The second time from memory.
+                for _ in 0..2 {
+                    assert_eq!(
+                        colors.could_be_two_or_more(id),
+                        answer,
+                        "{name} beside {others:?}"
+                    );
+                }
+                let rows = current_mana_source_options_in_scan(
+                    state, controller, id, &auras, &gates, &colors,
+                );
+                for row in rows.iter().chain(&auto_tap_mana_options_gated(
+                    state, id, controller, None, &colors,
+                )) {
+                    assert_eq!(
+                        row.source_could_produce_two_or_more_colors, answer,
+                        "{row:?} of {name} beside {others:?}"
+                    );
+                    for unit in live_base_mana_output(state, controller, row, &colors) {
+                        assert_eq!(
+                            unit.source_color_capability,
+                            answer.into(),
+                            "{row:?} of {name} beside {others:?}"
+                        );
+                    }
+                    if answer {
+                        two_or_more += 1;
+                    } else {
+                        fewer += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            two_or_more > 200 && fewer > 200,
+            "reach-guard: rows of both kinds, {two_or_more} and {fewer}"
+        );
+    }
+
+    /// A scan asks once about each source and searches the game once for the
+    /// replacement effects, whatever the number of lands, of their abilities and of
+    /// the effects in play.
+    #[test]
+    fn a_scan_asks_once_about_each_source() {
+        for others in [
+            &[][..],
+            &[DRYAD],
+            &[DRYAD, "Virtue of Strength", "Nyxbloom Ancient"],
+            &[DRYAD, "Virtue of Strength", "Mana Reflection", VORINCLEX],
+        ] {
+            for lands in [2, 6] {
+                let cards: Vec<&str> = std::iter::repeat_n("Forest", lands)
+                    .chain(["Brushland", "Birds of Paradise"])
+                    .chain(others.iter().copied())
+                    .collect();
+                let sources = lands as u64 + 2;
+                let runner = board(&cards);
+                let state = runner.state();
+                let expected = ReplacementWork {
+                    mana_replacement_gatherings: 1,
+                    could_produce_questions: sources,
+                    ..ReplacementWork::default()
+                };
+                for (scan, (rows, work)) in [
+                    (
+                        "automatic payment",
+                        measure_replacement_work(|| {
+                            super::super::casting_costs::auto_tap_source_rows(state, P0)
+                                .iter()
+                                .map(|(_, rows)| rows.len())
+                                .sum::<usize>()
+                        }),
+                    ),
+                    (
+                        "payment by hand",
+                        measure_replacement_work(|| {
+                            mana_source_selections(state, P0, ManaActivationPurpose::Explicit).len()
+                        }),
+                    ),
+                    (
+                        "the list of mana actions",
+                        measure_replacement_work(|| {
+                            mana_actions_for_player(state, P0, ManaActivationPurpose::Explicit)
+                                .len()
+                        }),
+                    ),
+                ] {
+                    assert!(
+                        rows as u64 >= sources - 1,
+                        "reach-guard: {rows} rows in {scan}"
+                    );
+                    assert_eq!(
+                        ReplacementWork {
+                            static_walks: 0,
+                            ..work
+                        },
+                        expected,
+                        "{scan} with {lands} Forests beside {others:?}"
+                    );
+                }
+            }
+        }
+
+        // What it was: a search through every card of the game for each color.
+        let runner = board(&["Forest", DRYAD, "Nyxbloom Ancient"]);
+        let state = runner.state();
+        let (types, work) = measure_replacement_work(|| asked_anew(state, state.battlefield[0]));
+        assert_eq!(types.len(), 5);
+        assert_eq!(work.legacy_object_scans, 5, "reach-guard: {work:?}");
     }
 }
