@@ -23033,31 +23033,36 @@ fn pin_member_loop_tail_to_set(ability: &mut ResolvedAbility, set_id: TrackedSet
 /// rest.") reads the outcome of EVERY member, so it runs once, after the final
 /// member's payment decision, rather than after each member's.
 ///
-/// CR 608.2c + CR 608.2d: the same for a per-member "you may" ("its controller
-/// may exile it. Then … you search your library …" — Disorienting Choice),
-/// unless the following sentence reads that member's decision ("If that player
-/// doesn't, …" — Tidal Flats).
+/// CR 608.2c + CR 608.2d: the same for a per-member "you may" over the objects of
+/// an earlier instruction ("its controller may exile it. Then … you search your
+/// library …" — Disorienting Choice), unless the following sentence reads that
+/// member's decision. A loop over a battlefield query repeats its whole text for
+/// each member and keeps the sentence.
 fn strip_sibling_tail_before_last_member(
     ability: &mut ResolvedAbility,
     iteration: usize,
     total_iterations: usize,
 ) {
-    if iteration + 1 < total_iterations && sibling_tail_follows_every_member(ability) {
+    let asks_for_each_published_member = ability.unless_pay.is_some()
+        || (ability.optional && ability.context.parent_target_iteration_members.is_some());
+    if iteration + 1 < total_iterations
+        && asks_for_each_published_member
+        && has_independent_sibling_tail(ability)
+    {
         ability.sub_ability = None;
     }
 }
 
-/// Whether the sentence after a per-member payment or "you may" is an
-/// instruction of its own (see [`strip_sibling_tail_before_last_member`]).
-fn sibling_tail_follows_every_member(ability: &ResolvedAbility) -> bool {
+/// Whether the next sentence is an instruction of its own, which doesn't read the
+/// answer to this instruction's "you may".
+fn has_independent_sibling_tail(ability: &ResolvedAbility) -> bool {
     ability.sub_ability.as_deref().is_some_and(|sub| {
         sub.sub_link == SubAbilityLink::SequentialSibling
-            && (ability.unless_pay.is_some()
-                || (ability.optional
-                    && !sub
-                        .condition
-                        .as_ref()
-                        .is_some_and(AbilityCondition::reads_optional_effect_performed)))
+            && !(ability.optional
+                && sub
+                    .condition
+                    .as_ref()
+                    .is_some_and(AbilityCondition::reads_optional_effect_performed))
     })
 }
 
@@ -35313,7 +35318,7 @@ fn resolve_chain_body(
                 // following sentence after; the generic tail below runs it.
                 && !(iterations == 0
                     && has_tracked_set_optional_member_loop(effective)
-                    && sibling_tail_follows_every_member(effective));
+                    && has_independent_sibling_tail(effective));
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
             let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);
@@ -51428,10 +51433,11 @@ mod tests {
     }
 
     /// CR 608.2c + CR 608.2d: the sentence after a per-member question runs once,
-    /// after the last member, unless it reads that member's answer.
+    /// after the last member, unless it reads that member's answer or the loop is
+    /// over a battlefield query.
     #[test]
     fn a_sentence_after_a_per_member_question_waits_for_the_last_member() {
-        let loop_with_tail = |optional, condition| {
+        let loop_with_tail = |optional, published: bool, condition| {
             let mut tail = ResolvedAbility::new(
                 Effect::unimplemented("tail", "tail"),
                 Vec::new(),
@@ -51447,6 +51453,8 @@ mod tests {
                 PlayerId(0),
             );
             ability.optional = optional;
+            ability.context.parent_target_iteration_members =
+                published.then(|| vec![ObjectId(1), ObjectId(2)]);
             ability.sub_ability = Some(Box::new(tail));
             ability
         };
@@ -51455,15 +51463,20 @@ mod tests {
                 condition: Box::new(AbilityCondition::effect_performed()),
             })
         };
-        for (optional, condition, kept_by_first) in [
-            (true, None, false),
-            (true, if_they_dont(), true),
-            (false, None, true),
+        for (optional, published, condition, kept_by_first) in [
+            (true, true, None, false),
+            (true, true, if_they_dont(), true),
+            (true, false, None, true),
+            (false, true, None, true),
         ] {
             for (iteration, kept) in [(0, kept_by_first), (1, true)] {
-                let mut ability = loop_with_tail(optional, condition.clone());
+                let mut ability = loop_with_tail(optional, published, condition.clone());
                 strip_sibling_tail_before_last_member(&mut ability, iteration, 2);
-                assert_eq!(ability.sub_ability.is_some(), kept, "{condition:?}");
+                assert_eq!(
+                    ability.sub_ability.is_some(),
+                    kept,
+                    "{optional} {published} {condition:?}"
+                );
             }
         }
     }
