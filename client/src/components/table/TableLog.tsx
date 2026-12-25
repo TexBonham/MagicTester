@@ -7,7 +7,7 @@ import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { CardNameButton, type HoverProps } from "./CardNameButton.tsx";
 import { latestEntries, logTurns, whoAndWhat } from "./logTurns.ts";
-import { useSeatNames } from "./seatNames.ts";
+import { useSeatNames, useTargetedName } from "./seatNames.ts";
 import { FOCUS_RING } from "./tableTheme.ts";
 
 /** So many entries are drawn at first, and with each press of "Show older entries". A long game has thousands. */
@@ -20,6 +20,7 @@ export const TableLog = memo(function TableLog() {
   const { t } = useTranslation("game");
   const me = usePlayerId();
   const nameOf = useSeatNames();
+  const targetName = useTargetedName();
   const shortNameOf = useSeatNames("short");
   const hoverProps = useInspectHoverProps();
   const log = useGameStore((s) => s.logHistory);
@@ -44,7 +45,9 @@ export const TableLog = memo(function TableLog() {
                 </h3>
               )}
               <ol className="flex flex-col gap-1.5">
-                {entries.map((entry) => <Line key={entry.seq} entry={entry} nameOf={nameOf} shortNameOf={shortNameOf} hoverProps={hoverProps} />)}
+                {entries.map((entry) => (
+                  <Line key={entry.seq} entry={entry} nameOf={nameOf} targetName={targetName} shortNameOf={shortNameOf} hoverProps={hoverProps} />
+                ))}
               </ol>
             </div>
           ))}
@@ -65,20 +68,29 @@ export const TableLog = memo(function TableLog() {
 
 interface LineProps {
   entry: GameLogEntry;
+  /** At the beginning of a sentence. */
   nameOf: NameOf;
+  /** Within one. */
+  targetName: NameOf;
   shortNameOf: NameOf;
   hoverProps: HoverProps;
 }
 
 /** Entries stay the same objects, so that a new one draws only itself. */
-const Line = memo(function Line({ entry, nameOf, shortNameOf, hoverProps }: LineProps) {
+const Line = memo(function Line({ entry, nameOf, targetName, shortNameOf, hoverProps }: LineProps) {
   const { who, what } = whoAndWhat(entry.segments);
   return (
     <li className="flex gap-2.5">
       <span className="w-11 flex-none text-table-quiet">{who !== null && shortNameOf(who)}</span>
       <span className="min-w-0 flex-1 text-table-text [overflow-wrap:anywhere]">
         {what.map((segment, index) => (
-          <Segment key={index} segment={segment} surface={`log-${entry.seq}-${index}`} nameOf={nameOf} hoverProps={hoverProps} />
+          <Segment
+            key={index}
+            segment={segment}
+            surface={`log-${entry.seq}-${index}`}
+            nameOf={who === null && index === 0 ? nameOf : targetName}
+            hoverProps={hoverProps}
+          />
         ))}
       </span>
     </li>

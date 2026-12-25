@@ -110,6 +110,10 @@ it("can be chosen as a target, like an opponent", async () => {
   await userEvent.click(within(line()).getByRole("button", { name: "You, 38 life, Can be chosen" }));
 
   expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "ChooseTarget", data: { target: { Player: 0 } } });
+
+  // Nor does a double click answer twice: the next target would be the same.
+  await userEvent.dblClick(within(line()).getByRole("button", { name: "You, 38 life, Can be chosen" }));
+  expect(dispatch).toHaveBeenCalledTimes(2);
 });
 
 it("names counters on the player and what the player holds", () => {

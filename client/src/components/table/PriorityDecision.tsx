@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 
-import type { ObjectId } from "../../adapter/types.ts";
+import type { ObjectId, PlayerId } from "../../adapter/types.ts";
 import { useHandPlay } from "../../game/board/useHandPlay.ts";
 import type { PriorityDecision as Priority, WaitingDecision as Waiting, PassingRequest } from "../../game/decision/useActionDecision.ts";
 import type { DisplayStackEntry } from "../../game/decision/useDisplayStack.ts";
@@ -33,7 +33,7 @@ interface PriorityDecisionProps {
 export function PriorityDecision({ decision, top, undo }: PriorityDecisionProps) {
   const moment = useMomentText();
   const stackTitle = useStackTitle();
-  const { main, second } = usePassButtons(decision, top !== undefined ? undo : null);
+  const { main, second } = usePassButtons(decision, useQuestion(top), top !== undefined ? undo : null);
   return (
     <DecisionCard
       title={top ? stackTitle(top) : moment}
@@ -43,13 +43,27 @@ export function PriorityDecision({ decision, top, undo }: PriorityDecisionProps)
         ...offer, action: `offer-${id}`, extra: cost && <ManaCostSymbols cost={cost} size="xs" className="ml-1.5 inline-flex gap-0.5 align-middle" />,
       }))}
     >
-      {top ? <AnswerText top={top} /> : <PlayableText />}
+      {top ? <AnswerText top={top} pass={decision.pass.label} /> : <PlayableText />}
     </DecisionCard>
   );
 }
 
+/**
+ * What a pass answers, for `QuestionGuard`: a double click answers once. An opponent's spell or ability is a question of
+ * its own each time. The player's own of one name are the same question, to be clicked through as fast as they come.
+ */
+function useQuestion(top: DisplayStackEntry | undefined): string {
+  const me = usePlayerId();
+  const turn = useGameStore((s) => s.gameState?.turn_number);
+  const phase = useGameStore((s) => s.gameState?.phase);
+  if (!top) return `turn ${turn} ${phase}`;
+  return top.controller.id === me ? `own ${top.name}` : `entry ${top.memberIds.at(-1)}`;
+}
+
 /** The game goes on, or stops going on. In a window with a stack, Undo stands beside Resolve. */
-function usePassButtons({ window, pass, turn, passing }: Priority, undo: UndoAction | null): { main: MainAction | null; second: BoxAction | null } {
+function usePassButtons(
+  { window, pass, turn: end, passing }: Priority, question: string, undo: UndoAction | null,
+): { main: MainAction | null; second: BoxAction | null } {
   const { t } = useTranslation("game");
   const canAttack = useGameStore((s) => {
     const ready = s.gameState?.derived?.combat_ready;
@@ -59,14 +73,15 @@ function usePassButtons({ window, pass, turn, passing }: Priority, undo: UndoAct
   const attacks = canAttack && leadsToAttack;
   const main: MainAction = {
     ...pass,
-    action: attacks ? "attack" : pass.label,
+    action: `${attacks ? "attack" : pass.label}, ${question}`,
     label: attacks ? t("solo.table.decide.attack") : pass.label,
     goes: window === "stack" ? "resolve" : "on",
   };
-  const stop = passing?.stop ?? (turn?.action === "stopPassing" ? turn : null);
+  const stop = passing?.stop ?? (end?.action === "stopPassing" ? end : null);
   if (stop) return { main, second: { ...stop, action: "stopPassing", label: t("actionButton.stopPassing") } };
   if (undo) return { main, second: undo };
-  if (!turn) return { main, second: null };
+  if (!end) return { main, second: null };
+  const turn = { ...end, action: `${end.action}, ${question}` };
   // The pass that leads to the next turn and the end of this one are the same thing: once is enough.
   if (pass.leadsTo.type === "NextTurn" && !turn.disabled) return { main: { ...turn, goes: "on" }, second: null };
   return { main, second: turn };
@@ -92,6 +107,8 @@ function useStackTitle(): (top: DisplayStackEntry) => string {
   const me = usePlayerId();
   const nameOf = useSeatNames();
   const list = useNameList();
+  const targetName = (id: PlayerId, mine: boolean) =>
+    id !== me ? nameOf(id) : mine ? t("solo.table.decide.onYourself") : t("solo.table.decide.onYou");
   return ({ controller, kind, name: card, targets, targetRefs }) => {
     const mine = controller.id === me;
     const name = nameOf(controller.id);
@@ -101,7 +118,7 @@ function useStackTitle(): (top: DisplayStackEntry) => string {
       ? t("solo.table.decide.targets", { count: targets.length })
       : list(targets.map((target, index) => {
           const ref = targetRefs[index];
-          return "Player" in ref ? nameOf(ref.Player) : shortName(target);
+          return "Player" in ref ? targetName(ref.Player, mine) : shortName(target);
         }));
     return mine
       ? t("solo.table.decide.youCastOn", { card, targets: aimedAt })
@@ -124,14 +141,14 @@ function PlayableText() {
 }
 
 /** What the top of the stack does, where its name doesn't say it, and what can be played before it does. */
-function AnswerText({ top: { controller, kind } }: { top: DisplayStackEntry }) {
+function AnswerText({ top: { controller, kind }, pass }: { top: DisplayStackEntry; pass: string }) {
   const { t } = useTranslation("game");
   const me = usePlayerId();
   const namesOf = useCardNames();
   const list = useNameList();
   const answers = usePlayableHand();
   const named = namesOf(answers);
-  const text = controller.id === me ? t("solo.table.decide.yourOwn")
+  const text = controller.id === me ? t("solo.table.decide.yourOwn", { button: pass })
     : answers.length === 0 ? t("solo.table.decide.answerNone")
     : named.length <= NAMED_ANSWERS ? t("solo.table.decide.answerWith", { cards: list(named, "or") })
     : t("solo.table.decide.answerCount", { count: answers.length });

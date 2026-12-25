@@ -240,7 +240,7 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "MutateMergeModal", waitingFor: ask("MutateMergeChoice", { merging_id: 52, target_id: 11 }), main: /top|over/i },
   { name: "CipherEncodeModal", waitingFor: ask("CipherEncodeChoice", { card_id: 40, creatures: [10, 11] }), main: /Omnath/ },
   { name: "SpliceOfferModal", waitingFor: ask("SpliceOffer", { pending_cast: pending(), eligible: [50, 51] }), main: /Heroic Intervention/ },
-  { name: "MeldChoiceModal", waitingFor: ask("MeldAttackTargetChoice", { context: { source_id: 10, partner_id: 11, controller: 0, expected_source: "Omnath", expected_partner: "Baloths", result: "Brisela", entry: {} as never }, valid_targets: [{ type: "Player", data: 1 }, { type: "Player", data: 2 }] }), main: /^Player 1$/ },
+  { name: "MeldChoiceModal", waitingFor: ask("MeldAttackTargetChoice", { context: { source_id: 10, partner_id: 11, controller: 0, expected_source: "Omnath", expected_partner: "Baloths", result: "Brisela", entry: {} as never }, valid_targets: [{ type: "Player", data: 1 }, { type: "Player", data: 2 }] }), main: /^Opponent 1$/ },
   { name: "DefilerPaymentModal", waitingFor: ask("DefilerPayment", { life_cost: 2, mana_reduction: green(0, "Green"), pending_cast: pending() }), main: /pay/i },
   { name: "UnlessPaymentChooseCostModal", waitingFor: ask("UnlessPaymentChooseCost", { costs: [{ type: "PayLife", amount: 3 }, { type: "DiscardCard" }], pending_effect: {}, effect_description: "sacrifice a creature" }), main: /life/i },
   { name: "ActivationCostOneOfChoiceModal", waitingFor: ask("ActivationCostOneOfChoice", { costs: [mana(green(2)), life(2)], pending_cast: pending() }), main: /life|pay/i },

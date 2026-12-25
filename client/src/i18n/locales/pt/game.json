@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}} a Menos Que Você Pague Um",
       "dontPay": "Não Pagar",
       "takeEffect": "Aceitar o Efeito",
-      "priorChoice": "Jogador {{id}}: {{choice}}"
+      "priorChoice": "Jogador {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "Unir com Arcano?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} conjura {{card}} em {{targets}}",
         "youCast": "Você conjura {{card}}",
         "youCastOn": "Você conjura {{card}} em {{targets}}",
+        "onYou": "você",
+        "onYourself": "você",
         "ability": "Habilidade de {{name}}: {{card}}",
         "yourAbility": "Sua habilidade: {{card}}",
         "targets_one": "{{count}} alvo",
@@ -1583,7 +1586,7 @@
         "answerCount_many": "Você pode responder com {{count}} cartas da sua mão.",
         "answerCount_other": "Você pode responder com {{count}} cartas da sua mão.",
         "answerNone": "Nenhuma carta da sua mão pode responder.",
-        "yourOwn": "Tem efeito quando você clica em Resolver.",
+        "yourOwn": "Tem efeito quando você clica em {{button}}.",
         "chooseAttackers": "Escolha seus atacantes",
         "attackers_one": "{{count}} atacante",
         "attackers_few": "{{count}} atacantes",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Clique em um oponente e depois nas criaturas que vão atacá-lo. Clique no número de uma pilha para enviar só uma parte.",
         "mustAttack": "Deve atacar: {{names}}.",
         "withoutTarget": "Sem alvo: {{names}}. Clique em um oponente que elas possam atacar.",
+        "unable": "Não pode atacar ninguém: {{names}}. Clique em uma criatura para retirá-la.",
         "otherTargets": "Ou atacar:",
         "confirmAttack": "Confirmar ataque",
         "noAttack": "Não atacar",
@@ -1621,6 +1625,7 @@
         "revealed": "Reveladas"
       },
       "stackTargets": "{{name}}, alvo: {{targets}}",
+      "youAsTarget": "você",
       "history": {
         "yourTurn": "Seu turno",
         "empty": "Nada aconteceu ainda.",

@@ -1447,7 +1447,8 @@
       "titleChooseOne": "いずれかを支払わなければ：{{effect}}",
       "dontPay": "支払わない",
       "takeEffect": "効果を受ける",
-      "priorChoice": "プレイヤー{{id}}：{{choice}}"
+      "priorChoice": "プレイヤー{{id}}：{{choice}}",
+      "priorChoiceNamed": "{{name}}：{{choice}}"
     },
     "spliceOffer": {
       "title": "秘儀に連繋しますか？",
@@ -1612,6 +1613,8 @@
         "castsOn": "{{name}}が{{targets}}に{{card}}を唱えた",
         "youCast": "{{card}}を唱えた",
         "youCastOn": "{{targets}}に{{card}}を唱えた",
+        "onYou": "あなた",
+        "onYourself": "自分",
         "ability": "{{name}}の能力：{{card}}",
         "yourAbility": "あなたの能力：{{card}}",
         "targets_one": "{{count}}つの対象",
@@ -1624,7 +1627,7 @@
         "answerCount_many": "手札の{{count}}枚のカードで対応できます。",
         "answerCount_other": "手札の{{count}}枚のカードで対応できます。",
         "answerNone": "対応できる手札はありません。",
-        "yourOwn": "「解決」をクリックすると効果が発生します。",
+        "yourOwn": "「{{button}}」をクリックすると効果が発生します。",
         "chooseAttackers": "攻撃クリーチャーを選択",
         "attackers_one": "攻撃クリーチャー{{count}}体",
         "attackers_few": "攻撃クリーチャー{{count}}体",
@@ -1638,6 +1641,7 @@
         "howToAttack": "対戦相手をクリックし、次に送るクリーチャーをクリックします。山の数字をクリックすると一部だけを送れます。",
         "mustAttack": "攻撃しなければならない：{{names}}。",
         "withoutTarget": "攻撃先がない：{{names}}。攻撃できる対戦相手をクリックしてください。",
+        "unable": "攻撃できる相手がいない：{{names}}。クリーチャーをクリックすると攻撃から外せます。",
         "otherTargets": "他の攻撃先：",
         "confirmAttack": "攻撃を確定",
         "noAttack": "攻撃しない",
@@ -1662,6 +1666,7 @@
         "revealed": "公開されたカード"
       },
       "stackTargets": "{{name}}、対象：{{targets}}",
+      "youAsTarget": "あなた",
       "history": {
         "yourTurn": "あなたのターン",
         "empty": "まだ何も起きていません。",

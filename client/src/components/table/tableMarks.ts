@@ -39,6 +39,8 @@ export interface TableMarks {
   /** Equal cards share a pile only where they get the same answer here: aimed at, attacking and blocking alike. */
   partOf(id: ObjectId): string;
   fights(id: ObjectId): boolean;
+  /** Picked as an attacker, but not yet for anything it would attack. */
+  attacksNothing(id: ObjectId): boolean;
   /** Said of a creature that could attack, but not what the player aims at. */
   outOfReach(id: ObjectId): { text: string; short: string } | null;
   standingOf(card: GameObject): CombatStanding;
@@ -51,6 +53,7 @@ export const TableMarksContext = createContext<TableMarks>({
   flagsOf: () => NO_FLAGS,
   partOf: () => "",
   fights: () => false,
+  attacksNothing: () => false,
   outOfReach: () => null,
   standingOf: () => ({ type: "unknown" }),
 });
@@ -98,6 +101,7 @@ export function useTableMarksValue(): TableMarks {
         ].join("|");
       },
       fights: (id) => attacks.has(id) || attackersOf.has(id),
+      attacksNothing: (id) => attacks.get(id) === null,
       outOfReach: (id) => (aim && validAttackerIds.has(id) && !aim.reaches(id) ? {
         text: t("solo.table.state.cantAttackTarget", { name: targetName(aim.target) }),
         short: t("solo.table.state.cantAttackTargetShort", { name: targetName(aim.target, "short") }),

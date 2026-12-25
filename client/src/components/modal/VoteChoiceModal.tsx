@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 
 import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { getViewName } from "../../stores/multiplayerStore.ts";
 import type { WaitingFor } from "../../adapter/types.ts";
 
 type VoteChoice = Extract<WaitingFor, { type: "VoteChoice" }>;
@@ -40,10 +41,11 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
   const [selected, setSelected] = useState<number | null>(null);
   // Frontend renders engine-provided state. The Player struct does not yet
   // carry a display name (would require lobby/persistence plumbing across
-  // engine + server), so we fall back to the 1-indexed seat ordinal here.
+  // engine + server), so we fall back to the 1-indexed seat ordinal here,
+  // where the view on screen has no names of its own.
   // Tracked as a follow-up; the engine-side `Player.name` field is the
   // correct long-term home for this label.
-  const subjectName = t("voteChoice.subjectName", { number: data.player + 1 });
+  const subjectName = getViewName(data.player) ?? t("voteChoice.subjectName", { number: data.player + 1 });
   const isObjectVote = data.candidate_objects.length > 0;
 
   const handleConfirm = useCallback(() => {

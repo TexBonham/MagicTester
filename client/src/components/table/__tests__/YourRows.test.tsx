@@ -343,6 +343,24 @@ describe("the player's attack", () => {
     expect(ui().selectedAttackers).toEqual([]);
   });
 
+  it.each([
+    ["the opponent aimed at", { [goaded.id]: [seat(1), seat(3)] }, [seat(2)]],
+    ["anybody", {}, [seat(1), seat(2)]],
+    ["anybody, like all the others", {}, []],
+  ])("takes out with a click who is picked but can't attack %s", async (_whom, byAttacker, targets) => {
+    act(() => ui().setCombatMode("attackers"));
+    show(PLAYERS.withObjects(goaded, ...beasts).inPhase("DeclareAttackers").declareAttackers({
+      player: 0, valid_attacker_ids: ids([goaded, ...beasts]), valid_attack_targets: targets, valid_attack_targets_by_attacker: byAttacker,
+    }).build({ derived: readyTo("Attack", [goaded, ...beasts]) }));
+    // Picked on the classic board, where the targets are asked for later.
+    act(() => { ui().toggleAttacker(goaded.id); beasts.forEach(({ id }) => ui().toggleAttacker(id)); });
+
+    await userEvent.click(tile("Goaded Ogre"));
+    expect(ui().selectedAttackers).toEqual(ids(beasts));
+    await userEvent.click(tile("Beast"));
+    expect(ui().selectedAttackers).toEqual([]);
+  });
+
   it("asks how many of a pile, and sends that many", async () => {
     attack();
     act(() => ui().setAttackAim(seat(3)));

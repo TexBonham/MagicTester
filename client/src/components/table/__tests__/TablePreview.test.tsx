@@ -47,7 +47,7 @@ const stack = GAME.withObjects(SWORDS).withStack(buildStackEntry({ id: 5, source
 const aimed = () => stack.build({
   derived: { stack_entry_details: { 5: {
     source_name: "Swords to Plowshares", kind_label: "Spell", controller: 1,
-    targets: [{ target: { Object: 1 }, label: "Omnath, Locus of Mana" }, { target: { Player: 2 }, label: "Player 2" }],
+    targets: [{ target: { Object: 1 }, label: "Omnath, Locus of Mana" }, { target: { Player: 2 }, label: "Player 2" }, { target: { Player: 0 }, label: "Player 1" }],
   } } } as never,
 });
 
@@ -133,7 +133,7 @@ describe("what it says beside the card", () => {
 
   it("says who casts a spell, and at what it is aimed", () => {
     show(aimed());
-    expect(facts()).toEqual(["Cast by Opponent 1", "aimed at Omnath, Locus of Mana, Opponent 2"]);
+    expect(facts()).toEqual(["Cast by Opponent 1", "aimed at Omnath, Locus of Mana, Opponent 2, you"]);
 
     point(OMNATH);
     expect(facts()).toEqual(["Commander", "Target"]);

@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}} à moins que vous ne payiez l'un",
       "dontPay": "Ne pas payer",
       "takeEffect": "Subir l'effet",
-      "priorChoice": "Joueur {{id}} : {{choice}}"
+      "priorChoice": "Joueur {{id}} : {{choice}}",
+      "priorChoiceNamed": "{{name}} : {{choice}}"
     },
     "spliceOffer": {
       "title": "Imprégner d’arcane ?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} lance {{card}} sur {{targets}}",
         "youCast": "Vous lancez {{card}}",
         "youCastOn": "Vous lancez {{card}} sur {{targets}}",
+        "onYou": "vous",
+        "onYourself": "vous-même",
         "ability": "Capacité de {{name}} : {{card}}",
         "yourAbility": "Votre capacité : {{card}}",
         "targets_one": "{{count}} cible",
@@ -1583,7 +1586,7 @@
         "answerCount_many": "Vous pouvez répondre avec {{count}} cartes de votre main.",
         "answerCount_other": "Vous pouvez répondre avec {{count}} cartes de votre main.",
         "answerNone": "Aucune carte de votre main ne peut y répondre.",
-        "yourOwn": "Cela prend effet quand vous cliquez sur Résoudre.",
+        "yourOwn": "Cela prend effet quand vous cliquez sur {{button}}.",
         "chooseAttackers": "Choisissez vos attaquants",
         "attackers_one": "{{count}} attaquant",
         "attackers_few": "{{count}} attaquants",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Cliquez sur un adversaire, puis sur les créatures à lui envoyer. Cliquez sur le nombre d'une pile pour n'en envoyer qu'une partie.",
         "mustAttack": "Doit attaquer : {{names}}.",
         "withoutTarget": "Sans cible : {{names}}. Cliquez sur un adversaire qu'elles peuvent attaquer.",
+        "unable": "Ne peut attaquer personne : {{names}}. Cliquez sur une créature pour la retirer.",
         "otherTargets": "Ou attaquer :",
         "confirmAttack": "Confirmer l'attaque",
         "noAttack": "Pas d'attaque",
@@ -1621,6 +1625,7 @@
         "revealed": "Révélées"
       },
       "stackTargets": "{{name}}, cible : {{targets}}",
+      "youAsTarget": "vous",
       "history": {
         "yourTurn": "Votre tour",
         "empty": "Rien ne s'est encore passé.",

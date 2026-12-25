@@ -34,7 +34,7 @@ export function AttackDecision({ decision }: { decision: Attack }) {
         action: "confirmAttackers",
         goes: "attack",
         label: t("solo.table.decide.confirmAttack"),
-        disabled: decision.disabled || count === 0 || attack.withoutTarget.length > 0,
+        disabled: decision.disabled || count === 0 || attack.withoutTarget.length > 0 || attack.unable.length > 0,
         press: () => decision.confirm(attack.assignments),
       }}
       second={{
@@ -45,13 +45,14 @@ export function AttackDecision({ decision }: { decision: Attack }) {
       more={[{
         action: "attackAll",
         label: t("solo.table.decide.attackAll"),
-        disabled: decision.disabled,
-        press: attack.sendEverything,
+        disabled: decision.disabled || attack.sendEverything === null,
+        press: () => attack.sendEverything?.(),
       }]}
     >
       {attack.withoutTarget.length > 0 && (
         <BoxText>{t("solo.table.decide.withoutTarget", { names: list(namesOf(attack.withoutTarget)) })}</BoxText>
       )}
+      {attack.unable.length > 0 && <BoxText>{t("solo.table.decide.unable", { names: list(namesOf(attack.unable)) })}</BoxText>}
       {mustAttack.length > 0 && <BoxText>{t("solo.table.decide.mustAttack", { names: list(namesOf(mustAttack)) })}</BoxText>}
       <BoxText>{t("solo.table.decide.howToAttack")}</BoxText>
       <OtherTargets attack={attack} disabled={decision.disabled} />

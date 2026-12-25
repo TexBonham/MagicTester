@@ -11,11 +11,15 @@ export interface AimedAttack {
   aim: AttackTarget | null;
   /** What each selected creature attacks; null while it may not attack what is aimed at and nothing else was chosen. */
   assignments: AttackAssignments;
+  /** Those that attack nothing yet: another target has to be aimed at. */
   withoutTarget: readonly ObjectId[];
+  /** Those that can attack nothing at all. The engine lists them among the possible attackers all the same. */
+  unable: readonly ObjectId[];
   /** What the attack sends to each target (`attackTargetKey`), by the engine's figures. */
   totals: ReadonlyMap<string, AttackTotals>;
-  /** The creatures that stay back join, against what is aimed at. When none stays back, all that can go there do. */
-  sendEverything: () => void;
+  /** The creatures that stay back join, against what is aimed at. When none stays back, all that can go there do. Those
+   *  that can attack nothing are left out. Null while that is true of all. */
+  sendEverything: (() => void) | null;
 }
 
 const NOBODY: readonly ObjectId[] = [];
@@ -36,10 +40,11 @@ export function useAimedAttack(attackers: readonly ObjectId[]): AimedAttack {
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
   const previews = useGameStore((s) => s.gameState?.derived?.unblocked_attack_previews);
 
+  const targetsOf = useCallback((id: ObjectId) => attackTargetsForAttacker(id, byAttacker, [...targets]), [byAttacker, targets]);
+  const hasTarget = (id: ObjectId) => targetsOf(id).length > 0;
   const reaches = useCallback(
-    (id: ObjectId) => aim !== null
-      && attackTargetsForAttacker(id, byAttacker, [...targets]).some((target) => attackTargetKey(target) === attackTargetKey(aim)),
-    [aim, byAttacker, targets],
+    (id: ObjectId) => aim !== null && targetsOf(id).some((target) => attackTargetKey(target) === attackTargetKey(aim)),
+    [aim, targetsOf],
   );
   const { assignments, unspoken } = useMemo(() => {
     const unspoken = attackers.filter((id) => chosen.get(id) == null && reaches(id));
@@ -53,16 +58,19 @@ export function useAimedAttack(attackers: readonly ObjectId[]): AimedAttack {
     if (aim !== null && unspoken.length > 0) aimAttackers(unspoken, aim);
   }, [aim, aimAttackers, unspoken]);
 
+  const idle = attackers.filter((id) => assignments.get(id) == null);
+  const sendEverything = () => {
+    const attacking = attackers.filter(hasTarget), sent = new Set(attacking);
+    const staying = able.filter((id) => !sent.has(id) && hasTarget(id));
+    selectAllAttackers([...attacking, ...staying]);
+    if (aim !== null) aimAttackers((staying.length > 0 ? staying : attacking).filter(reaches), aim);
+  };
   return {
     aim,
     assignments,
-    withoutTarget: attackers.filter((id) => assignments.get(id) == null),
+    withoutTarget: idle.filter(hasTarget),
+    unable: idle.filter((id) => !hasTarget(id)),
     totals: useMemo(() => attackTotals(attackers, assignments, previews), [assignments, attackers, previews]),
-    sendEverything: () => {
-      const attacking = new Set(attackers);
-      const staying = able.filter((id) => !attacking.has(id));
-      selectAllAttackers([...attackers, ...staying]);
-      if (aim !== null) aimAttackers((staying.length > 0 ? staying : attackers).filter(reaches), aim);
-    },
+    sendEverything: able.some(hasTarget) ? sendEverything : null,
   };
 }

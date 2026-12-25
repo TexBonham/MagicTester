@@ -1825,6 +1825,7 @@
       "dontPay": "不支付",
       "takeEffect": "承受效应",
       "priorChoice": "玩家{{id}}：{{choice}}",
+      "priorChoiceNamed": "{{name}}：{{choice}}",
       "title": "除非你支付，否则{{effect}}",
       "titleChooseOne": "除非你支付其中一项，否则{{effect}}"
     },
@@ -1973,6 +1974,8 @@
         "castsOn": "{{name}}对{{targets}}施放{{card}}",
         "youCast": "你施放{{card}}",
         "youCastOn": "你对{{targets}}施放{{card}}",
+        "onYou": "你",
+        "onYourself": "自己",
         "ability": "{{name}}的异能：{{card}}",
         "yourAbility": "你的异能：{{card}}",
         "targets_one": "{{count}} 个目标",
@@ -1985,7 +1988,7 @@
         "answerCount_many": "你可以用 {{count}} 张手牌来响应。",
         "answerCount_other": "你可以用 {{count}} 张手牌来响应。",
         "answerNone": "你没有可以响应的手牌。",
-        "yourOwn": "点击“结算”后生效。",
+        "yourOwn": "点击“{{button}}”后生效。",
         "chooseAttackers": "选择你的攻击者",
         "attackers_one": "{{count}} 个攻击者",
         "attackers_few": "{{count}} 个攻击者",
@@ -1999,6 +2002,7 @@
         "howToAttack": "先点击一位对手，再点击要派去的生物。点击一叠牌上的数字可以只派出一部分。",
         "mustAttack": "必须攻击：{{names}}。",
         "withoutTarget": "没有攻击目标：{{names}}。请点击它们可以攻击的对手。",
+        "unable": "没有可以攻击的对象：{{names}}。点击生物可将其撤回。",
         "otherTargets": "或攻击：",
         "confirmAttack": "确认攻击",
         "noAttack": "不攻击",
@@ -2023,6 +2027,7 @@
         "revealed": "已展示"
       },
       "stackTargets": "{{name}}，目标：{{targets}}",
+      "youAsTarget": "你",
       "history": {
         "yourTurn": "你的回合",
         "empty": "还没有发生任何事。",

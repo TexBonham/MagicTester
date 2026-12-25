@@ -55,6 +55,7 @@ describe("the log of the table view", () => {
     show([
       entry([text("Game started")]),
       turnOf(0, 1), step(1),
+      entry([card(9, "Bear"), text(" deals 2 damage to "), player(0)]),
       entry([player(0), text(" plays "), card(7, "Opt")]),
       entry([player(0), text(" draws a card")]),
       turnOf(1, 2), step(2),
@@ -65,10 +66,11 @@ describe("the log of the table view", () => {
     expect(rows()).toEqual([
       "# Opponent 1's turn",
       " | Opt resolves",
-      "Opp. 1 | casts Swords to Plowshares on You",
+      "Opp. 1 | casts Swords to Plowshares on you",
       "# Your turn",
       "You | draws a card",
       "You | plays Opt",
+      " | Bear deals 2 damage to you",
       " | Game started",
     ]);
   });
