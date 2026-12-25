@@ -77286,6 +77286,44 @@ fn natural_balance_population_shuffle_is_not_given_the_controller_gate() {
     );
 }
 
+/// CR 701.24a + CR 608.2c: "its controller may search their library … Then each player who
+/// searched their library this way shuffles." The shuffle is the searchers' own, as on the cards
+/// without "its controller": the scope names them, and the earlier "its controller" doesn't.
+#[test]
+fn a_shuffle_for_each_searcher_is_not_for_the_earlier_controller() {
+    for (name, text) in [
+        ("From the Ashes", "Destroy all nonbasic lands. For each land destroyed this way, its controller may search their library for a basic land card and put it onto the battlefield. Then each player who searched their library this way shuffles."),
+        ("Wave of Vitriol", "Each player sacrifices all artifacts, enchantments, and nonbasic lands they control. For each land sacrificed this way, its controller may search their library for a basic land card and put it onto the battlefield tapped. Then each player who searched their library this way shuffles."),
+        ("Hired Giant", "When this creature enters, each other player may search their library for a land card and put that card onto the battlefield. Then each player who searched their library this way shuffles."),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".to_string()], &[]);
+        let spell = parsed
+            .abilities
+            .first()
+            .or_else(|| parsed.triggers.first().and_then(|trigger| trigger.execute.as_deref()))
+            .expect("the card parsed an ability");
+        assert!(
+            find_effect_node(Some(spell), |effect| matches!(effect, Effect::SearchLibrary { .. })).is_some(),
+            "{name}: reach guard, the search parsed"
+        );
+        let shuffle = find_effect_node(Some(spell), |effect| matches!(effect, Effect::Shuffle { .. }))
+            .expect("the shuffle");
+        assert_eq!(
+            *shuffle.effect,
+            Effect::Shuffle { target: TargetFilter::Controller },
+            "{name}"
+        );
+        assert_eq!(
+            shuffle.player_scope,
+            Some(crate::types::ability::PlayerFilter::PerformedActionThisWay {
+                relation: crate::types::ability::PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::SearchedLibrary,
+            }),
+            "{name}"
+        );
+    }
+}
+
 /// CR 705.2 + CR 608.2c: the resolution-scoped coin-flip loop gate — the flip
 /// stripper maps "if you lose the flip," to `CoinFlipOutcome{Lost}` and leaves
 /// "repeat this process" as the body. Building-block coverage independent of any

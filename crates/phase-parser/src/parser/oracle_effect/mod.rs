@@ -60905,8 +60905,11 @@ fn parse_effect_chain_ir_body(
         {
             carried_player = None;
         }
+        // A clause for players of its own ("each player who searched their library
+        // this way shuffles") isn't about the earlier subject either.
         if let Some(anchor) = carried_player
             .as_ref()
+            .filter(|_| player_scope.is_none())
             .and_then(CarriedPlayerSubject::chain_reference)
         {
             let text_lower_for_anchor = text.to_lowercase();
