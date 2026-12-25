@@ -54,7 +54,15 @@ describe("mana", () => {
     ]);
   });
 
-  it("is a symbol and a number for each of three colors or more, which leaves room for the rest", () => {
+  it.each([
+    ["two colors", [...mana("White", 1), ...mana("Green", 12)], ["W1", "G12"]],
+    ["mana that can't pay for everything", mana("Green", 12, ["OnlyForXCosts"]), ["G12*"]],
+  ])("is short for %s too: it is always in sight, so it must leave room for the facts and the zones", (_, units, short) => {
+    show(withMana(GAME.build(), ...units));
+    expect([...document.querySelectorAll("[data-mana] > [aria-hidden]")].map((pip) => pip.textContent)).toEqual(short);
+  });
+
+  it("is a symbol and a number for each of several colors, and in words for a screen reader", () => {
     show(withMana(GAME.build(), ...mana("White", 1), ...mana("Blue", 2), ...mana("Green", 12, ["OnlyForXCosts"])));
 
     const pips = [...document.querySelectorAll("[data-mana]")];
@@ -168,6 +176,14 @@ describe("what else counts in the game", () => {
 
     fireEvent.click(within(line()).getByRole("button", { name: "Show the rest of your line" }));
     expect(area.scrollLeft).toBeGreaterThan(0);
+  });
+
+  it("never takes the name, the life or the mana along when it is scrolled", () => {
+    show(withMana(EVERYTHING, ...mana("Green", 11)));
+    const area = screen.getByText("Undercity: Lost Well").closest(".overflow-x-auto")!;
+
+    for (const text of ["You", "38", "11 green mana"]) expect(area).not.toContainElement(within(line()).getByText(text));
+    expect(area).toHaveTextContent("Next spell can't be countered");
   });
 
   it("is not spoken of while there is nothing", () => {

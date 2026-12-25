@@ -200,6 +200,25 @@ describe("something of the game that is no card", () => {
     await waitFor(() => expect(title()).toBe("Omnath, Locus of Mana"));
   });
 
+  it("stays after a tap with a finger until the next press elsewhere", () => {
+    setGameStoreForTest({ gameState: GAME.build({ monarch: 0 }), gameMode: "ai", soloPractice: true });
+    render(<TableBoard><YourLine onViewZone={vi.fn()} /><TablePreview density="full" /></TableBoard>);
+    const monarch = screen.getByRole("button", { name: /^Monarch/ });
+    // A finger enters and leaves with every press, and the click comes after that.
+    const tap = (element: Element) => {
+      for (const press of [fireEvent.pointerEnter, fireEvent.pointerDown, fireEvent.pointerUp, fireEvent.pointerLeave]) press(element, { pointerType: "touch" });
+      fireEvent.click(element);
+    };
+
+    tap(monarch);
+    expect(title()).toBe("Monarch");
+    fireEvent.pointerDown(monarch, { pointerType: "touch" });
+    expect(title()).toBe("Monarch");
+
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    expect(title()).toBe("Omnath, Locus of Mana");
+  });
+
   it("says what an emblem does, beside the card that it comes from", () => {
     const emblem = gameObjectFactory.named("Emblem").withId(40).build({
       zone: "Command", card_types: { supertypes: [], core_types: [], subtypes: [] }, is_emblem: true, emblem_source: { name: "Elspeth, Sun's Champion" },

@@ -59,7 +59,7 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
     const element = area.current;
     if (!element) return;
     if (axis === "y") element.scrollTop = forward ? element.scrollHeight : 0;
-    else element.scrollLeft += (forward ? 1 : -1) * (element.clientWidth - ONE_CARD);
+    else element.scrollLeft += (forward ? 1 : -1) * Math.max(element.clientWidth - ONE_CARD, element.clientWidth / 2);
   };
   const button = (side: "before" | "after", { label, text, detail }: Hint, place: string) => hidden[side] && (
     <button
