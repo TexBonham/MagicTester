@@ -220,8 +220,9 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::AddDynamicKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -5077,6 +5078,198 @@ fn static_archetype_cant_have_keyword() {
         "expected a CantHaveKeyword(Flying) denial static, got modes {:?}",
         defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
     );
+}
+
+/// CR 613.1f: every keyword of the "can't have" clause is denied, in both printed
+/// forms, and no keyword that only another clause names.
+#[test]
+fn denied_keywords_are_read_from_the_cant_have_clause() {
+    let cases: [(&str, &[Keyword]); 6] = [
+        (
+            "lose flying and can't have or gain flying.",
+            &[Keyword::Flying],
+        ),
+        (
+            "lose hexproof and shroud and can't have hexproof or shroud",
+            &[Keyword::Hexproof, Keyword::Shroud],
+        ),
+        (
+            "can't have flying, first strike, or trample",
+            &[Keyword::Flying, Keyword::FirstStrike, Keyword::Trample],
+        ),
+        (
+            "lose flying and can't have or gain trample",
+            &[Keyword::Trample],
+        ),
+        ("can't have counters put on them", &[]),
+        ("lose hexproof and gain haste", &[]),
+    ];
+    for (text, denied) in cases {
+        assert_eq!(parse_denied_keywords(text), denied, "{text}");
+    }
+}
+
+/// CR 613.1f: "lose X and can't have X" takes X away once, and still takes what only the first
+/// clause names.
+#[test]
+fn a_denied_keyword_is_removed_once() {
+    let removed = |text: &str| -> Vec<Keyword> {
+        parse_continuous_modifications(text)
+            .into_iter()
+            .map(|modification| match modification {
+                ContinuousModification::RemoveKeyword { keyword } => keyword,
+                other => panic!("{text}: {other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(
+        removed("lose hexproof and shroud and can't have hexproof or shroud"),
+        [Keyword::Hexproof, Keyword::Shroud]
+    );
+    assert_eq!(
+        removed("lose flying and can't have or gain trample"),
+        [Keyword::Trample, Keyword::Flying]
+    );
+}
+
+/// The population "the last <type> card exiled with ~".
+fn last_exiled(card_types: &[TypeFilter]) -> CardTypeSetSource {
+    CardTypeSetSource::LastExiledBySource {
+        card_types: card_types.to_vec(),
+    }
+}
+
+/// The value of `property` on that one card.
+fn of_last_exiled(property: ObjectProperty, card_types: &[TypeFilter]) -> QuantityExpr {
+    QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                AggregateFunction::Sum,
+                property,
+                last_exiled(card_types),
+            )
+            .unwrap(),
+        ),
+    }
+}
+
+/// CR 607.2a + CR 613.1d + CR 613.4b: Duplicant's second sentence, with the condition on
+/// the exiled cards and the creature type that it keeps.
+#[test]
+fn a_permanent_has_the_characteristics_of_the_last_card_exiled_with_it() {
+    let def = parse_static_line(
+        "As long as a card exiled with ~ is a creature card, ~ has the power, toughness, and \
+         creature types of the last creature card exiled with it. It's still a Shapeshifter.",
+    )
+    .expect("a static ability");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CardsExiledBySource {
+                    card_types: vec![TypeFilter::Creature],
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        })
+    );
+    assert_eq!(
+        def.modifications,
+        [
+            ContinuousModification::SetPowerDynamic {
+                value: of_last_exiled(ObjectProperty::Power, &[TypeFilter::Creature]),
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: of_last_exiled(ObjectProperty::Toughness, &[TypeFilter::Creature]),
+            },
+            ContinuousModification::RemoveAllSubtypes {
+                set: SubtypeSet::Creature,
+            },
+            ContinuousModification::AddCreatureTypesOf {
+                source: last_exiled(&[TypeFilter::Creature]),
+            },
+            ContinuousModification::AddSubtype {
+                subtype: "Shapeshifter".to_owned(),
+            },
+        ]
+    );
+}
+
+/// The list names one to three characteristics, the card may have any type, and a word that
+/// isn't understood is no reason to read the rest alone.
+#[test]
+fn the_characteristics_of_an_exiled_card_are_read_whole_or_not_at_all() {
+    let read = |text: &str| parse_continuous_modifications(text);
+    assert_eq!(
+        read("has the power and toughness of the last card exiled with ~"),
+        [
+            ContinuousModification::SetPowerDynamic {
+                value: of_last_exiled(ObjectProperty::Power, &[]),
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: of_last_exiled(ObjectProperty::Toughness, &[]),
+            },
+        ]
+    );
+    assert_eq!(
+        read("has the power of the last artifact card exiled with it"),
+        [ContinuousModification::SetPowerDynamic {
+            value: of_last_exiled(ObjectProperty::Power, &[TypeFilter::Artifact]),
+        }]
+    );
+    for text in [
+        "has the power, toughness, and wisdom of the last creature card exiled with it",
+        "has the power of the last frobnicated card exiled with it",
+        "has the power of the last creature card exiled with it. It's still a frobnicator",
+        "has the power of the last creature card exiled with it and flies in circles",
+    ] {
+        assert!(
+            !read(text).iter().any(|modification| matches!(
+                modification,
+                ContinuousModification::SetPowerDynamic { .. }
+            )),
+            "{text}"
+        );
+    }
+}
+
+/// CR 607.2a: "a card exiled with ~ is a <type> card" counts the cards of that type.
+#[test]
+fn a_card_exiled_with_the_source_is_a_card_of_a_type() {
+    let read = |text| crate::parser::oracle_nom::condition::parse_inner_condition(text);
+    for (text, card_type) in [
+        (
+            "a card exiled with ~ is a creature card",
+            TypeFilter::Creature,
+        ),
+        (
+            "a card exiled with it is an artifact card",
+            TypeFilter::Artifact,
+        ),
+        (
+            "a card exiled with this creature is a land card",
+            TypeFilter::Land,
+        ),
+    ] {
+        let (rest, condition) = read(text).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        assert_eq!(rest, "", "{text}");
+        assert_eq!(
+            condition,
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CardsExiledBySource {
+                        card_types: vec![card_type],
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            },
+            "{text}"
+        );
+    }
+    assert!(read("a card exiled with ~ is a frobnicated card").is_err());
 }
 
 #[test]
@@ -12919,7 +13112,9 @@ fn parse_continuous_modifications_gain_all_basic_land_types() {
     for predicate in ["gain all land types", "have all land types"] {
         assert_eq!(
             parse_continuous_modifications(predicate),
-            vec![ContinuousModification::AddAllLandTypes],
+            vec![ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Every
+            }],
             "predicate: {predicate}"
         );
     }
@@ -12929,7 +13124,7 @@ fn parse_continuous_modifications_gain_all_basic_land_types() {
     assert!(
         !parse_continuous_modifications("gain all basic land types")
             .iter()
-            .any(|m| matches!(m, ContinuousModification::AddAllLandTypes)),
+            .any(|m| matches!(m, ContinuousModification::AddAllLandTypes { .. })),
         "'all basic land types' must not be widened to all 17 land types"
     );
 }
@@ -23757,6 +23952,67 @@ fn self_ref_every_creature_type_is_cda() {
     assert!(matches!(def.affected, Some(TargetFilter::SelfRef)));
 }
 
+/// The printed sentence has its reminder text before the period, which leaves
+/// "every creature type ." behind.
+#[test]
+fn mistform_ultimus_is_every_creature_type_with_its_reminder_text() {
+    use crate::parser::oracle::parse_oracle_text;
+    let parsed = parse_oracle_text(
+        "Mistform Ultimus is every creature type (even if this card isn't on the battlefield).",
+        "Mistform Ultimus",
+        &[],
+        &["Creature".to_string()],
+        &["Illusion".to_string()],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    let [def] = parsed.statics.as_slice() else {
+        panic!("one static, got {:?}", parsed.statics);
+    };
+    assert!(def.characteristic_defining);
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddAllCreatureTypes]
+    );
+}
+
+#[test]
+fn self_ref_every_land_type_is_cda() {
+    // CR 604.3 + CR 205.3i: Planar Nexus is a Gate card in the library too.
+    for (line, set) in [
+        ("~ is every nonbasic land type.", LandTypeSet::Nonbasic),
+        ("~ is every land type.", LandTypeSet::Every),
+    ] {
+        let def = parse_static_line(line).unwrap();
+        assert_eq!(def.mode, StaticMode::Continuous);
+        assert!(def.characteristic_defining, "{line}");
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+        assert_eq!(
+            def.modifications,
+            vec![ContinuousModification::AddAllLandTypes { set }],
+            "{line}"
+        );
+    }
+}
+
+/// CR 305.7: other lands that become every land type would first lose or keep
+/// their own, which this wording doesn't say, so it is left unread. "In
+/// addition to its other types" says it and stays with the additive parser.
+#[test]
+fn every_land_type_on_other_lands_needs_the_additive_wording() {
+    let bare = parse_static_line("Lands you control are every nonbasic land type.");
+    assert_eq!(bare, None);
+    let additive =
+        parse_static_line("Enchanted land is every land type in addition to its other types.")
+            .unwrap();
+    assert!(!additive.characteristic_defining);
+    assert_eq!(
+        additive.modifications,
+        vec![ContinuousModification::AddAllLandTypes {
+            set: LandTypeSet::Every
+        }]
+    );
+}
+
 #[test]
 fn creatures_you_control_every_creature_type_maskwood_nexus() {
     // CR 702.73a + CR 205.3: Maskwood Nexus first sentence. Filter-subject
@@ -23923,7 +24179,9 @@ fn omo_land_every_land_type_is_add_all_land_types() {
     assert_eq!(def.mode, StaticMode::Continuous);
     assert_eq!(
         def.modifications,
-        vec![ContinuousModification::AddAllLandTypes]
+        vec![ContinuousModification::AddAllLandTypes {
+            set: LandTypeSet::Every
+        }]
     );
     // Regression guard: the old broken parse produced AddType { Land }.
     assert!(!def

@@ -3044,6 +3044,11 @@ pub fn selection_satisfies_constraint(
             });
             total.is_some_and(|total| comparator.evaluate(total, *value))
         }
+        // CR 608.2d: "a land card and/or an instant or sorcery card".
+        Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }) => {
+            let filters: Vec<_> = kinds.iter().map(|kind| &kind.filter).collect();
+            super::search_library::selection_matches_each_filter(state, chosen, &filters)
+        }
     }
 }
 

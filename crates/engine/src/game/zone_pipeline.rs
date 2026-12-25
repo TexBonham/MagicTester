@@ -15105,6 +15105,7 @@ mod w3_library_placement_tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             source,

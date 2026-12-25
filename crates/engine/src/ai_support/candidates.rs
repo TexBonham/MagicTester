@@ -1610,6 +1610,7 @@ pub fn candidate_actions_broad_with_probe(
             up_to,
             allows_partial_find,
             constraint,
+            unopened_library,
             ..
         } => {
             // CR 701.23b/d: "up to N", hidden-zone stated-quality searches, or
@@ -1673,6 +1674,15 @@ pub fn candidate_actions_broad_with_probe(
                         Some(*player),
                     )
                 })
+                // CR 608.2d + CR 701.23a: or look into the library as well.
+                // One answer, whatever that library holds.
+                .chain(unopened_library.iter().map(|_| {
+                    candidate(
+                        GameAction::DecideOptionalEffect { accept: true },
+                        TacticalClass::Selection,
+                        Some(*player),
+                    )
+                }))
                 .collect()
         }
         // CR 701.23a + CR 608.2c: Cultivate-class partition pick — choose exactly
@@ -11427,6 +11437,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         let baseline = candidate_actions_broad(&state);
         assert_eq!(
@@ -11454,6 +11466,8 @@ mod tests {
             },
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         let filtered = candidate_actions_broad(&state);
         assert_eq!(
@@ -11520,6 +11534,8 @@ mod tests {
             },
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         let actions = candidate_actions_broad(&state);
         // Σ_{k=0..=4} C(8, k) = 1 + 8 + 28 + 56 + 70 = 163.
@@ -11571,6 +11587,8 @@ mod tests {
             constraint,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         let selected = |state: &GameState| -> Vec<Vec<ObjectId>> {
             candidate_actions_broad(state)
@@ -11656,6 +11674,8 @@ mod tests {
                 constraint: SearchSelectionConstraint::None,
                 ordering_hint: Default::default(),
                 split: None,
+                other_zones: Vec::new(),
+                unopened_library: None,
             };
             candidate_actions_broad(&state).len()
         };
@@ -11704,6 +11724,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         (state, ids)
     }
@@ -11797,6 +11819,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         assert!(
             !crate::ai_support::structurally_valid_search_selection(

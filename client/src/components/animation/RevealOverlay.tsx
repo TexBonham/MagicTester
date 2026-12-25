@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import type { CardPrinting } from "../../adapter/types.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { revealedLibraryCards } from "../../viewmodel/revealedLibraryCards.ts";
 
 function RevealCard({ card }: { card: { id: number; name: string; oracleId?: string; faceName?: string; ownerPrinting?: CardPrinting | null } }) {
   const { src, advanceFailedSource, ownerFace } = useCardImage(card.name, {
@@ -67,31 +68,14 @@ export function RevealOverlay() {
   const gameState = useGameStore((s) => s.gameState);
 
   const revealed = useMemo(() => {
-    const ids = gameState?.revealed_cards;
-    if (!gameState || !ids || ids.length < 2) return [];
-
-    const libraryIds = new Set<number>();
-    for (const player of gameState.players) {
-      for (const id of player.library ?? []) libraryIds.add(id);
-    }
-
-    const cards: { id: number; name: string; oracleId?: string; faceName?: string; ownerPrinting?: CardPrinting | null }[] = [];
-    for (const id of ids) {
-      if (!libraryIds.has(id)) continue;
-      const obj = gameState.objects[id];
-      // `revealed_cards` is the public set, so the engine un-redacts these for
-      // every viewer; guard against a redacted name defensively only.
-      if (obj?.display_visible_to_viewer !== false && obj?.name && obj.name !== "Hidden Card") {
-        cards.push({
-          id,
-          name: obj.name,
-          oracleId: obj.printed_ref?.oracle_id,
-          faceName: obj.printed_ref?.face_name,
-          ownerPrinting: obj.printing,
-        });
-      }
-    }
-    return cards;
+    if ((gameState?.revealed_cards?.length ?? 0) < 2) return [];
+    return revealedLibraryCards(gameState).map((obj) => ({
+      id: obj.id,
+      name: obj.name,
+      oracleId: obj.printed_ref?.oracle_id,
+      faceName: obj.printed_ref?.face_name,
+      ownerPrinting: obj.printing,
+    }));
   }, [gameState]);
 
   if (revealed.length < 2) return null;

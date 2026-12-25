@@ -9254,6 +9254,7 @@ mod tests {
                 enters_attacking: false,
                 source,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             }
@@ -9280,6 +9281,7 @@ mod tests {
         fn search(source_zones: Vec<Zone>) -> Effect {
             Effect::SearchLibrary {
                 source_zones,
+                zone_choice: Default::default(),
                 filter: TargetFilter::Any,
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,

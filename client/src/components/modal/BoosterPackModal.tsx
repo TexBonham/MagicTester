@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { CardImage } from "../card/CardImage.tsx";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import type {
   OutsideGameChoiceEntry,
   OutsideGameSelection,
@@ -12,6 +13,7 @@ import type {
 } from "../../adapter/types.ts";
 import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
 import { CHOICE_CARD_IMAGE_CLASS } from "./cardChoice/shared.tsx";
+import { DIALOG_BOX_CARDS, useDialogSurface } from "./dialogSurface.ts";
 
 type OutsideGameChoice = Extract<WaitingFor, { type: "OutsideGameChoice" }>;
 
@@ -64,6 +66,8 @@ export function BoosterPackModal({
   entries: BoosterEntry[];
 }) {
   const { t } = useTranslation("game");
+  const surface = useDialogSurface();
+  const hoverProps = useInspectHoverProps();
   const dispatch = useGameDispatch();
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
@@ -118,7 +122,11 @@ export function BoosterPackModal({
       }
       footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} />}
     >
-      <div className="flex max-h-[62vh] flex-wrap justify-center gap-2 overflow-y-auto p-2">
+      <div
+        className={surface === "box"
+          ? DIALOG_BOX_CARDS
+          : "flex max-h-[62vh] flex-wrap justify-center gap-2 overflow-y-auto p-2"}
+      >
         {/* `collate_pack` deals the rare first so it falls inside the AI's
             `SELECTION_POOL_CAP` window; presentation reverses here so the
             pack reads commons-first with the rare last. */}
@@ -140,6 +148,8 @@ export function BoosterPackModal({
               onClick={() => toggle(entry.packSlot)}
               aria-pressed={isSelected}
               aria-label={entry.name}
+              // The box is narrower than a card needs to be read: the preview shows it large.
+              {...(surface === "box" ? hoverProps(entry.name, `pack:${entry.packSlot}`) : undefined)}
             >
               <CardImage
                 cardName={entry.name}

@@ -22,6 +22,10 @@
   @media (pointer: coarse) and (max-height: 699px) { @slot; }
 }
 
+/* Inside a prompt that is drawn in a box (`DialogSurface` in dialogSurface.ts). The box is narrow
+   on every screen, while `sm:` and `lg:` go by the window, so these win over them. */
+@custom-variant in-dialog-box ([data-dialog-surface="box"] &);
+
 /* A tap area of 44x44px or more on a phone, centred on the control and drawn
    by the control's own ::before, so the control keeps its size and look. A tap
    on the area is a tap on the control. The control must be positioned. The area
@@ -41,6 +45,13 @@
     }
   }
 }
+
+/* The table view of solo games (components/table), by what its root says of itself (tableDensity.ts).
+   table-low: lines and hand are lower than the approved sizes.
+   tile-low: a card's picture is too low to write on, or missing. tile-bare: there is no room for it at all. */
+@custom-variant table-low (&:is([data-density="low"] *, [data-density="plain"] *));
+@custom-variant tile-low (&:is([data-tile-picture="low"] *, [data-tile-picture="none"] *));
+@custom-variant tile-bare (&:is([data-tile-picture="none"] *));
 
 /* A touch screen of tablet size, in either orientation. Phones are excluded:
    their action panel stays compact. */
@@ -373,6 +384,29 @@
   --color-surface-panel-strong: rgba(0, 0, 0, 0.24);
   --color-surface-wash: rgba(255, 255, 255, 0.04);
   --color-surface-modal: rgba(11, 16, 32, 0.96);
+
+  /* ---- The table view of solo games (components/table) → bg-table-panel, text-table-soft, font-table, …
+         Grounds: the page, a panel, every second row, a step of the turn bar, and the two that go with an
+         edge. Every ink can be read on every ground (tableTheme.test.ts). ---- */
+  --font-table: "IBM Plex Sans", system-ui, sans-serif;
+  --font-table-card: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --color-table-page: #11151a;
+  --color-table-panel: #1b222a;
+  --color-table-row: #171d23;
+  --color-table-step: #222a33;
+  --color-table-aimed-ground: #17303f;
+  --color-table-attack-ground: #33241d;
+  --color-table-ink: #e9edf1;
+  --color-table-soft: #c3ccd5;
+  --color-table-step-ink: #b4bec8;
+  --color-table-quiet: #a3aeba;
+  --color-table-hairline: #2b343e;
+  --color-table-outline: #55616e;
+  --color-table-edge: #3a444f;
+  --color-table-text: #d3dae1;
+  --color-table-resolve: #5fd08c;
+  --color-table-entry: #1d3a50;
+  --color-table-entry-ink: #cfe6f7;
 
   /* ---- Radii → rounded-card/panel/row/chip/tile/badge (pill = rounded-full) ---- */
   --radius-card: 10px;
@@ -1476,6 +1510,120 @@ select.select-dark option {
   touch-action: pan-x;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
+}
+
+/* Prompts in a box: the table view's decision box (`DialogSurface` in dialogSurface.ts). They are
+   made for the dark windows over the board, so the box sets what it promises for all of them at
+   once: text of 13px or more that reads on its ground, and targets 40px high. */
+[data-dialog-surface="box"] {
+  --dialog-box-ground: #1b222a;
+  --text-xs: 13px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+/* In the utilities' layer, so that a prompt's own `in-dialog-box:` classes stand. */
+@layer utilities {
+  [data-dialog-surface="box"]
+    :is([class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[0.55em]"], [class*="text-[0.62rem]"], [class*="text-[0.68rem]"]) {
+    font-size: 13px;
+  }
+  [data-dialog-surface="box"]
+    :is(.text-gray-400, .text-gray-500, .text-gray-600, .text-slate-500, .text-slate-600, .text-white\/40, .text-white\/50):not([class*="hover:text-"]:hover),
+  [data-dialog-surface="box"] ::placeholder {
+    color: #a3aeba;
+  }
+  [data-dialog-surface="box"]
+    :is(button, select, input:not([type="checkbox"], [type="radio"], [type="range"])):not([class*="min-h-1"]) {
+    min-height: 40px;
+  }
+}
+/* White text needs a darker fill: on the 500 and 600 tones that the windows use for badges and
+   answers it has a contrast of 2 to 4 to 1. These keep 4.5 even at 90% over a white card. */
+[data-dialog-surface="box"] .text-white {
+  --color-amber-500: var(--color-amber-800);
+  --color-blue-500: var(--color-blue-700);
+  --color-cyan-500: var(--color-cyan-800);
+  --color-emerald-500: var(--color-emerald-800);
+  --color-emerald-600: var(--color-emerald-800);
+  --color-green-600: var(--color-green-800);
+  --color-purple-500: var(--color-purple-700);
+  --color-red-500: var(--color-red-700);
+  --color-rose-500: var(--color-rose-700);
+  --color-sky-500: var(--color-sky-700);
+  --color-sky-600: var(--color-sky-700);
+  --color-violet-500: var(--color-violet-700);
+}
+/* The box has the gutter; a prompt's own would take a third of its width. */
+[data-dialog-surface="box"] [data-dialog-body] > * {
+  padding: 0;
+}
+[data-dialog-surface="box"] [data-dialog-body] > * + * {
+  margin-top: 0.75rem;
+}
+/* The answers under a prompt: of one size, side by side where they fit, together as wide as the box. */
+[data-dialog-surface="box"] [data-dialog-footer],
+[data-dialog-surface="box"] [data-dialog-footer] > .flex {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 0.5rem;
+}
+[data-dialog-surface="box"] [data-dialog-footer] > *,
+[data-dialog-surface="box"] [data-dialog-footer] > .flex > * {
+  flex: 1 1 8rem;
+  max-width: none;
+}
+[data-dialog-surface="box"] [data-dialog-footer] button {
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  font-size: 16px;
+}
+/* Its cards: rows of three, whether they come as a grid or as a strip (`DIALOG_BOX_CARDS`). */
+[data-dialog-surface="box"] .card-choice-grid,
+.dialog-box-card-rows {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+/* Room for the ring around a chosen card. */
+.dialog-box-card-rows {
+  padding: 0.25rem;
+}
+/* The container that its cards count their size in. */
+.dialog-box-cards {
+  --card-w: calc((100cqw - 1.5rem) / 3);
+  --card-h: calc(var(--card-w) * 7 / 5);
+  container-type: inline-size;
+}
+
+/* The table view's empty stack and its log: panels in what a prompt leaves of the right column. Each brings the 10px that
+   part it from the panel above, so that it leaves nothing behind where a strip too low to read is left out. */
+.table-room {
+  margin-top: -10px;
+  min-height: 0;
+  container-type: size;
+}
+.table-room-panel {
+  margin-top: 10px;
+  height: calc(100% - 10px);
+}
+@container (height < 90px) {
+  .table-room-panel {
+    display: none;
+  }
+}
+
+/* A menu that opens from the table view's line of tools: made for the classic board, with the table's text sizes and
+   targets. */
+.table-menu {
+  --text-xs: 13px;
+}
+@layer utilities {
+  .table-menu :is([class*="text-[11px]"], [class*="text-[12px]"]) {
+    font-size: 13px;
+  }
+  .table-menu button {
+    min-height: 40px;
+  }
 }
 
 /* Thin scrollbar for scrollable panels and modals — pill thumb, subtle track, arrow buttons */

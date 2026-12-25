@@ -7,6 +7,7 @@ import { onScreen } from "../animation/cardVfx/cardAnchors.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { stackCalloutFitsBeside } from "./stackCalloutArea.ts";
+import { shouldSplitStackGroup, stackPiles, stackSourceName } from "../../game/decision/stackView.ts";
 import { StackEntry } from "./StackEntry.tsx";
 import {
   STACK_STAGGER_X_PX, STACK_TOGGLE_ROOM_QUERY, stackCalloutToggleBox, stackCalloutToggleHitBox, stackFanStepPx, stackToggleHolesClipPath,
@@ -27,40 +28,12 @@ import {
 } from "../../viewmodel/gameStateView.ts";
 import type { ObjectId, StackDisplayGroup, StackEntry as StackEntryType, StackEntryDisplay } from "../../adapter/types.ts";
 import { getStackCardSize } from "../board/boardSizing.ts";
-import { printingComparison } from "../../services/cardImageLookup.ts";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 
 const EMPTY_STACK: StackEntryType[] = [];
 const EMPTY_GROUPS: StackDisplayGroup[] = [];
 const EMPTY_DETAILS: Record<string, StackEntryDisplay> = {};
-
-interface DisplayStackEntry {
-  entry: StackEntryType;
-  choiceObjectId?: ObjectId;
-  groupedObjectIds?: ObjectId[];
-  groupCount: number;
-}
-
-function ownerArtKey(details: StackEntryDisplay | undefined): string {
-  return JSON.stringify(printingComparison(details?.printing, details?.printed_ref));
-}
-
-/** A missing details row is missing comparison authority, not an absent printing. */
-function shouldSplitStackGroup(
-  group: StackDisplayGroup,
-  legalMemberIds: readonly ObjectId[],
-  detailsByEntry: Readonly<Record<string, StackEntryDisplay>>,
-  showOwnerPrintings: boolean,
-): boolean {
-  if (legalMemberIds.length >= 2) return true;
-  if (!showOwnerPrintings) return false;
-  const firstKey = ownerArtKey(detailsByEntry[String(group.member_ids[0])]);
-  return group.member_ids.some((id) => {
-    const details = detailsByEntry[String(id)];
-    return !details || ownerArtKey(details) !== firstKey;
-  });
-}
 
 const STAGGER_X = STACK_STAGGER_X_PX;
 const PANEL_PADDING_X = 16;
@@ -505,43 +478,9 @@ export function StackDisplay({
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [holdsSelection]);
 
-  // Engine groups remain authoritative. One display-only split decision governs
-  // both the drawn entries and the DOM representatives used by target arcs.
-  const entryById = new Map(stack.map((e) => [e.id, e] as const));
-  const choiceObjectIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
-  const stackEntryRepresentatives = new Map<ObjectId, ObjectId>();
-  for (const entry of stack) {
-    stackEntryRepresentatives.set(entry.id, entry.id);
-  }
-  const groupedStack: DisplayStackEntry[] = [];
-  if (groups.length > 0 && groups.some((g) => g.count > 1)) {
-    for (const group of groups) {
-      const legalMemberIds = group.member_ids.filter((id) => choiceObjectIds.has(id));
-      const split = shouldSplitStackGroup(group, legalMemberIds, stackEntryDetails, showOwnerPrintings);
-      for (const memberId of group.member_ids) {
-        stackEntryRepresentatives.set(memberId, split ? memberId : group.representative);
-      }
-      const representative = entryById.get(group.representative);
-      if (!representative) continue;
-      if (split) {
-        for (const memberId of group.member_ids) {
-          const entry = entryById.get(memberId);
-          if (entry) groupedStack.push({ entry, groupCount: 1 });
-        }
-      } else {
-        groupedStack.push({
-          entry: representative,
-          choiceObjectId: legalMemberIds[0],
-          groupedObjectIds: group.member_ids,
-          groupCount: group.count,
-        });
-      }
-    }
-  } else {
-    for (const entry of stack) {
-      groupedStack.push({ entry, groupCount: 1 });
-    }
-  }
+  const { piles: groupedStack, representatives: stackEntryRepresentatives } = stackPiles(
+    stack, groups, stackEntryDetails, new Set(getWaitingForObjectChoiceIds(waitingFor)), showOwnerPrintings,
+  );
   const displayStack = groupedStack.map((g) => g.entry);
   const depth = displayStack.length;
   const lastSettledSeq = Math.max(commitSeq, abandonedSeq);
@@ -711,12 +650,9 @@ export function StackDisplay({
   // x (off the right), left dock → negative x (off the left).
   const collapsedX = dockedLeft ? -collapsedOffset : collapsedOffset;
   const nextDrawnEntry = displayStack[displayStack.length - 1];
-  const nextDrawnDetails = nextDrawnEntry ? stackEntryDetails[String(nextDrawnEntry.id)] : undefined;
-  const nextDrawnName =
-    nextDrawnDetails?.source_name ||
-    (nextDrawnEntry?.kind.type === "TriggeredAbility" ? nextDrawnEntry.kind.data.source_name : undefined) ||
-    (nextDrawnEntry ? gameState?.objects[nextDrawnEntry.source_id]?.name : undefined) ||
-    "";
+  const nextDrawnName = nextDrawnEntry
+    ? stackSourceName(nextDrawnEntry, stackEntryDetails[String(nextDrawnEntry.id)], gameState?.objects[nextDrawnEntry.source_id])
+    : "";
   // All panel geometry is in the containing board's coordinates. The log can
   // shorten this box without changing the viewport or overlapping the rail.
   const boardTopInset = boardBounds?.top ?? VERTICAL_VIEWPORT_INSET;

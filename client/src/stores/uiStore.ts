@@ -354,9 +354,12 @@ interface UiStoreState {
   selectedAttackers: ObjectId[];
   /** Unsubmitted picker choices, shared only so the board can expose mixed piles. */
   attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget | null>;
+  /** Where the table view sends the next attackers, once the player has picked it. Read it through `useAttackAim`,
+   *  which knows whom it falls back to. Reset by `clearCombatSelection`. */
+  attackAim: AttackTarget | null;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
-   *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
+   *  can also read it (`usePilePicker`), which local
    *  state cannot reach. Reset by `clearCombatSelection`. */
   pendingBlocker: ObjectId | null;
   /** CR 702.22c: attacking bands declared this combat (each inner array is one
@@ -599,6 +602,9 @@ interface UiStoreActions {
   setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   selectAllAttackers: (ids: ObjectId[]) => void;
   setAttackTargetAssignments: (assignments: ReadonlyMap<ObjectId, AttackTarget | null> | null) => void;
+  setAttackAim: (target: AttackTarget | null) => void;
+  /** Send these creatures to `target`, whether or not they attack already; null takes them out of the attack. */
+  aimAttackers: (ids: readonly ObjectId[], target: AttackTarget | null) => void;
   setAttackerBands: (bands: ObjectId[][]) => void;
   setPendingBlocker: (id: ObjectId | null) => void;
   clearCombatSelection: () => void;
@@ -731,6 +737,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   combatMode: null,
   selectedAttackers: [],
   attackTargetAssignments: EMPTY_ATTACK_TARGETS,
+  attackAim: null,
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
@@ -1065,6 +1072,24 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   selectAllAttackers: (ids) => set({ selectedAttackers: ids }),
   setAttackTargetAssignments: (assignments) => set({ attackTargetAssignments: assignments ?? EMPTY_ATTACK_TARGETS }),
 
+  setAttackAim: (target) => set({ attackAim: target }),
+  aimAttackers: (ids, target) =>
+    set((state) => {
+      const targets = new Map(state.attackTargetAssignments);
+      if (target === null) {
+        const leaving = new Set(ids);
+        for (const id of ids) targets.delete(id);
+        return {
+          selectedAttackers: state.selectedAttackers.filter((id) => !leaving.has(id)),
+          attackTargetAssignments: targets,
+        };
+      }
+      for (const id of ids) targets.set(id, target);
+      return {
+        selectedAttackers: [...new Set([...state.selectedAttackers, ...ids])],
+        attackTargetAssignments: targets,
+      };
+    }),
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
   setPendingBlocker: (id) => set({ pendingBlocker: id }),
@@ -1074,6 +1099,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       combatMode: null,
       selectedAttackers: [],
       attackTargetAssignments: EMPTY_ATTACK_TARGETS,
+      attackAim: null,
       pendingBlocker: null,
       attackerBands: [],
       blockerAssignments: new Map(),

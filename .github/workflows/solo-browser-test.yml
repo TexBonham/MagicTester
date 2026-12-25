@@ -3,6 +3,7 @@ name: Solo browser test
 # Plays solo practice games in the built app. Solo build calls this for the app
 # it has just built. A push that changes only the test runs it on the newest app
 # that Solo build has made for the branch, which takes minutes instead of an hour.
+# A push that changes the app too is left to Solo build: its tests can need that app.
 on:
   push:
     branches: [solo]
@@ -28,14 +29,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On a push only: a call from Solo build always plays.
+  wanted:
+    name: Does this push need its own test?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      play: ${{ steps.changes.outputs.play || 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.app-from-this-run }}
+        with:
+          sparse-checkout: .github
+
+      - name: See whether Solo build starts for this push
+        id: changes
+        if: ${{ !inputs.app-from-this-run }}
+        env:
+          BEFORE: ${{ github.event.before }}
+        # The paths are those that start solo-build.yml: keep the two lists alike.
+        # A new branch, or a `before` that can't be fetched, plays.
+        run: |
+          play=true
+          if [ -n "$BEFORE" ] && git fetch --quiet --depth=1 origin "$BEFORE"; then
+            app=$(git diff --name-only --no-renames "$BEFORE" "$GITHUB_SHA" -- \
+              client crates .cargo data-files.json packaging/solo scripts ':(glob)Cargo.*' rust-toolchain.toml \
+              .github/workflows/solo-build.yml ':(exclude)client/e2e' ':(exclude)client/playwright.solo.config.ts')
+            if [ -n "$app" ]; then
+              play=false
+              echo "Not played here: this push also changes the app, e.g. ${app%%$'\n'*}. Solo build starts for it and plays these tests on the app it builds."
+            fi
+          fi
+          echo "play=$play" >> "$GITHUB_OUTPUT"
+
   play:
     name: Solo games in the built app, part ${{ matrix.part }}
+    needs: wanted
+    if: ${{ needs.wanted.outputs.play == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -95,7 +131,7 @@ jobs:
         env:
           SOLO_APP_CARDS: "1"
           SOLO_APP_BUILD: ${{ steps.newest.outputs.sha || github.sha }}
-        run: pnpm test:e2e --config playwright.solo.config.ts --shard=${{ matrix.part }}/3
+        run: pnpm test:e2e --config playwright.solo.config.ts --shard=${{ matrix.part }}/4
         working-directory: client
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

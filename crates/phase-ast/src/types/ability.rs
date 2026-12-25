@@ -15,7 +15,7 @@ use super::ability_visit::{
     visit_ability_def_costs_scoped, visit_ability_def_scoped, ResolutionScope,
 };
 use super::card::{PrintedCardRef, PrintedLoyalty};
-use super::card_type::{CardType, CoreType, SubtypeSet, Supertype};
+use super::card_type::{CardType, CoreType, LandTypeSet, SubtypeSet, Supertype};
 use super::counter::{CounterMatch, CounterType};
 use super::event_kinds::{ActivatedAbilityKind, BendingType, ClashResult, PlayerActionKind};
 use super::game_state_kinds::{DistributionUnit, RetargetScope, TargetSelectionConstraint};
@@ -1213,7 +1213,7 @@ pub struct KeeperCounterMark {
 /// `CardChoiceModal` confirm gate reads `constraint.type`; without the tag the
 /// default external representation (`{ "DistinctCardTypes": {...} }`) leaves
 /// `type` undefined and the modal can never validate a selection.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
@@ -1228,6 +1228,19 @@ pub enum ChooseFromZoneConstraint {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    /// CR 608.2d: "a land card and/or an instant or sorcery card" — each chosen card fills
+    /// one of the printed descriptions, and each description takes one card at most. The
+    /// chosen-set counterpart of [`SearchSelectionConstraint::MatchEachFilter`]; both are
+    /// checked by the same matcher.
+    MatchEachFilter { kinds: Vec<PrintedKind> },
+}
+
+/// One of the descriptions of [`ChooseFromZoneConstraint::MatchEachFilter`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrintedKind {
+    pub filter: TargetFilter,
+    /// The words on the card ("instant or sorcery card"), for the player's prompt.
+    pub words: String,
 }
 
 /// Selection constraint applied to multi-card library searches at the
@@ -1276,6 +1289,24 @@ impl SearchSelectionConstraint {
     /// SearchChoice lower bound in the submission guard and AI candidate gen.
     pub fn permits_partial_find(&self) -> bool {
         !matches!(self, SearchSelectionConstraint::None)
+    }
+}
+
+/// CR 608.2d + CR 701.23a: How a search reads the zones that it names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SearchZoneChoice {
+    /// Every named zone is searched ("your graveyard, hand, and library").
+    #[default]
+    All,
+    /// The searcher picks one or more of the named zones as the search begins
+    /// ("your library and/or graveyard").
+    AnyOf,
+}
+
+impl SearchZoneChoice {
+    fn is_all(&self) -> bool {
+        matches!(self, SearchZoneChoice::All)
     }
 }
 
@@ -1507,11 +1538,18 @@ pub enum ChoiceType {
         restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
-    /// "Choose a player" — selects any player in the game. `distinctness`
-    /// (CR 608.2c) governs whether this pick must exclude players already
-    /// chosen by an earlier `Opponent`/`Player` choice in the same
+    /// "Choose a player" — selects any player in the game.
+    ///
+    /// `restriction`, when present, narrows the pick to the players matching the
+    /// embedded `PlayerFilter`, as it does for [`Self::Opponent`] (CR 608.2d):
+    /// "choose a player with the most life or tied for most life" (The Black
+    /// Gate).
+    ///
+    /// `distinctness` (CR 608.2c) governs whether this pick must exclude players
+    /// already chosen by an earlier `Opponent`/`Player` choice in the same
     /// resolution — see [`PlayerChoiceDistinctness`].
     Player {
+        restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
     /// "Choose two colors" — selects two distinct mana colors.
@@ -1682,6 +1720,7 @@ impl ChoiceType {
     /// resolution.
     pub fn player() -> Self {
         Self::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::Independent,
         }
     }
@@ -1690,6 +1729,7 @@ impl ChoiceType {
     /// must exclude players already chosen earlier in this resolution.
     pub fn player_distinct_from_prior() -> Self {
         Self::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }
@@ -1982,17 +2022,33 @@ impl Serialize for ChoiceType {
                     variant.end()
                 }
             }
-            // Serialize the default-distinctness form as the legacy unit
-            // variant "Player" so existing card-data JSON stays byte-stable;
-            // only emit the struct form when `distinctness` is non-default
-            // (Gluntch, the Bestower's ordinal-cued picks).
-            Self::Player { distinctness } => {
-                if *distinctness == PlayerChoiceDistinctness::Independent {
+            // Serialize the unrestricted, default-distinctness form as the legacy
+            // unit variant "Player" so existing card-data JSON stays byte-stable;
+            // the struct form names only what differs from it (Gluntch, the
+            // Bestower's ordinal-cued picks; The Black Gate's restriction).
+            Self::Player {
+                restriction,
+                distinctness,
+            } => {
+                let non_default_distinctness =
+                    *distinctness != PlayerChoiceDistinctness::Independent;
+                let field_count =
+                    usize::from(restriction.is_some()) + usize::from(non_default_distinctness);
+                if field_count == 0 {
                     serializer.serialize_unit_variant("ChoiceType", 10, "Player")
                 } else {
-                    let mut variant =
-                        serializer.serialize_struct_variant("ChoiceType", 10, "Player", 1)?;
-                    variant.serialize_field("distinctness", distinctness)?;
+                    let mut variant = serializer.serialize_struct_variant(
+                        "ChoiceType",
+                        10,
+                        "Player",
+                        field_count,
+                    )?;
+                    if restriction.is_some() {
+                        variant.serialize_field("restriction", restriction)?;
+                    }
+                    if non_default_distinctness {
+                        variant.serialize_field("distinctness", distinctness)?;
+                    }
                     variant.end()
                 }
             }
@@ -2091,6 +2147,8 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 distinctness: PlayerChoiceDistinctness,
             },
             Player {
+                #[serde(default)]
+                restriction: Option<Box<PlayerFilter>>,
                 #[serde(default)]
                 distinctness: PlayerChoiceDistinctness,
             },
@@ -2192,7 +2250,13 @@ impl<'de> Deserialize<'de> for ChoiceType {
                     restriction,
                     distinctness,
                 }),
-                ChoiceTypeData::Player { distinctness } => Ok(Self::Player { distinctness }),
+                ChoiceTypeData::Player {
+                    restriction,
+                    distinctness,
+                } => Ok(Self::Player {
+                    restriction,
+                    distinctness,
+                }),
                 ChoiceTypeData::Keyword { options, count } => Ok(Self::Keyword { options, count }),
                 ChoiceTypeData::CounterKind { options } => Ok(Self::CounterKind { options }),
             },
@@ -11086,7 +11150,7 @@ pub fn quantity_ref_grammar_any(
 /// Whether a visited grammar node is reachable through a card-type population.
 /// An exhausted bounded union walk is treated as a possible match, preserving
 /// the reader's conservative dependency contract.
-fn card_type_set_source_grammar_any(
+pub fn card_type_set_source_grammar_any(
     source: &CardTypeSetSource,
     visit: &dyn Fn(FilterGrammarNode<'_>) -> bool,
 ) -> bool {
@@ -11117,7 +11181,9 @@ fn card_type_set_source_grammar_any(
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_grammar_any(&CardTypeSetSource::targeted_objects_filter(slot), visit)
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => false,
     }
 }
 
@@ -12030,7 +12096,9 @@ pub fn rewrite_card_type_set_source_filter_props<C>(
                 )
             })
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => {}
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => {}
         // CR 608.2c + CR 115.1: nothing to rewrite in place — a
         // targeted-objects population's filter is derived canonically per
         // read via `targeted_objects_filter`, never stored on the source.
@@ -13799,6 +13867,15 @@ pub enum CardTypeSetSource {
     Zone { zone: ZoneRef, scope: CountScope },
     /// CR 607.2a + CR 406.6: Cards exiled by the source's linked ability.
     ExiledBySource,
+    /// CR 607.2a + CR 406.6: the last of those cards, in the order they were
+    /// exiled, that is one of `card_types` (any of them; an empty list admits
+    /// every card, as in [`QuantityRef::CardsExiledBySource`]): "the last
+    /// creature card exiled with it" (Duplicant). A card that has left exile is
+    /// no longer among them, so the one before it is the last.
+    LastExiledBySource {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_types: Vec<TypeFilter>,
+    },
     /// Objects matching `filter`. A typed filter that names no zone reads the
     /// battlefield; `FilterProp::InZone` / `FilterProp::InAnyZone` name the zones
     /// it reads otherwise. When the Oracle description has a card type or subtype,
@@ -13928,6 +14005,7 @@ impl CardTypeSetSource {
                 CardTypeSetSource::TrackedSet { filter: None, .. }
                 | CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::TargetedObjects { .. }
                 | CardTypeSetSource::AnyOf { .. }
                 // The journal matches spell-cast snapshots without an
@@ -14595,6 +14673,7 @@ fn source_has_unsupported_selected_ref_nested(source: &CardTypeSetSource) -> boo
             .any(source_has_unsupported_selected_ref_nested),
         CardTypeSetSource::Zone { .. }
         | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. }
         | CardTypeSetSource::TurnJournal { .. } => false,
     }
 }
@@ -14623,6 +14702,10 @@ enum CardTypeSetSourceRepr {
         scope: CountScope,
     },
     ExiledBySource,
+    LastExiledBySource {
+        #[serde(default)]
+        card_types: Vec<TypeFilter>,
+    },
     Objects {
         filter: TargetFilter,
     },
@@ -14654,6 +14737,9 @@ impl From<CardTypeSetSourceRepr> for CardTypeSetSource {
         match repr {
             CardTypeSetSourceRepr::Zone { zone, scope } => CardTypeSetSource::Zone { zone, scope },
             CardTypeSetSourceRepr::ExiledBySource => CardTypeSetSource::ExiledBySource,
+            CardTypeSetSourceRepr::LastExiledBySource { card_types } => {
+                CardTypeSetSource::LastExiledBySource { card_types }
+            }
             CardTypeSetSourceRepr::Objects { filter } => CardTypeSetSource::Objects { filter },
             CardTypeSetSourceRepr::TrackedSet {
                 set,
@@ -14798,6 +14884,7 @@ impl CardTypeSetSource {
                 }
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::AnyOf { .. } => false,
             };
         });
@@ -14867,7 +14954,9 @@ impl CardTypeSetSource {
         match self {
             CardTypeSetSource::Zone { zone, .. } => vec![zone.zone()],
             // CR 607.2a + CR 406.6: a linked-exile pool lives in exile.
-            CardTypeSetSource::ExiledBySource => vec![crate::types::zones::Zone::Exile],
+            CardTypeSetSource::ExiledBySource | CardTypeSetSource::LastExiledBySource { .. } => {
+                vec![crate::types::zones::Zone::Exile]
+            }
             CardTypeSetSource::Objects { filter } => filter.population_zones(),
             // Not zone reads — see the doc comment on `population_zones`.
             // A member `filter` on either arm narrows members of an
@@ -26306,6 +26395,13 @@ pub enum Effect {
         /// Mirrors `Effect::ChangeZone.enter_with_counters`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 122.6 + CR 614.1c: counters that a kept card enters the battlefield with only
+        /// if it matches the filter ("If that card has mana value 3 or less, it enters with
+        /// three additional +1/+1 counters on it" — Turntimber Symbiosis). Each entry is
+        /// `(gate, counter_type, count)`. Mirrors
+        /// `Effect::ChangeZone.conditional_enter_with_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conditional_enter_with_counters: Vec<(TargetFilter, CounterType, QuantityExpr)>,
         /// CR 701.20e + CR 608.2c: an optional second keep from the same
         /// looked-at set. See [`DigSecondKeep`]. `None` = the single-keep
         /// form every existing card uses.
@@ -27387,6 +27483,11 @@ pub enum Effect {
             skip_serializing_if = "is_default_search_zones"
         )]
         source_zones: Vec<Zone>,
+        /// CR 608.2d + CR 701.23a: Whether the search looks through every one of
+        /// `source_zones` or through the ones that the searcher picks ("your
+        /// library and/or graveyard").
+        #[serde(default, skip_serializing_if = "SearchZoneChoice::is_all")]
+        zone_choice: SearchZoneChoice,
         /// What cards can be found.
         filter: TargetFilter,
         /// How many cards to find (usually 1). `QuantityExpr` so the count can be
@@ -31218,8 +31319,9 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddDynamicKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -31390,6 +31492,7 @@ fn characteristic_source_target_slot_filter(
             CardTypeSetSource::TargetedObjects { .. } => None,
             CardTypeSetSource::Zone { .. }
             | CardTypeSetSource::ExiledBySource
+            | CardTypeSetSource::LastExiledBySource { .. }
             | CardTypeSetSource::AnyOf { .. } => None,
         };
     });
@@ -31782,7 +31885,9 @@ pub fn card_type_set_source_recipient_read(source: &CardTypeSetSource) -> Recipi
                 RecipientRead::Characteristics
             }
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => RecipientRead::Unread,
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => RecipientRead::Unread,
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_recipient_read(&CardTypeSetSource::targeted_objects_filter(slot))
         }
@@ -38104,6 +38209,8 @@ macro_rules! define_effect_quantity_walk {
                 count,
                 keep_count_expr,
                 rest_split_top_count,
+                enter_with_counters,
+                conditional_enter_with_counters,
                 ..
             } => {
                 f(count);
@@ -38111,6 +38218,12 @@ macro_rules! define_effect_quantity_walk {
                     f(q);
                 }
                 if let Some(q) = rest_split_top_count {
+                    f(q);
+                }
+                for (_, q) in enter_with_counters {
+                    f(q);
+                }
+                for (_, _, q) in conditional_enter_with_counters {
                     f(q);
                 }
             }
@@ -41309,6 +41422,7 @@ pub fn chosen_player_mana_production(ability: &AbilityDefinition) -> Option<&Abi
         Effect::Choose {
             chooser: ControllerRef::You,
             choice_type: ChoiceType::Player {
+                restriction: None,
                 distinctness: PlayerChoiceDistinctness::Independent,
             },
             persist: false,
@@ -49932,13 +50046,25 @@ pub enum ContinuousModification {
     /// Grants every creature type (Changeling CDA). Expanded at runtime
     /// using `GameState::all_creature_types`.
     AddAllCreatureTypes,
+    /// CR 205.3m + CR 613.1d: adds every creature type that a member of `source`
+    /// has: "this creature has the ... creature types of the last creature card
+    /// exiled with it" (Duplicant). Read live in each layer pass, so the types go
+    /// when the card leaves exile. CR 205.3d: only an object with a card type
+    /// that owns creature types gains any.
+    AddCreatureTypesOf {
+        source: CardTypeSetSource,
+    },
     /// CR 305.6 + CR 305.7: Adds all five basic land types in addition to
     /// existing types. Used by Prismatic Omen, Dryad of the Ilysian Grove.
     AddAllBasicLandTypes,
-    /// CR 205.3i + CR 305.7: grants every land type (all 17 land subtypes) and
-    /// their mana abilities, additive. Distinct from AddAllBasicLandTypes
-    /// (CR 305.6, 5 basic types). Omo, Queen of Vesuva. Layer 4.
-    AddAllLandTypes,
+    /// CR 205.3i + CR 305.7: grants every land type in `set`, additive: all 17
+    /// land subtypes with the mana abilities of the basic ones (Omo, Queen of
+    /// Vesuva), or the nonbasic ones only (Planar Nexus). Distinct from
+    /// AddAllBasicLandTypes (CR 305.6, 5 basic types). Layer 4.
+    AddAllLandTypes {
+        #[serde(default, skip_serializing_if = "LandTypeSet::is_every")]
+        set: LandTypeSet,
+    },
     /// Adds the source object's chosen subtype (creature type or basic land type).
     /// Resolved at layer evaluation time from the source's `chosen_attributes`.
     AddChosenSubtype {
@@ -51765,6 +51891,33 @@ mod tests {
         );
     }
 
+    /// CR 607.2a + CR 406.6: the last exiled card is a reader of exile, and an
+    /// empty type list stays off the wire, as in `CardsExiledBySource`.
+    #[test]
+    fn last_exiled_by_source_reads_exile_and_round_trips() {
+        for (card_types, json) in [
+            (vec![], r#"{"type":"LastExiledBySource"}"#),
+            (
+                vec![TypeFilter::Creature],
+                r#"{"type":"LastExiledBySource","card_types":["Creature"]}"#,
+            ),
+        ] {
+            let source = CardTypeSetSource::LastExiledBySource { card_types };
+            assert_eq!(source.population_zones(), vec![Zone::Exile]);
+            assert_eq!(serde_json::to_string(&source).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<CardTypeSetSource>(json).unwrap(),
+                source
+            );
+            let modification = ContinuousModification::AddCreatureTypesOf { source };
+            let json = serde_json::to_string(&modification).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ContinuousModification>(&json).unwrap(),
+                modification
+            );
+        }
+    }
+
     /// SAVED-GAME MIGRATION, unit arm. The pre-lift shape
     /// `{"type":"DistinctColorsAmongPermanents","filter":…}` must rehydrate as
     /// the single-population reading. Both halves of the rename are load-bearing:
@@ -53105,7 +53258,17 @@ mod tests {
         };
         *enter_with_counters = vec![(CounterType::Plus1Plus1, fixed(21))];
         *conditional_enter_with_counters = vec![(TargetFilter::Any, CounterType::Lore, fixed(22))];
-        let dig: Effect = serde_json::from_value(serde_json::json!({"type":"Dig","count":{"type":"Fixed","value":31},"keep_count_expr":{"type":"Fixed","value":32},"rest_split_top_count":{"type":"Fixed","value":33}})).unwrap();
+        let mut dig: Effect = serde_json::from_value(serde_json::json!({"type":"Dig","count":{"type":"Fixed","value":31},"keep_count_expr":{"type":"Fixed","value":32},"rest_split_top_count":{"type":"Fixed","value":33}})).unwrap();
+        let Effect::Dig {
+            enter_with_counters,
+            conditional_enter_with_counters,
+            ..
+        } = &mut dig
+        else {
+            unreachable!()
+        };
+        *enter_with_counters = vec![(CounterType::Plus1Plus1, fixed(34))];
+        *conditional_enter_with_counters = vec![(TargetFilter::Any, CounterType::Lore, fixed(35))];
         let payment = Effect::PayCost {
             cost: AbilityCost::Composite {
                 costs: vec![
@@ -53159,7 +53322,7 @@ mod tests {
         for (mut effect, expected) in [
             (token, vec![11, 12, 13, 14]),
             (movement, vec![21, 22]),
-            (dig, vec![31, 32, 33]),
+            (dig, vec![31, 32, 33, 34, 35]),
             (payment, vec![41, 42, 43]),
             (mana, vec![51]),
             (die, vec![61, 62]),
@@ -53212,15 +53375,19 @@ mod tests {
                     count,
                     keep_count_expr,
                     rest_split_top_count,
+                    enter_with_counters,
+                    conditional_enter_with_counters,
                     ..
                 } => {
                     assert_eq!(
                         [
                             value(count),
                             value(keep_count_expr.as_ref().unwrap()),
-                            value(rest_split_top_count.as_ref().unwrap())
+                            value(rest_split_top_count.as_ref().unwrap()),
+                            value(&enter_with_counters[0].1),
+                            value(&conditional_enter_with_counters[0].2)
                         ],
-                        [131, 132, 133]
+                        [131, 132, 133, 134, 135]
                     );
                 }
                 Effect::PayCost {
@@ -54401,6 +54568,33 @@ mod tests {
 
         let round_tripped: ChoiceType = serde_json::from_str(&json).unwrap();
         assert_eq!(round_tripped, original);
+    }
+
+    #[test]
+    fn choice_type_player_with_restriction_serde_round_trips() {
+        // The Black Gate: "a player with the most life or tied for most life".
+        let original = ChoiceType::Player {
+            restriction: Some(Box::new(PlayerFilter::PlayerAttribute {
+                relation: PlayerRelation::All,
+                attr: Box::new(QuantityRef::LifeTotal {
+                    player: PlayerScope::ScopedPlayer,
+                }),
+                comparator: Comparator::GE,
+                value: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::LifeTotal {
+                        player: PlayerScope::AllPlayers {
+                            aggregate: AggregateFunction::Max,
+                            exclude: None,
+                        },
+                    },
+                }),
+            })),
+            distinctness: PlayerChoiceDistinctness::Independent,
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        assert!(json.starts_with(r#"{"Player":{"restriction":"#), "{json}");
+        assert!(!json.contains("distinctness"), "{json}");
+        assert_eq!(serde_json::from_str::<ChoiceType>(&json).unwrap(), original);
     }
 
     #[test]
@@ -60982,6 +61176,7 @@ mod mana_ability_sub_target_tests {
             Effect::Choose {
                 chooser: ControllerRef::You,
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent,
                 },
                 persist: false,

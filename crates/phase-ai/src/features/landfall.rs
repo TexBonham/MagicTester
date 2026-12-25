@@ -286,6 +286,7 @@ mod tests {
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![engine::types::zones::Zone::Library],
+            zone_choice: Default::default(),
         };
         let put_in_play = AbilityDefinition::new(
             AbilityKind::Activated,

@@ -7,10 +7,12 @@ import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { DialogShell } from "./DialogShell.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 
 export function ModeChoiceModal() {
   const { t } = useTranslation(["game", "common"]);
+  const surface = useDialogSurface();
   const canActForWaitingState = useCanActForWaitingState();
   const waitingFor = useGameStore((s) => s.waitingFor);
   const dispatch = useGameStore((s) => s.dispatch);
@@ -175,7 +177,7 @@ export function ModeChoiceModal() {
             out and adds 4px of touch area. The mode rows end short of it (28px at the default font). A
             dialog that fills the screen leaves the tab less room to hang out, so it can reach a few px
             further in. */}
-        <div className={`px-3 py-3 lg:px-5 lg:py-5 ${PEEK_OPTION_CLEARANCE}`}>
+        <div className={`px-3 py-3 lg:px-5 lg:py-5 ${surface === "box" ? "" : PEEK_OPTION_CLEARANCE}`}>
           <div className="flex flex-col gap-2">
             {modal.mode_descriptions.map((desc, index) => {
               const count = selected.filter((value) => value === index).length;

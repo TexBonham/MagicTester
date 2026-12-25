@@ -15780,8 +15780,9 @@ fn apply_where_x_continuous_modification(
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -15949,8 +15950,9 @@ fn rebind_target_anaphor_continuous_modification(
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -21278,6 +21280,7 @@ mod where_x_tests {
                                 enters_attacking: false,
                                 source: DigSource::Library,
                                 enter_with_counters: vec![],
+                                conditional_enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
                             },

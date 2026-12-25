@@ -2033,7 +2033,9 @@ export interface SerializedAbility {
 export type ChooseFromZoneConstraint =
   | { type: "DistinctCardTypes"; categories: string[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
-  | { type: "TotalManaValue"; comparator: string; value: number };
+  | { type: "TotalManaValue"; comparator: string; value: number }
+  // `words` are those on the card ("land card").
+  | { type: "MatchEachFilter"; kinds: { filter: TargetFilter; words: string }[] };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";
@@ -3486,7 +3488,13 @@ export type WaitingFor =
   | { type: "DigRestSplitChoice"; data: { player: PlayerId; library_owner: PlayerId; cards: ObjectId[]; top_count: number; bottom_count: number; scope: DigRestSplitScope; source_id?: ObjectId | null } }
   | { type: "SurveilChoice"; data: { player: PlayerId; cards: ObjectId[] } }
   | { type: "RevealChoice"; data: { player: PlayerId; cards: ObjectId[]; filter: unknown; optional?: boolean; decline_runs_continuation?: boolean; cardinality?: ObjectSelectionCardinality; pending_mana_ability?: unknown } }
-  | { type: "SearchChoice"; data: { player: PlayerId; cards: ObjectId[]; count: number; reveal?: boolean; up_to?: boolean; allows_partial_find?: boolean; constraint?: SearchSelectionConstraint; ordering_hint?: SearchOrderingHint; split?: SearchDestinationSplit | null } }
+  | { type: "SearchChoice"; data: { player: PlayerId; cards: ObjectId[]; count: number; reveal?: boolean; up_to?: boolean; allows_partial_find?: boolean; constraint?: SearchSelectionConstraint; ordering_hint?: SearchOrderingHint; split?: SearchDestinationSplit | null;
+      /** Whose library is among the searched zones; absent while it is unopened, or where it may not be searched. */
+      library_owner?: PlayerId | null;
+      /** The searched zones besides a library. */
+      other_zones?: Zone[];
+      /** "Library and/or graveyard": the library that `DecideOptionalEffect { accept: true }` opens as well. */
+      unopened_library?: { owner: PlayerId } } }
   | { type: "SearchPartitionChoice"; data: { player: PlayerId; cards: ObjectId[]; primary_destination: Zone; primary_count: number; primary_enter_tapped: boolean; rest_destination: Zone; source_id: ObjectId } }
   | { type: "OutsideGameChoice"; data: { player: PlayerId; source_id: ObjectId; choices: OutsideGameChoiceEntry[]; count: number; reveal?: boolean; up_to?: boolean; destination: Zone } }
   | { type: "ChooseOneOfBranch"; data: { player: PlayerId; controller: PlayerId; source_id: ObjectId; branches: unknown[]; branch_descriptions?: string[]; parent_targets?: TargetRef[]; parent_target_pins?: (ObjectIncarnationRef | null)[]; context?: unknown; remaining_players?: PlayerId[] } }
@@ -5154,10 +5162,21 @@ export interface TurnView {
 /** Why the viewer's own Resolve All run waits on the viewer's pass. */
 export type StackRunPause = "FullControl";
 
+/** What a player's creatures can be declared as next. Mirrors `engine::game::derived_views::CombatRole`. */
+export type CombatRole = "Attack" | "Block";
+
+/** The viewer's creatures that could be declared next, and as what. Mirrors `engine::game::derived_views::CombatReadyView`. */
+export interface CombatReadyView {
+  role: CombatRole;
+  creatures: ObjectId[];
+}
+
 export interface DerivedViews {
   choice_presentation?: ChoicePresentation;
   /** Solo practice: the scheduled events, for the player who scheduled them. Absent in a game without events. */
   scheduled_events?: ScheduledEventsView;
+  /** Which of the viewer's creatures could attack or block. Absent without a seat, before the first turn and after the game. */
+  combat_ready?: CombatReadyView;
   /** Where the viewer's next pass leads. `null` is the engine withholding it
    *  (an explicit null on the wire); absent means a writer that predates it. */
   pass_destination?: PassDestination | null;
@@ -5739,6 +5758,8 @@ export interface GameState {
   ring_tempt_count?: Record<string, number>;
   ring_bearer?: Record<string, ObjectId | null>;
   commander_damage?: CommanderDamageEntry[];
+  /** How often each commander was cast from the command zone, by object id. Mirrors the engine's `commander_cast_count`. */
+  commander_cast_count?: Record<string, number>;
   exile_links?: Array<{ exiled_id: ObjectId; source_id: ObjectId; kind?: ExileLinkKind }>;
   match_config?: MatchConfig;
   match_phase?: MatchPhase;

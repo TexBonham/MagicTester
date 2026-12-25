@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameObject, WaitingFor } from "../../../adapter/types.ts";
+import type { ChooseFromZoneConstraint, GameObject, WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
@@ -74,7 +74,7 @@ describe("DigChoice modal", () => {
     expect(screen.queryByText(/into your hand/i)).not.toBeInTheDocument();
   });
 
-  function setBattlefieldDig(constraint?: { type: "TotalManaValue"; comparator: string; value: number }) {
+  function setBattlefieldDig(constraint?: ChooseFromZoneConstraint) {
     setWaitingFor(
       {
         type: "DigChoice",
@@ -119,6 +119,24 @@ describe("DigChoice modal", () => {
       type: "SelectCards",
       data: { cards: [42, 43, 44] },
     });
+  });
+
+  it("says that one card of each kind may be taken", () => {
+    setBattlefieldDig({
+      type: "MatchEachFilter",
+      kinds: [
+        { filter: { type: "Typed", type_filters: ["Creature"] }, words: "creature card" },
+        { filter: { type: "Typed", type_filters: ["Land"] }, words: "land card" },
+      ],
+    });
+
+    render(<CardChoiceModal />);
+
+    expect(
+      screen.getByText(
+        "Select at most one card of each of these kinds to put onto the battlefield: creature card, land card",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("keeps the plain subtitle when the keep has no budget", () => {

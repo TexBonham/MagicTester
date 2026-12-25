@@ -43,10 +43,10 @@ use crate::types::ability::{
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
     RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    SearchZoneChoice, SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext,
+    StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -10044,6 +10044,7 @@ fn resolve_optional_effect_decision_step(
     }
     if choice == AutoMayChoice::Accept {
         lower_accepted_optional_effect(&mut ability);
+        search_library::elect_only_useful_library(state, &mut ability)?;
     } else {
         ability.optional = false;
     }
@@ -13428,11 +13429,15 @@ fn effect_fields_read_filter_population(
         Effect::Dig {
             player,
             filter,
+            conditional_enter_with_counters,
             rest_split_top_count,
             ..
         } => {
             has_filter(player)
                 || has_filter(filter)
+                || conditional_enter_with_counters
+                    .iter()
+                    .any(|(gate, _, _)| has_filter(gate))
                 || rest_split_top_count.as_ref().is_some_and(|quantity| {
                     quantity_expr_counts_population_matching(quantity, leaf)
                 })
@@ -13894,9 +13899,11 @@ fn choice_type_reads_filter_population(
         ChoiceType::Keyword { options, count: _ } => options
             .iter()
             .any(|keyword| keyword_reads_filter_population(keyword, leaf)),
-        ChoiceType::Opponent { restriction, .. } => restriction
-            .as_deref()
-            .is_some_and(|player| filter::player_filter_operands_contain(player, leaf)),
+        ChoiceType::Opponent { restriction, .. } | ChoiceType::Player { restriction, .. } => {
+            restriction
+                .as_deref()
+                .is_some_and(|player| filter::player_filter_operands_contain(player, leaf))
+        }
         ChoiceType::CreatureType { .. }
         | ChoiceType::Color { .. }
         | ChoiceType::OddOrEven
@@ -13908,7 +13915,6 @@ fn choice_type_reads_filter_population(
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { .. }
         | ChoiceType::CardPredicateGuess { .. }
-        | ChoiceType::Player { .. }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
@@ -14882,6 +14888,9 @@ fn continuous_modification_reads_filter_population(
         ContinuousModification::AddDynamicKeyword { value, .. } => has_quantity(value),
         ContinuousModification::AddStaticMode { mode } => has_static_mode(mode),
         ContinuousModification::AddCounterOnEnter { count, .. } => has_quantity(count),
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            filter::characteristic_source_operands_contain(source, leaf)
+        }
         // Nested definitions (`CopyValues`, the grants) are the caller's walk;
         // every other modification carries no filter, keyword, mode or quantity.
         ContinuousModification::CopyValues { .. }
@@ -14906,7 +14915,7 @@ fn continuous_modification_reads_filter_population(
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -16807,6 +16816,7 @@ fn shuffle_then_place_completion(ability: &ResolvedAbility) -> Option<LibraryPos
     let Effect::SearchLibrary {
         filter,
         source_zones,
+        zone_choice: SearchZoneChoice::All,
         count: QuantityExpr::Fixed { value: 1 },
         reveal: false,
         target_player: None,
@@ -22784,7 +22794,22 @@ fn effect_iterates_over_parent_target(effect: &Effect) -> bool {
     // control with a `SearchLibrary` filter using `SameNameAsParentTarget` must
     // rebind the parent target each iteration even though the parent-ref lives on
     // the search filter, not a `TargetFilter::ParentTarget` slot.
-    matches!(effect, Effect::SearchLibrary { filter, .. } if filter_refs_same_name_as_parent_target(filter))
+    match effect {
+        Effect::SearchLibrary { filter, .. } => filter_refs_same_name_as_parent_target(filter),
+        // CR 109.5 + CR 608.2c: "its controller reveals cards from the top of
+        // their library until …" (Indomitable Creativity) names the member as
+        // the revealing player's object.
+        Effect::RevealUntil { player, .. } => filter_refs_parent_target(player),
+        // "conjure a duplicate of it" (Replicating Terror).
+        Effect::Conjure { cards, .. } => cards.iter().any(|card| {
+            matches!(
+                &card.source,
+                crate::types::ability::ConjureSource::Duplicate { duplicate_of }
+                    if filter_refs_parent_target(duplicate_of)
+            )
+        }),
+        _ => false,
+    }
 }
 
 /// True if the filter directly or recursively references
@@ -23013,20 +23038,54 @@ fn pin_member_loop_tail_to_set(ability: &mut ResolvedAbility, set_id: TrackedSet
 /// (`SubAbilityLink::SequentialSibling` — Sword-Point Diplomacy's "Then exile the
 /// rest.") reads the outcome of EVERY member, so it runs once, after the final
 /// member's payment decision, rather than after each member's.
+///
+/// CR 608.2c + CR 608.2d: the same for a per-member "you may" over the objects of
+/// an earlier instruction ("its controller may exile it. Then … you search your
+/// library …" — Disorienting Choice), unless the following sentence reads that
+/// member's decision. A loop over a battlefield query repeats its whole text for
+/// each member and keeps the sentence.
+///
+/// The sentence can hang below the question's own steps: "… may search their
+/// library for a basic land card and put it onto the battlefield. Then each player
+/// who searched their library this way shuffles." (From the Ashes). Those steps
+/// belong to each repetition and stay.
 fn strip_sibling_tail_before_last_member(
     ability: &mut ResolvedAbility,
     iteration: usize,
     total_iterations: usize,
 ) {
-    if ability.unless_pay.is_some()
-        && iteration + 1 < total_iterations
-        && ability
-            .sub_ability
-            .as_deref()
-            .is_some_and(|sub| sub.sub_link == SubAbilityLink::SequentialSibling)
+    let asks_for_each_published_member = ability.unless_pay.is_some()
+        || (ability.optional && ability.context.parent_target_iteration_members.is_some());
+    if iteration + 1 >= total_iterations
+        || !asks_for_each_published_member
+        || sentence_after_question(ability).is_none()
     {
-        ability.sub_ability = None;
+        return;
     }
+    let mut last_step = ability;
+    while last_step
+        .sub_ability
+        .as_deref()
+        .is_some_and(|sub| !starts_independent_instruction(sub))
+    {
+        last_step = last_step
+            .sub_ability
+            .as_deref_mut()
+            .expect("the loop's condition found a step");
+    }
+    last_step.sub_ability = None;
+}
+
+/// The next sentence after `ability` and its own steps, unless it reads the answer
+/// to this instruction's "you may".
+fn sentence_after_question(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
+    next_independent_instruction(ability.sub_ability.as_deref()).filter(|sentence| {
+        !(ability.optional
+            && sentence
+                .condition
+                .as_ref()
+                .is_some_and(AbilityCondition::reads_optional_effect_performed))
+    })
 }
 
 /// CR 701.20e + CR 608.2c: A carried look-result collection owns every object
@@ -23039,11 +23098,14 @@ fn rebind_member_driven_parent_target(ability: &mut ResolvedAbility, member: Obj
     // written unpinned, while every retained (player) occurrence keeps its own
     // pin through the occurrence projection.
     if ability.context.parent_target_iteration_members.is_some() {
+        // Without an object target, in front of the players: "its controller"
+        // is the member's, not a player that a trigger's event supplied (The
+        // Phasing of Zhalfir).
         let insertion_index = ability
             .targets
             .iter()
             .position(|target| matches!(target, TargetRef::Object(_)))
-            .unwrap_or(ability.targets.len());
+            .unwrap_or(0);
         let players: Vec<usize> = ability
             .targets
             .iter()
@@ -23064,6 +23126,34 @@ fn rebind_member_driven_parent_target(ability: &mut ResolvedAbility, member: Obj
             None => ability.push_target(TargetRef::Object(member)),
         }
     }
+}
+
+/// CR 608.2c: in a loop over the objects that an earlier instruction affected,
+/// each iteration's member is the one object that the instruction names. So the
+/// members take the place of that instruction's own objects, which the loop
+/// inherits as targets. `None` where the loop is of another kind, or announces a
+/// target of its own.
+fn with_tracked_members_as_objects(
+    ability: &ResolvedAbility,
+    members: &[ObjectId],
+) -> Option<ResolvedAbility> {
+    if members.is_empty()
+        || !iterates_tracked_set_members(ability)
+        || crate::types::ability::extract_target_filter_from_effect(&ability.effect).is_some()
+    {
+        return None;
+    }
+    let players: Vec<usize> = ability
+        .targets
+        .iter()
+        .enumerate()
+        .filter(|(_, target)| !matches!(target, TargetRef::Object(_)))
+        .map(|(position, _)| position)
+        .collect();
+    let mut bound = ability.clone();
+    bound.project_target_occurrences(&players);
+    bound.context.parent_target_iteration_members = Some(members.to_vec());
+    Some(bound)
 }
 
 /// CR 608.2c + CR 608.2d: a per-object player choice — a choice of a player
@@ -23175,7 +23265,26 @@ fn has_member_driven_repeat(ability: &ResolvedAbility) -> bool {
             qty: QuantityRef::ObjectCount { .. },
         })
     ) && ability_iterates_over_parent_target(ability)
-        || has_tracked_set_unless_member_loop(ability)
+        || iterates_tracked_set_members(ability)
+}
+
+/// CR 608.2c + CR 109.5: a loop over the objects that an earlier instruction of
+/// the chain affected, whose instruction names the object it runs for: "for each
+/// creature destroyed this way, its controller creates …" (March of Souls),
+/// "for each of those cards, put that card …" (Sword-Point Diplomacy). Each
+/// iteration binds its own member.
+///
+/// Beware of Devouring Rage: "For each Spirit sacrificed this way, that creature
+/// gets an additional +3/+0" means the spell's target, not the Spirit. Its loop
+/// has no member today, because the sacrifice paid as a cost isn't in the set. If
+/// that changes, the target must stay the referent here.
+fn iterates_tracked_set_members(ability: &ResolvedAbility) -> bool {
+    matches!(
+        ability.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::TrackedSetSize | QuantityRef::FilteredTrackedSetSize { .. },
+        })
+    ) && effect_iterates_over_parent_target(&ability.effect)
 }
 
 /// CR 303.4i + CR 608.2c: an instruction whose moved object enters attached to
@@ -23244,13 +23353,14 @@ fn bind_iteration_member(ability: &mut ResolvedAbility, member: ObjectId) {
 /// opponent pays 3 life" — Sword-Point Diplomacy) asks its payer(s) once per
 /// member, so each iteration must bind its own member before the payment gate.
 fn has_tracked_set_unless_member_loop(ability: &ResolvedAbility) -> bool {
-    matches!(
-        ability.repeat_for,
-        Some(QuantityExpr::Ref {
-            qty: QuantityRef::TrackedSetSize,
-        })
-    ) && ability.unless_pay.is_some()
-        && effect_refs_parent_target(&ability.effect)
+    ability.unless_pay.is_some() && iterates_tracked_set_members(ability)
+}
+
+/// CR 608.2c + CR 608.2d: a per-member "you may" over the chain's tracked set
+/// ("for each land destroyed this way, its controller may search …" — From the
+/// Ashes): each member's player decides for that member.
+fn has_tracked_set_optional_member_loop(ability: &ResolvedAbility) -> bool {
+    ability.optional && iterates_tracked_set_members(ability)
 }
 
 pub(crate) fn has_member_driven_repeat_after_hydration(
@@ -32504,6 +32614,7 @@ fn synchronous_search_delivery_player(
             &ability.effect,
             Effect::SearchLibrary {
                 source_zones,
+                zone_choice: SearchZoneChoice::All,
                 filter: TargetFilter::Typed(_),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -34902,10 +35013,12 @@ fn resolve_chain_body(
             // iteration must bind to a distinct member so the per-iteration
             // subject is the i-th object — not always `effective.targets[0]`.
             //
-            // Two member sources:
+            // Three member sources:
             //  * `TrackedSetSize` — a set populated by a prior chain effect
-            //    (Winds of Abandon: each exiled creature's controller searches
-            //    their own library).
+            //    (Sword-Point Diplomacy: each of the revealed cards).
+            //  * `FilteredTrackedSetSize` — the members of that set which the
+            //    count takes (Winds of Abandon: each exiled creature's
+            //    controller searches their own library).
             //  * `ObjectCount { filter }` — "For each [object], <verb> that
             //    object" with no prior set (Second Harvest copies each token you
             //    control; Cleansing destroys each land; Cut the Tethers bounces
@@ -34918,7 +35031,8 @@ fn resolve_chain_body(
             // event-context-resolved ability) and DRIVES the iteration count, so
             // count and bound objects come from one snapshot and cannot diverge —
             // including the empty case (0 members ⇒ 0 iterations). The
-            // `TrackedSetSize` path keeps the existing quantity-driven count.
+            // tracked-set paths keep the existing quantity-driven count, unless the
+            // instruction asks its question once per member.
             let mut member_driven = false;
             // CR 608.2c + CR 608.2d (E1′): a per-object player choice over a
             // published population ("For each of those permanents, choose a
@@ -35016,12 +35130,31 @@ fn resolve_chain_body(
                 }
                 Some(QuantityExpr::Ref {
                     qty: QuantityRef::TrackedSetSize,
-                }) if effect_refs_parent_target(&effective.effect) || per_object => {
-                    member_driven = has_tracked_set_unless_member_loop(effective);
+                }) if iterates_tracked_set_members(effective) || per_object => {
+                    member_driven = has_tracked_set_unless_member_loop(effective)
+                        || has_tracked_set_optional_member_loop(effective);
                     state
                         .chain_tracked_set_id
                         .and_then(|id| state.tracked_object_sets.get(&id).cloned())
                         .unwrap_or_default()
+                }
+                Some(QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::FilteredTrackedSetSize {
+                            filter,
+                            caused_by,
+                            destination,
+                        },
+                }) if iterates_tracked_set_members(effective) => {
+                    member_driven = has_tracked_set_unless_member_loop(effective)
+                        || has_tracked_set_optional_member_loop(effective);
+                    crate::game::quantity::counted_tracked_set_members(
+                        state,
+                        effective,
+                        filter,
+                        *caused_by,
+                        *destination,
+                    )
                 }
                 Some(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCount { filter },
@@ -35065,6 +35198,8 @@ fn resolve_chain_body(
                 }
                 Some(_) | None => effective,
             };
+            let with_members = with_tracked_members_as_objects(effective, &iter_tracked_members);
+            let effective = with_members.as_ref().unwrap_or(effective);
 
             // CR 122.1 + CR 608.2c: A `repeat_for: DistinctCounterKindsAmong`
             // loop iterates once per distinct counter kind on filter-matched
@@ -35206,7 +35341,16 @@ fn resolve_chain_body(
                     // CR 118.12a: a per-member/per-kind unless payment must run
                     // through resolve_ability_chain so its individual bound
                     // target reaches the payment gate before the effect resolves.
-                    || ((member_driven || kind_driven) && effective.unless_pay.is_some()));
+                    || ((member_driven || kind_driven) && effective.unless_pay.is_some()))
+                // CR 608.2c: with no member there is no last one to run the
+                // following sentence after; the generic tail below runs it.
+                && !(iterations == 0
+                    && has_tracked_set_optional_member_loop(effective)
+                    && effective
+                        .sub_ability
+                        .as_deref()
+                        .is_some_and(starts_independent_instruction)
+                    && sentence_after_question(effective).is_some());
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
             let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);
@@ -38386,6 +38530,28 @@ pub(crate) fn record_player_actions_performed(state: &mut GameState, new_events:
             PlayerActionKind::Draw | PlayerActionKind::FaceDilemma
         ) {
             record_player_action_this_turn(state, player_id, action);
+        }
+    }
+}
+
+/// CR 608.2c + CR 701.23a: The player actions that an instruction performed after its prompt had
+/// already parked the rest of its chain: for the ledger, and for a "this way" gate in that rest,
+/// which reads the chain's own context.
+pub(crate) fn record_player_actions_performed_while_parked(
+    state: &mut GameState,
+    new_events: &[GameEvent],
+) {
+    record_player_actions_performed(state, new_events);
+    let actions: Vec<_> = performed_actions_in(new_events).collect();
+    let frame = if state.active_ability_continuation().is_some() {
+        state.active_ability_continuation_frame_mut()
+    } else {
+        state.outer_ability_continuation_of_active_post_replacement_draw_mut()
+    };
+    if let Some(frame) = frame {
+        let chain = &mut frame.pending.chain;
+        if !actions.is_empty() && chain.has_performed_action_this_way_gate() {
+            chain.record_performed_actions_this_way_recursive(&actions);
         }
     }
 }
@@ -41597,15 +41763,17 @@ fn scoped_player_matches_filter(
         // `scoped_player` (and sometimes `controller`) to the iterated player, while "you" is
         // the printed controller (Travel Through Caradhras: each Redhorn ballot searches the
         // spell controller's library, and the guard asks whether THAT player searched).
-        // Only the `Controller` relation is emitted for this guard.
-        PlayerFilter::PerformedActionThisWay { relation, action } => {
-            crate::game::players::matches_relation(state, controller, controller, *relation)
-                && ability
-                    .context
-                    .performed_actions_this_way
-                    .iter()
-                    .any(|recorded| *recorded == (controller, *action))
-        }
+        // `Controller` is emitted for "you", and `All` for "they" after an instruction to one
+        // named player ("Target player searches …. If they search their library this way, they
+        // shuffle."): only that player can have acted in the chain's snapshot.
+        PlayerFilter::PerformedActionThisWay { relation, action } => ability
+            .context
+            .performed_actions_this_way
+            .iter()
+            .any(|(player, performed)| {
+                performed == action
+                    && crate::game::players::matches_relation(state, *player, controller, *relation)
+            }),
         // Set-valued / event-context / aggregate variants: not used by
         // decline-tail today. Fail closed (mirrors the
         // `TriggerCondition::DuringPlayersTurn` fallthrough pattern).
@@ -46510,6 +46678,7 @@ mod tests {
     fn declined_search_test_search() -> ResolvedAbility {
         let mut search = declined_search_test_ability(Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -47190,6 +47359,7 @@ mod tests {
             enters_attacking: false,
             source,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         };
@@ -51271,6 +51441,136 @@ mod tests {
         );
     }
 
+    /// CR 608.2c: the members of a tracked set stand in for the objects that the
+    /// loop inherited, in front of a player that the event supplied. A loop of
+    /// another kind, or without a member, keeps its targets.
+    #[test]
+    fn tracked_members_replace_the_inherited_objects() {
+        let draw_for_its_controller = |repeat_for| {
+            let mut ability = ResolvedAbility::new(
+                Effect::Draw {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    target: TargetFilter::ParentTargetController,
+                },
+                vec![
+                    TargetRef::Player(PlayerId(2)),
+                    TargetRef::Object(ObjectId(1)),
+                    TargetRef::Object(ObjectId(3)),
+                ],
+                ObjectId(10),
+                PlayerId(0),
+            );
+            ability.repeat_for = Some(QuantityExpr::Ref { qty: repeat_for });
+            ability
+        };
+        let destroyed_this_way = || QuantityRef::FilteredTrackedSetSize {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::creature())),
+            caused_by: Some(ThisWayCause::Destroyed),
+            destination: None,
+        };
+        let members = [ObjectId(3), ObjectId(1)];
+        for repeat_for in [destroyed_this_way(), QuantityRef::TrackedSetSize] {
+            let ability = draw_for_its_controller(repeat_for);
+            let mut bound = with_tracked_members_as_objects(&ability, &members)
+                .expect("the members are the loop's objects");
+            bind_iteration_member(&mut bound, members[0]);
+            assert_eq!(
+                bound.targets,
+                [
+                    TargetRef::Object(ObjectId(3)),
+                    TargetRef::Player(PlayerId(2))
+                ]
+            );
+            assert!(with_tracked_members_as_objects(&ability, &[]).is_none());
+        }
+        let per_land = draw_for_its_controller(QuantityRef::ObjectCount {
+            filter: TargetFilter::Typed(TypedFilter::land()),
+        });
+        assert!(with_tracked_members_as_objects(&per_land, &members).is_none());
+    }
+
+    /// CR 608.2c + CR 608.2d: the sentence after a per-member question runs once,
+    /// after the last member, unless it reads that member's answer or the loop is
+    /// over a battlefield query.
+    #[test]
+    fn a_sentence_after_a_per_member_question_waits_for_the_last_member() {
+        let loop_with_tail = |optional, published: bool, condition| {
+            let mut tail = ResolvedAbility::new(
+                Effect::unimplemented("tail", "tail"),
+                Vec::new(),
+                ObjectId(10),
+                PlayerId(0),
+            );
+            tail.sub_link = SubAbilityLink::SequentialSibling;
+            tail.condition = condition;
+            let mut ability = ResolvedAbility::new(
+                Effect::unimplemented("question", "question"),
+                Vec::new(),
+                ObjectId(10),
+                PlayerId(0),
+            );
+            ability.optional = optional;
+            ability.context.parent_target_iteration_members =
+                published.then(|| vec![ObjectId(1), ObjectId(2)]);
+            ability.sub_ability = Some(Box::new(tail));
+            ability
+        };
+        let if_they_dont = || {
+            Some(AbilityCondition::Not {
+                condition: Box::new(AbilityCondition::effect_performed()),
+            })
+        };
+        for (optional, published, condition, kept_by_first) in [
+            (true, true, None, false),
+            (true, true, if_they_dont(), true),
+            (true, false, None, true),
+            (false, true, None, true),
+        ] {
+            for (iteration, kept) in [(0, kept_by_first), (1, true)] {
+                let mut ability = loop_with_tail(optional, published, condition.clone());
+                strip_sibling_tail_before_last_member(&mut ability, iteration, 2);
+                assert_eq!(
+                    ability.sub_ability.is_some(),
+                    kept,
+                    "{optional} {published} {condition:?}"
+                );
+            }
+        }
+    }
+
+    /// CR 608.2c: the sentence can hang below the question's own steps: "… may
+    /// search their library for a basic land card and put it onto the battlefield.
+    /// Then each player who searched their library this way shuffles." (From the
+    /// Ashes). The steps are repeated, the sentence is not.
+    #[test]
+    fn a_sentence_below_the_steps_of_a_per_member_question_waits_too() {
+        let node = |name: &str, sub_link| {
+            let mut node = ResolvedAbility::new(
+                Effect::unimplemented(name, name),
+                Vec::new(),
+                ObjectId(10),
+                PlayerId(0),
+            );
+            node.sub_link = sub_link;
+            node
+        };
+        for (iteration, sentence_kept) in [(0, false), (1, true)] {
+            let mut step = node("step", SubAbilityLink::ContinuationStep);
+            step.sub_ability = Some(Box::new(node(
+                "sentence",
+                SubAbilityLink::SequentialSibling,
+            )));
+            let mut ability = node("question", SubAbilityLink::ContinuationStep);
+            ability.optional = true;
+            ability.context.parent_target_iteration_members = Some(vec![ObjectId(1), ObjectId(2)]);
+            ability.sub_ability = Some(Box::new(step));
+            strip_sibling_tail_before_last_member(&mut ability, iteration, 2);
+            let step = ability.sub_ability.as_deref();
+            let step = step.expect("the step belongs to each repetition");
+            assert_eq!(step.sub_ability.is_some(), sentence_kept, "{iteration}");
+        }
+    }
+
     #[test]
     fn carried_member_rebind_retains_independent_player_target() {
         let mut ability = ResolvedAbility::new(
@@ -51458,6 +51758,7 @@ mod tests {
         for property in properties {
             let effect = Effect::SearchLibrary {
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
                 filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![property])),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -52700,6 +53001,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_choice: Default::default(),
                 },
                 vec![],
                 source,
@@ -63866,6 +64168,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64088,6 +64391,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64406,6 +64710,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64619,6 +64924,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![TargetRef::Object(destroyed_land)],
             ObjectId(9000),
@@ -69044,6 +69350,7 @@ mod tests {
                     enters_attacking: false,
                     source: DigSource::Library,
                     enter_with_counters: vec![],
+                    conditional_enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
                 }),
@@ -70392,6 +70699,7 @@ mod tests {
                     enters_attacking: false,
                     source: crate::types::ability::DigSource::Library,
                     enter_with_counters: vec![],
+                    conditional_enter_with_counters: vec![],
                     second_keep: None,
                     constraint: None,
                 })),
@@ -72446,6 +72754,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -79278,6 +79587,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -80729,6 +81039,7 @@ mod tests {
                 enters_attacking: false,
                 source: DigSource::Library,
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },
@@ -85405,6 +85716,7 @@ mod resolution_progress_contract_tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             source,
@@ -86602,6 +86914,7 @@ mod parser_oracle_effect_tests {
                 enters_attacking: false,
                 source: crate::types::ability::DigSource::default(),
                 enter_with_counters: vec![],
+                conditional_enter_with_counters: vec![],
                 second_keep: None,
                 constraint: None,
             },

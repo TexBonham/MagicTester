@@ -3251,8 +3251,9 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -4151,7 +4152,8 @@ fn legacy_guess_subject(subject: &GuessSubject) -> bool {
 
 fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
     match choice_type {
-        crate::types::ability::ChoiceType::Opponent { restriction, .. } => {
+        crate::types::ability::ChoiceType::Opponent { restriction, .. }
+        | crate::types::ability::ChoiceType::Player { restriction, .. } => {
             restriction.as_deref().is_some_and(legacy_player_filter)
         }
         crate::types::ability::ChoiceType::CreatureType { .. }
@@ -4165,7 +4167,6 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
-        | crate::types::ability::ChoiceType::Player { .. }
         | crate::types::ability::ChoiceType::TwoColors
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
@@ -4446,9 +4447,9 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         // rule is about following a spell's instructions in the order written,
         // which is why a "this way" reference HAS a referent at all — it says
         // nothing about reading membership.
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => {
-            reads_zone_membership()
-        }
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => reads_zone_membership(),
         // CR 608.2i (look-back membership, as above) plus the member filter's
         // own board read when present: an OMITTED read is FAIL-OPEN for the
         // CR 603.3b gate, so a filter that names controller-scoped members
@@ -6078,6 +6079,8 @@ fn rw_effect(
             enters_attacking: _,
             source: _,
             enter_with_counters,
+            // Each gate is read on a looked-at card, like `filter`.
+            conditional_enter_with_counters,
             second_keep,
             // The whole-set keep constraint is a fixed printed bound over the
             // looked-at cards (like `filter`); it reads no quantity.
@@ -6096,6 +6099,9 @@ fn rw_effect(
             }
             // Entry-counter counts resolve against game state like `count`.
             for (_counter_type, qty) in enter_with_counters {
+                p.merge(rw_quantity_expr(qty));
+            }
+            for (_gate, _counter_type, qty) in conditional_enter_with_counters {
                 p.merge(rw_quantity_expr(qty));
             }
             if let Some(second) = second_keep {
@@ -6121,6 +6127,7 @@ fn rw_effect(
         }
         Effect::SearchLibrary {
             source_zones: _,
+            zone_choice: _,
             filter: _,
             count,
             reveal: _,
@@ -7356,7 +7363,8 @@ fn rw_guess_subject(subject: &GuessSubject) -> RwProfile {
 
 fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile {
     match choice_type {
-        crate::types::ability::ChoiceType::Opponent { restriction, .. } => match restriction {
+        crate::types::ability::ChoiceType::Opponent { restriction, .. }
+        | crate::types::ability::ChoiceType::Player { restriction, .. } => match restriction {
             Some(filter) => rw_player_filter(filter),
             None => RwProfile::empty(),
         },
@@ -7371,7 +7379,6 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
         | crate::types::ability::ChoiceType::CardPredicateGuess { .. }
-        | crate::types::ability::ChoiceType::Player { .. }
         | crate::types::ability::ChoiceType::TwoColors
         | crate::types::ability::ChoiceType::Word
         | crate::types::ability::ChoiceType::Artist
@@ -7456,6 +7463,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
                     }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
+                    | CardTypeSetSource::LastExiledBySource { .. }
                     | CardTypeSetSource::Objects { .. } => reads_live_object = true,
                     CardTypeSetSource::AnyOf { .. } => {}
                 },
@@ -8836,6 +8844,7 @@ mod tests {
                     }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
+                    | CardTypeSetSource::LastExiledBySource { .. }
                     | CardTypeSetSource::Objects { .. } => live = true,
                     CardTypeSetSource::AnyOf { .. } => unreachable!("walker flattens unions"),
                 }
@@ -11737,6 +11746,7 @@ mod tests {
     fn search_own() -> Effect {
         Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             filter: creature(),
             count: qfix(1),
             reveal: false,

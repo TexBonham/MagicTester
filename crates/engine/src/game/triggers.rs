@@ -22380,7 +22380,8 @@ fn card_type_set_source_binding_diverges(
                     .is_some_and(|filter| filter_binding_diverges(filter, reader)),
                 // CR 607.2a: the source's linked-exile population, adjudicated
                 // exactly as `QuantityRef::CardsExiledBySource` is.
-                CardTypeSetSource::ExiledBySource => match reader {
+                CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. } => match reader {
                     BindingReader::DelayedTriggerFireTime => true,
                     // CR 106.7 + CR 607.2a: the persistent link store is state.
                     BindingReader::HypotheticalResolution(_) => false,
@@ -58862,6 +58863,7 @@ pub mod tests {
                 decision_subject_id: None,
                 player: PlayerId(0),
                 choice_type: crate::types::ability::ChoiceType::Player {
+                    restriction: None,
                     distinctness: Default::default(),
                 },
                 options: vec!["P2".to_string()],
@@ -61304,6 +61306,7 @@ pub mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![crate::types::zones::Zone::Library],
+                    zone_choice: Default::default(),
                 },
             ));
         trigger.batched = true;
@@ -61405,6 +61408,7 @@ pub mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![crate::types::zones::Zone::Library],
+                    zone_choice: Default::default(),
                 },
             ));
         trigger.batched = true;

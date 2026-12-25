@@ -4,8 +4,9 @@
 use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
+use crate::types::ability::{AggregateFunction, ObjectProperty, PropertyAggregate};
 use nom::character::complete::alphanumeric1;
-use nom::combinator::{not, peek};
+use nom::combinator::{map_opt, not, peek};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -959,6 +960,84 @@ fn parse_grant_all_abilities_clause(
     .map(|(_, (_, kinds, source))| (kinds, source))
 }
 
+/// A characteristic that "has the <characteristics> of <card>" takes from the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TakenCharacteristic {
+    Power,
+    Toughness,
+    CreatureTypes,
+}
+
+/// CR 607.2a + CR 613.1d + CR 613.4b: "has the power, toughness, and creature types of the last
+/// creature card exiled with it[. It's still a Shapeshifter]" (Duplicant). Power and toughness
+/// are the base ones. The card's creature types replace those of the permanent, except the one
+/// that it keeps ("still", CR 205.1b). `None` unless the whole predicate is read.
+fn parse_characteristics_of_exiled_card(lower: &str) -> Option<Vec<ContinuousModification>> {
+    let characteristic = alt((
+        value(TakenCharacteristic::Power, tag("power")),
+        value(TakenCharacteristic::Toughness, tag("toughness")),
+        value(TakenCharacteristic::CreatureTypes, tag("creature types")),
+    ));
+    let kept_type = map_opt(
+        preceded(
+            (tag(". it's still "), alt((tag("an "), tag("a ")))),
+            nom::character::complete::alpha1,
+        ),
+        |word: &str| parse_subtype(word).map(|(subtype, _)| subtype),
+    );
+    let (_, (characteristics, source, kept_type)) = all_consuming((
+        preceded(
+            (
+                alt((tag::<_, _, OracleError<'_>>("has "), tag("have "))),
+                tag("the "),
+            ),
+            separated_list1(
+                alt((tag(", and "), tag(" and "), tag(", "))),
+                characteristic,
+            ),
+        ),
+        preceded(
+            tag(" of "),
+            super::oracle_nom::quantity::parse_last_card_exiled_with_source,
+        ),
+        terminated(opt(kept_type), opt(tag("."))),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let property = |property| {
+        PropertyAggregate::new(AggregateFunction::Sum, property, source.clone())
+            .ok()
+            .map(|aggregate| QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            })
+    };
+    let mut modifications = Vec::new();
+    for characteristic in characteristics {
+        match characteristic {
+            TakenCharacteristic::Power => {
+                modifications.push(ContinuousModification::SetPowerDynamic {
+                    value: property(ObjectProperty::Power)?,
+                });
+            }
+            TakenCharacteristic::Toughness => {
+                modifications.push(ContinuousModification::SetToughnessDynamic {
+                    value: property(ObjectProperty::Toughness)?,
+                });
+            }
+            TakenCharacteristic::CreatureTypes => modifications.extend([
+                ContinuousModification::RemoveAllSubtypes {
+                    set: SubtypeSet::Creature,
+                },
+                ContinuousModification::AddCreatureTypesOf {
+                    source: source.clone(),
+                },
+            ]),
+        }
+    }
+    modifications.extend(kept_type.map(|subtype| ContinuousModification::AddSubtype { subtype }));
+    Some(modifications)
+}
+
 /// CR 602.5b + CR 602.5c: The "you may activate each of those abilities only once
 /// each turn" use-restriction rider that follows an ability-grant sentence, mapped
 /// to the typed `ActivationRestriction::OnlyOnceEachTurn`. Decomposed into its
@@ -1322,7 +1401,9 @@ fn parse_all_land_types_modification(text: &str) -> Option<ContinuousModificatio
                 tag("all basic land types"),
             ),
             value(
-                ContinuousModification::AddAllLandTypes,
+                ContinuousModification::AddAllLandTypes {
+                    set: LandTypeSet::Every,
+                },
                 tag("all land types"),
             ),
         )))
@@ -1417,6 +1498,10 @@ pub(super) fn parse_continuous_modifications_for(
     let unquoted_text = strip_quoted_segments(text_stripped);
     let unquoted_lower = unquoted_text.to_lowercase();
     let unquoted_tp = TextPair::new(&unquoted_text, &unquoted_lower);
+
+    if let Some(modifications) = parse_characteristics_of_exiled_card(&unquoted_lower) {
+        return modifications;
+    }
 
     // CR 613.1f + CR 113.3: "all [activated|triggered|activated and triggered]
     // abilities of [the exiled card | all cards exiled with it | the last chosen
@@ -1617,7 +1702,7 @@ pub(super) fn parse_continuous_modifications_for(
     // gets +2/+2, has reach, and is every creature type", "Equipped creature
     // gets +1/+1 and is every creature type"). The top-level grant form
     // ("Creatures you control are every creature type", "~ is every creature
-    // type") is owned by `parse_all_creature_types_grant` and never reaches
+    // type") is owned by `parse_every_subtype_grant` and never reaches
     // this helper. Both copulas are scanned because subject number drives
     // verb agreement at the outer parser layer.
     if nom_primitives::scan_contains(unquoted_lower.as_str(), "is every creature type")
@@ -1757,33 +1842,15 @@ pub(super) fn parse_continuous_modifications_for(
     }
 
     // CR 702: Guard "can't have or gain [keyword]" from extract_keyword_clause —
-    // "have" inside "can't have" must NOT produce AddKeyword.
-    if nom_primitives::scan_contains(&unquoted_lower, "can't have")
-        || nom_primitives::scan_contains(&unquoted_lower, "can't have or gain")
-    {
-        // Parse the keyword from "can't have or gain [keyword]" / "can't have [keyword]"
-        // allow-noncombinator: punctuation cleanup after parser dispatch, not dispatch itself.
-        let stripped_lower = unquoted_lower.strip_suffix('.').unwrap_or(&unquoted_lower); // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
-        let cant_text = if let Ok((_, (_, after))) =
-            nom_primitives::split_once_on(stripped_lower, "can't have or gain ")
-        {
-            Some(after)
-        } else if let Ok((_, (_, after))) =
-            nom_primitives::split_once_on(stripped_lower, "can't have ")
-        {
-            Some(after)
-        } else {
-            None
-        };
-        if let Some(kw_text) = cant_text {
-            if let Some(kw) = map_keyword(kw_text.trim().trim_end_matches('.')) {
-                modifications.push(ContinuousModification::RemoveKeyword {
-                    keyword: kw.clone(),
-                });
-                // Note: CantHaveKeyword is a StaticMode variant, not a ContinuousModification.
-                // It will be handled at the static definition level.
-            }
-        }
+    // "have" inside "can't have" must NOT produce AddKeyword. The denial itself is
+    // a `StaticMode` (`parse_denied_keywords`), which each caller adds in its form:
+    // a static ability as a sibling definition, a resolving effect as a grant.
+    if nom_primitives::scan_contains(&unquoted_lower, "can't have") {
+        modifications.extend(
+            super::parse_denied_keywords(&unquoted_lower)
+                .into_iter()
+                .map(|keyword| ContinuousModification::RemoveKeyword { keyword }),
+        );
     } else if let Some(keyword_text) = extract_keyword_clause(&unquoted_text) {
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             push_grant_clause_modifications(
@@ -1835,7 +1902,11 @@ pub(super) fn parse_continuous_modifications_for(
         // comes from `scan_loss_enumeration` (CR 205.1a + CR 613.1d).
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             if let Some(kw) = map_keyword(part.trim().trim_end_matches('.')) {
-                modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
+                // "Lose hexproof ... and can't have hexproof" takes it away once.
+                let removal = ContinuousModification::RemoveKeyword { keyword: kw };
+                if !modifications.contains(&removal) {
+                    modifications.push(removal);
+                }
             }
         }
     }

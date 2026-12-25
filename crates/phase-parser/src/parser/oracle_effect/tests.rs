@@ -29783,8 +29783,8 @@ fn kaalia_zenith_seeker_reveal_list_keeps_every_listed_type() {
         panic!("expected Effect::Dig, got {:?}", def.effect);
     };
     assert_eq!(*count, QuantityExpr::Fixed { value: 6 });
-    assert_eq!(*keep_count, Some(1));
-    assert!(*up_to, "\"you may reveal\" is an optional (up to one) pick");
+    assert_eq!(*keep_count, Some(3), "one card of each listed type");
+    assert!(*up_to, "\"you may reveal\" is an optional pick");
     assert!(*reveal, "the instruction reveals the cards publicly");
     assert_eq!(*destination, Some(Zone::Hand));
     assert_eq!(*rest_destination, Some(Zone::Library));
@@ -77286,6 +77286,44 @@ fn natural_balance_population_shuffle_is_not_given_the_controller_gate() {
     );
 }
 
+/// CR 701.24a + CR 608.2c: "its controller may search their library … Then each player who
+/// searched their library this way shuffles." The shuffle is the searchers' own, as on the cards
+/// without "its controller": the scope names them, and the earlier "its controller" doesn't.
+#[test]
+fn a_shuffle_for_each_searcher_is_not_for_the_earlier_controller() {
+    for (name, text) in [
+        ("From the Ashes", "Destroy all nonbasic lands. For each land destroyed this way, its controller may search their library for a basic land card and put it onto the battlefield. Then each player who searched their library this way shuffles."),
+        ("Wave of Vitriol", "Each player sacrifices all artifacts, enchantments, and nonbasic lands they control. For each land sacrificed this way, its controller may search their library for a basic land card and put it onto the battlefield tapped. Then each player who searched their library this way shuffles."),
+        ("Hired Giant", "When this creature enters, each other player may search their library for a land card and put that card onto the battlefield. Then each player who searched their library this way shuffles."),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".to_string()], &[]);
+        let spell = parsed
+            .abilities
+            .first()
+            .or_else(|| parsed.triggers.first().and_then(|trigger| trigger.execute.as_deref()))
+            .expect("the card parsed an ability");
+        assert!(
+            find_effect_node(Some(spell), |effect| matches!(effect, Effect::SearchLibrary { .. })).is_some(),
+            "{name}: reach guard, the search parsed"
+        );
+        let shuffle = find_effect_node(Some(spell), |effect| matches!(effect, Effect::Shuffle { .. }))
+            .expect("the shuffle");
+        assert_eq!(
+            *shuffle.effect,
+            Effect::Shuffle { target: TargetFilter::Controller },
+            "{name}"
+        );
+        assert_eq!(
+            shuffle.player_scope,
+            Some(crate::types::ability::PlayerFilter::PerformedActionThisWay {
+                relation: crate::types::ability::PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::SearchedLibrary,
+            }),
+            "{name}"
+        );
+    }
+}
+
 /// CR 705.2 + CR 608.2c: the resolution-scoped coin-flip loop gate — the flip
 /// stripper maps "if you lose the flip," to `CoinFlipOutcome{Lost}` and leaves
 /// "repeat this process" as the body. Building-block coverage independent of any
@@ -78020,10 +78058,20 @@ fn glimpse_of_tomorrow_keeps_aura_partition_and_rest_placement() {
         !json.contains("\"Unimplemented\""),
         "Glimpse's handled sentence must not leave an unimplemented clause: {json}"
     );
+    // The rest are the revealed cards that are still in the library.
+    let defs = chain_definitions(&parsed.abilities);
     assert!(
-        // allow-noncombinator: test assertion checks the serialized AST, not parser dispatch
-        json.contains("\"type\":\"PutAtLibraryPosition\"")
-            && json.contains("\"position\":{\"type\":\"Bottom\"}"),
+        defs.iter().any(|def| matches!(
+            &*def.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Library),
+                destination: Zone::Library,
+                target: TargetFilter::LastRevealed,
+                library_position: Some(LibraryPosition::Bottom),
+                random_order: true,
+                ..
+            }
+        )),
         "Glimpse must retain the later rest-on-bottom placement: {json}"
     );
 }
@@ -85216,8 +85264,8 @@ fn the_other_cards_revealed_this_way_is_a_batch_bottom_placement() {
 
 /// CR 401.4 + CR 608.2c: "put the rest of the cards revealed this way on the
 /// bottom of your library in any order" (Aethermage's Touch) is ONE batch move
-/// to the library bottom: the clause's subject is the rest, so there is no
-/// second "and the rest …" half to emit.
+/// to the library bottom, made by the look: the clause's subject is the rest, so
+/// there is no second "and the rest …" half to emit.
 #[test]
 fn the_rest_of_the_cards_revealed_this_way_is_one_bottom_batch() {
     const AETHERMAGES_TOUCH: &str = "Reveal the top four cards of your library. You may put a \
@@ -85231,26 +85279,25 @@ fn the_rest_of_the_cards_revealed_this_way_is_one_bottom_batch() {
         &["Instant".to_string()],
         &[],
     );
-    let ability = parsed.abilities.first().expect("spell ability");
-    let mut cursor = ability;
-    while let Some(sub) = cursor.sub_ability.as_deref() {
-        cursor = sub;
-    }
-    let Effect::ChangeZoneAll {
-        destination,
-        library_position,
-        target,
-        ..
-    } = cursor.effect.as_ref()
-    else {
-        panic!("the last step is the batch move, got {:?}", cursor.effect);
-    };
-    assert_eq!(*destination, Zone::Library);
-    assert_eq!(*library_position, Some(LibraryPosition::Bottom));
+    let defs = chain_definitions(&parsed.abilities);
     assert!(
-        matches!(target, TargetFilter::TrackedSetFiltered { filter, .. }
-            if !matches!(filter.as_ref(), TargetFilter::Not { .. })),
-        "the move is the rest itself, not an empty complement: {target:?}"
+        matches!(
+            &*defs[0].effect,
+            Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                rest_destination: Some(Zone::Library),
+                rest_order: DigRestOrder::PlayerChoice,
+                ..
+            }
+        ),
+        "the look puts the rest away, got {:?}",
+        defs[0].effect
+    );
+    assert!(
+        !defs
+            .iter()
+            .any(|def| matches!(&*def.effect, Effect::ChangeZoneAll { .. })),
+        "the rest is moved once: {defs:?}"
     );
 }
 
@@ -91437,6 +91484,78 @@ fn counter_gate_guard_is_claimed_upstream_of_the_guard_ownership_seam() {
 // ── U2 building-block tests: acceptance-set preservation + target/subject
 // predicate shapes. Test the block across its input range, not one card
 // (CLAUDE.md).
+
+/// CR 608.2d + CR 119.3 / CR 402.3: the printed tie adds no player that the
+/// leader filter leaves out, but it must name the property of the "most".
+#[test]
+fn most_property_predicate_reads_the_printed_tie() {
+    for (text, rest) in [
+        ("with the most life or tied for most life", ""),
+        (
+            "with the most cards in hand or tied for most cards in hand",
+            "",
+        ),
+        ("with the most life.", "."),
+        (
+            "with the most life or tied for most cards in hand",
+            " or tied for most cards in hand",
+        ),
+    ] {
+        let (left, _) = parse_most_property_player_predicate(text, PlayerRelation::All)
+            .unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        assert_eq!(left, rest, "{text}");
+    }
+}
+
+/// CR 608.2c + CR 608.2d + CR 509.1b: The Black Gate. The choice keeps its limit,
+/// and "that player" is the player chosen, not the controller.
+#[test]
+fn a_chosen_player_with_the_most_life_is_that_player_of_the_block_restriction() {
+    let def = parse_effect_chain(
+        "Choose a player with the most life or tied for most life. Target creature can't be \
+         blocked by creatures that player controls this turn.",
+        AbilityKind::Activated,
+    );
+    let Effect::Choose {
+        choice_type:
+            ChoiceType::Player {
+                restriction: Some(restriction),
+                ..
+            },
+        ..
+    } = &*def.effect
+    else {
+        panic!("a limited choice of a player, got {:?}", def.effect);
+    };
+    assert_eq!(
+        **restriction,
+        nom_quantity::player_property_leader_filter(
+            nom_quantity::PlayerProperty::Life,
+            PlayerRelation::All
+        )
+        .unwrap()
+    );
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*def
+        .sub_ability
+        .as_ref()
+        .expect("the block restriction")
+        .effect
+    else {
+        panic!("a granted restriction");
+    };
+    assert_eq!(
+        static_abilities[0].modifications,
+        [ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantBeBlockedBy {
+                filter: TargetFilter::Typed(
+                    TypedFilter::creature().controller(ControllerRef::ChosenPlayer { index: 0 })
+                ),
+            },
+        }]
+    );
+}
 
 /// S3 — `parse_opponent_most_life_restriction`'s ACCEPTED-INPUT SET must not
 /// widen. An `assert_eq!` on the constructed filter pins the *output* for
@@ -110277,6 +110396,7 @@ mod carried_player_reference_tests {
     fn search(target_player: TargetFilter) -> Effect {
         Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -119781,20 +119901,13 @@ fn search_this_way_guard_rung_does_not_widen() {
 
 /// The two sentences above are constructed: no printed card says "an opponent searches their library this way"
 /// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). The printed neighbours of
-/// the clause are pinned here with their verbatim Oracle text: Auditore Ambush ("they", a targeted player's
-/// search) keeps an unguarded `Shuffle`, and
-/// Prishe's Wanderings (a "when you search your library this way" reflexive trigger) is not turned into a
-/// guard either. Each has a reach guard: the parse still carries its `Shuffle` or its counter effect.
+/// the clause is pinned here with its verbatim Oracle text: Prishe's Wanderings (a "when you search your
+/// library this way" reflexive trigger) is not turned into a guard. It has a reach guard: the parse still
+/// carries its counter effect. "They", a targeted player's search, is a guard of its own:
+/// `a_named_players_search_guards_that_players_shuffle`.
 #[test]
 fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
     let cases = [
-        (
-            "Auditore Ambush",
-            "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
-            "Sorcery",
-            "\"Shuffle\"",
-            "reach guard: the modal ability parsed a Shuffle",
-        ),
         (
             "Prishe's Wanderings",
             "Search your library for a basic land card or Town card, put it onto the battlefield tapped, then shuffle. When you search your library this way, put a +1/+1 counter on target creature you control.",
@@ -119817,6 +119930,117 @@ fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
             "{name}: the printed neighbour must not gain a PerformedActionThisWay guard"
         );
     }
+}
+
+/// CR 701.23a + CR 608.2c: after a search of several zones, ", and put it into your hand" is the search's own
+/// move, so the found card moves once.
+#[test]
+fn a_search_of_several_zones_puts_what_it_finds_into_the_hand_once() {
+    for (zones, put) in [
+        (
+            "your library and/or graveyard",
+            "reveal it, and put it into your hand",
+        ),
+        (
+            "your library and/or graveyard",
+            "reveal it, then put it into your hand",
+        ),
+        (
+            "your graveyard, hand, and/or library",
+            "reveal it, and put it into your hand",
+        ),
+        (
+            "your library and graveyard",
+            "reveal it, and put it into your hand",
+        ),
+    ] {
+        let text = format!(
+            "Search {zones} for a card named Sol Ring, {put}. If you search your library this way, shuffle."
+        );
+        let root = parse_effect_chain(&text, AbilityKind::Spell);
+        let nodes = chain_nodes(&root);
+        assert!(
+            matches!(
+                nodes.iter().map(|node| &*node.effect).collect::<Vec<_>>()[..],
+                [
+                    Effect::SearchLibrary { reveal: true, .. },
+                    Effect::ChangeZone {
+                        origin: None,
+                        destination: Zone::Hand,
+                        ..
+                    },
+                    Effect::Shuffle { .. },
+                ]
+            ),
+            "{text}: {nodes:#?}"
+        );
+    }
+}
+
+/// CR 608.2c + CR 608.2d + CR 701.23a: Auditore Ambush. The target player searches, picks the zones, and
+/// shuffles their own library if it was one of them; the card that they find is the one revealed.
+#[test]
+fn a_named_players_search_guards_that_players_shuffle() {
+    use crate::types::ability::PlayerRelation;
+    let parsed = parse_oracle_text(
+        "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
+        "Auditore Ambush",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let search = &parsed.abilities[1];
+    let Effect::SearchLibrary {
+        source_zones,
+        zone_choice,
+        reveal,
+        target_player,
+        ..
+    } = search.effect.as_ref()
+    else {
+        panic!("a search: {search:?}");
+    };
+    assert_eq!(source_zones, &[Zone::Graveyard, Zone::Library]);
+    assert_eq!(*zone_choice, crate::types::ability::SearchZoneChoice::AnyOf);
+    assert!(*reveal);
+    assert_eq!(target_player, &Some(TargetFilter::Player));
+
+    let mut chain = Vec::new();
+    let mut next = search.sub_ability.as_deref();
+    while let Some(node) = next {
+        chain.push(node);
+        next = node.sub_ability.as_deref();
+    }
+    assert!(
+        !chain
+            .iter()
+            .any(|node| matches!(*node.effect, Effect::RevealTop { .. })),
+        "nobody's top card is revealed: {chain:?}"
+    );
+    let shuffle = chain.last().expect("the search has a chain");
+    assert!(
+        matches!(
+            shuffle.effect.as_ref(),
+            Effect::Shuffle {
+                target: TargetFilter::DeclaredPlayer { .. }
+            }
+        ),
+        "the target player shuffles: {shuffle:?}"
+    );
+    assert_eq!(
+        shuffle.condition,
+        Some(AbilityCondition::ScopedPlayerMatches {
+            filter: PlayerFilter::PerformedActionThisWay {
+                relation: PlayerRelation::All,
+                action: crate::types::event_kinds::PlayerActionKind::SearchedLibrary,
+            },
+        })
+    );
 }
 
 /// CR 603.2b + CR 608.2c + CR 611.2a + CR 702.1d: the shared-predicate
@@ -124224,6 +124448,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: true,
             target_player: None,
             source_zones: vec![],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124248,6 +124473,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124274,6 +124500,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -127252,4 +127479,278 @@ fn tracked_set_member_picks_are_resolution_timed() {
         ),
         "{nodes:?}"
     );
+}
+
+/// Every ability of a printed card, as one list of chain nodes.
+fn printed_chain_effects(parsed: &ParsedAbilities) -> Vec<&Effect> {
+    let mut defs = Vec::new();
+    for ability in parsed.abilities.iter().chain(
+        parsed
+            .triggers
+            .iter()
+            .filter_map(|trigger| trigger.execute.as_deref()),
+    ) {
+        walk_ability_chain(ability, &mut defs);
+    }
+    defs.into_iter().map(|def| &*def.effect).collect()
+}
+
+fn printed_look(parsed: &ParsedAbilities) -> &Effect {
+    let looks: Vec<_> = printed_chain_effects(parsed)
+        .into_iter()
+        .filter(|effect| matches!(effect, Effect::Dig { .. }))
+        .collect();
+    let [look] = looks.as_slice() else {
+        panic!("one look, got {looks:?}");
+    };
+    look
+}
+
+const TURNTIMBER_SYMBIOSIS: &str = "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.";
+const EXPLORE_THE_VASTLANDS: &str = "Each player looks at the top five cards of their library and may reveal a land card and/or an instant or sorcery card from among them. Each player puts the cards they revealed this way into their hand and the rest on the bottom of their library in a random order. Each player gains 3 life.";
+
+/// CR 608.2c + CR 401.4: "the rest" after an instruction about the taken card, or about a
+/// player, are the cards looked at that nobody took. The look carries them, and no other
+/// instruction moves a "rest" of its own.
+#[test]
+fn the_rest_after_an_instruction_in_between_is_the_rest_of_the_look() {
+    for (name, types, text, kept_to, order) in [
+        (
+            "Turntimber Symbiosis",
+            "Sorcery",
+            TURNTIMBER_SYMBIOSIS,
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
+        (
+            "Aethermage's Touch",
+            "Instant",
+            "Reveal the top four cards of your library. You may put a creature card from among them onto the battlefield. It gains \"At the beginning of your end step, return this creature to its owner's hand.\" Then put the rest of the cards revealed this way on the bottom of your library in any order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::PlayerChoice,
+        ),
+        (
+            "Winota, Joiner of Forces",
+            "Creature",
+            "Whenever a non-Human creature you control attacks, look at the top six cards of your library. You may put a Human creature card from among them onto the battlefield tapped and attacking. It gains indestructible until end of turn. Put the rest of the cards on the bottom of your library in a random order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
+        (
+            "Ellywick Tumblestrum",
+            "Planeswalker",
+            "[\u{2212}2]: Look at the top six cards of your library. You may reveal a creature card from among them and put it into your hand. If it's legendary, you gain 3 life. Put the rest on the bottom of your library in a random order.",
+            Some(Zone::Hand),
+            DigRestOrder::Random,
+        ),
+        (
+            "Armored Skyhunter",
+            "Creature",
+            "Whenever this creature attacks, look at the top six cards of your library. You may put an Aura or Equipment card from among them onto the battlefield. If an Equipment is put onto the battlefield this way, you may attach it to a creature you control. Put the rest of those cards on the bottom of your library in a random order.",
+            Some(Zone::Battlefield),
+            DigRestOrder::Random,
+        ),
+        (
+            "Break Out",
+            "Sorcery",
+            "Look at the top six cards of your library. You may reveal a creature card from among them. If that card has mana value 2 or less, you may put it onto the battlefield and it gains haste until end of turn. If you didn't put the revealed card onto the battlefield this way, put it into your hand. Put the rest on the bottom of your library in a random order.",
+            None,
+            DigRestOrder::Random,
+        ),
+        (
+            "Clone Shell",
+            "Creature",
+            "Imprint \u{2014} When this creature enters, look at the top four cards of your library, exile one face down, then put the rest on the bottom of your library in any order.",
+            Some(Zone::Exile),
+            DigRestOrder::PlayerChoice,
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        let Effect::Dig {
+            keep_count,
+            destination,
+            rest_destination,
+            rest_order,
+            ..
+        } = printed_look(&parsed)
+        else {
+            unreachable!()
+        };
+        assert_eq!(*keep_count, Some(1), "{name}");
+        assert_eq!(*destination, kept_to, "{name}");
+        assert_eq!(*rest_destination, Some(Zone::Library), "{name}");
+        assert_eq!(*rest_order, order, "{name}");
+        let effects = printed_chain_effects(&parsed);
+        assert!(
+            !effects.iter().any(|effect| matches!(
+                effect,
+                Effect::PutAtLibraryPosition { .. } | Effect::Unimplemented { .. }
+            )),
+            "{name}: {effects:?}"
+        );
+    }
+}
+
+/// CR 608.2c: where the choice between the look and "the rest" was not read, no card is known
+/// to be taken, so the look gets no rest either.
+#[test]
+fn the_rest_after_an_unread_choice_is_not_given_to_the_look() {
+    for (name, types, text) in [
+        (
+            "Advice from the Fae",
+            "Sorcery",
+            "Look at the top five cards of your library. If you control more creatures than each other player, put two of those cards into your hand. Otherwise, put one of them into your hand. Then put the rest on the bottom of your library in any order.",
+        ),
+        (
+            "Coralhelm Chronicler",
+            "Creature",
+            "When this creature enters, look at the top five cards of your library. You may reveal a card with a kicker ability from among them and put it into your hand. Put the rest on the bottom of your library in a random order.",
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        assert!(
+            matches!(
+                printed_look(&parsed),
+                Effect::Dig {
+                    rest_destination: None,
+                    ..
+                }
+            ),
+            "{name}: {:?}",
+            printed_look(&parsed)
+        );
+    }
+}
+
+/// CR 608.2d: one card for each printed description, and at most one of each.
+#[test]
+fn a_look_takes_at_most_one_card_of_each_printed_kind() {
+    for (name, types, text, kinds, rest) in [
+        (
+            "Explore the Vastlands",
+            "Sorcery",
+            EXPLORE_THE_VASTLANDS,
+            &["land card", "instant or sorcery card"][..],
+            Zone::Library,
+        ),
+        (
+            "Gift of the Gargantuan",
+            "Sorcery",
+            "Look at the top four cards of your library. You may reveal a creature card and/or a land card from among them and put the revealed cards into your hand. Put the rest on the bottom of your library in any order.",
+            &["creature card", "land card"],
+            Zone::Library,
+        ),
+        (
+            "Kaalia, Zenith Seeker",
+            "Creature",
+            "Flying, vigilance\nWhen Kaalia enters, look at the top six cards of your library. You may reveal an Angel card, a Demon card, and/or a Dragon card from among them and put them into your hand. Put the rest on the bottom of your library in a random order.",
+            &["Angel card", "Demon card", "Dragon card"],
+            Zone::Library,
+        ),
+        (
+            "In the Presence of Ages",
+            "Instant",
+            "Reveal the top four cards of your library. You may put a creature card and/or a land card from among them into your hand. Put the rest into your graveyard.",
+            &["creature card", "land card"],
+            Zone::Graveyard,
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        let Effect::Dig {
+            keep_count,
+            up_to,
+            filter,
+            constraint,
+            destination,
+            rest_destination,
+            reveal,
+            ..
+        } = printed_look(&parsed)
+        else {
+            unreachable!()
+        };
+        assert_eq!(*keep_count, Some(kinds.len() as u32), "{name}");
+        assert!(*up_to, "{name}");
+        assert_eq!(*destination, Some(Zone::Hand), "{name}");
+        assert_eq!(*rest_destination, Some(rest), "{name}");
+        assert!(*reveal, "{name}");
+        let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds: read }) = constraint else {
+            panic!("{name}: {constraint:?}");
+        };
+        // The player is shown the kinds in the printed words.
+        let words: Vec<_> = read.iter().map(|kind| kind.words.as_str()).collect();
+        assert_eq!(words, kinds, "{name}");
+        // A card that fits one of the kinds may be taken.
+        assert_eq!(
+            filter,
+            &TargetFilter::Or {
+                filters: read.iter().map(|kind| kind.filter.clone()).collect()
+            },
+            "{name}"
+        );
+        assert_eq!(parsed.parse_warnings, [], "{name}");
+    }
+}
+
+/// CR 608.2c + CR 109.5: "each player looks at … and may reveal …" is one look per player,
+/// and the life afterwards is every player's too.
+#[test]
+fn each_player_looks_reveals_and_gains() {
+    let parsed = parse_printed(
+        "Explore the Vastlands",
+        &["Sorcery"],
+        &[],
+        EXPLORE_THE_VASTLANDS,
+    );
+    let mut defs = Vec::new();
+    for ability in &parsed.abilities {
+        walk_ability_chain(ability, &mut defs);
+    }
+    let [look, life] = defs.as_slice() else {
+        panic!("a look and life, got {defs:?}");
+    };
+    assert!(matches!(&*look.effect, Effect::Dig { .. }), "{look:?}");
+    assert!(matches!(&*life.effect, Effect::GainLife { .. }), "{life:?}");
+    assert_eq!(look.player_scope, Some(PlayerFilter::All));
+    assert_eq!(life.player_scope, Some(PlayerFilter::All));
+}
+
+/// CR 608.2c: "Put the rest on the bottom" is an instruction of its own, so it follows also
+/// when the player declines the optional cast before it. What it moves is the revealed cards
+/// that are still in the library. With a cast that is less than the text says: the cast step
+/// reads no "from among cards revealed this way" and exiles all of them (the card's row in
+/// `confirmed-misparses.toml`).
+#[test]
+fn the_rest_of_a_reveal_does_not_hang_on_an_optional_cast() {
+    let parsed = parse_printed(
+        "Sunbird's Invocation",
+        &["Enchantment"],
+        &[],
+        "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.",
+    );
+    let mut defs = Vec::new();
+    walk_ability_chain(
+        parsed.triggers[0].execute.as_deref().expect("an effect"),
+        &mut defs,
+    );
+    let [reveal, cast, rest] = defs.as_slice() else {
+        panic!("a reveal, a cast and the rest, got {defs:?}");
+    };
+    assert!(matches!(&*reveal.effect, Effect::Dig { .. }));
+    assert!(matches!(&*cast.effect, Effect::CastFromZone { .. }) && cast.optional);
+    assert!(
+        matches!(
+            &*rest.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Library),
+                destination: Zone::Library,
+                target: TargetFilter::LastRevealed,
+                library_position: Some(LibraryPosition::Bottom),
+                random_order: true,
+                ..
+            }
+        ),
+        "{rest:?}"
+    );
+    assert_eq!(rest.sub_link, SubAbilityLink::SequentialSibling);
 }

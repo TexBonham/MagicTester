@@ -2428,8 +2428,9 @@ pub(crate) fn parse_static_line_inner(
     // creature type" — Maskwood Nexus) are mostly handled upstream by the
     // `parse_continuous_gets_has` path via `parse_continuous_modifications`;
     // this is the residual dispatcher that catches the shapes those code
-    // paths don't strip — primarily self-references.
-    if let Some(def) = parse_all_creature_types_grant(&tp, &text) {
+    // paths don't strip — primarily self-references. Also "~ is every
+    // nonbasic land type" (Planar Nexus), the same grant for land types.
+    if let Some(def) = parse_every_subtype_grant(&tp, &text) {
         return Some(def);
     }
 

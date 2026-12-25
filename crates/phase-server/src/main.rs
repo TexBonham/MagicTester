@@ -28937,6 +28937,8 @@ mod state_transport_derived_tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         raw.active_search_decision_controls
             .insert(ActiveSearchDecisionControl {

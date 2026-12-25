@@ -10,11 +10,11 @@ import { useGameStore } from "../../../stores/gameStore";
 import { dispatchInteraction } from "../../../game/dispatch";
 import { getOpponentDisplayName } from "../../../stores/multiplayerStore";
 import { useGameDispatch } from "../../../hooks/useGameDispatch";
-import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll.ts";
 import { useInspectHoverProps } from "../../../hooks/useInspectHoverProps";
 import { useIsCompactHeight } from "../../../hooks/useIsCompactHeight.ts";
 import { useMediaQuery } from "../../../hooks/useMediaQuery.ts";
 import { ChoiceHeaderConfirm, ChoiceOverlay, ConfirmButton, ScrollableCardStrip } from "../ChoiceOverlay";
+import { DIALOG_BOX_CARDS, useDialogSurface } from "../dialogSurface";
 import { PlacementOrderStrip } from "../reorder/PlacementOrderStrip";
 import { ReorderCardItem } from "../reorder/ReorderCardItem";
 import { ReorderableCardStrip } from "../reorder/ReorderableCardStrip";
@@ -67,7 +67,6 @@ export function ReorderableTopChoice({
   const isCompactHeight = compactHeight && coarsePointer;
   const { order, setOrder, move, canMove } = useReorderList(cards);
   const [restSet, setRestSet] = useState<Set<ObjectId>>(new Set());
-  const scrollRef = useHorizontalScroll<HTMLDivElement>({ drag: false });
   const allowsReordering = exactKeepCount === undefined || exactKeepCount > 1;
 
   const toggleRest = useCallback((id: ObjectId) => {
@@ -144,61 +143,52 @@ export function ReorderableTopChoice({
       {...overlayChrome}
       maxWidthClassName={overlayWidthClassName}
     >
-      <div ref={scrollRef} className="flex min-h-0 flex-1 overflow-x-auto">
-        <Reorder.Group
-          as="div"
-          axis="x"
-          values={order}
-          onReorder={handleReorder}
-          layoutScroll
-          className="mx-auto flex w-max items-center gap-2 px-1 py-2 lg:gap-3"
-        >
-          {order.map((id, index) => {
-          const obj = objects[id];
-          if (!obj) return null;
-          const isRest = restSet.has(id);
-          const position = keepOrder.indexOf(id) + 1;
-          return (
-            <ReorderCardItem
-              key={id}
-              id={id}
-              index={index}
-              cardName={obj.name}
-              move={moveKept}
-              canMove={canMoveKept}
+      <ReorderableCardStrip order={order} onReorder={handleReorder}>
+        {order.map((id, index) => {
+        const obj = objects[id];
+        if (!obj) return null;
+        const isRest = restSet.has(id);
+        const position = keepOrder.indexOf(id) + 1;
+        return (
+          <ReorderCardItem
+            key={id}
+            id={id}
+            index={index}
+            cardName={obj.name}
+            move={moveKept}
+            canMove={canMoveKept}
+          >
+            <div
+              className={`relative rounded-lg ring-2 transition ${
+                isRest ? "opacity-50 ring-red-400/70" : keepRing
+              }`}
+              {...hoverProps(id)}
             >
-              <div
-                className={`relative rounded-lg ring-2 transition ${
-                  isRest ? "opacity-50 ring-red-400/70" : keepRing
-                }`}
-                {...hoverProps(id)}
-              >
-                <CardImage
-                  {...objectImageProps(obj)}
-                  size="normal"
-                  className={CHOICE_CARD_IMAGE_CLASS}
-                />
-                {!isRest && (
-                  <div
-                    className={`pointer-events-none absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white ${keepBadge}`}
-                  >
-                    {position}
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={() => toggleRest(id)}
-                className={`rounded-full px-3 py-1 text-xs font-bold text-white transition ${
-                  isRest ? "bg-red-500/80" : keepBtn
-                }`}
-              >
-                {isRest ? restLabel : keepLabel}
-              </button>
-            </ReorderCardItem>
-          );
-        })}
-        </Reorder.Group>
-      </div>
+              <CardImage
+                {...objectImageProps(obj)}
+                size="normal"
+                className={CHOICE_CARD_IMAGE_CLASS}
+              />
+              {!isRest && (
+                <div
+                  className={`pointer-events-none absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white ${keepBadge}`}
+                >
+                  {position}
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() => toggleRest(id)}
+              className={`rounded-full px-3 py-1 text-xs font-bold text-white transition ${
+                isRest ? "bg-red-500/80" : keepBtn
+              }`}
+            >
+              {isRest ? restLabel : keepLabel}
+            </button>
+          </ReorderCardItem>
+        );
+      })}
+      </ReorderableCardStrip>
       {allowsReordering && (
         <p className="mt-1 shrink-0 text-center text-xs text-slate-400">{reorderHint}</p>
       )}
@@ -225,6 +215,7 @@ export function LibraryTopArrangementModal({ data }: { data: LibraryArrangementC
     data.sets.map(({ holder, cards }) => ({ holder, top: cards, bottom: [] as ObjectId[] })),
   );
   const session = useGameStore((s) => s.gameSessionGeneration);
+  const surface = useDialogSurface();
   const isSubmitting = usePendingLibraryArrangements((pending) => pending.has(session));
 
   function reorder(holder: number, pile: "top" | "bottom", order: ObjectId[]) {
@@ -279,18 +270,19 @@ export function LibraryTopArrangementModal({ data }: { data: LibraryArrangementC
             {(["top", "bottom"] as const).map((pile) => {
               const cards = pile === "top" ? top : bottom;
               return (
-                <div key={pile} className="overflow-x-auto">
+                <div key={pile} className={surface === "box" ? undefined : "overflow-x-auto"}>
                   <h4>{t(pile === "top" ? "cardChoice.badges.top" : "cardChoice.badges.bottom")}</h4>
                   <Reorder.Group
                     axis="x"
                     values={cards}
                     onReorder={(order) => reorder(holder, pile, order)}
-                    className="flex w-max gap-2"
+                    className={surface === "box" ? DIALOG_BOX_CARDS : "flex w-max gap-2"}
                   >
                     {cards.map((id, index) => {
                       const card = objects?.[id];
                       return (
-                        <Reorder.Item key={id} value={id} className="flex shrink-0 flex-col gap-1">
+                        // A drag goes along one line; in a box's rows the buttons move the card.
+                        <Reorder.Item key={id} value={id} dragListener={surface !== "box"} className="flex shrink-0 flex-col gap-1">
                           {card && (
                             <div {...hoverProps(id)}>
                               <CardImage {...objectImageProps(card)} size="normal" className={CHOICE_CARD_IMAGE_CLASS} />
@@ -715,8 +707,8 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
         ? t("cardChoice.dig.destinationBattlefield")
         : t("cardChoice.dig.destinationHand");
 
-  // The engine validates the kept set's total mana value on submission; the
-  // modal only shows the printed budget.
+  // The engine validates the kept set on submission, its total mana value or
+  // one card of each kind; the modal only shows the printed limit.
   const budget =
     data.constraint?.type === "TotalManaValue" && data.constraint.comparator === "LE"
       ? data.constraint.value
@@ -727,6 +719,11 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
       ? t("cardChoice.dig.subtitleManaValueUpTo", {
         count: data.keep_count,
         value: budget,
+        destination: destLabel,
+      })
+      : data.constraint?.type === "MatchEachFilter"
+      ? t("cardChoice.dig.subtitleOneOfEachKind", {
+        kinds: data.constraint.kinds.map((kind) => kind.words).join(", "),
         destination: destLabel,
       })
       : t("cardChoice.dig.subtitleUpTo", { count: data.keep_count, destination: destLabel })
@@ -868,7 +865,6 @@ export function DigRestSplitModal({ data }: { data: DigRestSplitChoice["data"] }
   const graveyard = destination === "Graveyard";
   const arrivalNames = useGameStore((s) => s.gameState?.derived?.graveyard_arrangement_names);
   const hoverProps = useInspectHoverProps();
-  const scrollRef = useHorizontalScroll<HTMLDivElement>({ drag: false });
 
 
   // CR 401.4: an `order_only` prompt may reorder within a pile but must not
@@ -926,60 +922,51 @@ export function DigRestSplitModal({ data }: { data: DigRestSplitChoice["data"] }
       maxWidthClassName="max-w-[38rem] sm:max-w-[48rem] lg:max-w-[58rem]"
       footer={<ConfirmButton onClick={handleConfirm} />}
     >
-      <div ref={scrollRef} className="flex min-h-0 flex-1 overflow-x-auto">
-        <Reorder.Group
-          as="div"
-          axis="x"
-          values={order}
-          onReorder={handleReorder}
-          layoutScroll
-          className="mx-auto flex w-max items-center gap-2 px-1 py-2 lg:gap-3"
-        >
-          {order.map((id, index) => {
-            const obj = objects[id];
-            if (!obj) return null;
-            const arrivalName = arrivalNames?.[id];
-            const goesOnTop = index < data.top_count;
-            return (
-              <ReorderCardItem
-                key={id}
-                id={id}
-                index={index}
-                cardName={arrivalName ?? obj.name}
-                move={move}
-                canMove={canMove}
+      <ReorderableCardStrip order={order} onReorder={handleReorder}>
+        {order.map((id, index) => {
+          const obj = objects[id];
+          if (!obj) return null;
+          const arrivalName = arrivalNames?.[id];
+          const goesOnTop = index < data.top_count;
+          return (
+            <ReorderCardItem
+              key={id}
+              id={id}
+              index={index}
+              cardName={arrivalName ?? obj.name}
+              move={move}
+              canMove={canMove}
+            >
+              <div
+                className={`relative rounded-lg ring-2 transition ${
+                  goesOnTop ? "ring-emerald-400/80" : "ring-slate-400/60"
+                }`}
+                {...hoverProps(id)}
               >
-                <div
-                  className={`relative rounded-lg ring-2 transition ${
-                    goesOnTop ? "ring-emerald-400/80" : "ring-slate-400/60"
-                  }`}
-                  {...hoverProps(id)}
-                >
-                  <CardImage
-                    {...objectImageProps(obj)}
-                    {...(arrivalName ? { cardName: arrivalName } : {})}
-                    size="normal"
-                    className={CHOICE_CARD_IMAGE_CLASS}
-                  />
-                  <div className="absolute inset-x-0 bottom-1 flex justify-center">
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-bold text-white ${
-                        goesOnTop ? "bg-emerald-500/90" : "bg-slate-600/90"
-                      }`}
-                    >
-                      {graveyard
-                        ? t("cardChoice.badges.graveyard")
-                        : goesOnTop
-                        ? t("cardChoice.dig.badgeTop", { order: index + 1 })
-                        : t("cardChoice.dig.badgeBottom")}
-                    </span>
-                  </div>
+                <CardImage
+                  {...objectImageProps(obj)}
+                  {...(arrivalName ? { cardName: arrivalName } : {})}
+                  size="normal"
+                  className={CHOICE_CARD_IMAGE_CLASS}
+                />
+                <div className="absolute inset-x-0 bottom-1 flex justify-center">
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-bold text-white ${
+                      goesOnTop ? "bg-emerald-500/90" : "bg-slate-600/90"
+                    }`}
+                  >
+                    {graveyard
+                      ? t("cardChoice.badges.graveyard")
+                      : goesOnTop
+                      ? t("cardChoice.dig.badgeTop", { order: index + 1 })
+                      : t("cardChoice.dig.badgeBottom")}
+                  </span>
                 </div>
-              </ReorderCardItem>
-            );
-          })}
-        </Reorder.Group>
-      </div>
+              </div>
+            </ReorderCardItem>
+          );
+        })}
+      </ReorderableCardStrip>
       {!graveyard && (
         <p className="mt-1 shrink-0 text-center text-xs text-slate-400">
           {boundaryIsLocked

@@ -1286,6 +1286,97 @@ fn if_you_do_object_anchor(
         })
 }
 
+/// The look `clauses[look]` as the clauses that continue it ("You may put a creature card from
+/// among them onto the battlefield") leave it. Continuations patch a look only in assembly, so a
+/// clause that has to know what the look chose reads this scratch copy.
+fn look_as_continued(clauses: &[ClauseIr], look: usize, kind: AbilityKind) -> Effect {
+    let mut defs = vec![AbilityDefinition::new(
+        kind,
+        clauses[look].parsed.effect.clone(),
+    )];
+    let mut env = assembly::AssemblyEnv::default();
+    env.observe(&defs, None, assembly::NodeRole::Primary);
+    for clause in clauses[look + 1..]
+        .iter()
+        .take_while(|clause| matches!(clause.disposition, ClauseDisposition::Continue { .. }))
+    {
+        if let Some(continuation) = clause.disposition.followup() {
+            apply_clause_continuation(
+                &mut defs,
+                continuation.clone(),
+                clause.condition.as_ref(),
+                kind,
+                &env,
+            );
+        }
+    }
+    (*defs[0].effect).clone()
+}
+
+/// CR 608.2c + CR 701.20e: what a clause does with the cards of an earlier look that no clause
+/// has disposed of yet:
+/// - "Put the rest on the bottom …" means the cards that the look left over, also when other
+///   instructions stand in between, unless one of them puts forward cards of its own
+///   (`sequence::clause_leaves_looked_at_rest`);
+/// - "Each player puts the cards they revealed this way into their hand …" right after the look
+///   whose keep only revealed them, for the same players.
+///
+/// Everything else, and a look whose choice wasn't read, binds nothing here.
+fn disposition_of_earlier_look(
+    clauses: &[ClauseIr],
+    text: &str,
+    player_scope: Option<&PlayerFilter>,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+) -> Option<ContinuationAst> {
+    // Nearest first, over the clauses that are instructions of their own.
+    let (look, crossed) = clauses
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, clause)| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))
+        .enumerate()
+        .find(|(_, (_, clause))| !clause_leaves_looked_at_rest(clause))
+        .map(|(crossed, (index, _))| (index, crossed))?;
+    let effect = &clauses[look].parsed.effect;
+    if !matches!(effect, Effect::Dig { .. }) {
+        return None;
+    }
+    let continued = look_as_continued(clauses, look, kind);
+    if crossed == 0 {
+        return (sequence::look_awaits_kept_destination(&continued)
+            && clauses[look].player_scope.as_ref() == player_scope)
+            .then(|| sequence::parse_kept_cards_destination(&text.to_lowercase()))
+            .flatten();
+    }
+    if !sequence::look_has_unnamed_rest(&continued) || player_scope.is_some() {
+        return None;
+    }
+    parse_followup_continuation_ast(text, effect, ctx)
+        .filter(|continuation| matches!(continuation, ContinuationAst::PutRest { .. }))
+}
+
+/// Whether everything that `clause` does leaves the rest of an earlier look alone.
+fn clause_leaves_looked_at_rest(clause: &ClauseIr) -> bool {
+    if clause.disposition.intrinsic().is_some() {
+        return false;
+    }
+    let mut definition = AbilityDefinition::new(AbilityKind::Spell, clause.parsed.effect.clone());
+    definition.sub_ability = clause.parsed.sub_ability.clone();
+    crate::types::ability_visit::visit_ability_def_scoped(
+        &definition,
+        crate::types::ability_visit::ResolutionScope::OwnResolutionOnly,
+        &mut |effect| {
+            if sequence::clause_leaves_looked_at_rest(effect) {
+                std::ops::ControlFlow::Continue(())
+            } else {
+                std::ops::ControlFlow::Break(())
+            }
+        },
+    )
+    .is_continue()
+}
+
 /// CR 118.12: the optional look a "you may look … If you do, …" gate names,
 /// when that look is a `Dig` the body's instructions can continue.
 fn if_you_do_look_anchor(clauses: &[ClauseIr], condition: &AbilityCondition) -> Option<Effect> {
@@ -13430,6 +13521,16 @@ fn parse_most_property_player_predicate(
     relation: PlayerRelation,
 ) -> OracleResult<'_, PlayerFilter> {
     let (rest, property) = parse_most_property_tail(input)?;
+    // "... or tied for most life" (The Black Gate) spells out what the leader
+    // filter's `>=` says already; it only has to name the same property.
+    let (rest, _) = opt(verify(
+        preceded(
+            tag(" or tied for most "),
+            nom_quantity::parse_player_property_keyword,
+        ),
+        |tied| *tied == property,
+    ))
+    .parse(rest)?;
     let filter = nom_quantity::player_property_leader_filter(property, relation)
         .ok_or_else(|| oracle_err(input))?;
     Ok((rest, filter))
@@ -13519,7 +13620,13 @@ pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> 
             None => (i, PlayerChoiceDistinctness::Independent),
         };
         let (i, _) = tag::<_, _, OracleError<'_>>("player").parse(i)?;
-        Ok::<_, nom::Err<OracleError<'_>>>((i, ChoiceType::Player { distinctness }))
+        Ok::<_, nom::Err<OracleError<'_>>>((
+            i,
+            ChoiceType::Player {
+                restriction: None,
+                distinctness,
+            },
+        ))
     };
     // CR 608.2c + CR 608.2d: "a different player/opponent" — the second
     // distinctness signal beside the ordinal. Tried first (more specific).
@@ -13648,6 +13755,19 @@ fn try_parse_choose_player_to_verb(
                     None => after_player,
                 }
             }
+        }
+    } else if let ChoiceType::Player { restriction, .. } = &mut choice_type {
+        // CR 608.2d: "choose a player with the most life or tied for most life".
+        match preceded(tag(" "), |input| {
+            parse_most_property_player_predicate(input, PlayerRelation::All)
+        })
+        .parse(after_player)
+        {
+            Ok((rest, filter)) => {
+                *restriction = Some(Box::new(filter));
+                rest
+            }
+            Err(_) => after_player,
         }
     } else {
         after_player
@@ -23488,6 +23608,7 @@ fn parse_threshold_land_balance_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -23719,6 +23840,7 @@ fn parse_uneven_land_search_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_choice: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -43324,6 +43446,25 @@ enum CastAnaphor {
     ThatSpell,
 }
 
+/// CR 608.2g: "cast this card from your graveyard" (Sproutback Trudge; Syrix,
+/// Carrier of the Flame) names the ability's own source, cast as the ability
+/// resolves. Only the bare sentence reads this way: with a duration, a cost or
+/// a rider after the zone it is another permission, which this leaves to the
+/// readers of those.
+fn parse_cast_self_from_your_graveyard(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("~"), tag("this card"))),
+            tag(" from your graveyard"),
+            opt(tag(".")),
+            multispace0,
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 707.10 + CR 608.2c: "copy each of those spells [twice]" (Finale of
 /// Promise) copies every spell of the set an earlier instruction of this
 /// resolution published, each the printed number of times. The target parser
@@ -43615,6 +43756,22 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // `Effect::CastFromZone`, the same shape the engine has long supported for
     // these cards. A blanket guard against the "from the top of your library"
     // anchor would silently regress those triggers to `Unimplemented`.
+
+    if mode == CardPlayMode::Cast && parse_cast_self_from_your_graveyard(rest).is_ok() {
+        return Some(Effect::CastFromZone {
+            target: TargetFilter::SelfRef,
+            without_paying_mana_cost: false,
+            mode,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        });
+    }
 
     let without_paying = scan_contains_phrase(rest, "without paying its mana cost")
         || scan_contains_phrase(rest, "without paying their mana cost");
@@ -54859,6 +55016,7 @@ fn commit_inherited_search_delivery(
                 search.parsed.effect,
                 Effect::SearchLibrary {
                     ref source_zones,
+                    zone_choice: _,
                     filter: TargetFilter::Typed(_),
                     count: QuantityExpr::Fixed { value: 1 },
                     reveal: false,
@@ -60779,8 +60937,11 @@ fn parse_effect_chain_ir_body(
         {
             carried_player = None;
         }
+        // A clause for players of its own ("each player who searched their library
+        // this way shuffles") isn't about the earlier subject either.
         if let Some(anchor) = carried_player
             .as_ref()
+            .filter(|_| player_scope.is_none())
             .and_then(CarriedPlayerSubject::chain_reference)
         {
             let text_lower_for_anchor = text.to_lowercase();
@@ -61697,14 +61858,11 @@ fn parse_effect_chain_ir_body(
             }
             search_hand_fold_owners(&non_absorbed)
         })();
-        let effective_prev_is_search_destination_exile = absorbed_choice_prev.is_none()
+        let effective_prev_is_search_destination = absorbed_choice_prev.is_none()
             && non_absorbed.first().is_some_and(|previous| {
                 matches!(
                     previous.disposition.intrinsic(),
-                    Some(ContinuationAst::SearchDestination {
-                        destination: Zone::Exile,
-                        ..
-                    })
+                    Some(ContinuationAst::SearchDestination { .. })
                 )
             });
         let effective_prev_effect =
@@ -61941,7 +62099,7 @@ fn parse_effect_chain_ir_body(
                         normalized_text,
                         eff,
                         ctx,
-                        effective_prev_is_search_destination_exile,
+                        effective_prev_is_search_destination,
                     )
                     .or_else(|| {
                         let previous = *non_absorbed.first()?;
@@ -61985,6 +62143,28 @@ fn parse_effect_chain_ir_body(
                             _ => None,
                         }
                     })
+                })
+                .or_else(|| {
+                    // CR 608.2c: a clause that disposes of a look's cards after something else
+                    // ("Put the rest on the bottom …" after "If it's legendary, you gain 3
+                    // life"), or in a sentence of its own. Both complete the look, so a clause
+                    // with a condition, an option or a time of its own can't be one of them.
+                    if condition.is_some()
+                        || clause.condition.is_some()
+                        || delayed_condition.is_some()
+                        || opponent_may_scope.is_some()
+                        || repeat_for.is_some()
+                        || is_optional
+                    {
+                        return None;
+                    }
+                    disposition_of_earlier_look(
+                        builder.clauses(),
+                        normalized_text,
+                        player_scope.as_ref(),
+                        kind,
+                        ctx,
+                    )
                 })
                 .or_else(|| {
                     // CR 701.20a + CR 608.2c: A clause disposing of cards revealed by an
@@ -71509,7 +71689,10 @@ mod choose_different_player_tests {
         let mut cursor = gluntch.triggers[0].execute.as_deref();
         while let Some(node) = cursor {
             if let Effect::Choose {
-                choice_type: ChoiceType::Player { distinctness: d },
+                choice_type:
+                    ChoiceType::Player {
+                        distinctness: d, ..
+                    },
                 ..
             } = &*node.effect
             {
@@ -71539,7 +71722,8 @@ mod choose_different_player_tests {
             &*node.effect,
             Effect::Choose {
                 choice_type: ChoiceType::Player {
-                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
+                    distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
+                    ..
                 } | ChoiceType::Opponent {
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
                     ..

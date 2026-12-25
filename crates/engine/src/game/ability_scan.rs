@@ -100,21 +100,22 @@ use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AdditionalCost, AttachCardinality,
     AttachSelection, AttachmentReferent, AttackSubject, AttackersDeclaredCountSubject,
     CardTypeSetSource, CastManaSpentMetric, CastPermissionConstraint, CastingPermission,
-    CastingRestriction, ChoiceType, CoinFlipRun, ConjureSource, ContinuousModification,
-    ControllerRef, CopiableValues, CopyRecipient, CostReduction, CountScope, CounterSourceRider,
-    DamageSource, DelayedTriggerCondition, DieRollModifier, Duration, EachDamageRecipient, Effect,
-    EffectScope, ExiledSpellRider, FaceDownProfile, FilterProp, ForEachCategoryAction,
-    GuessSubject, KeeperConstraint, LibraryInstructionActor, LibraryPosition, ManaProduction,
-    ModalChoice, ModalSelectionCondition, ModalSelectionConstraint, MultiTargetSpec,
-    NameStickerSet, ObjectScope, ParsedCondition, PendingEntersModifications,
-    PerpetualGrantModification, PerpetualModification, PlayerFilter, PlayerScope, PtValue,
-    QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ReplacementCondition,
-    ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility, SearchSelectionConstraint,
-    SolveCondition, SpellCastingOption, SpellStackToGraveyardReplacement, StaticCondition,
-    TargetFilter, TokenAttackDestination, TrackedAnaphorSource, TriggerCondition,
-    TriggerConstraint, TriggerDefinition, TriggerLimitSpend, TurnWindow, TypedFilter,
-    UnlessPayModifier, UnlessPayScaling, UntilCondition, VoteSubject, ZoneChangeClause,
-    ZoneChangeOccurrence, ZoneChoiceCandidateSource, ZoneOwner,
+    CastingRestriction, ChoiceType, ChooseFromZoneConstraint, CoinFlipRun, ConjureSource,
+    ContinuousModification, ControllerRef, CopiableValues, CopyRecipient, CostReduction,
+    CountScope, CounterSourceRider, DamageSource, DelayedTriggerCondition, DieRollModifier,
+    Duration, EachDamageRecipient, Effect, EffectScope, ExiledSpellRider, FaceDownProfile,
+    FilterProp, ForEachCategoryAction, GuessSubject, KeeperConstraint, LibraryInstructionActor,
+    LibraryPosition, ManaProduction, ModalChoice, ModalSelectionCondition,
+    ModalSelectionConstraint, MultiTargetSpec, NameStickerSet, ObjectScope, ParsedCondition,
+    PendingEntersModifications, PerpetualGrantModification, PerpetualModification, PlayerFilter,
+    PlayerScope, PrintedKind, PtValue, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole,
+    RepeatContinuation, ReplacementCondition, ResolutionCastCleanup, ResolutionCastSuccessAction,
+    ResolvedAbility, SearchSelectionConstraint, SolveCondition, SpellCastingOption,
+    SpellStackToGraveyardReplacement, StaticCondition, TargetFilter, TokenAttackDestination,
+    TrackedAnaphorSource, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TurnWindow, TypedFilter, UnlessPayModifier, UnlessPayScaling,
+    UntilCondition, VoteSubject, ZoneChangeClause, ZoneChangeOccurrence, ZoneChoiceCandidateSource,
+    ZoneOwner,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackRelationReading, CoAttackerScope};
@@ -1399,10 +1400,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             keep_count_expr,
             rest_split_top_count,
             enter_with_counters,
+            conditional_enter_with_counters,
             second_keep,
-            // `ChooseFromZoneConstraint` (distinct card types / total mana value /
-            // shared-quality relation) is a leaf selection constraint, no AST.
-            constraint: _,
+            constraint,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -1423,12 +1423,25 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             for (_counter_type, qty) in enter_with_counters {
                 acc = acc.or(scan_quantity_expr(qty, mode));
             }
+            for (gate, _counter_type, qty) in conditional_enter_with_counters {
+                acc = acc.or(scan_target_filter(gate, target_ctx, mode));
+                acc = acc.or(scan_quantity_expr(qty, mode));
+            }
             // A second keep reads its filter and its counter counts, as the
             // first keep does.
             if let Some(second) = second_keep {
                 acc = acc.or(scan_target_filter(&second.filter, target_ctx, mode));
                 for (_counter_type, qty) in &second.enter_with_counters {
                     acc = acc.or(scan_quantity_expr(qty, mode));
+                }
+            }
+            // Of the constraints on the kept set only the printed descriptions
+            // carry filters; the rest (distinct card types / total mana value /
+            // shared-quality relation) are leaf values.
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }) = constraint {
+                // `words` is only shown to the player.
+                for PrintedKind { filter, words: _ } in kinds {
+                    acc = acc.or(scan_target_filter(filter, target_ctx, mode));
                 }
             }
             acc
@@ -1991,9 +2004,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc
         }
         Effect::SearchLibrary {
-            // Source zones, reveal flag and the destination split (zones + fixed
-            // count/tap selector) are leaf values.
+            // Source zones, their choice, reveal flag and the destination split
+            // (zones + fixed count/tap selector) are leaf values.
             source_zones: _,
+            zone_choice: _,
             filter,
             count,
             reveal: _,
@@ -2642,6 +2656,12 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 )))
             {
                 acc = acc.or(Axes::CONSERVATIVE);
+            }
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }) = constraint {
+                // `words` is only shown to the player.
+                for PrintedKind { filter, words: _ } in kinds {
+                    acc = acc.or(scan_target_filter(filter, target_ctx, mode));
+                }
             }
             acc
         }
@@ -3450,6 +3470,10 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         ChoiceType::Opponent {
             restriction,
             distinctness: _,
+        }
+        | ChoiceType::Player {
+            restriction,
+            distinctness: _,
         } => restriction
             .as_deref()
             .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),
@@ -3472,7 +3496,6 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
-        | ChoiceType::Player { distinctness: _ }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist
@@ -3566,7 +3589,8 @@ fn scan_property_aggregate_source(source: &CardTypeSetSource, mode: ScanMode) ->
                 CardTypeSetSource::Zone { zone: _, scope } => {
                     Axes::CONSERVATIVE.or(scan_count_scope(scope))
                 }
-                CardTypeSetSource::ExiledBySource => Axes::CONSERVATIVE,
+                CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. } => Axes::CONSERVATIVE,
                 CardTypeSetSource::AnyOf { .. } => Axes::NONE,
             }
             .detached());
@@ -4545,6 +4569,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             // filter cannot narrow a conservative verdict.
             population @ (crate::types::ability::CardTypeSetSource::Zone { .. }
             | crate::types::ability::CardTypeSetSource::ExiledBySource
+            | crate::types::ability::CardTypeSetSource::LastExiledBySource {
+                ..
+            }
             | crate::types::ability::CardTypeSetSource::TrackedSet { .. }
             | crate::types::ability::CardTypeSetSource::TurnJournal { .. }
             | crate::types::ability::CardTypeSetSource::AnyOf { .. }) => {
@@ -9369,6 +9396,10 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
             counter_type: _,
             if_type: _,
         } => scan_quantity_expr(count, mode),
+        // CR 607.2a: reads the population its types are taken from.
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            scan_property_aggregate_source(source, mode)
+        }
         // descend the granted keyword (routes through the same authority)
         ContinuousModification::AddKeyword { keyword }
         | ContinuousModification::RemoveKeyword { keyword } => scan_keyword(keyword, mode),
@@ -9453,7 +9484,7 @@ fn scan_continuous_modification(m: &ContinuousModification, mode: ScanMode) -> A
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword

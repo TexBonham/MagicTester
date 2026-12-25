@@ -1111,7 +1111,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
       "components/zone/CommandZone.tsx": 1, "components/zone/CommanderCardZone.tsx": 3,
       "components/zone/GraveyardPile.tsx": 1, "components/zone/LibraryPile.tsx": 1,
       "components/animation/ResolvedAnimationImage.tsx": 1, "components/animation/RevealOverlay.tsx": 1,
-      "components/hand/CompanionFanCard.tsx": 1,
+      "components/hand/CompanionFanCard.tsx": 1, "components/table/cardPicture.ts": 1,
     };
     const excludedHooks: Record<string, number> = {
       "components/card/CardReportDialog.tsx": 1,
@@ -1150,7 +1150,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
       "components/modal/cardChoice/libraryModals.tsx": 7,
       "components/modal/reorder/PlacementOrderStrip.tsx": 1,
       "components/modal/cardChoice/SelectableCardGrid.tsx": 1, "components/modal/RetargetChoiceModal.tsx": 1,
-      "components/modal/ReplacementDecisionOrderModal.tsx": 1,
+      "components/modal/ReplacementDecisionOrderModal.tsx": 1, "components/table/cardPicture.ts": 1,
     };
     const hooks: Record<string, number> = {};
     const images: Record<string, number> = {};
@@ -1275,14 +1275,14 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
     scan(src);
     expect(failures, failures.join("\n")).toEqual([]);
     expect(hooks).toEqual({ ...objectHooks, ...excludedHooks, ...draftHooks });
-    expect(Object.values(hooks).reduce((sum, count) => sum + count, 0)).toBe(28);
+    expect(Object.values(hooks).reduce((sum, count) => sum + count, 0)).toBe(29);
     expect(draftCarriers).toEqual(expectedDraftCarriers);
-    expect(Object.values(objectHooks).reduce((sum, count) => sum + count, 0)).toBe(18);
+    expect(Object.values(objectHooks).reduce((sum, count) => sum + count, 0)).toBe(19);
     expect(images).toEqual(expectedImages);
     expect(Object.values(images).reduce((sum, count) => sum + count, 0)).toBe(52);
     expect(helpers).toEqual(expectedHelpers);
-    expect(Object.values(helpers).reduce((sum, count) => sum + count, 0)).toBe(40);
-    expect(Object.keys(helpers)).toHaveLength(13);
+    expect(Object.values(helpers).reduce((sum, count) => sum + count, 0)).toBe(41);
+    expect(Object.keys(helpers)).toHaveLength(14);
     expect(exclusions).toEqual({
       "components/modal/BoosterPackModal.tsx": 1,
       "components/modal/SeparatePilesModal.tsx": 1,

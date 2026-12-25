@@ -3314,6 +3314,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         enter_tapped,
         enters_attacking,
         ref enter_with_counters,
+        card_entry_counters: _,
         ref second_keep,
         ref prior_kept,
         ref constraint,
@@ -3355,6 +3356,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     enters_attacking,
                     // Counters carry no card identities; the count is printed.
                     enter_with_counters: enter_with_counters.clone(),
+                    // Names the cards that match a gate, so it is not shown.
+                    card_entry_counters: Vec::new(),
                     // Blank the second keep's card identities like the first's.
                     second_keep: second_keep.as_ref().map(|pending| {
                         Box::new(DigSecondKeepPrompt {
@@ -3409,6 +3412,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                     enters_attacking,
                     // Counters carry no card identities; the count is printed.
                     enter_with_counters: enter_with_counters.clone(),
+                    // Names the cards that match a gate, so it is not shown.
+                    card_entry_counters: Vec::new(),
                     second_keep: None,
                     prior_kept: prior_kept.iter().map(|_| ObjectId(0)).collect(),
                     // The budget is printed on the card (public); it names no card.
@@ -3700,6 +3705,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         ref constraint,
         ref split,
         ordering_hint,
+        ref other_zones,
+        ref unopened_library,
     } = state.waiting_for
     {
         let scoped = state
@@ -3734,6 +3741,8 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 constraint: constraint.clone(),
                 ordering_hint,
                 split: split.clone(),
+                other_zones: other_zones.clone(),
+                unopened_library: unopened_library.clone(),
             };
         }
     }
@@ -12854,6 +12863,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(0));
@@ -12889,6 +12900,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: crate::types::ability::SearchOrderingHint::OrderedToLibraryTop,
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(1));
@@ -12939,6 +12952,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -13029,6 +13043,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let p0_view = filter_state_for_viewer(&state, p0);
@@ -13263,6 +13279,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         for (viewer, can_see_p0_search) in [
@@ -14067,6 +14085,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         let filtered = filter_state_for_viewer(&state, PlayerId(2));

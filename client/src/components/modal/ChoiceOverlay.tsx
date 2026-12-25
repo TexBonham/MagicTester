@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ReactElement, RefObject } from "react";
+import type { ReactElement } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { MotionProps } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -8,75 +8,12 @@ import { menuButtonClass } from "../menu/buttonStyles.ts";
 import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
-import { PeekButton } from "./DialogShell.tsx";
+import { BoxFrame } from "./BoxFrame.tsx";
+import { DialogBoxHeader, PeekButton } from "./DialogShell.tsx";
+import { ScrollEdgeFades } from "./ScrollEdgeFades.tsx";
+import { DIALOG_BOX_CARDS, useDialogSurface } from "./dialogSurface.ts";
+import { useScrollEdges } from "./useScrollEdges.ts";
 import type { ObjectId } from "../../adapter/types.ts";
-
-type ScrollEdges = {
-  canScrollUp: boolean;
-  canScrollDown: boolean;
-};
-
-/**
- * Whether `scrollerRef`'s element can scroll further up or down. Overlay
- * scrollbars (macOS, touch) are invisible until the user scrolls, so a clipped
- * list reads as complete; ScrollEdgeFades makes the overflow explicit.
- * `content` re-subscribes when what the scroller holds changes.
- */
-function useScrollEdges(scrollerRef: RefObject<HTMLElement | null>, content: unknown): ScrollEdges {
-  const [canScrollUp, setCanScrollUp] = useState(false);
-  const [canScrollDown, setCanScrollDown] = useState(false);
-
-  const updateScrollState = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    setCanScrollUp(el.scrollTop > 1);
-    setCanScrollDown(el.scrollTop < el.scrollHeight - el.clientHeight - 1);
-  }, [scrollerRef]);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    updateScrollState();
-    const observer = new ResizeObserver(updateScrollState);
-    observer.observe(el);
-    for (const child of Array.from(el.children)) observer.observe(child);
-    el.addEventListener("scroll", updateScrollState, { passive: true });
-    return () => {
-      observer.disconnect();
-      el.removeEventListener("scroll", updateScrollState);
-    };
-  }, [scrollerRef, updateScrollState, content]);
-
-  return { canScrollUp, canScrollDown };
-}
-
-/**
- * Fades over a scroller's top and bottom edges while it can scroll that way,
- * the bottom one with a chevron. Place it after the scroller, inside a
- * `relative` wrapper the scroller fills.
- */
-function ScrollEdgeFades({ canScrollUp, canScrollDown }: ScrollEdges) {
-  return (
-    <>
-      <div
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[#0b1020] to-transparent transition-opacity duration-150 ${
-          canScrollUp ? "opacity-100" : "opacity-0"
-        }`}
-      />
-      <div
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center bg-gradient-to-t from-[#0b1020] to-transparent pb-1 transition-opacity duration-150 ${
-          canScrollDown ? "opacity-100" : "opacity-0"
-        }`}
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5 text-white/70">
-          <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-        </svg>
-      </div>
-    </>
-  );
-}
 
 type ChoiceOverlayProps = {
   title: string;
@@ -105,7 +42,40 @@ type ChoiceOverlayProps = {
     }
 );
 
-export function ChoiceOverlay({
+/** The frame of a card choice: a wide window over the board, or the content of a box (`DialogSurfaceCtx`). */
+export function ChoiceOverlay(props: ChoiceOverlayProps) {
+  return useDialogSurface() === "box" ? <BoxFrame><ChoiceBox {...props} /></BoxFrame> : <ChoiceWindow {...props} />;
+}
+
+/**
+ * The card choice as the content of a box, whose ground, edge and gutter it uses. Title and actions
+ * stay in view; what lies between them scrolls.
+ */
+function ChoiceBox({ title, subtitle, headerActions, children, footer = headerActions }: ChoiceOverlayProps) {
+  const titleId = useId();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const scrollEdges = useScrollEdges(contentRef, children);
+
+  return (
+    <div
+      role="dialog"
+      aria-labelledby={titleId}
+      className="card-scale-reset flex max-h-full min-h-0 w-full flex-col gap-3"
+    >
+      <DialogBoxHeader title={title} titleId={titleId} subtitle={subtitle} />
+      {/* It reaches 4px past its content, so that it does not cut the ring around a choice. */}
+      <div className="relative -m-1 flex min-h-0 flex-1 flex-col">
+        <div ref={contentRef} className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-1">
+          {children}
+        </div>
+        <ScrollEdgeFades {...scrollEdges} />
+      </div>
+      {footer ? <div data-testid="choice-footer" data-dialog-footer="" className="shrink-0">{footer}</div> : null}
+    </div>
+  );
+}
+
+function ChoiceWindow({
   title,
   subtitle,
   headerActions,
@@ -230,6 +200,14 @@ export function ScrollableCardStrip({
   children: React.ReactNode;
   stripClassName?: string;
 }) {
+  // A box is too narrow for a strip: its cards stand in rows, and the box scrolls down.
+  if (useDialogSurface() === "box") {
+    return <div className={DIALOG_BOX_CARDS}>{children}</div>;
+  }
+  return <CardStrip stripClassName={stripClassName}>{children}</CardStrip>;
+}
+
+function CardStrip({ children, stripClassName }: { children: React.ReactNode; stripClassName: string }) {
   const { t } = useTranslation("game");
   const stripRef = useHorizontalScroll<HTMLDivElement>();
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -394,7 +372,7 @@ export function ChoiceCardGrid({ cards, renderCard }: ChoiceCardsProps) {
 
 /**
  * A card choice's cards: from lg up in a ScrollableCardStrip, as on every
- * other strip prompt, and below lg in the phone's ChoiceCardGrid.
+ * other strip prompt, and below lg or in a box in the phone's ChoiceCardGrid.
  *
  * Each card's `entry` animates it in. The strip staggers its cards the way it
  * always has. Crossing lg swaps one layout for the other and remounts every

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { PlayerLatency } from "./PlayerLatency.tsx";
 
 import type { PlayerId } from "../../adapter/types.ts";
+import { usePlayerTarget } from "../../game/board/usePlayerTarget.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { lifeBarModel } from "../../viewmodel/lifeBar.ts";
@@ -29,7 +30,6 @@ import {
   getAllOpponentIds,
   getOpponentIds,
   getWaitingForClickTargetRefs,
-  getWaitingForPlayerChoiceIds,
   isOneOnOne,
   isTeammateSeat,
   resolveFocusedOpponent,
@@ -222,7 +222,6 @@ export function OpponentHud({
   ]);
 
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
   const canActForWaitingState = useCanActForWaitingState();
   // `null` = the engine is not asking THIS client to click a target; `[]` = it is
   // asking but nothing is legal yet. `isTargeting` needs that distinction, which
@@ -235,10 +234,6 @@ export function OpponentHud({
     [canActForWaitingState, waitingFor],
   );
   const isTargeting = clickTargetRefs !== null;
-  const validPlayerTargetIds = useMemo(
-    () => (canActForWaitingState ? getWaitingForPlayerChoiceIds(waitingFor) : []),
-    [canActForWaitingState, waitingFor],
-  );
   // Object targets grouped by their controller, so each `OpponentTab` can
   // show only that opponent's legal targets in the peek popover. The set
   // is empty when no object-targeting is in progress.
@@ -257,12 +252,6 @@ export function OpponentHud({
     return map;
   }, [clickTargetRefs, objectsMapForTargets]);
 
-  const handlePlayerTarget = useCallback(
-    (targetPlayerId: number) => {
-      dispatch({ type: "ChooseTarget", data: { target: { Player: targetPlayerId } } });
-    },
-    [dispatch],
-  );
   const handleSelectFocus = useCallback(
     (opId: PlayerId) => {
       if (
@@ -293,8 +282,9 @@ export function OpponentHud({
   const primaryOpponentAvatarIdentity = useMultiplayerStore(
     (s) => s.playerAvatars.get(primaryOpponentId) ?? null,
   );
-  // Always-called hook (rules-of-hooks) — used only on the 1v1 branch below.
+  // Always-called hooks (rules-of-hooks) — used only on the 1v1 branch below.
   const primaryOpponentDesignations = usePlayerDesignations(primaryOpponentId);
+  const primaryOpponentTarget = usePlayerTarget(primaryOpponentId);
   // Decided from the model, not the element (see PlayerHud).
   const { model: plateBarModel } = useLifeBarModel(primaryOpponentId);
 
@@ -305,7 +295,7 @@ export function OpponentHud({
     // teammate's shared turn is emerald, an opponent's rose, no owner nothing).
     const opponentTurnTone = seatTurnTone(stateDisplay, opponentId);
     const isOpponentTurn = opponentTurnTone !== null;
-    const isValidTarget = validPlayerTargetIds.includes(opponentId);
+    const isValidTarget = primaryOpponentTarget !== null;
     const opponentCompanion = gameState?.players[opponentId]?.companion;
     const opponentSpeed = gameState?.players[opponentId]?.speed ?? 0;
     const opponentPoisonCounters = gameState?.players[opponentId]?.poison_counters ?? 0;
@@ -353,7 +343,7 @@ export function OpponentHud({
           avatarIdentity={opponentAvatarIdentity}
           playerId={opponentId}
           density={compact ? "compact" : "default"}
-          onClick={isValidTarget ? () => handlePlayerTarget(opponentId) : undefined}
+          onClick={primaryOpponentTarget?.choose}
           cornerBadge={<NextUpBadge playerId={opponentId} compact={compact} />}
           life={<LifeTotal playerId={opponentId} size={compact ? "sm" : "lg"} hideLabel pop />}
           lifeBar={lifeBarFits && plateBarModel ? <LifeBarTrack model={plateBarModel} /> : undefined}
@@ -435,7 +425,6 @@ export function OpponentHud({
           isFocused={focusedId === opId}
           isEliminated={eliminated.includes(opId)}
           isTeammate={isTeammateSeat(gameState, playerId, opId)}
-          isValidTarget={validPlayerTargetIds.includes(opId)}
           isTargeting={isTargeting}
           legalObjectTargetIds={legalObjectTargetsByController.get(opId) ?? EMPTY_OBJECT_IDS}
           showMana={focusedId === opId}
@@ -443,7 +432,6 @@ export function OpponentHud({
           splitOverview={splitOverview}
           incomingAttackerIds={incomingByOpponent.get(opId) ?? EMPTY_OBJECT_IDS}
           onSelectFocus={() => handleSelectFocus(opId)}
-          onTargetPlayer={() => handlePlayerTarget(opId)}
           onKick={
             onKickPlayer && !eliminated.includes(opId)
               ? () => setKickTarget(opId)
@@ -586,12 +574,6 @@ interface OpponentTabProps {
   isFocused: boolean;
   isEliminated: boolean;
   isTeammate: boolean;
-  /** This opponent (the player) is a legal target right now. Drives the
-   *  avatar's pulsing-crosshair target overlay and the tab's informational
-   *  cyan accent. Distinct from `isTargeting` — the local player can be in
-   *  a target-selection state where no player is legal but some of this
-   *  opponent's permanents are. */
-  isValidTarget: boolean;
   /** The local player is currently in a target-selection state (either
    *  human, trigger, or copy-retarget). When true, hovering this tab opens
    *  the battlefield peek popover so the targeter can read this opponent's
@@ -611,9 +593,6 @@ interface OpponentTabProps {
   incomingAttackerIds: readonly ObjectId[];
   /** Tab body click — always navigates focus, never targets. */
   onSelectFocus: () => void;
-  /** Avatar click — fires `ChooseTarget` for this opponent. Only invoked
-   *  when `isValidTarget`; the avatar is non-interactive otherwise. */
-  onTargetPlayer: () => void;
   /** Host-only: when provided, render a small kick affordance on the tab. */
   onKick?: () => void;
 }
@@ -623,7 +602,6 @@ function OpponentTab({
   isFocused,
   isEliminated,
   isTeammate: ally,
-  isValidTarget,
   isTargeting,
   legalObjectTargetIds,
   showMana,
@@ -631,13 +609,19 @@ function OpponentTab({
   splitOverview,
   incomingAttackerIds,
   onSelectFocus,
-  onTargetPlayer,
   onKick,
 }: OpponentTabProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
   const gameState = useGameStore((s) => s.gameState);
   const hordeMeta = useHordeDeckMeta();
+  // This opponent (the player) is a legal target right now. Drives the
+  // avatar's pulsing-crosshair target overlay and the tab's informational
+  // cyan accent. Distinct from `isTargeting` — the local player can be in
+  // a target-selection state where no player is legal but some of this
+  // opponent's permanents are.
+  const playerTarget = usePlayerTarget(playerId);
+  const isValidTarget = playerTarget !== null;
   // CR 805.4a: every seat of a shared turn is marked. The tone says whose side:
   // emerald for a teammate, rose for an opponent.
   const stateDisplay = useStateDisplay();
@@ -830,7 +814,7 @@ function OpponentTab({
     : isValidTarget
       ? t("opponentHud.clickToViewThenTarget", { name: label })
       : t("opponentHud.clickToViewBoard", { name: label });
-  const onTabClick = commitReady ? onTargetPlayer : onSelectFocus;
+  const onTabClick = commitReady ? playerTarget.choose : onSelectFocus;
   // A tap on a badge is a tap on this tab. It acts unless the tab is focused
   // and not a target (the no-op above), so only then does a tap on a badge
   // show its explanation.

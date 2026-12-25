@@ -144,4 +144,52 @@ describe("useCornerPressGuard", () => {
     click(0);
     expect(act).toHaveBeenCalledExactlyOnceWith("attackNone");
   });
+
+  describe("in a panel that also holds prompts", () => {
+    let question = "scry";
+    const openQuestion = () => question;
+    function PromptPanel({ prompt, action }: { prompt: boolean; action: string }) {
+      return (
+        <div {...useCornerPressGuard(openQuestion)}>
+          {prompt
+            ? <button onClick={() => act(question)}><span>{question}</span></button>
+            : <button data-corner-press={action} onClick={() => act(action)}><span>{action}</span></button>}
+        </div>
+      );
+    }
+
+    it("drops the second click of a double click when the first one brought up a prompt, or closed the last", () => {
+      question = "scry";
+      const view = render(<PromptPanel prompt={false} action="Resolve" />);
+      down();
+      click();
+      view.rerender(<PromptPanel prompt action="Resolve" />);
+      down();
+      click(2);
+      expect(act.mock.calls).toEqual([["Resolve"]]);
+
+      down();
+      click();
+      view.rerender(<PromptPanel prompt={false} action="End turn" />);
+      down();
+      click(2);
+      expect(act.mock.calls).toEqual([["Resolve"], ["scry"]]);
+    });
+
+    it("drops it on the next question too, and takes quick clicks on one and the same", () => {
+      question = "first target";
+      const view = render(<PromptPanel prompt action="" />);
+      click();
+      click(2);
+      expect(act).toHaveBeenCalledTimes(2);
+
+      question = "second target";
+      view.rerender(<PromptPanel prompt action="" />);
+      click(3);
+      expect(act).toHaveBeenCalledTimes(2);
+      down();
+      click();
+      expect(act).toHaveBeenLastCalledWith("second target");
+    });
+  });
 });

@@ -1642,7 +1642,7 @@ pub(crate) fn parse_self_ref_type_subject(input: &str) -> OracleResult<'_, ()> {
 /// `TypeFilter::Non(Land)` plus the counter `FilterProp` produced by the shared
 /// `parse_counter_suffix` combinator. Used by Omo, Queen of Vesuva's
 /// "Each nonland creature with an everything counter on it is every creature
-/// type" — routes to `AddAllCreatureTypes` via `parse_all_creature_types_grant`.
+/// type" — routes to `AddAllCreatureTypes` via `parse_every_subtype_grant`.
 pub(crate) fn parse_counter_conditioned_nonland_creature_subject(
     input: &str,
 ) -> OracleResult<'_, TargetFilter> {

@@ -13,9 +13,9 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationRestriction, AggregateFunction, AttackSubject, BounceSelection, CardSelectionMode,
-    CardTypeSetSource, CastingPermission, ChooseOneOfKind, CoAttackerScope, CoinFlipRun,
-    CombatHistoryScope, Comparator, ContinuousModification, ControllerRef, CopyChooseScope,
-    CopyRetargetPermission, CountScope, CounterTransferMode, DamageAmountScope,
+    CardTypeSetSource, CastFromZoneDriver, CastingPermission, ChooseOneOfKind, CoAttackerScope,
+    CoinFlipRun, CombatHistoryScope, Comparator, ContinuousModification, ControllerRef,
+    CopyChooseScope, CopyRetargetPermission, CountScope, CounterTransferMode, DamageAmountScope,
     DamageAmountThreshold, DamageChannel, DamageModification, DamageSource,
     DelayedTriggerCondition, DelayedTriggerLifetime, DiscardSelfScope, Duration, Effect,
     EffectScope, FilterProp, ManaContribution, ManaProduction, ManaSpendPermission, ModalChoice,
@@ -13413,6 +13413,73 @@ fn trigger_self_etb_noun_variants() {
         assert_eq!(def.destination, Some(Zone::Battlefield), "{card}");
         assert_eq!(def.valid_card, Some(TargetFilter::SelfRef), "{card}");
     }
+}
+
+/// CR 113.6m: an ability that puts or casts its own source from the graveyard
+/// works there and nowhere else, like one that returns it.
+#[test]
+fn trigger_that_moves_its_source_from_the_graveyard_works_there() {
+    for (text, card) in [
+        (
+            "Whenever a Gate you control enters, you may put this card from your graveyard on top of your library.",
+            "Gate Colossus",
+        ),
+        (
+            "Whenever another Phoenix you control dies, you may cast this card from your graveyard.",
+            "Syrix, Carrier of the Flame",
+        ),
+        (
+            "At the beginning of your end step, if you gained life this turn, you may cast this creature from your graveyard.",
+            "Sproutback Trudge",
+        ),
+    ] {
+        let def = parse_trigger_line(text, card);
+        assert_eq!(def.trigger_zones, vec![Zone::Graveyard], "{card}");
+        assert!(def.execute.as_ref().is_some_and(|body| body.optional), "{card}");
+    }
+}
+
+/// The effect must move the source itself, and out of the zone its own words
+/// name: these triggers keep working on the battlefield.
+#[test]
+fn trigger_that_moves_its_source_from_the_battlefield_stays_there() {
+    for (text, card) in [
+        (
+            "When a legendary creature an opponent controls dies, put The Balrog on the bottom of its owner's library.",
+            "The Balrog, Flame of Udûn",
+        ),
+        (
+            "Whenever you discard a nonland card, you may cast it from your graveyard.",
+            "Oskar, Rubbish Reclaimer",
+        ),
+    ] {
+        let def = parse_trigger_line(text, card);
+        assert_eq!(def.trigger_zones, vec![Zone::Battlefield], "{card}");
+    }
+}
+
+/// CR 608.2g: "cast this card from your graveyard" without a duration is a
+/// paid cast of the source while the ability resolves.
+#[test]
+fn casting_the_source_from_the_graveyard_happens_during_resolution() {
+    let def = parse_trigger_line(
+        "Whenever another Phoenix you control dies, you may cast this card from your graveyard.",
+        "Syrix, Carrier of the Flame",
+    );
+    let body = def.execute.expect("the trigger has a body");
+    assert!(
+        matches!(
+            &*body.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::SelfRef,
+                without_paying_mana_cost: false,
+                driver: CastFromZoneDriver::DuringResolution,
+                ..
+            }
+        ),
+        "{:?}",
+        body.effect
+    );
 }
 
 #[test]

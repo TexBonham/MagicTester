@@ -2936,6 +2936,7 @@ fn raise_second_dig_keep_choice(
         enter_tapped: pending.enter_tapped,
         enters_attacking: pending.enters_attacking,
         enter_with_counters: pending.enter_with_counters,
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: pending.prior_kept,
         constraint: None,
@@ -6178,6 +6179,7 @@ pub(super) fn handle_resolution_choice(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                card_entry_counters,
                 second_keep,
                 prior_kept,
                 source_id: dig_source_id,
@@ -6499,7 +6501,11 @@ pub(super) fn handle_resolution_choice(
                             // battlefield entry only — a keep routed elsewhere
                             // never carries them (the parser only reads the
                             // tail on battlefield keeps).
-                            request.mods.enter_with_counters = enter_with_counters.clone();
+                            request.mods.enter_with_counters = effects::dig::entry_counters_of(
+                                obj_id,
+                                &enter_with_counters,
+                                &card_entry_counters,
+                            );
                         }
                         request
                     })
@@ -6903,6 +6909,31 @@ pub(super) fn handle_resolution_choice(
             }
             super::engine::resume_pending_continuation_if_priority(state, events)
                 .expect("a settled reveal choice must resume its continuation");
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+        }
+        (
+            WaitingFor::SearchChoice {
+                unopened_library, ..
+            },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            // CR 608.2d + CR 701.23a: opening the library is the one thing left
+            // to agree to here. Leaving it closed is the plain card choice.
+            let unopened = unopened_library.ok_or_else(|| {
+                EngineError::InvalidAction(
+                    "This search has no library left to open: choose from the cards shown"
+                        .to_string(),
+                )
+            })?;
+            if !accept {
+                return Err(EngineError::InvalidAction(
+                    "To leave the library closed, choose from the cards shown, or none where \
+                     the search allows it"
+                        .to_string(),
+                ));
+            }
+            effects::search_library::open_library(state, &unopened, events)
+                .map_err(|e| EngineError::InvalidAction(format!("{e:?}")))?;
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
         (
@@ -13486,6 +13517,7 @@ pub(crate) fn run_batch_completion(
             enter_tapped,
             enters_attacking,
             enter_with_counters,
+            card_entry_counters,
         } => {
             crate::game::effects::dig::move_mass_put_all_selected(
                 state,
@@ -13496,6 +13528,7 @@ pub(crate) fn run_batch_completion(
                 enter_tapped,
                 enters_attacking,
                 enter_with_counters,
+                card_entry_counters,
                 events,
             );
             crate::game::zone_pipeline::BatchMoveResult::Done
@@ -16290,6 +16323,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_choice: Default::default(),
                 },
                 Vec::new(),
                 source,
@@ -16510,6 +16544,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_choice: Default::default(),
             },
             Vec::new(),
             ObjectId(90_099),
@@ -16947,6 +16982,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_choice: Default::default(),
             },
             Vec::new(),
             ObjectId(90_122),
@@ -17269,6 +17305,8 @@ mod tests {
             constraint: crate::types::ability::SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
 
         super::super::engine::apply_as_current(
@@ -17762,6 +17800,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -17854,6 +17893,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -17903,6 +17943,7 @@ mod tests {
                 enter_tapped: false,
                 enters_attacking: false,
                 enter_with_counters: vec![],
+                card_entry_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,
@@ -18689,6 +18730,7 @@ mod tests {
                     enter_tapped: false,
                     enters_attacking: false,
                     enter_with_counters: vec![],
+                    card_entry_counters: vec![],
                     second_keep: None,
                     prior_kept: vec![],
                     constraint: None,

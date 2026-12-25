@@ -20953,6 +20953,34 @@ pub(crate) fn pending_entry_named_choice_is_live(state: &GameState) -> bool {
         && as_enters_choice_for_entry(state, &pending.proposed, *rid).is_some()
 }
 
+/// CR 118.12 + CR 614.12a: the entrant of a parked battlefield entry whose open
+/// prompt is its own optional payment ("As this enters, you may pay 3 life. If
+/// you don't, it enters tapped"). Answer 0 pays and answer 1 declines, as for
+/// every optional replacement.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn pending_entry_optional_payment(state: &GameState) -> Option<ObjectId> {
+    let WaitingFor::ReplacementChoice { .. } = &state.waiting_for else {
+        return None;
+    };
+    let pending = state.pending_replacement.as_ref()?;
+    let [rid] = pending.candidates.as_slice() else {
+        return None;
+    };
+    let ProposedEvent::ZoneChange {
+        object_id,
+        to: Zone::Battlefield,
+        ..
+    } = &pending.proposed
+    else {
+        return None;
+    };
+    let definition = replacement_definition_for_id(state, *rid)?;
+    (pending.is_optional
+        && rid.source == *object_id
+        && matches!(definition.mode, ReplacementMode::MayCost { .. }))
+    .then_some(*object_id)
+}
+
 /// CR 614.1c + CR 614.12a: the shape whose life payment is made before the
 /// permanent enters: a mandatory `Moved` self-replacement whose execute is a
 /// single any-amount `PayLife` cost (no follow-up chain, no condition).

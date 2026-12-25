@@ -13981,6 +13981,65 @@ fn a_bolster_recipient_is_an_extremum_read() {
     assert!(read);
 }
 
+/// CR 608.2d + CR 608.2h: a choice limited to "a player with the most life" compares the life
+/// totals when it is made. The Black Gate ("{1}{B}, {T}: Choose a player with the most life or tied
+/// for most life. Target creature can't be blocked by creatures that player controls this turn.")
+/// reads a greatest; the same ability without the limit reads none.
+#[test]
+fn a_choice_among_the_players_with_the_most_life_is_an_extremum_read() {
+    let db = shared_card_db().expect("the checked-in fixture holds every card");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let gate = scenario.add_real_card(P0, "The Black Gate", Zone::Battlefield, db);
+    let unlimited = scenario
+        .add_land_from_oracle(
+            P0,
+            "A gate without the limit",
+            "{1}{B}, {T}: Choose a player. Target creature can't be blocked by creatures that player controls this turn.",
+        )
+        .id();
+    scenario.add_real_card(P0, "Walking Corpse", Zone::Battlefield, db);
+    scenario.with_life(P1, 21);
+    scenario.with_mana_pool(P0, mana(ManaType::Black, 4));
+    let mut runner = scenario.build();
+    assert_eq!(
+        lives(runner.state()),
+        [20, 21],
+        "reach: the Gate was set up without paying"
+    );
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&gate)
+        .expect("the Gate")
+        .tapped = false;
+    let first = |_: &GameAction| 0;
+    let mut choice = |source: ObjectId| {
+        let index = ability(runner.state(), source, false);
+        activate(&mut runner, source, index);
+        for _ in 0..10 {
+            if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            answer(&mut runner, &first);
+        }
+        assert_eq!(runner.state().stack.len(), 1, "reach: it is on the stack");
+        let read = reads(|| {
+            for _ in 0..2 {
+                runner.pass_holding_team().expect("both players pass");
+            }
+        });
+        let WaitingFor::NamedChoice { options, .. } = &runner.state().waiting_for else {
+            panic!("a player is chosen: {:?}", runner.state().waiting_for);
+        };
+        let offered = options.join(" ");
+        settle(&mut runner, &first);
+        (read, offered)
+    };
+    assert_eq!(choice(gate), (true, "1".to_string()));
+    assert_eq!(choice(unlimited), (false, "0 1".to_string()));
+}
+
 /// CR 102.1 + CR 800.4: "the highest speed among players" ranges over the players still in the
 /// game, so a departed player's higher speed leaves the remaining highest matching.
 #[test]
@@ -15080,6 +15139,13 @@ fn the_five_doctors_unkicked_puts_the_doctors_into_the_hand() {
         .id();
     let mut runner = scenario.build();
     let mut events = runner.cast(spell).resolve().events().to_vec();
+    // CR 608.2d: the graveyard is empty; the library is elected too.
+    events.extend(
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("the library is opened")
+            .events,
+    );
     let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
         panic!(
             "expected SearchChoice, got {:?}",

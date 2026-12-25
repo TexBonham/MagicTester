@@ -3487,8 +3487,9 @@ fn add_copy_subtype(
                 | AddDynamicKeyword { .. }
                 | AddKeywordWithDerivedCost { .. }
                 | AddAllCreatureTypes
+                | AddCreatureTypesOf { .. }
                 | AddAllBasicLandTypes
-                | AddAllLandTypes
+                | AddAllLandTypes { .. }
                 | AddChosenSubtype { .. }
                 | AddChosenColor { .. }
                 | RemoveChosenKeyword

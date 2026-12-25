@@ -1,5 +1,6 @@
 import { useGameStore } from "../stores/gameStore.ts";
 import type { PlayerId } from "../adapter/types.ts";
+import type { DialogSurface } from "../components/modal/dialogSurface.ts";
 
 const NEUTRAL = "#9CA3AF";
 
@@ -23,6 +24,11 @@ export function getSeatColor(
   const idx = seatOrder?.indexOf(playerId) ?? -1;
   if (idx < 0) return NEUTRAL;
   return SEAT_COLORS[idx % SEAT_COLORS.length];
+}
+
+/** A seat's colour for its name in a prompt. In a box it is lighter: rose has too little contrast on the dark buttons. */
+export function seatTextColor(color: string, surface: DialogSurface): string {
+  return surface === "box" ? `color-mix(in oklab, ${color}, white 40%)` : color;
 }
 
 export function useSeatColor(playerId: PlayerId | null | undefined): string {

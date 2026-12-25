@@ -88,6 +88,8 @@ struct ActiveCombatAssignmentRuleEffect {
 struct LayerZoneObjectCache {
     ids_by_zone: HashMap<Zone, Vec<ObjectId>>,
     members_by_zone: HashMap<Zone, HashSet<ObjectId>>,
+    /// Set once in a full pass, by `exiled_cards_read_by_a_static`.
+    exiled_cards_read_by_a_static: Vec<ObjectId>,
 }
 
 impl LayerZoneObjectCache {
@@ -180,7 +182,8 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 ///    Layer 6 stays on demand (`off_zone_characteristics`);
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
-/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack.
+/// 6. for a CDA, the source is a face-up card in the graveyard, a face-up spell on the stack, or
+///    a face-up card in exile that a static ability may read (`exiled_cards_read_by_a_static`).
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -203,10 +206,15 @@ fn declared_zone_self_static_candidate(
     }
     if effect.characteristic_defining {
         // CR 208.2a + CR 604.3 + CR 613.4a: P/T CDAs function in all zones.
-        // This eager projection is limited to face-up cards in the graveyard
-        // and face-up spells on the stack, both public zones (CR 400.2).
+        // This eager projection is limited to face-up cards in the graveyard,
+        // face-up spells on the stack and the cards in exile that a static
+        // ability may read, all public zones (CR 400.2).
         // CR 406.3a: Face-down exiled cards have no characteristics.
-        if source.face_down || !matches!(zone, Zone::Graveyard | Zone::Stack) {
+        let projected = matches!(zone, Zone::Graveyard | Zone::Stack)
+            || zone_cache
+                .exiled_cards_read_by_a_static
+                .contains(&effect.source_id);
+        if source.face_down || !projected {
             return None;
         }
         if zone == Zone::Stack {
@@ -227,6 +235,50 @@ fn declared_zone_self_static_candidate(
     zone_cache
         .zone_contains(state, zone, effect.source_id)
         .then_some(effect.source_id)
+}
+
+/// CR 607.2a: The cards in exile with a characteristic-defining power or toughness whose exiler
+/// has a static ability that reads exile, as Duplicant has. Such an ability looks at the card
+/// there. A resolving "exiled this way" looks back at the permanent that left instead
+/// (CR 608.2h), so a spell doesn't count here.
+///
+/// CR 613.6: asked after layer 1, for a copy of Duplicant, and before layer 6, which can take the
+/// ability away: an effect that has begun by then goes on, and still reads the card in layer 7.
+fn exiled_cards_read_by_a_static(
+    state: &GameState,
+    effects_by_layer: &[(Layer, Vec<ActiveContinuousEffect>)],
+) -> Vec<ObjectId> {
+    let read = |id: ObjectId| {
+        state
+            .exile_links
+            .iter()
+            .filter(|link| link.exiled_id == id)
+            .filter_map(|link| state.objects.get(&link.source_id))
+            .any(|exiler| {
+                exiler.zone == Zone::Battlefield
+                    && exiler
+                        .static_definitions
+                        .iter_all()
+                        .any(|def| static_definition_reads_zone_membership(def, Zone::Exile))
+            })
+    };
+    let mut cards = Vec::new();
+    for effect in effects_by_layer
+        .iter()
+        .filter(|(layer, _)| *layer == Layer::CharDef)
+        .flat_map(|(_, effects)| effects)
+        .filter(|effect| effect.characteristic_defining)
+    {
+        let id = effect.source_id;
+        let exiled = state
+            .objects
+            .get(&id)
+            .is_some_and(|card| card.zone == Zone::Exile);
+        if exiled && !cards.contains(&id) && read(id) {
+            cards.push(id);
+        }
+    }
+    cards
 }
 
 /// CR 400.1 + CR 611.3a: Gather candidate recipients from every zone implied
@@ -4277,6 +4329,8 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
     // Step 3: Gather active continuous effects after layer 1 is applied.
     let mut effects_by_layer = gather_active_continuous_effects(state);
     crate::game::stickers::append_public_zone_pt_sticker_effects(state, &mut effects_by_layer);
+    zone_cache.exiled_cards_read_by_a_static =
+        exiled_cards_read_by_a_static(state, &effects_by_layer);
 
     // Step 4: Process each remaining layer in order
     for (layer, layer_bucket) in &effects_by_layer {
@@ -4968,6 +5022,7 @@ fn characteristic_source_reads_player_state(
                 // hardcoded constant.
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::AnyOf { .. } => false,
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_reads_player_state(
                     &CardTypeSetSource::targeted_objects_filter(slot),
@@ -5175,6 +5230,77 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
     }
 }
 
+/// The population whose characteristics a modification copies onto its recipient. Read
+/// live like a dynamic quantity (`continuous_modification_dynamic_quantity`), so every
+/// gate that asks what a quantity reads asks the same about it.
+fn modification_characteristic_source(
+    modification: &ContinuousModification,
+) -> Option<&CardTypeSetSource> {
+    match modification {
+        ContinuousModification::AddCreatureTypesOf { source } => Some(source),
+        // No wildcard, so that a new modification that names a population is decided here.
+        ContinuousModification::SetDynamicPower { .. }
+        | ContinuousModification::SetDynamicToughness { .. }
+        | ContinuousModification::SetPowerDynamic { .. }
+        | ContinuousModification::SetToughnessDynamic { .. }
+        | ContinuousModification::AddDynamicPower { .. }
+        | ContinuousModification::AddDynamicToughness { .. }
+        | ContinuousModification::AddDynamicKeyword { .. }
+        | ContinuousModification::AddCounterOnEnter { .. }
+        | ContinuousModification::SetStartingLoyalty { .. }
+        | ContinuousModification::CopyValues { .. }
+        | ContinuousModification::CopyChosen
+        | ContinuousModification::SetName { .. }
+        | ContinuousModification::SetTextName { .. }
+        | ContinuousModification::AddPower { .. }
+        | ContinuousModification::AddToughness { .. }
+        | ContinuousModification::SetPower { .. }
+        | ContinuousModification::SetToughness { .. }
+        | ContinuousModification::AddKeyword { .. }
+        | ContinuousModification::AddKeywordWithDerivedCost { .. }
+        | ContinuousModification::RemoveKeyword { .. }
+        | ContinuousModification::GrantAbility { .. }
+        | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantTrigger { .. }
+        | ContinuousModification::GrantReplacement { .. }
+        | ContinuousModification::RemoveAllAbilities
+        | ContinuousModification::AddType { .. }
+        | ContinuousModification::RemoveType { .. }
+        | ContinuousModification::AddSubtype { .. }
+        | ContinuousModification::RemoveSubtype { .. }
+        | ContinuousModification::SetCardTypes { .. }
+        | ContinuousModification::RemoveAllSubtypes { .. }
+        | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddAllBasicLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
+        | ContinuousModification::AddChosenSubtype { .. }
+        | ContinuousModification::AddChosenColor { .. }
+        | ContinuousModification::RemoveChosenKeyword
+        | ContinuousModification::AddChosenKeyword
+        | ContinuousModification::SetColor { .. }
+        | ContinuousModification::AddColor { .. }
+        | ContinuousModification::AddStaticMode { .. }
+        | ContinuousModification::GrantStaticAbility { .. }
+        | ContinuousModification::SwitchPowerToughness
+        | ContinuousModification::AssignDamageFrom { .. }
+        | ContinuousModification::AssignDamageAsThoughUnblocked
+        | ContinuousModification::AssignNoCombatDamage
+        | ContinuousModification::ChangeController
+        | ContinuousModification::ChangeControllerToDesignation { .. }
+        | ContinuousModification::SetBasicLandType { .. }
+        | ContinuousModification::SetChosenBasicLandType
+        | ContinuousModification::SetChosenName
+        | ContinuousModification::SubstituteTextWord { .. }
+        | ContinuousModification::RetainPrintedTriggerFromSource { .. }
+        | ContinuousModification::RetainPrintedAbilityFromSource { .. }
+        | ContinuousModification::RetainAllOtherAbilitiesFromSource
+        | ContinuousModification::AddSupertype { .. }
+        | ContinuousModification::RemoveSupertype { .. }
+        | ContinuousModification::RemoveManaCost => None,
+    }
+}
+
 /// CR 611.3a + CR 613.1: Does a continuous static definition depend on the
 /// membership of `zone` through its recipient filter, enabling condition, or a
 /// dynamic quantity? All three surfaces must participate in zone invalidation.
@@ -5191,6 +5317,8 @@ fn static_definition_reads_zone_membership(def: &StaticDefinition, zone: Zone) -
             || def.modifications.iter().any(|modification| {
                 continuous_modification_dynamic_quantity(modification)
                     .is_some_and(|quantity| quantity_expr_reads_zone(quantity, zone))
+                    || modification_characteristic_source(modification)
+                        .is_some_and(|source| characteristic_source_reads_zone(source, zone))
             }))
 }
 
@@ -6080,6 +6208,9 @@ fn static_definition_reads_player_state(
             || def.modifications.iter().any(|modification| {
                 continuous_modification_dynamic_quantity(modification)
                     .is_some_and(|expr| quantity_expr_reads_player_state(expr, dimension))
+                    || modification_characteristic_source(modification).is_some_and(|source| {
+                        characteristic_source_reads_player_state(source, dimension)
+                    })
             }))
 }
 
@@ -6663,7 +6794,8 @@ pub(crate) fn incremental_flush_must_escalate(
 fn effect_population_reads(e: &ActiveContinuousEffect) -> (bool, bool) {
     (
         continuous_modification_dynamic_quantity(&e.modification)
-            .is_some_and(crate::game::quantity::quantity_expr_uses_object_count),
+            .is_some_and(crate::game::quantity::quantity_expr_uses_object_count)
+            || modification_characteristic_source(&e.modification).is_some(),
         crate::game::filter::affected_filter_uses_object_population(&e.affected_filter),
     )
 }
@@ -6770,6 +6902,14 @@ fn live_characteristic_reads(
                 q,
                 CHARACTERISTIC_READ_DEPTH,
             ));
+        }
+        if let Some(source) = modification_characteristic_source(&e.modification) {
+            global = global.union(CharacteristicKinds::CARD_TYPES).union(
+                crate::game::quantity::characteristic_source_reads_at(
+                    source,
+                    CHARACTERISTIC_READ_DEPTH,
+                ),
+            );
         }
         // CR 611.3a: A referenced provider is read independently of the
         // effect's CR 613.6 retained recipient set. An earlier layer can turn
@@ -7144,11 +7284,15 @@ fn modification_characteristic_writes_at(
             CharacteristicKinds::SUBTYPES,
             *kind == ChosenSubtypeKind::BasicLandType,
         ),
-        ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes => {
+        ContinuousModification::AddAllBasicLandTypes => {
             land_type_line_writes(CharacteristicKinds::SUBTYPES, true)
         }
-        ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
+        // Only the whole set holds the basic land types.
+        ContinuousModification::AddAllLandTypes { set } => {
+            land_type_line_writes(CharacteristicKinds::SUBTYPES, set.is_every())
+        }
+        ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. } => CharacteristicKinds::SUBTYPES,
         ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => CharacteristicKinds::SUPERTYPES,
         // CR 305.7: setting a basic land type replaces the land's subtypes AND
@@ -7346,11 +7490,17 @@ fn active_effects_force_incremental_escalation(
                 return false;
             };
             (magnitude_sensitive
-                && magnitude.is_some_and(|expr| {
+                && (magnitude.is_some_and(|expr| {
                     crate::game::quantity::entered_object_perturbs_quantity_expr(
                         state, entered, &ctx, expr,
                     )
-                }))
+                }) || modification_characteristic_source(&e.modification).is_some_and(
+                    |source| {
+                        crate::game::quantity::characteristic_source_perturbed_by_entry(
+                            state, entered, &ctx, source,
+                        )
+                    },
+                )))
                 || (affected_sensitive
                     && crate::game::filter::entered_object_perturbs_affected_filter(
                         state,
@@ -10832,17 +10982,38 @@ fn apply_combat_assignment_rule_effects_filtered(
 }
 
 /// CR 613.1f: Layer 6 applies "effects that say an object can't have an ability."
-/// `StaticMode::CantHaveKeyword { keyword }` (Theros Archetype cycle, Arcane
-/// Lighthouse: "... can't have or gain [keyword]") denies the keyword to its
-/// affected objects. This is run AFTER all keyword grants/removals are applied,
-/// so the denial wins regardless of grant timestamp — the rules-correct "can't
-/// have" outcome (a concurrent anthem can't restore a denied keyword).
+/// This is run AFTER all keyword grants/removals are applied, so the denial wins
+/// regardless of grant timestamp — the rules-correct "can't have" outcome (a
+/// concurrent anthem can't restore a denied keyword).
 fn apply_cant_have_keyword_denials(
     state: &mut GameState,
     restrict_to: Option<&BTreeSet<ObjectId>>,
 ) {
-    // Collect (affected object, denied keyword) pairs under an immutable borrow,
-    // then strip — avoids a borrow conflict with the per-object mutation.
+    for (id, keyword) in keyword_denials(state, restrict_to) {
+        if let Some(obj) = state.objects.get_mut(&id) {
+            remove_keyword(obj, &keyword);
+        }
+    }
+}
+
+/// CR 113.10b + CR 613.1f: the object loses every instance of the keyword, with the
+/// triggers that the keyword brought.
+fn remove_keyword(obj: &mut GameObject, keyword: &Keyword) {
+    obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, keyword));
+    obj.trigger_definitions.retain(|entry| {
+        !KeywordTriggerInstaller::trigger_matches_keyword_kind(entry.definition(), keyword)
+    });
+}
+
+/// CR 613.1f: each permanent that can't have a keyword, with that keyword: every
+/// functioning `StaticMode::CantHaveKeyword { keyword }` and the objects it affects. A
+/// permanent's own static ability names a group (the Theros Archetypes); a resolved
+/// effect's denial (Arcane Lighthouse) is carried by each object it hit, and names only
+/// that object.
+fn keyword_denials(
+    state: &GameState,
+    restrict_to: Option<&BTreeSet<ObjectId>>,
+) -> Vec<(ObjectId, Keyword)> {
     let mut denials: Vec<(ObjectId, Keyword)> = Vec::new();
     for (source, def) in super::functioning_abilities::battlefield_functioning_statics(state) {
         let StaticMode::CantHaveKeyword { keyword } = &def.mode else {
@@ -10854,11 +11025,67 @@ fn apply_cant_have_keyword_denials(
                 .map(|id| (id, keyword.clone())),
         );
     }
-    for (id, keyword) in denials {
-        if let Some(obj) = state.objects.get_mut(&id) {
-            obj.retain_keywords(|k| k != &keyword);
-        }
+    denials
+}
+
+/// CR 113.11: "It's also impossible for an effect ... to add [a denied] ability to the
+/// object." A resolving effect that would give one permanent a keyword it can't have
+/// never gives it, not even once the denial has ended; its other parts apply. Drops those
+/// grants, and answers `false` when nothing of the effect is left.
+///
+/// CR 608.2d: "gain that ability" (Angelic Skirmisher) reads the chosen abilities from the
+/// source in every pass; when one of them is denied, the others are granted by name instead.
+///
+/// Every resolved grant to a group binds each object on its own
+/// (`effect::bind_transient_effect`), so one object is all there is to ask about.
+pub(crate) fn drop_denied_keyword_grants(
+    state: &GameState,
+    source_id: ObjectId,
+    affected: &TargetFilter,
+    modifications: &mut Vec<ContinuousModification>,
+) -> bool {
+    let grants_keyword = |modification: &ContinuousModification| {
+        matches!(
+            modification,
+            ContinuousModification::AddKeyword { .. } | ContinuousModification::AddChosenKeyword
+        )
+    };
+    let TargetFilter::SpecificObject { id } = affected else {
+        return true;
+    };
+    if !modifications.iter().any(grants_keyword) {
+        return true;
     }
+    let denials = keyword_denials(state, Some(&BTreeSet::from([*id])));
+    let denied = |keyword: &Keyword| {
+        denials
+            .iter()
+            .any(|(_, denied)| super::keywords::keyword_matches_removal(keyword, denied))
+    };
+    let chosen = state
+        .objects
+        .get(&source_id)
+        .map(|source| source.chosen_keywords())
+        .unwrap_or_default();
+    *modifications = std::mem::take(modifications)
+        .into_iter()
+        .flat_map(|modification| match modification {
+            ContinuousModification::AddKeyword { ref keyword } if denied(keyword) => Vec::new(),
+            ContinuousModification::AddChosenKeyword
+                if chosen.iter().any(|&keyword| denied(keyword)) =>
+            {
+                chosen
+                    .iter()
+                    .filter(|&&keyword| !denied(keyword))
+                    .map(|&keyword| ContinuousModification::AddKeyword {
+                        keyword: keyword.clone(),
+                    })
+                    .collect()
+            }
+            kept => vec![kept],
+        })
+        .collect();
+    !modifications.is_empty()
 }
 
 /// The permanents, those of `restrict_to` if it is given, that the static `def` of
@@ -10869,15 +11096,22 @@ fn permanents_affected_by(
     def: &StaticDefinition,
     restrict_to: Option<&BTreeSet<ObjectId>>,
 ) -> Vec<ObjectId> {
-    let ctx = FilterContext::from_source(state, source.id);
-    super::targeting::zone_object_ids(state, Zone::Battlefield)
+    let named = match def.affected.as_ref() {
+        // CR 604.1: a static with no `affected` filter is intrinsically SelfRef. One that
+        // names its own source needs no walk over the battlefield.
+        None | Some(TargetFilter::SelfRef) => vec![source.id],
+        Some(filter) => {
+            let ctx = FilterContext::from_source(state, source.id);
+            super::targeting::zone_object_ids(state, Zone::Battlefield)
+                .into_iter()
+                .filter(|id| restrict_to.is_none_or(|ids| ids.contains(id)))
+                .filter(|&id| matches_target_filter(state, id, filter, &ctx))
+                .collect()
+        }
+    };
+    named
         .into_iter()
         .filter(|id| restrict_to.is_none_or(|ids| ids.contains(id)))
-        // CR 604.1: a static with no `affected` filter is intrinsically SelfRef.
-        .filter(|&id| match def.affected.as_ref() {
-            None => id == source.id,
-            Some(filter) => matches_target_filter(state, id, filter, &ctx),
-        })
         .filter(|&id| {
             def.condition.as_ref().is_none_or(|condition| {
                 evaluate_condition_with_recipient(
@@ -12503,8 +12737,9 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddSupertype { .. }
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddCreatureTypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
     );
@@ -14057,6 +14292,16 @@ fn apply_continuous_effect_filtered(
 
     // Pre-read chosen subtype from source (avoids borrow conflict in the loop).
     let chosen_subtype = effect_chosen_subtype(state, effect);
+    // CR 607.2a + CR 613.1d: the creature types to add, read once per effect.
+    let referenced_creature_types =
+        modification_characteristic_source(&effect.modification).map(|source| {
+            crate::game::quantity::creature_types_among(
+                state,
+                source,
+                effect.controller,
+                effect.source_id,
+            )
+        });
 
     // Pre-read chosen color from source (avoids borrow conflict in the loop).
     // Used by `AddChosenColor` (CR 105.3) AND by `AddKeyword` when the keyword
@@ -14354,7 +14599,6 @@ fn apply_continuous_effect_filtered(
     } else {
         None
     };
-    let all_creature_types = state.all_creature_types.clone();
     // CR 201.5a: a granted body's by-name references bind to the granting object.
     let granter = state
         .objects
@@ -14373,7 +14617,7 @@ fn apply_continuous_effect_filtered(
         .unwrap_or(&effect.modification);
     // CR 613.1b + CR 725.5: pre-read the monarch for designation-anchored
     // control — a `Copy` scalar read before the per-recipient loop (same
-    // pattern as `all_creature_types` above), so the apply arm below never
+    // pattern as `chosen_color` above), so the apply arm below never
     // borrows `state` under the `obj` mutable borrow. Conditional like the
     // other pre-reads: only designation-anchored effects pay for it.
     let designation_monarch = if matches!(
@@ -14545,15 +14789,7 @@ fn apply_continuous_effect_filtered(
             // CR 113.10b + CR 613.1f: remove all instances in the ability layer.
             // Generic removal keeps same-variant scope, extended to the full
             // hexproof family by CR 702.11e. Chosen-keyword loss below stays exact.
-            ContinuousModification::RemoveKeyword { keyword } => {
-                obj.retain_keywords(|k| !super::keywords::keyword_matches_removal(k, keyword));
-                obj.trigger_definitions.retain(|entry| {
-                    !KeywordTriggerInstaller::trigger_matches_keyword_kind(
-                        entry.definition(),
-                        keyword,
-                    )
-                });
-            }
+            ContinuousModification::RemoveKeyword { keyword } => remove_keyword(obj, keyword),
             // CR 608.2d + CR 613.1f + CR 702.14: Strip the *exact* keyword
             // chosen at resolution time (read off the source's
             // `chosen_attributes` above). Unlike the generic `RemoveKeyword`
@@ -14717,7 +14953,7 @@ fn apply_continuous_effect_filtered(
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddAllCreatureTypes
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::AddChosenColor { .. }) => {
                 let applied = apply_type_or_color_modification(
@@ -14725,10 +14961,20 @@ fn apply_continuous_effect_filtered(
                     modification,
                     chosen_subtype.as_deref(),
                     chosen_color,
-                    &all_creature_types,
+                    &state.all_creature_types,
                     effect.characteristic_defining,
                 );
                 debug_assert_eq!(applied, TypeColorModification::Applied);
+            }
+            // CR 205.3d: an object without a card type that owns creature types gains none.
+            ContinuousModification::AddCreatureTypesOf { .. } => {
+                if can_have_creature_subtypes(&obj.card_types) {
+                    for subtype in referenced_creature_types.iter().flatten() {
+                        if !obj.card_types.subtypes.contains(subtype) {
+                            obj.card_types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
             }
             ContinuousModification::SetDynamicPower { .. } => {
                 if let Some(val) = dynamic_pt {
@@ -15254,10 +15500,10 @@ pub(super) fn apply_type_or_color_values(
         // keeps its types and gains the new land types and their mana
         // abilities. The basic types among the 17 grant their mana ability
         // automatically via `apply_intrinsic_basic_land_mana_abilities`.
-        ContinuousModification::AddAllLandTypes => {
-            for subtype in crate::types::card_type::LAND_SUBTYPES {
+        ContinuousModification::AddAllLandTypes { set } => {
+            for subtype in set.subtypes() {
                 if !card_types.subtypes.iter().any(|s| s == subtype) {
-                    card_types.subtypes.push((*subtype).to_string());
+                    card_types.subtypes.push(subtype.to_string());
                 }
             }
         }
@@ -15285,7 +15531,9 @@ pub(super) fn apply_type_or_color_values(
                 }
             }
         }
-        ContinuousModification::SetBasicLandType { .. }
+        // The types are read from other objects, which only the layer pass can do.
+        ContinuousModification::AddCreatureTypesOf { .. }
+        | ContinuousModification::SetBasicLandType { .. }
         | ContinuousModification::SetChosenBasicLandType => {
             return TypeColorModification::Unsupported;
         }
@@ -15953,7 +16201,7 @@ mod tests {
         TargetFilter, TextSubstitution, TextSubstitutionSpec, TriggerCondition, TriggerDefinition,
         TypeFilter, TypedFilter, ZoneRef,
     };
-    use crate::types::card_type::{CoreType, Supertype};
+    use crate::types::card_type::{CoreType, LandTypeSet, Supertype};
     use crate::types::counter::{CounterMatch, CounterType};
     use crate::types::format::FormatConfig;
     use crate::types::game_state::{LayersDirty, StaticSourceIndex, TransientContinuousEffect};
@@ -28983,7 +29231,9 @@ mod tests {
                     .affected(TargetFilter::Typed(
                         TypedFilter::land().properties(vec![counter_prop.clone()]),
                     ))
-                    .modifications(vec![ContinuousModification::AddAllLandTypes]),
+                    .modifications(vec![ContinuousModification::AddAllLandTypes {
+                        set: LandTypeSet::Every,
+                    }]),
             );
             obj.static_definitions.push(
                 StaticDefinition::continuous()
@@ -38189,7 +38439,12 @@ mod tests {
             },
             ContinuousModification::AddAllCreatureTypes,
             ContinuousModification::AddAllBasicLandTypes,
-            ContinuousModification::AddAllLandTypes,
+            ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Every,
+            },
+            ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Nonbasic,
+            },
             ContinuousModification::AddChosenSubtype {
                 kind: ChosenSubtypeKind::CreatureType,
             },
@@ -38319,6 +38574,22 @@ mod tests {
             Layer::Ability
         );
     }
+
+    /// CR 305.6: only a basic land type gives a land a mana ability, so the
+    /// grant of every nonbasic land type writes subtypes alone, while the grant
+    /// of every land type also writes abilities.
+    #[test]
+    fn only_a_grant_with_basic_land_types_writes_abilities() {
+        let writes = |set| {
+            modification_characteristic_writes(&ContinuousModification::AddAllLandTypes { set })
+        };
+        assert_eq!(writes(LandTypeSet::Nonbasic), CharacteristicKinds::SUBTYPES);
+        assert_eq!(
+            writes(LandTypeSet::Every),
+            CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
+        );
+    }
+
     #[test]
     fn modification_write_kinds_agree_with_their_layer() {
         for m in every_layered_modification() {

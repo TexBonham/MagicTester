@@ -593,8 +593,9 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::AddDynamicKeyword { .. }
             | ContinuousModification::AddKeywordWithDerivedCost { .. }
             | ContinuousModification::AddAllCreatureTypes
+            | ContinuousModification::AddCreatureTypesOf { .. }
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword

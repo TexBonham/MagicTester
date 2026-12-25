@@ -1,10 +1,11 @@
 import { turnPlateStyle } from "../hud/turnPlate.ts";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
-import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePlayerTarget } from "../../game/board/usePlayerTarget.ts";
+import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
@@ -12,7 +13,7 @@ import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
-import { getWaitingForPlayerChoiceIds, isTeammateSeat } from "../../viewmodel/gameStateView.ts";
+import { isTeammateSeat } from "../../viewmodel/gameStateView.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
@@ -46,8 +47,6 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const { t } = useTranslation("game");
   const [kickOpen, setKickOpen] = useState(false);
   const gameState = useGameStore((s) => s.gameState);
-  const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
   const seatColor = getSeatColor(playerId, gameState?.seat_order);
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
   const avatar = usePlayerAvatarImage(avatarIdentity);
@@ -60,11 +59,10 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const hordeMeta = useHordeDeckMeta();
   const activeAvatarSrc = avatar.src;
 
-  const canActForWaitingState = useCanActForWaitingState();
   // Same authority + actor gate as PlayerHud / OpponentHud — this header is the
   // split-board seat surface, so it must offer exactly the same seats.
-  const isValidPlayerTarget =
-    canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
+  const playerTarget = usePlayerTarget(playerId);
+  const isValidPlayerTarget = playerTarget !== null;
   // CR 805.4a: every seat of a shared turn is marked, emerald for a teammate and
   // rose for an opponent.
   const stateDisplay = useStateDisplay();
@@ -82,11 +80,6 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const radCounters = player?.player_counters?.Rad ?? 0;
   const experienceCounters = player?.player_counters?.Experience ?? 0;
   const speed = player?.speed ?? 0;
-
-  const choosePlayerTarget = useCallback(() => {
-    if (!isValidPlayerTarget) return;
-    dispatch({ type: "ChooseTarget", data: { target: { Player: playerId } } });
-  }, [dispatch, isValidPlayerTarget, playerId]);
 
   if (!player) return null;
 
@@ -148,7 +141,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           type="button"
           data-hud-target=""
           className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
-          onClick={choosePlayerTarget}
+          onClick={playerTarget.choose}
           aria-label={t("opponentHud.targetPlayer", { name: label })}
           title={t("opponentHud.clickToTarget", { name: label })}
         />

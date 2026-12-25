@@ -22050,6 +22050,7 @@ mod tests {
                         selection_constraint: SearchSelectionConstraint::None,
                         split: None,
                         source_zones: vec![crate::types::zones::Zone::Library],
+                        zone_choice: Default::default(),
                     },
                 )
                 .cost(AbilityCost::Composite {
@@ -23194,6 +23195,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             source,
@@ -28765,6 +28767,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_choice: Default::default(),
             },
             vec![],
             ObjectId(900),

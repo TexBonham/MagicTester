@@ -3608,9 +3608,17 @@ pub(crate) fn fold_type_union<'a>(
 /// input. Callers that must decline unrecognized input go through
 /// [`parse_block_filter_phrase`], which classifies the result.
 pub(crate) fn parse_filter_phrase_union(text: &str) -> (TargetFilter, &str) {
+    parse_filter_phrase_union_with_ctx(text, &ParseContext::default())
+}
+
+/// [`parse_filter_phrase_union`], where "that player" is the one `ctx` names.
+fn parse_filter_phrase_union_with_ctx<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> (TargetFilter, &'a str) {
     fold_type_union(
         text,
-        &mut ParseContext::default(),
+        &mut ctx.clone(),
         TypeUnionLeg::TypePhrase,
         LegClosure::ClosedPhrase,
     )
@@ -3720,7 +3728,16 @@ impl<'a> BlockFilterPhrase<'a> {
 /// [`BlockFilterPhrase`] classification, so the accept/decline rule is stated
 /// once instead of once per call site.
 pub(crate) fn parse_block_filter_phrase(text: &str) -> BlockFilterPhrase<'_> {
-    let (filter, tail) = parse_filter_phrase_union(text);
+    parse_block_filter_phrase_with_ctx(text, &ParseContext::default())
+}
+
+/// [`parse_block_filter_phrase`] inside an effect: "creatures that player controls" (The Black
+/// Gate) are those of the player that `ctx` names.
+pub(crate) fn parse_block_filter_phrase_with_ctx<'a>(
+    text: &'a str,
+    ctx: &ParseContext,
+) -> BlockFilterPhrase<'a> {
+    let (filter, tail) = parse_filter_phrase_union_with_ctx(text, ctx);
     BlockFilterPhrase::from_parts(filter, tail)
 }
 

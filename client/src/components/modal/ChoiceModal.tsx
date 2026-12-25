@@ -9,6 +9,7 @@ import { RichLabel } from "../mana/RichLabel.tsx";
 import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { DialogShell } from "./DialogShell.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 
 export interface ChoiceStepView {
@@ -65,8 +66,8 @@ const LAYOUT_STYLES = {
   stacked: {
     dialogSize: "sm",
     body: "",
-    cardColumn: "px-3 pt-3 lg:px-5 lg:pt-4",
-    actionColumn: "px-3 py-3 lg:px-5 lg:py-5",
+    cardColumn: "px-3 pt-3 lg:px-5 lg:pt-4 in-dialog-box:px-0 in-dialog-box:pb-3 in-dialog-box:pt-0",
+    actionColumn: "px-3 py-3 lg:px-5 lg:py-5 in-dialog-box:p-0",
     options: "flex flex-col gap-2",
     footer: "mt-3",
   },
@@ -203,6 +204,7 @@ export function ChoiceModal({
   // A chooser that is peeked away is hidden and inert; a stray
   // activation (assistive tech, a host that ignores `inert`) must not commit.
   const peek = useOptionalDialogPeek();
+  const surface = useDialogSurface();
   const hiddenByPeek = peek?.peeked === true;
 
   // The control that had focus when the chooser opened, kept for as long as the
@@ -383,7 +385,7 @@ export function ChoiceModal({
     </button>
   ));
   const resolvedLayout: ChoiceModalLayout =
-    layout === "columns" && preview != null ? "columns" : "stacked";
+    layout === "columns" && preview != null && surface !== "box" ? "columns" : "stacked";
   const styles = LAYOUT_STYLES[resolvedLayout];
 
   return (

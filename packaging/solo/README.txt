@@ -24,6 +24,27 @@ browser control". That turns it off for every program, and on some versions of
 Windows you can't turn it on again without reinstalling Windows.
 
 
+THE TABLE
+
+Your permanents lie in four rows: creatures that can attack, creatures that are
+new or tapped, everything else, and your lands. Equal cards form one pile with a
+number. Each opponent is a line at the top. On the right you always find the card
+you point at, what the game asks you, the stack and the log.
+
+- Click a card in your hand to play it. Your lands are tapped for you.
+- To attack, click "Attack", then an opponent, then the creatures you send there.
+  Click the number of a pile to send only some of it. "Attack with everything"
+  sends all that are left. Then click "Confirm attack".
+- Click an opponent's line to see its permanents, graveyard and exile.
+- "Undo" takes back your last step. Click it again to go back further.
+- Yellow edge: you can use this card now. Blue edge: an opponent's spell is aimed
+  at it, or you can choose it. Orange edge: it attacks or blocks.
+
+If you like the old board better, click "Solo", then "Classic board". "Table
+view" in the same menu brings the table back, even in the middle of a turn. In a
+browser window smaller than 1180 x 640 you always get the classic board.
+
+
 PRACTISE AGAINST A BOARD WIPE
 
 An opponent can cast a real card at you after a turn you pick, for example a

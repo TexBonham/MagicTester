@@ -9576,6 +9576,16 @@ impl PendingScopedLibrarySearch {
     }
 }
 
+/// CR 608.2d + CR 701.23a: A library that a search may still take in, because the
+/// card names it with "and/or".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnopenedLibrary {
+    /// Whose library it is.
+    pub owner: PlayerId,
+    /// The resolving search, which goes on with the library once that is opened.
+    pub search: Box<ResolvedAbility>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedScopedLibrarySearchChoice {
     pub player: PlayerId,
@@ -13281,6 +13291,10 @@ pub enum BatchCompletion {
         /// cards enter with, resolved at apply time.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 122.6 + CR 614.1c: further counters of single cards, as in
+        /// `WaitingFor::DigChoice.card_entry_counters`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
     },
     /// CR 608.2c + CR 616.1: Every selected card of a deterministic mass Dig
     /// has settled. Publish only cards that actually reached `destination`, then
@@ -30560,6 +30574,14 @@ pub enum WaitingFor {
         /// every dig whose keep clause names no counters.
         #[serde(default)]
         enter_with_counters: Vec<(CounterType, u32)>,
+        /// CR 122.6 + CR 614.1c: further counters that single cards enter the battlefield with
+        /// if they are kept, from `Effect::Dig.conditional_enter_with_counters` ("If that card
+        /// has mana value 3 or less, it enters with three additional +1/+1 counters on it" —
+        /// Turntimber Symbiosis). Which card gets them is settled as the prompt is raised, while
+        /// the card lies in the library: the answer has no `ResolvedAbility` to read the gate
+        /// with. Empty on every dig without such a rider.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_entry_counters: Vec<(ObjectId, CounterType, u32)>,
         /// CR 701.20e + CR 608.2c: a pending second keep over the remainder
         /// pile (see [`DigSecondKeepPrompt`]). Carried through the kept
         /// delivery into the `RevealRestPile` completion, which raises the
@@ -30763,6 +30785,17 @@ pub enum WaitingFor {
         /// `constraint` carries selection metadata onto the choice state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         split: Option<SearchDestinationSplit>,
+        /// CR 701.23a: The zones besides a library that `cards` come from
+        /// (Graveyard, Hand), for the prompt's words. Empty for a plain tutor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        other_zones: Vec<Zone>,
+        /// CR 608.2d + CR 701.23a: The library that "and/or" still leaves to the
+        /// searcher. While it is set, `cards` comes from the other zones only and
+        /// says nothing about the library. `SelectCards` ends the search without
+        /// it; `DecideOptionalEffect { accept: true }` searches it as well, and
+        /// this prompt goes on with the cards of all zones.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unopened_library: Option<UnopenedLibrary>,
     },
     /// CR 701.23a + CR 608.2c: After a split-destination search finds more cards
     /// than `primary_count`, the searcher chooses which `primary_count` cards go
@@ -52635,6 +52668,15 @@ impl GameState {
         creating_ability: Option<&ResolvedAbility>,
     ) -> Option<u64> {
         debug_assert!(creating_ability.is_none_or(|ability| ability.source_id == source_id));
+        let mut modifications = modifications;
+        if !crate::game::layers::drop_denied_keyword_grants(
+            self,
+            source_id,
+            &affected,
+            &mut modifications,
+        ) {
+            return None;
+        }
         self.transient_effect_begins(
             source_id,
             controller,
@@ -60442,6 +60484,7 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,
@@ -81508,6 +81551,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             enter_tapped: false,
             enters_attacking: false,
             enter_with_counters: vec![],
+            card_entry_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
             constraint: None,

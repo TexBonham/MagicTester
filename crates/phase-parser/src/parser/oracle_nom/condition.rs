@@ -751,6 +751,7 @@ fn parse_remaining_state_presence_conditions_tail(
         parse_no_cards_in_your_zone,
         parse_no_cards_in_that_graveyard,
         parse_card_exiled_with_source_condition,
+        parse_card_exiled_with_source_is_type_condition,
         // CR 205.2a + CR 607.2a: "all cards exiled with ~ share a <quality>" —
         // anchored on the literal "all cards exiled with " head, disjoint from
         // every other arm in this group.
@@ -11680,6 +11681,32 @@ fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, Stat
     ))
 }
 
+/// CR 607.2a + CR 109.2a: "a card exiled with [source] is a <type> card" (Duplicant) — the
+/// linked-exile pool holds a card of that type.
+fn parse_card_exiled_with_source_is_type_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = preceded(
+        tag("a card exiled with "),
+        parse_exiled_with_source_self_ref,
+    )
+    .parse(input)?;
+    let (rest, type_text) = delimited(
+        (tag(" is "), alt((tag("an "), tag("a ")))),
+        take_until(" card"),
+        tag(" card"),
+    )
+    .parse(rest)?;
+    let card_types = parse_zone_card_type_text(type_text);
+    if card_types.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::CardsExiledBySource { card_types }, 1),
+    ))
+}
+
 /// CR 205.2a + CR 607.2a + CR 603.4: "all cards exiled with [source] share a
 /// <quality>" — a universal shared-characteristic gate over the source's
 /// linked-exile pool (All Good Things...: "If all cards exiled with this Saga
@@ -13755,6 +13782,35 @@ pub fn parse_you_search_library_this_way_condition(
             },
         },
     )
+    .parse(input)
+}
+
+/// CR 701.23a + CR 608.2c: Parse "they search their library this way": the same guard after a
+/// search by one named player ("Target player searches their library and/or graveyard for …").
+/// The chain's performed-action snapshot holds only what its own earlier instructions did, so the
+/// player who searched is the one that the instruction named, whoever that is.
+pub fn parse_they_search_library_this_way_condition(
+    input: &str,
+) -> OracleResult<'_, AbilityCondition> {
+    map(
+        crate::parser::oracle_quantity::parse_they_action_this_way,
+        |action| AbilityCondition::ScopedPlayerMatches {
+            filter: PlayerFilter::PerformedActionThisWay {
+                relation: PlayerRelation::All,
+                action,
+            },
+        },
+    )
+    .parse(input)
+}
+
+/// The guard of a conditional shuffle, whoever searched: the controller or the
+/// player that the search names.
+pub fn parse_search_library_this_way_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
+    alt((
+        parse_you_search_library_this_way_condition,
+        parse_they_search_library_this_way_condition,
+    ))
     .parse(input)
 }
 
@@ -28599,6 +28655,31 @@ mod tests {
         ] {
             assert!(
                 parse_you_search_library_this_way_condition(text).is_err(),
+                "{text}"
+            );
+        }
+        // A named player's search has its own guard, for "they" alone.
+        let they = parse_search_library_this_way_condition("they search their library this way");
+        assert_eq!(
+            they.unwrap(),
+            (
+                "",
+                AbilityCondition::ScopedPlayerMatches {
+                    filter: PlayerFilter::PerformedActionThisWay {
+                        relation: PlayerRelation::All,
+                        action: PlayerActionKind::SearchedLibrary,
+                    },
+                }
+            )
+        );
+        for text in [
+            "they search your library this way",
+            "they searched their library this way",
+            "they search their graveyard this way",
+            "an opponent searches their library this way",
+        ] {
+            assert!(
+                parse_search_library_this_way_condition(text).is_err(),
                 "{text}"
             );
         }

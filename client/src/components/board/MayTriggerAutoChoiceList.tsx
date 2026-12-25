@@ -4,6 +4,7 @@ import type { MayTriggerAutoChoiceSelector } from "../../adapter/types.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
+import { TOOL_BUTTON, type ToolLook } from "../table/tableTheme.ts";
 
 /**
  * CR 603.5: the viewer's stored "don't ask again" auto-choices for optional
@@ -15,7 +16,7 @@ import { PopoverMenu } from "../menu/PopoverMenu.tsx";
  * owns the state (redacted per-viewer in `may_trigger_auto_choices`), enforces
  * actor scoping on the write, and each remove echoes the stored selector verbatim.
  */
-export function MayTriggerAutoChoiceList() {
+export function MayTriggerAutoChoiceList({ look = "chip" }: { look?: ToolLook }) {
   const { t } = useTranslation(["game", "common"]);
   const choices = useGameStore((s) => s.gameState?.may_trigger_auto_choices) ?? [];
   const replacementChoices = useGameStore((s) => s.gameState?.replacement_auto_choices) ?? [];
@@ -30,6 +31,7 @@ export function MayTriggerAutoChoiceList() {
       ariaLabel={t("mayTriggerAutoChoice.listHeader")}
       variant="dialog"
       menuWidthPx={480}
+      panelClassName={look === "tool" ? "table-menu" : undefined}
       renderTrigger={({ ref, open, toggle }) => (
         <button
           ref={ref}
@@ -37,7 +39,7 @@ export function MayTriggerAutoChoiceList() {
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
+          className={look === "tool" ? `${TOOL_BUTTON} gap-1.5` : `pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
             open
               ? "bg-sky-400 text-black ring-sky-300"
               : "bg-sky-500/90 text-black ring-sky-300/80 hover:bg-sky-400"

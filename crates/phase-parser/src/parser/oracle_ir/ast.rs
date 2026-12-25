@@ -11,7 +11,7 @@ use crate::types::ability::{
     DoorLockOp, Duration, Effect, EffectScope, FaceDownProfile, ForceBlockAttackerRef,
     GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction, ManaSpendRestriction,
     ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool, PlayerFilter, PtStat, PtValue,
-    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
+    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint, SearchZoneChoice,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
     TargetFilter, ThisWayCause, TokenAttackDestination, UnloweredGuard,
 };
@@ -262,7 +262,10 @@ pub(crate) enum SearchZoneList {
     /// Two or more searchable zones, deduplicated in canonical order
     /// (Graveyard, Hand, Library) — "search your graveyard, hand, and/or
     /// library for …".
-    Zones(Vec<Zone>),
+    Zones {
+        zones: Vec<Zone>,
+        choice: SearchZoneChoice,
+    },
     /// A zone list the engine can't represent: a list leg outside the zone
     /// vocabulary ("library, graveyard, and/or outside the game"), or a zone
     /// that can't be searched. Searching only the readable zones would drop the
@@ -670,6 +673,22 @@ pub(crate) enum ContinuationAst {
         /// the Dig's all-top remainder split.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rest_library_position: Option<Box<LibraryPosition>>,
+    },
+    /// CR 614.1c + CR 122.6: "If that card has mana value 3 or less, it enters with three
+    /// additional +1/+1 counters on it" after a look whose kept card goes onto the battlefield
+    /// (Turntimber Symbiosis) — sets `conditional_enter_with_counters` on the preceding Dig.
+    KeptCardEntersWithCounters {
+        gate: TargetFilter,
+        counter_type: CounterType,
+        count: u32,
+    },
+    /// CR 608.2c: "[Each player] puts the cards they revealed this way into their hand and the
+    /// rest on the bottom of their library" after a look that only revealed its kept cards
+    /// (Explore the Vastlands) — sets their destination on the preceding Dig, and that of the
+    /// rest if the sentence names it.
+    KeptCardsDestination {
+        destination: Zone,
+        rest: Option<(Zone, DigRestOrder)>,
     },
     /// CR 701.20e + CR 608.2c: "Put up to N [filter] from among them onto the battlefield/into
     /// your hand" after Dig — patches the Dig's keep_count, filter, destination, and rest_destination.
@@ -1865,6 +1884,8 @@ pub(crate) enum SearchCreationImperativeAst {
         /// CR 701.23a: Zones searched. `[Library]` for ordinary tutors;
         /// `[Graveyard, Hand, Library]` for God-Pharaoh's-Gift-class cards.
         source_zones: Vec<Zone>,
+        /// CR 608.2d + CR 701.23a: Whether the searcher picks among them.
+        zone_choice: SearchZoneChoice,
     },
     SearchOutsideGame {
         filter: TargetFilter,

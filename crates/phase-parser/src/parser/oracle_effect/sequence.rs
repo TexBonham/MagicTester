@@ -5,12 +5,12 @@ use nom::character::complete::{anychar, multispace0, multispace1, one_of};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, not, opt, peek, recognize, rest, value, verify,
 };
-use nom::multi::{many_till, separated_list1};
+use nom::multi::{many1, many_till, separated_list1};
 use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::super::oracle_cost::parse_fixed_blight;
-use super::super::oracle_nom::bridge::nom_on_lower;
+use super::super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower};
 use super::super::oracle_nom::condition::parse_werent;
 use super::super::oracle_nom::duration::parse_duration;
 use super::super::oracle_nom::enters_under::{
@@ -41,9 +41,10 @@ use crate::types::ability::{
     CounterSourceRider, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Duration, Effect,
     EffectScope, ExcessRecipient, ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp,
     ForEachCategoryAction, LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope,
-    PermissionGrantee, PlayerFilter, PtValue, QuantityExpr, QuantityRef, RevealUntilDisposition,
-    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
-    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
+    PermissionGrantee, PlayerFilter, PrintedKind, PtValue, QuantityExpr, QuantityRef,
+    RevealUntilDisposition, SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink,
+    TargetChoiceTiming, TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter,
+    TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -186,7 +187,7 @@ fn is_search_result_reveal_clause(lower: &str) -> bool {
 
 pub(super) fn search_result_reveal_number(lower: &str) -> Option<AnaphorNumber> {
     all_consuming(delimited(
-        tag::<_, _, OracleError<'_>>("reveal "),
+        alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))),
         alt((
             value(
                 AnaphorNumber::Singular,
@@ -354,6 +355,17 @@ fn is_search_result_put_onto_battlefield_restatement(lower: &str) -> bool {
     parse_search_result_put_onto_battlefield_restatement(bare)
         .map(|(rest, _)| rest.trim().is_empty())
         .unwrap_or(false)
+}
+
+/// CR 701.23a + CR 608.2c: "put it into your hand", said again after a search
+/// whose own move already does that.
+fn is_search_result_put_into_hand_restatement(lower: &str) -> bool {
+    all_consuming(terminated(
+        parse_search_result_put_into_hand_restatement,
+        opt(tag(".")),
+    ))
+    .parse(strip_search_result_subject(lower.trim()))
+    .is_ok()
 }
 
 /// CR 608.2c: True when `before_lower` contains "draft a card from " followed by
@@ -1057,6 +1069,119 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
     )
 }
 
+/// CR 608.2c: may a "put the rest …" be carried ACROSS this clause to an earlier
+/// look? "The rest" are the looked-at cards that nobody took, so the look stays its
+/// antecedent as long as nothing in between puts forward cards of its own, which would
+/// have a rest of their own: a second look, a search, a mill, a choice from a zone, or a
+/// clause that wasn't read at all.
+///
+/// Like [`clause_preserves_reveal_population`], whose effects qualify here too, this is an
+/// allow-list: these act on the card that was taken, on a player, or on the revealed cards
+/// by a filter ("Put all non-Aura permanent cards revealed this way onto the battlefield").
+pub(super) fn clause_leaves_looked_at_rest(effect: &Effect) -> bool {
+    clause_preserves_reveal_population(effect)
+        || matches!(
+            effect,
+            Effect::LoseLife { .. }
+                | Effect::PutCounter { .. }
+                | Effect::Attach { .. }
+                | Effect::Transform { .. }
+                | Effect::Conjure { .. }
+                | Effect::ApplyPerpetual { .. }
+                | Effect::CastFromZone { .. }
+                | Effect::ChangeZone {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+                | Effect::ChangeZoneAll {
+                    target: TargetFilter::TrackedSetFiltered { .. } | TargetFilter::LastRevealed,
+                    ..
+                }
+        )
+}
+
+/// CR 608.2c + CR 701.20e: whether `look`, with the clauses that continue it applied, still
+/// has a rest that no instruction has named. Its choice has been read ("You may put a creature
+/// card from among them onto the battlefield"), or it is a public reveal whose cards later
+/// instructions pick out by a filter. A look with neither has no known rest: the unread or
+/// different instruction after it may have taken cards.
+pub(super) fn look_has_unnamed_rest(look: &Effect) -> bool {
+    let Effect::Dig {
+        keep_count,
+        keep_count_expr,
+        rest_destination: None,
+        ..
+    } = look
+    else {
+        return false;
+    };
+    keep_count.is_some_and(|keep| keep > 0)
+        || keep_count_expr.is_some()
+        || dig_needs_last_revealed_rest_sibling(look)
+}
+
+/// CR 608.2c: whether `look` chose cards ("may reveal … from among them") without saying where
+/// they go.
+pub(super) fn look_awaits_kept_destination(look: &Effect) -> bool {
+    matches!(
+        look,
+        Effect::Dig {
+            keep_count: Some(1..),
+            destination: None,
+            rest_destination: None,
+            reveal: true,
+            ..
+        }
+    )
+}
+
+/// CR 608.2c: "[Each player] puts the cards they revealed this way into their hand and the rest
+/// on the bottom of their library in a random order" (Explore the Vastlands) — the sentence that
+/// says where a look's revealed cards go, with the rest of the look if it names it.
+pub(super) fn parse_kept_cards_destination(lower: &str) -> Option<ContinuationAst> {
+    fn parse_sentence(input: &str) -> OracleResult<'_, (Zone, &str)> {
+        let (input, _) = opt(alt((
+            tag("each player "),
+            tag("that player "),
+            tag("they "),
+            tag("you "),
+        )))
+        .parse(input)?;
+        let (input, _) = alt((tag("puts "), tag("put "))).parse(input)?;
+        let (input, _) = alt((
+            value(
+                (),
+                (
+                    tag("the cards "),
+                    alt((tag("they"), tag("you"))),
+                    tag(" revealed this way"),
+                ),
+            ),
+            value(
+                (),
+                alt((tag("the revealed cards"), tag("the revealed card"))),
+            ),
+        ))
+        .parse(input)?;
+        let (input, destination) = parse_choice_partition_destination(input)?;
+        Ok((input, (destination, input)))
+    }
+    let (_, (destination, tail)) = parse_sentence(lower.trim()).ok()?;
+    let tail = tail.trim_end_matches('.').trim();
+    let rest = if tail.is_empty() {
+        None
+    } else {
+        // Only a rest clause may follow, and "on top" has no carrier here.
+        peek(parse_rest_anaphor).parse(tail).ok()?;
+        let (zone, order, position) = parse_of_them_rest_destination(tail)?;
+        if position.as_deref() == Some(&LibraryPosition::Top) {
+            return None;
+        }
+        Some((zone, order))
+    };
+    Some(ContinuationAst::KeptCardsDestination { destination, rest })
+}
+
 /// CR 608.2c: The destination a "revealed this way" remainder clause states
 /// ("the other cards revealed this way", or "all cards revealed this way that
 /// weren't put <zone>"), read through the shared partition-destination grammar
@@ -1116,8 +1241,9 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
     ))
 }
 
-/// Whole-line dig continuation "put the rest on the bottom of <owner's> library
-/// [in a random order | in any order]" following a `Dig` or `ChooseFromZone`.
+/// Whole-line dig continuation "put the rest [of the cards] on the bottom [of
+/// <owner's> library] [in a random order | in any order]" following a `Dig` or
+/// `ChooseFromZone`.
 ///
 /// CR 400.5 + CR 608.2c: "in a random order" is an instruction distinct from
 /// the player-chosen ordering in "in any order".
@@ -1128,10 +1254,15 @@ fn parse_revealed_not_put_remainder(input: &str) -> OracleResult<'_, RevealedNot
 /// random order" / "... of that library in a random order").
 fn parse_put_rest_on_bottom_line(input: &str) -> OracleResult<'_, DigRestOrder> {
     let (input, _) = (
-        tag("put the rest on the bottom of "),
-        alt((
-            value((), tag("that library")),
-            value((), (parse_partition_owner_possessive, tag("library"))),
+        tag("put the rest"),
+        opt(alt((tag(" of the cards"), tag(" of those cards")))),
+        tag(" on the bottom"),
+        opt(preceded(
+            tag(" of "),
+            alt((
+                value((), tag("that library")),
+                value((), (parse_partition_owner_possessive, tag("library"))),
+            )),
         )),
     )
         .parse(input)?;
@@ -1927,7 +2058,9 @@ fn parse_exile_looked_at_card(lower: &str) -> Option<bool> {
 /// selects exactly that many of the N looked-at cards. Returns the number
 /// alongside the counter riders. The "face down" suffix is the
 /// CR 406.3 hidden-information marker required by this class; pure-peek Digs
-/// (Delver of Secrets — no exile clause) never reach this recognizer.
+/// (Delver of Secrets — no exile clause) never reach this recognizer. "Of them"
+/// may be left out: "exile one face down" (Clone Shell; Vivien, Champion of the
+/// Wilds) can only mean one of the cards just looked at.
 ///
 /// CR 122.1: An optional counter rider ("... face down with a hatching counter
 /// on it", The Dragon-Kami Reborn) may follow "face down". `Some(entries)`
@@ -1941,12 +2074,14 @@ fn parse_exile_n_of_them_face_down(lower: &str) -> Option<(u32, Vec<(CounterType
     // CR 701.20e + CR 406.3: "exile <number> of them|those cards face down" — the number
     // axis is the shared `parse_number` ("one" for Gonti, "two" for Black Cat), never
     // a per-count tag. Zero is not an exile instruction.
-    let (rest, (_, count, _, _, _, _)) = (
+    let (rest, (_, count, _, _)) = (
         tag::<_, _, OracleError<'_>>("exile "),
         verify(nom_primitives::parse_number, |n: &u32| *n >= 1),
-        multispace1,
-        tag("of "),
-        alt((tag("them"), tag("those cards"))),
+        opt((
+            multispace1,
+            tag("of "),
+            alt((tag("them"), tag("those cards"))),
+        )),
         multispace1,
     )
         .parse(trimmed)
@@ -2553,7 +2688,8 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                 || reveal_hand_continues_with_conjugated_verb(
                                     &before_lower,
                                     remainder_trimmed,
-                                ))
+                                )
+                                || look_continues_with_keep(&before_lower, remainder_trimmed))
                         {
                             push_clause_chunk(&mut chunks, before_and, Some(ClauseBoundary::Comma));
                             current.clear();
@@ -4039,6 +4175,20 @@ fn starts_attach_equipment_was_attached_clause(text: &str) -> bool {
 fn current_ends_with_bare_and(current: &str) -> bool {
     // allow-noncombinator: terminal suffix probe on incremental chunk buffer during char scan, not parsing dispatch.
     current.ends_with(" and ")
+}
+
+/// CR 608.2c: "Each player looks at the top five cards of their library and may
+/// reveal a land card … from among them" (Explore the Vastlands) — the look and
+/// what may be taken from it are two instructions with one subject, so the keep is
+/// cut off and continues the look like "You may reveal …" in a sentence of its own.
+fn look_continues_with_keep(before_lower: &str, remainder: &str) -> bool {
+    fn parse_library_look(input: &str) -> OracleResult<'_, ()> {
+        value((), (tag("look"), opt(tag("s")), tag(" at the top "))).parse(input)
+    }
+    let remainder = remainder.to_ascii_lowercase();
+    let keep = preceded(peek(tag("may ")), parse_dig_keep_lead).parse(remainder.as_str());
+    nom_primitives::scan_at_word_boundaries(before_lower, parse_library_look).is_some()
+        && keep.is_ok_and(|(kept, _)| nom_primitives::scan_contains(kept, "from among them"))
 }
 
 /// Restricted clause-start check for bare " and " splitting (not after comma).
@@ -6199,6 +6349,20 @@ pub(super) fn dig_patch_represents_from_among(
     enters_under.is_none() && face_down_profile.is_none()
 }
 
+/// The look that a clause completing its keep refers to: the latest `Dig`.
+fn bound_look<'a>(
+    defs: &'a mut [AbilityDefinition],
+    env: &super::assembly::AssemblyEnv,
+) -> Option<&'a mut Effect> {
+    let index = env.resolve(
+        defs,
+        super::assembly::AntecedentSelector::LastWithRole(super::assembly::AntecedentRole::DigLook),
+        None,
+        super::assembly::OnMiss::Ignore,
+    )?;
+    Some(&mut *defs[index].effect)
+}
+
 /// Apply a clause's continuation to the defs built so far. `gated_by` is the
 /// condition of the clause that owns the continuation text — the
 /// conditional-second-keep fence reads only its presence.
@@ -6804,7 +6968,7 @@ pub(super) fn apply_clause_continuation(
                 if !reorder_all && dig_needs_last_revealed_rest_sibling(&defs[bound_index].effect) {
                     let library_position =
                         (destination == Zone::Library).then_some(LibraryPosition::Bottom);
-                    defs.push(AbilityDefinition::new(
+                    let mut rest = AbilityDefinition::new(
                         kind,
                         Effect::ChangeZoneAll {
                             actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -6822,7 +6986,13 @@ pub(super) fn apply_clause_continuation(
                             random_order: matches!(rest_order, DigRestOrder::Random),
                             host_restriction: None,
                         },
-                    ));
+                    );
+                    // An instruction in between may be optional ("You may cast a spell … from
+                    // among cards revealed this way"). The rest goes away without it too.
+                    if bound_index + 1 < defs.len() {
+                        rest.sub_link = SubAbilityLink::SequentialSibling;
+                    }
+                    defs.push(rest);
                     return;
                 }
                 // CR 401.4 + CR 701.20e: "put the rest on top" is the degenerate
@@ -6876,6 +7046,66 @@ pub(super) fn apply_clause_continuation(
                     }
                 }
             }
+        }
+        // CR 614.1c + CR 122.6: the counters ride the entry of the kept card. They
+        // belong to a single keep that goes onto the battlefield; any other look has
+        // no carrier for them, so the rider stays an explicit gap.
+        ContinuationAst::KeptCardEntersWithCounters {
+            gate,
+            counter_type,
+            count,
+        } => {
+            let look = bound_look(defs, env);
+            if let Some(Effect::Dig {
+                destination: Some(Zone::Battlefield),
+                conditional_enter_with_counters,
+                second_keep: None,
+                ..
+            }) = look
+            {
+                conditional_enter_with_counters.push((
+                    gate,
+                    counter_type,
+                    QuantityExpr::Fixed {
+                        value: count as i32,
+                    },
+                ));
+            } else {
+                defs.push(AbilityDefinition::new(
+                    kind,
+                    Effect::unimplemented(
+                        "kept_card_entry_counters",
+                        "it enters with additional counters on it",
+                    ),
+                ));
+            }
+        }
+        // CR 608.2c: the sentence completes a keep that only revealed its cards
+        // (`look_awaits_kept_destination` is checked where it is recognized).
+        ContinuationAst::KeptCardsDestination { destination, rest } => {
+            let Some(Effect::Dig {
+                destination: kept_destination,
+                keep_count,
+                rest_destination,
+                rest_remainder,
+                rest_split_top_count,
+                rest_order,
+                ..
+            }) = bound_look(defs, env)
+            else {
+                return;
+            };
+            *kept_destination = Some(destination);
+            if let Some((zone, order)) = rest {
+                *rest_destination = Some(zone);
+                *rest_order = order;
+            }
+            *rest_remainder = declared_selection_remainder(
+                *kept_destination,
+                *keep_count,
+                *rest_destination,
+                rest_split_top_count.is_some(),
+            );
         }
         // CR 701.20a + CR 701.20e + CR 608.2c: the remainder named separately
         // from the reveal that produced it (Reviving Vapors' trailing "Put all
@@ -7147,6 +7377,7 @@ pub(super) fn apply_clause_continuation(
                                 enters_attacking: false,
                                 source: DigSource::PriorLook,
                                 enter_with_counters: vec![],
+                                conditional_enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
                             },
@@ -7175,6 +7406,7 @@ pub(super) fn apply_clause_continuation(
                                 enters_attacking,
                                 source: DigSource::PriorLook,
                                 enter_with_counters,
+                                conditional_enter_with_counters: vec![],
                                 second_keep: None,
                                 constraint: None,
                             },
@@ -7401,6 +7633,14 @@ pub(super) fn apply_clause_continuation(
                 // `resolve_all` would default to scanning the battlefield and move
                 // nothing.
                 let mill_destination = *mill_destination;
+                // The milled-set selection can't hold "one of each kind" (Sludge
+                // Titan): it takes one card of either, never more than printed.
+                let (quantity, budget) = match budget {
+                    Some(ChooseFromZoneConstraint::MatchEachFilter { .. }) => {
+                        (PutCount::up(1), None)
+                    }
+                    budget => (quantity, budget),
+                };
                 // CR 608.2d: the milled-set selection has no budget carrier.
                 if budget.is_some() {
                     defs.push(AbilityDefinition::new(
@@ -8680,10 +8920,10 @@ pub(super) const BUDGETED_KEEP_UNSUPPORTED_SHAPE: &str = "dig_budgeted_keep_unsu
 /// CR 608.2d + CR 107.1c: whether a Dig's keep fields (`constraint`, `up_to`,
 /// `keep_count`) carry a whole-set budget on a keep that does not always have
 /// a legal choice, or that the Dig resolver would settle without the choice
-/// the budget is validated at. Accepted: an "or less" budget on an up-to keep
-/// of a literal count above zero ("up to N", "any number"), where the empty
-/// set is always legal. Evaluated on the final fields of the lowered Dig,
-/// wherever a clause rewrites its keep.
+/// the budget is validated at. Accepted: an "or less" budget, or one card for
+/// each printed description, on an up-to keep of a literal count above zero
+/// ("up to N", "any number"), where the empty set is always legal. Evaluated on
+/// the final fields of the lowered Dig, wherever a clause rewrites its keep.
 pub(super) fn unsupported_budgeted_keep(
     constraint: Option<&ChooseFromZoneConstraint>,
     up_to: bool,
@@ -8696,7 +8936,10 @@ pub(super) fn unsupported_budgeted_keep(
         ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
             ..
-        } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
+        }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. } => {
+            !(up_to && keep_count.is_some_and(|keep| keep > 0))
+        }
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => true,
@@ -8935,6 +9178,9 @@ pub(super) fn continuation_absorbs_current(
         // rider is always absorbed into that effect (never a standalone effect).
         ContinuationAst::ExcessDamageToController { .. } => true,
         ContinuationAst::PutRest { .. } => true,
+        // Recognition was gated on a preceding look; both only complete its keep.
+        ContinuationAst::KeptCardEntersWithCounters { .. }
+        | ContinuationAst::KeptCardsDestination { .. } => true,
         // CR 701.20a + CR 701.20e: recognition is gated on a preceding reveal
         // instruction, and lowering appends the explicit `LastRevealed`
         // complement move as its own instruction.
@@ -9138,6 +9384,56 @@ fn parse_dig_from_among_filter<'a>(
     }
 }
 
+/// CR 608.2d: "a land card and/or an instant or sorcery card", "an Angel card, a
+/// Demon card, and/or a Dragon card" — two or more descriptions, each with its own
+/// article and the last joined by "and/or". One card of each may be taken, so the
+/// descriptions become one filter each, returned with its words. "An Aura or
+/// Equipment card" is a single description, and a part that isn't read as a card
+/// filter refuses the list.
+fn parse_one_card_of_each_kind<'a>(
+    text: &'a str,
+    ctx: &mut ParseContext,
+) -> Option<Vec<(&'a str, TargetFilter)>> {
+    /// Where a description ends; `true` for the "and/or" before the last one.
+    fn parse_separator(input: &str) -> OracleResult<'_, bool> {
+        terminated(
+            alt((
+                value(true, tag(", and/or ")),
+                value(true, tag(" and/or ")),
+                value(false, tag(", ")),
+            )),
+            peek(nom_primitives::parse_article),
+        )
+        .parse(input)
+    }
+    fn parse_description(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            nom_primitives::parse_article,
+            recognize(many_till(
+                anychar,
+                peek(alt((value((), parse_separator), value((), eof)))),
+            )),
+        )
+        .parse(input)
+    }
+    let (_, (first, more)) = all_consuming(pair(
+        parse_description,
+        many1(pair(parse_separator, parse_description)),
+    ))
+    .parse(text)
+    .ok()?;
+    if !more.last().is_some_and(|(is_last, _)| *is_last) {
+        return None;
+    }
+    std::iter::once(first)
+        .chain(more.into_iter().map(|(_, description)| description))
+        .map(|description| {
+            let (filter, rest) = parse_dig_from_among_filter(description, ctx);
+            (rest.trim().is_empty() && filter != TargetFilter::Any).then_some((description, filter))
+        })
+        .collect()
+}
+
 pub(super) const UNREADABLE_DIG_FILTER: &str = "dig_from_among_filter";
 
 pub(super) fn unreadable_dig_filter(fragment: String) -> Effect {
@@ -9168,9 +9464,11 @@ enum DigKeepVerb {
 
 /// "[you may] put/return/reveal/exile " heading a dig keep clause. The
 /// optional "you may " is returned so each keep form decides what it means.
+/// "May " alone continues the subject of the look ("Each player looks at … and
+/// may reveal …").
 fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVerb)> {
     (
-        opt(tag("you may ")),
+        opt(alt((tag("you may "), tag("may ")))),
         alt((
             value(DigKeepVerb::Put, tag("put ")),
             value(DigKeepVerb::Return, tag("return ")),
@@ -9213,6 +9511,7 @@ pub(super) fn parse_dig_from_among(
     // CR 202.3 + CR 107.3i: Strip a trailing "where X is <expression>" defining
     // clause before destination/count/filter parsing. `where_x_expression`
     // (when present) is applied to the parsed filter at the end.
+    let sentence = (original.len() == lower.len()).then(|| TextPair::new(original, lower));
     let (lower, where_x_expression) = if original.len() == lower.len() {
         let (stripped, where_x) = strip_trailing_where_x(TextPair::new(original, lower));
         (stripped.lower, where_x)
@@ -9447,18 +9746,47 @@ pub(super) fn parse_dig_from_among(
             (PutCount::up(1), after_put)
         };
 
-        // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
-        let (filter, rest) = parse_dig_from_among_filter(filter_text, ctx);
-        // CR 608.2d + CR 202.3: a whole-set budget on the kept cards follows
-        // the per-card filter ("nonland permanent cards with total mana value
-        // 4 or less"). Its shape is validated where it is bound
-        // (`unsupported_budgeted_keep`).
-        let (rest, constraint) = opt(preceded(
-            multispace0,
-            super::search::parse_fixed_total_mana_value_budget,
-        ))
-        .parse(rest)
-        .unwrap_or((rest, None));
+        let (quantity, filter, rest, constraint) =
+            if let Some(kinds) = parse_one_card_of_each_kind(after_put, ctx) {
+                // The player is shown the words as printed ("Angel card").
+                let printed = |words: &str| {
+                    let Some(sentence) = &sentence else {
+                        return words.to_owned();
+                    };
+                    let start = nom::Offset::offset(sentence.lower, words);
+                    let words = sentence.slice(start, start + words.len());
+                    words.original.to_owned()
+                };
+                let kinds: Vec<_> = kinds
+                    .into_iter()
+                    .map(|(words, filter)| PrintedKind {
+                        filter,
+                        words: printed(words),
+                    })
+                    .collect();
+                (
+                    PutCount::up(kinds.len() as u32),
+                    TargetFilter::Or {
+                        filters: kinds.iter().map(|kind| kind.filter.clone()).collect(),
+                    },
+                    "",
+                    Some(ChooseFromZoneConstraint::MatchEachFilter { kinds }),
+                )
+            } else {
+                // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
+                let (filter, rest) = parse_dig_from_among_filter(filter_text, ctx);
+                // CR 608.2d + CR 202.3: a whole-set budget on the kept cards follows
+                // the per-card filter ("nonland permanent cards with total mana value
+                // 4 or less"). Its shape is validated where it is bound
+                // (`unsupported_budgeted_keep`).
+                let (rest, constraint) = opt(preceded(
+                    multispace0,
+                    super::search::parse_fixed_total_mana_value_budget,
+                ))
+                .parse(rest)
+                .unwrap_or((rest, None));
+                (quantity, filter, rest, constraint)
+            };
         if !rest
             .trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.')
             .is_empty()
@@ -10641,6 +10969,42 @@ fn parse_moved_object_entry_counters_continuation(lower: &str) -> Option<Continu
     })
 }
 
+/// CR 202.3 + CR 614.1c + CR 122.6: "if that card has mana value <N or less>, it
+/// enters with <N> additional +1/+1 counters on it", in either order: the gate as a
+/// filter on the card, and the counters. The gate asks about the card that an earlier
+/// instruction selects, so only a present-tense reading of that card is accepted.
+fn parse_kept_card_entry_counters(sentence: &str) -> Option<(TargetFilter, CounterType, u32)> {
+    use super::conditions::{
+        strip_mana_value_conditional, strip_routed_leading_general_conditional,
+    };
+
+    let (condition, rider) = match strip_mana_value_conditional(sentence) {
+        (Some(condition), rider) => (condition, rider),
+        (None, _) => {
+            let (leading, rider) =
+                strip_routed_leading_general_conditional(sentence, &mut ParseContext::default());
+            (leading?.0, rider)
+        }
+    };
+    let AbilityCondition::TargetMatchesFilter {
+        filter,
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    } = condition
+    else {
+        return None;
+    };
+    let (counter_type, count) = nom_parse_lower(&rider.trim().to_lowercase(), |input| {
+        all_consuming(terminated(
+            super::parse_single_moved_object_enters_with_counters,
+            opt(tag(".")),
+        ))
+        .parse(input)
+    })?;
+    Some((filter, counter_type, count))
+}
+
 /// CR 614.12: returns true when `sentence` is a moved-object type-conditional
 /// enters-modifier clause — a leading "if that card is a/an <type>" (or
 /// "it's/it is a/an <type>") gating an "enters tapped and attacking" tail
@@ -10676,7 +11040,7 @@ pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
 /// `is_moved_object_enters_modifier_clause`: it keys on the entry-this-way
 /// condition AND a "counter" payoff tail so it drops only the represented clause.
 ///
-/// CLAUSE VOICES accepted (all four are represented by the same typed slot):
+/// CLAUSE VOICES accepted (all are represented by the same typed slot):
 ///   * active — "If you put an artifact onto the battlefield this way, put two
 ///     +1/+1 counters on it" (Oviya, Automech Artisan);
 ///   * present-tense typed — "If a Hero enters this way, it enters with two
@@ -10687,7 +11051,10 @@ pub(crate) fn is_moved_object_enters_modifier_clause(sentence: &str) -> bool {
 ///     creature" / "If it's an artifact, it enters with an additional +1/+1
 ///     counter on it" (What Must Be Done), represented once
 ///     `parse_effect_chain_ir_body` converts its `if it's a <type>` gate to the
-///     entry-this-way gate after a battlefield move.
+///     entry-this-way gate after a battlefield move;
+///   * by the card's mana value — "If that card has mana value 3 or less, it enters
+///     with three additional +1/+1 counters on it" (Turntimber Symbiosis),
+///     represented by `Effect::Dig.conditional_enter_with_counters`.
 ///
 /// CONDITIONAL VOICE is deliberately held at `if ` only, POLARITY at affirmative
 /// only, and the SUBJECT at typed-filter-carrying only — all three are enforced by
@@ -10713,6 +11080,7 @@ pub(crate) fn is_moved_object_entry_this_way_counters_clause(sentence: &str) -> 
         return nom_primitives::scan_contains(body, "counter");
     }
     is_anaphoric_entry_counters_clause(sentence)
+        || parse_kept_card_entry_counters(sentence).is_some()
 }
 
 /// CR 614.1c + CR 614.12: the anaphoric voices of the entry-counter rider — "It
@@ -10880,7 +11248,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
     text: &str,
     previous_effect: &Effect,
     ctx: &mut ParseContext,
-    previous_is_search_destination_exile: bool,
+    previous_is_search_destination: bool,
 ) -> Option<ContinuationAst> {
     let lower = text.to_lowercase();
     let face_down_profile_spec =
@@ -11262,6 +11630,17 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 rest_order: remainder.rest_order,
                 complement_of_put: Some(remainder.excluded),
                 rest_library_position: None,
+            })
+        }
+        // CR 614.1c + CR 122.6: "If that card has mana value 3 or less, it enters with
+        // three additional +1/+1 counters on it" after a look (Turntimber Symbiosis).
+        Effect::Dig { .. }
+            if let Some((gate, counter_type, count)) = parse_kept_card_entry_counters(&lower) =>
+        {
+            Some(ContinuationAst::KeptCardEntersWithCounters {
+                gate,
+                counter_type,
+                count,
             })
         }
         // CR 608.2c + CR 701.20e: "[then] [you may] exile <count> [<filter>] from
@@ -11686,7 +12065,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             destination: Zone::Exile,
             ..
         } if (matches!(origin, Some(Zone::Library))
-            || (origin.is_none() && previous_is_search_destination_exile))
+            || (origin.is_none() && previous_is_search_destination))
             && parse_exile_search_result_clause(&lower) == Some(true) =>
         {
             Some(ContinuationAst::ExileSearchResultFaceDown)
@@ -11696,8 +12075,20 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             destination: Zone::Exile,
             ..
         } if (matches!(origin, Some(Zone::Library))
-            || (origin.is_none() && previous_is_search_destination_exile))
+            || (origin.is_none() && previous_is_search_destination))
             && parse_exile_search_result_clause(&lower) == Some(false) =>
+        {
+            Some(ContinuationAst::SearchResultClauseHandled)
+        }
+        // CR 701.23a + CR 608.2c: a search of several zones ("your library and/or
+        // graveyard") moves what it finds with `origin: None`. ", and put it into
+        // your hand" after it is that same move, not a second one.
+        Effect::ChangeZone {
+            origin: None,
+            destination: Zone::Hand,
+            ..
+        } if previous_is_search_destination
+            && is_search_result_put_into_hand_restatement(&lower) =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }
@@ -12499,19 +12890,10 @@ fn parse_keyword_list(input: &str) -> nom::IResult<&str, Vec<Keyword>, OracleErr
         ))
         .parse(i)
     };
-    // A single keyword: name → `Keyword`. `parse_keyword_name` only matches
-    // evergreen-vocabulary words, so the `FromStr` parse below cannot fail.
-    let one_keyword = |i| -> nom::IResult<&str, Keyword, OracleError<'_>> {
-        let (rest, name) = parse_keyword_name(i)?;
-        let keyword: Keyword = name
-            .parse()
-            .map_err(|_| nom::Err::Error(nom::error::Error::new(i, nom::error::ErrorKind::Fail)))?;
-        Ok((rest, keyword))
-    };
-    let (mut rest, first) = one_keyword(input)?;
+    let (mut rest, first) = nom_primitives::parse_named_keyword(input)?;
     let mut keywords = vec![first];
     while let Ok((after_sep, ())) = separator(rest) {
-        let Ok((after_kw, keyword)) = one_keyword(after_sep) else {
+        let Ok((after_kw, keyword)) = nom_primitives::parse_named_keyword(after_sep) else {
             break;
         };
         keywords.push(keyword);
@@ -12972,8 +13354,12 @@ mod tests {
                 )));
             }
         }
+        // A named player who searches "reveals it" (Auditore Ambush).
+        assert!(is_search_result_reveal_clause("reveals it"));
+        assert!(is_search_result_reveal_clause("reveals them."));
         for text in [
             "reveal a creature card",
+            "each player reveals it",
             "reveal it and gain 2 life",
             "reveal it..",
             "reveal that card if you control a creature",
@@ -15917,20 +16303,232 @@ mod tests {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         }
     }
 
-    /// CR 608.2d + CR 107.1c: only an "or less" budget on an up-to keep of a
-    /// literal count above zero is enforceable (the empty set is always legal);
-    /// every other budgeted keep shape is refused, and a keep without a budget
-    /// is never refused.
+    /// CR 608.2d: each description with its own article is one card that may be taken. A
+    /// single description, "or" without "and", a list whose last separator is a comma, and
+    /// a list with an unreadable part are not such a list.
+    #[test]
+    fn one_card_of_each_kind_reads_lists_with_their_own_articles() {
+        let mut ctx = ParseContext::default();
+        for (text, kinds) in [
+            ("a creature card and/or a land card", 2),
+            ("a land card and/or an instant or sorcery card", 2),
+            ("an angel card, a demon card, and/or a dragon card", 3),
+            (
+                "a cleric card, a rogue card, a warrior card, and/or a wizard card",
+                4,
+            ),
+        ] {
+            let filters = parse_one_card_of_each_kind(text, &mut ctx)
+                .unwrap_or_else(|| panic!("{text}: a list of kinds"));
+            assert_eq!(filters.len(), kinds, "{text}: {filters:?}");
+        }
+        for text in [
+            "a creature card",
+            "an aura or equipment card",
+            "a creature and/or land card",
+            "any number of creature and/or land cards",
+            "a creature card or a land card",
+            "an angel card, a demon card, a dragon card",
+            "a creature card and/or a blorble that isn't a card",
+        ] {
+            assert_eq!(parse_one_card_of_each_kind(text, &mut ctx), None, "{text}");
+        }
+        // An alternative inside one description stays one filter.
+        let kinds =
+            parse_one_card_of_each_kind("a land card and/or an instant or sorcery card", &mut ctx)
+                .expect("a list of kinds");
+        assert_eq!(kinds[0].0, "land card");
+        assert_eq!(kinds[1].0, "instant or sorcery card");
+        assert!(
+            matches!(&kinds[1].1, TargetFilter::Or { filters } if filters.len() == 2),
+            "{kinds:?}"
+        );
+    }
+
+    /// CR 202.3 + CR 614.1c: the counters of the card taken from the library, gated by its
+    /// mana value, for both names of the card and either comparison. A gate on another object,
+    /// a past-tense gate and a rider that says more are other instructions.
+    #[test]
+    fn kept_card_entry_counters_read_the_mana_value_gate() {
+        for (text, comparator, bound, counters) in [
+            (
+                "If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it.",
+                Comparator::LE,
+                3,
+                3,
+            ),
+            (
+                "If it has mana value 5 or greater, it enters with an additional +1/+1 counter on it",
+                Comparator::GE,
+                5,
+                1,
+            ),
+        ] {
+            let (filter, counter_type, count) = parse_kept_card_entry_counters(text)
+                .unwrap_or_else(|| panic!("{text}: gated entry counters"));
+            assert_eq!((counter_type, count), (CounterType::Plus1Plus1, counters));
+            let TargetFilter::Typed(TypedFilter { properties, .. }) = &filter else {
+                panic!("{text}: {filter:?}");
+            };
+            assert_eq!(
+                properties,
+                &vec![FilterProp::Cmc {
+                    comparator,
+                    value: QuantityExpr::Fixed { value: bound },
+                }],
+                "{text}"
+            );
+        }
+        for text in [
+            "It enters with three additional +1/+1 counters on it.",
+            "If you control a creature, it enters with three additional +1/+1 counters on it.",
+            "If that card had mana value 3 or less, it enters with three additional +1/+1 counters on it.",
+            "If that card has mana value 3 or less, you gain 3 life.",
+            "If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it and gains haste.",
+        ] {
+            assert_eq!(parse_kept_card_entry_counters(text), None, "{text}");
+        }
+    }
+
+    /// CR 608.2c: the sentence that says where the revealed cards go, with and without the
+    /// rest. Cards that were not revealed by the look, a rest on top, and further words are
+    /// other instructions.
+    #[test]
+    fn kept_cards_destination_reads_the_sentence_after_the_reveal() {
+        for (text, destination, rest) in [
+            (
+                "each player puts the cards they revealed this way into their hand and the rest on the bottom of their library in a random order",
+                Zone::Hand,
+                Some((Zone::Library, DigRestOrder::Random)),
+            ),
+            (
+                "put the revealed cards into your hand and the rest into your graveyard.",
+                Zone::Hand,
+                Some((Zone::Graveyard, DigRestOrder::Preserve)),
+            ),
+            ("put the revealed cards into your hand", Zone::Hand, None),
+            ("put the revealed card into your hand.", Zone::Hand, None),
+        ] {
+            assert_eq!(
+                parse_kept_cards_destination(text),
+                Some(ContinuationAst::KeptCardsDestination { destination, rest }),
+                "{text}"
+            );
+        }
+        for text in [
+            "put those cards into your hand",
+            "put the revealed cards into your hand and the rest on top of your library in any order",
+            "put the revealed cards into your hand and shuffle",
+            "put the exiled cards into your hand",
+        ] {
+            assert_eq!(parse_kept_cards_destination(text), None, "{text}");
+        }
+    }
+
+    /// CR 608.2c: only a look at library cards followed by what may be taken "from among
+    /// them" is cut before the bare "and may …".
+    #[test]
+    fn a_look_is_cut_before_what_may_be_taken_from_it() {
+        let look = "each player looks at the top five cards of their library and ";
+        assert!(look_continues_with_keep(
+            look,
+            "may reveal a land card and/or an instant or sorcery card from among them"
+        ));
+        assert!(!look_continues_with_keep(look, "may reveal it"));
+        assert!(!look_continues_with_keep(
+            look,
+            "put one of them into their hand"
+        ));
+        assert!(!look_continues_with_keep(
+            "each player discards a card and ",
+            "may reveal a land card from among them"
+        ));
+    }
+
+    /// CR 608.2c: "the rest" reaches back over clauses about the taken card, a player, or a
+    /// filtered part of the revealed cards. A clause with cards of its own, or one that was
+    /// not read, ends the search.
+    #[test]
+    fn clauses_that_leave_the_looked_at_rest() {
+        let effects = |text: &str| {
+            let def = crate::parser::oracle_effect::parse_effect_chain(text, AbilityKind::Spell);
+            *def.effect
+        };
+        for text in [
+            "You gain 3 life.",
+            "You lose 3 life.",
+            "Put a +1/+1 counter on target creature.",
+        ] {
+            let effect = effects(text);
+            assert!(clause_leaves_looked_at_rest(&effect), "{text}: {effect:?}");
+        }
+        for text in [
+            "Draw a card.",
+            "Mill three cards.",
+            "Look at the top three cards of your library.",
+            "Search your library for a card, then shuffle.",
+        ] {
+            let effect = effects(text);
+            assert!(!clause_leaves_looked_at_rest(&effect), "{text}: {effect:?}");
+        }
+        assert!(!clause_leaves_looked_at_rest(&Effect::unimplemented(
+            "test", "unread"
+        )));
+    }
+
+    /// CR 608.2c + CR 701.20e: a look has an unnamed rest once its choice is known, and none
+    /// before that or after an instruction has named it.
+    #[test]
+    fn a_look_has_an_unnamed_rest_only_after_its_choice() {
+        let look = |keep: Option<u32>, rest: Option<Zone>| {
+            let mut effect = make_dig_effect();
+            if let Effect::Dig {
+                keep_count,
+                rest_destination,
+                ..
+            } = &mut effect
+            {
+                *keep_count = keep;
+                *rest_destination = rest;
+            }
+            effect
+        };
+        assert!(look_has_unnamed_rest(&look(Some(1), None)));
+        assert!(!look_has_unnamed_rest(&look(None, None)));
+        assert!(!look_has_unnamed_rest(&look(Some(0), None)));
+        assert!(!look_has_unnamed_rest(&look(Some(1), Some(Zone::Library))));
+        assert!(!look_has_unnamed_rest(&Effect::unimplemented(
+            "test", "unread"
+        )));
+    }
+
+    /// CR 608.2d + CR 107.1c: only an "or less" budget, or one card of each kind, on
+    /// an up-to keep of a literal count above zero is enforceable (the empty set is
+    /// always legal); every other budgeted keep shape is refused, and a keep without
+    /// a budget is never refused.
     #[test]
     fn budgeted_keep_shape_predicate_covers_its_input_range() {
         let total = |comparator: Comparator| ChooseFromZoneConstraint::TotalManaValue {
             comparator,
             value: 4,
+        };
+        let one_of_each = ChooseFromZoneConstraint::MatchEachFilter {
+            kinds: vec![
+                PrintedKind {
+                    filter: TargetFilter::Typed(TypedFilter::creature()),
+                    words: "creature card".into(),
+                },
+                PrintedKind {
+                    filter: TargetFilter::Typed(TypedFilter::land()),
+                    words: "land card".into(),
+                },
+            ],
         };
 
         for (label, constraint, up_to, keep) in [
@@ -15941,6 +16539,12 @@ mod tests {
                 Some(total(Comparator::LE)),
                 true,
                 Some(u32::MAX),
+            ),
+            (
+                "one of each, up to two",
+                Some(one_of_each.clone()),
+                true,
+                Some(2),
             ),
         ] {
             assert!(
@@ -15954,6 +16558,13 @@ mod tests {
             ("GE up to two", total(Comparator::GE), true, Some(2)),
             ("LE exactly two", total(Comparator::LE), false, Some(2)),
             ("LE dynamic count", total(Comparator::LE), true, None),
+            (
+                "one of each, up to zero",
+                one_of_each.clone(),
+                true,
+                Some(0),
+            ),
+            ("one of each, exactly two", one_of_each, false, Some(2)),
             (
                 "distinct card types",
                 ChooseFromZoneConstraint::DistinctCardTypes {
@@ -19211,6 +19822,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Put the chosen cards on top of your library in any order.",
@@ -19235,6 +19847,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_choice: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Exile the rest.",
@@ -19254,6 +19867,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
         };
         assert_eq!(
             parse_followup_continuation_ast(
@@ -21003,6 +21617,7 @@ mod tests {
             enters_attacking: false,
             source: DigSource::Library,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             second_keep: None,
             constraint: None,
         }
@@ -21123,6 +21738,67 @@ mod tests {
                 Some(DigRestOrder::PlayerChoice),
                 "{text}"
             );
+        }
+    }
+
+    /// CR 608.2c: "the rest", "the rest of the cards" and "the rest of those cards" name the
+    /// same cards, and the library may go unnamed (Ojer Kaslem: "on the bottom in a random
+    /// order"). The rest of something else, or a rest that goes elsewhere, is another line.
+    #[test]
+    fn put_the_rest_on_the_bottom_reads_each_naming_of_the_rest() {
+        for (text, order) in [
+            (
+                "put the rest of the cards on the bottom of your library in a random order",
+                DigRestOrder::Random,
+            ),
+            (
+                "put the rest of those cards on the bottom of your library in any order",
+                DigRestOrder::PlayerChoice,
+            ),
+            (
+                "put the rest on the bottom in a random order",
+                DigRestOrder::Random,
+            ),
+            ("put the rest on the bottom", DigRestOrder::Preserve),
+        ] {
+            assert_eq!(
+                parse_put_rest_on_bottom_line(text)
+                    .ok()
+                    .map(|(_, order)| order),
+                Some(order),
+                "{text}"
+            );
+        }
+        for text in [
+            "put the rest of the tokens on the bottom of your library",
+            "put the rest on top of your library in any order",
+            "put the rest into your graveyard",
+        ] {
+            assert!(parse_put_rest_on_bottom_line(text).is_err(), "{text}");
+        }
+    }
+
+    /// CR 406.3: after a look, "exile one face down" is one of the cards looked at, with or
+    /// without "of them"; "of" something else is another instruction.
+    #[test]
+    fn exile_n_face_down_may_leave_out_of_them() {
+        for (text, count) in [
+            ("exile one face down", 1),
+            ("exile one of them face down", 1),
+            ("exile two face down.", 2),
+        ] {
+            assert_eq!(
+                parse_exile_n_of_them_face_down(text),
+                Some((count, Vec::new())),
+                "{text}"
+            );
+        }
+        for text in [
+            "exile one of your creatures face down",
+            "exile one",
+            "exile it face down",
+        ] {
+            assert_eq!(parse_exile_n_of_them_face_down(text), None, "{text}");
         }
     }
 
@@ -21417,6 +22093,7 @@ mod choice_assignment_gains_control_tests {
 
     fn player_choice() -> ChoiceType {
         ChoiceType::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion, MotionConfig, useReducedMotion } from "framer-motion";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,6 +12,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { DialogPeekCtx, type DialogPeekContext } from "./dialogPeekContext.ts";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_RESTORE_TAB, PEEK_SQUARE_LOG_OPEN, PEEK_SQUARE_TOUCH_AREA, peekSlide } from "./peekTabGeometry.ts";
 
 // `WaitingFor` variants that do NOT render a centered dialog/overlay.
@@ -116,27 +117,57 @@ function isClickThroughDialog(
   return waitingFor.type === "ManaPayment" || waitingFor.type === "ManaAbilityManaPayment";
 }
 
-export function DialogHost({ children }: { children: ReactNode }) {
-  const waitingFor = useGameStore((s) => s.waitingFor);
-  const objects = useGameStore((s) => s.gameState?.objects);
-  // Only treat a `WaitingFor` as a host-anchored dialog when the local
-  // player can actually act on it. Otherwise (opponent searching their
-  // library, scrying, etc.) the engine's WaitingFor is on the opponent and
-  // every concrete modal inside the host already returns null — wrapping
-  // anyway leaves an empty `fixed inset-0 z-40` overlay that swallows
-  // pointer events and prevents the local player from hovering / zooming
-  // cards while they spectate.
-  const canActForWaitingState = useCanActForWaitingState();
-  // UI-driven dialogs (e.g. the planeswalker / multi-ability picker fired
-  // from PermanentCard while the player has Priority, or the enchantments
-  // dialog fired from EnchantmentsBadge in HudPlate) also need the host to
-  // anchor `fixed inset-0` descendants to the viewport. Subscribing here
-  // keeps the contract uniform: any modal rendered inside DialogHost is
-  // centered regardless of which signal triggered it.
-  const hasUiDialog = useUiStore(
+/**
+ * Whether a click has opened a dialog that the engine didn't ask for: the planeswalker / multi-ability
+ * picker fired from PermanentCard while the player has Priority, or the enchantments dialog fired from
+ * EnchantmentsBadge in HudPlate.
+ */
+function useUiDialogOpen(): boolean {
+  return useUiStore(
     (s) =>
       s.pendingAbilityChoice != null || s.enchantmentsDialogPlayer != null || s.schemesDialogOpen,
   );
+}
+
+/**
+ * Whether the host has a prompt for this player: one that the engine asks, or one that a click opened.
+ *
+ * A `WaitingFor` counts only when the local player can actually act on it. Otherwise (opponent
+ * searching their library, scrying, etc.) the engine's WaitingFor is on the opponent and every
+ * concrete modal inside the host already returns null.
+ */
+export function usePromptOpen(): boolean {
+  const asked = useGameStore((s) => isDialogVisibleFor(s.waitingFor));
+  const canActForWaitingState = useCanActForWaitingState();
+  const opened = useUiDialogOpen();
+  return (asked && canActForWaitingState) || opened;
+}
+
+/** As the content of a box. Of several prompts only the last is shown, the one that lies on top in the window over the
+ *  board: a card's abilities that a click opened during a payment, and the payment again once they are gone. */
+const BOX_CLASS =
+  // As a last resort, where title and answers alone are higher than the room, all of it scrolls. The 4px at the end are
+  // those that a card choice reaches past its frame.
+  "-mb-1 flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pb-1 thin-scrollbar empty:hidden [&>*:not(:last-child)]:hidden";
+
+/**
+ * Holds the prompts of the game page: over the board, or in place where a view gives them a box
+ * (`DialogSurfaceCtx`). In a box the board stays visible beside them, so nothing slides away and they
+ * get no tab for it, and nothing moves (`skipAnimations`, and `BoxFrame` in each prompt). The host is
+ * the same elements either way, so that the prompts keep what was entered in them when the view changes.
+ */
+export function DialogHost({ children }: { children: ReactNode }) {
+  const inBox = useDialogSurface() === "box";
+  const waitingFor = useGameStore((s) => s.waitingFor);
+  const objects = useGameStore((s) => s.gameState?.objects);
+  // Without a prompt for this player the host must not wrap: it would leave an
+  // empty `fixed inset-0 z-40` overlay that swallows pointer events and prevents
+  // the local player from hovering / zooming cards while they spectate.
+  const dialogVisible = usePromptOpen();
+  // UI-driven dialogs also need the host to anchor `fixed inset-0` descendants
+  // to the viewport: any modal rendered inside DialogHost is centered regardless
+  // of which signal triggered it.
+  const hasUiDialog = useUiDialogOpen();
   // Each opened chooser is a new prompt, even when it names the same object and
   // `hasUiDialog` stays true; the peek must reset for it too.
   const abilityChoicePromptSeq = useUiStore((s) => s.abilityChoicePromptSeq);
@@ -148,7 +179,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
   // engine update), reset peek so the player isn't shown a hidden dialog.
   useEffect(() => {
     setPeeked(false);
-  }, [waitingFor, hasUiDialog, abilityChoicePromptSeq]);
+  }, [waitingFor, hasUiDialog, abilityChoicePromptSeq, inBox]);
 
   // The keyboard hook must know when the chooser is slid away.
   const choicePending = useUiStore((s) => s.pendingAbilityChoice != null);
@@ -164,8 +195,6 @@ export function DialogHost({ children }: { children: ReactNode }) {
     return () => setSchemesDialogPeeked(false);
   }, [peeked, schemesOpen, setSchemesDialogPeeked]);
 
-  const dialogVisible =
-    (isDialogVisibleFor(waitingFor) && canActForWaitingState) || hasUiDialog;
   // CR 702.51a: convoke/improvise payment marks the host click-through so board
   // taps reach creatures. But a UI-driven modal opened mid-payment — e.g. the
   // ability picker fired by tapping a mana creature like Birds of Paradise, which
@@ -185,7 +214,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
   // above the board regardless of any transform framer applies.
   // Click-through is achieved with `pointer-events: none` (below), NOT by
   // un-anchoring, so board taps still reach the battlefield.
-  const anchored = dialogVisible;
+  const anchored = dialogVisible && !inBox;
   // Any mana-payment panel is bottom-anchored and can overlap the very lands /
   // creatures the player must tap to pay (manual mana, convoke, improvise). Unlike
   // the translucent full-screen target overlays, it benefits from the peek/slide
@@ -225,7 +254,8 @@ export function DialogHost({ children }: { children: ReactNode }) {
   const slideTransform = peeked ? peekSlide(isNarrow, logOpen) : undefined;
 
   return (
-    <DialogPeekCtx.Provider value={ctxValue}>
+    <DialogPeekCtx.Provider value={inBox ? null : ctxValue}>
+      <MotionConfig {...(inBox ? { skipAnimations: true } : {})}>
       {/* When a dialog is visible the host fills the viewport at the DialogHost
           stacking context so descendants render above the board; when none is
           up it collapses to an in-flow 0-size box that intercepts nothing.
@@ -235,7 +265,8 @@ export function DialogHost({ children }: { children: ReactNode }) {
           with `pointer-events-auto`. Otherwise the dialog handles events
           normally. */}
       <motion.div
-        className={anchored ? `fixed inset-0 ${GAME_Z_LAYER.dialogHost}` : ""}
+        data-dialog-surface={inBox ? "box" : undefined}
+        className={inBox ? BOX_CLASS : anchored ? `fixed inset-0 ${GAME_Z_LAYER.dialogHost}` : ""}
         style={
           anchored
             ? { pointerEvents: clickThrough || peeked ? "none" : undefined }
@@ -250,6 +281,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
       >
         {children}
       </motion.div>
+      </MotionConfig>
       {showPeekTab ? (
         <PeekRestoreTab
           direction={isNarrow ? "bottom" : "right"}

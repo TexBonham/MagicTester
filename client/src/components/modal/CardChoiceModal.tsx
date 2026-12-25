@@ -40,8 +40,9 @@ import {
   ScrollableCardStrip,
 } from "./ChoiceOverlay.tsx";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
-import { PeekTab } from "./DialogShell.tsx";
+import { DialogShell, PeekTab } from "./DialogShell.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { menuButtonClass } from "../menu/buttonStyles.ts";
@@ -57,6 +58,7 @@ import {
   SeparatePilesPartitionModal,
 } from "./SeparatePilesModal.tsx";
 import { DungeonChoiceModal, RoomChoiceModal } from "./DungeonChoiceModal.tsx";
+import { QuestionGuard } from "../table/QuestionGuard.tsx";
 import {
   BlockerDamageAssignmentModal,
   DamageAssignmentModal,
@@ -90,9 +92,12 @@ import {
   canAssignDistinctCardTypes,
   searchChoiceAllowsPartialFind,
   searchChoiceSubtitle,
+  searchChoiceTitle,
+  searchedZoneBadge,
   type EffectZoneMode,
 } from "./cardChoice/shared.tsx";
 import { useManaValues } from "./cardChoice/useManaValues.ts";
+import { LARGE_TILE_LIMIT } from "./cardChoice/gridSizing.ts";
 import SelectableCardGrid from "./cardChoice/SelectableCardGrid.tsx";
 import { PlacementOrderStrip } from "./reorder/PlacementOrderStrip";
 import { isReorderOf } from "./reorder/useReorderList";
@@ -674,6 +679,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
       ]?.looked_at,
   );
   const hoverProps = useInspectHoverProps();
+  const surface = useDialogSurface();
   const isCompactHeight = useIsCompactHeight();
   const [selectedOrder, setSelectedOrder] = useState<ObjectId[]>([]);
   const isOrdered = data.ordering_hint === "OrderedToLibraryTop";
@@ -699,7 +705,12 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   const countValid = searchChoiceAllowsPartialFind(data)
     ? selectedOrder.length <= data.count
     : selectedOrder.length === data.count;
+  const title = searchChoiceTitle(data, t);
   const subtitle = searchChoiceSubtitle(data, t);
+  const confirmLabel =
+    selectedOrder.length === 0 && countValid && (data.unopened_library || data.other_zones?.length)
+      ? t("cardChoice.search.takeNothing")
+      : undefined;
 
   useEffect(() => {
     setSelectedOrder([]);
@@ -730,19 +741,28 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     }
   }, [countValid, dispatch, selectedOrder]);
 
+  // Looking into the library can't be taken back: it is shuffled afterwards. So it has a button of
+  // its own, which goes away with the question it belongs to and is never the one in focus.
+  const openLibrary = data.unopened_library
+    ? () => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
+    : undefined;
+  const openLibraryLabel = t("cardChoice.search.openLibrary");
+
   if (!objects) return null;
 
   const body = (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <CardOrganizerToolbar
-        className="mx-auto flex items-center gap-2 text-xs text-slate-300"
-        sort={sort}
-        onSortChange={setSort}
-        query={query}
-        onQueryChange={setQuery}
-        showSort={false}
-        showQuery
-      />
+      {((surface === "overlay" && displayedCards.length > 0) || displayedCards.length > LARGE_TILE_LIMIT) && (
+        <CardOrganizerToolbar
+          className="mx-auto flex items-center gap-2 text-xs text-slate-300"
+          sort={sort}
+          onSortChange={setSort}
+          query={query}
+          onQueryChange={setQuery}
+          showSort={false}
+          showQuery
+        />
+      )}
       <ChoiceCards
         cards={visibleCards}
         renderCard={(id, entry) => {
@@ -751,6 +771,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
           const selectedIndex = selectedOrder.indexOf(id);
           const isSelected = selectedIndex >= 0;
           const isSelectable = selectableCards.has(id);
+          const zoneBadge = searchedZoneBadge(data, obj.zone, t);
           return (
             <motion.button
               disabled={!isSelectable}
@@ -776,6 +797,11 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
                 size="normal"
                 className={CHOICE_CARD_IMAGE_CLASS}
               />
+              {zoneBadge && (
+                <span className="absolute inset-x-1 top-1 mx-auto w-fit rounded-full bg-slate-950/85 px-2 py-0.5 text-xs font-semibold text-slate-100">
+                  {zoneBadge}
+                </span>
+              )}
               {isSelected && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-emerald-500/20">
                   <span className="rounded-full bg-emerald-500/90 px-3 py-1 text-xs font-bold text-white">
@@ -802,33 +828,56 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   );
 
   // On a short screen (a landscape phone) every line of chrome takes height
-  // from the cards. One header line carries the instruction, with "Search
-  // Library" before it because the instruction alone does not say where the
-  // cards come from, and the confirm sits at the end of that line. The filter
-  // row stays as it is.
-  if (isCompactHeight) {
-    return (
-      <ChoiceOverlay
-        title={t("choiceOverlay.titleWithInstruction", {
-          title: t("cardChoice.search.title"),
-          instruction: subtitle,
-        })}
-        headerActions={<ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} />}
-      >
-        {body}
-      </ChoiceOverlay>
-    );
-  }
-
-  return (
+  // from the cards. One header line carries the instruction, with the searched
+  // zones before it because the instruction alone does not say where the cards
+  // come from, and the buttons sit at the end of that line. The filter row
+  // stays as it is.
+  const prompt = isCompactHeight ? (
     <ChoiceOverlay
-      title={t("cardChoice.search.title")}
+      title={t("choiceOverlay.titleWithInstruction", { title, instruction: subtitle })}
+      headerActions={
+        <div className="flex items-center gap-2">
+          {openLibrary && (
+            <button
+              type="button"
+              onClick={openLibrary}
+              className={menuButtonClass({ tone: "slate", size: "sm" })}
+            >
+              {openLibraryLabel}
+            </button>
+          )}
+          <ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
+        </div>
+      }
+    >
+      {body}
+    </ChoiceOverlay>
+  ) : (
+    <ChoiceOverlay
+      title={title}
       subtitle={subtitle}
-      footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} />}
+      footer={
+        <div className="flex flex-col gap-2">
+          {openLibrary && (
+            <button
+              type="button"
+              onClick={openLibrary}
+              className={menuButtonClass({ tone: "slate", size: "md", className: "mx-auto w-full max-w-xs shrink-0 text-balance" })}
+            >
+              {openLibraryLabel}
+            </button>
+          )}
+          <ConfirmButton onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
+        </div>
+      }
     >
       {body}
     </ChoiceOverlay>
   );
+
+  // The opened library is the next question in the same window: the second click of a double click
+  // must not answer it. The box of the table view has this guard around it already.
+  return surface === "box" ? prompt : <QuestionGuard>{prompt}</QuestionGuard>;
 }
 
 function SearchPartitionModal({
@@ -981,6 +1030,7 @@ function entryToSelection(entry: OutsideGameChoiceEntry): OutsideGameSelection {
 
 function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
   const { t } = useTranslation("game");
+  const surface = useDialogSurface();
   const dispatch = useGameDispatch();
   // Map keyed by `entryKey(entry)` → number of copies the user has selected.
   const [selectedCounts, setSelectedCounts] = useState<Map<string, number>>(
@@ -1052,7 +1102,7 @@ function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
       }
       footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} />}
     >
-      <div className="flex max-h-[60vh] min-w-[280px] flex-col gap-2 overflow-y-auto p-1">
+      <div className={`flex flex-col gap-2 p-1 ${surface === "box" ? "" : "max-h-[60vh] min-w-[280px] overflow-y-auto"}`}>
         {data.choices.map((entry) => {
           const key = entryKey(entry);
           const selectedCount = Math.min(
@@ -1130,6 +1180,7 @@ function ChooseFromZoneModal({ data }: { data: ChooseFromZoneChoice["data"] }) {
           );
         case "TotalManaValue":
         case "SharesQualities":
+        case "MatchEachFilter":
           // The engine validates the selected set on submission.
           return true;
         default: {
@@ -3336,9 +3387,9 @@ function LegendChoiceModal({ data }: { data: ChooseLegend["data"] }) {
                 size="normal"
                 className={CHOICE_CARD_IMAGE_CLASS}
               />
-              <div className="absolute top-2 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
+              <div className="absolute top-2 left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 in-dialog-box:w-full in-dialog-box:px-1">
                 <span
-                  className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow ${
+                  className={`whitespace-nowrap in-dialog-box:whitespace-normal rounded-full in-dialog-box:rounded-md px-2 py-0.5 text-[11px] font-bold text-white shadow ${
                     isCurrentTurnEntry ? "bg-amber-500/95" : "bg-sky-700/95"
                   }`}
                 >
@@ -3346,7 +3397,7 @@ function LegendChoiceModal({ data }: { data: ChooseLegend["data"] }) {
                 </span>
                 {identityLabel && (
                   <span
-                    className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold text-white shadow ${
+                    className={`whitespace-nowrap in-dialog-box:whitespace-normal rounded-full in-dialog-box:rounded-md px-2 py-0.5 text-[11px] font-bold text-white shadow ${
                       isCopy ? "bg-indigo-600/95" : "bg-emerald-600/95"
                     }`}
                   >
@@ -3374,6 +3425,7 @@ function CommanderZoneChoiceModal({
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
   const titleId = useId();
+  const surface = useDialogSurface();
   const peek = useOptionalDialogPeek();
   const isNarrow = useIsNarrowViewport();
 
@@ -3386,6 +3438,65 @@ function CommanderZoneChoiceModal({
     "--card-w": "5.5rem",
     "--card-h": "7.7rem",
   } as CSSProperties;
+
+  const title = t("cardChoice.commanderZone.title");
+  const subtitle = t("cardChoice.commanderZone.subtitle", {
+    name: obj?.name ?? t("cardChoice.commanderZone.commanderFallback"),
+    zone: zoneName,
+  });
+  const choices = (
+    <div className={`grid gap-4 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center ${peek ? PEEK_OPTION_CLEARANCE : ""}`}>
+      <motion.div
+        className="relative mx-auto rounded-lg sm:mx-0"
+        style={commanderCardStyle}
+        initial={{ opacity: 0, y: 60, scale: 0.85 }}
+        animate={{ opacity: 0.85, y: 0, scale: 1 }}
+        transition={{ delay: 0.1, duration: 0.35 }}
+        {...hoverProps(data.commander_id)}
+      >
+        <CardImage
+          cardName={obj?.name ?? "Unknown"}
+          ownerPrinting={obj?.printing}
+          ownerPrintedRef={obj?.printed_ref}
+          size="normal"
+          className={CHOICE_CARD_IMAGE_CLASS}
+        />
+      </motion.div>
+      <div className="grid min-w-0 gap-2">
+        <button
+          type="button"
+          className={menuButtonClass({
+            tone: "cyan",
+            size: "md",
+            className: "w-full justify-center",
+          })}
+          onClick={() =>
+            dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
+          }
+        >
+          {t("cardChoice.commanderZone.labelCommandZone")}
+        </button>
+        <button
+          type="button"
+          className={menuButtonClass({
+            tone: "amber",
+            size: "md",
+            className: "w-full justify-center",
+          })}
+          onClick={() =>
+            dispatch({
+              type: "DecideOptionalEffect",
+              data: { accept: false },
+            })
+          }
+        >
+          {t("cardChoice.commanderZone.labelLeave", { zone: zoneName })}
+        </button>
+      </div>
+    </div>
+  );
+
+  if (surface === "box") return <DialogShell title={title} subtitle={subtitle}>{choices}</DialogShell>;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
@@ -3408,64 +3519,13 @@ function CommanderZoneChoiceModal({
               {t("choiceOverlay.eyebrow")}
             </div>
             <h2 id={titleId} className="text-lg font-semibold text-white">
-              {t("cardChoice.commanderZone.title")}
+              {title}
             </h2>
             <p className="mt-1 text-sm leading-snug text-slate-400">
-              {t("cardChoice.commanderZone.subtitle", {
-                name: obj?.name ?? t("cardChoice.commanderZone.commanderFallback"),
-                zone: zoneName,
-              })}
+              {subtitle}
             </p>
           </div>
-          <div className={`grid gap-4 px-4 py-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center ${peek ? PEEK_OPTION_CLEARANCE : ""}`}>
-            <motion.div
-              className="relative mx-auto rounded-lg sm:mx-0"
-              style={commanderCardStyle}
-              initial={{ opacity: 0, y: 60, scale: 0.85 }}
-              animate={{ opacity: 0.85, y: 0, scale: 1 }}
-              transition={{ delay: 0.1, duration: 0.35 }}
-              {...hoverProps(data.commander_id)}
-            >
-              <CardImage
-                cardName={obj?.name ?? "Unknown"}
-                ownerPrinting={obj?.printing}
-                ownerPrintedRef={obj?.printed_ref}
-                size="normal"
-                className={CHOICE_CARD_IMAGE_CLASS}
-              />
-            </motion.div>
-            <div className="grid min-w-0 gap-2">
-              <button
-                type="button"
-                className={menuButtonClass({
-                  tone: "cyan",
-                  size: "md",
-                  className: "w-full justify-center",
-                })}
-                onClick={() =>
-                  dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
-                }
-              >
-                {t("cardChoice.commanderZone.labelCommandZone")}
-              </button>
-              <button
-                type="button"
-                className={menuButtonClass({
-                  tone: "amber",
-                  size: "md",
-                  className: "w-full justify-center",
-                })}
-                onClick={() =>
-                  dispatch({
-                    type: "DecideOptionalEffect",
-                    data: { accept: false },
-                  })
-                }
-              >
-                {t("cardChoice.commanderZone.labelLeave", { zone: zoneName })}
-              </button>
-            </div>
-          </div>
+          {choices}
         </motion.div>
         {peek ? (
           <PeekTab onClick={peek.togglePeek} direction={isNarrow ? "bottom" : "right"} placement="dialog" />

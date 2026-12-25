@@ -758,6 +758,8 @@ mod tests {
             constraint: SearchSelectionConstraint::None,
             ordering_hint: Default::default(),
             split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
         };
         state
             .active_search_decision_controls

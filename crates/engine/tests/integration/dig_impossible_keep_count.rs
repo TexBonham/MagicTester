@@ -56,6 +56,7 @@ fn filtered_dig_runner() -> (engine::game::scenario::GameRunner, Vec<ObjectId>) 
         enter_tapped: false,
         enters_attacking: false,
         enter_with_counters: vec![],
+        card_entry_counters: vec![],
         second_keep: None,
         prior_kept: vec![],
         constraint: None,

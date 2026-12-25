@@ -17,6 +17,7 @@ const LINKED_EXILE_CONSUMER_TAGS: &[&str] = &[
     "ExiledBySource",
     "ExiledWithSource",
     "CardsExiledBySource",
+    "LastExiledBySource",
     "OwnersOfCardsExiledBySource",
     "ChoiceAmongExiledColors",
     "TargetSharesNameWithOtherExiledThisWay",

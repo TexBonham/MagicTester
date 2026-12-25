@@ -3,8 +3,8 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::space1;
 use nom::combinator::{all_consuming, map, opt, peek, rest, value, verify};
-use nom::multi::separated_list1;
-use nom::sequence::{preceded, terminated};
+use nom::multi::{fold_many0, separated_list1};
+use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
 use super::super::oracle_nom::bridge::nom_on_lower;
@@ -28,8 +28,8 @@ use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::types::ability::{
     AggregateFunction, ChooseFromZoneConstraint, Comparator, ControllerRef, FilterProp,
     ObjectProperty, ObjectScope, QuantityExpr, QuantityRef, SearchDestinationSplit,
-    SearchSelectionConstraint, SharedQuality, SharedQualityRelation, TargetFilter, TypeFilter,
-    TypedFilter,
+    SearchSelectionConstraint, SearchZoneChoice, SharedQuality, SharedQualityRelation,
+    TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 #[cfg(test)]
@@ -1015,26 +1015,30 @@ fn parse_name_terminator(input: &str) -> Result<(&str, ()), nom::Err<OracleError
 /// CR 701.23a: Match a separator between zones in a zone list — handles commas,
 /// "and", "or", and the "and/or" conjunction in any combination. Longer forms
 /// are tried first so the list parser consumes the whole connective.
-fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
-    value(
-        (),
-        alt((
-            tag(", and/or "),
-            tag(", and "),
-            tag(", or "),
-            tag(" and/or "),
-            tag(" and "),
-            tag(" or "),
-            tag(", "),
-        )),
-    )
+///
+/// CR 608.2d: "and/or" leaves the choice of zones to the searcher; a comma and
+/// "and" don't. A plain "or" is no printed zone list; it is read as a choice.
+fn parse_search_zone_separator(
+    input: &str,
+) -> Result<(&str, SearchZoneChoice), nom::Err<OracleError<'_>>> {
+    alt((
+        value(
+            SearchZoneChoice::AnyOf,
+            alt((tag(", and/or "), tag(", or "), tag(" and/or "), tag(" or "))),
+        ),
+        value(
+            SearchZoneChoice::All,
+            alt((tag(", and "), tag(" and "), tag(", "))),
+        ),
+    ))
     .parse(input)
 }
 
 /// CR 701.23a: The zone list of a "search <possessive> <zones> for …" clause:
-/// the zones parsed, and the text left after the last recognized zone.
-fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
-    fn run(input: &str) -> Result<(Vec<Zone>, &str), nom::Err<OracleError<'_>>> {
+/// the zones parsed, whether the searcher picks among them (CR 608.2d), and the
+/// text left after the last recognized zone.
+fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, SearchZoneChoice, &str)> {
+    fn run(input: &str) -> Result<(Vec<Zone>, SearchZoneChoice, &str), nom::Err<OracleError<'_>>> {
         let (input, _) = take_until::<_, _, OracleError<'_>>("search ").parse(input)?;
         let (input, _) = tag("search ").parse(input)?;
         // Strip the possessive that precedes the zone list. Multi-zone tutors are
@@ -1053,9 +1057,23 @@ fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
         let (_, region) = take_until(" for ").parse(input)?;
         // Reuse the canonical zone-word combinator (handles plurals + the full
         // zone vocabulary).
-        let (rest, zones) =
-            separated_list1(parse_search_zone_separator, parse_zone_word).parse(region)?;
-        Ok((zones, rest))
+        let (rest, first) = parse_zone_word(region)?;
+        // One "and/or" makes the whole list a choice; the other separators of
+        // the list are commas ("graveyard, hand, and/or library").
+        let (rest, (zones, choice)) = fold_many0(
+            pair(parse_search_zone_separator, parse_zone_word),
+            move || (vec![first], SearchZoneChoice::All),
+            |(mut zones, choice), (separator, zone)| {
+                zones.push(zone);
+                let choice = match separator {
+                    SearchZoneChoice::AnyOf => SearchZoneChoice::AnyOf,
+                    SearchZoneChoice::All => choice,
+                };
+                (zones, choice)
+            },
+        )
+        .parse(rest)?;
+        Ok((zones, choice, rest))
     }
     run(lower).ok()
 }
@@ -1065,7 +1083,7 @@ fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
 /// searched zones in [`parse_search_library_details`].
 pub(super) fn classify_search_zone_list(lower: &str) -> SearchZoneList {
     const SEARCHABLE: [Zone; 3] = [Zone::Graveyard, Zone::Hand, Zone::Library];
-    let Some((zones, rest)) = search_zone_list(lower) else {
+    let Some((zones, choice, rest)) = search_zone_list(lower) else {
         return SearchZoneList::Unlisted;
     };
     // A further list leg that the zone vocabulary doesn't read.
@@ -1083,7 +1101,7 @@ pub(super) fn classify_search_zone_list(lower: &str) -> SearchZoneList {
         .filter(|z| zones.contains(z))
         .collect();
     if set.len() >= 2 {
-        SearchZoneList::Zones(set)
+        SearchZoneList::Zones { zones: set, choice }
     } else {
         SearchZoneList::Unlisted
     }
@@ -3192,6 +3210,78 @@ mod tests {
         }
     }
 
+    /// CR 608.2d: one "and/or" leaves the zones of the whole list to the searcher; commas and "and" don't.
+    #[test]
+    fn the_connective_of_a_zone_list_says_who_picks_the_zones() {
+        use Zone::{Graveyard, Hand, Library};
+        for (list, zones, choice) in [
+            (
+                "your library and/or graveyard",
+                vec![Graveyard, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your graveyard and/or library",
+                vec![Graveyard, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "their library and/or graveyard",
+                vec![Graveyard, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your hand and/or library",
+                vec![Hand, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your graveyard, hand, and/or library",
+                vec![Graveyard, Hand, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your graveyard, hand and/or library",
+                vec![Graveyard, Hand, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your library, hand, and/or graveyard",
+                vec![Graveyard, Hand, Library],
+                SearchZoneChoice::AnyOf,
+            ),
+            (
+                "your library and graveyard",
+                vec![Graveyard, Library],
+                SearchZoneChoice::All,
+            ),
+            (
+                "target player's graveyard, hand, and library",
+                vec![Graveyard, Hand, Library],
+                SearchZoneChoice::All,
+            ),
+        ] {
+            assert_eq!(
+                classify_search_zone_list(&format!("search {list} for a card named sol ring")),
+                SearchZoneList::Zones { zones, choice },
+                "{list}"
+            );
+        }
+        // "And/or" between the cards that are looked for picks no zone.
+        assert_eq!(
+            classify_search_zone_list(
+                "search your library for an aura card and/or an equipment card"
+            ),
+            SearchZoneList::Unlisted
+        );
+        assert_eq!(
+            classify_search_zone_list(
+                "search your library, graveyard, and/or outside the game for an instant card"
+            ),
+            SearchZoneList::Unrepresentable
+        );
+    }
+
     #[test]
     fn multi_zone_tutor_detection_and_named_filter() {
         // CR 701.23a: God-Pharaoh's-Gift-class tutors search graveyard + hand +
@@ -3206,7 +3296,10 @@ mod tests {
             let details = parse_search_library_details(lower, &mut ctx);
             assert_eq!(
                 details.source_zones,
-                SearchZoneList::Zones(vec![Zone::Graveyard, Zone::Hand, Zone::Library]),
+                SearchZoneList::Zones {
+                    zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                    choice: SearchZoneChoice::AnyOf,
+                },
                 "multi-zone detection failed for {lower:?}"
             );
         }
@@ -3240,7 +3333,10 @@ mod tests {
 
         assert_eq!(
             details.source_zones,
-            SearchZoneList::Zones(vec![Zone::Graveyard, Zone::Hand, Zone::Library])
+            SearchZoneList::Zones {
+                zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                choice: SearchZoneChoice::All,
+            }
         );
         assert!(details.up_to);
         assert_eq!(details.count, QuantityExpr::Fixed { value: 4 });

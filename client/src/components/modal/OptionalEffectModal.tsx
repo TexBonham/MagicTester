@@ -10,6 +10,7 @@ import { useLocalizedCardContent } from "../../hooks/useLocalizedCardContent.ts"
 import { CardTextReference } from "../card/CardTextReference.tsx";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { ChoiceModal } from "./ChoiceModal.tsx";
+import { useDialogSurface } from "./dialogSurface.ts";
 
 function RulesPreview({ name, text }: {
   name: string;
@@ -17,6 +18,7 @@ function RulesPreview({ name, text }: {
 }) {
   const { t } = useTranslation("game");
   const localized = useLocalizedCardContent(name);
+  const surface = useDialogSurface();
   const panel = useRef<HTMLDivElement>(null);
   const clause = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -28,7 +30,7 @@ function RulesPreview({ name, text }: {
     }
   }, [text.before, text.highlighted, text.after]);
   return (
-    <div ref={panel} className="relative max-h-[38dvh] overflow-y-auto rounded-lg border border-white/10 bg-black/30 p-3 text-left">
+    <div ref={panel} className={`relative ${surface === "box" ? "max-h-48" : "max-h-[38dvh]"} overflow-y-auto rounded-lg border border-white/10 bg-black/30 p-3 text-left`}>
       <p lang="en" className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">
         <RichLabel text={text.before} />
         {text.highlighted && (

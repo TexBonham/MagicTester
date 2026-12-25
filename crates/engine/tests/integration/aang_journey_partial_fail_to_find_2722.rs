@@ -116,6 +116,7 @@ fn aangs_journey_search(source: ObjectId) -> ResolvedAbility {
             },
             split: None,
             source_zones: vec![Zone::Library],
+            zone_choice: Default::default(),
         },
         vec![],
         source,

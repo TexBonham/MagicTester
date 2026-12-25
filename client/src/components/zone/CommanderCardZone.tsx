@@ -8,6 +8,7 @@ import type { GameObject, PlayerId } from "../../adapter/types.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { COMMANDER_ARM_PX, decideCardRelease } from "../../game/cardGesture/release.ts";
 import { previewAutomaticManaPayment } from "../../game/manaPaymentPreview.ts";
+import { useCommanderPlay } from "../../game/board/useCommanderPlay.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { isCardGestureActive } from "../../game/cardGesture/state.ts";
 import { useCardCarry } from "../../animation/cardCarry.ts";
@@ -31,7 +32,6 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import {
   collectObjectActions,
   deriveActivationAffordances,
-  resolveSingleActionDispatch,
 } from "../../viewmodel/cardActionChoice.ts";
 import { CASTABLE_AFFORDANCE_ACTIVE } from "../../viewmodel/castableAffordance.ts";
 import { commandZoneBosses, commandZoneConspiracies, commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
@@ -112,12 +112,10 @@ function CommanderCard({
   const displayName = useLocalizedCardName(commander.name) ?? commander.name;
   const isCompactHeight = useIsCompactHeight();
   const cardSize = usePreferencesStore((s) => s.cardSize);
-  const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const effectiveCost = useGameStore(
     (s) => s.spellCosts[String(commander.id)],
   );
   const inspectObject = useUiStore((s) => s.inspectObject);
-  const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   // Canonical art path (services/cardImageLookup): resolve by the engine's
   // `printed_ref.oracle_id` + face name, exactly as every other object surface
   // (PermanentCard, StackEntry, GraveyardPile, CardPreview) does. The bare
@@ -139,63 +137,11 @@ function CommanderCard({
   const { handlers: hoverHandlers, firedRef } = useCardHover(commander.id);
   const tax = commander.commander_tax ?? 0;
 
-  // Engine authority (GameAction::source_object): both CastSpell (cast from the
-  // command zone) and ActivateNinjutsu (commander ninjutsu, CR 702.49d) anchor
-  // to this commander's id, so the map lookup surfaces every action the engine
-  // legally offers for it — no client-side legality inference.
-  const commanderActions = useMemo(
-    () => collectObjectActions(legalActionsByObject, commander.id),
-    [legalActionsByObject, commander.id],
-  );
-  const castAction = useMemo(
-    () => commanderActions.find((a) => a.type === "CastSpell") ?? null,
-    [commanderActions],
-  );
-  const ninjutsuActions = useMemo(
-    () => commanderActions.filter((a) => a.type === "ActivateNinjutsu"),
-    [commanderActions],
-  );
-
-  // THE single authority — the same one the emblem chip adopts one file over.
-  // `castAction !== null` / `ninjutsuActions.length > 0` were raw-bucket tests
-  // with NEITHER a `WaitingFor` gate NOR a seat gate, and `PlayerArea` renders a
-  // `<CommanderCardZone playerId={opponentId}/>` from the same `CommandDock`
-  // subtree for every seat. In local/AI mode `legalActionsByObject` is computed
-  // for the STATE's priority player rather than the viewer, so an opponent's
-  // commander chip was clickable — and dispatched — from this seat.
-  //
-  // Only the non-mana ring is consulted: CastSpell and ActivateNinjutsu are both
-  // non-mana, so CR 113.3b ("whenever they have priority") is the whole gate.
-  // The mana ring would be dead weight here — a command-zone card publishes no
-  // mana action — and consulting it would re-open the cast affordance during a
-  // cost-payment prompt.
-  const waitingFor = useGameStore((s) => s.waitingFor);
-  const objects = useGameStore((s) => s.gameState?.objects);
-  const canActForWaitingState = useCanActForWaitingState();
   const { priorityPauseLit } = useStateDisplay();
-  const affordances = useMemo(
-    () =>
-      deriveActivationAffordances(waitingFor, canActForWaitingState, legalActionsByObject, objects),
-    [waitingFor, canActForWaitingState, legalActionsByObject, objects],
-  );
-  const activationOffered = affordances.activatableObjectIds.has(commander.id);
-
-  const canCast = activationOffered && castAction !== null;
-  const canNinjutsu = activationOffered && ninjutsuActions.length > 0;
-
-  // CR 702.49d: commander ninjutsu returns an unblocked attacker and puts this
-  // commander onto the battlefield tapped and attacking. The engine emits one
-  // ActivateNinjutsu per returnable attacker; route through the shared dispatch
-  // authority so a lone option fires only when confirmation is off, mirroring
-  // hand-zone ninjutsu (PlayerHand.playCard).
-  const activateNinjutsu = () => {
-    const auto = resolveSingleActionDispatch(ninjutsuActions, commander);
-    if (auto) {
-      dispatchAction(auto);
-    } else {
-      setPendingAbilityChoice({ objectId: commander.id, actions: ninjutsuActions });
-    }
-  };
+  const { offer, play } = useCommanderPlay(commander.owner);
+  const { cast: castAction, ninjutsu: ninjutsuActions } = offer(commander.id);
+  const canCast = castAction !== null;
+  const canNinjutsu = ninjutsuActions.length > 0;
   const displayCost = effectiveCost ?? commander.mana_cost;
   // Up to four symbols fit in one row; a longer cost in the raised dock wraps.
   const wrapCost = fitCard && displayCost != null && manaCostToShards(displayCost).length > 4;
@@ -400,7 +346,7 @@ function CommanderCard({
         // Commander ninjutsu is a click affordance (unlike drag-to-cast): a
         // legal ActivateNinjutsu takes precedence over inspecting the card.
         if (canNinjutsu) {
-          activateNinjutsu();
+          play(commander.id);
           return;
         }
         if (ownCommander && !canCast) nudge(nudgeRef.current);

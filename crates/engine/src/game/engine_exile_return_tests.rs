@@ -717,6 +717,8 @@ fn exile_return_occurs_before_a_pending_resolution_choice() {
         constraint: Default::default(),
         ordering_hint: Default::default(),
         split: None,
+        other_zones: Vec::new(),
+        unopened_library: None,
     };
     let mut search_events = Vec::new();
     let waiting_for = crate::game::engine_priority::run_post_action_pipeline(

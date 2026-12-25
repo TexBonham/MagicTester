@@ -1371,7 +1371,7 @@ fn bind_transient_effect(
                     m,
                     ContinuousModification::AddAllCreatureTypes
                         | ContinuousModification::AddAllBasicLandTypes
-                        | ContinuousModification::AddAllLandTypes
+                        | ContinuousModification::AddAllLandTypes { .. }
                 )
             });
             if ability.targets.is_empty()
@@ -2046,6 +2046,19 @@ pub(crate) fn snapshot_transient_modifications(
                     Some(land_type) => ContinuousModification::SetBasicLandType { land_type },
                     // CR 609.3: as above.
                     None => modification.clone(),
+                }
+            }
+            // CR 608.2c + CR 608.2h + CR 509.1b: "can't be blocked by creatures that
+            // player controls" (The Black Gate). Combat reads the restriction, when
+            // this resolution's chosen players are gone, so the player is fixed here;
+            // which creatures they control stays a live read.
+            ContinuousModification::AddStaticMode {
+                mode: StaticMode::CantBeBlockedBy { filter },
+            } => {
+                let mut filter = filter.clone();
+                filter::bind_chosen_players(&mut filter, &ability.chosen_players);
+                ContinuousModification::AddStaticMode {
+                    mode: StaticMode::CantBeBlockedBy { filter },
                 }
             }
             _ => modification.clone(),
