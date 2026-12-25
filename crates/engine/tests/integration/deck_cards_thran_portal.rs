@@ -378,12 +378,10 @@ fn an_artifact_with_the_portals_mana_ability_pays_no_life() {
     let objects = &mut game.runner.state_mut().objects;
     objects.get_mut(&refractor).expect("the Refractor").tapped = false;
 
-    let taps: Vec<GameAction> = legal_actions(game.runner.state())
-        .into_iter()
-        .filter(|action| {
-            matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == refractor)
-        })
-        .collect();
+    let taps: Vec<GameAction> = legal_actions_full(game.runner.state())
+        .2
+        .remove(&refractor)
+        .unwrap_or_default();
     assert_eq!(taps.len(), 1, "the Portal's mana ability: {taps:?}");
     for tap in taps {
         game.runner.act(tap).expect("an offered ability is legal");
