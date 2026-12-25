@@ -4300,6 +4300,7 @@ fn pay_mana_ability_cost_component(
                 .copied();
             let prior_waiting_for = state.waiting_for.clone();
             let component_event_start = events.len();
+            let outer_costs = outer_cost_colors(&cursor);
             let component_progress = match pay_mana_ability_cost_with_choices(
                 state,
                 pending.source_id,
@@ -4317,7 +4318,7 @@ fn pay_mana_ability_cost_component(
                 &mut cursor.cost_removed_counters,
                 pending.chosen_x,
                 &excluded_sources,
-                outer_cost_colors(&cursor).as_ref(),
+                outer_costs.as_ref(),
                 Some(&parent),
             ) {
                 Ok(progress) => progress,
