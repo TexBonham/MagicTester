@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AttackTarget, GameObject, GameState, ObjectAction, Phase, StackEntryDisplay } from "../../../adapter/types";
+import type { AttackTarget, CombatRequirement, GameObject, GameState, ObjectAction, Phase, StackEntryDisplay } from "../../../adapter/types";
 import { dispatchAction, dispatchResolveAll, undoLastAction } from "../../../game/dispatch";
 import { dispatchPassTurn } from "../../../game/passTurnRequest";
 import { useGameStore, type GameStore } from "../../../stores/gameStore";
@@ -39,7 +39,7 @@ const offers = (...ids: number[]) =>
 
 type Derived = NonNullable<GameState["derived"]>;
 
-function show(gameState: GameState, { connectionLost = false, ...store }: Partial<GameStore> & { connectionLost?: boolean } = {}) {
+function show(gameState: GameState, { connectionLost = false, ...store }: Omit<Partial<GameStore>, "gameState"> & { connectionLost?: boolean } = {}) {
   setGameStoreForTest({
     gameState, gameMode: "ai", soloPractice: true, legalActions: [], legalActionsByObject: offers(90, 91),
     endContinuousEffectOffers: [], viewerInteraction: null, pendingUndoId: null, ...store,
@@ -77,11 +77,12 @@ function stacked(details: Partial<StackEntryDisplay> & { controller: number }, {
 }
 
 const PLAYERS = [1, 2, 3].map((data): AttackTarget => ({ type: "Player", data }));
-function attack({ targets = PLAYERS, byAttacker, attackers = [10, 11, 12, 13] }: {
-  targets?: AttackTarget[]; byAttacker?: Record<string, AttackTarget[]>; attackers?: number[];
+function attack({ targets = PLAYERS, byAttacker, constraints }: {
+  targets?: AttackTarget[]; byAttacker?: Record<string, AttackTarget[]>; constraints?: Record<string, CombatRequirement>;
 } = {}, extra: GameObject[] = []) {
   const state = TABLE.activePlayer(0).inPhase("DeclareAttackers").declareAttackers({
-    player: 0, valid_attacker_ids: attackers, valid_attack_targets: targets, valid_attack_targets_by_attacker: byAttacker,
+    player: 0, valid_attacker_ids: MINE.map(({ id }) => id), valid_attack_targets: targets,
+    valid_attack_targets_by_attacker: byAttacker, attacker_constraints: constraints,
   }).build({
     derived: {
       turn: TURN(0),
@@ -91,7 +92,7 @@ function attack({ targets = PLAYERS, byAttacker, attackers = [10, 11, 12, 13] }:
   return { ...state, objects: { ...state.objects, ...Object.fromEntries(extra.map((object) => [object.id, object])) } } as GameState;
 }
 
-const undoable = (state: GameState): Partial<GameStore> => ({
+const undoable = (state: GameState): Pick<GameStore, "adapter" | "stateHistory" | "localPosition"> => ({
   adapter: buildEngineAdapterMock(state),
   stateHistory: [{ state, scope: mockLocalPosition(state).scope!, logSeq: 0 }],
   localPosition: mockLocalPosition(state),
@@ -346,11 +347,7 @@ describe("an attack", () => {
   });
 
   it("names the creatures that must attack until they do", () => {
-    const state = attack();
-    show({
-      ...state,
-      waiting_for: { ...state.waiting_for, data: { ...(state.waiting_for as { data: object }).data, attacker_constraints: { 11: { kind: "MustAttack", sources: [] } } } },
-    } as GameState);
+    show(attack({ constraints: { 11: { kind: "MustAttack", sources: [] } } }));
     expect(box()).toHaveTextContent("Must attack: Craw Wurm.");
     act(() => ui().aimAttackers([11], seat(1)));
     expect(box()).not.toHaveTextContent("Must attack");

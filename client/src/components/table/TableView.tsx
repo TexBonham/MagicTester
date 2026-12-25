@@ -24,6 +24,7 @@ import { YourHand } from "./YourHand.tsx";
 import { YourLine } from "./YourLine.tsx";
 import { YourRows } from "./YourRows.tsx";
 import type { ViewZone } from "./ZoneButton.tsx";
+import { usePublishSeatNames } from "./seatNames.ts";
 import {
   SIDE_GAP, SIDE_WIDTH, TILE_INSIDE, TILE_WIDTH, rowsWidth, tilePicture, tableSizes, type TableRoom, type TableSizes,
 } from "./tableDensity.ts";
@@ -51,6 +52,7 @@ const NO_PILES: readonly number[] = [0, 0, 0, 0];
 export function TableView({ prompts, menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
+  usePublishSeatNames();
   const loaded = useGameStore((s) => s.gameState !== null);
   const viewer = usePerspectivePlayerId();
   const opponents = useGameStore((s) => getAllOpponentIds(s.gameState, viewer).length);

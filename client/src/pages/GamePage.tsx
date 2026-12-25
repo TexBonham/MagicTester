@@ -1183,6 +1183,8 @@ function GamePageContent({
   useKeepPicksAcross(view);
   // The prompts lie over the classic board, and stand in the table's decision box.
   const promptElement = usePromptElement();
+  // The prompts read the names of the players as they are drawn: again when the view brings its own.
+  useMultiplayerStore((s) => s.viewNames);
   // The board paints its table wash into this background layer, behind the
   // hand row and every rail, instead of inside the battlefield row (which
   // stacks above the hand). A callback ref re-renders once when it mounts.

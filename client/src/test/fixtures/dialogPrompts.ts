@@ -157,7 +157,7 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
     }),
     state: { derived: { current_target_kind: { type: "ObjectsAndPlayers", data: { category: "Creature" } } } },
     legalActions: [{ type: "CancelCast" }],
-    main: /^Choose: Opp 2$/,
+    main: /^Choose: Opponent 1$/,
   },
   {
     name: "TargetingOverlay, several picks",
@@ -227,14 +227,14 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "CommanderZoneChoiceModal", waitingFor: ask("CommanderZoneChoice", { commander_id: 10, current_zone: "graveyard" }), main: /command zone/i },
 
   // ── Lists of options (ChoiceModal) ──
-  { name: "AssistChoosePlayerModal", waitingFor: ask("AssistChoosePlayer", { candidates: [1, 2, 3], max_generic: 4 }), main: /Opp 2/ },
-  { name: "ClashOpponentModal", waitingFor: ask("ClashChooseOpponent", { candidates: [1, 2], ability: {} }), main: /Opp 2/ },
-  { name: "ZoneOpponentChooserModal", waitingFor: ask("ChooseFromZoneOpponentChooser", { candidates: [1, 2], ability: {} }), main: /Opp 2/ },
-  { name: "PileOpponentModal", waitingFor: ask("SeparatePilesChooseOpponent", { candidates: [1, 2], source_id: 10 }), main: /Opp 2/ },
-  { name: "AnnouncingOpponentModal", waitingFor: ask("ChooseAnnouncingOpponent", { candidates: [1, 2], choice_index: 0, choice_count: 1, pending_cast: {} }), main: /Opp 2/ },
-  { name: "GiftRecipientModal", waitingFor: ask("ChooseGiftRecipient", { candidates: [1, 2], pending_cast: {} }), main: /Opp 2/ },
-  { name: "DrawStepOrderModal", waitingFor: ask("ChooseDrawStepOrder", { candidates: [0, 1] }), main: /Opp 2/ },
-  { name: "EntryControllerModal", waitingFor: ask("EntryControllerChoice", { candidates: [0, 1] }), main: /Opp 2/ },
+  { name: "AssistChoosePlayerModal", waitingFor: ask("AssistChoosePlayer", { candidates: [1, 2, 3], max_generic: 4 }), main: /Opponent 1/ },
+  { name: "ClashOpponentModal", waitingFor: ask("ClashChooseOpponent", { candidates: [1, 2], ability: {} }), main: /Opponent 1/ },
+  { name: "ZoneOpponentChooserModal", waitingFor: ask("ChooseFromZoneOpponentChooser", { candidates: [1, 2], ability: {} }), main: /Opponent 1/ },
+  { name: "PileOpponentModal", waitingFor: ask("SeparatePilesChooseOpponent", { candidates: [1, 2], source_id: 10 }), main: /Opponent 1/ },
+  { name: "AnnouncingOpponentModal", waitingFor: ask("ChooseAnnouncingOpponent", { candidates: [1, 2], choice_index: 0, choice_count: 1, pending_cast: {} }), main: /Opponent 1/ },
+  { name: "GiftRecipientModal", waitingFor: ask("ChooseGiftRecipient", { candidates: [1, 2], pending_cast: {} }), main: /Opponent 1/ },
+  { name: "DrawStepOrderModal", waitingFor: ask("ChooseDrawStepOrder", { candidates: [0, 1] }), main: /Opponent 1/ },
+  { name: "EntryControllerModal", waitingFor: ask("EntryControllerChoice", { candidates: [0, 1] }), main: /Opponent 1/ },
   { name: "ResolutionOptionalPaymentModal", waitingFor: ask("ResolutionOptionalPaymentChoice", { source_id: 10, costs: [{ index: 0, cost: mana(green(2)) }, { index: 1, cost: life(3) }] }), main: /pay/i },
   { name: "TopOrBottomModal", waitingFor: ask("TopOrBottomChoice", { object_id: 100 }), main: /top/i },
   { name: "MutateMergeModal", waitingFor: ask("MutateMergeChoice", { merging_id: 52, target_id: 11 }), main: /top|over/i },
@@ -330,7 +330,7 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "SchemesDialog", waitingFor: ask("Priority", {}), ui: { schemesDialogOpen: true }, state: { objects: { ...OBJECTS, 81: card(81, "All in Good Time", ["Scheme"], { zone: "Command", face_down: false }) }, command_zone: [81], derived: { archenemy: { active_scheme_ids: [81], scheme_history: [], scheme_deck_count: 19 } as never } }, main: /close/i },
 
   // ── Card choices (ChoiceOverlay) ──
-  { name: "BattleProtectorModal", waitingFor: ask("BattleProtectorChoice", { battle_id: 22, candidates: [1, 2] }), main: /Opp 2/ },
+  { name: "BattleProtectorModal", waitingFor: ask("BattleProtectorChoice", { battle_id: 22, candidates: [1, 2] }), main: /Opponent 1/ },
   { name: "ReplacementDecisionOrderModal", waitingFor: ask("ReplacementDecisionOrder", { objects: [10, 11] }), main: /Omnath/ },
   { name: "SearchModal", waitingFor: ask("SearchChoice", { cards: libraryIds, count: 1, reveal: true }), main: /confirm/i },
   { name: "SearchPartitionModal", waitingFor: ask("SearchPartitionChoice", { cards: looked, primary_destination: "Battlefield", primary_count: 1, primary_enter_tapped: true, rest_destination: "Hand", source_id: 40 }), main: /confirm/i },
@@ -397,5 +397,5 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "ManaColorChoiceModal", waitingFor: ask("ChooseManaColor", { choice: { type: "SingleColor", data: { options: ["White", "Blue", "Green"] } }, context: { type: "ManaAbility", data: {} } }), main: /green/i },
   { name: "SpecializeColorModal", waitingFor: ask("SpecializeColor", { object_id: 10, options: ["White", "Green"] }), main: /green/i },
   { name: "RoomDoorChoiceModal", waitingFor: ask("ChooseRoomDoor", { object_id: 11, options: [[{ type: "Unlock" }, "Left"], [{ type: "Unlock" }, "Right"]] }), main: /./ },
-  { name: "NamedChoiceModal, a player", waitingFor: ask("NamedChoice", { choice_type: "Player", options: ["0", "1", "2", "3"], source_id: 10 } as never), main: /Opp 2/ },
+  { name: "NamedChoiceModal, a player", waitingFor: ask("NamedChoice", { choice_type: "Player", options: ["0", "1", "2", "3"], source_id: 10 } as never), main: /Opponent 1/ },
 ];

@@ -47,7 +47,7 @@ const asks = (waitingFor: object, extra: Partial<GameState> = {}) =>
   TABLE.waitingFor(waitingFor as GameState["waiting_for"]).build({ ...(DERIVED as object), ...extra } as never);
 const SEARCH = asks({ type: "SearchChoice", data: { player: 0, cards: [70, 71], count: 1 } });
 
-function open(gameState: GameState, store: Partial<GameStore> = {}) {
+function open(gameState: GameState, store: Omit<Partial<GameStore>, "gameState"> = {}) {
   setGameStoreForTest({ gameId: "g", gameMode: "ai", gameState, soloPractice: true, legalActions: [], legalActionsByObject: {}, ...store });
   return render(
     <MemoryRouter initialEntries={["/game/g?mode=ai&difficulty=Passive&format=Commander&players=4&match=bo1"]}>
@@ -68,7 +68,7 @@ beforeEach(() => {
   restoreWindow = setWindowSize(1536, 864);
   localStorage.clear();
   act(() => {
-    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false, playerNames: new Map() });
     usePreferencesStore.setState({ dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true });
   });
 });
@@ -127,6 +127,21 @@ describe("what the box shows", () => {
     expect(within(box()).getByRole("dialog")).toHaveTextContent("Choose a target");
     fireEvent.click(within(screen.getByRole("region", { name: "Stack" })).getByRole("button", { name: /^Opt, .*Can be chosen$/ }));
     expect(sent()).toEqual([{ type: "ChooseTarget", data: { target: { Object: 40 } } }]);
+  });
+
+  it("calls the players what the table calls them: the stored name is the same for every opponent", () => {
+    const targets = [1, 2, 3].map((Player) => ({ Player }));
+    open(asks(buildTargetSelectionWaitingFor({
+      data: { player: 0, selection: { current_slot: 0, current_legal_targets: targets }, target_slots: [{ legal_targets: targets }] },
+    } as never)));
+    act(() => useMultiplayerStore.setState({ playerNames: new Map([[0, "You"], [1, "Kenrith"], [2, "Kenrith"], [3, "Kenrith"]]) }));
+    const choices = () => screen.getAllByRole("button", { name: /^Choose: / }).map((choice) => choice.textContent);
+    expect(choices()).toEqual(["Choose: Opponent 1", "Choose: Opponent 2", "Choose: Opponent 3"]);
+
+    act(() => usePreferencesStore.getState().setSoloView("classic"));
+    expect(choices()).toEqual(["Choose: Kenrith", "Choose: Kenrith", "Choose: Kenrith"]);
+    act(() => usePreferencesStore.getState().setSoloView("table"));
+    expect(choices()).toEqual(["Choose: Opponent 1", "Choose: Opponent 2", "Choose: Opponent 3"]);
   });
 
   it("lets a cost be paid with an opponent's permanents: they are picked in the open row, and confirmed here", async () => {
