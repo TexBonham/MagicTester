@@ -207,6 +207,7 @@ fn continuous_modification_references_x(modification: &ContinuousModification) -
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }

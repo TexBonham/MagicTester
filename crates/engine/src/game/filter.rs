@@ -22,15 +22,16 @@ use crate::game::quantity::{
 use crate::game::targeting::{DeclaredSlotBinding, SlotReferent};
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    filter_contains, filter_grammar_any, filter_prop_grammar_any, player_filter_grammar_any,
-    quantity_expr_grammar_any, quantity_ref_grammar_any, rewrite_filter_prop, rewrite_filter_props,
-    rewrite_player_filter_props, rewrite_quantity_expr_filter_props, AbilityCondition,
-    AttachmentKind, AttachmentReferent, AttackerBlockStatus, BlockPairDirection, CardTypeSetSource,
-    CastManaSpentMetric, ChoiceValue, ChosenAttribute, ChosenColorBy, ChosenCreatureTypeBy,
-    CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
-    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, TargetFilter, TargetRef, TypeFilter, TypedFilter,
+    card_type_set_source_grammar_any, filter_contains, filter_grammar_any, filter_prop_grammar_any,
+    player_filter_grammar_any, quantity_expr_grammar_any, quantity_ref_grammar_any,
+    rewrite_filter_prop, rewrite_filter_props, rewrite_player_filter_props,
+    rewrite_quantity_expr_filter_props, AbilityCondition, AttachmentKind, AttachmentReferent,
+    AttackerBlockStatus, BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue,
+    ChosenAttribute, ChosenColorBy, ChosenCreatureTypeBy, CombatRelation, CombatRelationSubject,
+    ContinuousModification, ControllerRef, CountScope, CrewRelation, FilterGrammarNode, FilterProp,
+    Parity, ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
+    ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
+    TargetRef, TypeFilter, TypedFilter,
 };
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, Supertype};
@@ -3099,6 +3100,14 @@ pub(crate) fn quantity_ref_operands_contain(
     quantity_ref_grammar_any(qty, &|node| operand_leaf(node, leaf))
 }
 
+/// [`quantity_ref_operands_contain`] for a population on its own.
+pub(crate) fn characteristic_source_operands_contain(
+    source: &CardTypeSetSource,
+    leaf: &dyn Fn(&TargetFilter) -> bool,
+) -> bool {
+    card_type_set_source_grammar_any(source, &|node| operand_leaf(node, leaf))
+}
+
 /// The operand-closed entries' visitor: a `TargetFilter` node is tested
 /// against `leaf`; a `FilterProp` or `PlayerFilter` node is only a step of the
 /// walk.
@@ -4023,7 +4032,9 @@ fn card_type_set_source_contains_input(
                         slot_context,
                     )
             }),
-            CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
+            CardTypeSetSource::Zone { .. }
+            | CardTypeSetSource::ExiledBySource
+            | CardTypeSetSource::LastExiledBySource { .. } => false,
             // CR 608.2c + CR 115.1: a targeted-objects population's predicate
             // reachability is the reachability of its canonical slot filter —
             // routed through the single `targeted_objects_filter` authority.
@@ -10423,7 +10434,7 @@ fn object_matches_subtype(obj: &GameObject, subtype: &str, all_creature_types: &
             .any(|known| known.eq_ignore_ascii_case(subtype))
 }
 
-fn object_creature_subtypes<'a>(
+pub(super) fn object_creature_subtypes<'a>(
     obj: &'a GameObject,
     all_creature_types: &'a [String],
 ) -> impl Iterator<Item = &'a String> {

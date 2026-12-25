@@ -1069,6 +1069,7 @@ fn continuous_modification_dynamic_quantity_mut(
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }

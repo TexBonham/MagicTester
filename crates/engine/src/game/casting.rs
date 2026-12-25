@@ -25582,6 +25582,7 @@ fn transient_preserves_cast_offer_targets(
             | AddDynamicKeyword { .. }
             | AddKeywordWithDerivedCost { .. }
             | AddAllCreatureTypes
+            | AddCreatureTypesOf { .. }
             | AddAllBasicLandTypes
             | AddAllLandTypes { .. }
             | AddChosenSubtype { .. }
@@ -37852,6 +37853,7 @@ fn quantity_ref_is_board_state_relative(qty: &QuantityRef) -> bool {
                     // announcement-bound members are look-back by identity
                     // (live read with LKI fallback), never board-relative.
                     CardTypeSetSource::ExiledBySource
+                    | CardTypeSetSource::LastExiledBySource { .. }
                     | CardTypeSetSource::TrackedSet { .. }
                     | CardTypeSetSource::TargetedObjects { .. }
                     | CardTypeSetSource::TurnJournal { .. }
@@ -42532,7 +42534,9 @@ fn card_type_set_source_reads_chosen_target(source: &CardTypeSetSource, read: Ta
         CardTypeSetSource::TrackedSet { filter, .. } => filter
             .as_ref()
             .is_some_and(|x| target_filter_reads_chosen_target(x, read)),
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => false,
         // CR 608.2c + CR 115.1: a targeted-objects population reads the
         // ability's chosen targets, so it reads a chosen target by
         // definition — routed through the single `targeted_objects_filter`

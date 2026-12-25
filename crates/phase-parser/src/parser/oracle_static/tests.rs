@@ -5108,6 +5108,146 @@ fn denied_keywords_are_read_from_the_cant_have_clause() {
     }
 }
 
+/// The population "the last <type> card exiled with ~".
+fn last_exiled(card_types: &[TypeFilter]) -> CardTypeSetSource {
+    CardTypeSetSource::LastExiledBySource {
+        card_types: card_types.to_vec(),
+    }
+}
+
+/// The value of `property` on that one card.
+fn of_last_exiled(property: ObjectProperty, card_types: &[TypeFilter]) -> QuantityExpr {
+    QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                AggregateFunction::Sum,
+                property,
+                last_exiled(card_types),
+            )
+            .unwrap(),
+        ),
+    }
+}
+
+/// CR 607.2a + CR 613.1d + CR 613.4b: Duplicant's second sentence, with the condition on
+/// the exiled cards and the creature type that it keeps.
+#[test]
+fn a_permanent_has_the_characteristics_of_the_last_card_exiled_with_it() {
+    let def = parse_static_line(
+        "As long as a card exiled with ~ is a creature card, ~ has the power, toughness, and \
+         creature types of the last creature card exiled with it. It's still a Shapeshifter.",
+    )
+    .expect("a static ability");
+    assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        def.condition,
+        Some(StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CardsExiledBySource {
+                    card_types: vec![TypeFilter::Creature],
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        })
+    );
+    assert_eq!(
+        def.modifications,
+        [
+            ContinuousModification::SetPowerDynamic {
+                value: of_last_exiled(ObjectProperty::Power, &[TypeFilter::Creature]),
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: of_last_exiled(ObjectProperty::Toughness, &[TypeFilter::Creature]),
+            },
+            ContinuousModification::RemoveAllSubtypes {
+                set: SubtypeSet::Creature,
+            },
+            ContinuousModification::AddCreatureTypesOf {
+                source: last_exiled(&[TypeFilter::Creature]),
+            },
+            ContinuousModification::AddSubtype {
+                subtype: "Shapeshifter".to_owned(),
+            },
+        ]
+    );
+}
+
+/// The list names one to three characteristics, the card may have any type, and a word that
+/// isn't understood is no reason to read the rest alone.
+#[test]
+fn the_characteristics_of_an_exiled_card_are_read_whole_or_not_at_all() {
+    let read = |text: &str| parse_continuous_modifications(text);
+    assert_eq!(
+        read("has the power and toughness of the last card exiled with ~"),
+        [
+            ContinuousModification::SetPowerDynamic {
+                value: of_last_exiled(ObjectProperty::Power, &[]),
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: of_last_exiled(ObjectProperty::Toughness, &[]),
+            },
+        ]
+    );
+    assert_eq!(
+        read("has the power of the last artifact card exiled with it"),
+        [ContinuousModification::SetPowerDynamic {
+            value: of_last_exiled(ObjectProperty::Power, &[TypeFilter::Artifact]),
+        }]
+    );
+    for text in [
+        "has the power, toughness, and wisdom of the last creature card exiled with it",
+        "has the power of the last frobnicated card exiled with it",
+        "has the power of the last creature card exiled with it. It's still a frobnicator",
+        "has the power of the last creature card exiled with it and flies in circles",
+    ] {
+        assert!(
+            !read(text).iter().any(|modification| matches!(
+                modification,
+                ContinuousModification::SetPowerDynamic { .. }
+            )),
+            "{text}"
+        );
+    }
+}
+
+/// CR 607.2a: "a card exiled with ~ is a <type> card" counts the cards of that type.
+#[test]
+fn a_card_exiled_with_the_source_is_a_card_of_a_type() {
+    let read = |text| crate::parser::oracle_nom::condition::parse_inner_condition(text);
+    for (text, card_type) in [
+        (
+            "a card exiled with ~ is a creature card",
+            TypeFilter::Creature,
+        ),
+        (
+            "a card exiled with it is an artifact card",
+            TypeFilter::Artifact,
+        ),
+        (
+            "a card exiled with this creature is a land card",
+            TypeFilter::Land,
+        ),
+    ] {
+        let (rest, condition) = read(text).unwrap_or_else(|error| panic!("{text}: {error:?}"));
+        assert_eq!(rest, "", "{text}");
+        assert_eq!(
+            condition,
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CardsExiledBySource {
+                        card_types: vec![card_type],
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            },
+            "{text}"
+        );
+    }
+    assert!(read("a card exiled with ~ is a frobnicated card").is_err());
+}
+
 #[test]
 fn static_cant_be_blocked_by_power_le() {
     // CR 509.1b: Questing Beast — can't be blocked by creatures with power 2 or less

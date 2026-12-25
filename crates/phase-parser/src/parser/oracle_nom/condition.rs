@@ -751,6 +751,7 @@ fn parse_remaining_state_presence_conditions_tail(
         parse_no_cards_in_your_zone,
         parse_no_cards_in_that_graveyard,
         parse_card_exiled_with_source_condition,
+        parse_card_exiled_with_source_is_type_condition,
         // CR 205.2a + CR 607.2a: "all cards exiled with ~ share a <quality>" —
         // anchored on the literal "all cards exiled with " head, disjoint from
         // every other arm in this group.
@@ -11677,6 +11678,32 @@ fn parse_card_exiled_with_source_condition(input: &str) -> OracleResult<'_, Stat
             comparator,
             n,
         ),
+    ))
+}
+
+/// CR 607.2a + CR 109.2a: "a card exiled with [source] is a <type> card" (Duplicant) — the
+/// linked-exile pool holds a card of that type.
+fn parse_card_exiled_with_source_is_type_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = preceded(
+        tag("a card exiled with "),
+        parse_exiled_with_source_self_ref,
+    )
+    .parse(input)?;
+    let (rest, type_text) = delimited(
+        (tag(" is "), alt((tag("an "), tag("a ")))),
+        take_until(" card"),
+        tag(" card"),
+    )
+    .parse(rest)?;
+    let card_types = parse_zone_card_type_text(type_text);
+    if card_types.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::CardsExiledBySource { card_types }, 1),
     ))
 }
 

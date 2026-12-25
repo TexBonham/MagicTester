@@ -905,6 +905,7 @@ fn modification_can_add_keyword_kind(
         | ContinuousModification::AddDynamicPower { .. }
         | ContinuousModification::AddDynamicToughness { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }

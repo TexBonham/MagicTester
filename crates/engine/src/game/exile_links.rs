@@ -17,6 +17,7 @@ const LINKED_EXILE_CONSUMER_TAGS: &[&str] = &[
     "ExiledBySource",
     "ExiledWithSource",
     "CardsExiledBySource",
+    "LastExiledBySource",
     "OwnersOfCardsExiledBySource",
     "ChoiceAmongExiledColors",
     "TargetSharesNameWithOtherExiledThisWay",
@@ -295,6 +296,14 @@ pub(crate) fn lki_snapshots_for_reader(
         .filter(move |lki| reader.is_none_or(|incarnation| lki.admits(incarnation)))
         .flat_map(|lki| &lki.snapshot)
         .filter(|snap| snap.is_still_exiled(state))
+}
+
+/// CR 607.2a: whether some object's linked abilities may refer to this exiled card.
+pub(crate) fn is_in_a_linked_pile(state: &GameState, exiled_id: ObjectId) -> bool {
+    state
+        .exile_links
+        .iter()
+        .any(|link| link.exiled_id == exiled_id)
 }
 
 /// CR 607.2a + CR 113.7a: Whether `exiled_id` was exiled by the acting

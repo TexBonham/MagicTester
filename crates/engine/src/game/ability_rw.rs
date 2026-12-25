@@ -3251,6 +3251,7 @@ fn legacy_continuous_modification(m: &ContinuousModification) -> bool {
         | ContinuousModification::SetCardTypes { .. }
         | ContinuousModification::RemoveAllSubtypes { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
@@ -4446,9 +4447,9 @@ fn characteristic_source_read(source: &CardTypeSetSource) -> RwProfile {
         // rule is about following a spell's instructions in the order written,
         // which is why a "this way" reference HAS a referent at all — it says
         // nothing about reading membership.
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => {
-            reads_zone_membership()
-        }
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => reads_zone_membership(),
         // CR 608.2i (look-back membership, as above) plus the member filter's
         // own board read when present: an OMITTED read is FAIL-OPEN for the
         // CR 603.3b gate, so a filter that names controller-scoped members
@@ -7461,6 +7462,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
                     }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
+                    | CardTypeSetSource::LastExiledBySource { .. }
                     | CardTypeSetSource::Objects { .. } => reads_live_object = true,
                     CardTypeSetSource::AnyOf { .. } => {}
                 },
@@ -8841,6 +8843,7 @@ mod tests {
                     }
                     CardTypeSetSource::Zone { .. }
                     | CardTypeSetSource::ExiledBySource
+                    | CardTypeSetSource::LastExiledBySource { .. }
                     | CardTypeSetSource::Objects { .. } => live = true,
                     CardTypeSetSource::AnyOf { .. } => unreachable!("walker flattens unions"),
                 }

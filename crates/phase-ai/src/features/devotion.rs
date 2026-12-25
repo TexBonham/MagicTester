@@ -425,6 +425,7 @@ fn continuous_modification_quantity(
         | CM::SetCardTypes { .. }
         | CM::RemoveAllSubtypes { .. }
         | CM::AddAllCreatureTypes
+        | CM::AddCreatureTypesOf { .. }
         | CM::AddAllBasicLandTypes
         | CM::AddAllLandTypes { .. }
         | CM::AddChosenSubtype { .. }

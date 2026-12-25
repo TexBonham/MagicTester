@@ -11132,7 +11132,7 @@ pub fn quantity_ref_grammar_any(
 /// Whether a visited grammar node is reachable through a card-type population.
 /// An exhausted bounded union walk is treated as a possible match, preserving
 /// the reader's conservative dependency contract.
-fn card_type_set_source_grammar_any(
+pub fn card_type_set_source_grammar_any(
     source: &CardTypeSetSource,
     visit: &dyn Fn(FilterGrammarNode<'_>) -> bool,
 ) -> bool {
@@ -11163,7 +11163,9 @@ fn card_type_set_source_grammar_any(
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_grammar_any(&CardTypeSetSource::targeted_objects_filter(slot), visit)
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => false,
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => false,
     }
 }
 
@@ -12076,7 +12078,9 @@ pub fn rewrite_card_type_set_source_filter_props<C>(
                 )
             })
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => {}
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => {}
         // CR 608.2c + CR 115.1: nothing to rewrite in place — a
         // targeted-objects population's filter is derived canonically per
         // read via `targeted_objects_filter`, never stored on the source.
@@ -13845,6 +13849,15 @@ pub enum CardTypeSetSource {
     Zone { zone: ZoneRef, scope: CountScope },
     /// CR 607.2a + CR 406.6: Cards exiled by the source's linked ability.
     ExiledBySource,
+    /// CR 607.2a + CR 406.6: the last of those cards, in the order they were
+    /// exiled, that is one of `card_types` (any of them; an empty list admits
+    /// every card, as in [`QuantityRef::CardsExiledBySource`]): "the last
+    /// creature card exiled with it" (Duplicant). A card that has left exile is
+    /// no longer among them, so the one before it is the last.
+    LastExiledBySource {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        card_types: Vec<TypeFilter>,
+    },
     /// Objects matching `filter`. A typed filter that names no zone reads the
     /// battlefield; `FilterProp::InZone` / `FilterProp::InAnyZone` name the zones
     /// it reads otherwise. When the Oracle description has a card type or subtype,
@@ -13974,6 +13987,7 @@ impl CardTypeSetSource {
                 CardTypeSetSource::TrackedSet { filter: None, .. }
                 | CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::TargetedObjects { .. }
                 | CardTypeSetSource::AnyOf { .. }
                 // The journal matches spell-cast snapshots without an
@@ -14641,6 +14655,7 @@ fn source_has_unsupported_selected_ref_nested(source: &CardTypeSetSource) -> boo
             .any(source_has_unsupported_selected_ref_nested),
         CardTypeSetSource::Zone { .. }
         | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. }
         | CardTypeSetSource::TurnJournal { .. } => false,
     }
 }
@@ -14669,6 +14684,10 @@ enum CardTypeSetSourceRepr {
         scope: CountScope,
     },
     ExiledBySource,
+    LastExiledBySource {
+        #[serde(default)]
+        card_types: Vec<TypeFilter>,
+    },
     Objects {
         filter: TargetFilter,
     },
@@ -14700,6 +14719,9 @@ impl From<CardTypeSetSourceRepr> for CardTypeSetSource {
         match repr {
             CardTypeSetSourceRepr::Zone { zone, scope } => CardTypeSetSource::Zone { zone, scope },
             CardTypeSetSourceRepr::ExiledBySource => CardTypeSetSource::ExiledBySource,
+            CardTypeSetSourceRepr::LastExiledBySource { card_types } => {
+                CardTypeSetSource::LastExiledBySource { card_types }
+            }
             CardTypeSetSourceRepr::Objects { filter } => CardTypeSetSource::Objects { filter },
             CardTypeSetSourceRepr::TrackedSet {
                 set,
@@ -14844,6 +14866,7 @@ impl CardTypeSetSource {
                 }
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::AnyOf { .. } => false,
             };
         });
@@ -14913,7 +14936,9 @@ impl CardTypeSetSource {
         match self {
             CardTypeSetSource::Zone { zone, .. } => vec![zone.zone()],
             // CR 607.2a + CR 406.6: a linked-exile pool lives in exile.
-            CardTypeSetSource::ExiledBySource => vec![crate::types::zones::Zone::Exile],
+            CardTypeSetSource::ExiledBySource | CardTypeSetSource::LastExiledBySource { .. } => {
+                vec![crate::types::zones::Zone::Exile]
+            }
             CardTypeSetSource::Objects { filter } => filter.population_zones(),
             // Not zone reads — see the doc comment on `population_zones`.
             // A member `filter` on either arm narrows members of an
@@ -31261,6 +31286,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddDynamicKeyword { .. }
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. }
         | ContinuousModification::AddAllBasicLandTypes
         | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
@@ -31433,6 +31459,7 @@ fn characteristic_source_target_slot_filter(
             CardTypeSetSource::TargetedObjects { .. } => None,
             CardTypeSetSource::Zone { .. }
             | CardTypeSetSource::ExiledBySource
+            | CardTypeSetSource::LastExiledBySource { .. }
             | CardTypeSetSource::AnyOf { .. } => None,
         };
     });
@@ -31825,7 +31852,9 @@ pub fn card_type_set_source_recipient_read(source: &CardTypeSetSource) -> Recipi
                 RecipientRead::Characteristics
             }
         }
-        CardTypeSetSource::Zone { .. } | CardTypeSetSource::ExiledBySource => RecipientRead::Unread,
+        CardTypeSetSource::Zone { .. }
+        | CardTypeSetSource::ExiledBySource
+        | CardTypeSetSource::LastExiledBySource { .. } => RecipientRead::Unread,
         CardTypeSetSource::TargetedObjects { slot } => {
             filter_recipient_read(&CardTypeSetSource::targeted_objects_filter(slot))
         }
@@ -49984,6 +50013,14 @@ pub enum ContinuousModification {
     /// Grants every creature type (Changeling CDA). Expanded at runtime
     /// using `GameState::all_creature_types`.
     AddAllCreatureTypes,
+    /// CR 205.3m + CR 613.1d: adds every creature type that a member of `source`
+    /// has: "this creature has the ... creature types of the last creature card
+    /// exiled with it" (Duplicant). Read live in each layer pass, so the types go
+    /// when the card leaves exile. CR 205.3d: only an object with a card type
+    /// that owns creature types gains any.
+    AddCreatureTypesOf {
+        source: CardTypeSetSource,
+    },
     /// CR 305.6 + CR 305.7: Adds all five basic land types in addition to
     /// existing types. Used by Prismatic Omen, Dryad of the Ilysian Grove.
     AddAllBasicLandTypes,
@@ -51819,6 +51856,33 @@ mod tests {
             union.population_zones(),
             vec![Zone::Graveyard, Zone::Exile, Zone::Hand]
         );
+    }
+
+    /// CR 607.2a + CR 406.6: the last exiled card is a reader of exile, and an
+    /// empty type list stays off the wire, as in `CardsExiledBySource`.
+    #[test]
+    fn last_exiled_by_source_reads_exile_and_round_trips() {
+        for (card_types, json) in [
+            (vec![], r#"{"type":"LastExiledBySource"}"#),
+            (
+                vec![TypeFilter::Creature],
+                r#"{"type":"LastExiledBySource","card_types":["Creature"]}"#,
+            ),
+        ] {
+            let source = CardTypeSetSource::LastExiledBySource { card_types };
+            assert_eq!(source.population_zones(), vec![Zone::Exile]);
+            assert_eq!(serde_json::to_string(&source).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<CardTypeSetSource>(json).unwrap(),
+                source
+            );
+            let modification = ContinuousModification::AddCreatureTypesOf { source };
+            let json = serde_json::to_string(&modification).unwrap();
+            assert_eq!(
+                serde_json::from_str::<ContinuousModification>(&json).unwrap(),
+                modification
+            );
+        }
     }
 
     /// SAVED-GAME MIGRATION, unit arm. The pre-lift shape

@@ -4,8 +4,9 @@
 use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
+use crate::types::ability::{AggregateFunction, ObjectProperty, PropertyAggregate};
 use nom::character::complete::alphanumeric1;
-use nom::combinator::{not, peek};
+use nom::combinator::{map_opt, not, peek};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -959,6 +960,84 @@ fn parse_grant_all_abilities_clause(
     .map(|(_, (_, kinds, source))| (kinds, source))
 }
 
+/// A characteristic that "has the <characteristics> of <card>" takes from the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TakenCharacteristic {
+    Power,
+    Toughness,
+    CreatureTypes,
+}
+
+/// CR 607.2a + CR 613.1d + CR 613.4b: "has the power, toughness, and creature types of the last
+/// creature card exiled with it[. It's still a Shapeshifter]" (Duplicant). Power and toughness
+/// are the base ones. The card's creature types replace those of the permanent, except the one
+/// that it keeps ("still", CR 205.1b). `None` unless the whole predicate is read.
+fn parse_characteristics_of_exiled_card(lower: &str) -> Option<Vec<ContinuousModification>> {
+    let characteristic = alt((
+        value(TakenCharacteristic::Power, tag("power")),
+        value(TakenCharacteristic::Toughness, tag("toughness")),
+        value(TakenCharacteristic::CreatureTypes, tag("creature types")),
+    ));
+    let kept_type = map_opt(
+        preceded(
+            (tag(". it's still "), alt((tag("an "), tag("a ")))),
+            nom::character::complete::alpha1,
+        ),
+        |word: &str| parse_subtype(word).map(|(subtype, _)| subtype),
+    );
+    let (_, (characteristics, source, kept_type)) = all_consuming((
+        preceded(
+            (
+                alt((tag::<_, _, OracleError<'_>>("has "), tag("have "))),
+                tag("the "),
+            ),
+            separated_list1(
+                alt((tag(", and "), tag(" and "), tag(", "))),
+                characteristic,
+            ),
+        ),
+        preceded(
+            tag(" of "),
+            super::oracle_nom::quantity::parse_last_card_exiled_with_source,
+        ),
+        terminated(opt(kept_type), opt(tag("."))),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let property = |property| {
+        PropertyAggregate::new(AggregateFunction::Sum, property, source.clone())
+            .ok()
+            .map(|aggregate| QuantityExpr::Ref {
+                qty: QuantityRef::PropertyAggregate(aggregate),
+            })
+    };
+    let mut modifications = Vec::new();
+    for characteristic in characteristics {
+        match characteristic {
+            TakenCharacteristic::Power => {
+                modifications.push(ContinuousModification::SetPowerDynamic {
+                    value: property(ObjectProperty::Power)?,
+                });
+            }
+            TakenCharacteristic::Toughness => {
+                modifications.push(ContinuousModification::SetToughnessDynamic {
+                    value: property(ObjectProperty::Toughness)?,
+                });
+            }
+            TakenCharacteristic::CreatureTypes => modifications.extend([
+                ContinuousModification::RemoveAllSubtypes {
+                    set: SubtypeSet::Creature,
+                },
+                ContinuousModification::AddCreatureTypesOf {
+                    source: source.clone(),
+                },
+            ]),
+        }
+    }
+    modifications.extend(kept_type.map(|subtype| ContinuousModification::AddSubtype { subtype }));
+    Some(modifications)
+}
+
 /// CR 602.5b + CR 602.5c: The "you may activate each of those abilities only once
 /// each turn" use-restriction rider that follows an ability-grant sentence, mapped
 /// to the typed `ActivationRestriction::OnlyOnceEachTurn`. Decomposed into its
@@ -1419,6 +1498,10 @@ pub(super) fn parse_continuous_modifications_for(
     let unquoted_text = strip_quoted_segments(text_stripped);
     let unquoted_lower = unquoted_text.to_lowercase();
     let unquoted_tp = TextPair::new(&unquoted_text, &unquoted_lower);
+
+    if let Some(modifications) = parse_characteristics_of_exiled_card(&unquoted_lower) {
+        return modifications;
+    }
 
     // CR 613.1f + CR 113.3: "all [activated|triggered|activated and triggered]
     // abilities of [the exiled card | all cards exiled with it | the last chosen

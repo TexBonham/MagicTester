@@ -180,7 +180,8 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 ///    Layer 6 stays on demand (`off_zone_characteristics`);
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
-/// 6. for a CDA, the source is a face-up card in the graveyard or a face-up spell on the stack.
+/// 6. for a CDA, the source is a face-up card in the graveyard, a face-up spell on the stack, or
+///    a face-up card of a linked pile in exile.
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -203,10 +204,14 @@ fn declared_zone_self_static_candidate(
     }
     if effect.characteristic_defining {
         // CR 208.2a + CR 604.3 + CR 613.4a: P/T CDAs function in all zones.
-        // This eager projection is limited to face-up cards in the graveyard
-        // and face-up spells on the stack, both public zones (CR 400.2).
+        // This eager projection is limited to face-up cards in the graveyard,
+        // face-up spells on the stack and the cards in exile that a linked
+        // ability may read (CR 607.2a), all public zones (CR 400.2).
         // CR 406.3a: Face-down exiled cards have no characteristics.
-        if source.face_down || !matches!(zone, Zone::Graveyard | Zone::Stack) {
+        let projected = matches!(zone, Zone::Graveyard | Zone::Stack)
+            || (zone == Zone::Exile
+                && crate::game::exile_links::is_in_a_linked_pile(state, effect.source_id));
+        if source.face_down || !projected {
             return None;
         }
         if zone == Zone::Stack {
@@ -4967,6 +4972,7 @@ fn characteristic_source_reads_player_state(
                 // hardcoded constant.
                 CardTypeSetSource::Zone { .. }
                 | CardTypeSetSource::ExiledBySource
+                | CardTypeSetSource::LastExiledBySource { .. }
                 | CardTypeSetSource::AnyOf { .. } => false,
                 CardTypeSetSource::TargetedObjects { slot } => target_filter_reads_player_state(
                     &CardTypeSetSource::targeted_objects_filter(slot),
@@ -5174,6 +5180,18 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
     }
 }
 
+/// The population whose characteristics a modification copies onto its recipient. Read
+/// live like a dynamic quantity (`continuous_modification_dynamic_quantity`), so every
+/// gate that asks what a quantity reads asks the same about it.
+fn modification_characteristic_source(
+    modification: &ContinuousModification,
+) -> Option<&CardTypeSetSource> {
+    match modification {
+        ContinuousModification::AddCreatureTypesOf { source } => Some(source),
+        _ => None,
+    }
+}
+
 /// CR 611.3a + CR 613.1: Does a continuous static definition depend on the
 /// membership of `zone` through its recipient filter, enabling condition, or a
 /// dynamic quantity? All three surfaces must participate in zone invalidation.
@@ -5190,6 +5208,8 @@ fn static_definition_reads_zone_membership(def: &StaticDefinition, zone: Zone) -
             || def.modifications.iter().any(|modification| {
                 continuous_modification_dynamic_quantity(modification)
                     .is_some_and(|quantity| quantity_expr_reads_zone(quantity, zone))
+                    || modification_characteristic_source(modification)
+                        .is_some_and(|source| characteristic_source_reads_zone(source, zone))
             }))
 }
 
@@ -6079,6 +6099,9 @@ fn static_definition_reads_player_state(
             || def.modifications.iter().any(|modification| {
                 continuous_modification_dynamic_quantity(modification)
                     .is_some_and(|expr| quantity_expr_reads_player_state(expr, dimension))
+                    || modification_characteristic_source(modification).is_some_and(|source| {
+                        characteristic_source_reads_player_state(source, dimension)
+                    })
             }))
 }
 
@@ -6662,7 +6685,8 @@ pub(crate) fn incremental_flush_must_escalate(
 fn effect_population_reads(e: &ActiveContinuousEffect) -> (bool, bool) {
     (
         continuous_modification_dynamic_quantity(&e.modification)
-            .is_some_and(crate::game::quantity::quantity_expr_uses_object_count),
+            .is_some_and(crate::game::quantity::quantity_expr_uses_object_count)
+            || modification_characteristic_source(&e.modification).is_some(),
         crate::game::filter::affected_filter_uses_object_population(&e.affected_filter),
     )
 }
@@ -6769,6 +6793,14 @@ fn live_characteristic_reads(
                 q,
                 CHARACTERISTIC_READ_DEPTH,
             ));
+        }
+        if let Some(source) = modification_characteristic_source(&e.modification) {
+            global = global.union(CharacteristicKinds::CARD_TYPES).union(
+                crate::game::quantity::characteristic_source_reads_at(
+                    source,
+                    CHARACTERISTIC_READ_DEPTH,
+                ),
+            );
         }
         // CR 611.3a: A referenced provider is read independently of the
         // effect's CR 613.6 retained recipient set. An earlier layer can turn
@@ -7150,7 +7182,8 @@ fn modification_characteristic_writes_at(
         ContinuousModification::AddAllLandTypes { set } => {
             land_type_line_writes(CharacteristicKinds::SUBTYPES, set.is_every())
         }
-        ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
+        ContinuousModification::AddAllCreatureTypes
+        | ContinuousModification::AddCreatureTypesOf { .. } => CharacteristicKinds::SUBTYPES,
         ContinuousModification::AddSupertype { .. }
         | ContinuousModification::RemoveSupertype { .. } => CharacteristicKinds::SUPERTYPES,
         // CR 305.7: setting a basic land type replaces the land's subtypes AND
@@ -7339,11 +7372,17 @@ fn active_effects_force_incremental_escalation(
                 return false;
             };
             (magnitude_sensitive
-                && magnitude.is_some_and(|expr| {
+                && (magnitude.is_some_and(|expr| {
                     crate::game::quantity::entered_object_perturbs_quantity_expr(
                         state, entered, &ctx, expr,
                     )
-                }))
+                }) || modification_characteristic_source(&e.modification).is_some_and(
+                    |source| {
+                        crate::game::quantity::characteristic_source_perturbed_by_entry(
+                            state, entered, &ctx, source,
+                        )
+                    },
+                )))
                 || (affected_sensitive
                     && crate::game::filter::entered_object_perturbs_affected_filter(
                         state,
@@ -12473,6 +12512,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddAllBasicLandTypes
             | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddCreatureTypesOf { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
     );
@@ -14025,6 +14065,16 @@ fn apply_continuous_effect_filtered(
 
     // Pre-read chosen subtype from source (avoids borrow conflict in the loop).
     let chosen_subtype = effect_chosen_subtype(state, effect);
+    // CR 607.2a + CR 613.1d: the creature types to add, read once per effect.
+    let referenced_creature_types =
+        modification_characteristic_source(&effect.modification).map(|source| {
+            crate::game::quantity::creature_types_among(
+                state,
+                source,
+                effect.controller,
+                effect.source_id,
+            )
+        });
 
     // Pre-read chosen color from source (avoids borrow conflict in the loop).
     // Used by `AddChosenColor` (CR 105.3) AND by `AddKeyword` when the keyword
@@ -14690,6 +14740,16 @@ fn apply_continuous_effect_filtered(
                 );
                 debug_assert_eq!(applied, TypeColorModification::Applied);
             }
+            // CR 205.3d: an object without a card type that owns creature types gains none.
+            ContinuousModification::AddCreatureTypesOf { .. } => {
+                if can_have_creature_subtypes(&obj.card_types) {
+                    for subtype in referenced_creature_types.iter().flatten() {
+                        if !obj.card_types.subtypes.contains(subtype) {
+                            obj.card_types.subtypes.push(subtype.clone());
+                        }
+                    }
+                }
+            }
             ContinuousModification::SetDynamicPower { .. } => {
                 if let Some(val) = dynamic_pt {
                     obj.set_power(Some(val));
@@ -15245,7 +15305,9 @@ pub(super) fn apply_type_or_color_values(
                 }
             }
         }
-        ContinuousModification::SetBasicLandType { .. }
+        // The types are read from other objects, which only the layer pass can do.
+        ContinuousModification::AddCreatureTypesOf { .. }
+        | ContinuousModification::SetBasicLandType { .. }
         | ContinuousModification::SetChosenBasicLandType => {
             return TypeColorModification::Unsupported;
         }

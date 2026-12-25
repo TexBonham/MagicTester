@@ -14887,6 +14887,9 @@ fn continuous_modification_reads_filter_population(
         ContinuousModification::AddDynamicKeyword { value, .. } => has_quantity(value),
         ContinuousModification::AddStaticMode { mode } => has_static_mode(mode),
         ContinuousModification::AddCounterOnEnter { count, .. } => has_quantity(count),
+        ContinuousModification::AddCreatureTypesOf { source } => {
+            filter::characteristic_source_operands_contain(source, leaf)
+        }
         // Nested definitions (`CopyValues`, the grants) are the caller's walk;
         // every other modification carries no filter, keyword, mode or quantity.
         ContinuousModification::CopyValues { .. }
