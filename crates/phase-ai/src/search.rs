@@ -21039,6 +21039,7 @@ mod tests {
             filters: [TypeFilter::Creature, TypeFilter::Artifact]
                 .map(|kind| TargetFilter::Typed(TypedFilter::new(kind)))
                 .to_vec(),
+            descriptions: vec![],
         };
         let (mut state, pool) = budget_dig_state(Some(one_of_each));
         let config = create_config(AiDifficulty::VeryHard, Platform::Native);

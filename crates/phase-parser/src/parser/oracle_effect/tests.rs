@@ -127412,28 +127412,28 @@ fn a_look_takes_at_most_one_card_of_each_printed_kind() {
             "Explore the Vastlands",
             "Sorcery",
             EXPLORE_THE_VASTLANDS,
-            2,
+            &["land card", "instant or sorcery card"][..],
             Zone::Library,
         ),
         (
             "Gift of the Gargantuan",
             "Sorcery",
             "Look at the top four cards of your library. You may reveal a creature card and/or a land card from among them and put the revealed cards into your hand. Put the rest on the bottom of your library in any order.",
-            2,
+            &["creature card", "land card"],
             Zone::Library,
         ),
         (
             "Kaalia, Zenith Seeker",
             "Creature",
             "Flying, vigilance\nWhen Kaalia enters, look at the top six cards of your library. You may reveal an Angel card, a Demon card, and/or a Dragon card from among them and put them into your hand. Put the rest on the bottom of your library in a random order.",
-            3,
+            &["Angel card", "Demon card", "Dragon card"],
             Zone::Library,
         ),
         (
             "In the Presence of Ages",
             "Instant",
             "Reveal the top four cards of your library. You may put a creature card and/or a land card from among them into your hand. Put the rest into your graveyard.",
-            2,
+            &["creature card", "land card"],
             Zone::Graveyard,
         ),
     ] {
@@ -127451,14 +127451,21 @@ fn a_look_takes_at_most_one_card_of_each_printed_kind() {
         else {
             unreachable!()
         };
-        assert_eq!((*keep_count, *up_to), (Some(kinds), true), "{name}");
+        assert_eq!(*keep_count, Some(kinds.len() as u32), "{name}");
+        assert!(*up_to, "{name}");
         assert_eq!(*destination, Some(Zone::Hand), "{name}");
         assert_eq!(*rest_destination, Some(rest), "{name}");
         assert!(*reveal, "{name}");
-        let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint else {
+        let Some(ChooseFromZoneConstraint::MatchEachFilter {
+            filters,
+            descriptions,
+        }) = constraint
+        else {
             panic!("{name}: {constraint:?}");
         };
-        assert_eq!(filters.len(), kinds as usize, "{name}");
+        assert_eq!(filters.len(), kinds.len(), "{name}");
+        // The player is shown the kinds in the printed words.
+        assert_eq!(descriptions, kinds, "{name}");
         // A card that fits one of the kinds may be taken.
         assert_eq!(
             filter,

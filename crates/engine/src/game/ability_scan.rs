@@ -1438,7 +1438,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             // Of the constraints on the kept set only the printed descriptions
             // carry filters; the rest (distinct card types / total mana value /
             // shared-quality relation) are leaf values.
-            if let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint {
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+                descriptions: _, // printed words, shown to the player
+            }) = constraint
+            {
                 for description in filters {
                     acc = acc.or(scan_target_filter(description, target_ctx, mode));
                 }
@@ -2655,7 +2659,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             {
                 acc = acc.or(Axes::CONSERVATIVE);
             }
-            if let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint {
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter {
+                filters,
+                descriptions: _, // printed words, shown to the player
+            }) = constraint
+            {
                 for description in filters {
                     acc = acc.or(scan_target_filter(description, target_ctx, mode));
                 }

@@ -2034,7 +2034,8 @@ export type ChooseFromZoneConstraint =
   | { type: "DistinctCardTypes"; categories: string[] }
   | { type: "SharesQualities"; qualities: string[]; relation: SharedQualityRelation }
   | { type: "TotalManaValue"; comparator: string; value: number }
-  | { type: "MatchEachFilter"; filters: TargetFilter[] };
+  // `descriptions` are the printed words of each kind, in the order of `filters`.
+  | { type: "MatchEachFilter"; filters: TargetFilter[]; descriptions: string[] };
 
 // Mirrors Rust `SharedQualityRelation` (relation among the chosen cards).
 export type SharedQualityRelation = "Shares" | "DoesNotShare";

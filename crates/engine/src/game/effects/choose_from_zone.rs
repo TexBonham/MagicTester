@@ -3045,9 +3045,10 @@ pub fn selection_satisfies_constraint(
             total.is_some_and(|total| comparator.evaluate(total, *value))
         }
         // CR 608.2d: "a land card and/or an instant or sorcery card".
-        Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) => {
-            super::search_library::selection_matches_each_filter(state, chosen, filters)
-        }
+        Some(ChooseFromZoneConstraint::MatchEachFilter {
+            filters,
+            descriptions: _,
+        }) => super::search_library::selection_matches_each_filter(state, chosen, filters),
     }
 }
 

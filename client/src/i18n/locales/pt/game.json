@@ -1693,7 +1693,7 @@
       "subtitleUpTo_other": "Selecione até {{count}} cartas para colocar {{destination}}",
       "subtitleManaValueUpTo_one": "Selecione até {{count}} carta com valor de mana total {{value}} ou menos para colocar {{destination}}",
       "subtitleManaValueUpTo_other": "Selecione até {{count}} cartas com valor de mana total {{value}} ou menos para colocar {{destination}}",
-      "subtitleOneOfEachKind": "Selecione no máximo uma carta de cada tipo indicado para colocar {{destination}}",
+      "subtitleOneOfEachKind": "Selecione no máximo uma carta de cada um destes tipos para colocar {{destination}}: {{kinds}}",
       "destinationTop": "no topo de seu grimório",
       "destinationBattlefield": "no campo de batalha",
       "destinationHand": "em sua mão",

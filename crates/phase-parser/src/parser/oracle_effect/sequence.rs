@@ -9375,9 +9375,13 @@ fn parse_dig_from_among_filter<'a>(
 /// CR 608.2d: "a land card and/or an instant or sorcery card", "an Angel card, a
 /// Demon card, and/or a Dragon card" — two or more descriptions, each with its own
 /// article and the last joined by "and/or". One card of each may be taken, so the
-/// descriptions become one filter each. "An Aura or Equipment card" is a single
-/// description, and a part that isn't read as a card filter refuses the list.
-fn parse_one_card_of_each_kind(text: &str, ctx: &mut ParseContext) -> Option<Vec<TargetFilter>> {
+/// descriptions become one filter each, returned with its words. "An Aura or
+/// Equipment card" is a single description, and a part that isn't read as a card
+/// filter refuses the list.
+fn parse_one_card_of_each_kind<'a>(
+    text: &'a str,
+    ctx: &mut ParseContext,
+) -> Option<Vec<(&'a str, TargetFilter)>> {
     /// Where a description ends; `true` for the "and/or" before the last one.
     fn parse_separator(input: &str) -> OracleResult<'_, bool> {
         terminated(
@@ -9413,7 +9417,7 @@ fn parse_one_card_of_each_kind(text: &str, ctx: &mut ParseContext) -> Option<Vec
         .chain(more.into_iter().map(|(_, description)| description))
         .map(|description| {
             let (filter, rest) = parse_dig_from_among_filter(description, ctx);
-            (rest.trim().is_empty() && filter != TargetFilter::Any).then_some(filter)
+            (rest.trim().is_empty() && filter != TargetFilter::Any).then_some((description, filter))
         })
         .collect()
 }
@@ -9495,6 +9499,7 @@ pub(super) fn parse_dig_from_among(
     // CR 202.3 + CR 107.3i: Strip a trailing "where X is <expression>" defining
     // clause before destination/count/filter parsing. `where_x_expression`
     // (when present) is applied to the parsed filter at the end.
+    let sentence = (original.len() == lower.len()).then(|| TextPair::new(original, lower));
     let (lower, where_x_expression) = if original.len() == lower.len() {
         let (stripped, where_x) = strip_trailing_where_x(TextPair::new(original, lower));
         (stripped.lower, where_x)
@@ -9730,14 +9735,30 @@ pub(super) fn parse_dig_from_among(
         };
 
         let (quantity, filter, rest, constraint) =
-            if let Some(filters) = parse_one_card_of_each_kind(after_put, ctx) {
+            if let Some(kinds) = parse_one_card_of_each_kind(after_put, ctx) {
+                // The player is shown the words as printed ("Angel card").
+                let printed = |words: &str| {
+                    let Some(sentence) = &sentence else {
+                        return words.to_owned();
+                    };
+                    let start = nom::Offset::offset(sentence.lower, words);
+                    let words = sentence.slice(start, start + words.len());
+                    words.original.to_owned()
+                };
+                let (descriptions, filters): (Vec<_>, Vec<_>) = kinds
+                    .into_iter()
+                    .map(|(words, filter)| (printed(words), filter))
+                    .unzip();
                 (
                     PutCount::up(filters.len() as u32),
                     TargetFilter::Or {
                         filters: filters.clone(),
                     },
                     "",
-                    Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+                    Some(ChooseFromZoneConstraint::MatchEachFilter {
+                        filters,
+                        descriptions,
+                    }),
                 )
             } else {
                 // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
@@ -16300,12 +16321,14 @@ mod tests {
             assert_eq!(parse_one_card_of_each_kind(text, &mut ctx), None, "{text}");
         }
         // An alternative inside one description stays one filter.
-        let filters =
+        let kinds =
             parse_one_card_of_each_kind("a land card and/or an instant or sorcery card", &mut ctx)
                 .expect("a list of kinds");
+        assert_eq!(kinds[0].0, "land card");
+        assert_eq!(kinds[1].0, "instant or sorcery card");
         assert!(
-            matches!(&filters[1], TargetFilter::Or { filters } if filters.len() == 2),
-            "{filters:?}"
+            matches!(&kinds[1].1, TargetFilter::Or { filters } if filters.len() == 2),
+            "{kinds:?}"
         );
     }
 
@@ -16481,6 +16504,7 @@ mod tests {
                 TargetFilter::Typed(TypedFilter::creature()),
                 TargetFilter::Typed(TypedFilter::land()),
             ],
+            descriptions: vec![],
         };
 
         for (label, constraint, up_to, keep) in [

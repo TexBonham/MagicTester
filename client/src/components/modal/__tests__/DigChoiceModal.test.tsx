@@ -128,12 +128,15 @@ describe("DigChoice modal", () => {
         { type: "Typed", type_filters: ["Creature"] },
         { type: "Typed", type_filters: ["Land"] },
       ],
+      descriptions: ["creature card", "land card"],
     });
 
     render(<CardChoiceModal />);
 
     expect(
-      screen.getByText("Select at most one card of each listed kind to put onto the battlefield"),
+      screen.getByText(
+        "Select at most one card of each of these kinds to put onto the battlefield: creature card, land card",
+      ),
     ).toBeInTheDocument();
   });
 

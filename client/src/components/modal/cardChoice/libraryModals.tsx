@@ -730,7 +730,10 @@ export function DigModal({ data }: { data: DigChoice["data"] }) {
         destination: destLabel,
       })
       : data.constraint?.type === "MatchEachFilter"
-      ? t("cardChoice.dig.subtitleOneOfEachKind", { destination: destLabel })
+      ? t("cardChoice.dig.subtitleOneOfEachKind", {
+        kinds: data.constraint.descriptions.join(", "),
+        destination: destLabel,
+      })
       : t("cardChoice.dig.subtitleUpTo", { count: data.keep_count, destination: destLabel })
     : t("cardChoice.dig.subtitleExact", { count: data.keep_count, destination: destLabel });
   const confirmLabel = t("cardChoice.buttons.confirmCount", {
