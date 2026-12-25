@@ -36,7 +36,7 @@ function ranked(objects: readonly GameObject[], rank: (object: GameObject) => nu
 /** Whether it shows that a creature is new. It does until the player's attack is over: a new creature can block. */
 export type Arrivals = "shown" | "hidden";
 
-const hostKey = (host: AttachTarget | null | undefined) => (host ? `${host.type} ${host.data}` : "");
+const hostKey = (host: AttachTarget | null) => (host ? `${host.type} ${host.data}` : "");
 
 /** Equal cards as piles. Cards that are phased out are never in one pile with others, nor are cards on different hosts. */
 export function pilesOf(view: BoardView, objects: readonly GameObject[], arrivals: Arrivals): GroupedPermanent[] {

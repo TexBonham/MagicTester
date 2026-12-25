@@ -227,9 +227,9 @@ describe("a double click", () => {
   };
   /** The game as it answers every click before the next one: the card that was used is gone, or tapped. */
   const answers = (left: () => GameObject[], store: () => Partial<Omit<GameStore, "gameState">>) => {
-    const next = () => setGameStoreForTest({ gameState: PLAYERS.withObjects(...left()).priority(0).build(), ...store() });
-    vi.mocked(dispatchAction).mockImplementation(async () => next());
-    return next;
+    const show = () => { setGameStoreForTest({ gameState: PLAYERS.withObjects(...left()).priority(0).build(), ...store() }); };
+    vi.mocked(dispatchAction).mockImplementation(async () => show());
+    return show;
   };
   afterEach(() => { vi.mocked(dispatchAction).mockImplementation(async () => undefined); });
 
