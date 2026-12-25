@@ -16048,6 +16048,8 @@ pub struct ReplacementWork {
     pub mana_replacement_gatherings: u64,
     /// Permanents asked which types of mana they could produce (CR 106.7).
     pub could_produce_questions: u64,
+    /// Triggered mana abilities asked what they add to a tap for mana.
+    pub tap_trigger_questions: u64,
     pub pipeline_entries: u64,
     pub index_rebuilds: u64,
     pub blocking_refreshes: u64,
@@ -31161,7 +31163,7 @@ mod tests {
         );
     }
 
-    /// CR 106.7 + CR 614.1a: the once-per-solve precheck answers yes whenever the
+    /// CR 106.7 + CR 614.1a: `produced_mana_may_be_replaced` answers yes whenever the
     /// full lookup would find a `ProduceMana` replacement for some production —
     /// object-hosted on the battlefield, hosted by a command-zone emblem, or
     /// floating — and no only when it would find none.

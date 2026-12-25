@@ -21792,7 +21792,7 @@ fn collect_sorted_auto_tap_source_options(
     // them once instead of re-scanning the whole battlefield per source.
     let mana_trigger_sources = mana_sources::taps_for_mana_trigger_sources(state);
     let gates = mana_abilities::ManaActivationGates::compute(state);
-    let colors = mana_sources::SourceColors::on(state);
+    let scan = mana_sources::ManaScan::on(state);
 
     // Build list of activatable mana options for ALL permanents this player controls.
     // CR 605.1b: Non-land permanents can have mana abilities.
@@ -21836,7 +21836,7 @@ fn collect_sorted_auto_tap_source_options(
                     player,
                     &mana_trigger_sources,
                     Some(&gates),
-                    &colors,
+                    &scan,
                 ))
             } else {
                 Some(mana_sources::auto_tap_mana_options_gated(
@@ -21844,7 +21844,7 @@ fn collect_sorted_auto_tap_source_options(
                     oid,
                     player,
                     Some(&gates),
-                    &colors,
+                    &scan,
                 ))
             }
         })
@@ -21924,10 +21924,10 @@ fn collect_sorted_auto_tap_source_options(
     };
     available.sort_by_key(source_sort_key);
 
-    let replaced_output = colors.replacements().map(|replacements| {
+    let replaced_output = scan.replacements().map(|replacements| {
         project_auto_tap_output(state, &available, |player, option| {
             if needs_live_output(state, option) {
-                mana_sources::live_mana_output_groups_for_option(state, player, option, &colors)
+                mana_sources::live_mana_output_groups_for_option(state, player, option, &scan)
             } else {
                 mana_sources::fixed_mana_output_groups_for_option(
                     state,
@@ -22913,9 +22913,9 @@ fn auto_tap_output_projection(
         .filter(|option| required_supertype.is_some() || needs_live_output(state, option))
         .peekable();
     rows.peek()?;
-    let colors = mana_sources::SourceColors::on(state);
+    let scan = mana_sources::ManaScan::on(state);
     Some(project_auto_tap_output(state, rows, |player, option| {
-        mana_sources::live_mana_output_groups_for_option(state, player, option, &colors)
+        mana_sources::live_mana_output_groups_for_option(state, player, option, &scan)
     }))
 }
 

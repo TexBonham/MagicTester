@@ -1322,13 +1322,15 @@ fn land_mana_options_for_priority(
     object_id: ObjectId,
     aura_sources: &[ObjectId],
     mana_activation_gates: &mana_abilities::ManaActivationGates,
+    scan: &mana_sources::ManaScan<'_>,
 ) -> Vec<mana_sources::ManaSourceOption> {
-    mana_sources::activatable_land_mana_options_indexed_gated(
+    mana_sources::activatable_land_mana_options_in_scan(
         state,
         object_id,
         player,
         aura_sources,
         mana_activation_gates,
+        scan,
     )
 }
 
@@ -1360,6 +1362,7 @@ fn activate_mana_action_would_queue_non_mana_trigger(
     ability_index: usize,
     aura_sources: &[ObjectId],
     mana_activation_gates: &mana_abilities::ManaActivationGates,
+    scan: &mana_sources::ManaScan<'_>,
 ) -> bool {
     let Some(obj) = state.objects.get(&source_id) else {
         return false;
@@ -1372,6 +1375,7 @@ fn activate_mana_action_would_queue_non_mana_trigger(
             source_id,
             aura_sources,
             mana_activation_gates,
+            scan,
         );
         let matching_options = options
             .iter()
@@ -1412,6 +1416,7 @@ fn tap_land_action_would_queue_non_mana_trigger(
     object_id: ObjectId,
     aura_sources: &[ObjectId],
     mana_activation_gates: &mana_abilities::ManaActivationGates,
+    scan: &mana_sources::ManaScan<'_>,
 ) -> bool {
     land_mana_options_for_priority(
         state,
@@ -1419,6 +1424,7 @@ fn tap_land_action_would_queue_non_mana_trigger(
         object_id,
         aura_sources,
         mana_activation_gates,
+        scan,
     )
     .iter()
     .any(|option| {
@@ -1433,6 +1439,7 @@ fn grouped_mana_requires_priority(state: &GameState, player: PlayerId) -> bool {
     let aura_sources = mana_sources::taps_for_mana_trigger_sources(state);
     let mana_activation_gates =
         mana_abilities::ManaActivationGates::compute_for(state, ManaActivationPurpose::Explicit);
+    let scan = mana_sources::ManaScan::on(state);
 
     mana_sources::mana_actions_for_player(state, player, ManaActivationPurpose::Explicit)
         .iter()
@@ -1444,6 +1451,7 @@ fn grouped_mana_requires_priority(state: &GameState, player: PlayerId) -> bool {
                     selection.source.object_id,
                     &aura_sources,
                     &mana_activation_gates,
+                    &scan,
                 )
             }
             GameAction::ActivateAbility {
@@ -1457,6 +1465,7 @@ fn grouped_mana_requires_priority(state: &GameState, player: PlayerId) -> bool {
                 *ability_index,
                 &aura_sources,
                 &mana_activation_gates,
+                &scan,
             ),
             GameAction::ActivateManaSource { selection } => {
                 selection.ability_index.is_some_and(|ability_index| {
@@ -1467,6 +1476,7 @@ fn grouped_mana_requires_priority(state: &GameState, player: PlayerId) -> bool {
                         ability_index,
                         &aura_sources,
                         &mana_activation_gates,
+                        &scan,
                     )
                 })
             }
@@ -3877,7 +3887,8 @@ mod tests {
                     forest,
                     option.ability_index.unwrap(),
                     &sources,
-                    &gates
+                    &gates,
+                    &mana_sources::ManaScan::on(runner.state()),
                 ),
                 observer
             );
@@ -3887,7 +3898,8 @@ mod tests {
                     P0,
                     forest,
                     &sources,
-                    &gates
+                    &gates,
+                    &mana_sources::ManaScan::on(runner.state()),
                 ),
                 observer
             );

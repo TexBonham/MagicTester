@@ -76,7 +76,7 @@
 //!   (CR 106.12 + CR 106.12b: such a replacement applies "while such an
 //!   ability is resolving and producing mana"); a production of any other
 //!   ability is not. The replacements are gathered once per solve, or once for
-//!   the many solves of a scan of mana sources (`mana_sources::SourceColors`).
+//!   the many solves of a scan of mana sources (`mana_sources::ManaScan`).
 //! - **Referential clauses**: a permanent whose ability is itself a
 //!   could-produce clause reads its population's answers. The populations form a
 //!   graph that may be cyclic (two Reflecting Pools; an Orchard on each side), so
