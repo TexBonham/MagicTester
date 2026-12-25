@@ -270,19 +270,20 @@ fn becomes_target_source_filter(controller: ControllerRef) -> TargetFilter {
     }
 }
 
-fn parse_self_return_origin_zone(lower: &str) -> Option<Zone> {
+/// CR 113.6m: the zone an ability moves its own source out of, read from
+/// "<verb> {this card | ~ | it} from <zone>". `verb` is the word its effect is
+/// printed with, so another clause of the same text can't answer for it.
+fn parse_self_move_origin_zone(lower: &str, verb: &'static str) -> Option<Zone> {
     nom_primitives::scan_preceded(lower, |input| {
-        let (rest, _) = (
-            alt((
-                tag::<_, _, OracleError<'_>>("return this card "),
-                tag("return ~ "),
-                tag("return it "),
-            )),
-            tag("from "),
+        preceded(
+            (
+                tag::<_, _, OracleError<'_>>(verb),
+                alt((tag(" this card"), tag(" ~"), tag(" it"))),
+                tag(" from "),
+            ),
+            parse_cast_origin_zone,
         )
-            .parse(input)?;
-        let (rest, zone) = parse_cast_origin_zone(rest)?;
-        Ok((rest, zone))
+        .parse(input)
     })
     .and_then(|(_, zone, _)| zone)
 }
@@ -305,8 +306,20 @@ pub(super) fn self_recursion_trigger_zone(
             destination,
             ..
         } if destination.is_none_or(|zone| zone == Zone::Hand) => {
-            parse_self_return_origin_zone(source_lower)
+            parse_self_move_origin_zone(source_lower, "return")
         }
+        // "put this card from your graveyard on top of your library" (Gate
+        // Colossus): the effect names only the destination, the text the origin.
+        crate::types::ability::Effect::PutAtLibraryPosition {
+            target: TargetFilter::SelfRef,
+            ..
+        } => parse_self_move_origin_zone(source_lower, "put"),
+        // "you may cast this card from your graveyard" (Syrix, Carrier of the
+        // Flame).
+        crate::types::ability::Effect::CastFromZone {
+            target: TargetFilter::SelfRef,
+            ..
+        } => parse_self_move_origin_zone(source_lower, "cast"),
         // CR 603.10a + CR 603.7a: A trigger whose effect schedules a delayed
         // self-return ("return this card from your graveyard ... at the
         // beginning of the next end step", Prized Amalgam) fires while the

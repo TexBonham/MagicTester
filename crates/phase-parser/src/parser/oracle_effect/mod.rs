@@ -43324,6 +43324,25 @@ enum CastAnaphor {
     ThatSpell,
 }
 
+/// CR 608.2g: "cast this card from your graveyard" (Sproutback Trudge; Syrix,
+/// Carrier of the Flame) names the ability's own source, cast as the ability
+/// resolves. Only the bare sentence reads this way: with a duration, a cost or
+/// a rider after the zone it is another permission, which this leaves to the
+/// readers of those.
+fn parse_cast_self_from_your_graveyard(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            alt((tag("~"), tag("this card"))),
+            tag(" from your graveyard"),
+            opt(tag(".")),
+            multispace0,
+            eof,
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 707.10 + CR 608.2c: "copy each of those spells [twice]" (Finale of
 /// Promise) copies every spell of the set an earlier instruction of this
 /// resolution published, each the printed number of times. The target parser
@@ -43615,6 +43634,22 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     // `Effect::CastFromZone`, the same shape the engine has long supported for
     // these cards. A blanket guard against the "from the top of your library"
     // anchor would silently regress those triggers to `Unimplemented`.
+
+    if mode == CardPlayMode::Cast && parse_cast_self_from_your_graveyard(rest).is_ok() {
+        return Some(Effect::CastFromZone {
+            target: TargetFilter::SelfRef,
+            without_paying_mana_cost: false,
+            mode,
+            cast_transformed: false,
+            alt_ability_cost: None,
+            constraint: None,
+            duration: None,
+            driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+            mana_spend_permission: None,
+            additional_cost: None,
+            cast_cost_modifier: None,
+        });
+    }
 
     let without_paying = scan_contains_phrase(rest, "without paying its mana cost")
         || scan_contains_phrase(rest, "without paying their mana cost");

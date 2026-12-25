@@ -1,4 +1,8 @@
-//! Cards of the five Commander decks, each played with its whole text.
+//! Cards of the five Commander decks, each played with its whole text: the faulty cards around
+//! Gates (Talon Gates of Madara, Planar Nexus, Gate Colossus), the two cards that share Gate
+//! Colossus' fault (Sproutback Trudge; Syrix, Carrier of the Flame), and the cards that the app
+//! warned about although they work (Omnath, Locus of All; The Wandering Minstrel; Moment's Peace;
+//! Ugin, the Spirit Dragon; Sylvan Primordial; Mana Reflection).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,14 +15,15 @@ use engine::types::confirmed_misparse::ConfirmedMisparses;
 use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::ManaType::{self, Black, Blue, Colorless, Green, Red, White};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
-    activate, cast, mana_pool, pass_until, play_land, power_toughness, settle, tap_for_mana,
-    tapped, zone, Answers, Table,
+    activate, can_cast, cast, library, mana_pool, pass_until, play_land, power_toughness, settle,
+    tap_for_mana, tapped, zone, Answers, Table,
 };
 use crate::support::shared_card_db;
 
@@ -86,10 +91,12 @@ fn attack(runner: &mut GameRunner, attackers: &[ObjectId]) -> Vec<ObjectId> {
 fn played_cards_carry_no_warning() {
     let db = shared_card_db().expect("the fixture loads");
     for name in [
+        "Gate Colossus",
         "Mana Reflection",
         "Moment's Peace",
         "Omnath, Locus of All",
         "Planar Nexus",
+        "Sproutback Trudge",
         "Sylvan Primordial",
         "Talon Gates of Madara",
         "The Wandering Minstrel",
@@ -301,6 +308,204 @@ fn planar_nexus_under_blood_moon_is_only_a_mountain() {
     assert_eq!(power_toughness(&runner, ram), (2, 2));
     tap_for_mana(&mut runner, nexus, Some(Red));
     assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Red, 1)]));
+}
+
+// ------------------------------------------------------------- Gate Colossus
+
+#[test]
+fn gate_colossus_may_go_from_the_graveyard_on_top_when_a_gate_enters() {
+    for (land, accept) in [
+        ("Azorius Guildgate", true),
+        ("Azorius Guildgate", false),
+        ("Planar Nexus", true),
+    ] {
+        let mut table = Table::new(2);
+        let colossus = table.add(P0, "Gate Colossus", Zone::Graveyard);
+        table.library(P0, &["Island"]);
+        let gate = table.hand(P0, land);
+        let mut runner = table.start();
+        let mut answers = Answers {
+            accept,
+            ..Default::default()
+        };
+        play_land(&mut runner, gate, &mut answers);
+        assert_eq!(answers.count("OptionalEffectChoice"), 1, "{land}");
+        assert_eq!(
+            zone(&runner, colossus),
+            if accept {
+                Zone::Library
+            } else {
+                Zone::Graveyard
+            }
+        );
+        assert_eq!(library(&runner, P0).first() == Some(&colossus), accept);
+    }
+}
+
+#[test]
+fn gate_colossus_triggers_only_in_the_graveyard_and_for_your_gates() {
+    // On the battlefield, in the hand or in exile a Gate does nothing for it.
+    for from in [Zone::Battlefield, Zone::Hand, Zone::Exile] {
+        let mut table = Table::new(2);
+        let colossus = table.add(P0, "Gate Colossus", from);
+        table.library(P0, &["Island"]);
+        let gate = table.hand(P0, "Azorius Guildgate");
+        let mut runner = table.start();
+        let mut answers = Answers::yes();
+        play_land(&mut runner, gate, &mut answers);
+        assert_eq!(answers.count("OptionalEffectChoice"), 0, "{from:?}");
+        assert_eq!(zone(&runner, colossus), from);
+    }
+    // Neither does a land without the type, or an opponent's Gate.
+    for (owner, land) in [(P0, "Forest"), (P1, "Azorius Guildgate")] {
+        let mut table = Table::new(2);
+        let colossus = table.add(owner, "Gate Colossus", Zone::Graveyard);
+        let land_id = table.hand(P0, land);
+        let mut runner = table.start();
+        let mut answers = Answers::yes();
+        play_land(&mut runner, land_id, &mut answers);
+        assert_eq!(zone(&runner, land_id), Zone::Battlefield);
+        assert_eq!(answers.count("OptionalEffectChoice"), 0, "{land}");
+        assert_eq!(zone(&runner, colossus), Zone::Graveyard);
+    }
+}
+
+#[test]
+fn gate_colossus_costs_less_for_gates_and_small_creatures_cannot_block_it() {
+    let mut table = Table::new(2);
+    let colossus = table.hand(P0, "Gate Colossus");
+    for _ in 0..2 {
+        table.battlefield(P0, "Azorius Guildgate");
+    }
+    table.battlefield(P0, "Planar Nexus");
+    table.mana(P0, &[(White, 5)]);
+    let mut runner = table.start();
+    cast(&mut runner, colossus, &mut Answers::default());
+    assert_eq!(zone(&runner, colossus), Zone::Battlefield);
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::new());
+
+    let mut table = Table::new(2);
+    let colossus = table.battlefield(P0, "Gate Colossus");
+    table.battlefield(P1, "Grizzly Bears");
+    let giant = table.battlefield(P1, "Hill Giant");
+    let mut runner = table.start();
+    assert_eq!(attack(&mut runner, &[colossus]), [giant]);
+}
+
+// ------------------------------- Sproutback Trudge; Syrix, Carrier of the Flame
+
+/// Player 0 gains `life` in the main phase and reaches the end step with `forests` lands to
+/// pay with and Sproutback Trudge in `from`.
+fn trudge_at_end_step(
+    from: Zone,
+    life: bool,
+    forests: usize,
+    accept: bool,
+) -> (GameRunner, ObjectId, Answers) {
+    let mut table = Table::new(2);
+    let trudge = table.add(P0, "Sproutback Trudge", from);
+    let nourish = table.hand(P0, "Nourish");
+    for _ in 0..forests {
+        table.battlefield(P0, "Forest");
+    }
+    table.mana(P0, &[(Green, 2)]);
+    let mut runner = table.start();
+    if life {
+        cast(&mut runner, nourish, &mut Answers::default());
+        assert_eq!(runner.life(P0), 26);
+    }
+    let mut answers = Answers {
+        accept,
+        ..Default::default()
+    };
+    pass_until(&mut runner, Phase::End, &mut answers);
+    settle(&mut runner, &mut answers);
+    (runner, trudge, answers)
+}
+
+#[test]
+fn sproutback_trudge_may_be_cast_from_the_graveyard_at_your_end_step() {
+    // {7}{G}{G} less the six life gained: {1}{G}{G}, from three Forests.
+    let (runner, trudge, answers) = trudge_at_end_step(Zone::Graveyard, true, 3, true);
+    assert_eq!(
+        answers.count("GraveyardPaidCastChoice"),
+        1,
+        "{:?}",
+        answers.asked
+    );
+    assert_eq!(zone(&runner, trudge), Zone::Battlefield);
+    assert_eq!(power_toughness(&runner, trudge), (9, 7));
+    assert!(runner
+        .state()
+        .battlefield
+        .iter()
+        .all(|id| runner.state().objects[id].name != "Forest" || tapped(&runner, *id)));
+
+    let (runner, trudge, _) = trudge_at_end_step(Zone::Graveyard, true, 3, false);
+    assert_eq!(zone(&runner, trudge), Zone::Graveyard);
+}
+
+#[test]
+fn sproutback_trudge_needs_life_gained_and_the_graveyard() {
+    for (from, life) in [
+        (Zone::Graveyard, false),
+        (Zone::Battlefield, true),
+        (Zone::Hand, true),
+    ] {
+        let (runner, trudge, answers) = trudge_at_end_step(from, life, 9, true);
+        assert_eq!(answers.asked, [], "{from:?}, life gained: {life}");
+        assert_eq!(zone(&runner, trudge), from);
+    }
+}
+
+#[test]
+fn sproutback_trudge_costs_less_for_life_gained() {
+    let mut table = Table::new(2);
+    let trudge = table.hand(P0, "Sproutback Trudge");
+    let nourish = table.hand(P0, "Nourish");
+    table.mana(P0, &[(Green, 5)]);
+    let mut runner = table.start();
+    assert!(!can_cast(&runner, trudge));
+    cast(&mut runner, nourish, &mut Answers::default());
+    cast(&mut runner, trudge, &mut Answers::default());
+    assert_eq!(zone(&runner, trudge), Zone::Battlefield);
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::new());
+    assert!(runner.state().objects[&trudge].has_keyword(&Keyword::Trample));
+}
+
+#[test]
+fn syrix_may_be_cast_from_the_graveyard_when_another_phoenix_dies() {
+    for (from, accept, cast_it) in [
+        (Zone::Graveyard, true, true),
+        (Zone::Graveyard, false, false),
+        (Zone::Battlefield, true, false),
+    ] {
+        let mut table = Table::new(2);
+        let syrix = table.add(P0, "Syrix, Carrier of the Flame", from);
+        let phoenix = table.battlefield(P0, "Flamewake Phoenix");
+        let shock = table.hand(P0, "Shock");
+        table.mana(P0, &[(Red, 4), (Black, 1)]);
+        let mut runner = table.start();
+        let mut answers = Answers {
+            accept,
+            ..Answers::targeting(&[phoenix])
+        };
+        cast(&mut runner, shock, &mut answers);
+        assert_eq!(zone(&runner, phoenix), Zone::Graveyard);
+        assert_eq!(
+            answers.count("GraveyardPaidCastChoice"),
+            usize::from(from == Zone::Graveyard && accept),
+            "{from:?}: {:?}",
+            answers.asked
+        );
+        assert_eq!(
+            zone(&runner, syrix),
+            if cast_it { Zone::Battlefield } else { from }
+        );
+        // Its cost is paid: {2}{B}{R}.
+        let left: usize = mana_pool(&runner, P0).values().sum();
+        assert_eq!(left, if cast_it { 0 } else { 4 });
+    }
 }
 
 // ------------------------------------------------------ Omnath, Locus of All
