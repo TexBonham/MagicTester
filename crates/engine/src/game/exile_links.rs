@@ -298,14 +298,6 @@ pub(crate) fn lki_snapshots_for_reader(
         .filter(|snap| snap.is_still_exiled(state))
 }
 
-/// CR 607.2a: whether some object's linked abilities may refer to this exiled card.
-pub(crate) fn is_in_a_linked_pile(state: &GameState, exiled_id: ObjectId) -> bool {
-    state
-        .exile_links
-        .iter()
-        .any(|link| link.exiled_id == exiled_id)
-}
-
 /// CR 607.2a + CR 113.7a: Whether `exiled_id` was exiled by the acting
 /// incarnation of `source_id` as a tracked exile: a tracked link of that
 /// incarnation (only the live object holds them), or a card kept in that

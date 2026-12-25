@@ -181,7 +181,7 @@ fn filter_names_single_object(filter: &TargetFilter, source_id: ObjectId) -> Opt
 /// 5. the source is off the battlefield and is a member of the zone it claims
 ///    (a `Zone::Stack` object needs a real spell entry);
 /// 6. for a CDA, the source is a face-up card in the graveyard, a face-up spell on the stack, or
-///    a face-up card of a linked pile in exile.
+///    a face-up card in exile that a static ability may read (`exiled_card_is_read_by_a_static`).
 ///
 /// Admission (`static_functions_in_zone`) already happened when the effect was
 /// gathered, and the effect's condition is evaluated by the ordinary apply path.
@@ -205,12 +205,11 @@ fn declared_zone_self_static_candidate(
     if effect.characteristic_defining {
         // CR 208.2a + CR 604.3 + CR 613.4a: P/T CDAs function in all zones.
         // This eager projection is limited to face-up cards in the graveyard,
-        // face-up spells on the stack and the cards in exile that a linked
-        // ability may read (CR 607.2a), all public zones (CR 400.2).
+        // face-up spells on the stack and the cards in exile that a static
+        // ability may read, all public zones (CR 400.2).
         // CR 406.3a: Face-down exiled cards have no characteristics.
         let projected = matches!(zone, Zone::Graveyard | Zone::Stack)
-            || (zone == Zone::Exile
-                && crate::game::exile_links::is_in_a_linked_pile(state, effect.source_id));
+            || (zone == Zone::Exile && exiled_card_is_read_by_a_static(state, effect.source_id));
         if source.face_down || !projected {
             return None;
         }
@@ -232,6 +231,24 @@ fn declared_zone_self_static_candidate(
     zone_cache
         .zone_contains(state, zone, effect.source_id)
         .then_some(effect.source_id)
+}
+
+/// CR 607.2a: Whether the permanent that exiled this card has a static ability that reads
+/// exile, as Duplicant has. Such an ability looks at the card there. A resolving "exiled this
+/// way" looks back at the permanent that left instead (CR 608.2h), so no spell counts here.
+fn exiled_card_is_read_by_a_static(state: &GameState, exiled_id: ObjectId) -> bool {
+    state
+        .exile_links
+        .iter()
+        .filter(|link| link.exiled_id == exiled_id)
+        .filter_map(|link| state.objects.get(&link.source_id))
+        .any(|exiler| {
+            exiler.zone == Zone::Battlefield
+                && exiler
+                    .static_definitions
+                    .iter_all()
+                    .any(|def| static_definition_reads_zone_membership(def, Zone::Exile))
+        })
 }
 
 /// CR 400.1 + CR 611.3a: Gather candidate recipients from every zone implied
