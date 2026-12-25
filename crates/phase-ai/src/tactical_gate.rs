@@ -12,8 +12,8 @@ use engine::game::ability_utils::{
 };
 use engine::game::casting::{
     activated_ability_definitions, activation_source_and_activator_are_structurally_eligible,
-    cast_spell_face_choice_available, effective_spell_cost,
-    for_each_structurally_selectable_alternate_spell_payload,
+    cast_spell_face_choice_available, cast_takes_the_last_life, chosen_x_takes_the_last_life,
+    effective_spell_cost, for_each_structurally_selectable_alternate_spell_payload,
     has_potentially_authorizing_object_cast_permission, spell_cost_is_payable_from_pool,
     spell_has_effective_keywords, spell_objects_available_to_cast,
     StructurallySelectableAlternateSpellPayload,
@@ -240,6 +240,12 @@ fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> G
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => {
             assess_pre_cast(stack, ctx)
         }
+        // CR 704.5a: see `assess_pre_cast` for the same with {X} = 0.
+        GameAction::ChooseX { value }
+            if chosen_x_takes_the_last_life(ctx.state, ctx.ai_player, *value) =>
+        {
+            GateDecision::Reject
+        }
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
             assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
         }
@@ -315,6 +321,15 @@ fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> G
 fn assess_pre_cast(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> GateDecision {
     if zero_direct_spell_is_safe_to_reject(ctx) {
         return GateDecision::Reject;
+    }
+
+    // CR 704.5a: a spell whose mana takes the last life (from Mana Confluence, a painland)
+    // is offered, because a player may pay for it by hand. The bot would lose the game
+    // before the spell resolves.
+    if let GameAction::CastSpell { object_id, .. } = &ctx.candidate.action {
+        if cast_takes_the_last_life(ctx.state, ctx.ai_player, *object_id) {
+            return GateDecision::Reject;
+        }
     }
 
     // CR 601.2c + CR 608.2c: Target-sourced self-damage and fight exchanges are
