@@ -122,6 +122,7 @@ export function CardArtFallback({
       className={`${className} bg-gray-800 shadow-md overflow-hidden flex flex-col ${classes.tile}`}
       style={style}
       data-testid="card-art-fallback"
+      data-without-picture=""
     >
       <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${bodyClass}`}>
         {/* The image role sits on the name alone: an `img` hides whatever it

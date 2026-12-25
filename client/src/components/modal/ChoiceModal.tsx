@@ -301,6 +301,7 @@ export function ChoiceModal({
         repeatKey.current = null;
         if (pointerActivation.current === event.currentTarget) pointerActivation.current = null;
       }}
+      data-drops-held-keys={blockRepeat ? "" : undefined}
       // Only a held Enter/Space may re-activate the option. Preventing its
       // auto-repeat keydown stops the browser's repeat click whenever the
       // chooser holds focus (every autofocused ability chooser, and a guarded

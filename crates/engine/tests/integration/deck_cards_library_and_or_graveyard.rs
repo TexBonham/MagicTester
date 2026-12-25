@@ -595,11 +595,19 @@ fn several_cards_can_come_from_the_graveyard_alone_or_from_both() {
 
 /// Auditore Ambush: "Target player searches their library and/or graveyard for a card named Ezio,
 /// Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this
-/// way, they shuffle." The target decides, and the caster shows nothing of their own.
+/// way, they shuffle." The target decides, and the caster shows nothing of their own. "Choose one
+/// or both": also with the first mode before it.
 #[test]
 fn a_targeted_player_decides_about_their_own_library() {
-    for open in [false, true] {
+    for (open, modes) in [
+        (false, vec![1]),
+        (true, vec![1]),
+        (false, vec![0, 1]),
+        (true, vec![0, 1]),
+    ] {
+        let both = modes.contains(&0);
         let mut table = Table::new(2);
+        let bears = [P0, P1].map(|player| table.battlefield(player, "Grizzly Bears"));
         let ambush = table.hand(P0, "Auditore Ambush");
         table.mana(P0, &[(Blue, 1), (Black, 1), (Colorless, 2)]);
         let buried = table.add(P1, "Ezio, Blade of Vengeance", Zone::Graveyard);
@@ -609,12 +617,14 @@ fn a_targeted_player_decides_about_their_own_library() {
         let mut runner = table.start();
         let (own, theirs) = (library(&runner, P0), library(&runner, P1));
 
+        let bounced = both.then_some(TargetRef::Object(bears[1]));
         let mut answers = Answers {
-            modes: vec![1],
-            targets: vec![TargetRef::Player(P1)],
+            modes,
+            targets: bounced.into_iter().chain([TargetRef::Player(P1)]).collect(),
             ..Default::default()
         };
         cast_until(&mut runner, ambush, SEARCH, &mut answers);
+        assert_eq!(answers.targets, vec![], "a target is left");
         assert_eq!(authorized_submitter(runner.state()), Some(P1));
         assert_eq!(offered(&runner), vec![buried]);
         if open {
@@ -634,6 +644,11 @@ fn a_targeted_player_decides_about_their_own_library() {
         assert_eq!(revealed, vec![found]);
         finish(&mut runner);
         assert_eq!(zone(&runner, found), Zone::Hand);
+        let creature = if both { Zone::Hand } else { Zone::Battlefield };
+        assert_eq!(
+            bears.map(|bear| zone(&runner, bear)),
+            [Zone::Battlefield, creature]
+        );
         assert_eq!(library(&runner, P0), own, "the caster's library");
         if open {
             assert_ne!(library(&runner, P1), theirs[..LANDS.len()]);
@@ -641,6 +656,36 @@ fn a_targeted_player_decides_about_their_own_library() {
             assert_eq!(library(&runner, P1), theirs);
         }
     }
+}
+
+/// Auditore Ambush, the first mode alone: "Return target creature to its owner's hand." Nobody
+/// searches.
+#[test]
+fn a_search_in_a_mode_that_was_not_chosen_does_not_happen() {
+    let mut table = Table::new(2);
+    let ambush = table.hand(P0, "Auditore Ambush");
+    table.mana(P0, &[(Blue, 1), (Black, 1), (Colorless, 2)]);
+    let bears = [P0, P1].map(|player| table.battlefield(player, "Grizzly Bears"));
+    for player in [P0, P1] {
+        table.add(player, "Ezio, Blade of Vengeance", Zone::Graveyard);
+        table.library(player, &LANDS);
+    }
+    let mut runner = table.start();
+    let order = [P0, P1].map(|player| library(&runner, player));
+
+    let mut answers = Answers {
+        modes: vec![0],
+        ..Answers::targeting(&[bears[1]])
+    };
+    cast(&mut runner, ambush, &mut answers);
+    assert_eq!(answers.targets, vec![], "a target is left");
+    assert_eq!(answers.count(SEARCH), 0);
+    finish(&mut runner);
+    assert_eq!(
+        bears.map(|bear| zone(&runner, bear)),
+        [Zone::Battlefield, Zone::Hand]
+    );
+    assert_eq!([P0, P1].map(|player| library(&runner, player)), order);
 }
 
 /// Verdant Crescendo: "Search your library and graveyard for a card named Nissa, Nature's Artisan,

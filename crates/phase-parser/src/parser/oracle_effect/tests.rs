@@ -119900,7 +119900,7 @@ fn search_this_way_guard_rung_does_not_widen() {
 }
 
 /// The two sentences above are constructed: no printed card says "an opponent searches their library this way"
-/// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). The printed neighbours of
+/// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). A printed neighbour of
 /// the clause is pinned here with its verbatim Oracle text: Prishe's Wanderings (a "when you search your
 /// library this way" reflexive trigger) is not turned into a guard. It has a reach guard: the parse still
 /// carries its counter effect. "They", a targeted player's search, is a guard of its own:

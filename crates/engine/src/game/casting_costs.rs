@@ -56,7 +56,6 @@ use super::mana_abilities;
 use super::mana_payment;
 use super::mana_sources::{self, ManaForLife, ManaSourceOption, SourceColorCapability};
 use super::priority;
-use super::replacement::ProducedManaReplacements;
 use super::restrictions;
 use super::sacrifice::{self, SacrificeConsult, SacrificeDelivery};
 use super::stack;
@@ -21793,6 +21792,7 @@ fn collect_sorted_auto_tap_source_options(
     // them once instead of re-scanning the whole battlefield per source.
     let mana_trigger_sources = mana_sources::taps_for_mana_trigger_sources(state);
     let gates = mana_abilities::ManaActivationGates::compute(state);
+    let colors = mana_sources::SourceColors::on(state);
 
     // Build list of activatable mana options for ALL permanents this player controls.
     // CR 605.1b: Non-land permanents can have mana abilities.
@@ -21809,7 +21809,7 @@ fn collect_sorted_auto_tap_source_options(
             // sources. A permanent whose payable mana ability is an unambiguous
             // self-sacrifice (Gold's "Sacrifice this token: Add one mana of any
             // color.") can still pay while tapped, so it must reach
-            // `auto_tap_mana_options`, which re-applies the per-ability `{T}`
+            // `auto_tap_mana_options_gated`, which re-applies the per-ability `{T}`
             // gate. Every other tapped source is dropped here as before.
             if obj.tapped && !mana_sources::object_has_tapless_self_sacrifice_mana_ability(obj) {
                 return None;
@@ -21836,6 +21836,7 @@ fn collect_sorted_auto_tap_source_options(
                     player,
                     &mana_trigger_sources,
                     Some(&gates),
+                    &colors,
                 ))
             } else {
                 Some(mana_sources::auto_tap_mana_options_gated(
@@ -21843,6 +21844,7 @@ fn collect_sorted_auto_tap_source_options(
                     oid,
                     player,
                     Some(&gates),
+                    &colors,
                 ))
             }
         })
@@ -21922,16 +21924,10 @@ fn collect_sorted_auto_tap_source_options(
     };
     available.sort_by_key(source_sort_key);
 
-    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
-    let replaced_output = replacements.as_ref().map(|replacements| {
+    let replaced_output = colors.replacements().map(|replacements| {
         project_auto_tap_output(state, &available, |player, option| {
             if needs_live_output(state, option) {
-                mana_sources::live_mana_output_groups_for_option(
-                    state,
-                    player,
-                    option,
-                    Some(replacements),
-                )
+                mana_sources::live_mana_output_groups_for_option(state, player, option, &colors)
             } else {
                 mana_sources::fixed_mana_output_groups_for_option(
                     state,
@@ -22917,14 +22913,9 @@ fn auto_tap_output_projection(
         .filter(|option| required_supertype.is_some() || needs_live_output(state, option))
         .peekable();
     rows.peek()?;
-    let replacements = ProducedManaReplacements::that_depend_on_the_source_only(state);
+    let colors = mana_sources::SourceColors::on(state);
     Some(project_auto_tap_output(state, rows, |player, option| {
-        mana_sources::live_mana_output_groups_for_option(
-            state,
-            player,
-            option,
-            replacements.as_ref(),
-        )
+        mana_sources::live_mana_output_groups_for_option(state, player, option, &colors)
     }))
 }
 

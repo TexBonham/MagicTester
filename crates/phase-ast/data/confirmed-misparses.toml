@@ -1298,7 +1298,7 @@ face = [
   { key = "mirror match", class = "dropped_qualifier", clauses = ["For each creature attacking you or a planeswalker you control, create a token that's a copy of that creature and that's blocking that creature."] },
   { key = "mirrored depths", class = "condition_wrong", clauses = ["If the player loses the flip, counter that spell."] },
   { key = "mishra's research desk", class = "dropped_qualifier", clauses = ["Choose one of them."] },
-  { key = "mishra, artificer prodigy", class = "condition_wrong", clauses = ["If you search your library this way, shuffle."] },
+  { key = "mishra, artificer prodigy", class = "wrong_object", clauses = ["Whenever you cast an artifact spell, you may search your graveyard, hand, and/or library for a card with the same name as that spell and put it onto the battlefield."] },
   { key = "mishra, lost to phyrexia", class = "wrong_player", clauses = ["Creatures you don't control get -1/-1 until end of turn."] },
   { key = "mishra, lost to phyrexia [022b42a6-ee0f-4080-b973-c1b68938c3be]", class = "wrong_player", clauses = ["Creatures you don't control get -1/-1 until end of turn."] },
   { key = "mishra, lost to phyrexia [26a623a1-60c9-47e3-af96-616e29551865]", class = "wrong_player", clauses = ["Creatures you don't control get -1/-1 until end of turn."] },

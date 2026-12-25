@@ -9524,25 +9524,8 @@ fn any_production_watching_replacement(
             .any(|repl_def| !repl_def.is_consumed && selected(repl_def))
 }
 
-/// CR 106.7 + CR 614.1a + CR 616.1 + CR 616.1e + CR 616.1f: the mana types a
-/// production of `count` mana of `mana_type` by `source` for `player` would
-/// yield after the applicable `ProduceMana` replacements, applied in every
-/// possible order.
-///
-/// CR 106.7 asks for the types an ability would produce "taking into account
-/// any applicable replacement effects in any possible order". Read-only: no
-/// event is replaced, no state is mutated and no choice is offered.
-///
-/// Only a replacement's `condition` can read the production's type or amount,
-/// so only with a conditioned replacement in play can one replacement's
-/// applicability depend on another having applied. Without one, every order
-/// applies the same replacements, and the union has a closed form read in one
-/// candidate lookup ([`produced_mana_types_applying_all`]); every
-/// `ProduceMana` replacement the parser produces today is condition-free
-/// (Damping Sphere's, which reads the amount, does not parse yet). With one,
-/// the orders are searched ([`produced_mana_types_in_every_order`]). Both
-/// answers are exact:
-/// there is no work cap and no single-order fallback.
+/// [`ProducedManaTypes::of`] for one production.
+#[cfg(test)]
 pub(crate) fn hypothetical_produced_mana_types(
     state: &GameState,
     source: ObjectId,
@@ -9551,22 +9534,117 @@ pub(crate) fn hypothetical_produced_mana_types(
     count: u32,
     tap_state: crate::types::events::ManaTapState,
 ) -> ManaTypeSet {
-    let mut event = ProposedEvent::produce_mana_with_context(
-        source,
-        player,
-        mana_type,
-        tap_state.tapped_for_mana(),
-    );
-    if let ProposedEvent::ProduceMana {
-        count: event_count, ..
-    } = &mut event
-    {
-        *event_count = count;
+    ProducedManaTypes::on(state).of(source, player, mana_type, count, tap_state)
+}
+
+/// What the replacement effects of one board make of the type of produced mana
+/// (CR 106.7), found out once so that many productions can be asked about.
+pub(crate) enum ProducedManaTypes<'a> {
+    /// No replacement effect watches mana.
+    Unreplaced,
+    /// Which effects apply depends on the source alone.
+    BySource(ProducedManaReplacements<'a>),
+    /// An effect has a `condition`, which may read the mana itself, so the orders
+    /// are searched for each production.
+    InEveryOrder(&'a GameState),
+    /// The lookup before the replacements were gathered: through every card of the
+    /// game, for each production. Kept to compare the two.
+    #[cfg(test)]
+    LookedUpAnew(&'a GameState),
+}
+
+impl<'a> ProducedManaTypes<'a> {
+    pub(crate) fn on(state: &'a GameState) -> Self {
+        ProducedManaReplacements::gather(state)
     }
-    if !any_production_watching_replacement(state, |repl_def| repl_def.condition.is_some()) {
-        return produced_mana_types_applying_all(state, &event, mana_type, count);
+
+    /// The replacements themselves, where they depend on the source only.
+    pub(crate) fn by_source(&self) -> Option<&ProducedManaReplacements<'a>> {
+        match self {
+            Self::BySource(replacements) => Some(replacements),
+            Self::Unreplaced | Self::InEveryOrder(_) => None,
+            #[cfg(test)]
+            Self::LookedUpAnew(_) => None,
+        }
     }
-    produced_mana_types_in_every_order(state, &event, &[], &mut HashMap::new())
+
+    /// CR 106.7 + CR 614.1a + CR 616.1 + CR 616.1e + CR 616.1f: the mana types a
+    /// production of `count` mana of `mana_type` by `source` for `player` would
+    /// yield after the applicable `ProduceMana` replacements, applied in every
+    /// possible order.
+    ///
+    /// CR 106.7 asks for the types an ability would produce "taking into account
+    /// any applicable replacement effects in any possible order". Read-only: no
+    /// event is replaced, no state is mutated and no choice is offered.
+    ///
+    /// Only a replacement's `condition` can read the production's type or amount,
+    /// so only with a conditioned replacement in play can one replacement's
+    /// applicability depend on another having applied. Without one, every order
+    /// applies the same replacements, and the union has a closed form
+    /// ([`produced_mana_types_applying_all`]); every `ProduceMana` replacement the
+    /// parser produces today is condition-free (Damping Sphere's, which reads the
+    /// amount, does not parse yet). With one, the orders are searched
+    /// ([`produced_mana_types_in_every_order`]). Both answers are exact: there is no
+    /// work cap and no single-order fallback.
+    pub(crate) fn of(
+        &self,
+        source: ObjectId,
+        player: PlayerId,
+        mana_type: ManaType,
+        count: u32,
+        tap_state: crate::types::events::ManaTapState,
+    ) -> ManaTypeSet {
+        let production = || {
+            let mut event = ProposedEvent::produce_mana_with_context(
+                source,
+                player,
+                mana_type,
+                tap_state.tapped_for_mana(),
+            );
+            if let ProposedEvent::ProduceMana {
+                count: event_count, ..
+            } = &mut event
+            {
+                *event_count = count;
+            }
+            event
+        };
+        match self {
+            Self::Unreplaced => produced_mana_types_applying_all([].into_iter(), mana_type, count),
+            Self::BySource(replacements) => produced_mana_types_applying_all(
+                replacements
+                    .applicable_to(&production())
+                    .into_iter()
+                    .map(|rid| produce_mana_modification(replacements.state, rid)),
+                mana_type,
+                count,
+            ),
+            Self::InEveryOrder(state) => {
+                produced_mana_types_in_every_order(state, &production(), &[], &mut HashMap::new())
+            }
+            #[cfg(test)]
+            Self::LookedUpAnew(state) => {
+                let event = production();
+                if any_production_watching_replacement(state, |repl_def| {
+                    repl_def.condition.is_some()
+                }) {
+                    return produced_mana_types_in_every_order(
+                        state,
+                        &event,
+                        &[],
+                        &mut HashMap::new(),
+                    );
+                }
+                produced_mana_types_applying_all(
+                    find_applicable_replacements(state, &event, replacement_registry())
+                        .into_iter()
+                        .map(|rid| produce_mana_modification(state, rid)),
+                    mana_type,
+                    count,
+                )
+            }
+        }
+    }
 }
 
 /// The replacement effects in play that change produced mana, gathered once so
@@ -9590,6 +9668,17 @@ impl<'a> ProducedManaReplacements<'a> {
     /// Reads the stores that [`produced_mana_may_be_replaced`] names. The entering
     /// object among them has no part here: a mana production has none.
     pub(crate) fn that_depend_on_the_source_only(state: &'a GameState) -> Option<Self> {
+        match Self::gather(state) {
+            ProducedManaTypes::BySource(replacements) => Some(replacements),
+            ProducedManaTypes::Unreplaced | ProducedManaTypes::InEveryOrder(_) => None,
+            #[cfg(test)]
+            ProducedManaTypes::LookedUpAnew(_) => None,
+        }
+    }
+
+    fn gather(state: &'a GameState) -> ProducedManaTypes<'a> {
+        #[cfg(any(test, feature = "test-support"))]
+        count_replacement_work(|work| work.mana_replacement_gatherings += 1);
         // The event's fields select no key.
         let production = ProposedEvent::produce_mana(ObjectId(0), PlayerId(0), ManaType::Colorless);
         let keys = replacement_event_keys_for_event(&production);
@@ -9599,7 +9688,7 @@ impl<'a> ProducedManaReplacements<'a> {
             .filter(|(_, _, repl_def)| keys.contains(&repl_def.event))
         {
             if repl_def.condition.is_some() {
-                return None;
+                return ProducedManaTypes::InEveryOrder(state);
             }
             on_objects.push(ReplacementId {
                 source: obj.id,
@@ -9613,11 +9702,14 @@ impl<'a> ProducedManaReplacements<'a> {
             .filter(|repl_def| !repl_def.is_consumed && keys.contains(&repl_def.event))
         {
             if repl_def.condition.is_some() {
-                return None;
+                return ProducedManaTypes::InEveryOrder(state);
             }
             any_floating = true;
         }
-        (any_floating || !on_objects.is_empty()).then_some(Self {
+        if on_objects.is_empty() && !any_floating {
+            return ProducedManaTypes::Unreplaced;
+        }
+        ProducedManaTypes::BySource(Self {
             state,
             on_objects,
             any_floating,
@@ -9708,12 +9800,12 @@ impl<'a> ProducedManaReplacements<'a> {
 /// multipliers, and a rewrite keeps the amount. The type is the one named by
 /// the rewrite applied last, and any rewrite may be applied last (CR 616.1e).
 /// So the union is every rewrite's type, or the produced type when no rewrite
-/// applies; an amount of zero adds no mana. The work is one candidate lookup,
-/// however many replacements, and however many copies of each, are in play.
-/// `event` is the production of `count` mana of `mana_type`.
+/// applies; an amount of zero adds no mana. The work is one look at each
+/// replacement, however many, and however many copies of each, are in play.
+/// `modifications` are those of the applicable replacements, for a production of
+/// `count` mana of `mana_type`.
 fn produced_mana_types_applying_all(
-    state: &GameState,
-    event: &ProposedEvent,
+    modifications: impl Iterator<Item = Option<crate::types::ability::ManaModification>>,
     mana_type: ManaType,
     count: u32,
 ) -> ManaTypeSet {
@@ -9721,8 +9813,8 @@ fn produced_mana_types_applying_all(
 
     let mut amount = count;
     let mut rewritten_types = ManaTypeSet::EMPTY;
-    for rid in find_applicable_replacements(state, event, replacement_registry()) {
-        match produce_mana_modification(state, rid) {
+    for modification in modifications {
+        match modification {
             Some(ManaModification::ReplaceWith {
                 mana_type: rewritten,
             }) => rewritten_types = rewritten_types.with(rewritten),
@@ -9754,7 +9846,7 @@ thread_local! {
         const { std::cell::Cell::new(0) };
 }
 
-/// The depth-first order exploration of [`hypothetical_produced_mana_types`],
+/// The depth-first order exploration of [`ProducedManaTypes::of`],
 /// read when a replacement watching mana production carries a `condition`.
 /// `applied` lists the replacements already applied to `event`, sorted;
 /// `explored` holds the answer of every search state already explored.
@@ -15951,6 +16043,11 @@ pub struct ReplacementWork {
     pub static_walks: u64,
     /// Whole-board replacement discovery outside an indexed pipeline.
     pub legacy_object_scans: u64,
+    /// Whole-board searches for the replacements that watch mana production
+    /// (`ProducedManaReplacements`).
+    pub mana_replacement_gatherings: u64,
+    /// Permanents asked which types of mana they could produce (CR 106.7).
+    pub could_produce_questions: u64,
     pub pipeline_entries: u64,
     pub index_rebuilds: u64,
     pub blocking_refreshes: u64,
