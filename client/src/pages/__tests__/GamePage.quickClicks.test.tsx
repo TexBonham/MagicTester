@@ -120,12 +120,12 @@ const X = () => board({
   type: "ChooseXValue",
   data: { player: 0, min: 0, max: 11, pending_cast: { object_id: 80, card_id: 80, cost: { type: "Cost", shards: ["X"], generic: 0 } } },
 });
-const amount = () => screen.getByRole<HTMLInputElement>("textbox", { name: /X/ });
+const amount = () => screen.getByRole<HTMLInputElement>("spinbutton", { name: "Enter X value" });
 
 it.each([["online", ONLINE], ["against bots", BOTS]])("counts each quick click on X's plus, also when a board comes in between (%s)", (_name, game) => {
   open(X(), game);
   for (const count of [1, 2, 3, 4, 5, 6]) {
-    click(screen.getByRole("button", { name: /increase/i }), count);
+    click(screen.getByRole("button", { name: "Increase X value" }), count);
     if (count === 3) next(X());
   }
   expect(amount()).toHaveValue("6");
