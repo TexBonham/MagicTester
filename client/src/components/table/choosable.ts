@@ -1,10 +1,10 @@
 import { useMemo } from "react";
 
-import type { ObjectId } from "../../adapter/types.ts";
+import type { GameState, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { delveActionsForObject } from "../../viewmodel/cardActionChoice.ts";
-import { getBoardChoiceView, getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { getBoardChoiceView, getPlayerZoneIds, getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
 
 const NONE: ReadonlySet<ObjectId> = new Set();
 
@@ -40,4 +40,12 @@ export function useChoosableIds(): ReadonlySet<ObjectId> {
     }
     return ids;
   }, [allowsCancel, canAct, legalActionsByObject, objects, waitingFor]);
+}
+
+export const ZONES = ["library", "graveyard", "exile"] as const;
+export type TableZone = (typeof ZONES)[number];
+
+/** The zones of a player that hold a card to choose. */
+export function offeringZones(gameState: GameState | null, choosable: ReadonlySet<ObjectId>, playerId: PlayerId): TableZone[] {
+  return choosable.size === 0 ? [] : ZONES.filter((zone) => getPlayerZoneIds(gameState, zone, playerId).some((id) => choosable.has(id)));
 }

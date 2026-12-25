@@ -11,7 +11,8 @@ import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGr
 import { shortName, usePlayerFacts } from "./playerFacts.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
-import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
+import { ZONES } from "./choosable.ts";
+import { ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
 const MANA: Record<ManaType, { color: string; letter: string }> = {
   White: { color: "#efe6c2", letter: "W" },

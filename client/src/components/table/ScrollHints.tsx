@@ -89,9 +89,9 @@ export function ScrollHints({ area, axis, before, after }: ScrollHintsProps) {
   if (!hidden.before && !hidden.after) return null;
   return (
     <>
-      {shade("before", "inset-x-0 top-0 h-6 bg-linear-to-b")}
-      <div ref={line} className="relative h-[30px] flex-none">
-        {shade("after", "inset-x-0 bottom-full h-6 bg-linear-to-t")}
+      {shade("before", "inset-x-0 top-0 h-3 bg-linear-to-b")}
+      <div ref={line} className="relative h-(--table-hint-line) flex-none">
+        {shade("after", "inset-x-0 bottom-full h-3 bg-linear-to-t")}
         {button("before", before, `${IN_LINE} right-0`)}
         {button("after", after, `${IN_LINE} left-0`)}
       </div>

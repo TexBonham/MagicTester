@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,11 +13,13 @@ import {
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { OpponentLines } from "../OpponentLines";
 
-const plains = (id: number, owner: number) => gameObjectFactory.land().named("Plains").ownedBy(owner).withId(id).build();
+const basic = (name: string, id: number, owner: number) => gameObjectFactory.land().named(name).ownedBy(owner).withId(id)
+  .build({ card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: [name] } });
+const plains = (id: number, owner: number) => basic("Plains", id, owner);
 const BEAST = gameObjectFactory.creature(3, 3).named("Beast").ownedBy(1).withId(50).build();
 const CARDS: GameObject[] = [
   ...[1, 2, 3].map((id) => plains(id, 1)),
-  gameObjectFactory.land().named("Island").ownedBy(1).withId(4).build(),
+  basic("Island", 4, 1),
   BEAST,
   gameObjectFactory.creature(1, 1).named("Scute Swarm").ownedBy(0).withId(60).build(),
   gameObjectFactory.creature(4, 4).named("Baloth").ownedBy(0).withId(61).build(),
@@ -281,14 +283,44 @@ describe("an opponent's open row", () => {
     expect(onViewZone.mock.calls[1][2]).toBe(row.getByRole("button", { name: "Graveyard 1" }));
   });
 
-  it("tells the view how many places for cards are open, so that it can make room", async () => {
+  const ALL_ZONES = 3 * 84 + 2 * 6;
+  it("tells the view how wide the things in each open row are, so that it can make room", async () => {
     show(TABLE.build());
     expect(onOpenPiles).toHaveBeenLastCalledWith([]);
 
     await userEvent.click(line(1));
-    expect(onOpenPiles).toHaveBeenLastCalledWith([5]);
+    // The Beast, the Plains and the Island, and the zones.
+    expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100, ALL_ZONES]]);
 
     await userEvent.click(line(2));
-    expect(onOpenPiles).toHaveBeenLastCalledWith([5, 2]);
+    expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100, ALL_ZONES], [ALL_ZONES]]);
+  });
+
+  it("holds only what can be chosen when it opened by itself: no zone without such a card", async () => {
+    const zones = () => within(permanentsOf(1)!).queryAllByRole("button", { name: /^(Library|Graveyard|Exile) / }).map((button) => button.textContent);
+    show(choosing(50));
+    expect(zones()).toEqual([]);
+    expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100]]);
+
+    setGameStoreForTest({ gameState: choosing(50, 5), dispatch });
+    expect(zones()).toEqual(["Graveyard 1"]);
+    expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100, 84]]);
+
+    setGameStoreForTest({ gameState: TABLE.build(), dispatch });
+    await userEvent.click(line(1));
+    setGameStoreForTest({ gameState: choosing(50), dispatch });
+    expect(zones()).toEqual(["Library 2", "Graveyard 1", "Exile 0"]);
+  });
+
+  it("says where to go for the opponents who are out of sight, and for whom something can be chosen there", () => {
+    show(choosing(50));
+    const area = screen.getByRole("region", { name: "Opponents" });
+    for (const [name, value] of Object.entries({ clientHeight: 200, scrollHeight: 400, scrollTop: 50 })) {
+      Object.defineProperty(area, name, { configurable: true, writable: true, value });
+    }
+    fireEvent.scroll(area);
+
+    expect(screen.getByRole("button", { name: "Show Opponent 1, Can be chosen" })).toHaveTextContent("↑ Opponent 1 Can be chosen");
+    expect(screen.getByRole("button", { name: "Show Opponent 3" })).toHaveTextContent("↓ Opponent 3");
   });
 });

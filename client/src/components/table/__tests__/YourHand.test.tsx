@@ -39,7 +39,7 @@ const ZONES = { command_zone: [20], exile: [23] };
 
 const show = (gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) => {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
-  return render(<YourHand density="full" />);
+  return render(<YourHand />);
 };
 const cards = () => within(screen.getByRole("region", { name: "Your hand" })).queryAllByRole("button");
 const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
@@ -158,7 +158,7 @@ describe("a click on a card", () => {
 it("does not draw the hand again while the pointer goes from card to card", () => {
   setGameStoreForTest({ gameState: GAME.build(), ...offer(WAVE) });
   const drawn = vi.fn();
-  render(<Profiler id="hand" onRender={drawn}><YourHand density="full" /></Profiler>);
+  render(<Profiler id="hand" onRender={drawn}><YourHand /></Profiler>);
   drawn.mockClear();
 
   for (const name of ["Genesis Wave", "Forest"]) {

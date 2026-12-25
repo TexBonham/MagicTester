@@ -73,7 +73,8 @@ export function HowMany({ name, counts, onClose }: HowManyProps) {
       ref={box}
       role="group"
       aria-label={t("solo.table.howMany.of", { name })}
-      className="absolute inset-x-0 top-0 flex min-h-full flex-col justify-between rounded-md bg-table-panel text-table-ink shadow-[0_0_0_2px_var(--color-table-ink)]"
+      // As wide as a card also on a land that is less wide, and over the cards around it.
+      className="absolute left-0 top-0 z-3 flex min-h-full w-[max(100%,142px)] flex-col justify-between rounded-md bg-table-panel text-table-ink shadow-[0_0_0_2px_var(--color-table-ink)]"
     >
       <span aria-hidden className="px-[7px] text-[13px]/[15px] font-semibold">{t("solo.table.howMany.title")}</span>
       {counts.map((count, index) => {

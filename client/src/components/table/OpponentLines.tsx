@@ -1,8 +1,8 @@
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useState, type MouseEvent } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
-import type { AttackTarget, PlayerId } from "../../adapter/types.ts";
+import type { AttackTarget, GameState, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { attackTotals, type AttackTotals } from "../../game/decision/attackTotals.ts";
 import { useDisplayStack } from "../../game/decision/useDisplayStack.ts";
 import { splitPiles } from "../../game/board/combatPiles.ts";
@@ -14,30 +14,33 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { attackTargetKey } from "../../utils/combat.ts";
-import { getAllOpponentIds, getPlayerZoneIds } from "../../viewmodel/gameStateView.ts";
+import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
+import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
 import { useAttackAim, useAttackTargets } from "./attackAim.ts";
 import { CardTile } from "./CardTile.tsx";
-import { useChoosableIds } from "./choosable.ts";
+import { offeringZones, useChoosableIds, ZONES, type TableZone } from "./choosable.ts";
 import { boardSummary, opponentPiles } from "./opponentBoard.ts";
 import { usePlayerFacts } from "./playerFacts.ts";
+import { ScrollHints } from "./ScrollHints.tsx";
 import { useSeatNames } from "./seatNames.ts";
+import { LAND_WIDTH, TILE_WIDTH, zonesWidth, type RowContent } from "./tableDensity.ts";
 import { useTableMarks } from "./tableMarks.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 import { pileKeys, useSplitPiles } from "./useSplitPiles.ts";
-import { ZONES, ZoneButton, type ViewZone } from "./ZoneButton.tsx";
-
-/** The three zone buttons of an open row stand where this many cards would. */
-const ZONES_TAKE_TILES = 2;
+import { ZoneButton, type ViewZone } from "./ZoneButton.tsx";
 
 const playerTarget = (playerId: PlayerId): AttackTarget => ({ type: "Player", data: playerId });
 
 interface OpponentLinesProps {
   onViewZone: ViewZone;
-  /** Told how many places for cards each open row takes, whenever that changes. */
-  onOpenPiles: (places: readonly number[]) => void;
+  /** Told what each open row holds, whenever that changes. */
+  onOpenPiles: (rows: readonly RowContent[]) => void;
 }
 
-/** One line for each opponent, and under it the opponent's permanents while they are open. */
+/**
+ * One line for each opponent, and under it the opponent's permanents while they are open. Where there isn't room for all of
+ * that beside the player's own cards, it is scrolled.
+ */
 export const OpponentLines = memo(function OpponentLines({ onViewZone, onOpenPiles }: OpponentLinesProps) {
   const { t } = useTranslation("game");
   const viewer = usePerspectivePlayerId();
@@ -45,22 +48,40 @@ export const OpponentLines = memo(function OpponentLines({ onViewZone, onOpenPil
   const damage = useDeclaredDamage();
   const openRows = useOpenRows(opponents);
 
-  const places = openRows.places.join();
-  useLayoutEffect(() => onOpenPiles(places === "" ? [] : places.split(",").map(Number)), [onOpenPiles, places]);
+  const contents = JSON.stringify(openRows.contents);
+  useLayoutEffect(() => onOpenPiles(JSON.parse(contents) as RowContent[]), [contents, onOpenPiles]);
 
+  const area = useRef<HTMLElement>(null);
+  const nameOf = useSeatNames();
+  const hint = (id: PlayerId | undefined) => {
+    const name = id === undefined ? "" : nameOf(id);
+    const detail = id !== undefined && openRows.staysOpen(id) ? t("solo.table.canBeChosen") : undefined;
+    return { label: [t("solo.table.show", { name }), detail].filter(Boolean).join(", "), text: name, detail };
+  };
   return (
-    <section aria-label={t("solo.opponents")} className="flex flex-none flex-col gap-(--table-line-gap)">
-      {opponents.map((id) => (
-        <OpponentLine
-          key={id}
-          playerId={id}
-          open={openRows.isOpen(id)}
-          onToggle={openRows.staysOpen(id) ? undefined : openRows.toggle}
-          coming={damage.get(attackTargetKey(playerTarget(id)))}
-          onViewZone={onViewZone}
-        />
-      ))}
-    </section>
+    <div className="relative flex min-h-0 flex-initial flex-col">
+      <section
+        ref={area}
+        aria-label={t("solo.opponents")}
+        // The scrollbar stands in the gap beside the lines, as it does beside the player's rows.
+        className="thin-scrollbar -mr-2.5 min-h-0 flex-initial overflow-y-auto overflow-x-hidden"
+      >
+        <div className="flex w-(--table-rows-width) flex-col gap-(--table-line-gap)">
+          {opponents.map((id) => (
+            <OpponentLine
+              key={id}
+              playerId={id}
+              open={openRows.isOpen(id)}
+              zones={openRows.zones(id)}
+              onToggle={openRows.staysOpen(id) ? undefined : openRows.toggle}
+              coming={damage.get(attackTargetKey(playerTarget(id)))}
+              onViewZone={onViewZone}
+            />
+          ))}
+        </div>
+      </section>
+      <ScrollHints area={area} axis="y" before={hint(opponents.at(0))} after={hint(opponents.at(-1))} />
+    </div>
   );
 });
 
@@ -89,7 +110,7 @@ function useOpenRows(opponents: readonly PlayerId[]) {
     const onBattlefield = new Set(gameState.battlefield);
     return new Set(opponents.filter((seat) =>
       [...choosable].some((id) => onBattlefield.has(id) && gameState.objects[id]?.controller === seat)
-      || ZONES.some((zone) => getPlayerZoneIds(gameState, zone, seat).some((id) => choosable.has(id)))));
+      || offeringZones(gameState, choosable, seat).length > 0));
   }, [choosable, gameState, opponents]);
 
   const staysOpen = (seat: PlayerId) => offering.has(seat);
@@ -99,14 +120,34 @@ function useOpenRows(opponents: readonly PlayerId[]) {
     if (!after.delete(seat)) after.add(seat);
     return after;
   }), []);
-  const places = opponents.filter(isOpen)
-    .map((seat) => splitPiles(opponentPiles(gameState, seat, showOwnerPrintings), partOf).length + ZONES_TAKE_TILES);
-  return { isOpen, staysOpen, toggle, places };
+  // A row that opened by itself is there for the choice: it holds no zone without a card for that.
+  const zones = (seat: PlayerId): ShownZones => (opened.has(seat) ? "all" : "offering");
+  const contents = opponents.filter(isOpen).map((seat): RowContent => {
+    const buttons = zonesShown(zones(seat), gameState, choosable, seat).length;
+    const piles = splitPiles(opponentPiles(gameState, seat, showOwnerPrintings), partOf);
+    return [...piles.map((pile) => (isSmall(gameState, pile) ? LAND_WIDTH : TILE_WIDTH)), ...(buttons > 0 ? [zonesWidth(buttons)] : [])];
+  });
+  return { isOpen, staysOpen, toggle, zones, contents };
 }
+
+/** Which zone buttons an open row has: all three, or those that hold a card to choose. */
+type ShownZones = "all" | "offering";
+
+function zonesShown(shown: ShownZones, gameState: GameState | null, choosable: ReadonlySet<ObjectId>, seat: PlayerId): readonly TableZone[] {
+  return shown === "all" ? ZONES : offeringZones(gameState, choosable, seat);
+}
+
+/** Basic lands have short names and little to say. Every solo opponent has five kinds of them. */
+function isSmall(gameState: GameState | null, { ids }: GroupedPermanent): boolean {
+  const types = gameState?.objects[ids[0]]?.card_types;
+  return types !== undefined && types.core_types.includes("Land") && types.supertypes.includes("Basic");
+}
+const SMALL = { "--table-tile-width": "var(--table-land-width)" } as CSSProperties;
 
 interface OpponentLineProps {
   playerId: PlayerId;
   open: boolean;
+  zones: ShownZones;
   /** Undefined while the row holds a card to choose: it stays open for that. */
   onToggle: ((playerId: PlayerId) => void) | undefined;
   /** What the attack that is being declared sends here. */
@@ -114,7 +155,7 @@ interface OpponentLineProps {
   onViewZone: ViewZone;
 }
 
-const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, coming, onViewZone }: OpponentLineProps) {
+const OpponentLine = memo(function OpponentLine({ playerId, open, zones, onToggle, coming, onViewZone }: OpponentLineProps) {
   const { t } = useTranslation("game");
   const rowId = useId();
   const name = useSeatNames()(playerId);
@@ -181,7 +222,7 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
           <span key={note.text} className="font-semibold" style={{ color: EDGE[note.edge] }}>{note.text}</span>
         ))}
       </button>
-      {open && <OpponentRow id={rowId} playerId={playerId} name={name} onViewZone={onViewZone} />}
+      {open && <OpponentRow id={rowId} playerId={playerId} name={name} zones={zones} onViewZone={onViewZone} />}
     </Seat>
   );
 });
@@ -257,10 +298,11 @@ interface OpponentRowProps {
   id: string;
   playerId: PlayerId;
   name: string;
+  zones: ShownZones;
   onViewZone: ViewZone;
 }
 
-function OpponentRow({ id, playerId, name, onViewZone }: OpponentRowProps) {
+function OpponentRow({ id, playerId, name, zones, onViewZone }: OpponentRowProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
@@ -271,6 +313,7 @@ function OpponentRow({ id, playerId, name, onViewZone }: OpponentRowProps) {
   );
   const keys = pileKeys(piles);
   const cards = piles.reduce((sum, pile) => sum + pile.count, 0);
+  const buttons = zonesShown(zones, gameState, useChoosableIds(), playerId);
   return (
     <div
       id={id}
@@ -285,18 +328,22 @@ function OpponentRow({ id, playerId, name, onViewZone }: OpponentRowProps) {
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-wrap gap-(--table-tile-gap)">
-        {piles.map((pile, index) => <CardTile key={keys[index]} pile={pile} asking={asking} />)}
-        <div className="flex flex-none gap-1.5">
-          {ZONES.map((zone) => (
+        {piles.map((pile, index) => (
+          <div key={keys[index]} className="contents" style={isSmall(gameState, pile) ? SMALL : undefined}>
+            <CardTile pile={pile} asking={asking} />
+          </div>
+        ))}
+        {buttons.length > 0 && <div className="flex flex-none gap-1.5">
+          {buttons.map((zone) => (
             <ZoneButton
               key={zone}
               zone={zone}
               playerId={playerId}
               onViewZone={onViewZone}
-              className="h-(--table-tile) w-[84px] border border-table-outline px-1 text-center text-[13px]/tight [overflow-wrap:anywhere]"
+              className="h-(--table-tile) w-(--table-zone-width) border border-table-outline px-1 text-center text-[13px]/tight [overflow-wrap:anywhere]"
             />
           ))}
-        </div>
+        </div>}
       </div>
     </div>
   );

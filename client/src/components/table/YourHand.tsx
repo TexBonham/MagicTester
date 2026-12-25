@@ -12,15 +12,10 @@ import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
 import { pendingCastObjectId, stillPendingCastId } from "../../viewmodel/pendingCast.ts";
 import { TableHandCard, type HandSource } from "./HandCard.tsx";
 import { ScrollHints } from "./ScrollHints.tsx";
-import type { TableDensity } from "./tableDensity.ts";
 import { showCard } from "./useCardPointing.ts";
 
-export interface YourHandProps {
-  density: TableDensity;
-}
-
 /** The commander, the hand, and what can be played from the graveyard or from exile. One click plays a card. */
-export const YourHand = memo(function YourHand(_props: YourHandProps) {
+export const YourHand = memo(function YourHand() {
   const { t } = useTranslation("game");
   const viewer = usePerspectivePlayerId();
   const cards = useHeldCards(viewer);

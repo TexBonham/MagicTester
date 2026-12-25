@@ -8,11 +8,9 @@ import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { CardTile } from "./CardTile.tsx";
 import { ScrollHints } from "./ScrollHints.tsx";
 import { boardView, cardsIn, tableRows } from "./tableRows.ts";
-import type { TableDensity } from "./tableDensity.ts";
 import { pileKeys, useSplitPiles, type Asking } from "./useSplitPiles.ts";
 
 export interface YourRowsProps {
-  density: TableDensity;
   /** Told how many piles each row holds, whenever that changes. */
   onPiles: (pilesPerRow: readonly number[]) => void;
 }
@@ -59,7 +57,7 @@ export const YourRows = memo(function YourRows({ onPiles }: YourRowsProps) {
   const area = useRef<HTMLElement>(null);
   const hint = ({ name, sum }: RowProps) => ({ label: `${t("solo.table.show", { name })}, ${sum}`, text: name, detail: sum });
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-(--table-rows-min) flex-1 flex-col">
       <section
         ref={area}
         aria-label={t("solo.table.sections.permanents")}

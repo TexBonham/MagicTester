@@ -37,7 +37,7 @@ const PLAYERS = gameStateFactory.withPlayers(0, 1, 2, 3).activePlayer(0);
 const readyTo = (role: CombatRole, creatures: readonly GameObject[]) => ({ combat_ready: { role, creatures: ids(creatures) } });
 
 const onPiles = vi.fn();
-const rows = <TableBoard><YourRows density="full" onPiles={onPiles} /></TableBoard>;
+const rows = <TableBoard><YourRows onPiles={onPiles} /></TableBoard>;
 function show(gameState: GameState, store: Partial<Omit<GameStore, "gameState">> = {}) {
   setGameStoreForTest({ gameState, legalActionsByObject: {}, gameMode: "ai", soloPractice: true, ...store });
   return render(rows);

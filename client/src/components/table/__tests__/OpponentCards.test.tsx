@@ -24,7 +24,7 @@ const PLAYERS = gameStateFactory.withPlayers(0, 1, 2).withObjects(...OGRES, WALL
 const show = () => render(
   <TableBoard>
     <OpponentLines onViewZone={vi.fn()} onOpenPiles={vi.fn()} />
-    <YourRows density="full" onPiles={vi.fn()} />
+    <YourRows onPiles={vi.fn()} />
   </TableBoard>,
 );
 const theirs = () => within(screen.getByRole("group", { name: "Opponent 1: Permanents" }));
