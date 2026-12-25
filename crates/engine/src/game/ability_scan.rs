@@ -100,21 +100,22 @@ use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AdditionalCost, AttachCardinality,
     AttachSelection, AttachmentReferent, AttackSubject, AttackersDeclaredCountSubject,
     CardTypeSetSource, CastManaSpentMetric, CastPermissionConstraint, CastingPermission,
-    CastingRestriction, ChoiceType, CoinFlipRun, ConjureSource, ContinuousModification,
-    ControllerRef, CopiableValues, CopyRecipient, CostReduction, CountScope, CounterSourceRider,
-    DamageSource, DelayedTriggerCondition, DieRollModifier, Duration, EachDamageRecipient, Effect,
-    EffectScope, ExiledSpellRider, FaceDownProfile, FilterProp, ForEachCategoryAction,
-    GuessSubject, KeeperConstraint, LibraryInstructionActor, LibraryPosition, ManaProduction,
-    ModalChoice, ModalSelectionCondition, ModalSelectionConstraint, MultiTargetSpec,
-    NameStickerSet, ObjectScope, ParsedCondition, PendingEntersModifications,
-    PerpetualGrantModification, PerpetualModification, PlayerFilter, PlayerScope, PtValue,
-    QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ReplacementCondition,
-    ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility, SearchSelectionConstraint,
-    SolveCondition, SpellCastingOption, SpellStackToGraveyardReplacement, StaticCondition,
-    TargetFilter, TokenAttackDestination, TrackedAnaphorSource, TriggerCondition,
-    TriggerConstraint, TriggerDefinition, TriggerLimitSpend, TurnWindow, TypedFilter,
-    UnlessPayModifier, UnlessPayScaling, UntilCondition, VoteSubject, ZoneChangeClause,
-    ZoneChangeOccurrence, ZoneChoiceCandidateSource, ZoneOwner,
+    CastingRestriction, ChoiceType, ChooseFromZoneConstraint, CoinFlipRun, ConjureSource,
+    ContinuousModification, ControllerRef, CopiableValues, CopyRecipient, CostReduction,
+    CountScope, CounterSourceRider, DamageSource, DelayedTriggerCondition, DieRollModifier,
+    Duration, EachDamageRecipient, Effect, EffectScope, ExiledSpellRider, FaceDownProfile,
+    FilterProp, ForEachCategoryAction, GuessSubject, KeeperConstraint, LibraryInstructionActor,
+    LibraryPosition, ManaProduction, ModalChoice, ModalSelectionCondition,
+    ModalSelectionConstraint, MultiTargetSpec, NameStickerSet, ObjectScope, ParsedCondition,
+    PendingEntersModifications, PerpetualGrantModification, PerpetualModification, PlayerFilter,
+    PlayerScope, PtValue, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation,
+    ReplacementCondition, ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility,
+    SearchSelectionConstraint, SolveCondition, SpellCastingOption,
+    SpellStackToGraveyardReplacement, StaticCondition, TargetFilter, TokenAttackDestination,
+    TrackedAnaphorSource, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TurnWindow, TypedFilter, UnlessPayModifier, UnlessPayScaling,
+    UntilCondition, VoteSubject, ZoneChangeClause, ZoneChangeOccurrence, ZoneChoiceCandidateSource,
+    ZoneOwner,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackRelationReading, CoAttackerScope};
@@ -1401,9 +1402,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             enter_with_counters,
             conditional_enter_with_counters,
             second_keep,
-            // `ChooseFromZoneConstraint` (distinct card types / total mana value /
-            // shared-quality relation) is a leaf selection constraint, no AST.
-            constraint: _,
+            constraint,
         } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(player, target_ctx, mode));
@@ -1434,6 +1433,14 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 acc = acc.or(scan_target_filter(&second.filter, target_ctx, mode));
                 for (_counter_type, qty) in &second.enter_with_counters {
                     acc = acc.or(scan_quantity_expr(qty, mode));
+                }
+            }
+            // Of the constraints on the kept set only the printed descriptions
+            // carry filters; the rest (distinct card types / total mana value /
+            // shared-quality relation) are leaf values.
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint {
+                for description in filters {
+                    acc = acc.or(scan_target_filter(description, target_ctx, mode));
                 }
             }
             acc
@@ -2647,6 +2654,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                 )))
             {
                 acc = acc.or(Axes::CONSERVATIVE);
+            }
+            if let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint {
+                for description in filters {
+                    acc = acc.or(scan_target_filter(description, target_ctx, mode));
+                }
             }
             acc
         }

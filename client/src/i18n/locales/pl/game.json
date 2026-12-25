@@ -1693,6 +1693,7 @@
       "subtitleUpTo_other": "Wybierz do {{count}} kart, aby położyć {{destination}}",
       "subtitleManaValueUpTo_one": "Wybierz do {{count}} karty o łącznej wartości many {{value}} lub mniejszej, aby położyć {{destination}}",
       "subtitleManaValueUpTo_other": "Wybierz do {{count}} kart o łącznej wartości many {{value}} lub mniejszej, aby położyć {{destination}}",
+      "subtitleOneOfEachKind": "Wybierz najwyżej jedną kartę każdego wymienionego rodzaju, aby położyć {{destination}}",
       "destinationTop": "na wierzchu twojej biblioteki",
       "destinationBattlefield": "na pole bitwy",
       "destinationHand": "do twojej ręki",

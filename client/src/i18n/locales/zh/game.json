@@ -627,6 +627,7 @@
       "subtitleUpTo_other": "至多选择{{count}}张牌置于{{destination}}",
       "subtitleManaValueUpTo_one": "至多选择{{count}}张总法术力费用不超过{{value}}的牌置于{{destination}}",
       "subtitleManaValueUpTo_other": "至多选择{{count}}张总法术力费用不超过{{value}}的牌置于{{destination}}",
+      "subtitleOneOfEachKind": "从每个所列类别中至多选择一张牌置于{{destination}}",
       "title": "选择牌",
       "titleReorder": "重新排列牌",
       "titleGraveyardOrder": "排列将进入你坟墓场的牌",

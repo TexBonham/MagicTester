@@ -5,7 +5,7 @@ use nom::character::complete::{anychar, multispace0, multispace1, one_of};
 use nom::combinator::{
     all_consuming, eof, map, map_opt, not, opt, peek, recognize, rest, value, verify,
 };
-use nom::multi::{many_till, separated_list1};
+use nom::multi::{many1, many_till, separated_list1};
 use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
@@ -1106,6 +1106,68 @@ pub(super) fn look_has_unnamed_rest(look: &Effect) -> bool {
     keep_count.is_some_and(|keep| keep > 0)
         || keep_count_expr.is_some()
         || dig_needs_last_revealed_rest_sibling(look)
+}
+
+/// CR 608.2c: whether `look` chose cards ("may reveal … from among them") without saying where
+/// they go.
+pub(super) fn look_awaits_kept_destination(look: &Effect) -> bool {
+    matches!(
+        look,
+        Effect::Dig {
+            keep_count: Some(1..),
+            destination: None,
+            rest_destination: None,
+            reveal: true,
+            ..
+        }
+    )
+}
+
+/// CR 608.2c: "[Each player] puts the cards they revealed this way into their hand and the rest
+/// on the bottom of their library in a random order" (Explore the Vastlands) — the sentence that
+/// says where a look's revealed cards go, with the rest of the look if it names it.
+pub(super) fn parse_kept_cards_destination(lower: &str) -> Option<ContinuationAst> {
+    fn parse_sentence(input: &str) -> OracleResult<'_, (Zone, &str)> {
+        let (input, _) = opt(alt((
+            tag("each player "),
+            tag("that player "),
+            tag("they "),
+            tag("you "),
+        )))
+        .parse(input)?;
+        let (input, _) = alt((tag("puts "), tag("put "))).parse(input)?;
+        let (input, _) = alt((
+            value(
+                (),
+                (
+                    tag("the cards "),
+                    alt((tag("they"), tag("you"))),
+                    tag(" revealed this way"),
+                ),
+            ),
+            value(
+                (),
+                alt((tag("the revealed cards"), tag("the revealed card"))),
+            ),
+        ))
+        .parse(input)?;
+        let (input, destination) = parse_choice_partition_destination(input)?;
+        Ok((input, (destination, input)))
+    }
+    let (_, (destination, tail)) = parse_sentence(lower.trim()).ok()?;
+    let tail = tail.trim_end_matches('.').trim();
+    let rest = if tail.is_empty() {
+        None
+    } else {
+        // Only a rest clause may follow, and "on top" has no carrier here.
+        peek(parse_rest_anaphor).parse(tail).ok()?;
+        let (zone, order, position) = parse_of_them_rest_destination(tail)?;
+        if position.as_deref() == Some(&LibraryPosition::Top) {
+            return None;
+        }
+        Some((zone, order))
+    };
+    Some(ContinuationAst::KeptCardsDestination { destination, rest })
 }
 
 /// CR 608.2c: The destination a "revealed this way" remainder clause states
@@ -2614,7 +2676,8 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                                 || reveal_hand_continues_with_conjugated_verb(
                                     &before_lower,
                                     remainder_trimmed,
-                                ))
+                                )
+                                || look_continues_with_keep(&before_lower, remainder_trimmed))
                         {
                             push_clause_chunk(&mut chunks, before_and, Some(ClauseBoundary::Comma));
                             current.clear();
@@ -4100,6 +4163,20 @@ fn starts_attach_equipment_was_attached_clause(text: &str) -> bool {
 fn current_ends_with_bare_and(current: &str) -> bool {
     // allow-noncombinator: terminal suffix probe on incremental chunk buffer during char scan, not parsing dispatch.
     current.ends_with(" and ")
+}
+
+/// CR 608.2c: "Each player looks at the top five cards of their library and may
+/// reveal a land card … from among them" (Explore the Vastlands) — the look and
+/// what may be taken from it are two instructions with one subject, so the keep is
+/// cut off and continues the look like "You may reveal …" in a sentence of its own.
+fn look_continues_with_keep(before_lower: &str, remainder: &str) -> bool {
+    fn parse_library_look(input: &str) -> OracleResult<'_, ()> {
+        value((), (tag("look"), opt(tag("s")), tag(" at the top "))).parse(input)
+    }
+    let remainder = remainder.to_ascii_lowercase();
+    let keep = preceded(peek(tag("may ")), parse_dig_keep_lead).parse(remainder.as_str());
+    nom_primitives::scan_at_word_boundaries(before_lower, parse_library_look).is_some()
+        && keep.is_ok_and(|(kept, _)| nom_primitives::scan_contains(kept, "from among them"))
 }
 
 /// Restricted clause-start check for bare " and " splitting (not after comma).
@@ -6991,6 +7068,33 @@ pub(super) fn apply_clause_continuation(
                 ));
             }
         }
+        // CR 608.2c: the sentence completes a keep that only revealed its cards
+        // (`look_awaits_kept_destination` is checked where it is recognized).
+        ContinuationAst::KeptCardsDestination { destination, rest } => {
+            let Some(Effect::Dig {
+                destination: kept_destination,
+                keep_count,
+                rest_destination,
+                rest_remainder,
+                rest_split_top_count,
+                rest_order,
+                ..
+            }) = bound_look(defs, env)
+            else {
+                return;
+            };
+            *kept_destination = Some(destination);
+            if let Some((zone, order)) = rest {
+                *rest_destination = Some(zone);
+                *rest_order = order;
+            }
+            *rest_remainder = declared_selection_remainder(
+                *kept_destination,
+                *keep_count,
+                *rest_destination,
+                rest_split_top_count.is_some(),
+            );
+        }
         // CR 701.20a + CR 701.20e + CR 608.2c: the remainder named separately
         // from the reveal that produced it (Reviving Vapors' trailing "Put all
         // other cards revealed this way into your graveyard"). It stays its own
@@ -7517,6 +7621,14 @@ pub(super) fn apply_clause_continuation(
                 // `resolve_all` would default to scanning the battlefield and move
                 // nothing.
                 let mill_destination = *mill_destination;
+                // The milled-set selection can't hold "one of each kind" (Sludge
+                // Titan): it takes one card of either, never more than printed.
+                let (quantity, budget) = match budget {
+                    Some(ChooseFromZoneConstraint::MatchEachFilter { .. }) => {
+                        (PutCount::up(1), None)
+                    }
+                    budget => (quantity, budget),
+                };
                 // CR 608.2d: the milled-set selection has no budget carrier.
                 if budget.is_some() {
                     defs.push(AbilityDefinition::new(
@@ -8796,10 +8908,10 @@ pub(super) const BUDGETED_KEEP_UNSUPPORTED_SHAPE: &str = "dig_budgeted_keep_unsu
 /// CR 608.2d + CR 107.1c: whether a Dig's keep fields (`constraint`, `up_to`,
 /// `keep_count`) carry a whole-set budget on a keep that does not always have
 /// a legal choice, or that the Dig resolver would settle without the choice
-/// the budget is validated at. Accepted: an "or less" budget on an up-to keep
-/// of a literal count above zero ("up to N", "any number"), where the empty
-/// set is always legal. Evaluated on the final fields of the lowered Dig,
-/// wherever a clause rewrites its keep.
+/// the budget is validated at. Accepted: an "or less" budget, or one card for
+/// each printed description, on an up-to keep of a literal count above zero
+/// ("up to N", "any number"), where the empty set is always legal. Evaluated on
+/// the final fields of the lowered Dig, wherever a clause rewrites its keep.
 pub(super) fn unsupported_budgeted_keep(
     constraint: Option<&ChooseFromZoneConstraint>,
     up_to: bool,
@@ -8812,7 +8924,10 @@ pub(super) fn unsupported_budgeted_keep(
         ChooseFromZoneConstraint::TotalManaValue {
             comparator: Comparator::LE,
             ..
-        } => !(up_to && keep_count.is_some_and(|keep| keep > 0)),
+        }
+        | ChooseFromZoneConstraint::MatchEachFilter { .. } => {
+            !(up_to && keep_count.is_some_and(|keep| keep > 0))
+        }
         ChooseFromZoneConstraint::TotalManaValue { .. }
         | ChooseFromZoneConstraint::DistinctCardTypes { .. }
         | ChooseFromZoneConstraint::SharesQualities { .. } => true,
@@ -9051,8 +9166,9 @@ pub(super) fn continuation_absorbs_current(
         // rider is always absorbed into that effect (never a standalone effect).
         ContinuationAst::ExcessDamageToController { .. } => true,
         ContinuationAst::PutRest { .. } => true,
-        // Recognition was gated on a preceding look; it only completes its keep.
-        ContinuationAst::KeptCardEntersWithCounters { .. } => true,
+        // Recognition was gated on a preceding look; both only complete its keep.
+        ContinuationAst::KeptCardEntersWithCounters { .. }
+        | ContinuationAst::KeptCardsDestination { .. } => true,
         // CR 701.20a + CR 701.20e: recognition is gated on a preceding reveal
         // instruction, and lowering appends the explicit `LastRevealed`
         // complement move as its own instruction.
@@ -9256,6 +9372,52 @@ fn parse_dig_from_among_filter<'a>(
     }
 }
 
+/// CR 608.2d: "a land card and/or an instant or sorcery card", "an Angel card, a
+/// Demon card, and/or a Dragon card" — two or more descriptions, each with its own
+/// article and the last joined by "and/or". One card of each may be taken, so the
+/// descriptions become one filter each. "An Aura or Equipment card" is a single
+/// description, and a part that isn't read as a card filter refuses the list.
+fn parse_one_card_of_each_kind(text: &str, ctx: &mut ParseContext) -> Option<Vec<TargetFilter>> {
+    /// Where a description ends; `true` for the "and/or" before the last one.
+    fn parse_separator(input: &str) -> OracleResult<'_, bool> {
+        terminated(
+            alt((
+                value(true, tag(", and/or ")),
+                value(true, tag(" and/or ")),
+                value(false, tag(", ")),
+            )),
+            peek(nom_primitives::parse_article),
+        )
+        .parse(input)
+    }
+    fn parse_description(input: &str) -> OracleResult<'_, &str> {
+        preceded(
+            nom_primitives::parse_article,
+            recognize(many_till(
+                anychar,
+                peek(alt((value((), parse_separator), value((), eof)))),
+            )),
+        )
+        .parse(input)
+    }
+    let (_, (first, more)) = all_consuming(pair(
+        parse_description,
+        many1(pair(parse_separator, parse_description)),
+    ))
+    .parse(text)
+    .ok()?;
+    if !more.last().is_some_and(|(is_last, _)| *is_last) {
+        return None;
+    }
+    std::iter::once(first)
+        .chain(more.into_iter().map(|(_, description)| description))
+        .map(|description| {
+            let (filter, rest) = parse_dig_from_among_filter(description, ctx);
+            (rest.trim().is_empty() && filter != TargetFilter::Any).then_some(filter)
+        })
+        .collect()
+}
+
 pub(super) const UNREADABLE_DIG_FILTER: &str = "dig_from_among_filter";
 
 pub(super) fn unreadable_dig_filter(fragment: String) -> Effect {
@@ -9286,9 +9448,11 @@ enum DigKeepVerb {
 
 /// "[you may] put/return/reveal/exile " heading a dig keep clause. The
 /// optional "you may " is returned so each keep form decides what it means.
+/// "May " alone continues the subject of the look ("Each player looks at … and
+/// may reveal …").
 fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVerb)> {
     (
-        opt(tag("you may ")),
+        opt(alt((tag("you may "), tag("may ")))),
         alt((
             value(DigKeepVerb::Put, tag("put ")),
             value(DigKeepVerb::Return, tag("return ")),
@@ -9565,18 +9729,31 @@ pub(super) fn parse_dig_from_among(
             (PutCount::up(1), after_put)
         };
 
-        // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
-        let (filter, rest) = parse_dig_from_among_filter(filter_text, ctx);
-        // CR 608.2d + CR 202.3: a whole-set budget on the kept cards follows
-        // the per-card filter ("nonland permanent cards with total mana value
-        // 4 or less"). Its shape is validated where it is bound
-        // (`unsupported_budgeted_keep`).
-        let (rest, constraint) = opt(preceded(
-            multispace0,
-            super::search::parse_fixed_total_mana_value_budget,
-        ))
-        .parse(rest)
-        .unwrap_or((rest, None));
+        let (quantity, filter, rest, constraint) =
+            if let Some(filters) = parse_one_card_of_each_kind(after_put, ctx) {
+                (
+                    PutCount::up(filters.len() as u32),
+                    TargetFilter::Or {
+                        filters: filters.clone(),
+                    },
+                    "",
+                    Some(ChooseFromZoneConstraint::MatchEachFilter { filters }),
+                )
+            } else {
+                // Parse the filter from the remaining text (e.g., "creature cards with mana value 3 or less").
+                let (filter, rest) = parse_dig_from_among_filter(filter_text, ctx);
+                // CR 608.2d + CR 202.3: a whole-set budget on the kept cards follows
+                // the per-card filter ("nonland permanent cards with total mana value
+                // 4 or less"). Its shape is validated where it is bound
+                // (`unsupported_budgeted_keep`).
+                let (rest, constraint) = opt(preceded(
+                    multispace0,
+                    super::search::parse_fixed_total_mana_value_budget,
+                ))
+                .parse(rest)
+                .unwrap_or((rest, None));
+                (quantity, filter, rest, constraint)
+            };
         if !rest
             .trim_end_matches(|ch: char| ch.is_whitespace() || ch == '.')
             .is_empty()
@@ -16092,6 +16269,46 @@ mod tests {
         }
     }
 
+    /// CR 608.2d: each description with its own article is one card that may be taken. A
+    /// single description, "or" without "and", a list whose last separator is a comma, and
+    /// a list with an unreadable part are not such a list.
+    #[test]
+    fn one_card_of_each_kind_reads_lists_with_their_own_articles() {
+        let mut ctx = ParseContext::default();
+        for (text, kinds) in [
+            ("a creature card and/or a land card", 2),
+            ("a land card and/or an instant or sorcery card", 2),
+            ("an angel card, a demon card, and/or a dragon card", 3),
+            (
+                "a cleric card, a rogue card, a warrior card, and/or a wizard card",
+                4,
+            ),
+        ] {
+            let filters = parse_one_card_of_each_kind(text, &mut ctx)
+                .unwrap_or_else(|| panic!("{text}: a list of kinds"));
+            assert_eq!(filters.len(), kinds, "{text}: {filters:?}");
+        }
+        for text in [
+            "a creature card",
+            "an aura or equipment card",
+            "a creature and/or land card",
+            "any number of creature and/or land cards",
+            "a creature card or a land card",
+            "an angel card, a demon card, a dragon card",
+            "a creature card and/or a blorble that isn't a card",
+        ] {
+            assert_eq!(parse_one_card_of_each_kind(text, &mut ctx), None, "{text}");
+        }
+        // An alternative inside one description stays one filter.
+        let filters =
+            parse_one_card_of_each_kind("a land card and/or an instant or sorcery card", &mut ctx)
+                .expect("a list of kinds");
+        assert!(
+            matches!(&filters[1], TargetFilter::Or { filters } if filters.len() == 2),
+            "{filters:?}"
+        );
+    }
+
     /// CR 202.3 + CR 614.1c: the counters of the card taken from the library, gated by its
     /// mana value, for both names of the card and either comparison. A gate on another object,
     /// a past-tense gate and a rider that says more are other instructions.
@@ -16135,6 +16352,61 @@ mod tests {
         ] {
             assert_eq!(parse_kept_card_entry_counters(text), None, "{text}");
         }
+    }
+
+    /// CR 608.2c: the sentence that says where the revealed cards go, with and without the
+    /// rest. Cards that were not revealed by the look, a rest on top, and further words are
+    /// other instructions.
+    #[test]
+    fn kept_cards_destination_reads_the_sentence_after_the_reveal() {
+        for (text, destination, rest) in [
+            (
+                "each player puts the cards they revealed this way into their hand and the rest on the bottom of their library in a random order",
+                Zone::Hand,
+                Some((Zone::Library, DigRestOrder::Random)),
+            ),
+            (
+                "put the revealed cards into your hand and the rest into your graveyard.",
+                Zone::Hand,
+                Some((Zone::Graveyard, DigRestOrder::Preserve)),
+            ),
+            ("put the revealed cards into your hand", Zone::Hand, None),
+            ("put the revealed card into your hand.", Zone::Hand, None),
+        ] {
+            assert_eq!(
+                parse_kept_cards_destination(text),
+                Some(ContinuationAst::KeptCardsDestination { destination, rest }),
+                "{text}"
+            );
+        }
+        for text in [
+            "put those cards into your hand",
+            "put the revealed cards into your hand and the rest on top of your library in any order",
+            "put the revealed cards into your hand and shuffle",
+            "put the exiled cards into your hand",
+        ] {
+            assert_eq!(parse_kept_cards_destination(text), None, "{text}");
+        }
+    }
+
+    /// CR 608.2c: only a look at library cards followed by what may be taken "from among
+    /// them" is cut before the bare "and may …".
+    #[test]
+    fn a_look_is_cut_before_what_may_be_taken_from_it() {
+        let look = "each player looks at the top five cards of their library and ";
+        assert!(look_continues_with_keep(
+            look,
+            "may reveal a land card and/or an instant or sorcery card from among them"
+        ));
+        assert!(!look_continues_with_keep(look, "may reveal it"));
+        assert!(!look_continues_with_keep(
+            look,
+            "put one of them into their hand"
+        ));
+        assert!(!look_continues_with_keep(
+            "each player discards a card and ",
+            "may reveal a land card from among them"
+        ));
     }
 
     /// CR 608.2c: "the rest" reaches back over clauses about the taken card, a player, or a
@@ -16194,15 +16466,21 @@ mod tests {
         )));
     }
 
-    /// CR 608.2d + CR 107.1c: only an "or less" budget on an up-to keep of a
-    /// literal count above zero is enforceable (the empty set is always legal);
-    /// every other budgeted keep shape is refused, and a keep without a budget
-    /// is never refused.
+    /// CR 608.2d + CR 107.1c: only an "or less" budget, or one card of each kind, on
+    /// an up-to keep of a literal count above zero is enforceable (the empty set is
+    /// always legal); every other budgeted keep shape is refused, and a keep without
+    /// a budget is never refused.
     #[test]
     fn budgeted_keep_shape_predicate_covers_its_input_range() {
         let total = |comparator: Comparator| ChooseFromZoneConstraint::TotalManaValue {
             comparator,
             value: 4,
+        };
+        let one_of_each = ChooseFromZoneConstraint::MatchEachFilter {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter::creature()),
+                TargetFilter::Typed(TypedFilter::land()),
+            ],
         };
 
         for (label, constraint, up_to, keep) in [
@@ -16213,6 +16491,12 @@ mod tests {
                 Some(total(Comparator::LE)),
                 true,
                 Some(u32::MAX),
+            ),
+            (
+                "one of each, up to two",
+                Some(one_of_each.clone()),
+                true,
+                Some(2),
             ),
         ] {
             assert!(
@@ -16226,6 +16510,13 @@ mod tests {
             ("GE up to two", total(Comparator::GE), true, Some(2)),
             ("LE exactly two", total(Comparator::LE), false, Some(2)),
             ("LE dynamic count", total(Comparator::LE), true, None),
+            (
+                "one of each, up to zero",
+                one_of_each.clone(),
+                true,
+                Some(0),
+            ),
+            ("one of each, exactly two", one_of_each, false, Some(2)),
             (
                 "distinct card types",
                 ChooseFromZoneConstraint::DistinctCardTypes {

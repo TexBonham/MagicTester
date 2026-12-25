@@ -29783,8 +29783,8 @@ fn kaalia_zenith_seeker_reveal_list_keeps_every_listed_type() {
         panic!("expected Effect::Dig, got {:?}", def.effect);
     };
     assert_eq!(*count, QuantityExpr::Fixed { value: 6 });
-    assert_eq!(*keep_count, Some(1));
-    assert!(*up_to, "\"you may reveal\" is an optional (up to one) pick");
+    assert_eq!(*keep_count, Some(3), "one card of each listed type");
+    assert!(*up_to, "\"you may reveal\" is an optional pick");
     assert!(*reveal, "the instruction reveals the cards publicly");
     assert_eq!(*destination, Some(Zone::Hand));
     assert_eq!(*rest_destination, Some(Zone::Library));
@@ -127289,6 +127289,7 @@ fn printed_look(parsed: &ParsedAbilities) -> &Effect {
 }
 
 const TURNTIMBER_SYMBIOSIS: &str = "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. If that card has mana value 3 or less, it enters with three additional +1/+1 counters on it. Put the rest on the bottom of your library in a random order.";
+const EXPLORE_THE_VASTLANDS: &str = "Each player looks at the top five cards of their library and may reveal a land card and/or an instant or sorcery card from among them. Each player puts the cards they revealed this way into their hand and the rest on the bottom of their library in a random order. Each player gains 3 life.";
 
 /// CR 608.2c + CR 401.4: "the rest" after an instruction about the taken card, or about a
 /// player, are the cards looked at that nobody took. The look carries them, and no other
@@ -127401,6 +127402,96 @@ fn the_rest_after_an_unread_choice_is_not_given_to_the_look() {
             printed_look(&parsed)
         );
     }
+}
+
+/// CR 608.2d: one card for each printed description, and at most one of each.
+#[test]
+fn a_look_takes_at_most_one_card_of_each_printed_kind() {
+    for (name, types, text, kinds, rest) in [
+        (
+            "Explore the Vastlands",
+            "Sorcery",
+            EXPLORE_THE_VASTLANDS,
+            2,
+            Zone::Library,
+        ),
+        (
+            "Gift of the Gargantuan",
+            "Sorcery",
+            "Look at the top four cards of your library. You may reveal a creature card and/or a land card from among them and put the revealed cards into your hand. Put the rest on the bottom of your library in any order.",
+            2,
+            Zone::Library,
+        ),
+        (
+            "Kaalia, Zenith Seeker",
+            "Creature",
+            "Flying, vigilance\nWhen Kaalia enters, look at the top six cards of your library. You may reveal an Angel card, a Demon card, and/or a Dragon card from among them and put them into your hand. Put the rest on the bottom of your library in a random order.",
+            3,
+            Zone::Library,
+        ),
+        (
+            "In the Presence of Ages",
+            "Instant",
+            "Reveal the top four cards of your library. You may put a creature card and/or a land card from among them into your hand. Put the rest into your graveyard.",
+            2,
+            Zone::Graveyard,
+        ),
+    ] {
+        let parsed = parse_printed(name, &[types], &[], text);
+        let Effect::Dig {
+            keep_count,
+            up_to,
+            filter,
+            constraint,
+            destination,
+            rest_destination,
+            reveal,
+            ..
+        } = printed_look(&parsed)
+        else {
+            unreachable!()
+        };
+        assert_eq!((*keep_count, *up_to), (Some(kinds), true), "{name}");
+        assert_eq!(*destination, Some(Zone::Hand), "{name}");
+        assert_eq!(*rest_destination, Some(rest), "{name}");
+        assert!(*reveal, "{name}");
+        let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint else {
+            panic!("{name}: {constraint:?}");
+        };
+        assert_eq!(filters.len(), kinds as usize, "{name}");
+        // A card that fits one of the kinds may be taken.
+        assert_eq!(
+            filter,
+            &TargetFilter::Or {
+                filters: filters.clone()
+            },
+            "{name}"
+        );
+        assert_eq!(parsed.parse_warnings, [], "{name}");
+    }
+}
+
+/// CR 608.2c + CR 109.5: "each player looks at … and may reveal …" is one look per player,
+/// and the life afterwards is every player's too.
+#[test]
+fn each_player_looks_reveals_and_gains() {
+    let parsed = parse_printed(
+        "Explore the Vastlands",
+        &["Sorcery"],
+        &[],
+        EXPLORE_THE_VASTLANDS,
+    );
+    let mut defs = Vec::new();
+    for ability in &parsed.abilities {
+        walk_ability_chain(ability, &mut defs);
+    }
+    let [look, life] = defs.as_slice() else {
+        panic!("a look and life, got {defs:?}");
+    };
+    assert!(matches!(&*look.effect, Effect::Dig { .. }), "{look:?}");
+    assert!(matches!(&*life.effect, Effect::GainLife { .. }), "{life:?}");
+    assert_eq!(look.player_scope, Some(PlayerFilter::All));
+    assert_eq!(life.player_scope, Some(PlayerFilter::All));
 }
 
 /// CR 608.2c: the cards revealed that nobody cast go to the bottom whether or not the player

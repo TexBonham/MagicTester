@@ -679,6 +679,14 @@ pub(crate) enum ContinuationAst {
         counter_type: CounterType,
         count: u32,
     },
+    /// CR 608.2c: "[Each player] puts the cards they revealed this way into their hand and the
+    /// rest on the bottom of their library" after a look that only revealed its kept cards
+    /// (Explore the Vastlands) — sets their destination on the preceding Dig, and that of the
+    /// rest if the sentence names it.
+    KeptCardsDestination {
+        destination: Zone,
+        rest: Option<(Zone, DigRestOrder)>,
+    },
     /// CR 701.20e + CR 608.2c: "Put up to N [filter] from among them onto the battlefield/into
     /// your hand" after Dig — patches the Dig's keep_count, filter, destination, and rest_destination.
     ///

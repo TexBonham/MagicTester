@@ -1742,6 +1742,7 @@
       "subtitleUpTo_other": "Select up to {{count}} cards to put {{destination}}",
       "subtitleManaValueUpTo_one": "Select up to {{count}} card with total mana value {{value}} or less to put {{destination}}",
       "subtitleManaValueUpTo_other": "Select up to {{count}} cards with total mana value {{value}} or less to put {{destination}}",
+      "subtitleOneOfEachKind": "Select at most one card of each listed kind to put {{destination}}",
       "destinationTop": "on top of your library",
       "destinationBattlefield": "onto the battlefield",
       "destinationHand": "into your hand",

@@ -1213,7 +1213,7 @@ pub struct KeeperCounterMark {
 /// `CardChoiceModal` confirm gate reads `constraint.type`; without the tag the
 /// default external representation (`{ "DistinctCardTypes": {...} }`) leaves
 /// `type` undefined and the modal can never validate a selection.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChooseFromZoneConstraint {
     /// The chosen cards must admit an injective assignment to distinct card types
@@ -1228,6 +1228,11 @@ pub enum ChooseFromZoneConstraint {
         qualities: Vec<SharedQuality>,
         relation: SharedQualityRelation,
     },
+    /// CR 608.2d: "a land card and/or an instant or sorcery card" — each chosen card fills
+    /// one of the printed descriptions, and each description takes one card at most. The
+    /// chosen-set counterpart of [`SearchSelectionConstraint::MatchEachFilter`]; both are
+    /// checked by the same matcher.
+    MatchEachFilter { filters: Vec<TargetFilter> },
 }
 
 /// Selection constraint applied to multi-card library searches at the

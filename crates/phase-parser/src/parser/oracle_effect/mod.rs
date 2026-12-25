@@ -1314,9 +1314,12 @@ fn look_as_continued(clauses: &[ClauseIr], look: usize, kind: AbilityKind) -> Ef
 }
 
 /// CR 608.2c + CR 701.20e: what a clause does with the cards of an earlier look that no clause
-/// has disposed of yet: "Put the rest on the bottom …" means the cards that the look left over,
-/// also when other instructions stand in between, unless one of them puts forward cards of its
-/// own (`sequence::clause_leaves_looked_at_rest`).
+/// has disposed of yet:
+/// - "Put the rest on the bottom …" means the cards that the look left over, also when other
+///   instructions stand in between, unless one of them puts forward cards of its own
+///   (`sequence::clause_leaves_looked_at_rest`);
+/// - "Each player puts the cards they revealed this way into their hand …" right after the look
+///   whose keep only revealed them, for the same players.
 ///
 /// Everything else, and a look whose choice wasn't read, binds nothing here.
 fn disposition_of_earlier_look(
@@ -1340,7 +1343,13 @@ fn disposition_of_earlier_look(
         return None;
     }
     let continued = look_as_continued(clauses, look, kind);
-    if crossed == 0 || !sequence::look_has_unnamed_rest(&continued) || player_scope.is_some() {
+    if crossed == 0 {
+        return (sequence::look_awaits_kept_destination(&continued)
+            && clauses[look].player_scope.as_ref() == player_scope)
+            .then(|| sequence::parse_kept_cards_destination(&text.to_lowercase()))
+            .flatten();
+    }
+    if !sequence::look_has_unnamed_rest(&continued) || player_scope.is_some() {
         return None;
     }
     parse_followup_continuation_ast(text, effect, ctx)
@@ -62104,9 +62113,10 @@ fn parse_effect_chain_ir_body(
                     })
                 })
                 .or_else(|| {
-                    // CR 608.2c: "Put the rest on the bottom …" after something else than the
-                    // look ("If it's legendary, you gain 3 life"). It completes the look, so a
-                    // clause with a condition, an option or a time of its own can't be one.
+                    // CR 608.2c: a clause that disposes of a look's cards after something else
+                    // ("Put the rest on the bottom …" after "If it's legendary, you gain 3
+                    // life"), or in a sentence of its own. Both complete the look, so a clause
+                    // with a condition, an option or a time of its own can't be one of them.
                     if condition.is_some()
                         || clause.condition.is_some()
                         || delayed_condition.is_some()

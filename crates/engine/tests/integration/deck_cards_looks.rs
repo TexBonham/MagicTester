@@ -1,6 +1,7 @@
-//! Cards that look at the top of a library, each played with its text: Turntimber Symbiosis and
-//! cards that share a fault with it. "Put the rest on the bottom" means the looked-at cards that
-//! nobody took, also when something else happens in between.
+//! Cards that look at the top of a library, each played with its text: Turntimber Symbiosis,
+//! Explore the Vastlands, and cards that share a fault with them. "Put the rest on the bottom"
+//! means the looked-at cards that nobody took, also when something else happens in between; "a
+//! land card and/or an instant or sorcery card" is one of each kind at most.
 
 use std::collections::BTreeSet;
 
@@ -25,9 +26,11 @@ use engine::types::zones::Zone;
 
 use crate::support::deck_play::{
     activate, cast, cast_until, library, pass_until, play_land, power_toughness, reloaded, settle,
-    tapped, zone, Answers, Table,
+    settle_until, tapped, zone, Answers, Table,
 };
 use crate::support::shared_card_db;
+
+const P2: PlayerId = PlayerId(2);
 
 /// The library is now `untouched`, and under it, in any order, the `looked` cards without `taken`.
 fn assert_rest_on_the_bottom(
@@ -105,11 +108,21 @@ fn played_cards_carry_no_warning() {
     let db = shared_card_db().expect("the fixture loads");
     for name in [
         "Armored Skyhunter",
+        "Benefaction of Rhonas",
         "Break Out",
         "Clone Shell",
+        "Explore the Vastlands",
+        "Gift of the Gargantuan",
+        "Harper Recruiter",
+        "In the Presence of Ages",
+        "Kaalia, Zenith Seeker",
+        "Ojer Kaslem, Deepest Growth",
+        "Relentless Pursuit",
+        "Temple of Cultivation",
         "Three Tree Battalion",
         "Turntimber Symbiosis",
         "Turntimber, Serpentine Wood",
+        "Wandering Archaic",
         "Whiskervale Forerunner",
     ] {
         let face = db.get_face_by_name(name).expect(name);
@@ -248,6 +261,339 @@ fn turntimber_serpentine_wood_enters_for_three_life_or_tapped() {
         assert_eq!(runner.life(P0), life);
         assert_eq!(tapped(&runner, card), enters_tapped);
     }
+}
+
+// ----------------------------------------------------- Explore the Vastlands
+
+/// Three players with five cards to look at and one more below them.
+fn vastlands_table() -> (GameRunner, ObjectId, [Vec<ObjectId>; 3]) {
+    let mut table = Table::new(3);
+    let card = table.hand(P0, "Wandering Archaic");
+    let libraries = [
+        table.library(
+            P0,
+            &[
+                "Forest",
+                "Shock",
+                "Grizzly Bears",
+                "Island",
+                "Divination",
+                "Swamp",
+            ],
+        ),
+        table.library(
+            P1,
+            &[
+                "Craw Wurm",
+                "Divination",
+                "Mountain",
+                "Lightning Bolt",
+                "Sol Ring",
+                "Swamp",
+            ],
+        ),
+        table.library(
+            P2,
+            &[
+                "Plains",
+                "Craw Wurm",
+                "Grizzly Bears",
+                "Sol Ring",
+                "Wastes",
+                "Shock",
+            ],
+        ),
+    ];
+    table.mana(P0, &[(Colorless, 3)]);
+    (table.start(), card, libraries)
+}
+
+fn vastlands(picks: &[ObjectId]) -> Answers {
+    Answers {
+        back_face: true,
+        ..Answers::picking(picks)
+    }
+}
+
+#[test]
+fn explore_the_vastlands_lets_each_player_take_a_land_and_an_instant_or_sorcery() {
+    let (mut runner, card, [mine, second, third]) = vastlands_table();
+    // Player 0 takes both, player 1 only a sorcery, player 2 nothing.
+    let mut answers = vastlands(&[mine[0], mine[4], second[1]]);
+    cast(&mut runner, card, &mut answers);
+    let looks: Vec<_> = answers
+        .asked
+        .iter()
+        .filter(|asked| asked.prompt == "DigChoice")
+        .map(|asked| (asked.player, asked.offered.clone()))
+        .collect();
+    assert_eq!(
+        looks,
+        [
+            (P0, vec![mine[0], mine[1], mine[3], mine[4]]),
+            (P1, vec![second[1], second[2], second[3]]),
+            (P2, vec![third[0], third[4]]),
+        ]
+    );
+    for (player, cards, taken) in [
+        (P0, &mine, vec![mine[0], mine[4]]),
+        (P1, &second, vec![second[1]]),
+        (P2, &third, vec![]),
+    ] {
+        for card in &taken {
+            assert_eq!(zone(&runner, *card), Zone::Hand);
+        }
+        let hand = &runner.state().players[usize::from(player.0)].hand;
+        assert_eq!(hand.len(), taken.len());
+        assert_rest_on_the_bottom(&runner, player, &cards[..5], &taken, &cards[5..]);
+        assert_eq!(runner.life(player), 23);
+    }
+}
+
+#[test]
+fn explore_the_vastlands_refuses_two_cards_of_one_kind() {
+    let (mut runner, card, [mine, second, third]) = vastlands_table();
+    cast_until(&mut runner, card, "DigChoice", &mut vastlands(&[]));
+    let [forest, shock, _, island, divination, _] = mine[..] else {
+        unreachable!()
+    };
+    // Two lands; an instant and a sorcery; both and one more.
+    assert!(refuses(&runner, &[forest, island]));
+    assert!(refuses(&runner, &[shock, divination]));
+    assert!(refuses(&runner, &[forest, shock, divination]));
+    for pair in [
+        [forest, shock],
+        [shock, forest],
+        [forest, divination],
+        [divination, island],
+    ] {
+        assert!(!refuses(&runner, &pair));
+    }
+    // Nothing, each of the four cards, each land with each spell.
+    assert_eq!(listed_answers(&runner).len(), 1 + 4 + 4);
+
+    // Saved and read again in the middle of the second player's question.
+    settle_until(&mut runner, "DigChoice", &mut vastlands(&[]));
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![forest, shock],
+        })
+        .expect("one of each kind");
+    assert_eq!(runner.state().waiting_for.acting_player(), Some(P1));
+    let mut again = reloaded(&runner);
+    assert!(refuses(&again, &[second[1], second[3]]));
+    settle(&mut again, &mut vastlands(&[second[2], second[3]]));
+    for card in [forest, shock, second[2], second[3]] {
+        assert_eq!(zone(&again, card), Zone::Hand);
+    }
+    assert_rest_on_the_bottom(&again, P1, &second[..5], &second[2..4], &second[5..]);
+    assert_rest_on_the_bottom(&again, P2, &third[..5], &[], &third[5..]);
+}
+
+// --------------------------------------- "a creature card and/or a land card"
+
+/// How the card gets to its look.
+#[derive(Clone, Copy)]
+enum Look {
+    Cast,
+    /// Its loyalty ability with this number.
+    Loyalty(usize),
+    Attack,
+}
+
+/// The library is `looked` and a Wastes below. Plays the card up to its question.
+fn at_the_look(card: &str, look: Look, looked: &[&str]) -> (GameRunner, Vec<ObjectId>) {
+    let mut table = Table::new(2);
+    let id = match look {
+        Look::Cast => table.hand(P0, card),
+        Look::Loyalty(_) | Look::Attack => table.battlefield(P0, card),
+    };
+    let mut names = looked.to_vec();
+    names.push("Wastes");
+    let cards = table.library(P0, &names);
+    table.mana(P0, &[(Green, 5), (Red, 2), (White, 2), (Black, 2)]);
+    let mut runner = table.start();
+    let mut answers = Answers::default();
+    match look {
+        Look::Cast => cast_until(&mut runner, id, "DigChoice", &mut answers),
+        Look::Loyalty(index) => {
+            runner
+                .act(GameAction::ActivateAbility {
+                    source_id: id,
+                    ability_index: index,
+                    payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+                })
+                .expect("the loyalty ability is activated");
+            settle_until(&mut runner, "DigChoice", &mut answers);
+        }
+        Look::Attack => {
+            runner.advance_to_combat();
+            runner
+                .declare_attackers(&[(id, AttackTarget::Player(P1))])
+                .expect("a legal attack");
+            for _ in 0..20 {
+                if runner.waiting_for_kind() == "DigChoice" {
+                    break;
+                }
+                runner.pass_both_players();
+            }
+            assert_eq!(runner.waiting_for_kind(), "DigChoice");
+        }
+    }
+    (runner, cards)
+}
+
+/// One card of each kind may be taken, and never two of one kind.
+#[test]
+fn one_card_of_each_kind_may_be_taken() {
+    let creature_or_land = ["Grizzly Bears", "Forest", "Craw Wurm", "Island"];
+    for (card, look, looked, kept, rest) in [
+        (
+            "Relentless Pursuit",
+            Look::Cast,
+            &creature_or_land[..],
+            Zone::Hand,
+            Zone::Graveyard,
+        ),
+        (
+            "In the Presence of Ages",
+            Look::Cast,
+            &creature_or_land[..],
+            Zone::Hand,
+            Zone::Graveyard,
+        ),
+        (
+            "Benefaction of Rhonas",
+            Look::Cast,
+            &[
+                "Grizzly Bears",
+                "Rancor",
+                "Craw Wurm",
+                "Holy Strength",
+                "Shock",
+            ],
+            Zone::Hand,
+            Zone::Graveyard,
+        ),
+        (
+            "Gift of the Gargantuan",
+            Look::Cast,
+            &creature_or_land[..],
+            Zone::Hand,
+            Zone::Library,
+        ),
+        (
+            "Kiora, Master of the Depths",
+            Look::Loyalty(1),
+            &creature_or_land[..],
+            Zone::Hand,
+            Zone::Graveyard,
+        ),
+        (
+            "Ojer Kaslem, Deepest Growth",
+            Look::Attack,
+            &[
+                "Grizzly Bears",
+                "Forest",
+                "Craw Wurm",
+                "Island",
+                "Shock",
+                "Sol Ring",
+            ],
+            Zone::Battlefield,
+            Zone::Library,
+        ),
+    ] {
+        let (mut runner, cards) = at_the_look(card, look, looked);
+        assert!(refuses(&runner, &[cards[0], cards[2]]), "{card}");
+        assert!(refuses(&runner, &[cards[1], cards[3]]), "{card}");
+        assert!(refuses(&runner, &cards[..3]), "{card}");
+        // Nothing, each of the four cards, each of one kind with each of the other.
+        assert_eq!(listed_answers(&runner).len(), 1 + 4 + 4, "{card}");
+
+        let mut one = GameRunner::from_state(runner.state().clone());
+        settle(&mut one, &mut Answers::picking(&cards[3..4]));
+        assert_eq!(zone(&one, cards[3]), kept, "{card}");
+
+        settle(&mut runner, &mut Answers::picking(&cards[..2]));
+        let (looked, below) = cards.split_at(looked.len());
+        for taken in &looked[..2] {
+            assert_eq!(zone(&runner, *taken), kept, "{card}");
+        }
+        if rest == Zone::Library {
+            assert_rest_on_the_bottom(&runner, P0, looked, &looked[..2], below);
+        } else {
+            for left in &looked[2..] {
+                assert_eq!(zone(&runner, *left), rest, "{card}");
+            }
+            assert_eq!(library(&runner, P0), below, "{card}");
+        }
+    }
+}
+
+/// A land creature may be either of the two, with a card of the other kind beside it.
+#[test]
+fn a_card_of_both_kinds_counts_as_either() {
+    let (runner, cards) = at_the_look(
+        "Relentless Pursuit",
+        Look::Cast,
+        &["Dryad Arbor", "Grizzly Bears", "Forest", "Craw Wurm"],
+    );
+    let [arbor, bears, forest, wurm, _] = cards[..] else {
+        unreachable!()
+    };
+    assert!(!refuses(&runner, &[arbor, bears]));
+    assert!(!refuses(&runner, &[arbor, forest]));
+    assert!(refuses(&runner, &[bears, wurm]));
+    assert!(refuses(&runner, &[arbor, bears, forest]));
+}
+
+#[test]
+fn kaalia_and_harper_recruiter_take_one_of_each_of_their_kinds() {
+    let mut table = Table::new(2);
+    let kaalia = table.hand(P0, "Kaalia, Zenith Seeker");
+    let cards = table.library(
+        P0,
+        &[
+            "Serra Angel",
+            "Archangel",
+            "Shivan Dragon",
+            "The Balrog, Durin's Bane",
+            "Forest",
+            "Furnace Whelp",
+            "Wastes",
+        ],
+    );
+    table.mana(P0, &[(Red, 1), (White, 1), (Black, 1)]);
+    let mut runner = table.start();
+    cast_until(&mut runner, kaalia, "DigChoice", &mut Answers::default());
+    assert!(refuses(&runner, &cards[..2]));
+    assert!(refuses(&runner, &[cards[2], cards[3], cards[5]]));
+    let taken = [cards[1], cards[2], cards[3]];
+    settle(&mut runner, &mut Answers::picking(&taken));
+    assert!(has(&runner, kaalia, &[Keyword::Flying, Keyword::Vigilance]));
+    assert!(taken.iter().all(|card| zone(&runner, *card) == Zone::Hand));
+    assert_rest_on_the_bottom(&runner, P0, &cards[..6], &taken, &cards[6..]);
+
+    let mut table = Table::new(2);
+    let harper = table.battlefield(P0, "Harper Recruiter");
+    let cards = table.library(
+        P0,
+        &[
+            "Blessed Orator",
+            "Merfolk Looter",
+            "Elvish Warrior",
+            "Fugitive Wizard",
+            "Wastes",
+        ],
+    );
+    let mut runner = table.start();
+    assert!(has(&runner, harper, &[Keyword::Flying]));
+    attack(&mut runner, &[harper], &mut Answers::picking(&cards));
+    assert!(cards[..4]
+        .iter()
+        .all(|card| zone(&runner, *card) == Zone::Hand));
+    assert_eq!(library(&runner, P0), cards[4..]);
 }
 
 // ------------------------- "Put the rest on the bottom" after something else
@@ -504,6 +850,36 @@ fn aethermages_touch_puts_the_rest_on_the_bottom() {
     assert_rest_on_the_bottom(&runner, P0, &cards[..4], &cards[1..2], &cards[4..]);
 }
 
+/// "Put the revealed cards into your hand" means the cards taken from the look.
+#[test]
+fn knight_errant_of_eos_puts_the_revealed_cards_into_the_hand() {
+    let mut table = Table::new(2);
+    let knight = table.hand(P0, "Knight-Errant of Eos");
+    let cards = table.library(
+        P0,
+        &[
+            "Island",
+            "Ornithopter",
+            "Grizzly Bears",
+            "Swamp",
+            "Shock",
+            "Mountain",
+            "Wastes",
+        ],
+    );
+    table.mana(P0, &[(White, 5)]);
+    let mut runner = table.start();
+    // Nothing convoked it, so X is 0.
+    let mut answers = Answers::picking(&cards[1..3]);
+    cast(&mut runner, knight, &mut answers);
+    assert_eq!(answers.count("DigChoice"), 1);
+    assert_eq!(answers.asked[0].offered, cards[1..2]);
+    assert_eq!(zone(&runner, cards[1]), Zone::Hand);
+    let left: BTreeSet<ObjectId> = library(&runner, P0).into_iter().collect();
+    let expected = cards.iter().copied().filter(|card| *card != cards[1]);
+    assert_eq!(left, expected.collect());
+}
+
 /// Suspended for {R}{R}: at the third upkeep the board is shuffled away and as many cards are
 /// revealed. The permanents among them enter, the others go to the bottom.
 #[test]
@@ -651,4 +1027,24 @@ fn whiskervale_forerunner_looks_once_each_turn() {
     assert_eq!(third.count("DigChoice"), 1);
     assert_eq!(third.count("OptionalEffectChoice"), 0);
     assert_eq!(zone(&runner, cards[5]), Zone::Hand);
+}
+
+#[test]
+fn ojer_kaslem_dies_and_comes_back_as_a_land_that_turns_over() {
+    let mut table = Table::new(2);
+    let kaslem = table.battlefield(P0, "Ojer Kaslem, Deepest Growth");
+    let murder = table.hand(P0, "Murder");
+    for _ in 0..9 {
+        table.battlefield(P0, "Forest");
+    }
+    table.mana(P0, &[(Black, 3)]);
+    let mut runner = table.start();
+    assert!(has(&runner, kaslem, &[Keyword::Trample]));
+    cast(&mut runner, murder, &mut Answers::targeting(&[kaslem]));
+    assert_eq!(zone(&runner, kaslem), Zone::Battlefield);
+    assert_eq!(
+        runner.state().objects[&kaslem].name,
+        "Temple of Cultivation"
+    );
+    assert!(tapped(&runner, kaslem));
 }

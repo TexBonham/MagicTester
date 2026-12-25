@@ -221,7 +221,11 @@ pub fn selection_satisfies_constraint(
     }
 }
 
-fn selection_matches_each_filter(
+/// Whether each chosen card can fill a printed description of its own ("a black
+/// card, a green card, and a blue card"; "a creature card and/or a land card").
+/// Descriptions may stay unfilled. Shared by searches and by choices from a
+/// looked-at or revealed set.
+pub(super) fn selection_matches_each_filter(
     state: &GameState,
     chosen: &[crate::types::identifiers::ObjectId],
     filters: &[TargetFilter],
