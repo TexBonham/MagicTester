@@ -1371,7 +1371,7 @@ fn bind_transient_effect(
                     m,
                     ContinuousModification::AddAllCreatureTypes
                         | ContinuousModification::AddAllBasicLandTypes
-                        | ContinuousModification::AddAllLandTypes
+                        | ContinuousModification::AddAllLandTypes { .. }
                 )
             });
             if ability.targets.is_empty()

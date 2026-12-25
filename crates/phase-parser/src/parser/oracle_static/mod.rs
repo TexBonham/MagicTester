@@ -57,7 +57,7 @@ mod prelude {
         TargetFilter, TypeFilter, TypedFilter,
     };
     pub(super) use crate::types::card_type::{
-        noncreature_subtype_set, CoreType, SubtypeSet, Supertype,
+        noncreature_subtype_set, CoreType, LandTypeSet, SubtypeSet, Supertype,
     };
     pub(super) use crate::types::counter::{parse_counter_type, CounterMatch};
     pub(super) use crate::types::event_kinds::ActivatedAbilityKind;

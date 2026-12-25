@@ -160,7 +160,7 @@ impl ContinuousModification {
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddAllCreatureTypes
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType => Layer::Type,

@@ -221,7 +221,7 @@ fn dynamic_power_value(modification: &ContinuousModification) -> Option<&Quantit
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -12893,7 +12893,9 @@ fn parse_continuous_modifications_gain_all_basic_land_types() {
     for predicate in ["gain all land types", "have all land types"] {
         assert_eq!(
             parse_continuous_modifications(predicate),
-            vec![ContinuousModification::AddAllLandTypes],
+            vec![ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Every
+            }],
             "predicate: {predicate}"
         );
     }
@@ -12903,7 +12905,7 @@ fn parse_continuous_modifications_gain_all_basic_land_types() {
     assert!(
         !parse_continuous_modifications("gain all basic land types")
             .iter()
-            .any(|m| matches!(m, ContinuousModification::AddAllLandTypes)),
+            .any(|m| matches!(m, ContinuousModification::AddAllLandTypes { .. })),
         "'all basic land types' must not be widened to all 17 land types"
     );
 }
@@ -23731,6 +23733,70 @@ fn self_ref_every_creature_type_is_cda() {
     assert!(matches!(def.affected, Some(TargetFilter::SelfRef)));
 }
 
+/// The printed sentence has its reminder text before the period, which leaves
+/// "every creature type ." behind.
+#[test]
+fn mistform_ultimus_is_every_creature_type_with_its_reminder_text() {
+    use crate::parser::oracle::parse_oracle_text;
+    let parsed = parse_oracle_text(
+        "Mistform Ultimus is every creature type (even if this card isn't on the battlefield).",
+        "Mistform Ultimus",
+        &[],
+        &["Creature".to_string()],
+        &["Illusion".to_string()],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    let [def] = parsed.statics.as_slice() else {
+        panic!("one static, got {:?}", parsed.statics);
+    };
+    assert!(def.characteristic_defining);
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::AddAllCreatureTypes]
+    );
+}
+
+#[test]
+fn self_ref_every_land_type_is_cda() {
+    // CR 604.3 + CR 205.3i: Planar Nexus is a Gate card in the library too.
+    for (line, set) in [
+        ("~ is every nonbasic land type.", LandTypeSet::Nonbasic),
+        ("~ is every land type.", LandTypeSet::Every),
+    ] {
+        let def = parse_static_line(line).unwrap();
+        assert_eq!(def.mode, StaticMode::Continuous);
+        assert!(def.characteristic_defining, "{line}");
+        assert_eq!(def.affected, Some(TargetFilter::SelfRef));
+        assert_eq!(
+            def.modifications,
+            vec![ContinuousModification::AddAllLandTypes { set }],
+            "{line}"
+        );
+    }
+}
+
+/// CR 305.7: other lands that become every land type would first lose or keep
+/// their own, which this wording doesn't say, so it is left unread. "In
+/// addition to its other types" says it and stays with the additive parser.
+#[test]
+fn every_land_type_on_other_lands_needs_the_additive_wording() {
+    let bare = parse_static_line("Lands you control are every nonbasic land type.");
+    assert!(bare.is_none_or(|def| !def
+        .modifications
+        .iter()
+        .any(|m| matches!(m, ContinuousModification::AddAllLandTypes { .. }))),);
+    let additive =
+        parse_static_line("Enchanted land is every land type in addition to its other types.")
+            .unwrap();
+    assert!(!additive.characteristic_defining);
+    assert_eq!(
+        additive.modifications,
+        vec![ContinuousModification::AddAllLandTypes {
+            set: LandTypeSet::Every
+        }]
+    );
+}
+
 #[test]
 fn creatures_you_control_every_creature_type_maskwood_nexus() {
     // CR 702.73a + CR 205.3: Maskwood Nexus first sentence. Filter-subject
@@ -23897,7 +23963,9 @@ fn omo_land_every_land_type_is_add_all_land_types() {
     assert_eq!(def.mode, StaticMode::Continuous);
     assert_eq!(
         def.modifications,
-        vec![ContinuousModification::AddAllLandTypes]
+        vec![ContinuousModification::AddAllLandTypes {
+            set: LandTypeSet::Every
+        }]
     );
     // Regression guard: the old broken parse produced AddType { Land }.
     assert!(!def

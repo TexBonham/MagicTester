@@ -6185,7 +6185,10 @@ fn fmt_modification(m: &crate::types::ability::ContinuousModification) -> String
         }
         ContinuousModification::AddAllCreatureTypes => "all creature types".into(),
         ContinuousModification::AddAllBasicLandTypes => "all basic land types".into(),
-        ContinuousModification::AddAllLandTypes => "all land types".into(),
+        ContinuousModification::AddAllLandTypes { set } => match set {
+            crate::types::card_type::LandTypeSet::Every => "all land types".into(),
+            crate::types::card_type::LandTypeSet::Nonbasic => "all nonbasic land types".into(),
+        },
         ContinuousModification::AddChosenSubtype { .. } => "add chosen subtype".into(),
         ContinuousModification::AddChosenColor { mode } => match mode {
             crate::types::ability::ColorChangeMode::Set => "set chosen color".into(),

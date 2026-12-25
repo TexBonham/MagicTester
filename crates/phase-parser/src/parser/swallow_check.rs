@@ -54,12 +54,12 @@ use crate::types::ability::{
     CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipRun,
     CombatRelationSubject, Comparator, ContinuousModification, CopyManaValueLimit,
     CopyRetargetPermission, DamageAssignmentBasis, DamageModification, DelayedTriggerCondition,
-    Duration, Effect, FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope,
-    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
-    ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellStackToGraveyardReplacement,
-    StaticCondition, StaticDefinition, TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution,
-    TriggerCondition, TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling,
-    VoteSubject, VoteTally, ZoneOwner,
+    Duration, Effect, FilterProp, ManaModification, ManaProduction, ModalSelectionConstraint,
+    OpponentMayScope, ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef,
+    ReplacementCondition, ReplacementDefinition, ReplacementMode, RestrictionExpiry,
+    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, TargetFilter,
+    TargetReadOrigin, ThisWayCause, TieResolution, TriggerCondition, TriggerConstraint,
+    TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally, ZoneOwner,
 };
 use crate::types::ability::{HistoryWindow, TurnWindow};
 use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
@@ -3750,9 +3750,19 @@ fn detect_dynamic_qty(
     // the `repeat_for` guard above (repeat-count "twice", which deliberately
     // rejects the "twice that" multiplier form): here that multiplier IS the
     // carried modification, so it is the accepted marker.
-    if cleaned_twice_damage_double_is_only_dynamic_marker(cleaned)
+    if multiplier_phrase_is_only_dynamic_marker(cleaned, "twice that much damage")
         && evidence.any_at::<DamageModification>(&["damage_modification"], |m| {
             matches!(m, DamageModification::Double | DamageModification::Triple)
+        })
+    {
+        return;
+    }
+    // CR 106.12b + CR 614.1a: "it produces twice as much of that mana instead"
+    // (Mana Reflection) is the same kind of value-modifier replacement for mana:
+    // its x2 is `ReplacementDefinition.mana_modification`'s `Multiply` factor.
+    if multiplier_phrase_is_only_dynamic_marker(cleaned, "twice as much of that mana")
+        && evidence.any_at::<ManaModification>(&["mana_modification"], |m| {
+            matches!(m, ManaModification::Multiply { factor: 2 })
         })
     {
         return;
@@ -4278,7 +4288,7 @@ const COUNTER_MULTIPLIER_PHRASES: &[&str] = &[
 ///
 /// Stripping every accepted phrase and re-scanning the residual against the FULL
 /// marker vocabulary is the same shape
-/// [`cleaned_twice_damage_double_is_only_dynamic_marker`] already uses, and it
+/// [`multiplier_phrase_is_only_dynamic_marker`] already uses, and it
 /// makes the accounting positional instead of type-level.
 fn cleaned_has_only_counter_multiplier_dynamic(cleaned: &str) -> bool {
     let has_counter_multiplier = COUNTER_MULTIPLIER_PHRASES
@@ -4331,24 +4341,25 @@ fn cleaned_twice_is_only_dynamic_marker(cleaned: &str, evidence: &UnitEvidence) 
     !OTHER_DYNAMIC_MARKERS.iter().any(|m| cleaned.contains(m))
 }
 
-/// True when the sole dynamic-quantity marker in `cleaned` is the
-/// damage-doubling phrase "twice that much damage" — the surface form Neriv,
-/// Heart of the Storm lowers to `DamageModification::Double`. Sibling of
-/// `cleaned_twice_is_only_dynamic_marker` (repeat-count "twice") for the
-/// damage-modification carrier: that helper deliberately REJECTS "twice that" (a
-/// multiplier needing a real `QuantityExpr`), but here the ×2 IS the
-/// "twice that much damage" phrase, already carried by `DamageModification`, so
-/// it is the accepted marker. Every OTHER dynamic marker — a second, independent
-/// "twice", "for each", "equal to", "the number of", "where x is", "half …" —
-/// keeps the warning, so a genuinely-swallowed second clause is never masked.
-fn cleaned_twice_damage_double_is_only_dynamic_marker(cleaned: &str) -> bool {
+/// True when the sole dynamic-quantity marker in `cleaned` is `phrase`, the
+/// surface form of a multiplier that a typed replacement payload carries:
+/// "twice that much damage" (Neriv, Heart of the Storm: `DamageModification`)
+/// or "twice as much of that mana" (Mana Reflection: `ManaModification`).
+/// Sibling of `cleaned_twice_is_only_dynamic_marker` (repeat-count "twice"):
+/// that helper deliberately REJECTS "twice that" (a multiplier needing a real
+/// `QuantityExpr`), but here the ×2 IS the phrase, already carried by the
+/// payload its caller checks, so it is the accepted marker. Every OTHER dynamic
+/// marker — a second, independent "twice", "for each", "equal to", "the number
+/// of", "where x is", "half …" — keeps the warning, so a genuinely-swallowed
+/// second clause is never masked.
+fn multiplier_phrase_is_only_dynamic_marker(cleaned: &str, phrase: &str) -> bool {
     // allow-noncombinator: swallow detector phrase scan on classified text
-    if !cleaned.contains("twice that much damage") {
+    if !cleaned.contains(phrase) {
         return false;
     }
     // Strip the accepted doubling phrase, then require no dynamic marker to
     // remain — a residual " twice " catches a second, independent doubling.
-    let residual = cleaned.replace("twice that much damage", " ");
+    let residual = cleaned.replace(phrase, " ");
     // allow-noncombinator: swallow detector marker scan on classified text
     !(residual.contains(" twice ") || OTHER_DYNAMIC_MARKERS.iter().any(|m| residual.contains(m)))
 }
@@ -15193,7 +15204,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     }
 
     /// Helper-level narrowness gate for
-    /// `cleaned_twice_damage_double_is_only_dynamic_marker`: the damage-double
+    /// `multiplier_phrase_is_only_dynamic_marker`: the damage-double
     /// suppression fires ONLY when "twice that much damage" is the sole dynamic
     /// marker, and — unlike `cleaned_twice_is_only_dynamic_marker` (repeat-count
     /// "twice") — it accepts the "twice that" multiplier form because here the ×2
@@ -15201,8 +15212,11 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// the warning, so a real second clause is never masked.
     #[test]
     fn dynamic_qty_damage_double_marker_gate() {
+        let damage_double = |cleaned| {
+            super::multiplier_phrase_is_only_dynamic_marker(cleaned, "twice that much damage")
+        };
         // Neriv's sole-marker case — suppression-eligible.
-        assert!(super::cleaned_twice_damage_double_is_only_dynamic_marker(
+        assert!(damage_double(
             "if a creature you control that entered this turn would deal damage, it deals twice \
              that much damage instead."
         ));
@@ -15214,16 +15228,14 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &no_activation_limit_evidence()
         ));
         // Non-masking: a genuine second dynamic marker keeps the warning live.
-        assert!(!super::cleaned_twice_damage_double_is_only_dynamic_marker(
+        assert!(!damage_double(
             "it deals twice that much damage. then draw cards equal to the number of counters on it."
         ));
-        assert!(!super::cleaned_twice_damage_double_is_only_dynamic_marker(
+        assert!(!damage_double(
             "it deals twice that much damage, then create a token for each creature you control."
         ));
         // No damage-double phrase at all → not eligible.
-        assert!(!super::cleaned_twice_damage_double_is_only_dynamic_marker(
-            "investigate twice instead."
-        ));
+        assert!(!damage_double("investigate twice instead."));
     }
 
     // ── ActivateLimit regressions (#2240) ──────────────────────────────────
@@ -20994,6 +21006,13 @@ mod name_flip_vote_exemption_tests {
         subtypes: &[],
         keywords: &[],
     };
+    const EREBOSS_INTERVENTION: Printed = Printed {
+        name: "Erebos's Intervention",
+        text: "Choose one —\n• Target creature gets -X/-X until end of turn. You gain X life.\n• Exile up to twice X target cards from graveyards.",
+        types: &["Instant"],
+        subtypes: &[],
+        keywords: &[],
+    };
     const MANA_REFLECTION: Printed = Printed {
         name: "Mana Reflection",
         text: "If you tap a permanent for mana, it produces twice as much of that mana instead.",
@@ -21316,8 +21335,44 @@ mod name_flip_vote_exemption_tests {
         assert!(audit_ran(&parsed));
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
         // The same word is rules text on a card whose name does not carry it.
-        let other = parse(&MANA_REFLECTION);
+        let other = parse(&EREBOSS_INTERVENTION);
         assert!(audit_ran(&other));
         assert!(warns(&other, "DynamicQty"));
+    }
+
+    /// CR 106.12b + CR 614.1a: "twice as much of that mana" is the factor of the
+    /// mana replacement, so it isn't swallowed.
+    #[test]
+    fn mana_multiplier_is_a_represented_quantity() {
+        let parsed = parse(&MANA_REFLECTION);
+        assert!(audit_ran(&parsed));
+        assert_eq!(
+            parsed
+                .replacements
+                .iter()
+                .map(|def| def.mana_modification.clone())
+                .collect::<Vec<_>>(),
+            [Some(ManaModification::Multiply { factor: 2 })]
+        );
+        assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+    }
+
+    /// Only the payload's own multiplier phrase is accepted: another dynamic
+    /// marker beside it is still a clause that needs its own carrier.
+    #[test]
+    fn a_second_dynamic_marker_beside_the_multiplier_is_not_covered() {
+        for phrase in ["twice as much of that mana", "twice that much damage"] {
+            let sentence = format!("it is {phrase} instead");
+            assert!(multiplier_phrase_is_only_dynamic_marker(&sentence, phrase));
+            for second in ["equal to its power", "for each land", "twice as big"] {
+                assert!(
+                    !multiplier_phrase_is_only_dynamic_marker(
+                        &format!("{sentence}. draw cards {second} now"),
+                        phrase
+                    ),
+                    "{phrase} / {second}"
+                );
+            }
+        }
     }
 }

@@ -3,9 +3,10 @@ use crate::database::synthesis::KeywordTriggerInstaller;
 use crate::database::CardDatabase;
 use crate::game::object_reads::Reader;
 use crate::types::ability::{
-    AbilityDefinition, ChoiceType, ConjureSource, CopiableValues, Effect, PtValue, QuantityExpr,
-    ReplacementCondition, ReplacementDefinition, ReplacementMode, RestrictionExpiry,
-    StaticDefinition, TargetFilter, TriggerDefinition, TriggerDefinitionOccurrenceRef,
+    AbilityDefinition, ChoiceType, ConjureSource, ContinuousModification, CopiableValues, Effect,
+    PtValue, QuantityExpr, ReplacementCondition, ReplacementDefinition, ReplacementMode,
+    RestrictionExpiry, StaticDefinition, TargetFilter, TriggerDefinition,
+    TriggerDefinitionOccurrenceRef,
 };
 // `VoteSubject` is NOT re-imported here: `mod tests`'s only use of it
 // (`crate::types::ability::VoteSubject::Named`) is fully qualified, so a gated
@@ -18,7 +19,7 @@ use crate::types::ability_visit::{
     visit_ability_def, visit_replacement, visit_static, visit_trigger,
 };
 use crate::types::card::{CardFace, CardLayout, LayoutKind, PrintedCardRef, PrintedLoyalty};
-use crate::types::card_type::{CardType, CoreType};
+use crate::types::card_type::{CardType, CoreType, LandTypeSet};
 use crate::types::counter::CounterType;
 use crate::types::format::GameFormat;
 use crate::types::game_state::{GameState, MeldPairRecord, OutsideGameFaces, StackEntryKind};
@@ -98,6 +99,37 @@ pub fn printed_ref_from_face(card_face: &CardFace) -> Option<PrintedCardRef> {
             oracle_id: oracle_id.clone(),
             face_name: card_face.name.clone(),
         })
+}
+
+/// CR 604.3 + CR 205.3i: the types a card has in every zone: its printed type
+/// line, and the land types that its own characteristic-defining ability gives
+/// it (Planar Nexus is a Gate card in the library). The layer pass applies that
+/// ability to permanents only, so the base object carries its result, as it
+/// carries Devoid's color (`printed_colors_from_face`). Every creature type is
+/// not among them: that list belongs to the game, and a card's Changeling
+/// keyword answers for it (`filter::subtype_matches_with_changeling`).
+fn card_types_from_face(card_face: &CardFace) -> CardType {
+    let mut card_types = card_face.card_type.clone();
+    let defined = card_face
+        .static_abilities
+        .iter()
+        .filter(|def| {
+            def.characteristic_defining
+                && def.condition.is_none()
+                && matches!(def.affected, Some(TargetFilter::SelfRef))
+        })
+        .flat_map(|def| &def.modifications)
+        .filter_map(|modification| match modification {
+            ContinuousModification::AddAllLandTypes { set } => Some(*set),
+            _ => None,
+        })
+        .flat_map(LandTypeSet::subtypes);
+    for subtype in defined {
+        if !card_types.subtypes.iter().any(|known| known == subtype) {
+            card_types.subtypes.push(subtype.to_string());
+        }
+    }
+    card_types
 }
 
 /// The faces `db` holds for the printed card `identity` names: the named face,
@@ -183,7 +215,8 @@ pub fn apply_card_face_to_object(obj: &mut GameObject, card_face: &CardFace) {
     // data. Defense counters are seeded through the CR 614.1c intrinsic
     // replacement when the battle enters the battlefield.
     obj.set_defense(defense);
-    obj.card_types = card_face.card_type.clone();
+    let card_types = card_types_from_face(card_face);
+    obj.card_types = card_types.clone();
     if card_face
         .card_type
         .core_types
@@ -222,7 +255,7 @@ pub fn apply_card_face_to_object(obj: &mut GameObject, card_face: &CardFace) {
     obj.base_loyalty = loyalty;
     obj.base_printed_loyalty = printed_loyalty;
     obj.base_defense = defense;
-    obj.base_card_types = card_face.card_type.clone();
+    obj.base_card_types = card_types;
     obj.base_mana_cost = card_face.mana_cost.clone();
     obj.base_keywords = keywords;
     obj.base_abilities = Arc::new(abilities);
@@ -352,7 +385,7 @@ pub fn apply_card_face_to_back_face(back_face: &mut BackFaceData, card_face: &Ca
     back_face.loyalty = loyalty;
     back_face.printed_loyalty = printed_loyalty;
     back_face.defense = defense;
-    back_face.card_types = card_face.card_type.clone();
+    back_face.card_types = card_types_from_face(card_face);
     back_face.mana_cost = card_face.mana_cost.clone();
     back_face.keywords = card_face.keywords.clone();
     back_face.abilities = card_face.abilities.clone();
@@ -899,7 +932,7 @@ pub(crate) fn copiable_values_from_face(
         name: result_face.name.clone(),
         mana_cost: result_face.mana_cost.clone(),
         color: printed_colors_from_face(result_face),
-        card_types: result_face.card_type.clone(),
+        card_types: card_types_from_face(result_face),
         power: parse_pt(&result_face.power),
         toughness: parse_pt(&result_face.toughness),
         loyalty: PrintedLoyalty::from_raw(result_face.loyalty.as_deref())
@@ -3794,6 +3827,43 @@ mod tests {
 
         assert_eq!(obj.color, vec![ManaColor::Red]);
         assert_eq!(obj.base_color, vec![ManaColor::Red]);
+    }
+
+    /// CR 604.3 + CR 205.3i: a card whose characteristic-defining ability makes
+    /// it every nonbasic land type has those types outside the battlefield too.
+    /// Without that mark the static is an effect on a permanent, for the layer
+    /// pass alone.
+    #[test]
+    fn land_types_that_a_card_defines_are_in_its_base_types() {
+        let every_nonbasic = StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Nonbasic,
+            }]);
+        let nonbasic: Vec<&str> = LandTypeSet::Nonbasic.subtypes().collect();
+        assert_eq!(nonbasic.len(), 12);
+        for (definition, wanted) in [
+            (every_nonbasic.clone().cda(), nonbasic),
+            (every_nonbasic, vec![]),
+        ] {
+            let mut face = test_face(
+                "Planar Nexus",
+                "planar-nexus-oracle-id",
+                vec![CoreType::Land],
+                ManaCost::NoCost,
+            );
+            face.static_abilities.push(definition);
+            let mut obj = GameObject::new(
+                ObjectId(1),
+                CardId(0),
+                PlayerId(0),
+                face.name.clone(),
+                Zone::Library,
+            );
+            apply_card_face_to_object(&mut obj, &face);
+            assert_eq!(obj.card_types.subtypes, wanted);
+            assert_eq!(obj.base_card_types, obj.card_types);
+        }
     }
 
     /// CR 702.114a + CR 604.3: if all-zone color data is missing, Devoid is a

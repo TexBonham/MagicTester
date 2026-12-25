@@ -7143,9 +7143,12 @@ fn modification_characteristic_writes_at(
             CharacteristicKinds::SUBTYPES,
             *kind == ChosenSubtypeKind::BasicLandType,
         ),
-        ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes => {
+        ContinuousModification::AddAllBasicLandTypes => {
             land_type_line_writes(CharacteristicKinds::SUBTYPES, true)
+        }
+        // Only the whole set holds the basic land types.
+        ContinuousModification::AddAllLandTypes { set } => {
+            land_type_line_writes(CharacteristicKinds::SUBTYPES, set.is_every())
         }
         ContinuousModification::AddAllCreatureTypes => CharacteristicKinds::SUBTYPES,
         ContinuousModification::AddSupertype { .. }
@@ -12417,7 +12420,7 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
             | ContinuousModification::AddSupertype { .. }
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
@@ -14631,7 +14634,7 @@ fn apply_continuous_effect_filtered(
             | ContinuousModification::RemoveSupertype { .. }
             | ContinuousModification::AddAllCreatureTypes
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::AddChosenColor { .. }) => {
                 let applied = apply_type_or_color_modification(
@@ -15168,10 +15171,10 @@ pub(super) fn apply_type_or_color_values(
         // keeps its types and gains the new land types and their mana
         // abilities. The basic types among the 17 grant their mana ability
         // automatically via `apply_intrinsic_basic_land_mana_abilities`.
-        ContinuousModification::AddAllLandTypes => {
-            for subtype in crate::types::card_type::LAND_SUBTYPES {
+        ContinuousModification::AddAllLandTypes { set } => {
+            for subtype in set.subtypes() {
                 if !card_types.subtypes.iter().any(|s| s == subtype) {
-                    card_types.subtypes.push((*subtype).to_string());
+                    card_types.subtypes.push(subtype.to_string());
                 }
             }
         }
@@ -15867,7 +15870,7 @@ mod tests {
         TargetFilter, TextSubstitution, TextSubstitutionSpec, TriggerCondition, TriggerDefinition,
         TypeFilter, TypedFilter, ZoneRef,
     };
-    use crate::types::card_type::{CoreType, Supertype};
+    use crate::types::card_type::{CoreType, LandTypeSet, Supertype};
     use crate::types::counter::{CounterMatch, CounterType};
     use crate::types::format::FormatConfig;
     use crate::types::game_state::{LayersDirty, StaticSourceIndex, TransientContinuousEffect};
@@ -28897,7 +28900,9 @@ mod tests {
                     .affected(TargetFilter::Typed(
                         TypedFilter::land().properties(vec![counter_prop.clone()]),
                     ))
-                    .modifications(vec![ContinuousModification::AddAllLandTypes]),
+                    .modifications(vec![ContinuousModification::AddAllLandTypes {
+                        set: LandTypeSet::Every,
+                    }]),
             );
             obj.static_definitions.push(
                 StaticDefinition::continuous()
@@ -38103,7 +38108,12 @@ mod tests {
             },
             ContinuousModification::AddAllCreatureTypes,
             ContinuousModification::AddAllBasicLandTypes,
-            ContinuousModification::AddAllLandTypes,
+            ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Every,
+            },
+            ContinuousModification::AddAllLandTypes {
+                set: LandTypeSet::Nonbasic,
+            },
             ContinuousModification::AddChosenSubtype {
                 kind: ChosenSubtypeKind::CreatureType,
             },
@@ -38233,6 +38243,22 @@ mod tests {
             Layer::Ability
         );
     }
+
+    /// CR 305.6: only a basic land type gives a land a mana ability, so the
+    /// grant of every nonbasic land type writes subtypes alone, while the grant
+    /// of every land type also writes abilities.
+    #[test]
+    fn only_a_grant_with_basic_land_types_writes_abilities() {
+        let writes = |set| {
+            modification_characteristic_writes(&ContinuousModification::AddAllLandTypes { set })
+        };
+        assert_eq!(writes(LandTypeSet::Nonbasic), CharacteristicKinds::SUBTYPES);
+        assert_eq!(
+            writes(LandTypeSet::Every),
+            CharacteristicKinds::SUBTYPES.union(CharacteristicKinds::ABILITIES)
+        );
+    }
+
     #[test]
     fn modification_write_kinds_agree_with_their_layer() {
         for m in every_layered_modification() {

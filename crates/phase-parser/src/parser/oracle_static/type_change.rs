@@ -621,7 +621,9 @@ pub(crate) fn parse_additive_type_clause_modifications(
     // is already combinator-extracted above; gate it against the fixed CR
     // phrase here (mirrors the adjacent placeholder `matches!`).
     if normalized_type_words == "every land type" {
-        return Some(vec![ContinuousModification::AddAllLandTypes]);
+        return Some(vec![ContinuousModification::AddAllLandTypes {
+            set: LandTypeSet::Every,
+        }]);
     }
     // CR 613.1f: route the trailing "and has <X>" conjunct through the shared
     // `parse_continuous_modifications` authority — the same one the sibling
@@ -3219,13 +3221,48 @@ fn parse_basic_land_type_subject_scoped(subject: &str) -> Option<TargetFilter> {
     Some(TargetFilter::Typed(filter))
 }
 
+/// CR 205.3: "{is|are} every <kind> type[.]" at the end of a line, as the
+/// modification that grants those subtypes: every creature type, every land
+/// type or every nonbasic land type. A longer line ("... in addition to its
+/// other types") belongs to the additive parsers, so it doesn't match.
+fn parse_every_subtype_predicate(input: &str) -> OracleResult<'_, ContinuousModification> {
+    delimited(
+        (alt((tag("is"), tag("are"))), tag(" every ")),
+        alt((
+            value(
+                ContinuousModification::AddAllCreatureTypes,
+                tag("creature type"),
+            ),
+            value(
+                ContinuousModification::AddAllLandTypes {
+                    set: LandTypeSet::Every,
+                },
+                tag("land type"),
+            ),
+            value(
+                ContinuousModification::AddAllLandTypes {
+                    set: LandTypeSet::Nonbasic,
+                },
+                tag("nonbasic land type"),
+            ),
+        )),
+        // Reminder text before the period leaves a space there.
+        (multispace0, opt(tag(".")), multispace0, eof),
+    )
+    .parse(input)
+}
+
 /// CR 702.73a + CR 205.3 + CR 604.3 + CR 613.1d: Parse "[subject] {is|are}
-/// every creature type" — the Changeling-class type grant in static form.
+/// every creature type" — the Changeling-class type grant in static form —
+/// and its land-type sibling "~ is every nonbasic land type" (Planar Nexus).
 ///
 /// Self-reference (`~`) becomes a CDA so the grant functions in all zones
 /// per CR 604.3 (Mistform Ultimus, Dr. Julius Jumblemorph reminder
-/// "even if this card isn't on the battlefield"). Filter subjects produce
-/// a normal battlefield-scoped continuous static for the same predicate.
+/// "even if this card isn't on the battlefield"; Planar Nexus is a Gate card
+/// in the library). Filter subjects produce a normal battlefield-scoped
+/// continuous static for the creature-type predicate. A land-type predicate
+/// on other lands is left unread: without "in addition to its other types" it
+/// would have to say what happens to the types those lands have (CR 305.7).
 ///
 /// Most filter-subject cards (e.g. Maskwood Nexus's "Creatures you control
 /// are every creature type") are caught upstream by `parse_continuous_gets_has`
@@ -3234,22 +3271,10 @@ fn parse_basic_land_type_subject_scoped(subject: &str) -> Option<TargetFilter> {
 /// don't strip, plus every self-reference grant.
 ///
 /// Returns None when the line's subject doesn't map to a recognized filter.
-pub(crate) fn parse_all_creature_types_grant(
-    tp: &TextPair<'_>,
-    text: &str,
-) -> Option<StaticDefinition> {
-    let (subject_tp, rest_tp) = tp
-        .split_around(" is every creature type")
-        .or_else(|| tp.split_around(" are every creature type"))?;
-    // The predicate must terminate the line — only punctuation and trailing
-    // whitespace may remain. Anything else (e.g., a hypothetical "in addition
-    // to ..." extension) is outside the AddAllCreatureTypes contract and
-    // should fall through to other parsers rather than be silently dropped.
-    let tail = rest_tp.lower.trim().trim_end_matches('.').trim();
-    if !tail.is_empty() {
-        return None;
-    }
-    let subject = subject_tp.lower.trim();
+pub(crate) fn parse_every_subtype_grant(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
+    let (subject, modification, _) =
+        nom_primitives::scan_preceded(tp.lower, parse_every_subtype_predicate)?;
+    let subject = subject.trim();
 
     if subject == "~" {
         // CR 604.3 + CR 604.3a: Self-reference type-defining grant. Meets the
@@ -3259,17 +3284,20 @@ pub(crate) fn parse_all_creature_types_grant(
         return Some(
             StaticDefinition::continuous()
                 .affected(TargetFilter::SelfRef)
-                .modifications(vec![ContinuousModification::AddAllCreatureTypes])
+                .modifications(vec![modification])
                 .cda()
                 .description(text.to_string()),
         );
     }
 
+    if modification != ContinuousModification::AddAllCreatureTypes {
+        return None;
+    }
     let affected = parse_creature_type_change_subject(subject)?;
     Some(
         StaticDefinition::continuous()
             .affected(affected)
-            .modifications(vec![ContinuousModification::AddAllCreatureTypes])
+            .modifications(vec![modification])
             .description(text.to_string()),
     )
 }
