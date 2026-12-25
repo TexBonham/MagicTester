@@ -13,6 +13,8 @@
 //! force the full export. [`shared_card_export_json`] still loads the full export
 //! for the few drift-guard tests that must inspect every card.
 
+pub mod deck_play;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
