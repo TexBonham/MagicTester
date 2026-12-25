@@ -1162,9 +1162,13 @@ pub fn resolve(
     crate::game::ability_utils::clear_chosen_target_slots(&mut delayed_ability);
     // CR 608.2b + CR 603.7c: retain an unavailable creation-time announcement
     // on reference-only payloads so firing cannot invent a new antecedent.
+    // CR 608.2c + CR 609.3: likewise a card that an earlier instruction didn't
+    // produce ("Return that creature to its owner's hand at end of combat" after a
+    // look that kept none — Arthur, Marigold Knight).
     // Runs before the chosen-player stamp below: the inherit gate reads
     // `targets.is_empty()`, so the pushed carrier must not be visible yet.
-    if ability.has_authoritative_empty_binding()
+    if ability.targets.is_empty()
+        && ability.parent_target_missing_reason.is_some()
         && ability.context.forwarded_result_context.is_none()
     {
         super::inherit_missing_parent_referent(&mut delayed_ability, ability);

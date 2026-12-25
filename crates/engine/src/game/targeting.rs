@@ -3774,6 +3774,12 @@ fn parent_target_refs_from_spell_cast_event(state: &GameState) -> Option<Vec<Tar
 /// attack batch, then the triggering spell's object targets, then the event
 /// referent; failing those (and always for `None`), the ability's own source.
 /// `None` when `filter` is not such an anaphor.
+///
+/// CR 608.2c + CR 609.3: `ParentTarget` infers nothing when an earlier
+/// instruction was to produce "that card" and produced none (a look that kept no
+/// card, an empty choice, a failed search:
+/// `ResolvedAbility::parent_target_missing_reason`). The reference is bound to
+/// that absent card, so neither the event nor the source stands in for it.
 fn inferred_anaphor_referents(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -3786,6 +3792,9 @@ fn inferred_anaphor_referents(
         return None;
     }
     if matches!(filter, TargetFilter::ParentTarget) {
+        if ability.parent_target_missing_reason.is_some() {
+            return Some(Vec::new());
+        }
         if let Some(targets) = parent_target_refs_from_attack_trigger_context(state) {
             return Some(targets);
         }
@@ -12310,6 +12319,62 @@ mod inferred_source_anaphor_tests {
             cast_incarnation: None,
             linked_exile: Vec::new(),
         });
+    }
+
+    /// CR 608.2c + CR 609.3: "that card" of an instruction that produced none is no
+    /// other object: not the source, and not what the trigger event names. A
+    /// reference with targets of its own keeps them, and `None` ("it" without such
+    /// an instruction) still means the source.
+    #[test]
+    fn a_card_that_was_not_produced_is_not_inferred() {
+        use crate::types::ability::ParentTargetMissingReason as Missing;
+        for reason in [
+            Missing::Dig,
+            Missing::ChooseFromZone,
+            Missing::RevealHandChoice,
+            Missing::ExileTop,
+            Missing::RevealUntil,
+            Missing::SearchLibrary,
+        ] {
+            for named_by_event in [false, true] {
+                let mut state = GameState::new_two_player(7);
+                let source = creature(&mut state, 1);
+                let other = creature(&mut state, 2);
+                let mut ability = triggered(&state, source);
+                let mut inferred = source;
+                if named_by_event {
+                    cast_spell_targeting(&mut state, vec![TargetRef::Object(other)]);
+                    inferred = other;
+                }
+                assert_eq!(
+                    referents(&state, &ability, &TargetFilter::ParentTarget),
+                    vec![TargetRef::Object(inferred)],
+                    "reach: without the reason the referent is inferred"
+                );
+                ability.parent_target_missing_reason = Some(reason);
+                assert_eq!(
+                    referents(&state, &ability, &TargetFilter::ParentTarget),
+                    vec![],
+                    "{reason:?}"
+                );
+                assert!(!infers_own_source(
+                    &state,
+                    &ability,
+                    &TargetFilter::ParentTarget
+                ));
+                assert_eq!(
+                    referents(&state, &ability, &TargetFilter::None),
+                    vec![TargetRef::Object(source)],
+                    "{reason:?}"
+                );
+                ability.targets = vec![TargetRef::Object(other)];
+                assert_eq!(
+                    referents(&state, &ability, &TargetFilter::ParentTarget),
+                    vec![TargetRef::Object(other)],
+                    "{reason:?}"
+                );
+            }
+        }
     }
 
     /// CR 400.7 + CR 608.2c: the source referent is unbound only when the

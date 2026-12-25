@@ -127494,8 +127494,11 @@ fn each_player_looks_reveals_and_gains() {
     assert_eq!(life.player_scope, Some(PlayerFilter::All));
 }
 
-/// CR 608.2c: the cards revealed that nobody cast go to the bottom whether or not the player
-/// casts one, so the instruction doesn't hang on the optional one before it.
+/// CR 608.2c: "Put the rest on the bottom" is an instruction of its own, so it follows also
+/// when the player declines the optional cast before it. What it moves is the revealed cards
+/// that are still in the library. With a cast that is less than the text says: the cast step
+/// reads no "from among cards revealed this way" and exiles all of them (the card's row in
+/// `confirmed-misparses.toml`).
 #[test]
 fn the_rest_of_a_reveal_does_not_hang_on_an_optional_cast() {
     let parsed = parse_printed(

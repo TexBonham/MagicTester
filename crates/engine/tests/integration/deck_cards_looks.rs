@@ -16,7 +16,7 @@ use engine::types::actions::GameAction;
 use engine::types::confirmed_misparse::ConfirmedMisparses;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::ManaType::{Black, Blue, Colorless, Green, Red, White};
@@ -421,7 +421,7 @@ fn at_the_look(card: &str, look: Look, looked: &[&str]) -> (GameRunner, Vec<Obje
                 .act(GameAction::ActivateAbility {
                     source_id: id,
                     ability_index: index,
-                    payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+                    payment_mode: CastPaymentMode::Auto,
                 })
                 .expect("the loyalty ability is activated");
             settle_until(&mut runner, "DigChoice", &mut answers);
@@ -728,6 +728,10 @@ fn break_out_puts_the_rest_on_the_bottom() {
         };
         cast(&mut runner, spell, &mut answers);
         assert_eq!(zone(&runner, cards[index]), goes_to);
+        assert_eq!(
+            has(&runner, cards[index], &[Keyword::Haste]),
+            goes_to == Zone::Battlefield
+        );
         assert_rest_on_the_bottom(&runner, P0, &cards[..6], &cards[index..=index], &cards[6..]);
     }
 }
@@ -974,6 +978,148 @@ fn three_tree_battalion_puts_the_rest_on_the_bottom() {
     assert_rest_on_the_bottom(&runner, P0, &cards[..6], &cards[2..3], &cards[6..]);
 }
 
+// ------------------------------------------------------------- nothing is taken
+
+/// All the cards go to the bottom, and "it" or "that card" finds nothing else.
+#[test]
+fn nothing_is_taken_and_every_card_goes_to_the_bottom() {
+    for (name, looks_at) in [
+        ("Break Out", 6),
+        ("Three Tree Battalion", 6),
+        ("Aethermage's Touch", 4),
+        ("Whiskervale Forerunner", 5),
+        ("Winota, Joiner of Forces", 6),
+    ] {
+        let mut table = Table::new(2);
+        let is_permanent = ["Whiskervale Forerunner", "Winota, Joiner of Forces"].contains(&name);
+        let from = if is_permanent {
+            Zone::Battlefield
+        } else {
+            Zone::Hand
+        };
+        let card = table.add(P0, name, from);
+        let bears = table.battlefield(P0, "Grizzly Bears");
+        let growth = table.hand(P0, "Giant Growth");
+        let cards = table.library(
+            P0,
+            &[
+                "Island", "Squire", "Swamp", "Shock", "Mountain", "Wastes", "Forest", "Plains",
+            ],
+        );
+        table.mana(P0, &[(White, 4), (Blue, 1), (Red, 1), (Green, 1)]);
+        let mut runner = table.start();
+        let board = runner.state().battlefield.clone();
+        let mut answers = Answers {
+            accept: true,
+            ..Answers::targeting(&[card])
+        };
+        match name {
+            "Winota, Joiner of Forces" => attack(&mut runner, &[bears], &mut answers),
+            "Whiskervale Forerunner" => cast(&mut runner, growth, &mut answers),
+            _ => cast(&mut runner, card, &mut answers),
+        }
+        // Squire could have been taken.
+        let looks: Vec<_> = answers
+            .asked
+            .iter()
+            .filter(|asked| asked.prompt == "DigChoice")
+            .map(|asked| asked.offered.as_slice())
+            .collect();
+        assert_eq!(looks, [&cards[1..2]], "{name}");
+        assert_eq!(runner.state().battlefield, board, "{name}");
+        assert_rest_on_the_bottom(&runner, P0, &cards[..looks_at], &[], &cards[looks_at..]);
+    }
+}
+
+/// "Then conjure a duplicate of that card": without a card there is nothing to duplicate, and
+/// the spell doesn't stand in for it.
+#[test]
+fn three_tree_battalion_conjures_nothing_without_a_creature() {
+    // A creature that is left where it is, and one that is too big.
+    for creature in ["Grizzly Bears", "Hill Giant"] {
+        let mut table = Table::new(2);
+        let battalion = table.hand(P0, "Three Tree Battalion");
+        let cards = table.library(
+            P0,
+            &[
+                "Island", creature, "Swamp", "Shock", "Mountain", "Wastes", "Forest",
+            ],
+        );
+        table.mana(P0, &[(White, 4)]);
+        let mut runner = table.start();
+        cast(&mut runner, battalion, &mut Answers::default());
+        let names: Vec<_> = runner
+            .state()
+            .battlefield
+            .iter()
+            .map(|id| runner.state().objects[id].name.as_str())
+            .collect();
+        assert!(names.is_empty(), "{creature}: {names:?}");
+        assert_eq!(zone(&runner, battalion), Zone::Graveyard);
+        // Nor does the spell become 1/1 itself.
+        let spell = &runner.state().objects[&battalion];
+        assert_eq!(spell.power(Reader::Outside), None);
+        assert_rest_on_the_bottom(&runner, P0, &cards[..6], &[], &cards[6..]);
+    }
+}
+
+/// The same reference in a later step: "Return that creature to its owner's hand at end of
+/// combat" is the creature that was put in, and never Arthur.
+#[test]
+fn arthur_returns_only_the_creature_that_was_put_onto_the_battlefield() {
+    for take in [true, false] {
+        let mut table = Table::new(2);
+        let arthur = table.battlefield(P0, "Arthur, Marigold Knight");
+        let bears = table.battlefield(P0, "Grizzly Bears");
+        let cards = table.library(
+            P0,
+            &[
+                "Island",
+                "Hill Giant",
+                "Swamp",
+                "Shock",
+                "Mountain",
+                "Wastes",
+                "Forest",
+            ],
+        );
+        let mut runner = table.start();
+        let taken = if take { &cards[1..2] } else { &[] };
+        let mut answers = Answers::picking(taken);
+        attack(&mut runner, &[arthur, bears], &mut answers);
+        assert_eq!(answers.count("DigChoice"), 1);
+        assert_eq!(zone(&runner, cards[1]) == Zone::Battlefield, take);
+        assert_rest_on_the_bottom(&runner, P0, &cards[..6], taken, &cards[6..]);
+        pass_until(&mut runner, Phase::PostCombatMain, &mut answers);
+        assert_eq!(zone(&runner, cards[1]) == Zone::Hand, take);
+        assert_eq!(zone(&runner, arthur), Zone::Battlefield);
+        assert_eq!(zone(&runner, bears), Zone::Battlefield);
+    }
+}
+
+/// The same reference after a choice in the hand.
+#[test]
+fn holographic_double_duplicates_only_a_chosen_creature_card() {
+    for (other, expected) in [
+        ("Grizzly Bears", vec!["Grizzly Bears", "Grizzly Bears"]),
+        ("Island", vec!["Island"]),
+    ] {
+        let mut table = Table::new(2);
+        let double = table.hand(P0, "Holographic Double");
+        let card = table.hand(P0, other);
+        table.mana(P0, &[(Blue, 1)]);
+        let mut runner = table.start();
+        activate(&mut runner, double, 0, &mut Answers::picking(&[card]));
+        assert_eq!(zone(&runner, double), Zone::Exile);
+        let hand: Vec<_> = runner.state().players[0]
+            .hand
+            .iter()
+            .map(|id| runner.state().objects[id].name.as_str())
+            .collect();
+        assert_eq!(hand, expected);
+    }
+}
+
 // ------------------------------- the other abilities of cards whose warning goes
 
 /// "For the first time each turn", and onto the battlefield only on your own turn.
@@ -1031,20 +1177,61 @@ fn whiskervale_forerunner_looks_once_each_turn() {
 
 #[test]
 fn ojer_kaslem_dies_and_comes_back_as_a_land_that_turns_over() {
-    let mut table = Table::new(2);
-    let kaslem = table.battlefield(P0, "Ojer Kaslem, Deepest Growth");
-    let murder = table.hand(P0, "Murder");
-    for _ in 0..9 {
-        table.battlefield(P0, "Forest");
+    // "Activate only if you control ten or more permanents": the land and the Forests.
+    for (forests, turns_over) in [(9, true), (8, false)] {
+        let mut table = Table::new(2);
+        let kaslem = table.battlefield(P0, "Ojer Kaslem, Deepest Growth");
+        let murder = table.hand(P0, "Murder");
+        for _ in 0..forests {
+            table.battlefield(P0, "Forest");
+        }
+        for player in [P0, P1] {
+            table.library(player, &["Shock"; 3]);
+        }
+        table.mana(P0, &[(Black, 3)]);
+        let mut runner = table.start();
+        assert!(has(&runner, kaslem, &[Keyword::Trample]));
+        cast(&mut runner, murder, &mut Answers::targeting(&[kaslem]));
+        assert_eq!(zone(&runner, kaslem), Zone::Battlefield);
+        assert_eq!(
+            runner.state().objects[&kaslem].name,
+            "Temple of Cultivation"
+        );
+        assert!(tapped(&runner, kaslem));
+
+        // It untaps in its controller's next turn.
+        let mut answers = Answers::default();
+        for phase in [
+            Phase::End,
+            Phase::Upkeep,
+            Phase::End,
+            Phase::Upkeep,
+            Phase::PreCombatMain,
+        ] {
+            pass_until(&mut runner, phase, &mut answers);
+        }
+        assert!(!tapped(&runner, kaslem));
+        assert_eq!(runner.state().battlefield.len(), forests + 1);
+        let turn_over = GameAction::ActivateAbility {
+            source_id: kaslem,
+            ability_index: 1,
+            payment_mode: CastPaymentMode::Auto,
+        };
+        assert_eq!(
+            legal_actions(runner.state()).contains(&turn_over),
+            turns_over,
+            "{forests} Forests"
+        );
+        if turns_over {
+            activate(&mut runner, kaslem, 1, &mut answers);
+        } else {
+            assert!(runner.act(turn_over).is_err());
+        }
+        let expected = if turns_over {
+            "Ojer Kaslem, Deepest Growth"
+        } else {
+            "Temple of Cultivation"
+        };
+        assert_eq!(runner.state().objects[&kaslem].name, expected);
     }
-    table.mana(P0, &[(Black, 3)]);
-    let mut runner = table.start();
-    assert!(has(&runner, kaslem, &[Keyword::Trample]));
-    cast(&mut runner, murder, &mut Answers::targeting(&[kaslem]));
-    assert_eq!(zone(&runner, kaslem), Zone::Battlefield);
-    assert_eq!(
-        runner.state().objects[&kaslem].name,
-        "Temple of Cultivation"
-    );
-    assert!(tapped(&runner, kaslem));
 }

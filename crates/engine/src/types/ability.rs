@@ -5084,8 +5084,10 @@ impl ResolvedAbility {
     }
 
     /// CR 608.2b: an illegally emptied announcement supplies no referents.
-    /// A fresh populated binding supersedes absence; other producer reasons
-    /// retain their existing, operation-specific fallback policies.
+    /// A fresh populated binding supersedes absence. The other producer reasons
+    /// leave `ParentTarget` alone without a referent
+    /// (`targeting::inferred_anaphor_referents`); beyond that, each operation
+    /// keeps its own policy for them.
     pub(crate) fn has_authoritative_empty_binding(&self) -> bool {
         self.targets.is_empty()
             && matches!(

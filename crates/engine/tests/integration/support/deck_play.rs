@@ -219,7 +219,8 @@ impl Answers {
                 offered = selectable_cards.to_vec();
                 self.cards(&offered, *keep_count)
             }
-            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+            WaitingFor::EffectZoneChoice { cards, count, .. }
+            | WaitingFor::ChooseFromZoneChoice { cards, count, .. } => {
                 offered = cards.to_vec();
                 self.cards(&offered, *count)
             }
