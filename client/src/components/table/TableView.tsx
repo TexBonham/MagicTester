@@ -24,11 +24,14 @@ import { YourHand } from "./YourHand.tsx";
 import { YourLine } from "./YourLine.tsx";
 import { YourRows } from "./YourRows.tsx";
 import type { ViewZone } from "./ZoneButton.tsx";
+import { usePublishSeatNames } from "./seatNames.ts";
 import {
   SIDE_GAP, SIDE_WIDTH, TILE_INSIDE, TILE_WIDTH, rowsWidth, tilePicture, tableSizes, type TableRoom, type TableSizes,
 } from "./tableDensity.ts";
 
 interface TableViewProps {
+  /** Where the page draws its prompts, for the decision box. */
+  prompts: ReactNode;
   /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
   menu: ReactNode;
   onViewZone: ViewZone;
@@ -46,9 +49,10 @@ const NO_PILES: readonly number[] = [0, 0, 0, 0];
  * pointed at, the decision, the stack and the log, always in the same place. GamePage draws it in place of the classic
  * board, never along with it.
  */
-export function TableView({ menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
+export function TableView({ prompts, menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
+  usePublishSeatNames();
   const loaded = useGameStore((s) => s.gameState !== null);
   const viewer = usePerspectivePlayerId();
   const opponents = useGameStore((s) => getAllOpponentIds(s.gameState, viewer).length);
@@ -87,7 +91,7 @@ export function TableView({ menu, onViewZone, connectionLost = false, bannerHeig
           style={{ width: SIDE_WIDTH }}
         >
           <TablePreview density={sizes.density} />
-          <DecisionBox menu={menu} connectionLost={connectionLost} />
+          <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />
           <TableStack />
           <TableLog />
         </aside>

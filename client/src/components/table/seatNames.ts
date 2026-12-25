@@ -1,10 +1,11 @@
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
 
 /**
@@ -23,4 +24,15 @@ export function useSeatNames(length: "full" | "short" = "full"): (playerId: Play
       : t(length === "full" ? "solo.table.opponent" : "solo.table.opponentShort", { number: opponents.indexOf(playerId) + 1 }),
     [length, me, opponents, t],
   );
+}
+
+/** While the table is shown, the page's prompts and everything else call the players what the table calls them. */
+export function usePublishSeatNames(): void {
+  const nameOf = useSeatNames();
+  const seats = useGameStore(useShallow((s) => s.gameState?.players.map(({ id }) => id) ?? []));
+  useLayoutEffect(() => {
+    const { setState } = useMultiplayerStore;
+    setState({ viewNames: new Map(seats.map((id) => [id, nameOf(id)])) });
+    return () => { setState({ viewNames: null }); };
+  }, [nameOf, seats]);
 }

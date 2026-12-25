@@ -4,6 +4,7 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import { YieldMuteIcon } from "../stack/YieldMuteIcon.tsx";
+import { TOOL_BUTTON, type ToolLook } from "../table/tableTheme.ts";
 
 /**
  * CR 117.3d: the viewer's standing priority yields. Presented as a single
@@ -15,7 +16,7 @@ import { YieldMuteIcon } from "../stack/YieldMuteIcon.tsx";
  * owns the yield state (redacted per-viewer in `priority_yields`), and each
  * revoke echoes the stored `YieldTarget` verbatim.
  */
-export function PriorityYieldList() {
+export function PriorityYieldList({ look = "chip" }: { look?: ToolLook }) {
   const { t } = useTranslation("game");
   const yields = useGameStore((s) => s.gameState?.priority_yields);
   const objects = useGameStore((s) => s.gameState?.objects);
@@ -26,6 +27,7 @@ export function PriorityYieldList() {
     <PopoverMenu
       ariaLabel={t("priorityYield.listHeader")}
       menuWidthPx={240}
+      panelClassName={look === "tool" ? "table-menu" : undefined}
       renderTrigger={({ ref, open, toggle }) => (
         <button
           ref={ref}
@@ -33,7 +35,7 @@ export function PriorityYieldList() {
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={toggle}
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
+          className={look === "tool" ? `${TOOL_BUTTON} gap-1.5` : `pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold shadow-sm ring-1 transition-colors ${
             open
               ? "bg-amber-400 text-black ring-amber-300"
               : "bg-amber-500/90 text-black ring-amber-300/80 hover:bg-amber-400"

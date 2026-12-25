@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router";
 
-import { DialogSurfaceCtx } from "../../components/modal/dialogSurface.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { DIALOG_PROMPTS, dialogPromptState } from "../../test/fixtures/dialogPrompts.ts";
+import { setWindowSize } from "../../test/helpers/windowSize.ts";
 import { GamePage } from "../GamePage.tsx";
 
 vi.mock("../../providers/GameProvider.tsx", () => ({
@@ -18,6 +18,7 @@ vi.mock("../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => vi.fn(
 vi.mock("../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
   dispatchResolveAll: vi.fn(),
+  undoLastAction: vi.fn(),
   processRemoteUpdate: vi.fn(),
   restoreGameState: vi.fn(),
   currentSnapshot: new Map(),
@@ -46,7 +47,8 @@ function escapes(root: Element): string[] {
 
 const css = readFileSync(`${process.cwd()}/src/index.css`, "utf8");
 /** The spellings of a small text size that the box raises to 13px. */
-const RAISED_SIZES = [...css.matchAll(/\[class\*="(text-\[[^"]+\])"\]/g)].map(([, spelling]) => spelling);
+const RAISED_SIZES = [...(/\[data-dialog-surface="box"\]\s+:is\((\[class\*="text-\[[^{]*)\{/.exec(css)?.[1] ?? "").matchAll(/"(text-\[[^"]+\])"/g)]
+  .map(([, spelling]) => spelling);
 /** The fills that the box darkens under white text: `emerald-500` and the like. */
 const DARKENED_FILLS = [...(/\[data-dialog-surface="box"\] \.text-white \{([^}]*)\}/.exec(css)?.[1] ?? "").matchAll(/--color-([a-z]+-\d+):/g)]
   .map(([, fill]) => fill);
@@ -72,8 +74,15 @@ function unreadable(root: Element): string[] {
   });
 }
 
-describe("every prompt of the game page, drawn in a box", () => {
+it("reads the box's rules from the style sheet", () => {
+  expect(RAISED_SIZES).toEqual(["text-[10px]", "text-[11px]", "text-[0.62rem]", "text-[0.68rem]"]);
+  expect(DARKENED_FILLS).toContain("emerald-600");
+});
+
+describe("every prompt of the game page, in the table view", () => {
+  let restoreWindow: () => void;
   beforeEach(() => {
+    restoreWindow = setWindowSize(1536, 864);
     act(() => {
       useMultiplayerStore.setState({ playerNames: new Map(), isSpectator: false, actionPending: false });
       useUiStore.setState({ pendingAbilityChoice: null, enchantmentsDialogPlayer: null, schemesDialogOpen: false, selectedCardIds: [] });
@@ -81,13 +90,18 @@ describe("every prompt of the game page, drawn in a box", () => {
   });
   afterEach(() => {
     cleanup();
-    act(() => useGameStore.getState().reset());
+    act(() => {
+      restoreWindow();
+      useGameStore.getState().reset();
+      useGameStore.setState({ soloPractice: false });
+    });
   });
 
   it.each(DIALOG_PROMPTS.map((prompt) => [prompt.name, prompt] as const))("%s", (_name, prompt) => {
     act(() => {
       useGameStore.setState({
         gameMode: "ai",
+        soloPractice: true,
         gameState: dialogPromptState(prompt),
         waitingFor: prompt.waitingFor,
         legalActions: prompt.legalActions ?? [],
@@ -97,15 +111,17 @@ describe("every prompt of the game page, drawn in a box", () => {
       if (prompt.ui) useUiStore.setState(prompt.ui);
     });
     render(
-      <DialogSurfaceCtx value="box">
-        <MemoryRouter initialEntries={["/game/box?mode=ai"]}>
-          <Routes><Route path="/game/:id" element={<GamePage />} /></Routes>
-        </MemoryRouter>
-      </DialogSurfaceCtx>,
+      <MemoryRouter initialEntries={["/game/box?mode=ai"]}>
+        <Routes><Route path="/game/:id" element={<GamePage />} /></Routes>
+      </MemoryRouter>,
     );
 
-    const box = document.querySelector<HTMLElement>("[data-dialog-surface='box']");
-    expect(box, "the host draws the prompt in place").not.toBeNull();
+    const decisionBox = screen.getByRole("region", { name: "Your decision" });
+    const box = decisionBox.querySelector<HTMLElement>("[data-dialog-surface='box']");
+    expect(box, "the decision box holds the prompt").not.toBeNull();
+    // Only the last of several is shown.
+    expect(box!.childElementCount).toBe(1);
+    expect(decisionBox.querySelector("[data-table-decision]"), "and nothing else asks").toBeNull();
     const [main] = within(box!).getAllByRole("button", { name: prompt.main });
     expect(main).toBeDefined();
     // The shortcuts of the page (Enter ends the turn, Space passes) leave the keys to a focused answer.

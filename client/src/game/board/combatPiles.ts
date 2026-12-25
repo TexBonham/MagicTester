@@ -4,11 +4,8 @@ import type { AttackTarget, ObjectId } from "../../adapter/types.ts";
 import { useBoardInteractionState } from "../../components/board/BoardInteractionContext.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { attackTargetKey } from "../../utils/combat.ts";
+import { type AttackAssignments, attackTargetKey } from "../../utils/combat.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
-
-/** Each creature that attacks, or is picked to, and what it attacks; null while that is open. */
-export type AttackAssignments = ReadonlyMap<ObjectId, AttackTarget | null>;
 
 /** The attack as it stands: declared by the engine, or picked so far by the player. */
 export function useAttackAssignments(): AttackAssignments {

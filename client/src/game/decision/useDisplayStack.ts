@@ -6,6 +6,7 @@ import type {
   StackDisplayGroup,
   StackEntry,
   StackEntryDisplay,
+  TargetRef,
 } from "../../adapter/types.ts";
 import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
@@ -35,6 +36,8 @@ export interface DisplayStackEntry {
   kind: DisplayStackKind;
   /** What it is aimed at, as names. */
   targets: readonly string[];
+  /** The same targets, one for one, for a view with names of its own for the players. */
+  targetRefs: readonly TargetRef[];
   /** What to send as `ChooseTarget`'s object while this player may choose this line, else `null`. */
   choice: ObjectId | null;
 }
@@ -80,6 +83,7 @@ export function useDisplayStack(): DisplayStackEntry[] {
         description: stackEntryDescription(entry, details, sourceName),
       },
       targets: stackTargetLabels(details, playerId),
+      targetRefs: details?.targets?.map(({ target }) => target) ?? [],
       choice: canAct && choiceIds.has(choiceObjectId) ? choiceObjectId : null,
     };
   }).reverse();

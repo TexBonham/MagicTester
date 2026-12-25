@@ -66,7 +66,7 @@ const onScreen = () => ({
   classic: document.querySelectorAll("[data-board-grid]").length,
 });
 const ui = () => useUiStore.getState();
-const actionPanels = () => document.querySelectorAll("[data-action-button-panel]").length;
+const actionPanels = () => document.querySelectorAll("[data-action-button-panel], [data-table-decision]").length;
 
 let restoreWindow: () => void;
 beforeEach(() => {
@@ -194,7 +194,7 @@ describe("a change of the view", () => {
       expect(ui().selectedAttackers, view).toEqual([10, 12]);
       expect([...ui().attackTargetAssignments], view).toEqual([[10, seat(2)], [12, seat(2)]]);
       expect(ui().attackAim, view).toEqual(seat(2));
-      expect(screen.getByRole("button", { name: "Confirm Attackers (2)" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: view === "table" ? "Confirm attack" : "Confirm Attackers (2)" })).toBeEnabled();
     }
     expect(dispatchAction).not.toHaveBeenCalled();
   });
@@ -224,7 +224,7 @@ describe("a change of the view", () => {
       show(view);
       expect(staged(), view).toEqual({ blocks: [[10, [20]]], pending: 11 });
     }
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Blockers (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm blocks" }));
 
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "DeclareBlockers", data: { assignments: [[10, 20]] } });
   });
@@ -378,22 +378,6 @@ describe("the page behind the table", () => {
   // React passes the events of a dialog on to the part of the page that opened it, wherever the dialog is drawn.
   it("leaves the focus in a dialog that was opened from the table, so that Enter there doesn't end the turn", async () => {
     const user = userEvent.setup();
-    open(ATTACK);
-    act(() => ui().aimAttackers([10, 11, 12], seat(1)));
-    await user.click(screen.getByRole("button", { name: /^Confirm Attackers/ }));
-    const dialog = screen.getByRole("dialog");
-
-    const distribute = within(dialog).getByRole("button", { name: "Distribute" });
-    await user.click(distribute);
-    expect(distribute).toHaveFocus();
-    await user.keyboard("{Enter}");
-
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(dispatchAction).not.toHaveBeenCalled();
-  });
-
-  it("does so too in a dialog of the Solo menu", async () => {
-    const user = userEvent.setup();
     open(PRIORITY);
     await user.click(screen.getByRole("button", { name: "Solo" }));
     await user.click(screen.getByRole("menuitem", { name: "New shuffle" }));
@@ -425,7 +409,7 @@ describe("a lost connection to the engine", () => {
     // The rows get what is left of the window.
     expect(table.dataset.density).toBe("low");
     expect(line.closest("[inert]")).not.toBeNull();
-    expect(document.querySelector("[data-action-button-panel]")!.closest("[inert]")).not.toBeNull();
+    expect(document.querySelector("[data-table-decision]")!.closest("[inert]")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Game menu" }).closest("[inert]")).toBeNull();
     expect(screen.getByRole("button", { name: "Solo" }).closest("[inert]")).toBeNull();
   });

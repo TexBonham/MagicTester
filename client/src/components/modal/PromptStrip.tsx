@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { createContext, useContext, useId, type ReactNode } from "react";
 
+import { BoxFrame } from "./BoxFrame.tsx";
 import { DialogBoxHeader } from "./DialogShell.tsx";
 import { useDialogSurface } from "./dialogSurface.ts";
 
@@ -26,13 +27,15 @@ export function PromptStrip({ stripClassName, panelClassName, entrance = "slide"
     // A dialog like the other prompts in a box, so that useKeyboardShortcuts leaves Enter and Space
     // to a focused answer.
     return (
-      <div
-        role="dialog"
-        aria-labelledby={titleId}
-        className="flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden thin-scrollbar [&>p]:text-left"
-      >
-        <TitleIdCtx value={titleId}>{children}</TitleIdCtx>
-      </div>
+      <BoxFrame>
+        <div
+          role="dialog"
+          aria-labelledby={titleId}
+          className="flex max-h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden thin-scrollbar [&>p]:text-left"
+        >
+          <TitleIdCtx value={titleId}>{children}</TitleIdCtx>
+        </div>
+      </BoxFrame>
     );
   }
   const panel = <div className={panelClassName}>{children}</div>;

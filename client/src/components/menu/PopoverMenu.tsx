@@ -61,6 +61,8 @@ interface PopoverMenuProps {
   /** Extra classes on the default kebab trigger button (ignored when
    *  `renderTrigger` is supplied). */
   triggerClassName?: string;
+  /** Extra classes on the open panel, which is drawn apart from its trigger. */
+  panelClassName?: string;
   /** Given, the open panel closes once the trigger is no longer displayed, for a
    *  trigger that a layout change hides while leaving it mounted. If focus was
    *  in the panel or on the trigger, it moves to the element returned here. */
@@ -97,6 +99,7 @@ export function PopoverMenu({
   menuWidthPx = 224,
   matchTriggerScale = false,
   triggerClassName,
+  panelClassName,
   renderTrigger,
   onOpenChange,
   dismissed = false,
@@ -372,7 +375,7 @@ export function PopoverMenu({
               width: style.width,
               maxHeight: style.maxHeight,
             }}
-            className="fixed z-[120] flex flex-col overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0a0f1b]/98 py-1 shadow-xl backdrop-blur-md thin-scrollbar"
+            className={`fixed z-[120] flex flex-col overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0a0f1b]/98 py-1 shadow-xl backdrop-blur-md thin-scrollbar${panelClassName ? ` ${panelClassName}` : ""}`}
           >
             {matchTriggerScale ? (
               <div className="shrink-0" style={{ zoom: style.contentScale }}>
