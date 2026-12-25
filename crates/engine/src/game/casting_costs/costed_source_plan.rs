@@ -34,13 +34,12 @@ use crate::types::mana::{ManaCost, ManaCostShard, ManaPool, ManaType, PaymentCon
 /// and takes the best plan found so far, or none. Counted in steps and not in
 /// time, so the listing of a play and its payment always agree.
 ///
-/// Of 3,479 payments on random boards of 2 to 8 sources, with and without filter
-/// lands and mana multipliers, none took more than 32 steps, and the best plan was
-/// known after 16 at the latest. A board of 69 permanents with seven sources that
-/// cost mana took 32 as well. Four times that leaves room for larger boards. The
-/// limit is for costs that pass the quick refusal
-/// ([`SourceLimits::least_price`]) and still can't be paid: each step may ask the
-/// ordinary planner up to three times.
+/// Of 13,200 payments on random boards of 2 to 8 sources, with and without filter
+/// lands, hybrid costs and mana multipliers, none took more than 37 steps. On a board
+/// of 69 permanents with seven sources that cost mana, beside Mana Reflection, it
+/// was 32. More than three times that leaves room for larger boards. The limit is
+/// for costs that pass the quick refusal ([`SourceLimits::least_price`]) and still
+/// can't be paid: each step may ask the ordinary planner up to three times.
 pub(super) const MAX_COSTED_SOURCE_PLAN_STEPS: usize = 128;
 
 /// The board and the payment that a plan is made for.
