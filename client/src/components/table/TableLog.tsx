@@ -1,12 +1,11 @@
-import { memo, useMemo, useState, type PointerEvent } from "react";
+import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { GameLogEntry, LogSegment, ObjectId, PlayerId } from "../../adapter/types.ts";
-import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
+import type { GameLogEntry, LogSegment, PlayerId } from "../../adapter/types.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { useUiStore } from "../../stores/uiStore.ts";
+import { CardNameButton, type HoverProps } from "./CardNameButton.tsx";
 import { latestEntries, logTurns, whoAndWhat } from "./logTurns.ts";
 import { useSeatNames } from "./seatNames.ts";
 import { FOCUS_RING } from "./tableTheme.ts";
@@ -14,7 +13,6 @@ import { FOCUS_RING } from "./tableTheme.ts";
 /** So many entries are drawn at first, and with each press of "Show older entries". A long game has thousands. */
 const PART = 200;
 
-type HoverProps = ReturnType<typeof useInspectHoverProps>;
 type NameOf = (playerId: PlayerId) => string;
 
 /** What happened, the latest first; each turn's line stands above its entries. It has the room that box and stack leave. */
@@ -92,7 +90,7 @@ function Segment({ segment, surface, nameOf, hoverProps }: { segment: LogSegment
     case "PlayerName":
       return nameOf(segment.value.player_id);
     case "CardName":
-      return <CardName id={segment.value.object_id} name={segment.value.name} surface={surface} hoverProps={hoverProps} />;
+      return <CardNameButton id={segment.value.object_id} name={segment.value.name} surface={surface} hoverProps={hoverProps} />;
     case "Text":
     case "Number":
     case "Mana":
@@ -100,23 +98,4 @@ function Segment({ segment, surface, nameOf, hoverProps }: { segment: LogSegment
     case "Keyword":
       return segment.value;
   }
-}
-
-/** A card's name, which shows the card in the preview while it is pointed at, and until later when it is pressed. */
-function CardName({ id, name, surface, hoverProps }: { id: ObjectId; name: string; surface: string; hoverProps: HoverProps }) {
-  const { handlers, takePointerType } = useClickPointerType();
-  // Of a card that has left the game only the name is known.
-  const target = () => (useGameStore.getState().gameState?.objects[id] ? id : name);
-  return (
-    <button
-      type="button"
-      {...hoverProps(name, surface)}
-      {...handlers}
-      onPointerEnter={(event: PointerEvent) => hoverProps(target(), surface).onPointerEnter(event)}
-      onClick={(event) => useUiStore.getState().inspectObjectSticky(target(), 0, "cursor", name, undefined, undefined, takePointerType(event))}
-      className={`cursor-pointer rounded-sm text-left font-semibold text-table-ink hover:underline ${FOCUS_RING}`}
-    >
-      {name}
-    </button>
-  );
 }

@@ -13,6 +13,7 @@ import { BlockDecision } from "./BlockDecision.tsx";
 import { BoxTools } from "./BoxTools.tsx";
 import { BOX_LOOK, type BoxTone } from "./DecisionCard.tsx";
 import { PassingDecision, PriorityDecision, WaitingDecision } from "./PriorityDecision.tsx";
+import { RevealedCards } from "./RevealedCards.tsx";
 import { useUndo } from "./useUndo.ts";
 
 export interface DecisionBoxProps {
@@ -57,7 +58,12 @@ export function DecisionBox({ prompts, menu, connectionLost }: DecisionBoxProps)
     >
       <div inert={connectionLost} className="contents">
         {prompts}
-        {!promptOpen && loaded && <Decision decision={decision} top={top} undo={undoBesideResolve ? undo : null} />}
+        {!promptOpen && loaded && (
+          <>
+            <Decision decision={decision} top={top} undo={undoBesideResolve ? undo : null} />
+            <RevealedCards />
+          </>
+        )}
       </div>
       <BoxTools
         undo={undoBesideResolve ? null : undo}

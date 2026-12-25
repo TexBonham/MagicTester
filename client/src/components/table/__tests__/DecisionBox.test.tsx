@@ -181,6 +181,30 @@ describe("your turn", () => {
   });
 });
 
+describe("cards that lie revealed in a library", () => {
+  const top = gameObjectFactory.land().named("Forest").withId(80).inLibrary().build();
+  const theirs = gameObjectFactory.land().named("Swamp").ownedBy(3).withId(81).inLibrary().build();
+  const revealed = (...ids: number[]): GameState => {
+    const state = turn("PreCombatMain");
+    return {
+      ...state, objects: { ...state.objects, 80: top, 81: theirs }, revealed_cards: ids,
+      players: state.players.map((player) => ({ ...player, library: player.id === 0 ? [80] : player.id === 3 ? [81] : [] })),
+    };
+  };
+
+  it("are named in the box, and shown in the preview when pointed at", async () => {
+    show(revealed(80, 81, 90));
+    expect(box()).toHaveTextContent("Revealed: Forest, Swamp");
+    fireEvent.pointerEnter(button("Swamp"), { pointerType: "mouse" });
+    await vi.waitFor(() => expect(ui().inspectedObjectId).toBe(81));
+  });
+
+  it("are not spoken of when there are none", () => {
+    show(revealed(90));
+    expect(box()).not.toHaveTextContent("Revealed");
+  });
+});
+
 describe("the stack", () => {
   const onOmnath = { controller: 1, targets: [{ target: { Object: 10 }, label: "Omnath, Locus of Mana" }] };
 
