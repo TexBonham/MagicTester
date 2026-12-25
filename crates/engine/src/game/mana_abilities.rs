@@ -561,7 +561,7 @@ pub(super) fn resolve_mana_ability_excluding(
     // is threaded here so this ability's own mana sub-cost is funded from
     // non-demanded mana, never a floated color the outer cost still needs. `None`
     // at the top-level entry — there is no outer cost on the stack.
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<(), EngineError> {
@@ -611,7 +611,7 @@ pub(super) fn prepare_mana_ability_excluding(
     color_override: Option<ProductionOverride>,
     selected_taps_for_mana: Vec<TapsForManaSelection>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<PreparedManaAbility, EngineError> {
@@ -3607,10 +3607,24 @@ fn parent_snapshot_with_current_cost_events(
     prepared
 }
 
+/// What the outer costs of a cursor's activation need. A game saved before the
+/// output was kept knows only the whole of it.
+fn outer_cost_colors(cursor: &ManaAbilityCostCursor) -> Option<mana_payment::OuterCostColors> {
+    cursor.sub_cost_demand.map(|needed| {
+        let [beyond_own_output, beyond_planned_output] =
+            cursor.sub_cost_demand_beyond_output.unwrap_or([needed; 2]);
+        mana_payment::OuterCostColors {
+            needed,
+            beyond_own_output,
+            beyond_planned_output,
+        }
+    })
+}
+
 fn mana_ability_cost_cursor(
     cost: &Option<AbilityCost>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resolution_mode: ManaAbilityCostResolutionMode,
     parent: Option<&ManaAbilityCostParent>,
 ) -> ManaAbilityCostCursor {
@@ -3626,7 +3640,9 @@ fn mana_ability_cost_cursor(
         remaining_life_payments: Vec::new(),
         resolution_mode,
         excluded_sources,
-        sub_cost_demand: sub_cost_demand.copied(),
+        sub_cost_demand: sub_cost_demand.map(|outer| outer.needed),
+        sub_cost_demand_beyond_output: sub_cost_demand
+            .map(|outer| [outer.beyond_own_output, outer.beyond_planned_output]),
         next_tapper: 0,
         next_discard: 0,
         next_exiled: 0,
@@ -4301,7 +4317,7 @@ fn pay_mana_ability_cost_component(
                 &mut cursor.cost_removed_counters,
                 pending.chosen_x,
                 &excluded_sources,
-                cursor.sub_cost_demand.as_ref(),
+                outer_cost_colors(&cursor).as_ref(),
                 Some(&parent),
             ) {
                 Ok(progress) => progress,
@@ -5706,7 +5722,7 @@ fn pay_mana_ability_cost_with_choices<I, J, L>(
     cost_removed_counters: &mut Option<u32>,
     chosen_x: Option<u32>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaAbilityCostComponentProgress, EngineError>
 where
@@ -6434,7 +6450,7 @@ fn select_cost_with_plan(
     plan: &[ManaType],
     ctx: &PaymentContext<'_>,
     permission: Option<crate::types::mana::ManaSpendPolicy>,
-    demand: Option<&mana_payment::ColorDemand>,
+    demand: Option<&mana_payment::OuterCostColors>,
     pins: &[ManaPipId],
 ) -> Result<Vec<crate::types::mana::ManaUnit>, mana_payment::PaymentError> {
     use crate::types::mana::ManaCostShard;
@@ -6467,7 +6483,7 @@ fn select_cost_with_plan(
         pool,
         &scratch_cost,
         demand
-            .map(mana_payment::ColorsToKeep::for_outer_cost)
+            .map(mana_payment::ColorsToKeep::for_outer_costs)
             .as_ref(),
         Some(ctx),
         permission,
@@ -6510,7 +6526,7 @@ fn pay_mana_sub_cost(
     pins: &[ManaPipId],
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaAbilityCostComponentProgress, EngineError> {
     let Some(hybrid_plan) = hybrid_plan else {

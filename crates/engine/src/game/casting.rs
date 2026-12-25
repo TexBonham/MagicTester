@@ -30763,7 +30763,7 @@ pub(super) fn pay_ability_mana_cost_excluding_with_parent(
     cost: &crate::types::mana::ManaCost,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     parent: Option<&ManaAbilityCostParent>,
 ) -> Result<ManaCostPayment<()>, EngineError> {
     pay_ability_mana_cost_with_choices_excluding_and_parent(
@@ -30795,7 +30795,7 @@ pub(super) fn pay_ability_mana_cost_with_choices_excluding_and_resume(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: &ManaAbilityResume,
     manual: bool,
     pending: &PendingCast,
@@ -30829,7 +30829,7 @@ fn pay_ability_mana_cost_with_choices_excluding_and_parent(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
     manual: bool,
@@ -31347,7 +31347,7 @@ fn auto_tap_and_pay_cost_excluding(
     phyrexian_choices: Option<&[crate::types::game_state::ShardChoice]>,
     events: &mut Vec<GameEvent>,
     excluded_sources: &HashSet<ObjectId>,
-    sub_cost_demand: Option<&mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&mana_payment::OuterCostColors>,
     resume: Option<&ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
     pool_only: bool,
@@ -31438,13 +31438,13 @@ fn auto_tap_and_pay_cost_excluding(
 
     // CR 107.4b + CR 601.2f: The real spend is demand-aware. The hand demand
     // (other cards in hand needing colors) is a wish; the incoming
-    // `sub_cost_demand` is what the outer cost still needs when this payment is a
+    // `sub_cost_demand` is what the outer costs still need when this payment is a
     // nested mana sub-cost (CR 118.10), and comes first — `ColorsToKeep` says why
     // the two are not one number. Computed BEFORE the mutable pool borrow below to
     // avoid a borrow-checker conflict (WATCH-ITEM #2).
     state.restamp_pool_pip_ids(player);
     let keep = mana_payment::ColorsToKeep {
-        outer_cost: sub_cost_demand.copied().unwrap_or_default(),
+        outer_costs: sub_cost_demand.copied().unwrap_or_default(),
         hand: mana_payment::compute_hand_color_demand(state, player, source_id),
     };
     // CR 118.3a: read the caster's player-directed pin hints for THIS spell.

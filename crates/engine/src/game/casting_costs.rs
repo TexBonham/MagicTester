@@ -21915,7 +21915,7 @@ fn cached_auto_tap_sources<'a>(
     deprioritize_source: Option<ObjectId>,
     excluded_sources: &HashSet<ObjectId>,
     excluded_penalty: Option<mana_sources::ManaSourcePenalty>,
-    sub_cost_demand: Option<&crate::game::mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&crate::game::mana_payment::OuterCostColors>,
 ) -> Option<&'a AutoTapSourceSnapshot> {
     let cache = source_cache?;
     if cache.is_for_player(player)
@@ -21958,7 +21958,7 @@ fn auto_tap_mana_sources_inner(
     excluded_sources: &HashSet<ObjectId>,
     excluded_penalty: Option<mana_sources::ManaSourcePenalty>,
     payment_context: Option<&PaymentContext<'_>>,
-    sub_cost_demand: Option<&crate::game::mana_payment::ColorDemand>,
+    sub_cost_demand: Option<&crate::game::mana_payment::OuterCostColors>,
     source_cache: Option<&AutoTapSourceCache>,
     resume: Option<&crate::types::game_state::ManaAbilityResume>,
     parent: Option<&ManaAbilityCostParent>,
@@ -22014,7 +22014,7 @@ fn auto_tap_mana_sources_inner(
                 cost,
                 effective_ctx,
                 mana_spend_permission,
-                sub_cost_demand,
+                sub_cost_demand.map(|outer| &outer.needed),
             )
         })
         .unwrap_or_else(|| cost.clone());
@@ -22170,7 +22170,7 @@ fn auto_tap_mana_sources_inner(
                     cost,
                     effective_ctx,
                     mana_spend_permission,
-                    sub_cost_demand,
+                    sub_cost_demand.map(|outer| &outer.needed),
                     Some(&fundable),
                 )
             })
@@ -22276,7 +22276,8 @@ fn auto_tap_mana_sources_inner(
     // settles. A later indexed producer can enter nested payment or pause.
     let mut unsettled_start = events.len();
     let mut completed_sources = HashSet::new();
-    for option in to_tap {
+    let mut planned = to_tap.into_iter();
+    while let Some(option) = planned.next() {
         let refresh = if let Some(idx) = option.ability_index {
             let ability_def = state
                 .objects
@@ -22310,36 +22311,36 @@ fn auto_tap_mana_sources_inner(
                 // prior `excluded.insert(option.object_id)`.
                 let sub_cost = mana_abilities::mana_sub_cost_of(&ability_def.cost);
                 let excluded_buf;
-                // CR 107.4b + CR 118.10: The outer cost's colored shards are
-                // reserved; computed once (only when a mana sub-cost is present, so
-                // the `None` / no-sub-cost path adds zero work) and threaded into
-                // the nested sub-cost auto-tap, and as `demand_beyond_output` into
-                // the ability's own resolution, so the sub-cost's generic pips are
-                // funded from non-demanded mana, never a floated color the outer cost
-                // still needs (the Dimir/Gruul Signet over-consumption bug).
+                // CR 107.4b + CR 118.10: The colored shards of this cost, and of
+                // the costs that it is itself on the way to, are reserved; computed
+                // once (only when a mana sub-cost is present, so the `None` /
+                // no-sub-cost path adds zero work) and threaded into both the nested
+                // sub-cost auto-tap and the ability's own resolution so the
+                // sub-cost's generic pips are funded from non-demanded mana, never a
+                // floated color an outer cost still needs (the Dimir/Gruul Signet
+                // over-consumption bug).
+                //
+                // The auto-tap goes by all that is needed: it decides whether one
+                // more source is tapped, and without that source the generic part of
+                // an outer cost would come up one mana short. The spend may also
+                // count on mana that this row and the later rows of the plan add.
                 let demand = sub_cost.map(|_| {
-                    mana_payment::outer_cost_pool_color_demand(
-                        cost,
-                        &state.players[player.0 as usize].mana_pool,
-                        effective_ctx,
-                        mana_spend_permission,
+                    let row_output = |row: &ManaSourceOption| {
+                        row.atomic_combination
+                            .clone()
+                            .unwrap_or_else(|| vec![row.mana_type])
+                    };
+                    mana_payment::OuterCostColors::while_activating(
+                        mana_payment::outer_cost_pool_color_demand(
+                            cost,
+                            &state.players[player.0 as usize].mana_pool,
+                            effective_ctx,
+                            mana_spend_permission,
+                        ),
+                        sub_cost_demand,
+                        &row_output(&option),
+                        planned.as_slice().iter().flat_map(row_output),
                     )
-                });
-                // CR 118.10: a color that this activation adds itself comes back
-                // to the outer cost, so it is free to pay for the activation:
-                // {G}{U} from floating {G}{U} and a Selesnya Signet spends the
-                // green mana. Only the spend may count on that. The pre-fund
-                // below keeps the full demand, because it decides whether one
-                // more source is tapped, and without that source the outer
-                // cost's generic part would come up one mana short.
-                let demand_beyond_output = demand.map(|mut demand| {
-                    let output = option.atomic_combination.as_deref();
-                    for &added in output.unwrap_or(std::slice::from_ref(&option.mana_type)) {
-                        if let Some(color) = mana_payment::mana_type_to_demand_index(added) {
-                            demand[color] = demand[color].saturating_sub(1);
-                        }
-                    }
-                    demand
                 });
                 let excluded: &HashSet<ObjectId> = if sub_cost.is_some() {
                     excluded_buf = excluded_sources
@@ -22403,7 +22404,7 @@ fn auto_tap_mana_sources_inner(
                     override_value,
                     option.selected_taps_for_mana(),
                     excluded,
-                    demand_beyond_output.as_ref(),
+                    demand.as_ref(),
                     resume,
                     parent,
                 ) else {

@@ -651,6 +651,7 @@ mod tests {
             resolution_mode: ManaAbilityCostResolutionMode::AutoResolved,
             excluded_sources: Vec::new(),
             sub_cost_demand: None,
+            sub_cost_demand_beyond_output: None,
             next_tapper: 0,
             next_discard: 0,
             next_exiled: 0,
