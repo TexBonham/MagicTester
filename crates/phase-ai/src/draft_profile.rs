@@ -1074,7 +1074,7 @@ fn is_evasion_modification(modification: &ContinuousModification) -> bool {
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword

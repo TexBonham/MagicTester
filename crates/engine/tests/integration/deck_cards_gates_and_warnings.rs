@@ -24,6 +24,21 @@ use crate::support::shared_card_db;
 
 const P2: PlayerId = PlayerId(2);
 
+const NONBASIC_LAND_TYPES: [&str; 12] = [
+    "Cave",
+    "Desert",
+    "Gate",
+    "Lair",
+    "Locus",
+    "Mine",
+    "Planet",
+    "Power-Plant",
+    "Sphere",
+    "Tower",
+    "Town",
+    "Urza's",
+];
+
 fn subtypes(runner: &GameRunner, id: ObjectId) -> BTreeSet<&str> {
     runner.state().objects[&id]
         .card_types
@@ -74,6 +89,7 @@ fn played_cards_carry_no_warning() {
         "Mana Reflection",
         "Moment's Peace",
         "Omnath, Locus of All",
+        "Planar Nexus",
         "Sylvan Primordial",
         "Talon Gates of Madara",
         "The Wandering Minstrel",
@@ -154,6 +170,137 @@ fn talon_gates_makes_mana_and_comes_from_the_hand_for_four() {
         mana_pool(&runner, P0),
         BTreeMap::from([(Blue, 1), (Colorless, 1)])
     );
+}
+
+// -------------------------------------------------------------- Planar Nexus
+
+#[test]
+fn planar_nexus_is_every_nonbasic_land_type_in_every_zone() {
+    let mut table = Table::new(2);
+    let everywhere: Vec<_> = [
+        Zone::Battlefield,
+        Zone::Hand,
+        Zone::Library,
+        Zone::Graveyard,
+        Zone::Exile,
+    ]
+    .into_iter()
+    .map(|zone| (zone, table.add(P0, "Planar Nexus", zone)))
+    .collect();
+    let runner = table.start();
+    for (zone, nexus) in everywhere {
+        assert_eq!(
+            subtypes(&runner, nexus),
+            BTreeSet::from(NONBASIC_LAND_TYPES),
+            "{zone:?}"
+        );
+    }
+}
+
+#[test]
+fn planar_nexus_is_a_gate_a_town_and_each_urza_land() {
+    // Gatebreaker Ram gets +1/+1 for each Gate you control.
+    let mut table = Table::new(2);
+    let ram = table.battlefield(P0, "Gatebreaker Ram");
+    let nexus = table.hand(P0, "Planar Nexus");
+    let mut runner = table.start();
+    assert_eq!(power_toughness(&runner, ram), (2, 2));
+    play_land(&mut runner, nexus, &mut Answers::default());
+    assert_eq!(power_toughness(&runner, ram), (3, 3));
+
+    // It stands in for both other Urza's lands (ruling).
+    for (land, mana) in [
+        ("Urza's Mine", 2),
+        ("Urza's Power Plant", 2),
+        ("Urza's Tower", 3),
+    ] {
+        for with_nexus in [false, true] {
+            let mut table = Table::new(2);
+            let land_id = table.battlefield(P0, land);
+            if with_nexus {
+                table.battlefield(P0, "Planar Nexus");
+            }
+            let mut runner = table.start();
+            tap_for_mana(&mut runner, land_id, None);
+            assert_eq!(
+                mana_pool(&runner, P0),
+                BTreeMap::from([(Colorless, if with_nexus { mana } else { 1 })]),
+                "{land}, Planar Nexus: {with_nexus}"
+            );
+        }
+    }
+
+    // The Wandering Minstrel counts it as the fifth Town.
+    let mut table = Table::new(2);
+    table.battlefield(P0, "The Wandering Minstrel");
+    table.battlefield(P0, "Planar Nexus");
+    for _ in 0..4 {
+        table.battlefield(P0, "Capital City");
+    }
+    let mut runner = table.start();
+    pass_until(&mut runner, Phase::BeginCombat, &mut Answers::default());
+    settle(&mut runner, &mut Answers::default());
+    named(&runner, "Elemental");
+}
+
+#[test]
+fn planar_nexus_is_found_as_a_gate_card() {
+    let mut table = Table::new(2);
+    let spell = table.hand(P0, "Open the Gates");
+    let cards = table.library(
+        P0,
+        &["Urza's Tower", "Planar Nexus", "Island", "Grizzly Bears"],
+    );
+    table.mana(P0, &[(Green, 1)]);
+    let mut runner = table.start();
+    let mut answers = Answers::picking(&[cards[1]]);
+    cast(&mut runner, spell, &mut answers);
+    let search = answers
+        .asked
+        .iter()
+        .find(|asked| asked.prompt == "SearchChoice")
+        .expect("the library is searched");
+    // A basic land card or a Gate card: not the Tower.
+    assert_eq!(
+        BTreeSet::from_iter(search.offered.iter().copied()),
+        BTreeSet::from([cards[1], cards[2]])
+    );
+    assert_eq!(zone(&runner, cards[1]), Zone::Hand);
+}
+
+#[test]
+fn planar_nexus_makes_colorless_or_any_color() {
+    let mut table = Table::new(2);
+    let first = table.battlefield(P0, "Planar Nexus");
+    let second = table.battlefield(P0, "Planar Nexus");
+    let mut runner = table.start();
+    tap_for_mana(&mut runner, first, Some(Colorless));
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Colorless, 1)]));
+    // {1}, {T}: one mana of any color. No nonbasic land type gives it another ability.
+    activate(
+        &mut runner,
+        second,
+        1,
+        &mut Answers {
+            mana: vec![Red],
+            ..Default::default()
+        },
+    );
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Red, 1)]));
+}
+
+/// Its types are its own characteristic, so an effect that sets its land type replaces them.
+#[test]
+fn planar_nexus_under_blood_moon_is_only_a_mountain() {
+    let mut table = Table::new(2);
+    let nexus = table.battlefield(P0, "Planar Nexus");
+    let ram = table.battlefield(P0, "Gatebreaker Ram");
+    table.battlefield(P1, "Blood Moon");
+    let mut runner = table.start();
+    assert_eq!(subtypes(&runner, nexus), BTreeSet::from(["Mountain"]));
+    assert_eq!(power_toughness(&runner, ram), (2, 2));
+    tap_for_mana(&mut runner, nexus, Some(Red));
+    assert_eq!(mana_pool(&runner, P0), BTreeMap::from([(Red, 1)]));
 }
 
 // ------------------------------------------------------ Omnath, Locus of All

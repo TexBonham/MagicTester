@@ -15,7 +15,7 @@ use super::ability_visit::{
     visit_ability_def_costs_scoped, visit_ability_def_scoped, ResolutionScope,
 };
 use super::card::{PrintedCardRef, PrintedLoyalty};
-use super::card_type::{CardType, CoreType, SubtypeSet, Supertype};
+use super::card_type::{CardType, CoreType, LandTypeSet, SubtypeSet, Supertype};
 use super::counter::{CounterMatch, CounterType};
 use super::event_kinds::{ActivatedAbilityKind, BendingType, ClashResult, PlayerActionKind};
 use super::game_state_kinds::{DistributionUnit, RetargetScope, TargetSelectionConstraint};
@@ -31209,7 +31209,7 @@ fn immediate_modification_target_slot_filter(
         | ContinuousModification::AddKeywordWithDerivedCost { .. }
         | ContinuousModification::AddAllCreatureTypes
         | ContinuousModification::AddAllBasicLandTypes
-        | ContinuousModification::AddAllLandTypes
+        | ContinuousModification::AddAllLandTypes { .. }
         | ContinuousModification::AddChosenSubtype { .. }
         | ContinuousModification::AddChosenColor { .. }
         | ContinuousModification::RemoveChosenKeyword
@@ -49925,10 +49925,14 @@ pub enum ContinuousModification {
     /// CR 305.6 + CR 305.7: Adds all five basic land types in addition to
     /// existing types. Used by Prismatic Omen, Dryad of the Ilysian Grove.
     AddAllBasicLandTypes,
-    /// CR 205.3i + CR 305.7: grants every land type (all 17 land subtypes) and
-    /// their mana abilities, additive. Distinct from AddAllBasicLandTypes
-    /// (CR 305.6, 5 basic types). Omo, Queen of Vesuva. Layer 4.
-    AddAllLandTypes,
+    /// CR 205.3i + CR 305.7: grants every land type in `set`, additive: all 17
+    /// land subtypes with the mana abilities of the basic ones (Omo, Queen of
+    /// Vesuva), or the nonbasic ones only (Planar Nexus). Distinct from
+    /// AddAllBasicLandTypes (CR 305.6, 5 basic types). Layer 4.
+    AddAllLandTypes {
+        #[serde(default, skip_serializing_if = "LandTypeSet::is_every")]
+        set: LandTypeSet,
+    },
     /// Adds the source object's chosen subtype (creature type or basic land type).
     /// Resolved at layer evaluation time from the source's `chosen_attributes`.
     AddChosenSubtype {

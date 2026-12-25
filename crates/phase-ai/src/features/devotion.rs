@@ -426,7 +426,7 @@ fn continuous_modification_quantity(
         | CM::RemoveAllSubtypes { .. }
         | CM::AddAllCreatureTypes
         | CM::AddAllBasicLandTypes
-        | CM::AddAllLandTypes
+        | CM::AddAllLandTypes { .. }
         | CM::AddChosenSubtype { .. }
         | CM::AddChosenColor { .. }
         | CM::RemoveChosenKeyword

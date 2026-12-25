@@ -2599,7 +2599,7 @@ fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
             | ContinuousModification::AddKeywordWithDerivedCost { .. }
             | ContinuousModification::AddAllCreatureTypes
             | ContinuousModification::AddAllBasicLandTypes
-            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddAllLandTypes { .. }
             | ContinuousModification::AddChosenSubtype { .. }
             | ContinuousModification::AddChosenColor { .. }
             | ContinuousModification::RemoveChosenKeyword

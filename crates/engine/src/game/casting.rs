@@ -25583,7 +25583,7 @@ fn transient_preserves_cast_offer_targets(
             | AddKeywordWithDerivedCost { .. }
             | AddAllCreatureTypes
             | AddAllBasicLandTypes
-            | AddAllLandTypes
+            | AddAllLandTypes { .. }
             | AddChosenSubtype { .. }
             | AddChosenColor { .. }
             | RemoveChosenKeyword

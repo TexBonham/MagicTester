@@ -4,6 +4,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use super::ability::BasicLandType;
+
 /// CR 205.4: Supertypes — Legendary, Basic, Snow, World, Ongoing, plus
 /// supplemental set-specific supertypes such as Host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -276,6 +278,34 @@ pub const LAND_SUBTYPES: &[&str] = &[
     "Town",
     "Urza's",
 ];
+
+/// CR 205.3i: which land types an "every ... land type" grant names. Read by
+/// `ContinuousModification::AddAllLandTypes`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LandTypeSet {
+    /// "every land type".
+    #[default]
+    Every,
+    /// "every nonbasic land type". None of these gives a land a mana ability.
+    Nonbasic,
+}
+
+impl LandTypeSet {
+    pub fn is_every(&self) -> bool {
+        matches!(self, Self::Every)
+    }
+
+    /// The land subtypes in this set, in `LAND_SUBTYPES` order.
+    pub fn subtypes(self) -> impl Iterator<Item = &'static str> {
+        LAND_SUBTYPES
+            .iter()
+            .copied()
+            .filter(move |subtype| match self {
+                Self::Every => true,
+                Self::Nonbasic => subtype.parse::<BasicLandType>().is_err(),
+            })
+    }
+}
 
 pub const ARTIFACT_SUBTYPES: &[&str] = &[
     "Attraction",

@@ -1322,7 +1322,9 @@ fn parse_all_land_types_modification(text: &str) -> Option<ContinuousModificatio
                 tag("all basic land types"),
             ),
             value(
-                ContinuousModification::AddAllLandTypes,
+                ContinuousModification::AddAllLandTypes {
+                    set: LandTypeSet::Every,
+                },
                 tag("all land types"),
             ),
         )))
@@ -1617,7 +1619,7 @@ pub(super) fn parse_continuous_modifications_for(
     // gets +2/+2, has reach, and is every creature type", "Equipped creature
     // gets +1/+1 and is every creature type"). The top-level grant form
     // ("Creatures you control are every creature type", "~ is every creature
-    // type") is owned by `parse_all_creature_types_grant` and never reaches
+    // type") is owned by `parse_every_subtype_grant` and never reaches
     // this helper. Both copulas are scanned because subject number drives
     // verb agreement at the outer parser layer.
     if nom_primitives::scan_contains(unquoted_lower.as_str(), "is every creature type")
