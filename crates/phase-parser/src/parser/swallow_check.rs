@@ -21357,6 +21357,36 @@ mod name_flip_vote_exemption_tests {
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
     }
 
+    /// The phrase alone excuses nothing: a parse without the multiplier, or with
+    /// another factor than "twice", is still reported.
+    #[test]
+    fn mana_multiplier_phrase_needs_its_own_factor() {
+        let text = MANA_REFLECTION.text.to_ascii_lowercase();
+        let reports = |modification: Option<ManaModification>| {
+            let mut parsed = parse(&MANA_REFLECTION);
+            let [replacement] = parsed.replacements.as_mut_slice() else {
+                panic!("one replacement, got {:?}", parsed.replacements);
+            };
+            replacement.mana_modification = modification;
+            let mut warnings = Vec::new();
+            detect_dynamic_qty(
+                &text,
+                NameNormalized(&text),
+                &text,
+                &parsed,
+                &UnitEvidence::of(&parsed),
+                &mut warnings,
+            );
+            warnings.iter().any(|warning| {
+                matches!(warning,
+                    OracleDiagnostic::SwallowedClause { detector, .. } if detector == "DynamicQty")
+            })
+        };
+        assert!(!reports(Some(ManaModification::Multiply { factor: 2 })));
+        assert!(reports(None));
+        assert!(reports(Some(ManaModification::Multiply { factor: 3 })));
+    }
+
     /// Only the payload's own multiplier phrase is accepted: another dynamic
     /// marker beside it is still a clause that needs its own carrier.
     #[test]
