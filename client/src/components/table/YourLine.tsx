@@ -54,7 +54,7 @@ export const YourLine = memo(function YourLine({ onViewZone }: { onViewZone: Vie
         {target ? (
           <button
             type="button"
-            onClick={target.choose}
+            onClick={(event) => { if (event.detail < 2) target.choose(); }}
             aria-label={`${name}, ${life} ${lifeWord}, ${t("solo.table.canBeChosen")}`}
             style={{ boxShadow: `inset 0 0 0 2px ${EDGE.aimed}` }}
             className={`-mx-3 flex h-full cursor-pointer items-center gap-6 rounded-md bg-table-aimed-ground px-3 max-[1400px]:gap-3.5 ${FOCUS_RING}`}

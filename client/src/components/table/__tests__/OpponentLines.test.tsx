@@ -154,6 +154,15 @@ describe("a click on an opponent's line", () => {
     expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "ChooseTarget", data: { target: { Player: 2 } } });
     expect(permanentsOf(2)).toBeNull();
   });
+
+  it("doesn't choose the opponent for the next target too when it is a double click", async () => {
+    show(TABLE.targetSelection({
+      player: 0, selection: buildTargetSelectionProgress({ current_legal_targets: [{ Player: 1 }, { Player: 2 }] }),
+    }).build());
+
+    await userEvent.dblClick(line(2));
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
 });
 
 describe("during the player's attack", () => {

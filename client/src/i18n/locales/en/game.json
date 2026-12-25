@@ -1447,7 +1447,8 @@
       "titleChooseOne": "{{effect}} Unless You Pay One",
       "dontPay": "Don’t Pay",
       "takeEffect": "Take the Effect",
-      "priorChoice": "Player {{id}}: {{choice}}"
+      "priorChoice": "Player {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "Splice onto Arcane?",
@@ -1612,6 +1613,8 @@
         "castsOn": "{{name}} casts {{card}} on {{targets}}",
         "youCast": "You cast {{card}}",
         "youCastOn": "You cast {{card}} on {{targets}}",
+        "onYou": "you",
+        "onYourself": "yourself",
         "ability": "{{name}}'s ability: {{card}}",
         "yourAbility": "Your ability: {{card}}",
         "targets_one": "{{count}} target",
@@ -1638,6 +1641,7 @@
         "howToAttack": "Click an opponent, then the creatures to send there. Click a pile's number to send only some of it.",
         "mustAttack": "Must attack: {{names}}.",
         "withoutTarget": "Without a target: {{names}}. Click an opponent they can attack.",
+        "unable": "Can attack nobody: {{names}}. Click a creature to leave it out.",
         "otherTargets": "Or attack:",
         "confirmAttack": "Confirm attack",
         "noAttack": "No attack",
@@ -1662,6 +1666,7 @@
         "revealed": "Revealed"
       },
       "stackTargets": "{{name}}, aimed at {{targets}}",
+      "youAsTarget": "you",
       "history": {
         "yourTurn": "Your turn",
         "empty": "Nothing has happened yet.",

@@ -4704,14 +4704,18 @@ useMultiplayerStore.subscribe((state, prev) => {
   }
 });
 
+/** What the view on screen calls a player; undefined while it has no names of its own (`viewNames`). */
+export function getViewName(playerId: number): string | undefined {
+  return useMultiplayerStore.getState().viewNames?.get(playerId);
+}
+
 export function getPlayerDisplayName(
   playerId: number,
   myId?: number,
   fallback: "opponent" | "seat" = "opponent",
 ): string {
   if (playerId === myId) return i18n.t("game:player.you");
-  const state = useMultiplayerStore.getState();
-  const name = state.viewNames?.get(playerId) ?? state.playerNames.get(playerId);
+  const name = getViewName(playerId) ?? useMultiplayerStore.getState().playerNames.get(playerId);
   if (name) return name;
   return i18n.t(`game:player.${fallback}`, { seat: playerId + 1 });
 }

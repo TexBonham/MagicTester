@@ -6,6 +6,7 @@ import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { CardImage } from "../card/CardImage.tsx";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { getViewName } from "../../stores/multiplayerStore.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
@@ -97,7 +98,7 @@ export function SeparatePilesPartitionModal({
   const chooser = data.chooser;
   const chooserName = chooser.kind === "Opponent"
     ? t("separatePiles.opponentChooserName")
-    : t("separatePiles.chooserName", { number: chooser.player + 1 });
+    : getViewName(chooser.player) ?? t("separatePiles.chooserName", { number: chooser.player + 1 });
   const remaining = data.remaining_subjects.length;
   const faceDownFirst = pileDisplay?.faces === "FaceDownFirst";
   const faceDownLabel = t("separatePiles.faceDown");

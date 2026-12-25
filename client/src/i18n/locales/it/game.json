@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}} a meno che non ne paghi uno",
       "dontPay": "Non pagare",
       "takeEffect": "Subisci l'effetto",
-      "priorChoice": "Giocatore {{id}}: {{choice}}"
+      "priorChoice": "Giocatore {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "Unire ad Arcano?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} lancia {{card}} su {{targets}}",
         "youCast": "Lanci {{card}}",
         "youCastOn": "Lanci {{card}} su {{targets}}",
+        "onYou": "te",
+        "onYourself": "te",
         "ability": "Abilità di {{name}}: {{card}}",
         "yourAbility": "La tua abilità: {{card}}",
         "targets_one": "{{count}} bersaglio",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Fai clic su un avversario, poi sulle creature da mandare lì. Fai clic sul numero di una pila per mandarne solo una parte.",
         "mustAttack": "Deve attaccare: {{names}}.",
         "withoutTarget": "Senza bersaglio: {{names}}. Fai clic su un avversario che possono attaccare.",
+        "unable": "Non può attaccare nessuno: {{names}}. Fai clic su una creatura per toglierla.",
         "otherTargets": "Oppure attacca:",
         "confirmAttack": "Conferma l'attacco",
         "noAttack": "Nessun attacco",
@@ -1621,6 +1625,7 @@
         "revealed": "Rivelate"
       },
       "stackTargets": "{{name}}, bersaglio: {{targets}}",
+      "youAsTarget": "tu",
       "history": {
         "yourTurn": "Il tuo turno",
         "empty": "Non è ancora successo nulla.",

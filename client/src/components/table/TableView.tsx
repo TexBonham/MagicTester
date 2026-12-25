@@ -15,6 +15,7 @@ import { observeViewportSize } from "../../utils/screenScale.ts";
 import { getAllOpponentIds } from "../../viewmodel/gameStateView.ts";
 import { DecisionBox } from "./DecisionBox.tsx";
 import { OpponentLines } from "./OpponentLines.tsx";
+import { QuestionGuard } from "./QuestionGuard.tsx";
 import { TableBoard } from "./TableBoard.tsx";
 import { TableLog } from "./TableLog.tsx";
 import { TablePreview } from "./TablePreview.tsx";
@@ -91,8 +92,10 @@ export function TableView({ prompts, menu, onViewZone, connectionLost = false, b
           style={{ width: SIDE_WIDTH }}
         >
           <TablePreview density={sizes.density} />
-          <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />
-          <TableStack />
+          <QuestionGuard>
+            <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />
+            <TableStack connectionLost={connectionLost} />
+          </QuestionGuard>
           <TableLog />
         </aside>
       </TableBoard>

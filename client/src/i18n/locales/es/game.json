@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}} a menos que pagues uno",
       "dontPay": "No pagar",
       "takeEffect": "Aceptar el efecto",
-      "priorChoice": "Jugador {{id}}: {{choice}}"
+      "priorChoice": "Jugador {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "¿Empalmar con arcano?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} lanza {{card}} sobre {{targets}}",
         "youCast": "Lanzas {{card}}",
         "youCastOn": "Lanzas {{card}} sobre {{targets}}",
+        "onYou": "ti",
+        "onYourself": "ti",
         "ability": "Habilidad de {{name}}: {{card}}",
         "yourAbility": "Tu habilidad: {{card}}",
         "targets_one": "{{count}} objetivo",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Haz clic en un oponente y luego en las criaturas que lo atacan. Haz clic en el número de un montón para enviar solo una parte.",
         "mustAttack": "Debe atacar: {{names}}.",
         "withoutTarget": "Sin objetivo: {{names}}. Haz clic en un oponente al que puedan atacar.",
+        "unable": "No puede atacar a nadie: {{names}}. Haz clic en una criatura para retirarla.",
         "otherTargets": "O atacar a:",
         "confirmAttack": "Confirmar ataque",
         "noAttack": "No atacar",
@@ -1621,6 +1625,7 @@
         "revealed": "Reveladas"
       },
       "stackTargets": "{{name}}, objetivo: {{targets}}",
+      "youAsTarget": "tú",
       "history": {
         "yourTurn": "Tu turno",
         "empty": "Aún no ha pasado nada.",

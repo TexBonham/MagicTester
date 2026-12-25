@@ -32,6 +32,7 @@ vi.mock("../../hooks/useGameplayPreferencesSync.ts", () => ({ useGameplayPrefere
 vi.mock("../../hooks/useCardDataMeta.ts", () => ({ useCardDataMeta: () => null, formatRelativeDate: () => "" }));
 
 const creature = (id: number, name: string, owner = 0) => gameObjectFactory.creature(2, 2).named(name).ownedBy(owner).withId(id).build();
+const seat = (data: number): AttackTarget => ({ type: "Player", data });
 const library = (id: number, name: string) => gameObjectFactory.sorcery().named(name).withId(id).build({ zone: "Library" });
 const TABLE = gameStateFactory
   .withPlayers({ id: 0, library: [70, 71] }, 1, 2, 3)
@@ -84,6 +85,11 @@ afterEach(() => {
   });
 });
 
+const click = (element: Element, detail: number) => {
+  fireEvent.pointerDown(element);
+  fireEvent.click(element, { detail });
+};
+
 describe("what the box shows", () => {
   it("is the prompt while one is open, then the turn again, with the tools at both", async () => {
     open(PRIORITY, {
@@ -129,6 +135,20 @@ describe("what the box shows", () => {
     expect(sent()).toEqual([{ type: "ChooseTarget", data: { target: { Object: 40 } } }]);
   });
 
+  it("asks for each target anew: a double click on a spell chooses it once", () => {
+    const slot = (current_slot: number) => asks(buildTargetSelectionWaitingFor({
+      data: { player: 0, selection: { current_slot, current_legal_targets: [{ Object: 40 }] }, target_slots: [{ legal_targets: [{ Object: 40 }] }, { legal_targets: [{ Object: 40 }] }] },
+    } as never), { stack: [buildStackEntry({ id: 40, source_id: 40, controller: 1 })] });
+    const opt = () => within(screen.getByRole("region", { name: "Stack" })).getByRole("button", { name: /^Opt/ });
+    open(slot(0));
+    click(opt(), 1);
+    next(slot(1));
+    click(opt(), 2);
+    expect(sent()).toHaveLength(1);
+    click(opt(), 1);
+    expect(sent()).toHaveLength(2);
+  });
+
   it("calls the players what the table calls them: the stored name is the same for every opponent", () => {
     const targets = [1, 2, 3].map((Player) => ({ Player }));
     open(asks(buildTargetSelectionWaitingFor({
@@ -142,6 +162,42 @@ describe("what the box shows", () => {
     expect(choices()).toEqual(["Choose: Kenrith", "Choose: Kenrith", "Choose: Kenrith"]);
     act(() => usePreferencesStore.getState().setSoloView("table"));
     expect(choices()).toEqual(["Choose: Opponent 1", "Choose: Opponent 2", "Choose: Opponent 3"]);
+  });
+
+  it.each<[string, object, Partial<GameState>, string, string]>([
+    [
+      "whom a card that enters attacks",
+      { type: "MeldAttackTargetChoice", data: {
+        player: 0, context: { source_id: 10, partner_id: 11, controller: 0, expected_source: "Bear", expected_partner: "Boar", result: "Brisela", entry: {} },
+        valid_targets: [seat(1), seat(2)],
+      } }, {}, "Opponent 2", "Player 2",
+    ],
+    [
+      "for whom a vote is cast",
+      { type: "VoteChoice", data: {
+        player: 2, remaining_votes: 1, options: ["friend", "foe"], option_labels: ["Friend", "Foe"], remaining_voters: [], tallies: [0, 0],
+        controller: 0, source_id: 10, actor: { type: "Delegated", data: 0 }, candidate_objects: [],
+      } }, {}, "Choose a label for Opponent 2", "Choose a label for Player 3",
+    ],
+    [
+      "who picks a pile",
+      { type: "SeparatePilesPartition", data: {
+        player: 0, eligible: [10, 11], remaining_subjects: [], completed: [], chooser: { kind: "Seat", player: 2 }, source_id: 10,
+      } }, {}, "Opponent 2 will choose one", "Player 3 will choose one",
+    ],
+    [
+      "who has paid before",
+      { type: "UnlessPayment", data: { player: 0, cost: { type: "PayLife", amount: 3 }, pending_effect: {} } },
+      { pending_player_scope_unless_punishment: { payments: [{ player: 1, action: "Discard", objects: [] }], declining_players: [2] } as never },
+      "Opponent 2: Don’t Pay", "Player 3: Don’t Pay",
+    ],
+  ])("says %s in the table's names, and on the classic board as before", (_what, waitingFor, extra, onTable, onClassic) => {
+    open(asks(waitingFor, extra));
+    expect(document.body).toHaveTextContent(onTable);
+    expect(document.body).not.toHaveTextContent(/Player \d/);
+
+    act(() => usePreferencesStore.getState().setSoloView("classic"));
+    expect(document.body).toHaveTextContent(onClassic);
   });
 
   it("lets a cost be paid with an opponent's permanents: they are picked in the open row, and confirmed here", async () => {
@@ -163,7 +219,6 @@ describe("what the box shows", () => {
   });
 
   it("never opens the classic board's window for the targets of an attack", async () => {
-    const seat = (data: number): AttackTarget => ({ type: "Player", data });
     open(TABLE.inPhase("DeclareAttackers").declareAttackers({
       player: 0, valid_attacker_ids: [10, 11], valid_attack_targets: [seat(1), seat(2), seat(3)],
     }).build(DERIVED));
@@ -195,10 +250,6 @@ describe("a prompt in the box", () => {
   });
 
   it("does not hand its answer on: the second click of a double click does nothing to what comes next", () => {
-    const click = (element: Element, detail: number) => {
-      fireEvent.pointerDown(element);
-      fireEvent.click(element, { detail });
-    };
     open(SEARCH);
     click(button("Cultivate"), 1);
     const confirm = () => button(/^Confirm/);
@@ -241,5 +292,33 @@ describe("a key that is held on a button of the box", () => {
     };
     expect(press(false)).toBe(false);
     expect(press(true)).toBe(true);
+  });
+
+  it.each(["Enter", " "])("answers one question of a prompt, not the next ones too (%j)", (key) => {
+    const targets = [1, 2].map((Player) => ({ Player }));
+    const slot = (current_slot: number) => asks(buildTargetSelectionWaitingFor({
+      data: { player: 0, selection: { current_slot, current_legal_targets: targets }, target_slots: [{ legal_targets: targets }, { legal_targets: targets }] },
+    } as never));
+    open(slot(0));
+    // Whether the browser goes on to press the button, and whether anything else hears of the key.
+    const heard = vi.fn();
+    window.addEventListener("keydown", heard);
+    const down = (repeat: boolean) => {
+      heard.mockClear();
+      return { presses: fireEvent.keyDown(button("Choose: Opponent 1"), { key, repeat }), heard: heard.mock.calls.length > 0 };
+    };
+    expect(down(false)).toEqual({ presses: true, heard: true });
+    next(slot(1));
+    expect(down(true)).toEqual({ presses: false, heard: false });
+    expect(down(false)).toEqual({ presses: true, heard: true });
+    window.removeEventListener("keydown", heard);
+  });
+
+  it("writes on in a text field", () => {
+    open(asks({ type: "NamedChoice", data: { player: 0, choice_type: { NumberRange: { min: 2, max: 9 } }, options: [], source_id: 10, free_entry: { kind: "Number", min: 2, max: 9 } } }));
+    const field = within(box()).getByRole("textbox");
+    expect(fireEvent.keyDown(field, { key: " ", repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: "e", repeat: true })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: "Enter", repeat: true })).toBe(false);
   });
 });

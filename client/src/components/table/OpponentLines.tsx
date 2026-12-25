@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
@@ -144,7 +144,9 @@ const OpponentLine = memo(function OpponentLine({ playerId, open, onToggle, comi
   }
 
   // One click, one meaning: the choice that is open comes first, then the attack, then a look at the permanents.
-  const click = () => {
+  const click = (event: MouseEvent) => {
+    // The second click of a double click would choose the same player for the next target.
+    if (target && event.detail > 1) return;
     if (target) target.choose();
     else if (attack) attack.aim();
     else onToggle?.(playerId);

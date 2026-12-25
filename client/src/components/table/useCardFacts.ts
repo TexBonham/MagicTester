@@ -10,7 +10,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { buildGrantedKeywordSources, buildPTSources, formatPTDelta } from "../../viewmodel/attribution.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
 import { getKeywordDisplayText, getKeywordName, isGrantedKeyword, sortKeywords } from "../../viewmodel/keywordProps.ts";
-import { useSeatNames } from "./seatNames.ts";
+import { useSeatNames, useTargetedName } from "./seatNames.ts";
 import { useTableMarks } from "./tableMarks.ts";
 import { tileStates } from "./tileState.ts";
 import { useTileWords } from "./tileWords.ts";
@@ -72,6 +72,7 @@ export function useStackFacts(entry: DisplayStackEntry | undefined): string[] {
   const { t } = useTranslation("game");
   const { nameOf } = useTileWords();
   const seatName = useSeatNames();
+  const targetName = useTargetedName();
   const me = usePlayerId();
   const objects = useGameStore((s) => s.gameState?.objects);
   const targets = useGameStore((s) => (entry ? s.gameState?.derived?.stack_entry_details?.[String(entry.id)]?.targets : undefined));
@@ -79,7 +80,7 @@ export function useStackFacts(entry: DisplayStackEntry | undefined): string[] {
 
   const mine = entry.controller.id === me, name = seatName(entry.controller.id);
   const names = (targets ?? []).map(({ target, label }) => {
-    if ("Player" in target) return seatName(target.Player);
+    if ("Player" in target) return targetName(target.Player);
     const object = objects?.[target.Object];
     return object ? nameOf(object) : label;
   });

@@ -26,6 +26,14 @@ export function useSeatNames(length: "full" | "short" = "full"): (playerId: Play
   );
 }
 
+/** The same where a player is not who the sentence begins with: "aimed at you". */
+export function useTargetedName(): (playerId: PlayerId) => string {
+  const { t } = useTranslation("game");
+  const me = usePlayerId();
+  const nameOf = useSeatNames();
+  return useCallback((playerId) => (playerId === me ? t("solo.table.youAsTarget") : nameOf(playerId)), [me, nameOf, t]);
+}
+
 /** While the table is shown, the page's prompts and everything else call the players what the table calls them. */
 export function usePublishSeatNames(): void {
   const nameOf = useSeatNames();

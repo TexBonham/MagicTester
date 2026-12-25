@@ -29,13 +29,17 @@ const NO_COUNTS: readonly TileCount[] = [];
 /** What a click on a pile does, and on its number. Reads the enclosing `TableBoard`. */
 export function useTableUse(ids: readonly ObjectId[]): TableUse {
   const front = ids[0];
-  const { aim } = useTableMarks();
+  const { aim, attacksNothing } = useTableMarks();
+  const aimAttackers = useUiStore((s) => s.aimAttackers);
   const { activatableObjectIds, blockableAttackerIds } = useBoardInteractionState();
   const pick = usePilePicker(ids);
   const attack = usePileAttack(pick, aim);
   const sendAll = useCallback(() => {
-    if (attack) attack.commit(attack.picked < attack.max ? attack.max : 0);
-  }, [attack]);
+    // Without a target nothing can be sent on, only taken back: one can't attack what is aimed at, or nothing at all.
+    const idle = ids.filter(attacksNothing);
+    if (idle.length > 0) aimAttackers(idle, null);
+    else if (attack) attack.commit(attack.picked < attack.max ? attack.max : 0);
+  }, [aimAttackers, attack, attacksNothing, ids]);
   const { can, actsThrough, activate } = usePermanentActivation(front, { pileIds: ids, onAttack: sendAll });
   const prompt = useGameStore((s) => s.waitingFor?.type);
 

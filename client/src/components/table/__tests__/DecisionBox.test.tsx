@@ -15,6 +15,7 @@ import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameS
 import { envelopeAutoPass, passTurnEnvelopes } from "../../../test/factories/passTurnEnvelopes";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { DecisionBox } from "../DecisionBox";
+import { QuestionGuard } from "../QuestionGuard";
 
 vi.mock("../../../game/dispatch", () => ({ dispatchAction: vi.fn(), dispatchResolveAll: vi.fn(), undoLastAction: vi.fn() }));
 vi.mock("../../../game/passTurnRequest", () => ({ dispatchPassTurn: vi.fn() }));
@@ -46,7 +47,9 @@ function show(gameState: GameState, { connectionLost = false, ...store }: Omit<P
   });
   return render(
     <MemoryRouter>
-      <DecisionBox prompts={null} menu={<button>Game menu</button>} connectionLost={connectionLost} />
+      <QuestionGuard>
+        <DecisionBox prompts={null} menu={<button>Game menu</button>} connectionLost={connectionLost} />
+      </QuestionGuard>
     </MemoryRouter>,
   );
 }
@@ -57,17 +60,17 @@ const turn = (phase: Phase, derived: Partial<Derived> = {}, active = 0) =>
     .build({ derived: { turn: TURN(active), pass_destination: COMBAT, combat_ready: READY, ...derived } } as never);
 
 /** The same with a stack: its last entry resolves next. */
-function stacked(details: Partial<StackEntryDisplay> & { controller: number }, { below = 0, kind = "Spell" as "Spell" | "Ability", seat = 1 } = {}) {
+function stacked(details: Partial<StackEntryDisplay> & { controller: number }, { below = 0, kind = "Spell" as "Spell" | "Ability", seat = 1, id = 40 } = {}) {
   const entry = kind === "Spell"
-    ? buildStackEntry({ id: 40, source_id: 40, controller: details.controller })
+    ? buildStackEntry({ id, source_id: 40, controller: details.controller })
     : buildStackEntry({
-        id: 40, source_id: 40, controller: details.controller,
+        id, source_id: 40, controller: details.controller,
         kind: { type: "TriggeredAbility", data: { source_id: 40, ability: { targets: [] }, description: "Draw a card." } } as never,
       });
   const state = TABLE.activePlayer(seat).inPhase("PreCombatMain").priority(0).build({
     derived: {
       turn: TURN(seat), pass_destination: { type: "Resolve" },
-      stack_entry_details: { 40: { source_name: "Swords to Plowshares", kind_label: kind, ...details } },
+      stack_entry_details: { [id]: { source_name: "Swords to Plowshares", kind_label: kind, ...details } },
     },
   } as never);
   return {
@@ -237,7 +240,11 @@ describe("the stack", () => {
 
   it("names players and several targets", () => {
     show(stacked({ controller: 2, targets: [{ target: { Player: 0 }, label: "Player 1" }, { target: { Player: 3 }, label: "Player 4" }] }));
-    expect(title()).toBe("Opponent 2 casts Swords to Plowshares on You and Opponent 3");
+    expect(title()).toBe("Opponent 2 casts Swords to Plowshares on you and Opponent 3");
+    cleanup();
+
+    show(stacked({ controller: 0, targets: [{ target: { Player: 0 }, label: "Player 1" }] }));
+    expect(title()).toBe("You cast Swords to Plowshares on yourself");
     cleanup();
 
     show(stacked({ controller: 1, targets: MINE.map(({ id, name }) => ({ target: { Object: id }, label: name })) }));
@@ -370,6 +377,27 @@ describe("an attack", () => {
     expect(box()).not.toHaveTextContent("Without a target");
   });
 
+  it("leaves out who can attack nobody when everything attacks", () => {
+    // The engine lists these too: "can't attack unless defending player controls an Island".
+    show(attack({ byAttacker: { 10: PLAYERS, 11: PLAYERS, 12: [] } }));
+    act(() => ui().toggleAttacker(12));
+    expect(box()).toHaveTextContent("Can attack nobody: Craw Wurm. Click a creature to leave it out.");
+    expect(box()).not.toHaveTextContent("Click an opponent they can attack");
+    expect(button("Confirm attack")).toBeDisabled();
+
+    press("Attack with everything");
+    expect(title()).toBe("2 attackers, 18 damage");
+    expect(box()).not.toHaveTextContent("Can attack nobody");
+    press("Confirm attack");
+    expect(sent()).toEqual([{ type: "DeclareAttackers", data: { attacks: [[10, seat(1)], [11, seat(1)]] } }]);
+  });
+
+  it("offers no attack with everything when nobody can attack anything", () => {
+    show(attack({ targets: [], byAttacker: {} }));
+    expect(button("Attack with everything")).toBeDisabled();
+    expect(button("No attack")).toBeEnabled();
+  });
+
   it("names the creatures that must attack until they do", () => {
     show(attack({ constraints: { 11: { kind: "MustAttack", defenders: [] } } }));
     expect(box()).toHaveTextContent("Must attack: Craw Wurm.");
@@ -462,18 +490,58 @@ describe("a second press", () => {
     fireEvent.click(element, { detail });
   };
 
-  it("of a double click on Resolve passes again only while the button still says Resolve", () => {
-    show(stacked({ controller: 1 }, { below: 1 }));
+  const then = (gameState: GameState) => act(() => setGameStoreForTest({ gameState }));
+
+  it("of a double click on Resolve doesn't resolve the opponents' next spell, whatever its name", () => {
+    show(stacked({ controller: 1 }, { id: 41 }));
     click(button("Resolve"), 1);
-    act(() => setGameStoreForTest({ gameState: stacked({ controller: 1 }) }));
+    then(stacked({ controller: 1 }, { id: 40 }));
     click(button("Resolve"), 2);
+    expect(sent()).toHaveLength(1);
+    // A click of its own always counts.
+    click(button("Resolve"), 1);
     expect(sent()).toEqual([{ type: "PassPriority" }, { type: "PassPriority" }]);
 
-    act(() => setGameStoreForTest({ gameState: turn("PreCombatMain") }));
-    click(button("Attack"), 3);
+    then(turn("PreCombatMain"));
+    click(button("Attack"), 2);
     expect(sent()).toHaveLength(2);
     click(button("Attack"), 1);
     expect(sent()).toHaveLength(3);
+  });
+
+  it("goes on through your own triggers of one name as fast as you click, and stops at another", () => {
+    const swarm = (id: number) => stacked({ controller: 0, source_name: "Scute Swarm" }, { id, kind: "Ability", seat: 0 });
+    show(swarm(48));
+    [47, 46, 45].forEach((next, index) => {
+      click(button("Resolve"), index + 1);
+      then(swarm(next));
+    });
+    expect(sent()).toHaveLength(3);
+
+    then(stacked({ controller: 0, source_name: "Tireless Tracker" }, { id: 44, kind: "Ability", seat: 0 }));
+    click(button("Resolve"), 4);
+    expect(sent()).toHaveLength(3);
+    click(button("Resolve"), 1);
+    expect(sent()).toHaveLength(4);
+  });
+
+  it("of a double click with an empty stack goes no further than one step, and ends no second turn", () => {
+    const step = (phase: Phase, extra: Partial<GameState> = {}) =>
+      ({ ...turn(phase, { pass_destination: { type: "Step", data: "End" }, combat_ready: { role: "Attack", creatures: [] } }), ...extra });
+    show(step("BeginCombat"));
+    click(button("Go to End Step"), 1);
+    then(step("PostCombatMain"));
+    click(button("Go to End Step"), 2);
+    expect(sent()).toHaveLength(1);
+    click(button("Go to End Step"), 1);
+    expect(sent()).toHaveLength(2);
+
+    click(button("End turn"), 1);
+    then(step("PostCombatMain", { turn_number: 37 }));
+    click(button("End turn"), 2);
+    expect(dispatchPassTurn).toHaveBeenCalledOnce();
+    click(button("End turn"), 1);
+    expect(dispatchPassTurn).toHaveBeenCalledTimes(2);
   });
 
   it("of a double click on End turn doesn't stop the passing that the first one began", () => {

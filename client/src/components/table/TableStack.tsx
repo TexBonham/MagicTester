@@ -7,19 +7,20 @@ import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { useNameList } from "./cardNames.ts";
-import { useSeatNames } from "./seatNames.ts";
+import { useSeatNames, useTargetedName } from "./seatNames.ts";
 import { EDGE, FOCUS_RING } from "./tableTheme.ts";
 
 /**
  * What waits to resolve, the next one first. While it holds something it stays in sight, at least the entry on top, and
- * scrolls when a prompt or a long list leaves it little room. Empty, it makes room for a large prompt.
+ * scrolls when a prompt or a long list leaves it little room. Empty, it makes room for a large prompt. While the engine
+ * doesn't answer, no target can be chosen here.
  */
-export const TableStack = memo(function TableStack() {
+export const TableStack = memo(function TableStack({ connectionLost }: { connectionLost: boolean }) {
   const { t } = useTranslation("game");
   const stack = useDisplayStack();
   const empty = stack.length === 0;
   return (
-    <div className={empty ? "table-room basis-[106px] shrink-1000" : "flex max-h-60 min-h-[110px] shrink-1000 flex-col table-low:min-h-[74px]"}>
+    <div inert={connectionLost} className={empty ? "table-room basis-[106px] shrink-1000" : "flex max-h-60 min-h-[110px] shrink-1000 flex-col table-low:min-h-[74px]"}>
       <section
         aria-label={t("solo.table.sections.stack")}
         data-testid="stack-panel"
@@ -56,11 +57,12 @@ function Entry({ entry: { name, memberIds, controller, kind, targets, targetRefs
   const { t } = useTranslation("game");
   const me = usePlayerId();
   const nameOf = useSeatNames();
+  const targetName = useTargetedName();
   const list = useNameList();
 
   const aimedAt = targets.map((target, index) => {
     const ref = targetRefs[index];
-    return "Player" in ref ? nameOf(ref.Player) : target;
+    return "Player" in ref ? targetName(ref.Player) : target;
   });
   const title = memberIds.length > 1 ? t("solo.table.pile", { name, count: memberIds.length }) : name;
   const by = [nameOf(controller.id), kind.type === "Ability" && kind.label].filter(Boolean).join(", ");

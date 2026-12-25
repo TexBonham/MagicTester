@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}}, chyba że zapłacisz jeden",
       "dontPay": "Nie płać",
       "takeEffect": "Przyjmij efekt",
-      "priorChoice": "Gracz {{id}}: {{choice}}"
+      "priorChoice": "Gracz {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "Połącz z Arcane?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} rzuca {{card}}, cel: {{targets}}",
         "youCast": "Rzucasz {{card}}",
         "youCastOn": "Rzucasz {{card}}, cel: {{targets}}",
+        "onYou": "ty",
+        "onYourself": "ty",
         "ability": "Zdolność ({{name}}): {{card}}",
         "yourAbility": "Twoja zdolność: {{card}}",
         "targets_one": "{{count}} cel",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Kliknij przeciwnika, a potem stwory, które mają go zaatakować. Kliknij liczbę na stosie kart, aby wysłać tylko część.",
         "mustAttack": "Musi atakować: {{names}}.",
         "withoutTarget": "Bez celu: {{names}}. Kliknij przeciwnika, którego mogą zaatakować.",
+        "unable": "Nie ma kogo zaatakować: {{names}}. Kliknij stwora, aby go wycofać.",
         "otherTargets": "Albo atakuj:",
         "confirmAttack": "Potwierdź atak",
         "noAttack": "Bez ataku",
@@ -1621,6 +1625,7 @@
         "revealed": "Odkryte"
       },
       "stackTargets": "{{name}}, cel: {{targets}}",
+      "youAsTarget": "ty",
       "history": {
         "yourTurn": "Twoja tura",
         "empty": "Jeszcze nic się nie wydarzyło.",

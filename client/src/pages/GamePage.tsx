@@ -26,6 +26,7 @@ import type {
   ObjectId,
   PhrasePace,
   PlayDrawPosition,
+  PlayerId,
   SayPhrasePayment,
   SerializedAbilityCost,
   AiDecisionDiagnosticReceipt,
@@ -234,6 +235,7 @@ import {
   FORMAT_DEFAULTS,
   getOpponentDisplayName,
   getPlayerDisplayName,
+  getViewName,
   playerToastKey,
   useMultiplayerStore,
   type PlayerSlot,
@@ -5421,6 +5423,12 @@ function PriorUnlessPollChoices() {
   if (!poll || (poll.payments.length === 0 && poll.declining_players.length === 0)) {
     return null;
   }
+  const priorChoice = (playerId: PlayerId, choice: string) => {
+    const name = getViewName(playerId);
+    return name === undefined
+      ? t("gamePage.unlessPayment.priorChoice", { id: playerId + 1, choice })
+      : t("gamePage.unlessPayment.priorChoiceNamed", { name, choice });
+  };
 
   return (
     <div className="mb-3 space-y-1 rounded-lg border border-white/10 bg-black/25 px-3 py-2 text-xs text-gray-300">
@@ -5434,16 +5442,13 @@ function PriorUnlessPollChoices() {
             : t("gamePage.cost.discardCard");
         return (
           <div key={`pay-${payment.player}`}>
-            {t("gamePage.unlessPayment.priorChoice", { id: payment.player + 1, choice })}
+            {priorChoice(payment.player, choice)}
           </div>
         );
       })}
       {poll.declining_players.map((playerId) => (
         <div key={`decline-${playerId}`}>
-          {t("gamePage.unlessPayment.priorChoice", {
-            id: playerId + 1,
-            choice: t("gamePage.unlessPayment.dontPay"),
-          })}
+          {priorChoice(playerId, t("gamePage.unlessPayment.dontPay"))}
         </div>
       ))}
     </div>
@@ -5659,7 +5664,7 @@ function MeldChoiceModal() {
         title={t("gamePage.meld.chooseAttackTarget")}
         options={targets.map((target, index) => {
           const label = target.type === "Player"
-            ? t("gamePage.meld.player", { id: target.data })
+            ? getViewName(target.data) ?? t("gamePage.meld.player", { id: target.data })
             : objects?.[target.data]?.name ?? t("gamePage.meld.permanent", { id: target.data });
           return { id: String(index), label };
         })}

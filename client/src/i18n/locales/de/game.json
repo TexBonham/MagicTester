@@ -1411,7 +1411,8 @@
       "titleChooseOne": "{{effect}}, sofern du nicht eines bezahlst",
       "dontPay": "Nicht bezahlen",
       "takeEffect": "Den Effekt hinnehmen",
-      "priorChoice": "Spieler {{id}}: {{choice}}"
+      "priorChoice": "Spieler {{id}}: {{choice}}",
+      "priorChoiceNamed": "{{name}}: {{choice}}"
     },
     "spliceOffer": {
       "title": "An Arkan koppeln?",
@@ -1571,6 +1572,8 @@
         "castsOn": "{{name}} wirkt {{card}} auf {{targets}}",
         "youCast": "Du wirkst {{card}}",
         "youCastOn": "Du wirkst {{card}} auf {{targets}}",
+        "onYou": "dich",
+        "onYourself": "dich",
         "ability": "Fähigkeit von {{name}}: {{card}}",
         "yourAbility": "Deine Fähigkeit: {{card}}",
         "targets_one": "{{count}} Ziel",
@@ -1597,6 +1600,7 @@
         "howToAttack": "Klicke auf einen Gegner, dann auf die Kreaturen, die ihn angreifen sollen. Klicke auf die Zahl eines Stoßes, um nur einen Teil zu schicken.",
         "mustAttack": "Muss angreifen: {{names}}.",
         "withoutTarget": "Ohne Ziel: {{names}}. Klicke auf einen Gegner, den sie angreifen können.",
+        "unable": "Kann niemanden angreifen: {{names}}. Klicke auf eine Kreatur, um sie herauszunehmen.",
         "otherTargets": "Oder angreifen:",
         "confirmAttack": "Angriff bestätigen",
         "noAttack": "Kein Angriff",
@@ -1621,6 +1625,7 @@
         "revealed": "Aufgedeckt"
       },
       "stackTargets": "{{name}}, Ziel: {{targets}}",
+      "youAsTarget": "du",
       "history": {
         "yourTurn": "Dein Zug",
         "empty": "Noch ist nichts passiert.",

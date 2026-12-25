@@ -1055,6 +1055,28 @@ describe("LoopShortcutModal", () => {
     expect(allocationRows()).toEqual(["P2 — ×2", "P3 — ×5"]);
   });
 
+  it("calls the players what the view on screen calls them, where it has names of its own", () => {
+    act(() => useMultiplayerStore.setState({ viewNames: new Map([[0, "You"], [1, "Opponent 1"], [2, "Opponent 2"]]) }));
+    seed(
+      buildRespondToShortcutWaitingFor(),
+      {},
+      respondInteraction(
+        {
+          points: [statementTargetsPoint(0, ["r0", "r1"])],
+          declared: element(7, [amt("r0", 2), amt("r1", 5)], [{ family: "life", player: 1, amount: -13 }]),
+          allocationGroup: 0,
+        },
+        [seatCandidate("r0", 1), seatCandidate("r1", 2)],
+      ),
+    );
+    render(<RespondToShortcutModal />);
+
+    expect(screen.getByText("-13 life — Opponent 1")).toBeInTheDocument();
+    expect(screen.getByText("Opponent 1 — ×2")).toBeInTheDocument();
+    expect(screen.getByText("Opponent 2 — ×5")).toBeInTheDocument();
+    act(() => useMultiplayerStore.setState({ viewNames: null }));
+  });
+
   // The degrade half: a respond window whose spec carries NO declared sequence renders the base
   // three lines unchanged and adds no declaration panel. Paired with the row above, the two are
   // a SWITCH.
