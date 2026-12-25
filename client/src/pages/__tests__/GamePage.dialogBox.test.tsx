@@ -6,7 +6,9 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { DIALOG_PROMPTS, dialogPromptState } from "../../test/fixtures/dialogPrompts.ts";
+import type { ObjectAction } from "../../adapter/types.ts";
+import { gameObjectFactory } from "../../test/factories/gameObjectFactory.ts";
+import { DIALOG_PROMPTS, dialogPromptState, type DialogPrompt } from "../../test/fixtures/dialogPrompts.ts";
 import { setWindowSize } from "../../test/helpers/windowSize.ts";
 import { GamePage } from "../GamePage.tsx";
 
@@ -75,9 +77,30 @@ function unreadable(root: Element): string[] {
 }
 
 it("reads the box's rules from the style sheet", () => {
-  expect(RAISED_SIZES).toEqual(["text-[10px]", "text-[11px]", "text-[0.62rem]", "text-[0.68rem]"]);
+  expect(RAISED_SIZES).toEqual(["text-[10px]", "text-[11px]", "text-[0.55em]", "text-[0.62rem]", "text-[0.68rem]"]);
   expect(DARKENED_FILLS).toContain("emerald-600");
 });
+
+/** The abilities of a planeswalker, each with its cost on a shield. */
+function planeswalkersAbilities(): DialogPrompt {
+  const id = 70;
+  const actions = [0, 1].map((ability_index) => ({ type: "ActivateAbility", data: { source_id: id, ability_index } })) as ObjectAction[];
+  const { waitingFor } = DIALOG_PROMPTS.find(({ name }) => name === "AbilityChoiceModal")!;
+  const planeswalker = gameObjectFactory.withId(id).named("Vivien Reid").build({
+    zone: "Battlefield",
+    abilities: [
+      { description: "Look at the top four cards of your library.", cost: { type: "Loyalty", amount: 1 } },
+      { description: "Destroy target artifact.", cost: { type: "Loyalty", amount: -3 } },
+    ] as never,
+  });
+  return {
+    name: "AbilityChoiceModal of a planeswalker", waitingFor,
+    state: { objects: { ...dialogPromptState({ waitingFor }).objects, [id]: planeswalker }, battlefield: [id] },
+    ui: { pendingAbilityChoice: { objectId: id, actions } },
+    legalActionsByObject: { [id]: actions },
+    main: /Destroy target artifact/,
+  };
+}
 
 describe("every prompt of the game page, in the table view", () => {
   let restoreWindow: () => void;
@@ -97,7 +120,7 @@ describe("every prompt of the game page, in the table view", () => {
     });
   });
 
-  it.each(DIALOG_PROMPTS.map((prompt) => [prompt.name, prompt] as const))("%s", (_name, prompt) => {
+  it.each([...DIALOG_PROMPTS, planeswalkersAbilities()].map((prompt) => [prompt.name, prompt] as const))("%s", (_name, prompt) => {
     act(() => {
       useGameStore.setState({
         gameMode: "ai",

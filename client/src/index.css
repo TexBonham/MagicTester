@@ -1524,7 +1524,7 @@ select.select-dark option {
 /* In the utilities' layer, so that a prompt's own `in-dialog-box:` classes stand. */
 @layer utilities {
   [data-dialog-surface="box"]
-    :is([class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[0.62rem]"], [class*="text-[0.68rem]"]) {
+    :is([class*="text-[10px]"], [class*="text-[11px]"], [class*="text-[0.55em]"], [class*="text-[0.62rem]"], [class*="text-[0.68rem]"]) {
     font-size: 13px;
   }
   [data-dialog-surface="box"]
