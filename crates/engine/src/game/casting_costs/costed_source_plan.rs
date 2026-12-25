@@ -153,15 +153,30 @@ impl std::iter::Sum for PlanPrice {
     }
 }
 
-/// What the mana of one activation may be spent on in a payment.
+/// What mana may be spent on in a payment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Spending {
     /// The cost itself and the costs of the sources on the way to it.
     Anything,
-    /// The cost itself, and no source on the way.
+    /// The cost itself, and not every source on the way.
     TheCostOnly,
-    /// Neither.
-    NothingHere,
+}
+
+/// One way in which an activation can take part in the plan: with the mana that may
+/// be spent like that.
+struct Use {
+    spending: Spending,
+    mana: Vec<AutoTapUnit>,
+}
+
+/// The uses of one row.
+struct Uses {
+    uses: Vec<Use>,
+    /// How many mana the row adds, for whatever use.
+    units: usize,
+    /// Some of its mana has no place in the plan, but could pay for a source on the
+    /// way (Omen Hawker's beside a Signet, for a spell).
+    more_for_a_source: bool,
 }
 
 impl CostedSourceBoard<'_> {
@@ -178,50 +193,82 @@ impl CostedSourceBoard<'_> {
         option_units_for_context(option, None, self.output_projection)
     }
 
-    /// What the mana that `option` adds may be spent on. `on_the_way` tells the
-    /// payments that the sources which cost mana ask for. `None` when this mana pays
-    /// for some of them and not for others, or its units differ: the plan has no
-    /// way to say that.
-    fn spending<'c>(
+    /// The ways to use the mana that `option` adds. `on_the_way` tells the payments that
+    /// the sources which cost mana ask for.
+    ///
+    /// CR 106.6: a restriction belongs to a unit of mana, and the units of one
+    /// activation can differ (Ancient Ziggurat beside Mirari's Wake). So a use takes
+    /// only the units that may be spent like that. Mana that pays for a source on the way
+    /// and not for the cost has no use here: the search keeps no account of who is owed
+    /// what.
+    fn uses<'c>(
         &self,
         option: &ManaSourceOption,
         on_the_way: impl Fn() -> &'c [(ObjectId, ActivationPaymentContext)],
-    ) -> Option<Spending> {
-        let of_a_unit = |restrictions: &[ManaRestriction]| {
-            if restrictions.is_empty() {
-                return Some(Spending::Anything);
-            }
+    ) -> Uses {
+        let mana = self.output(option);
+        let mut uses = Uses {
+            uses: Vec::new(),
+            units: mana.len(),
+            more_for_a_source: false,
+        };
+        let projected = super::projected_mana_output(option, self.output_projection);
+        let units = projected.map(|groups| {
+            let of_triggers = groups.triggers.iter().flat_map(|(_, units)| units);
+            groups.base.iter().chain(of_triggers)
+        });
+        let unrestricted = match units.clone() {
+            Some(mut units) => units.all(|unit| unit.restrictions.is_empty()),
+            None => option.restrictions.is_empty(),
+        };
+        if unrestricted {
+            uses.uses.push(Use {
+                spending: Spending::Anything,
+                mana,
+            });
+            return uses;
+        }
+        let restrictions: Vec<&[ManaRestriction]> = match units {
+            Some(units) => units.map(|unit| unit.restrictions.as_slice()).collect(),
+            None => vec![option.restrictions.as_slice(); mana.len()],
+        };
+        let mut for_anything = Vec::new();
+        let mut for_the_cost = Vec::new();
+        for (unit, restrictions) in mana.into_iter().zip(restrictions) {
             let allowed = |context: &PaymentContext<'_>| {
                 restrictions
                     .iter()
                     .all(|restriction| restriction.allows(context))
             };
-            let mut on_the_way = on_the_way()
+            let sources: Vec<bool> = on_the_way()
                 .iter()
                 .filter(|(source, _)| *source != option.object_id)
-                .map(|(_, context)| allowed(&context.as_payment_context()));
-            let pays_the_cost = self.payment_context.is_some_and(allowed);
-            let pays_a_source = on_the_way.next().unwrap_or(false);
-            if on_the_way.any(|pays_another| pays_another != pays_a_source) {
-                return None;
+                .map(|(_, context)| allowed(&context.as_payment_context()))
+                .collect();
+            if restrictions.is_empty() || self.payment_context.is_some_and(allowed) {
+                for_the_cost.push(unit);
+                if restrictions.is_empty()
+                    || (!sources.is_empty() && sources.iter().all(|&pays| pays))
+                {
+                    for_anything.push(unit);
+                }
+            } else {
+                uses.more_for_a_source |= sources.contains(&true);
             }
-            match (pays_the_cost, pays_a_source) {
-                (true, true) => Some(Spending::Anything),
-                (true, false) => Some(Spending::TheCostOnly),
-                (false, false) => Some(Spending::NothingHere),
-                (false, true) => None,
-            }
-        };
-        let Some(groups) = super::projected_mana_output(option, self.output_projection) else {
-            return of_a_unit(&option.restrictions);
-        };
-        let mut units = groups
-            .base
-            .iter()
-            .chain(groups.triggers.iter().flat_map(|(_, units)| units))
-            .map(|unit| of_a_unit(&unit.restrictions));
-        let first = units.next().unwrap_or(Some(Spending::Anything))?;
-        units.all(|unit| unit == Some(first)).then_some(first)
+        }
+        if for_the_cost.len() > for_anything.len() {
+            uses.uses.push(Use {
+                spending: Spending::TheCostOnly,
+                mana: for_the_cost,
+            });
+        }
+        if !for_anything.is_empty() {
+            uses.uses.push(Use {
+                spending: Spending::Anything,
+                mana: for_anything,
+            });
+        }
+        uses
     }
 
     /// The mana cost of an activation of `option`, when it can be planned: one
@@ -269,13 +316,14 @@ fn can_be_planned(cost: &ManaCost) -> bool {
 /// without such a source are complete, and count as something to beat.
 ///
 /// `None` when the ordinary choice should stand: no source costs mana, the
-/// payment is not one that can be planned here, or nothing better was found. Mana
-/// for certain payments only can be planned when it pays for the cost and no source,
-/// for both, or for neither; if it is for a source and not for the cost (Omen Hawker
-/// beside a Signet, for a spell), or for some sources only, the choice stands. A
+/// payment is not one that can be planned here, or nothing better was found. A
 /// source whose amount of mana can change (a Nykthos, Gilded Lotus) has rules of its
 /// own in the ordinary planner, which also checks how its cost is paid
 /// (`plan_all_auto_tap_rows`): a complete plan with one stands as well.
+///
+/// Mana that pays for a source and not for the cost (Omen Hawker beside a Signet, for a
+/// spell) is left out of the plan. The ordinary payment can still find it, so
+/// its choice also stands against a plan that sacrifices or hurts for want of it.
 pub(super) fn plan_through_costed_sources(
     board: &CostedSourceBoard<'_>,
     cost: &ManaCost,
@@ -301,7 +349,7 @@ fn plan_within(
     }
     let to_beat = (ordinary.covers_cost && !ordinary.to_tap.iter().any(costs_mana))
         .then(|| PlanPrice::of_rows(board.state, &ordinary.to_tap, board.paid_for));
-    let mut search = CostedSourceSearch::new(board, steps, to_beat)?;
+    let mut search = CostedSourceSearch::new(board, steps, to_beat);
     let owed = strictest_first(cost.clone());
     // The sources that the ordinary planner chose come first, in its order, and
     // stand among plans of one price. The search names the last one first.
@@ -318,7 +366,12 @@ fn plan_within(
     }
     let every_row: Vec<usize> = (0..search.rows.len()).collect();
     search.explore(&owed, &mut Vec::new(), &every_row, 0);
-    search.found
+    let ordinary_may_be_cheaper = search.mana_left_out
+        && ordinary.covers_cost
+        && search
+            .best
+            .is_some_and(|price| price.sacrifices > 0 || price.drawbacks > 0);
+    search.found.filter(|_| !ordinary_may_be_cheaper)
 }
 
 /// `cost` with the symbols that only one color pays in front: [`left_after`]
@@ -549,7 +602,7 @@ impl SourceLimits {
 }
 
 /// One way to use a source that the search itself decides on: one that costs mana,
-/// or whose mana pays the cost only.
+/// or whose mana doesn't all pay for anything.
 struct Row<'a> {
     option: &'a ManaSourceOption,
     cost: Option<&'a ManaCost>,
@@ -574,7 +627,7 @@ impl Row<'_> {
         match (self.spending, self.cost) {
             (Spending::TheCostOnly, None) => Turn::First,
             (Spending::TheCostOnly, Some(_)) => Turn::LastOfTheFirst,
-            (Spending::Anything | Spending::NothingHere, _) => Turn::Any,
+            (Spending::Anything, _) => Turn::Any,
         }
     }
 
@@ -589,7 +642,7 @@ impl Row<'_> {
     }
 }
 
-/// The rows that cost no mana and pay for anything, in the ways the ordinary
+/// The rows that cost no mana and pay for anything with all of it, in the ways the ordinary
 /// planner is asked for them.
 struct FreeRows {
     rows: Vec<ManaSourceOption>,
@@ -639,6 +692,9 @@ struct CostedSourceSearch<'a> {
     /// that plan itself.
     best: Option<PlanPrice>,
     found: Option<CostedSourcePlan>,
+    /// Whether a source has mana for another one that the plan can't use
+    /// ([`Uses::more_for_a_source`]).
+    mana_left_out: bool,
 }
 
 /// A row used, and what is left to pay of the amount owed before it.
@@ -648,13 +704,11 @@ struct Step {
 }
 
 impl<'a> CostedSourceSearch<'a> {
-    /// `None` when the mana of a source is restricted in a way that the search can't
-    /// tell apart ([`CostedSourceBoard::spending`]).
     fn new(
         board: &'a CostedSourceBoard<'a>,
         steps_left: usize,
         to_beat: Option<PlanPrice>,
-    ) -> Option<Self> {
+    ) -> Self {
         let contexts: OnceCell<Vec<(ObjectId, ActivationPaymentContext)>> = OnceCell::new();
         let on_the_way = || -> &[(ObjectId, ActivationPaymentContext)] {
             contexts.get_or_init(|| {
@@ -676,41 +730,45 @@ impl<'a> CostedSourceSearch<'a> {
         let mut limits = SourceLimits::default();
         let mut free_limits = SourceLimits::default();
         let mut for_the_cost_only = Vec::new();
+        let mut mana_left_out = false;
         for option in board.available {
             let cost = board.mana_cost(option);
             if cost.is_none() && super::mana_source_has_mana_sub_cost(board.state, option) {
                 continue;
             }
-            let spending = board.spending(option, on_the_way)?;
-            if spending == Spending::NothingHere {
-                continue;
-            }
-            let output = board.output(option);
             let price = board.price(option);
-            let mut most = ManaCount::added(&output);
-            most.mana = most.mana.saturating_sub(cost.map_or(0, least_mana));
-            let limit = SourceLimit {
-                object_id: option.object_id,
-                most,
-                price,
-            };
-            if spending == Spending::TheCostOnly {
-                for_the_cost_only.push(limit);
-            } else {
-                limits.add(&limit);
-                if cost.is_none() {
-                    free_limits.add(&limit);
-                    free.push(option.clone());
-                    continue;
+            let Uses {
+                uses,
+                units,
+                more_for_a_source,
+            } = board.uses(option, on_the_way);
+            mana_left_out |= more_for_a_source;
+            for Use { spending, mana } in uses {
+                let mut most = ManaCount::added(&mana);
+                most.mana = most.mana.saturating_sub(cost.map_or(0, least_mana));
+                let limit = SourceLimit {
+                    object_id: option.object_id,
+                    most,
+                    price,
+                };
+                if spending == Spending::TheCostOnly {
+                    for_the_cost_only.push(limit);
+                } else {
+                    limits.add(&limit);
+                    if cost.is_none() && mana.len() == units {
+                        free_limits.add(&limit);
+                        free.push(option.clone());
+                        continue;
+                    }
                 }
+                rows.push(Row {
+                    option,
+                    cost,
+                    spending,
+                    output: mana,
+                    price,
+                });
             }
-            rows.push(Row {
-                option,
-                cost,
-                spending,
-                output,
-                price,
-            });
         }
         rows.sort_by_key(Row::turn);
         let first_limits = (!for_the_cost_only.is_empty()).then(|| {
@@ -729,7 +787,7 @@ impl<'a> CostedSourceSearch<'a> {
                 source_color_capability: unit.source_could_produce_two_or_more_colors.into(),
             })
             .collect();
-        Some(Self {
+        Self {
             board,
             pool_count: ManaCount::added(&pool),
             pool,
@@ -745,7 +803,8 @@ impl<'a> CostedSourceSearch<'a> {
             seen: BTreeSet::new(),
             best: to_beat,
             found: None,
-        })
+            mana_left_out,
+        }
     }
 
     fn beats_best(&self, price: PlanPrice) -> bool {
@@ -961,8 +1020,7 @@ mod tests {
     fn steps_taken(sources: &[&str], shards: Vec<ManaCostShard>, generic: u32) -> (usize, bool) {
         let cost = ManaCost::Cost { shards, generic };
         on_a_board_with(sources, &cost, |board, _| {
-            let mut search = CostedSourceSearch::new(board, MAX_COSTED_SOURCE_PLAN_STEPS, None)
-                .expect("no restricted mana");
+            let mut search = CostedSourceSearch::new(board, MAX_COSTED_SOURCE_PLAN_STEPS, None);
             let every_row: Vec<usize> = (0..search.rows.len()).collect();
             search.explore(
                 &strictest_first(cost.clone()),
