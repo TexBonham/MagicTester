@@ -9569,6 +9569,131 @@ pub(crate) fn hypothetical_produced_mana_types(
     produced_mana_types_in_every_order(state, &event, &[], &mut HashMap::new())
 }
 
+/// The replacement effects in play that change produced mana, gathered once so
+/// that many sources can be asked about on one board: each full lookup
+/// ([`find_applicable_replacements`]) walks through every card of the game.
+pub(crate) struct ProducedManaReplacements<'a> {
+    state: &'a GameState,
+    /// The definitions on game objects, in the order of the full lookup.
+    on_objects: Vec<ReplacementId>,
+    /// Whether a floating definition is among them. Only the full lookup reads
+    /// those.
+    any_floating: bool,
+}
+
+impl<'a> ProducedManaReplacements<'a> {
+    /// `None` when no replacement effect watches mana, and when one has a
+    /// `condition`: that is the one part that could read the mana itself, so which
+    /// effects apply could not be told from the source alone
+    /// ([`produced_mana_types_applying_all`] says why).
+    ///
+    /// Reads the stores that [`produced_mana_may_be_replaced`] names. The entering
+    /// object among them has no part here: a mana production has none.
+    pub(crate) fn that_depend_on_the_source_only(state: &'a GameState) -> Option<Self> {
+        // The event's fields select no key.
+        let production = ProposedEvent::produce_mana(ObjectId(0), PlayerId(0), ManaType::Colorless);
+        let keys = replacement_event_keys_for_event(&production);
+
+        let mut on_objects = Vec::new();
+        for (index, obj, repl_def) in super::functioning_abilities::active_replacements(state)
+            .filter(|(_, _, repl_def)| keys.contains(&repl_def.event))
+        {
+            if repl_def.condition.is_some() {
+                return None;
+            }
+            on_objects.push(ReplacementId {
+                source: obj.id,
+                index: index as u64,
+            });
+        }
+        let mut any_floating = false;
+        for repl_def in state
+            .pending_damage_replacements
+            .iter()
+            .filter(|repl_def| !repl_def.is_consumed && keys.contains(&repl_def.event))
+        {
+            if repl_def.condition.is_some() {
+                return None;
+            }
+            any_floating = true;
+        }
+        (any_floating || !on_objects.is_empty()).then_some(Self {
+            state,
+            on_objects,
+            any_floating,
+        })
+    }
+
+    /// What [`find_applicable_replacements`] finds for `production`.
+    fn applicable_to(&self, production: &ProposedEvent) -> Vec<ReplacementId> {
+        if self.any_floating {
+            return find_applicable_replacements(self.state, production, replacement_registry());
+        }
+        self.on_objects
+            .iter()
+            .copied()
+            .filter(|&rid| {
+                object_replacement_candidate_applies_on_entry_board(
+                    self.state,
+                    production,
+                    replacement_registry(),
+                    rid,
+                    None,
+                    &[],
+                    None,
+                )
+            })
+            .collect()
+    }
+
+    /// CR 106.12b + CR 614.1a + CR 616.1f: the type and amount that each mana of
+    /// `mana_types`, added by one activation of `source`, has in `player`'s pool.
+    /// Read-only: what `mana_payment::produce_mana` would add, told without adding
+    /// it.
+    ///
+    /// Where the pipeline would ask the player (an optional replacement, or an
+    /// order that matters, as between Contamination and Mana Reflection),
+    /// `produce_mana` adds the mana unreplaced, and so does this.
+    pub(crate) fn mana_added(
+        &self,
+        source: ObjectId,
+        player: PlayerId,
+        mana_types: &[ManaType],
+        tap_state: crate::types::events::ManaTapState,
+    ) -> Vec<(ManaType, u32)> {
+        let Some(&first) = mana_types.first() else {
+            return Vec::new();
+        };
+        let production = ProposedEvent::produce_mana_with_context(
+            source,
+            player,
+            first,
+            tap_state.tapped_for_mana(),
+        );
+        let applicable = self.applicable_to(&production);
+        let asks_the_player = applicable
+            .iter()
+            .any(|&rid| replacement_is_optional(self.state, rid))
+            || (applicable.len() > 1
+                && replacement_ordering_is_material(self.state, &applicable, &production));
+        let modifications: Vec<_> = applicable
+            .into_iter()
+            .filter(|_| !asks_the_player)
+            .map(|rid| produce_mana_modification(self.state, rid))
+            .collect();
+        mana_types
+            .iter()
+            .map(|&mana_type| {
+                modifications
+                    .iter()
+                    .fold((mana_type, 1), |(mana_type, count), modification| {
+                        apply_mana_modification(modification.as_ref(), mana_type, count)
+                    })
+            })
+            .collect()
+    }
+}
+
 /// CR 106.7 + CR 616.1e + CR 616.1f: the union over every order in one pass,
 /// valid when no replacement watching a mana production carries a `condition`.
 ///
@@ -31122,6 +31247,131 @@ mod tests {
 
         assert_eq!(read_tapped_green(&state, land, 0).0, ManaTypeSet::EMPTY);
         assert_eq!(search_tapped_green(&state, land, 0).0, ManaTypeSet::EMPTY);
+    }
+
+    /// What [`ProducedManaReplacements::mana_added`] tells is what `produce_mana` then
+    /// adds: for one, two and mixed multipliers, a multiplier for basic lands only,
+    /// a replaced type, and an order that would ask the player.
+    #[test]
+    fn mana_is_foretold_as_it_is_then_added() {
+        use crate::game::mana_payment::produce_mana;
+        use crate::game::scenario::{GameScenario, P0};
+        use crate::game::scenario_db::GameScenarioDbExt;
+        use crate::types::events::ManaTapState;
+
+        // The replacements in play, and the green mana that one tap of a Forest
+        // and of an Elvish Mystic adds (0 where it is replaced by black).
+        for (replacements, forest_green, mystic_green) in [
+            (&["Mana Reflection"][..], 2, 2),
+            (&["Nyxbloom Ancient"], 3, 3),
+            (&["Mana Reflection", "Nyxbloom Ancient"], 6, 6),
+            (&["Mana Reflection", "Mana Reflection"], 4, 4),
+            (&["Virtue of Strength"], 3, 1),
+            (&["Virtue of Strength", "Mana Reflection"], 6, 2),
+            (&["Contamination"], 0, 1),
+            (&["Contamination", "Mana Reflection"], 1, 2),
+        ] {
+            let mut scenario = GameScenario::new();
+            let mut add = |name: &str| {
+                scenario.add_real_card(
+                    P0,
+                    name,
+                    Zone::Battlefield,
+                    crate::test_support::shared_card_db(),
+                )
+            };
+            for name in replacements {
+                add(name);
+            }
+            let sources = [add("Forest"), add("Elvish Mystic")];
+            let runner = scenario.build();
+            let state = runner.state();
+            let known = ProducedManaReplacements::that_depend_on_the_source_only(state)
+                .expect("replacements without a condition");
+            for (source, green) in sources.into_iter().zip([forest_green, mystic_green]) {
+                for tap_state in [ManaTapState::FromTap, ManaTapState::NotFromTap] {
+                    let types = [ManaType::Green, ManaType::White];
+                    let foretold = known.mana_added(source, P0, &types, tap_state);
+                    let added: Vec<(ManaType, u32)> = types
+                        .into_iter()
+                        .map(|mana_type| {
+                            let mut after = state.clone();
+                            let units = produce_mana(
+                                &mut after,
+                                source,
+                                mana_type,
+                                P0,
+                                tap_state.tapped_for_mana(),
+                                &mut Vec::new(),
+                            );
+                            (units[0].color, units.len() as u32)
+                        })
+                        .collect();
+                    assert_eq!(
+                        foretold, added,
+                        "{replacements:?}, {source:?}, {tap_state:?}"
+                    );
+                    if tap_state.tapped_for_mana() {
+                        let is_green = |(color, _): &&(ManaType, u32)| *color == ManaType::Green;
+                        assert_eq!(
+                            foretold
+                                .iter()
+                                .filter(is_green)
+                                .map(|mana| mana.1)
+                                .sum::<u32>(),
+                            green,
+                            "{replacements:?}, {source:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`ProducedManaReplacements`] finds for a production what the full lookup
+    /// finds, wherever the definitions live, and none of a consumed floating one.
+    #[test]
+    fn gathered_mana_replacements_are_those_of_the_full_lookup() {
+        use crate::types::ability::ManaModification;
+
+        let doubling = || {
+            ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+                .mana_modification(ManaModification::Multiply { factor: 2 })
+        };
+        let (two_on_a_permanent, land) =
+            forest_beside(vec![doubling(), tap_self_moved_replacement(), doubling()]);
+        let (mut emblem, _) = forest_beside(vec![doubling()]);
+        let host = emblem.objects.get_mut(&ObjectId(20)).unwrap();
+        host.zone = Zone::Command;
+        host.is_emblem = true;
+        let (mut floating, _) = forest_beside(Vec::new());
+        floating.pending_damage_replacements.push(doubling());
+        let (mut both, _) = forest_beside(vec![doubling()]);
+        both.pending_damage_replacements.push(doubling());
+
+        for (store, state, found) in [
+            ("a permanent", &two_on_a_permanent, 2),
+            ("an emblem", &emblem, 1),
+            ("the floating store", &floating, 1),
+            ("both stores", &both, 2),
+        ] {
+            let gathered = ProducedManaReplacements::that_depend_on_the_source_only(state)
+                .unwrap_or_else(|| panic!("{store}: nothing gathered"));
+            let production =
+                ProposedEvent::produce_mana_with_context(land, PlayerId(0), ManaType::Green, true);
+            let applicable = gathered.applicable_to(&production);
+            assert_eq!(applicable.len(), found, "{store}");
+            assert_eq!(
+                applicable,
+                find_applicable_replacements(state, &production, replacement_registry()),
+                "{store}"
+            );
+        }
+
+        let (mut consumed, _) = forest_beside(Vec::new());
+        consumed.pending_damage_replacements.push(doubling());
+        consumed.pending_damage_replacements[0].is_consumed = true;
+        assert!(ProducedManaReplacements::that_depend_on_the_source_only(&consumed).is_none());
     }
 
     /// A printed card that carries a `ProduceMana` replacement, by its Oracle

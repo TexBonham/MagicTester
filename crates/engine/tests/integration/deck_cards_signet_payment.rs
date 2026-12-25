@@ -10,19 +10,27 @@
 //! was in hand: white and green both counted as wanted, and white paid the
 //! Signet.
 //!
+//! What such a source costs itself is planned together with the cost it helps to
+//! pay: which sources, in which order, and what each payment on the way must
+//! leave. The plan spares what the player would rather keep (sacrificed sources,
+//! creatures, life) and then taps as few sources as possible.
+//!
 //! The cards are the real ones from the shared fixture. Every payment here is
 //! the automatic one, listed by `legal_actions` and carried out by `apply`.
 
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
 
 use engine::ai_support::legal_actions;
 use engine::database::card_db::CardDatabase;
-use engine::game::casting::{ability_pool_after_auto_tap, can_cast_object_now};
+use engine::game::casting::{ability_board_after_auto_tap, can_cast_object_now};
 use engine::game::layers::flush_layers;
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TapStateChange;
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{CastPaymentMode, GameState, PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -102,6 +110,16 @@ impl Board {
         self.runner.state().objects[&id].zone
     }
 
+    /// The mana that may pay for the first spell in hand.
+    fn mana_for_the_spell(&self) -> &'static [PaysFor] {
+        let spell = &self.runner.state().objects[&self.hand[0]];
+        if spell.card_types.core_types.contains(&CoreType::Creature) {
+            &[PaysFor::Anything, PaysFor::CreatureSpells]
+        } else {
+            &[PaysFor::Anything]
+        }
+    }
+
     fn hand_size(&self) -> usize {
         self.runner.state().players[0].hand.len()
     }
@@ -133,6 +151,21 @@ impl Board {
             })
             .expect("an offered spell can be cast")
             .waiting_for
+    }
+
+    /// Casts the Strike It Rich in hand and returns the Treasure it makes.
+    fn make_a_treasure(&mut self) -> ObjectId {
+        let red = ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]);
+        self.runner.state_mut().players[0].mana_pool.add(red);
+        let strike = *self.hand.last().expect("Strike It Rich is the last card");
+        self.cast(strike);
+        self.runner.advance_until_stack_empty();
+        let state = self.runner.state();
+        let made = state
+            .battlefield
+            .iter()
+            .find(|id| state.objects[id].name == "Treasure");
+        *made.expect("Strike It Rich makes a Treasure")
     }
 
     /// Activates one of Halo Fountain's untap abilities with automatic
@@ -420,58 +453,484 @@ fn a_replaced_output_does_not_pay_back_the_color_that_was_spent() {
     }
 }
 
-/// A mana source of the random boards. Each row is one of its mana abilities:
-/// the generic mana it costs (none or one) and the mana it adds.
-struct Source {
-    name: &'static str,
-    abilities: &'static [(usize, &'static [ManaType])],
+/// Gavony Township's `{2}{G}{W}, {T}: Put a +1/+1 counter on each creature you
+/// control.` from three Forests and a Signet: the mana that pays for the Signet
+/// is missing in the generic part, so all three Forests have to be tapped.
+#[test]
+fn the_mana_that_a_signet_costs_is_planned_for() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    for hand in ONE_CARD_OR_ALL {
+        let mut board = board(
+            db,
+            &[
+                "Gavony Township",
+                "Grizzly Bears",
+                "Forest",
+                "Forest",
+                "Forest",
+                "Selesnya Signet",
+            ],
+            hand,
+        );
+        let [township, bear, sources @ ..] = &board.battlefield.clone()[..] else {
+            unreachable!("the board was built with these permanents");
+        };
+        assert!(
+            board.offers(|action| matches!(
+                action,
+                GameAction::ActivateAbility { source_id, ability_index: 1, .. }
+                    if source_id == township
+            )),
+            "{{2}}{{G}}{{W}} is payable with {hand:?} in hand"
+        );
+        board
+            .runner
+            .act(GameAction::ActivateAbility {
+                source_id: *township,
+                ability_index: 1,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("the offered ability can be activated");
+        assert!(sources.iter().all(|&source| board.tapped(source)));
+        board.runner.advance_until_stack_empty();
+        assert_eq!(
+            board.runner.state().objects[bear].power(Reader::Outside),
+            Some(3)
+        );
+    }
 }
 
+/// Casts the card in hand with automatic payment, which has to succeed without a
+/// question, and returns the names of the mana sources used for it.
+fn sources_used<'a>(board: &mut Board, sources: &[&'a str]) -> Vec<&'a str> {
+    let spell = board.hand[0];
+    assert!(board.offers_spell(spell), "payable from {sources:?}");
+    let after = board.cast(spell);
+    assert!(
+        matches!(after, WaitingFor::Priority { .. }) && board.zone(spell) == Zone::Stack,
+        "paid from {sources:?} without asking the player: {after:?}"
+    );
+    sources
+        .iter()
+        .zip(&board.battlefield)
+        .filter(|(_, id)| {
+            // A sacrificed Treasure is gone.
+            let object = board.runner.state().objects.get(id);
+            object.is_none_or(|object| object.zone != Zone::Battlefield || object.tapped)
+        })
+        .map(|(&name, _)| name)
+        .collect()
+}
+
+/// {4} from Wastes and two Sol Rings: the land is picked first, and the second Sol
+/// Ring then makes it unnecessary. No source here costs mana.
+#[test]
+fn a_source_that_a_later_one_makes_unnecessary_stays_untapped() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let sources = ["Wastes", "Sol Ring", "Sol Ring"];
+    let mut board = board(db, &sources, &["Solemn Simulacrum"]);
+    let used = sources_used(&mut board, &sources);
+    assert_eq!(used, ["Sol Ring", "Sol Ring"]);
+}
+
+/// Payments that need the right sources in the right order, and no more of them
+/// than necessary.
+#[test]
+fn sources_that_cost_mana_are_used_in_an_order_that_works() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(&str, &[&str], usize)] = &[
+        // {G}{G}{W}: only the Simic Signet's blue mana can be spared, so it
+        // has to pay for the Selesnya Signet, not the other way round.
+        (
+            "Congregation at Dawn",
+            &["Elvish Mystic", "Selesnya Signet", "Simic Signet"],
+            3,
+        ),
+        // {G}{U}: the blue mana has to come from Mystic Gate, whose {W/U} only
+        // the Signet's white mana pays.
+        (
+            "Growth Spiral",
+            &["Mystic Gate", "Selesnya Signet", "Forest"],
+            3,
+        ),
+        // {W}{W}: the Gate is started through the Signet as well.
+        (
+            "White Knight",
+            &["Mystic Gate", "Selesnya Signet", "Forest", "Forest"],
+            3,
+        ),
+        // {3}{W}{W}, through two sources that cost mana.
+        (
+            "Serra Angel",
+            &[
+                "Selesnya Signet",
+                "Azorius Signet",
+                "Forest",
+                "Forest",
+                "Forest",
+                "Forest",
+            ],
+            5,
+        ),
+    ];
+    for &(spell, sources, needed) in rows {
+        let mut board = board(db, sources, &[spell]);
+        let used = sources_used(&mut board, sources);
+        assert_eq!(used.len(), needed, "{spell} from {sources:?} used {used:?}");
+    }
+}
+
+/// Angus Mackenzie's {G}{W}{U} from Avacyn's Pilgrim and four Signets needs the
+/// Pilgrim, one Selesnya and one Azorius Signet. The other two stay untapped.
+#[test]
+fn a_chain_of_signets_taps_no_signet_it_can_do_without() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    for hand in ONE_CARD_OR_ALL {
+        let mut board = board(
+            db,
+            &[
+                "Angus Mackenzie",
+                "Avacyn's Pilgrim",
+                "Selesnya Signet",
+                "Selesnya Signet",
+                "Azorius Signet",
+                "Azorius Signet",
+            ],
+            hand,
+        );
+        board
+            .runner
+            .act(GameAction::ActivateAbility {
+                source_id: board.battlefield[0],
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("{G}{W}{U} is payable");
+        let tapped = board.battlefield[1..]
+            .iter()
+            .filter(|&&source| board.tapped(source))
+            .count();
+        assert_eq!(tapped, 3, "with {hand:?} in hand");
+    }
+}
+
+/// A Treasure is not sacrificed, no life is paid and no creature is tapped while
+/// lands and Signets do, although each of them would save a tap.
+#[test]
+fn a_plan_spares_treasures_life_and_creatures_before_it_saves_taps() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(&str, &[&str], &[&str], i32)] = &[
+        // {W}: one tap of the first source would do, the others need two.
+        (
+            "Savannah Lions",
+            &["Avacyn's Pilgrim", "Selesnya Signet", "Forest"],
+            &["Selesnya Signet", "Forest"],
+            0,
+        ),
+        (
+            "Savannah Lions",
+            &["Brushland", "Selesnya Signet", "Forest"],
+            &["Selesnya Signet", "Forest"],
+            0,
+        ),
+        (
+            "Savannah Lions",
+            &["Treasure", "Selesnya Signet", "Forest"],
+            &["Selesnya Signet", "Forest"],
+            0,
+        ),
+        // {W}{W}: one of the first two has to help, and the Treasure is kept.
+        (
+            "White Knight",
+            &["Treasure", "Avacyn's Pilgrim", "Selesnya Signet", "Forest"],
+            &["Avacyn's Pilgrim", "Selesnya Signet", "Forest"],
+            0,
+        ),
+        (
+            "White Knight",
+            &["Treasure", "Brushland", "Selesnya Signet", "Forest"],
+            &["Brushland", "Selesnya Signet", "Forest"],
+            1,
+        ),
+        // {1}{W} without a Signet: Brushland could give {C} for the generic mana,
+        // but that is no reason to take the white mana from the Treasure.
+        (
+            "Raise the Alarm",
+            &["Treasure", "Brushland", "Forest"],
+            &["Brushland", "Forest"],
+            1,
+        ),
+        // Without the Forest the Treasure is needed in any case. Then it gives the
+        // white mana, and the other source {C} without damage.
+        (
+            "Raise the Alarm",
+            &["Treasure", "Brushland"],
+            &["Treasure", "Brushland"],
+            0,
+        ),
+        (
+            "Raise the Alarm",
+            &["Treasure", "Talisman of Unity"],
+            &["Treasure", "Talisman of Unity"],
+            0,
+        ),
+        // Nothing else is left: the Treasure is sacrificed.
+        (
+            "White Knight",
+            &["Treasure", "Selesnya Signet", "Forest"],
+            &["Treasure", "Selesnya Signet", "Forest"],
+            0,
+        ),
+    ];
+    for &(spell, sources, expected, damage) in rows {
+        assert_eq!(
+            sources_and_damage(db, spell, sources),
+            (expected.to_vec(), damage),
+            "{spell} from {sources:?}"
+        );
+    }
+}
+
+/// The sources that automatic payment uses for `spell`, in the order of
+/// `sources`, and the damage they deal. A Treasure among them comes first.
+fn sources_and_damage<'a>(
+    db: &CardDatabase,
+    spell: &str,
+    sources: &[&'a str],
+) -> (Vec<&'a str>, i32) {
+    let (treasures, cards): (Vec<&str>, Vec<&str>) =
+        sources.iter().partition(|&&name| name == "Treasure");
+    let mut board = board(db, &cards, &[spell, "Strike It Rich"]);
+    if !treasures.is_empty() {
+        let treasure = board.make_a_treasure();
+        board.battlefield.insert(0, treasure);
+    }
+    let life = board.runner.state().players[0].life;
+    let used = sources_used(&mut board, sources);
+    (used, life - board.runner.state().players[0].life)
+}
+
+/// Mana for certain payments only has its place beside a Signet, and no Treasure is
+/// sacrificed for want of it: Delighted Halfling's any color for legendary spells, Ancient
+/// Ziggurat's for creature spells, Castle Garenbrig's six {G}, which cost
+/// {2}{G}{G} themselves.
+#[test]
+fn mana_for_certain_payments_only_is_planned_beside_a_signet() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let rows: &[(&str, &[&str], &[&str])] = &[
+        // {G}{W}{U}, a legendary creature.
+        (
+            "Angus Mackenzie",
+            &[
+                "Treasure",
+                "Delighted Halfling",
+                "Forest",
+                "Selesnya Signet",
+            ],
+            &["Delighted Halfling", "Forest", "Selesnya Signet"],
+        ),
+        (
+            "Angus Mackenzie",
+            &["Treasure", "Ancient Ziggurat", "Forest", "Selesnya Signet"],
+            &["Ancient Ziggurat", "Forest", "Selesnya Signet"],
+        ),
+        // {G}{U}, an instant: the Ziggurat is no help.
+        (
+            "Growth Spiral",
+            &["Treasure", "Ancient Ziggurat", "Forest", "Simic Signet"],
+            &["Forest", "Simic Signet"],
+        ),
+        // {G}{W}. Omen Hawker's {C}{U} is for abilities only, so it pays for the
+        // Signet and not for the spell.
+        (
+            "Watchwolf",
+            &["Omen Hawker", "Selesnya Signet"],
+            &["Omen Hawker", "Selesnya Signet"],
+        ),
+        // {4}{G}{G}, a creature: the Signet helps to start the Castle.
+        (
+            "Craw Wurm",
+            &[
+                "Treasure",
+                "Forest",
+                "Forest",
+                "Forest",
+                "Castle Garenbrig",
+                "Selesnya Signet",
+            ],
+            &[
+                "Forest",
+                "Forest",
+                "Forest",
+                "Castle Garenbrig",
+                "Selesnya Signet",
+            ],
+        ),
+    ];
+    for &(spell, sources, expected) in rows {
+        assert_eq!(
+            sources_and_damage(db, spell, sources),
+            (expected.to_vec(), 0),
+            "{spell} from {sources:?}"
+        );
+    }
+}
+
+/// What a payment uses up, in the order in which the player would rather keep it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Price {
+    damage: usize,
+    creatures: usize,
+    sources: usize,
+}
+
+/// A mana source of the random boards.
+struct Source {
+    name: &'static str,
+    is_creature: bool,
+    abilities: &'static [Ability],
+}
+
+/// One of its mana abilities: the mana that pays its cost (one of `cost`, or
+/// none), the mana it adds, what that may pay for and the damage it deals to its
+/// controller.
+struct Ability {
+    cost: &'static [ManaType],
+    adds: &'static [ManaType],
+    pays_for: PaysFor,
+    damage: usize,
+}
+
+/// What mana may be spent on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaysFor {
+    Anything,
+    CreatureSpells,
+}
+
+const NO_MANA: &[ManaType] = &[];
+const ANY_MANA: &[ManaType] = &[White, Blue, Green, Colorless];
+
+const fn tap(adds: &'static [ManaType]) -> Ability {
+    paid(NO_MANA, adds)
+}
+
+const fn paid(cost: &'static [ManaType], adds: &'static [ManaType]) -> Ability {
+    Ability {
+        cost,
+        adds,
+        pays_for: PaysFor::Anything,
+        damage: 0,
+    }
+}
+
+const fn for_creature_spells(adds: &'static [ManaType]) -> Ability {
+    Ability {
+        cost: NO_MANA,
+        adds,
+        pays_for: PaysFor::CreatureSpells,
+        damage: 0,
+    }
+}
+
+const fn hurting(adds: &'static [ManaType]) -> Ability {
+    Ability {
+        cost: NO_MANA,
+        adds,
+        pays_for: PaysFor::Anything,
+        damage: 1,
+    }
+}
+
+const fn permanent(name: &'static str, abilities: &'static [Ability]) -> Source {
+    Source {
+        name,
+        is_creature: false,
+        abilities,
+    }
+}
+
+const fn creature(name: &'static str, abilities: &'static [Ability]) -> Source {
+    Source {
+        name,
+        is_creature: true,
+        abilities,
+    }
+}
+
+const PLAINS: Source = permanent("Plains", &[tap(&[White])]);
+const FOREST: Source = permanent("Forest", &[tap(&[Green])]);
+const ISLAND: Source = permanent("Island", &[tap(&[Blue])]);
+const SELESNYA_SIGNET: Source = permanent("Selesnya Signet", &[paid(ANY_MANA, &[Green, White])]);
+const AZORIUS_SIGNET: Source = permanent("Azorius Signet", &[paid(ANY_MANA, &[White, Blue])]);
+const ELVISH_MYSTIC: Source = creature("Elvish Mystic", &[tap(&[Green])]);
+/// Black and red are as good as any other color for generic mana.
+const ANCIENT_ZIGGURAT: Source = permanent(
+    "Ancient Ziggurat",
+    &[
+        for_creature_spells(&[White]),
+        for_creature_spells(&[Blue]),
+        for_creature_spells(&[Green]),
+    ],
+);
+const MYSTIC_GATE: Source = permanent(
+    "Mystic Gate",
+    &[
+        tap(&[Colorless]),
+        paid(&[White, Blue], &[White, White]),
+        paid(&[White, Blue], &[White, Blue]),
+        paid(&[White, Blue], &[Blue, Blue]),
+    ],
+);
+
 const SOURCES: &[Source] = &[
-    Source {
-        name: "Plains",
-        abilities: &[(0, &[White])],
-    },
-    Source {
-        name: "Forest",
-        abilities: &[(0, &[Green])],
-    },
-    Source {
-        name: "Island",
-        abilities: &[(0, &[Blue])],
-    },
-    Source {
-        name: "Avacyn's Pilgrim",
-        abilities: &[(0, &[White])],
-    },
-    Source {
-        name: "Elvish Mystic",
-        abilities: &[(0, &[Green])],
-    },
-    Source {
-        name: "Selesnya Signet",
-        abilities: &[(1, &[Green, White])],
-    },
-    Source {
-        name: "Azorius Signet",
-        abilities: &[(1, &[White, Blue])],
-    },
-    Source {
-        name: "Simic Signet",
-        abilities: &[(1, &[Green, Blue])],
-    },
-    Source {
-        name: "Skycloud Expanse",
-        abilities: &[(1, &[White, Blue])],
-    },
-    Source {
-        name: "Sol Ring",
-        abilities: &[(0, &[Colorless, Colorless])],
-    },
-    Source {
-        name: "Talisman of Unity",
-        abilities: &[(0, &[Colorless]), (0, &[Green]), (0, &[White])],
-    },
+    PLAINS,
+    FOREST,
+    ISLAND,
+    creature("Avacyn's Pilgrim", &[tap(&[White])]),
+    ELVISH_MYSTIC,
+    SELESNYA_SIGNET,
+    AZORIUS_SIGNET,
+    permanent("Simic Signet", &[paid(ANY_MANA, &[Green, Blue])]),
+    permanent("Skycloud Expanse", &[paid(ANY_MANA, &[White, Blue])]),
+    permanent("Sol Ring", &[tap(&[Colorless, Colorless])]),
+    permanent(
+        "Talisman of Unity",
+        &[tap(&[Colorless]), hurting(&[Green]), hurting(&[White])],
+    ),
+];
+
+/// Filter lands beside a Signet and basic lands.
+const FILTER_LANDS: &[Source] = &[
+    MYSTIC_GATE,
+    MYSTIC_GATE,
+    PLAINS,
+    ISLAND,
+    FOREST,
+    SELESNYA_SIGNET,
+];
+
+/// Mana for creature spells only, beside Signets.
+const CREATURE_MANA: &[Source] = &[
+    ANCIENT_ZIGGURAT,
+    ANCIENT_ZIGGURAT,
+    SELESNYA_SIGNET,
+    AZORIUS_SIGNET,
+    FOREST,
+    PLAINS,
+    ELVISH_MYSTIC,
 ];
 
 /// A cost of the random boards: its colored mana and its generic mana.
@@ -500,6 +959,16 @@ const BIG_SPELLS: &[(&str, Cost)] = &[
     ("Air Elemental", cost(&[Blue, Blue], 3)),
     ("Solemn Simulacrum", cost(&[], 4)),
     ("Aesi, Tyrant of Gyre Strait", cost(&[Green, Blue], 4)),
+];
+
+/// Spells for boards with mana for creature spells only: four creatures and
+/// an instant.
+const CREATURES_AND_ONE_INSTANT: &[(&str, Cost)] = &[
+    ("Angus Mackenzie", cost(&[Green, White, Blue], 0)),
+    ("White Knight", cost(&[White, White], 0)),
+    ("Grizzly Bears", cost(&[Green], 1)),
+    ("Serra Angel", cost(&[White, White], 3)),
+    ("Growth Spiral", cost(&[Green, Blue], 0)),
 ];
 
 /// Costs of abilities. From three colored mana on, the Signets need each
@@ -546,51 +1015,80 @@ fn slot(kind: ManaType) -> usize {
     }
 }
 
-/// The truth, found by trying every order of the mana abilities and every way
-/// to pay for them: can `cost` be paid from `pool` and the sources that `used`
-/// leaves?
-fn payable(
+/// The truth, found by trying every order of the mana abilities and every way to
+/// pay for them, the cheapest first: what the best payment of `cost` uses up, or
+/// `None` when `sources` can't pay it. Each mana that a source adds is
+/// multiplied by `multiplier`. `usable` is the mana that this cost may be paid
+/// with; the mana abilities on the way take [`PaysFor::Anything`] only.
+fn cheapest(
     sources: &[&Source],
     cost: &Cost,
-    used: u32,
-    pool: [usize; 6],
-    seen: &mut HashSet<(u32, [usize; 6])>,
-) -> bool {
-    if !seen.insert((used, pool)) {
-        return false;
-    }
-    let mut rest = pool;
-    let colors_paid = cost.colored.iter().all(|&color| {
-        let units = &mut rest[slot(color)];
-        let paid = *units > 0;
-        *units = units.saturating_sub(1);
-        paid
-    });
-    if colors_paid && rest.iter().sum::<usize>() >= cost.generic {
-        return true;
-    }
-    sources.iter().enumerate().any(|(i, source)| {
-        used & (1 << i) == 0
-            && source.abilities.iter().any(|(generic, added)| {
-                let paid_with: Vec<[usize; 6]> = match generic {
-                    0 => vec![pool],
-                    _ => (0..6)
-                        .filter(|&kind| pool[kind] > 0)
-                        .map(|kind| {
+    multiplier: usize,
+    usable: &[PaysFor],
+) -> Option<Price> {
+    let nothing = Price {
+        creatures: 0,
+        damage: 0,
+        sources: 0,
+    };
+    // The mana that pays for anything, then the mana with a condition.
+    let mut boards = BinaryHeap::from([Reverse((nothing, 0u32, [[0usize; 6]; 2]))]);
+    let mut seen = HashSet::new();
+    while let Some(Reverse((price, used, pool))) = boards.pop() {
+        if !seen.insert((used, pool, price.damage)) {
+            continue;
+        }
+        let [mut rest, conditional] = pool;
+        for (units, more) in rest.iter_mut().zip(conditional) {
+            *units += more;
+        }
+        let colors_paid = cost.colored.iter().all(|&color| {
+            let units = &mut rest[slot(color)];
+            let paid = *units > 0;
+            *units = units.saturating_sub(1);
+            paid
+        });
+        if colors_paid && rest.iter().sum::<usize>() >= cost.generic {
+            return Some(price);
+        }
+        let unused = |i: usize| used & (1 << i) == 0;
+        for (i, source) in sources.iter().enumerate().filter(|(i, _)| unused(*i)) {
+            // Of two equal sources it makes no difference which one is used.
+            if (0..i).any(|earlier| unused(earlier) && sources[earlier].name == source.name) {
+                continue;
+            }
+            for ability in source.abilities {
+                if !usable.contains(&ability.pays_for) {
+                    continue;
+                }
+                let pools = match ability.cost {
+                    [] => vec![pool],
+                    kinds => kinds
+                        .iter()
+                        .filter(|&&kind| pool[0][slot(kind)] > 0)
+                        .map(|&kind| {
                             let mut left = pool;
-                            left[kind] -= 1;
+                            left[0][slot(kind)] -= 1;
                             left
                         })
                         .collect(),
                 };
-                paid_with.into_iter().any(|mut left| {
-                    for &kind in *added {
-                        left[slot(kind)] += 1;
+                for mut left in pools {
+                    for &kind in ability.adds {
+                        let kept = usize::from(ability.pays_for != PaysFor::Anything);
+                        left[kept][slot(kind)] += multiplier;
                     }
-                    payable(sources, cost, used | (1 << i), left, seen)
-                })
-            })
-    })
+                    let price = Price {
+                        creatures: price.creatures + usize::from(source.is_creature),
+                        damage: price.damage + ability.damage,
+                        sources: price.sources + 1,
+                    };
+                    boards.push(Reverse((price, used | (1 << i), left)));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// The random boards, from a fixed seed.
@@ -605,13 +1103,14 @@ impl Dice {
         ((self.0 >> 33) as usize) % sides
     }
 
-    /// `smallest` sources or up to three more, one of which costs mana.
-    fn sources(&mut self, smallest: usize) -> Vec<&'static Source> {
+    /// `smallest` sources of `kinds` or up to three more, one of which costs mana.
+    fn sources(&mut self, kinds: &'static [Source], smallest: usize) -> Vec<&'static Source> {
         loop {
             let sources: Vec<_> = (0..smallest + self.roll(4))
-                .map(|_| &SOURCES[self.roll(SOURCES.len())])
+                .map(|_| &kinds[self.roll(kinds.len())])
                 .collect();
-            let costs_mana = |source: &&Source| source.abilities.iter().any(|row| row.0 > 0);
+            let costs_mana =
+                |source: &&Source| source.abilities.iter().any(|row| !row.cost.is_empty());
             if sources.iter().any(costs_mana) {
                 return sources;
             }
@@ -619,144 +1118,121 @@ impl Dice {
     }
 }
 
-/// What a refused payment lacked. Automatic payment still falls short of the
-/// truth in two ways, and the hand has no part in either.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shortfall {
-    /// Every color is there, but so much mana is missing. A payable cost lacks
-    /// one: a Signet was paid for with mana that the plan had counted for the
-    /// generic part of the cost, and no further source was tapped.
-    Mana(usize),
-    /// A color is missing. Signets are started in the order in which the plan
-    /// names them; {G}{G}{W} from an Island, a Selesnya and a Simic Signet needs
-    /// the Simic one first, because only its blue mana can be spared.
-    Color,
+/// What automatic payment uses up when it pays `cost` for an ability of the first
+/// permanent of `board` from the others, `sources`; `None` when it can't.
+fn price_for_an_ability(board: &Board, sources: &[&Source], cost: &Cost) -> Option<Price> {
+    let before = board.runner.state();
+    let (after, paid) = ability_board_after_auto_tap(
+        before,
+        P0,
+        board.battlefield[0],
+        Some(1),
+        &cost.mana_cost(),
+        &HashSet::new(),
+    );
+    paid.then(|| price_paid(board, sources, before, &after))
 }
 
-/// Pays `cost` for an ability of `source`: nothing when it is paid, otherwise
-/// what the payment lacked.
-fn pay_for_ability(state: &GameState, source: ObjectId, cost: &Cost) -> Result<(), Shortfall> {
-    let (pool, paid) = ability_pool_after_auto_tap(state, P0, source, Some(1), &cost.mana_cost());
-    if paid {
-        return Ok(());
+/// What was used up of `sources`, the last permanents of `board`.
+fn price_paid(board: &Board, sources: &[&Source], before: &GameState, after: &GameState) -> Price {
+    let first = board.battlefield.len() - sources.len();
+    let used = || {
+        sources
+            .iter()
+            .zip(&board.battlefield[first..])
+            .filter(|(_, id)| after.objects[id].tapped)
+    };
+    Price {
+        creatures: used().filter(|(source, _)| source.is_creature).count(),
+        damage: usize::try_from(before.players[0].life - after.players[0].life)
+            .expect("paying gains no life"),
+        sources: used().count(),
     }
-    let needed = |color| cost.colored.iter().filter(|&&other| other == color).count();
-    if [White, Blue, Green]
-        .into_iter()
-        .any(|color| pool.count_color(color) < needed(color))
-    {
-        return Err(Shortfall::Color);
-    }
-    Err(Shortfall::Mana(
-        cost.colored.len() + cost.generic - pool.total(),
-    ))
 }
 
-/// What automatic payment does with a cost: whether it pays that cost for an
-/// ability, and how it pays for the spell that has it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Automatic {
-    ability: Result<(), Shortfall>,
-    spell: SpellPayment,
-}
-
+/// How automatic payment pays for the spell in hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpellPayment {
-    Paid,
+    Paid(Price),
     /// The player has to finish the payment by hand.
     Window,
     Refused,
 }
 
-const PAID: Automatic = Automatic {
-    ability: Ok(()),
-    spell: SpellPayment::Paid,
-};
-
-fn automatic_payment(
-    db: &CardDatabase,
-    sources: &[&str],
-    (spell, cost): &(&str, Cost),
-    others: &[&str],
-) -> Automatic {
-    let mut board = board(
-        db,
-        &[&["Halo Fountain"][..], sources].concat(),
-        &[&[*spell][..], others].concat(),
-    );
-    let (fountain, spell) = (board.battlefield[0], board.hand[0]);
-    let state = board.runner.state();
-    let ability = pay_for_ability(state, fountain, cost);
-    let spell = if !can_cast_object_now(state, P0, spell) {
-        SpellPayment::Refused
-    } else {
-        match board.cast(spell) {
-            WaitingFor::Priority { .. } if board.zone(spell) == Zone::Stack => SpellPayment::Paid,
-            WaitingFor::ManaPayment { .. } => SpellPayment::Window,
-            other => panic!("a cast from {sources:?} stopped at {other:?}"),
+fn price_for_the_spell(board: &mut Board, sources: &[&Source]) -> SpellPayment {
+    let spell = board.hand[0];
+    let before = board.runner.state().clone();
+    if !can_cast_object_now(&before, P0, spell) {
+        return SpellPayment::Refused;
+    }
+    match board.cast(spell) {
+        WaitingFor::Priority { .. } if board.zone(spell) == Zone::Stack => {
+            SpellPayment::Paid(price_paid(board, sources, &before, board.runner.state()))
         }
-    };
-    Automatic { ability, spell }
+        WaitingFor::ManaPayment { .. } => SpellPayment::Window,
+        other => panic!("the cast stopped at {other:?}"),
+    }
 }
 
-/// Random boards, each compared with the truth of [`payable`]: once with the
-/// spell alone in hand, once with a card of every color beside it. The spells
-/// ask for two colored mana at most, and only costs with generic mana are
-/// refused, `short_of_generic` of them on these boards.
+/// Random boards, each compared with the truth of [`cheapest`], once with the
+/// spell alone in hand and once with a card of every color beside it: whether the
+/// spell's cost can be paid, for the spell and for an ability, and what the payment
+/// uses up.
 #[test]
 fn automatic_payment_agrees_with_trying_every_order_on_random_boards() {
     let Some(db) = shared_card_db() else {
         return;
     };
     let mut dice = Dice(1);
-    for (smallest, spells, boards, short_of_generic) in
-        [(2, SMALL_SPELLS, 60, 0), (5, BIG_SPELLS, 40, 11)]
-    {
-        let (mut payable_costs, mut unpayable_costs) = (0, 0);
-        let (mut refused_for_the_hand, mut refused) = (Vec::new(), Vec::new());
+    let (mut payable, mut unpayable) = (0, 0);
+    let mut wrong = Vec::new();
+    for (kinds, smallest, spells, boards, multiplier) in [
+        (SOURCES, 2, SMALL_SPELLS, 60, None),
+        (SOURCES, 5, BIG_SPELLS, 40, None),
+        (FILTER_LANDS, 3, SMALL_SPELLS, 12, None),
+        (SOURCES, 2, BIG_SPELLS, 8, Some("Mana Reflection")),
+        (CREATURE_MANA, 3, CREATURES_AND_ONE_INSTANT, 20, None),
+    ] {
         for _ in 0..boards {
-            let sources = dice.sources(smallest);
+            let sources = dice.sources(kinds, smallest);
             let names: Vec<_> = sources.iter().map(|source| source.name).collect();
-            for spell in spells {
-                let [alone, beside_others] = [&[][..], HAND_OF_EVERY_COLOR]
-                    .map(|others| automatic_payment(db, &names, spell, others));
-                if !payable(&sources, &spell.1, 0, [0; 6], &mut HashSet::new()) {
-                    unpayable_costs += 1;
-                    for payment in [alone, beside_others] {
-                        assert!(
-                            payment.ability.is_err() && payment.spell == SpellPayment::Refused,
-                            "{} can't be paid from {names:?}",
-                            spell.0
-                        );
-                    }
-                    continue;
+            let field: Vec<_> = std::iter::once("Halo Fountain")
+                .chain(multiplier)
+                .chain(names.iter().copied())
+                .collect();
+            for (spell, cost) in spells {
+                let boards = [&[][..], HAND_OF_EVERY_COLOR]
+                    .map(|others| board(db, &field, &[&[*spell][..], others].concat()));
+                let [for_an_ability, for_the_spell] =
+                    [&[PaysFor::Anything][..], boards[0].mana_for_the_spell()].map(|usable| {
+                        let multiplier = 1 + usize::from(multiplier.is_some());
+                        cheapest(&sources, cost, multiplier, usable)
+                    });
+                match for_the_spell {
+                    Some(_) => payable += 1,
+                    None => unpayable += 1,
                 }
-                payable_costs += 1;
-                if alone != PAID {
-                    refused.push((spell.0, names.clone(), alone));
-                } else if beside_others != PAID {
-                    refused_for_the_hand.push((spell.0, names.clone(), beside_others));
+                let expected = for_the_spell.map_or(SpellPayment::Refused, SpellPayment::Paid);
+                for mut board in boards {
+                    let ability = price_for_an_ability(&board, &sources, cost);
+                    let cast = price_for_the_spell(&mut board, &sources);
+                    if (ability, cast) != (for_an_ability, expected) {
+                        let best = (for_an_ability, for_the_spell);
+                        wrong.push((*spell, field.clone(), best, ability, cast));
+                    }
                 }
             }
         }
-        assert!(
-            payable_costs > 50 && unpayable_costs > 10,
-            "the boards show both answers: {payable_costs} payable, {unpayable_costs} not"
-        );
-        assert!(
-            refused_for_the_hand.is_empty(),
-            "of {payable_costs} payable costs, refused only because of the hand: \
-             {refused_for_the_hand:#?}"
-        );
-        assert!(
-            refused.len() <= short_of_generic
-                && refused
-                    .iter()
-                    .all(|(.., payment)| payment.ability == Err(Shortfall::Mana(1))),
-            "of {payable_costs} payable costs, {} refused: {refused:#?}",
-            refused.len()
-        );
     }
+    assert!(
+        payable > 100 && unpayable > 40,
+        "the boards show both answers: {payable} payable, {unpayable} not"
+    );
+    assert!(
+        wrong.is_empty(),
+        "of {payable} payable costs, the spell, the board, the best payments for an ability and \
+         for the spell, and those that were made: {wrong:#?}"
+    );
 }
 
 /// The same for abilities, with up to four colored mana and with one color in
@@ -768,57 +1244,37 @@ fn no_hand_decides_whether_an_ability_can_be_paid() {
         return;
     };
     let mut dice = Dice(2);
-    let (mut payable_costs, mut unpayable_costs) = (0, 0);
-    let (mut hand_decides, mut refused) = (Vec::new(), Vec::new());
-    for _ in 0..80 {
-        let sources = dice.sources(3);
-        let names: Vec<_> = sources.iter().map(|source| source.name).collect();
-        let battlefield = [&["Halo Fountain"][..], &names].concat();
-        let boards = ONE_CARD_OR_ALL.map(|hand| board(db, &battlefield, hand));
-        for cost in ABILITY_COSTS {
-            let payments = boards
-                .each_ref()
-                .map(|board| pay_for_ability(board.runner.state(), board.battlefield[0], cost));
-            let label = || format!("{:?} and {}", cost.colored, cost.generic);
-            if !payable(&sources, cost, 0, [0; 6], &mut HashSet::new()) {
-                unpayable_costs += 1;
-                assert!(
-                    payments.iter().all(Result::is_err),
-                    "{} can't be paid from {names:?}: {payments:?}",
-                    label()
-                );
-                continue;
-            }
-            payable_costs += 1;
-            if payments.iter().any(|payment| *payment != payments[0]) {
-                hand_decides.push((label(), names.clone(), payments));
-            } else if let Err(shortfall) = payments[0] {
-                refused.push((label(), names.clone(), shortfall));
+    let (mut payable, mut unpayable) = (0, 0);
+    let mut wrong = Vec::new();
+    for (kinds, boards) in [(SOURCES, 80), (FILTER_LANDS, 20)] {
+        for _ in 0..boards {
+            let sources = dice.sources(kinds, 3);
+            let names: Vec<_> = sources.iter().map(|source| source.name).collect();
+            let battlefield = [&["Halo Fountain"][..], &names].concat();
+            let boards = ONE_CARD_OR_ALL.map(|hand| board(db, &battlefield, hand));
+            for cost in ABILITY_COSTS {
+                let best = cheapest(&sources, cost, 1, &[PaysFor::Anything]);
+                match best {
+                    Some(_) => payable += 1,
+                    None => unpayable += 1,
+                }
+                let payments = boards
+                    .each_ref()
+                    .map(|board| price_for_an_ability(board, &sources, cost));
+                if payments.iter().any(|payment| *payment != best) {
+                    let label = format!("{:?} and {}", cost.colored, cost.generic);
+                    wrong.push((label, names.clone(), best, payments));
+                }
             }
         }
     }
     assert!(
-        payable_costs > 200 && unpayable_costs > 100,
-        "the boards show both answers: {payable_costs} payable, {unpayable_costs} not"
+        payable > 300 && unpayable > 100,
+        "the boards show both answers: {payable} payable, {unpayable} not"
     );
     assert!(
-        hand_decides.is_empty(),
-        "of {payable_costs} payable costs, {} where the hand decides, in the order \
-         {ONE_CARD_OR_ALL:?}: {hand_decides:#?}",
-        hand_decides.len()
-    );
-    // How many of these boards fall short, and how.
-    let (one_mana, a_color) = (24, 1);
-    let refused_for = |wanted| refused.iter().filter(|refusal| refusal.2 == wanted).count();
-    let (short_of_one_mana, short_of_a_color) = (
-        refused_for(Shortfall::Mana(1)),
-        refused_for(Shortfall::Color),
-    );
-    assert!(
-        short_of_one_mana <= one_mana
-            && short_of_a_color <= a_color
-            && short_of_one_mana + short_of_a_color == refused.len(),
-        "of {payable_costs} payable costs, {short_of_one_mana} one mana short and \
-         {short_of_a_color} short of a color: {refused:#?}"
+        wrong.is_empty(),
+        "of {payable} payable costs, the cost, the board, the best payment and the ones made with \
+         {ONE_CARD_OR_ALL:?} in hand: {wrong:#?}"
     );
 }

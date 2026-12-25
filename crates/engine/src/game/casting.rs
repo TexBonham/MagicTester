@@ -29589,7 +29589,7 @@ fn ability_mana_payment_board_after_auto_tap(
 
 /// The board on which automatic payment has tapped for an activated ability's
 /// `cost`, and whether the pool then pays that cost.
-fn ability_board_after_auto_tap(
+pub fn ability_board_after_auto_tap(
     state: &GameState,
     player: PlayerId,
     source_id: ObjectId,
@@ -29614,28 +29614,6 @@ fn ability_board_after_auto_tap(
         excluded_sources,
     );
     (simulated, payable)
-}
-
-/// The pool that automatic payment gathers for an activated ability's `cost`,
-/// and whether it pays the cost: lets a test say what a refused payment lacked.
-#[cfg(feature = "test-support")]
-pub fn ability_pool_after_auto_tap(
-    state: &GameState,
-    player: PlayerId,
-    source_id: ObjectId,
-    ability_index: Option<usize>,
-    cost: &crate::types::mana::ManaCost,
-) -> (crate::types::mana::ManaPool, bool) {
-    let (board, payable) = ability_board_after_auto_tap(
-        state,
-        player,
-        source_id,
-        ability_index,
-        cost,
-        &HashSet::new(),
-    );
-    let pool = &board.players[player.0 as usize].mana_pool;
-    (pool.clone(), payable)
 }
 
 pub fn can_pay_ability_mana_cost_after_auto_tap_excluding(
@@ -29686,13 +29664,18 @@ pub(crate) enum PausedManaPayment {
 /// CR 118.1 + CR 605.3a: Each battlefield permanent's
 /// [`super::mana_sources::effect_payment_mana_capacity`] for a resolution-time
 /// effect payment, keeping only permanents that can contribute mana.
-fn effect_payment_permanent_capacities(state: &GameState, payer: PlayerId) -> Vec<u32> {
+fn effect_payment_permanent_capacities(
+    state: &GameState,
+    payer: PlayerId,
+) -> impl Iterator<Item = (ObjectId, u32)> + '_ {
     state
         .battlefield
         .iter()
-        .map(|&id| super::mana_sources::effect_payment_mana_capacity(state, id, payer))
-        .filter(|&capacity| capacity > 0)
-        .collect()
+        .map(move |&id| {
+            let capacity = super::mana_sources::effect_payment_mana_capacity(state, id, payer);
+            (id, capacity)
+        })
+        .filter(|&(_, capacity)| capacity > 0)
 }
 
 /// CR 106.4: Total mana floating in `payer`'s pool, saturated to `u32`.
@@ -29716,7 +29699,7 @@ fn effect_payment_pool_total(state: &GameState, payer: PlayerId) -> u32 {
 /// [`can_pay_effect_mana_cost_after_auto_tap`]. Sums saturate.
 pub(super) fn effect_payment_mana_ceiling(state: &GameState, payer: PlayerId) -> u32 {
     effect_payment_permanent_capacities(state, payer)
-        .into_iter()
+        .map(|(_, capacity)| capacity)
         .fold(effect_payment_pool_total(state, payer), u32::saturating_add)
 }
 
@@ -29979,10 +29962,11 @@ pub(super) fn activate_mana_source_first(
 /// largest `n` such that `cost_at(n)` is payable from the resulting pool, plus
 /// one per choice-owing echo firing.
 ///
-/// The probe asks for `pool_total + sum of max(2, capacity)` units, so the pool
-/// the planner subtracts first never leaves it with fewer than the
-/// source-derived residual: at least one shard per capacity-positive permanent
-/// after the two-shard combination rows (Rugged Prairie, Arena of Glory). The
+/// The probe asks for `pool_total + sum of max(2, capacity)` units, each source's
+/// share multiplied as its mana will be, so the pool the planner subtracts first
+/// never leaves it with fewer than the source-derived residual: at least one
+/// shard per capacity-positive permanent after the two-shard combination rows
+/// (Rugged Prairie, Arena of Glory). The
 /// width is not capped: a cap would undercount multiplier boards wider than the
 /// cap (Nyxbloom Ancient over hundreds of lands). The probe costs one planner
 /// pass at up to twice the capacity width (each 1-capacity source counts 2),
@@ -30003,9 +29987,27 @@ pub(super) fn effect_payment_simulated_ceiling(
     source_id: ObjectId,
     cost_at: impl Fn(u32) -> Option<crate::types::mana::ManaCost>,
 ) -> Option<u32> {
+    // CR 106.12b: the planner counts multiplied mana, so the probe asks for it too.
+    // Otherwise three Mountains beside Nyxbloom Ancient would look like two.
+    let replacements =
+        super::replacement::ProducedManaReplacements::that_depend_on_the_source_only(state);
+    let multiplier = |id: ObjectId| {
+        let added = replacements.as_ref().map(|replacements| {
+            replacements.mana_added(
+                id,
+                payer,
+                &[crate::types::mana::ManaType::Colorless],
+                crate::types::events::ManaTapState::FromTap,
+            )
+        });
+        added
+            .and_then(|added| added.first().map(|&(_, count)| count.max(1)))
+            .unwrap_or(1)
+    };
     let source_width = effect_payment_permanent_capacities(state, payer)
-        .into_iter()
-        .fold(0u32, |acc, capacity| acc.saturating_add(capacity.max(2)));
+        .fold(0u32, |acc, (id, capacity)| {
+            acc.saturating_add(capacity.max(2).saturating_mul(multiplier(id)))
+        });
     let probe_units = effect_payment_pool_total(state, payer).saturating_add(source_width);
     let probe_cost = cost_at(probe_units)?;
 

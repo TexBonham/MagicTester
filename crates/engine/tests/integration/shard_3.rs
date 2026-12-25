@@ -30,6 +30,7 @@ mod debug_modify_pt_counters;
 mod deck_cards_gates_and_warnings;
 mod deck_cards_its_controller;
 mod deck_cards_looks;
+mod deck_cards_mana_multipliers;
 mod deck_cards_signet_payment;
 mod deck_pool_projection;
 mod declare_attackers_end_combat_pairing;

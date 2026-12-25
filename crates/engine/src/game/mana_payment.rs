@@ -51,6 +51,41 @@ impl OuterCostColors {
         }
     }
 
+    /// The needs while `spent` mana of `pool` pay for a mana ability after which the
+    /// pool must still be able to pay `left`: of each color as much as `left` can't
+    /// do without. Nothing else has to be counted, because `left` already leaves
+    /// out all mana that is still to come.
+    pub(super) fn leaving(
+        pool: &ManaPool,
+        left: &ManaCost,
+        spent: usize,
+        context: Option<&PaymentContext<'_>>,
+    ) -> Self {
+        let needed = std::array::from_fn(|i| {
+            let color = ManaType::ALL[i];
+            let count = pool.count_color(color);
+            let pays_without = |spare: usize| {
+                let mut to_drop = spare;
+                let rest = pool.units().filter(|unit| {
+                    let dropped = to_drop > 0 && unit.color == color;
+                    to_drop -= usize::from(dropped);
+                    !dropped
+                });
+                can_pay_for_spell(
+                    &ManaPool::from_units(rest),
+                    left,
+                    context,
+                    crate::types::mana::CostPermissionContext::default(),
+                )
+            };
+            let spare = (1..=spent.min(count))
+                .take_while(|&spare| pays_without(spare))
+                .count();
+            u32::try_from(count - spare).unwrap_or(u32::MAX)
+        });
+        Self::all_lost(needed)
+    }
+
     /// The needs while one mana ability of a plan is paid for: those of the cost
     /// that the plan pays (`cost`) and those of the costs which that one is itself
     /// on the way to (`enclosing`). A Signet that pays for a Signet must keep the
@@ -5641,6 +5676,50 @@ mod tests {
         assert_eq!(dimir.needed, white_blue([2, 1]));
         assert_eq!(dimir.beyond_own_output, white_blue([2, 0]));
         assert_eq!(dimir.beyond_planned_output, white_blue([1, 0]));
+    }
+
+    /// What a pool can spare while something is left to pay, with a hybrid symbol
+    /// among it: `{W/U}` and `{G}` from {W}, {U} and {G} can spare white or blue,
+    /// but not green, although each of the three is there just once.
+    #[test]
+    fn a_payment_on_the_way_spares_what_is_left_to_pay() {
+        use ManaType::{Blue, Green, White};
+        let left = |shards: &[ManaCostShard], generic| ManaCost::Cost {
+            shards: shards.to_vec(),
+            generic,
+        };
+        let hybrid = [ManaCostShard::WhiteBlue, ManaCostShard::Green];
+        // The pool, what is left to pay, how much is spent before that, and how much
+        // white, blue and green has to stay.
+        let rows = [
+            (vec![White, Blue, Green], left(&hybrid, 0), 1, [0, 0, 1]),
+            (
+                vec![White, Green],
+                left(&[ManaCostShard::White], 0),
+                1,
+                [1, 0, 0],
+            ),
+            (vec![Green, Green], left(&[], 1), 1, [0, 0, 1]),
+            (vec![Green, Green], left(&[], 0), 2, [0, 0, 0]),
+            (
+                vec![White, White, White, Blue],
+                left(&[ManaCostShard::White], 1),
+                2,
+                [1, 0, 0],
+            ),
+        ];
+        for (colors, left, spent, stays) in rows {
+            let pool: ManaPool = colors
+                .iter()
+                .map(|&color| ManaUnit::new(color, ObjectId(0), false, Vec::new()))
+                .collect();
+            let [white, blue, green] = stays;
+            assert_eq!(
+                OuterCostColors::leaving(&pool, &left, spent, None),
+                OuterCostColors::all_lost([white, blue, 0, 0, green]),
+                "{colors:?} with {left:?} left"
+            );
+        }
     }
 
     fn while_activating_for_test(
