@@ -6,6 +6,7 @@ import type {
   StackDisplayGroup,
   StackEntry,
   StackEntryDisplay,
+  StackPaidFactView,
   TargetRef,
 } from "../../adapter/types.ts";
 import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
@@ -38,13 +39,19 @@ export interface DisplayStackEntry {
   targets: readonly string[];
   /** The same targets, one for one, for a view with names of its own for the players. */
   targetRefs: readonly TargetRef[];
-  /** What was chosen and paid for a spell: "X=4", "kicked". Not how much mana, which nobody can answer to. */
+  /** What was chosen and paid for a spell, as far as it matters to an answer (`TOLD`): "X=4", "kicked". */
   paid: readonly string[];
   /** The modes that were chosen for a spell, in the card's words. */
   modes: readonly string[];
   /** What to send as `ChooseTarget`'s object while this player may choose this line, else `null`. */
   choice: ObjectId | null;
 }
+
+/**
+ * What a line says of the choices and payments for a spell. The mana and its colors would stand on nearly every
+ * spell, and `CastVariant` can be a text of the engine's own.
+ */
+const TOLD: ReadonlySet<StackPaidFactView["type"]> = new Set(["XValue", "Kicked", "AdditionalCostPaid", "Convoked"] as const);
 
 const EMPTY_STACK: StackEntry[] = [];
 const EMPTY_GROUPS: StackDisplayGroup[] = [];
@@ -87,7 +94,7 @@ export function useDisplayStack(): DisplayStackEntry[] {
       },
       targets: stackTargetLabels(details, playerId),
       targetRefs: details?.targets?.map(({ target }) => target) ?? [],
-      paid: details?.paid?.filter(({ type }) => type !== "ManaSpent").map((fact) => formatPaidFact(fact, t)) ?? [],
+      paid: details?.paid?.filter(({ type }) => TOLD.has(type)).map((fact) => formatPaidFact(fact, t)) ?? [],
       modes: entry.kind.type === "Spell" ? details?.selected_mode_labels ?? [] : [],
       choice: canAct && choiceIds.has(choiceObjectId) ? choiceObjectId : null,
     };

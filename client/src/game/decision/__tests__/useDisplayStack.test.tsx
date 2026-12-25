@@ -120,19 +120,21 @@ describe("useDisplayStack", () => {
     expect(entry.controller).toBe(2);
   });
 
-  it("says what was chosen and paid for a spell, but not how much mana", () => {
+  it("says what was chosen and paid for a spell, but nothing of the mana, and no text of the engine's own", () => {
     const [entry] = showStack([buildStackEntry({ id: 21, source_id: 201, controller: 1 })], {
       details: { "21": {
         source_name: "Inscription of Abundance", kind_label: "Spell",
         paid: [
           { type: "XValue", data: { value: 4 } }, { type: "ManaSpent", data: { amount: 8 } },
+          { type: "ColorsSpent", data: { distinct: 2 } },
           { type: "Kicked", data: { count: 1 } }, { type: "AdditionalCostPaid" },
+          { type: "CastVariant", data: { variant: "GraveyardPermission { source: ObjectId(7) }" } }, { type: "Convoked", data: { count: 3 } },
         ],
         selected_mode_labels: ["Put two +1/+1 counters on target creature.", "Target player gains X life."],
       } },
     }).current;
 
-    expect(entry.paid).toEqual(["X=4", "kicked", "extra cost"]);
+    expect(entry.paid).toEqual(["X=4", "kicked", "extra cost", "convoked ×3"]);
     expect(entry.modes).toEqual(["Put two +1/+1 counters on target creature.", "Target player gains X life."]);
   });
 
