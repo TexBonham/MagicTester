@@ -3,8 +3,8 @@
 Consolidated from 50 per-batch clustering passes over the whole card database. Synonymous per-batch clusters were merged into canonical root causes, their card lists unioned and deduped, and ranked by total card appearances (largest first).
 
 - **Canonical root causes:** 29 (numbered 1–31; 22 and 29 have no entries)
-- **Distinct cards implicated:** 4306
-- **Total card appearances across root causes:** 4337 (a card may appear under more than one root cause when it exhibits multiple distinct misparses)
+- **Distinct cards implicated:** 4305
+- **Total card appearances across root causes:** 4336 (a card may appear under more than one root cause when it exhibits multiple distinct misparses)
 
 > **Staleness warning.** This list is pruned one card at a time and has not been
 > regenerated from current parser state. A measurement at `bd1f78ed0` (#8907)
@@ -54,10 +54,9 @@ Devour counters belong only to that entrant's event, never the next copy's batch
 
 The per-player target announcement covers the initial instruction of Demonic Junker,
 The Curse of Fenric chapter I, Unexplained Absence, and Vault 13 chapter I.
-Their other instructions still have separate gaps:
+The other instructions of all but The Curse of Fenric still have separate gaps:
 
 - Demonic Junker’s condition needs to identify a creature the triggered ability's controller controlled when this instruction destroyed it.
-- The Curse of Fenric must create each Mutant token for the former controller of the corresponding destroyed creature.
 - Unexplained Absence’s per-permanent cloak clause remains unrecognized.
 - Vault 13: Dweller’s Journey chapter III needs to return exactly two cards exiled with the Saga
   and put the remaining exiled cards on the bottom of their owners’ libraries. The current parse
@@ -91,7 +90,7 @@ per-player target announcement.
 | 18 | Subtype / type-change modification malformed or dropped | 74 | oracle_util.rs SUBTYPES + parse_enchanted_is_type — register subtypes and emit full type-change set |
 | 20 | Damage subject/recipient set incomplete | 67 | Effect::DealDamage handling — capture all damage subjects/recipients per CR 120 |
 | 19 | Perpetual (Alchemy) duration mis-mapped to UntilEndOfTurn | 55 | oracle_nom/duration.rs — add Perpetual duration combinator branch |
-| 21 | Token entry flags / keyword / attachment clause dropped | 50 | oracle parser token-description handling — preserve attacking/tapped flags, keyword grants, attach target |
+| 21 | Token entry flags / keyword / attachment clause dropped | 49 | oracle parser token-description handling — preserve attacking/tapped flags, keyword grants, attach target |
 | 23 | Effect modeled with structurally wrong variant / ability class | 46 | add-engine-effect: select the correct Effect/ability variant for the clause class |
 | 24 | Variable X / where-X count unbound (sentinel or unresolved Variable) | 30 | oracle_cost.rs / oracle_quantity.rs — allow QuantityExpr in count fields and bind trailing 'where X is' clauses |
 | 25 | Wrong / dropped effect duration | 16 | oracle_nom/duration.rs — add until-event / two-turn / permanent duration variants |
@@ -101,7 +100,7 @@ per-player target announcement.
 | 30 | Token/named-card name corrupted by normalization or overrun | 5 | oracle_util.rs SELF_REF normalization + Named-filter parsing — guard literal 'named X' spans |
 | 31 | Other / uncategorized misparse | 4 | manual triage |
 
-> The top **5** root causes cover 2294/4337 ≈ 52.9% of all misparse appearances; the top 10 cover 3235/4337 ≈ 74.6%. Fix these first. Row order is the original ranking; counts have since shifted as cards were fixed.
+> The top **5** root causes cover 2294/4336 ≈ 52.9% of all misparse appearances; the top 10 cover 3235/4336 ≈ 74.6%. Fix these first. Row order is the original ranking; counts have since shifted as cards were fixed.
 
 ## Full card lists per root cause
 
@@ -4504,7 +4503,7 @@ are outside the detector's class.
 
 </details>
 
-### 21. Token entry flags / keyword / attachment clause dropped  (50 cards)
+### 21. Token entry flags / keyword / attachment clause dropped  (49 cards)
 
 **Signature.** Token creation drops tapped/enters_attacking flags, a 'with <keyword>' grant, color/name, or an attach-to-target clause (terminator misses a trailing relative phrase).
 
@@ -4526,7 +4525,6 @@ are outside the detector's class.
 - Elemental Mastery
 - Fires of Victory
 - Flash
-- From the Ashes
 - Godsire
 - Goldmeadow Lookout
 - Ignacio of Myra's Marvels

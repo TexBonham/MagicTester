@@ -5605,8 +5605,9 @@ pub(crate) fn commander_mana_value_candidates(
     ids
 }
 
-/// Count a publication's members using its own recorded causes and departures.
-fn filtered_tracked_set_size(
+/// A publication's members that a filtered count takes, in the set's order,
+/// using its own recorded causes and departures.
+fn filtered_tracked_set_members(
     state: &GameState,
     set_id: crate::types::identifiers::TrackedSetId,
     ids: &[ObjectId],
@@ -5614,19 +5615,19 @@ fn filtered_tracked_set_size(
     caused_by: Option<ThisWayCause>,
     destination: Option<Zone>,
     filter_ctx: &FilterContext<'_>,
-) -> i32 {
+) -> Vec<ObjectId> {
     // MED1: `QuantityRef` deserialization is derived, so this peer
     // of the `TrackedSet` member filter has no decode gate — the
     // parser builds only selected-free shapes, and this fail-closed
     // skip covers hand-built in-memory values. Its zero must never
     // count as support.
     if crate::types::ability::member_filter_has_unsupported_selected_ref(filter) {
-        return 0;
+        return Vec::new();
     }
     let counts_cards = filter_names_cards(filter);
-    let count = ids
-        .iter()
-        .filter(|&&oid| {
+    ids.iter()
+        .copied()
+        .filter(|&oid| {
             // CR 730.2 + CR 730.3: a merged permanent is one permanent, so
             // permanent/object-noun counts collapse its absorbed components
             // (they carry `split_from_merge_survivor`) and count the survivor
@@ -5719,8 +5720,69 @@ fn filtered_tracked_set_size(
                 .is_none_or(|zone| state.objects.get(&oid).is_some_and(|obj| obj.zone == zone));
             cause_ok && matches_filter && destination_ok
         })
-        .count();
-    usize_to_i32_saturating(count)
+        .collect()
+}
+
+/// CR 608.2c + CR 400.7: the members of the most recent tracked set that "each
+/// [filter] [cause] this way" names, in the set's order. Shared by the count of
+/// `QuantityRef::FilteredTrackedSetSize` and the loop that acts for each counted
+/// member ([`counted_tracked_set_members`]). Settled discards are counted from
+/// their own record instead (`settled_discards_this_way`).
+// CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
+// instruction published" — the ordering argument is written once, on
+// `effects::publish_tracked_set`. Deliberately not routed through
+// `targeting::resolve_tracked_set_id`: that authority SKIPS empty sets, and
+// under mode scoping not skipping is the correct semantics here.
+fn latest_filtered_tracked_set_members(
+    state: &GameState,
+    filter: &TargetFilter,
+    caused_by: Option<ThisWayCause>,
+    destination: Option<Zone>,
+    filter_ctx: &FilterContext<'_>,
+) -> Vec<ObjectId> {
+    let scoped_ids = if caused_by.is_none() && destination.is_none() {
+        filter_ctx.scoped_iteration_player.and_then(|player| {
+            state
+                .scoped_reveal_sets
+                .get(&player)
+                .filter(|(generation, _)| *generation == state.tracked_set_publication_generation)
+                .map(|(_, ids)| ids.as_slice())
+        })
+    } else {
+        None
+    };
+    #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+    let Some((set_id, members)) = state.tracked_object_sets.iter().max_by_key(|(id, _)| id.0) else {
+        return Vec::new();
+    };
+    filtered_tracked_set_members(
+        state,
+        *set_id,
+        scoped_ids.unwrap_or(members.as_slice()),
+        filter,
+        caused_by,
+        destination,
+        filter_ctx,
+    )
+}
+
+/// CR 608.2c: the objects that `ability`'s "for each [filter] [cause] this way"
+/// counts, for a loop whose instruction names the object it runs for ("its
+/// controller", "it"). The same population as the count of the same quantity.
+pub(crate) fn counted_tracked_set_members(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    caused_by: Option<ThisWayCause>,
+    destination: Option<Zone>,
+) -> Vec<ObjectId> {
+    let mut filter_ctx = FilterContext::from_ability_with_controller(
+        ability,
+        ability.original_controller.unwrap_or(ability.controller),
+    )
+    .for_quantity_population();
+    filter_ctx.scoped_iteration_player = ability.scoped_player;
+    latest_filtered_tracked_set_members(state, filter, caused_by, destination, &filter_ctx)
 }
 
 /// CR 608.2c: count from the preceding mill's publication when the delayed
@@ -5743,14 +5805,17 @@ pub(super) fn creating_mill_graveyard_count(
         ability.original_controller.unwrap_or(ability.controller),
     );
     ctx.scoped_iteration_player = ability.scoped_player;
-    filtered_tracked_set_size(
-        state,
-        *id,
-        members,
-        filter,
-        caused_by,
-        Some(Zone::Graveyard),
-        &ctx,
+    usize_to_i32_saturating(
+        filtered_tracked_set_members(
+            state,
+            *id,
+            members,
+            filter,
+            caused_by,
+            Some(Zone::Graveyard),
+            &ctx,
+        )
+        .len(),
     )
 }
 
@@ -7047,11 +7112,6 @@ fn resolve_ref_exact(
         // set that also satisfy the inner filter. Used for "for each nontoken
         // creature you controlled that was destroyed this way" — the tracked set
         // holds all destroyed creatures; the filter narrows to controlled nontokens.
-        // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
-        // instruction published" — the ordering argument is written once, on
-        // `effects::publish_tracked_set`. Deliberately not routed through
-        // `targeting::resolve_tracked_set_id`: that authority SKIPS empty sets, and
-        // under mode scoping not skipping is the correct semantics here.
         QuantityRef::FilteredTrackedSetSize {
             filter,
             caused_by,
@@ -7071,34 +7131,15 @@ fn resolve_ref_exact(
                     ),
                 ));
             }
-            let scoped_ids = if caused_by.is_none() && destination.is_none() {
-                ctx.scoped_player.and_then(|player| {
-                    state
-                        .scoped_reveal_sets
-                        .get(&player)
-                        .filter(|(generation, _)| {
-                            *generation == state.tracked_set_publication_generation
-                        })
-                        .map(|(_, ids)| ids.as_slice())
-                })
-            } else {
-                None
-            };
-            #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
-            let Some((set_id, members)) =
-                state.tracked_object_sets.iter().max_by_key(|(id, _)| id.0)
-            else {
-                return 0;
-            };
-            let ids = scoped_ids.unwrap_or(members.as_slice());
-            filtered_tracked_set_size(
-                state,
-                *set_id,
-                ids,
-                filter,
-                *caused_by,
-                *destination,
-                &filter_ctx,
+            usize_to_i32_saturating(
+                latest_filtered_tracked_set_members(
+                    state,
+                    filter,
+                    *caused_by,
+                    *destination,
+                    &filter_ctx,
+                )
+                .len(),
             )
         }
         // CR 400.7 + CR 608.2c: Read the per-resolution counter populated by
@@ -22892,6 +22933,70 @@ mod tests {
             },
         };
         assert_eq!(resolve_quantity(&state, &expr_t, PlayerId(0), source), 3);
+    }
+
+    /// CR 608.2c: a loop over "each creature destroyed this way" runs for the
+    /// objects that the count of the same quantity takes, in the set's order.
+    #[test]
+    fn counted_tracked_set_members_are_the_objects_that_the_count_takes() {
+        let mut state = GameState::new_two_player(42);
+        let [first, land, exiled, second] = [1, 2, 3, 4].map(|index| {
+            let id = create_object(
+                &mut state,
+                CardId(index),
+                PlayerId(0),
+                format!("Member {index}"),
+                Zone::Graveyard,
+            );
+            let kind = if index == 2 {
+                CoreType::Land
+            } else {
+                CoreType::Creature
+            };
+            state.objects.get_mut(&id).unwrap().card_types.core_types = vec![kind];
+            id
+        });
+        let set = TrackedSetId(1);
+        state
+            .tracked_object_sets
+            .insert(set, vec![second, land, exiled, first]);
+        state.tracked_set_member_causes.insert(
+            set,
+            [
+                (first, ThisWayCause::Destroyed),
+                (land, ThisWayCause::Destroyed),
+                (exiled, ThisWayCause::Exiled),
+                (second, ThisWayCause::Destroyed),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let filter = TargetFilter::Typed(TypedFilter::creature());
+        let ability = ResolvedAbility::new(
+            Effect::unimplemented("probe", "probe"),
+            Vec::new(),
+            ObjectId(999),
+            PlayerId(0),
+        );
+        for (cause, members) in [
+            (Some(ThisWayCause::Destroyed), vec![second, first]),
+            (Some(ThisWayCause::Sacrificed), vec![]),
+            (None, vec![second, exiled, first]),
+        ] {
+            assert_eq!(
+                counted_tracked_set_members(&state, &ability, &filter, cause, None),
+                members
+            );
+            let count = QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(filter.clone()),
+                    caused_by: cause,
+                    destination: None,
+                },
+            };
+            let counted = resolve_quantity_with_targets(&state, &count, &ability);
+            assert_eq!(usize::try_from(counted), Ok(members.len()));
+        }
     }
 
     /// CR 608.2h + CR 701.20b: a revealed card still in its library is read

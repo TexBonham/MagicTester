@@ -28,6 +28,7 @@ mod death_priest_myrkul_oxford_anthem;
 mod debug_create_intrinsic_counters;
 mod debug_modify_pt_counters;
 mod deck_cards_gates_and_warnings;
+mod deck_cards_its_controller;
 mod deck_cards_looks;
 mod deck_cards_signet_payment;
 mod deck_pool_projection;

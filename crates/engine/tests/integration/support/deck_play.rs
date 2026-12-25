@@ -14,7 +14,7 @@ use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
-use engine::types::actions::{CastChoice, GameAction};
+use engine::types::actions::{AlternativeCastDecision, CastChoice, GameAction};
 use engine::types::game_state::{
     CastPaymentMode, ManaChoice, ManaChoicePrompt, PersistedGameState,
     PersistedRestoreFinalization, WaitingFor,
@@ -86,7 +86,9 @@ pub struct Answers {
     /// Wanted targets, one per slot. A slot that none of them fits is declined if it is optional.
     pub targets: Vec<TargetRef>,
     pub x: u32,
-    /// "You may": take it.
+    /// Cast it for its alternative cost: overload.
+    pub alternative: bool,
+    /// "You may": take it. "Unless they pay", and an optional extra cost: pay.
     pub accept: bool,
     /// Cards to take from a search, a look or a choice in a zone, or to pay a cost with.
     pub picks: Vec<ObjectId>,
@@ -205,6 +207,24 @@ impl Answers {
                     CastChoice::Decline
                 },
             },
+            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
+                choice: if self.alternative {
+                    AlternativeCastDecision::Alternative
+                } else {
+                    AlternativeCastDecision::Normal
+                },
+            },
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!self.accept),
+            },
+            WaitingFor::UnlessPayment { .. } => GameAction::PayUnlessCost { pay: self.accept },
+            // Which of several permanents goes first: as offered.
+            WaitingFor::MemberOrderChoice { choices, .. } => {
+                offered = choices.to_vec();
+                GameAction::SelectCards {
+                    cards: vec![choices[0]],
+                }
+            }
             // The payment window: pay automatically.
             WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
             WaitingFor::SearchChoice { cards, count, .. } => {
