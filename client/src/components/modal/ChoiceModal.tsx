@@ -9,6 +9,7 @@ import { RichLabel } from "../mana/RichLabel.tsx";
 import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { DialogShell } from "./DialogShell.tsx";
+import { LastLifeWarning } from "./LastLifeWarning.tsx";
 import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
 
@@ -24,6 +25,8 @@ export interface ChoiceOption {
   /** Use the compact explanatory treatment when the label is the option's full content. */
   labelTone?: "primary" | "secondary";
   description?: string;
+  /** What this answer costs beyond its label (`useLastLifeWarning`). */
+  warning?: string;
   /** Keep the primary label as the accessible name when a hint is present. */
   separateDescription?: boolean;
   /** Optional glyph rendered before the label (e.g. a loyalty badge). */
@@ -383,6 +386,7 @@ export function ChoiceModal({
           <RichLabel text={opt.description} size="xs" />
         </p>
       )}
+      <LastLifeWarning text={opt.warning} />
     </button>
   ));
   const resolvedLayout: ChoiceModalLayout =

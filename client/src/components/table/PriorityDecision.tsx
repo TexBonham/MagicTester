@@ -8,6 +8,7 @@ import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
 import { RichLabel } from "../mana/RichLabel.tsx";
+import { LastLifeWarning } from "../modal/LastLifeWarning.tsx";
 import { useCardNames, useNameList } from "./cardNames.ts";
 import { BoxText, DecisionCard, type BoxAction, type MainAction } from "./DecisionCard.tsx";
 import { usePlayableCards } from "./heldCards.ts";
@@ -39,8 +40,15 @@ export function PriorityDecision({ decision, top, undo }: PriorityDecisionProps)
       title={top ? stackTitle(top) : moment}
       main={main}
       second={second}
-      more={decision.offers.map(({ id, cost, ...offer }) => ({
-        ...offer, action: `offer-${id}`, extra: cost && <ManaCostSymbols cost={cost} size="xs" className="ml-1.5 inline-flex gap-0.5 align-middle" />,
+      more={decision.offers.map(({ id, cost, warning, ...offer }) => ({
+        ...offer,
+        action: `offer-${id}`,
+        extra: (
+          <>
+            {cost && <ManaCostSymbols cost={cost} size="xs" className="ml-1.5 inline-flex gap-0.5 align-middle" />}
+            <LastLifeWarning text={warning} />
+          </>
+        ),
       }))}
     >
       {top ? <AnswerText top={top} pass={decision.pass.label} /> : <PlayableText />}

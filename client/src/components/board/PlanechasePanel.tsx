@@ -1,14 +1,17 @@
 import { useTranslation } from "react-i18next";
 
 import { dispatchAction } from "../../game/dispatch.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { CardImage } from "../card/CardImage.tsx";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
+import { LastLifeWarning } from "../modal/LastLifeWarning.tsx";
 
 export function PlanechasePanel() {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const legalActions = useGameStore((s) => s.legalActions);
+  const lastLifeWarning = useLastLifeWarning();
   const planechase = gameState?.derived?.planechase;
   const activePlane =
     planechase?.active_plane != null ? gameState?.objects[planechase.active_plane] : undefined;
@@ -47,6 +50,7 @@ export function PlanechasePanel() {
             <ManaCostSymbols cost={planechase.current_roll_cost} size="sm" />
           </span>
         </div>
+        {canRoll && <LastLifeWarning text={lastLifeWarning({ type: "RollPlanarDie" })} />}
         {canRoll && (
           <button
             type="button"

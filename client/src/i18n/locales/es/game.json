@@ -2850,6 +2850,9 @@
     "keepCurrent": "Mantener los totales actuales",
     "playerLife": "{{player}}: {{life}} vidas"
   },
+  "lastLife": {
+    "warning": "Pagar esto te quita tus últimas vidas."
+  },
   "combatTax": {
     "eyebrow": "Impuesto de combate",
     "titleAttack": "Pagar para atacar",

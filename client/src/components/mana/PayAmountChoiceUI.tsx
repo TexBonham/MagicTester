@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { LastLifeWarning } from "../modal/LastLifeWarning.tsx";
 import { PromptActions, PromptStrip, PromptTitle } from "../modal/PromptStrip.tsx";
 import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { AmountInput, parseAmount } from "./AmountInput.tsx";
@@ -13,6 +15,8 @@ export function PayAmountChoiceUI() {
   const gameState = useGameStore((s) => s.gameState);
   const dispatch = useGameStore((s) => s.dispatch);
   const canAct = useCanActForWaitingState();
+  const lastLifeWarning = useLastLifeWarning();
+  const warningId = useId();
 
   const isPayAmount = waitingFor?.type === "PayAmountChoice";
   const data = isPayAmount ? waitingFor.data : null;
@@ -68,6 +72,10 @@ export function PayAmountChoiceUI() {
 
   if (!data || !canAct) return null;
 
+  const warning = amount === null
+    ? undefined
+    : lastLifeWarning({ type: "SubmitPayAmount", data: { amount } });
+
   return (
     <PromptStrip
       stripClassName="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
@@ -93,8 +101,13 @@ export function PayAmountChoiceUI() {
         }}
       />
 
+      <div className="mb-3 text-center empty:hidden" aria-live="polite">
+        <LastLifeWarning id={warningId} text={warning} />
+      </div>
+
       <PromptActions>
         <button
+          aria-describedby={warning ? warningId : undefined}
           onClick={handleCommit}
           disabled={amount === null}
           className={gameButtonClass({

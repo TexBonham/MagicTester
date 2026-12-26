@@ -64,6 +64,7 @@ import { useDockRoom, useReachesRow } from "../hooks/useDockRoom.ts";
 import { useMeasuredChild } from "../hooks/useMeasuredChild.ts";
 import { useStripRoom } from "../hooks/useStripRoom.ts";
 import { seatClockText } from "../hooks/useHordeClock.ts";
+import { useLastLifeWarning } from "../hooks/useLastLifeWarning.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
 import { useGameViewportLock } from "../hooks/useGameViewportLock.ts";
@@ -133,6 +134,7 @@ import { CardChoiceModal } from "../components/modal/CardChoiceModal.tsx";
 import { openCardReport } from "../game/openCardReport.ts";
 import { retryRefusedPreviews } from "../game/previewRetry.ts";
 import { ChoiceModal } from "../components/modal/ChoiceModal.tsx";
+import { LastLifeWarning } from "../components/modal/LastLifeWarning.tsx";
 import { OptionalEffectModalContent } from "../components/modal/OptionalEffectModal.tsx";
 import { ResolutionOptionalPaymentModalContent } from "../components/modal/ResolutionOptionalPaymentModal.tsx";
 import { OptionalCostModalContent } from "../components/modal/OptionalCostModal.tsx";
@@ -4523,6 +4525,7 @@ function AbilityChoiceModal() {
   // page for a display-only feature. Mirrors `legalResultState`'s own
   // `result.activationBlockReasons ?? {}` default.
   const activationBlockReasons = useGameStore((s) => s.activationBlockReasons) ?? {};
+  const lastLifeWarning = useLastLifeWarning();
 
   // The prompt names an object the board no longer has (an undo or restore
   // replaced the game underneath it), or one the engine no longer publishes any
@@ -4646,7 +4649,7 @@ function AbilityChoiceModal() {
             ),
           };
         }
-        return { id: String(i), label, description };
+        return { id: String(i), label, description, warning: lastLifeWarning(action) };
         }),
         // CR 118.3: display-only rows for abilities the engine is withholding
         // solely because the cost is unpayable right now. Appended AFTER the
@@ -5475,6 +5478,8 @@ function UnlessPaymentPanel() {
   );
   const inspectHoverProps = useInspectHoverProps();
   const drawCost = useGameStore((s) => s.gameState?.derived?.unless_draw_cost);
+  const lastLifeWarning = useLastLifeWarning();
+  const warningId = useId();
 
   if (waitingFor?.type !== "UnlessPayment") return null;
 
@@ -5501,6 +5506,7 @@ function UnlessPaymentPanel() {
   const costDisplay = drawCost
     ? unlessDrawCostLabel(drawCost)
     : formatUnlessCost(waitingFor.data.cost, t);
+  const warning = lastLifeWarning({ type: "PayUnlessCost", data: { pay: true } });
 
   return (
     <PromptStrip
@@ -5522,8 +5528,14 @@ function UnlessPaymentPanel() {
         </p>
       )}
       <PriorUnlessPollChoices />
+      {warning && (
+        <div className="mb-3 text-center">
+          <LastLifeWarning id={warningId} text={warning} />
+        </div>
+      )}
       <PromptActions>
         <button
+          aria-describedby={warning ? warningId : undefined}
           onClick={() =>
             dispatch({ type: "PayUnlessCost", data: { pay: true } })
           }
@@ -5559,6 +5571,7 @@ function UnlessPaymentChooseCostModal() {
   const dispatch = useGameDispatch();
   const waitingFor = useGameStore((s) => s.waitingFor);
   const objects = useGameStore((s) => s.gameState?.objects);
+  const lastLifeWarning = useLastLifeWarning();
 
   if (waitingFor?.type !== "UnlessPaymentChooseCost") return null;
 
@@ -5577,6 +5590,10 @@ function UnlessPaymentChooseCostModal() {
   const branchOptions = costs.map((cost, idx) => ({
     id: String(idx),
     label: formatUnlessCost(cost, t),
+    warning: lastLifeWarning({
+      type: "ChooseUnlessCostBranch",
+      data: { choice: { type: "Pay", data: { index: idx } } },
+    }),
   }));
 
   return (

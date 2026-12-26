@@ -2891,6 +2891,9 @@
     "keepCurrent": "現在の総量を維持",
     "playerLife": "{{player}}：{{life}}点のライフ"
   },
+  "lastLife": {
+    "warning": "これを支払うと、最後のライフを失います。"
+  },
   "combatTax": {
     "eyebrow": "戦闘税",
     "titleAttack": "攻撃するために支払う",

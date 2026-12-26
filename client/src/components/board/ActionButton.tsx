@@ -207,6 +207,7 @@ export function ActionButton() {
       </button>
     );
   };
+  const warning = (offer: OfferButton) => offer.warning && <span className="block">{offer.warning}</span>;
   const offerButton = (offer: OfferButton) => (
     <button
       key={offer.id}
@@ -220,12 +221,18 @@ export function ActionButton() {
         <span data-corner-label="" className="corner-action-offer-label inline-flex min-w-0 items-center gap-1">
           {/* Every offer is its own full-width row: the whole name wraps at spaces
               and the cost sits beside it, so neither is ever cut. */}
-          <span className="corner-action-offer-text min-w-0">{offer.label.replace(/\s+—$/, "\u00a0—")}</span>
+          <span className="corner-action-offer-text min-w-0">
+            {offer.label.replace(/\s+—$/, "\u00a0—")}
+            {warning(offer)}
+          </span>
           <ManaCostSymbols cost={offer.cost} size="xs" className="inline-flex shrink-0 items-center gap-0.5" />
         </span>
       ) : (
         <span data-corner-label="" className="corner-action-offer-label corner-action-offer-plain inline-flex min-w-0 items-center gap-0.5">
-          <span className="corner-action-offer-text min-w-0">{offer.label}</span>
+          <span className="corner-action-offer-text min-w-0">
+            {offer.label}
+            {warning(offer)}
+          </span>
         </span>
       )}
     </button>

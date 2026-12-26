@@ -2850,6 +2850,9 @@
     "keepCurrent": "Conserver les totaux actuels",
     "playerLife": "{{player}} : {{life}} points de vie"
   },
+  "lastLife": {
+    "warning": "Payer cela vous coûte vos derniers points de vie."
+  },
   "combatTax": {
     "eyebrow": "Taxe de combat",
     "titleAttack": "Payer pour attaquer",

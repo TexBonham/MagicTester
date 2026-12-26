@@ -2850,6 +2850,9 @@
     "keepCurrent": "Zachowaj obecne wartości",
     "playerLife": "{{player}}: {{life}} życia"
   },
+  "lastLife": {
+    "warning": "Ta płatność zabierze ci ostatnie punkty życia."
+  },
   "combatTax": {
     "eyebrow": "Podatek bojowy",
     "titleAttack": "Zapłać, aby atakować",

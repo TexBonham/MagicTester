@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { GameAction, GameObject, WaitingFor } from "../../adapter/types.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { gameStateFactory } from "../../test/factories/gameStateFactory.ts";
 import type { ActivationAffordances, ObjectActivation } from "../cardActionChoice.ts";
 import {
   collectObjectActions,
@@ -257,6 +259,18 @@ describe("requiresConfirmation", () => {
 
   it("flags Foretell even when the object is not loaded", () => {
     expect(requiresConfirmation(foretellAction, undefined)).toBe(true);
+  });
+
+  it("flags an action that the engine says is paid for with the last life", () => {
+    const turnUp = { type: "TurnFaceUp", data: { object_id: 1, x: 0 } } as const;
+    usePreferencesStore.setState({ confirmActivations: false });
+    expect(requiresConfirmation(turnUp, makeGameObject())).toBe(false);
+    useGameStore.setState({
+      gameState: gameStateFactory.build({ derived: { last_life_answers: [turnUp] } } as never),
+    });
+    expect(requiresConfirmation({ ...turnUp, interactionActionId: "a1" } as never, makeGameObject())).toBe(true);
+    expect(requiresConfirmation({ type: "TurnFaceUp", data: { object_id: 2, x: 0 } }, makeGameObject())).toBe(false);
+    useGameStore.getState().reset();
   });
 
   it("does not flag when the object is undefined", () => {
