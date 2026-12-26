@@ -45,6 +45,7 @@ mod mana_efficiency;
 mod mill_targeting;
 mod momir_curve;
 pub mod mulligan;
+mod own_harm;
 mod payment_selection;
 mod payoff;
 pub(crate) mod pile_partition;

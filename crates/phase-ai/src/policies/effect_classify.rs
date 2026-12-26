@@ -1763,6 +1763,19 @@ pub(crate) fn effect_targets_object(
         .is_some_and(|filter| object_matches_effect_filter(ctx, object_id, filter, &filter_ctx))
 }
 
+/// Whether `effect` declares a target slot that `object_id` can fill. The engine's slot
+/// authority answers, so "choose target permanent" (`TargetOnly`) counts, and an
+/// instruction that finds its card without a target (a searched land) doesn't.
+pub(crate) fn effect_declares_object(
+    ctx: &PolicyContext<'_>,
+    effect: &Effect,
+    object_id: ObjectId,
+) -> bool {
+    let filter_ctx = FilterContext::from_source(ctx.state, effect_source_id(ctx));
+    engine::types::ability::extract_target_filter_from_effect(effect)
+        .is_some_and(|filter| object_matches_effect_filter(ctx, object_id, filter, &filter_ctx))
+}
+
 fn effect_source_id(ctx: &PolicyContext<'_>) -> ObjectId {
     match &ctx.decision.waiting_for {
         engine::types::game_state::WaitingFor::TargetSelection { pending_cast, .. } => {
