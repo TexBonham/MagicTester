@@ -48,6 +48,7 @@ use crate::types::zones::Zone;
 /// beside the other copy accessors so AI policies ask that single authority
 /// instead of re-deriving a battlefield scan.
 pub use crate::game::engine_replacement::find_copy_targets;
+pub(crate) use candidates::card_selections;
 pub(crate) use candidates::power_threshold_witness;
 pub(crate) use candidates::retarget_response_exists;
 pub use candidates::{

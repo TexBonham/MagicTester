@@ -3196,7 +3196,14 @@ fn mana_ability_allowed_for_payment(
 /// CR 704.5a: whether the mana abilities of `player`'s permanents can cost more life
 /// together than automatic payment may spend ([`life_to_spare`]).
 pub(super) fn life_is_short_for_mana(state: &GameState, player: PlayerId) -> bool {
-    let life = state
+    let life = life_for_all_mana(state, player);
+    life > 0 && life > life_to_spare(state, player)
+}
+
+/// The life that the mana abilities of `player`'s permanents cost together, each permanent
+/// used once in its dearest way.
+pub(super) fn life_for_all_mana(state: &GameState, player: PlayerId) -> u32 {
+    state
         .battlefield
         .iter()
         .filter_map(|id| state.objects.get(id))
@@ -3211,8 +3218,7 @@ pub(super) fn life_is_short_for_mana(state: &GameState, player: PlayerId) -> boo
                 })
                 .fold(0, u32::max)
         })
-        .fold(0, u32::saturating_add);
-    life > 0 && life > life_to_spare(state, player)
+        .fold(0, u32::saturating_add)
 }
 
 /// Which payment estimate a mana capacity serves.

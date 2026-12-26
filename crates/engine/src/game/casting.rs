@@ -4047,15 +4047,14 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
             .count(),
         _ => 0,
     };
-    if choices.len() != phyrexian_count
-        || choices
-            .iter()
-            .filter(|choice| matches!(choice, crate::types::game_state::ShardChoice::PayLife))
-            .count()
-            > permissions.max_life as usize
-    {
+    let life_payments = choices
+        .iter()
+        .filter(|choice| matches!(choice, crate::types::game_state::ShardChoice::PayLife))
+        .count();
+    if choices.len() != phyrexian_count || life_payments > permissions.max_life as usize {
         return false;
     }
+    let life = 2 * life_payments as u32;
 
     // CR 601.2h: Preview only the mana actually required by this route.
     // PayLife shards must not consume an untapped producer, while PayMana
@@ -4089,6 +4088,11 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
     // settles before the spend, as the affordability preview does;
     // choice-owing bonuses are not counted here.
     super::triggers::settle_echo_bonuses_for_preview(&mut preview, &preview_events);
+    // CR 119.4: the life is paid after the mana, whose lands may have cost some of it.
+    // `max_life` has said whether life may be paid at all.
+    if !super::life_costs::can_pay_life_cost(&preview, player, life) {
+        return false;
+    }
     let hand_demand = mana_payment::compute_hand_color_demand(&preview, player, spell_object);
     let mut pool = preview
         .players
@@ -28475,10 +28479,18 @@ fn takes_the_last_life(
         )
 }
 
-/// CR 704.5a: whether `player` can pay for the spell `object_id` only with the last life,
-/// for {X} = 0. A player may do that; a bot shouldn't.
+/// CR 704.5a: whether `player` can pay for the spell `object_id` only with the last life, be it
+/// for its mana or for a Phyrexian pip, for {X} = 0. A player may do that; a bot shouldn't.
 pub fn cast_takes_the_last_life(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
-    if !super::mana_sources::life_is_short_for_mana(state, player) {
+    let is_short = |cost: &ManaCost| {
+        casting_costs::life_is_short_for(
+            state,
+            player,
+            casting_costs::life_in_mana_cost(state, player, cost),
+        )
+    };
+    let printed = state.objects.get(&object_id).map(|spell| &spell.mana_cost);
+    if !printed.is_some_and(is_short) {
         return false;
     }
     castable_spell_verdict_with_probe(state, player, object_id, None).is_some_and(|verdict| {
@@ -28486,7 +28498,15 @@ pub fn cast_takes_the_last_life(state: &GameState, player: PlayerId, object_id: 
             let mut cost = cost.clone();
             cost.concretize_x(0);
             let board = verdict.payment_state.as_ref().unwrap_or(state);
-            takes_the_last_life(board, player, object_id, &cost, None)
+            let can_be_paid = |life| {
+                let resumable = PausedManaPayment::Resumable;
+                auto_tap_probe(board, player, object_id, &cost, None, resumable, life)
+            };
+            is_short(&cost)
+                && !casting_costs::holding_back_the_last_life(|| {
+                    can_be_paid(casting_costs::LifeForMana::SpareTheLast)
+                })
+                && can_be_paid(casting_costs::LifeForMana::TheLastIfNeeded)
         })
     })
 }
@@ -31313,8 +31333,12 @@ fn pay_non_cast_mana_cost(
         Some(_) => PausedManaPayment::Resumable,
         None => PausedManaPayment::Unresumable,
     };
-    let spares_the_last_life = super::mana_sources::life_is_short_for_mana(state, player)
-        && casting_costs::holding_back_the_last_life(|| match (ctx, source_id) {
+    let spares_the_last_life =
+        casting_costs::life_is_short_for(
+            state,
+            player,
+            casting_costs::life_in_mana_cost(state, player, cost),
+        ) && casting_costs::holding_back_the_last_life(|| match (ctx, source_id) {
             (PaymentContext::SpecialAction(action), _) => {
                 can_pay_special_action_mana_cost_after_auto_tap(
                     state, player, source_id, cost, action, paused,
@@ -45325,6 +45349,18 @@ pub(super) fn suspend_ability_indices(state: &GameState, source_id: ObjectId) ->
         .filter(|(_, ability)| is_suspend_special_action(source, ability))
         .map(|(index, _)| index)
         .collect()
+}
+
+/// What the activated ability `index` of `source_id` costs.
+pub(super) fn activated_cost(
+    state: &GameState,
+    source_id: ObjectId,
+    index: usize,
+) -> Option<AbilityCost> {
+    activated_ability_definitions(state, source_id)
+        .into_iter()
+        .find(|(candidate, _)| *candidate == index)
+        .and_then(|(_, ability)| ability.cost.clone())
 }
 
 fn is_suspend_special_action(source: Option<&GameObject>, ability: &AbilityDefinition) -> bool {

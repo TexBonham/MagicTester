@@ -93,7 +93,10 @@ impl PriorityEndContinuousEffectAnnouncement {
 /// meaning of "you" in the permission.
 /// `transient_effect_is_live` gates out an effect that has lapsed but has not
 /// yet been swept by a layer pass.
-fn permissions_for(state: &GameState, player: PlayerId) -> Vec<EndContinuousEffectCandidate> {
+pub(super) fn permissions_for(
+    state: &GameState,
+    player: PlayerId,
+) -> Vec<EndContinuousEffectCandidate> {
     let mut out: Vec<EndContinuousEffectCandidate> = Vec::new();
     for tce in state.transient_continuous_effects.iter() {
         let Some(permission) = tce.end_permission.as_ref() else {

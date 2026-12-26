@@ -516,6 +516,16 @@ fn validate_unlock_room_door(
     ))
 }
 
+/// CR 709.5e: what `player` pays to unlock `door` now, if that is allowed.
+pub(super) fn unlock_cost(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    door: RoomDoor,
+) -> Option<crate::types::mana::ManaCost> {
+    validate_unlock_room_door(state, player, object_id, door).ok()
+}
+
 /// CR 116.2m + CR 709.5e: whether `player` can unlock `door` now, its cost included.
 pub(super) fn can_unlock_door(
     state: &GameState,
@@ -523,7 +533,7 @@ pub(super) fn can_unlock_door(
     object_id: ObjectId,
     door: RoomDoor,
 ) -> bool {
-    validate_unlock_room_door(state, player, object_id, door).is_ok_and(|cost| {
+    unlock_cost(state, player, object_id, door).is_some_and(|cost| {
         casting::can_pay_special_action_mana_cost_after_auto_tap(
             state,
             player,

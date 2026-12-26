@@ -19043,6 +19043,38 @@ pub struct PhyrexianShard {
     pub options: ShardOptions,
 }
 
+impl PhyrexianShard {
+    /// CR 107.4f + CR 601.2f: every way to pay `shards`, one choice for each.
+    pub fn answers(shards: &[Self]) -> Vec<Vec<ShardChoice>> {
+        let mut routes = vec![Vec::with_capacity(shards.len())];
+        for shard in shards {
+            match shard.options {
+                ShardOptions::ManaOnly => {
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayMana));
+                }
+                ShardOptions::LifeOnly => {
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayLife));
+                }
+                ShardOptions::ManaOrLife => {
+                    let mut mana_routes = routes.clone();
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayLife));
+                    mana_routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayMana));
+                    routes.extend(mana_routes);
+                }
+            }
+        }
+        routes
+    }
+}
+
 /// Per-player deck pool — registered (initial) and current (live) card
 /// lists for main deck, sideboard, command-zone deck components, and
 /// supplementary payloads carried across match games.

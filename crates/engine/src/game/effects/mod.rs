@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analysis::repetition_delta::position_eq;
 use crate::game::casting_costs::{
-    holding_back_the_last_life, last_life_is_held_back, only_with_the_last_life,
+    holding_back_the_last_life, last_life_is_held_back, life_in_mana_cost, life_is_short_for,
 };
 use crate::game::engine::EngineError;
 use crate::game::game_object::ObjectIncarnationRefExt;
@@ -23614,7 +23614,7 @@ fn optional_conjunction_verdict(
         ConjunctionHeadFunding::Mana { payer, cost } => {
             // CR 704.5a: a funding that spares the last life comes first.
             if !last_life_is_held_back()
-                && crate::game::mana_sources::life_is_short_for_mana(state, payer)
+                && life_is_short_for(state, payer, life_in_mana_cost(state, payer, &cost))
             {
                 let sparing =
                     holding_back_the_last_life(|| optional_conjunction_verdict(state, ability));
@@ -34510,7 +34510,7 @@ fn resolve_chain_body(
                 .may_trigger_auto_choice_for_live_prompt(key)
                 .filter(|choice| {
                     *choice == AutoMayChoice::Decline
-                        || !only_with_the_last_life(|| optional_payment_can_be_made(state, ability))
+                        || !crate::game::last_life::offer_takes_the_last_life(state, ability)
                 });
             if let Some(choice) = remembered {
                 // CR 603.5: the remembered answer is the controller's optional choice.

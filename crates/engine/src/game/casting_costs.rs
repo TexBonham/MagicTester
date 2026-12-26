@@ -63,8 +63,8 @@ use super::triggers::trigger_matcher;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
 use costed_source_plan::PlanPrice;
 pub(super) use life_for_mana::{
-    holding_back_the_last_life, last_life_is_held_back, life_to_spare, life_to_spend,
-    only_with_the_last_life, LifeForMana,
+    holding_back_the_last_life, last_life_is_held_back, life_in_cost, life_in_mana_cost,
+    life_is_short_for, life_to_spare, life_to_spend, only_with_the_last_life, LifeForMana,
 };
 
 use super::ability_utils::{
@@ -22045,6 +22045,10 @@ fn auto_tap_mana_sources_inner(
             _,
         ) => (row_policy, parent.is_some() || sub_cost_demand.is_some()),
     };
+
+    if !is_part_of_a_payment {
+        crate::game::perf_counters::record_automatic_payment();
+    }
 
     // CR 601.2g: A player may spend mana from their mana pool to pay costs.
     // Plan against the *residual* cost (what the pool can't already cover) so
