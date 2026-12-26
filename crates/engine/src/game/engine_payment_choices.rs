@@ -2323,15 +2323,10 @@ pub(super) fn handle_unless_payment(
                     && matches!(counter_type, crate::types::counter::CounterMatch::Any)
                 {
                     // Remove all counters of all types from source.
-                    let all_counters: Vec<_> = state
+                    let all_counters = state
                         .objects
                         .get(&source_id)
-                        .map(|obj| {
-                            obj.counters(Reader::Ability)
-                                .iter()
-                                .map(|(ty, n)| (ty.clone(), *n))
-                                .collect()
-                        })
+                        .map(|obj| crate::types::counter::ordered_counter_entries(obj.counters(Reader::Ability)))
                         .unwrap_or_default();
                     for (ct, n) in all_counters {
                         effects::counters::remove_counter_with_replacement(

@@ -64,7 +64,7 @@ use crate::types::game_state::{
     TransientContinuousEffectBindings,
 };
 use crate::types::identifiers::{ExtraTurnId, ObjectId, ObjectIncarnationRef};
-use crate::types::keywords::{Keyword, ProtectionTarget};
+use crate::types::keywords::{Keyword, KeywordKind, ProtectionTarget};
 use crate::types::layers::{
     ActiveContinuousEffect, Layer, ProtectionGrantOccurrence, ProtectionRiderGrant,
 };
@@ -452,6 +452,24 @@ fn finish_type_layer_creature_subtypes(
             finish_creature_subtype_cda(obj, &state.all_creature_types);
         }
     }
+}
+
+/// CR 122.1b: The keywords that the object's keyword counters give it, in the order of
+/// their kinds.
+fn keywords_of_counters(obj: &GameObject) -> Vec<Keyword> {
+    let mut kinds: Vec<KeywordKind> = obj
+        .counters(Reader::Bookkeeping)
+        .keys()
+        .filter_map(|counter| match counter {
+            CounterType::Keyword(kind) => Some(*kind),
+            _ => None,
+        })
+        .collect();
+    kinds.sort_unstable();
+    kinds
+        .into_iter()
+        .filter_map(Keyword::promote_keyword_kind)
+        .collect()
 }
 
 /// CR 702.73a + CR 613.3: A Changeling CDA has already applied in layer 4.
@@ -4429,15 +4447,7 @@ fn derive_layer_characteristics(state: &mut GameState) -> Vec<ObjectId> {
     // without a runtime effect — e.g. a "charge" counter doesn't grant Charge.
     for &id in &bf_ids {
         if let Some(obj) = state.objects.get_mut(&id) {
-            let granted: Vec<Keyword> = obj
-                .counters(Reader::Bookkeeping)
-                .keys()
-                .filter_map(|ct| match ct {
-                    CounterType::Keyword(kind) => Keyword::promote_keyword_kind(*kind),
-                    _ => None,
-                })
-                .collect();
-            for keyword in granted {
+            for keyword in keywords_of_counters(obj) {
                 if !obj.has_keyword(&keyword) {
                     obj.keywords.push(keyword);
                 }
@@ -8396,15 +8406,7 @@ fn apply_layers_incremental(
     // layer 7c before the 7d switch — CR 613.4c/613.4d.)
     for &id in &recipient_ids {
         if let Some(obj) = state.objects.get_mut(&id) {
-            let granted: Vec<Keyword> = obj
-                .counters(Reader::Bookkeeping)
-                .keys()
-                .filter_map(|ct| match ct {
-                    CounterType::Keyword(kind) => Keyword::promote_keyword_kind(*kind),
-                    _ => None,
-                })
-                .collect();
-            for keyword in granted {
+            for keyword in keywords_of_counters(obj) {
                 if !obj.has_keyword(&keyword) {
                     obj.keywords.push(keyword);
                 }

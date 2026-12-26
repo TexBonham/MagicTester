@@ -3,7 +3,7 @@ use crate::game::object_reads::Reader;
 use crate::types::ability::{
     DoubleTarget, Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter,
 };
-use crate::types::counter::CounterType;
+use crate::types::counter::{ordered_counter_entries, CounterType};
 use crate::types::events::{GameEvent, ManaTapState};
 use crate::types::game_state::{GameState, PendingCounterAddition, PendingEffectResolved};
 use crate::types::mana::{ManaColor, ManaType, ManaUnit};
@@ -83,11 +83,7 @@ fn resolve_double_counters(
                 }
             } else {
                 // CR 701.10e: Double each kind of counter on the permanent
-                obj.counters(Reader::Ability)
-                    .iter()
-                    .filter(|(_, &count)| count > 0)
-                    .map(|(ct, &count)| (ct.clone(), count))
-                    .collect()
+                ordered_counter_entries(obj.counters(Reader::Ability))
             }
         };
 
@@ -673,6 +669,40 @@ mod tests {
             2,
             "`controller: You` keeps the opponent out of the population"
         );
+    }
+
+    /// One kind after the other, always in the same order: what watches the counters
+    /// come sees them so in every game.
+    #[test]
+    fn double_counters_takes_the_kinds_in_their_order() {
+        let kinds = ["charge", "omen", "quest", "time", "verse", "wind"]
+            .map(|kind| CounterType::Generic(kind.to_string()));
+        let (mut state, ids) = double_counter_board();
+        let counters = state
+            .objects
+            .get_mut(&ids[0])
+            .unwrap()
+            .counters_mut(Reader::Outside);
+        *counters = kinds.iter().map(|kind| (kind.clone(), 1)).collect();
+        let ability = resolution_timed(
+            Effect::Double {
+                target_kind: DoubleTarget::Counters { counter_type: None },
+                target: TargetFilter::Any,
+            },
+            vec![TargetRef::Object(ids[0])],
+            ObjectId(100),
+            PlayerId(0),
+        );
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).unwrap();
+        let added: Vec<_> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                GameEvent::CounterAdded { counter_type, .. } => Some(counter_type),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added, kinds);
     }
 
     /// V3c — the gate's `optional_targeting` conjunct (CR 608.2b) on the untyped
