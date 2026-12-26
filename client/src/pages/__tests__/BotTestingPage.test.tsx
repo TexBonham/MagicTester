@@ -72,9 +72,10 @@ function AddressProbe() {
 /** Lets the page ask again after a second, as often as `seconds` says. */
 const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
 
-async function openPage(address = "/bots") {
+async function openPage(address = "/bots", state?: object) {
+  const [pathname, search = ""] = address.split("?");
   render(
-    <MemoryRouter initialEntries={[address]}>
+    <MemoryRouter initialEntries={[{ pathname, search: search && `?${search}`, state }]}>
       <AddressProbe />
       <Routes>
         <Route path="/bots" element={<BotTestingPage />} />
@@ -663,6 +664,26 @@ describe("BotTestingPage — earlier runs", () => {
 
     await user.click(screen.getByRole("link", { name: "Back" }));
     expect(screen.getByRole("heading", { name: "Earlier runs" })).toHaveFocus();
+  });
+
+  it("comes back from a game to its place in the list", async () => {
+    for (const { id } of [PLAIN, WIPED]) lab.results.set(id, { summary: SUMMARY, games: runGames(400) });
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    await openPage(`/bots?run=${PLAIN.id}&run=${WIPED.id}`, { place: { run: WIPED.id, game: 151, filter: "won" } });
+
+    const game = await screen.findByRole("link", { name: "Watch game 151" });
+    expect(game).toHaveFocus();
+    expect(game).toHaveAttribute("href", `/replay?run=${WIPED.id}&game=151`);
+    expect(scrolled).toHaveBeenCalledOnce();
+    expect(screen.getByRole("radio", { name: /^Won/ })).toBeChecked();
+    const details = within(screen.getByRole("radiogroup", { name: "Details of" }));
+    expect(details.getByRole("radio", { name: "Wrath of God after turn 5" })).toBeChecked();
+
+    // Only once: whoever looks at the other run and back isn't taken there again.
+    await user.click(details.getByRole("radio", { name: "No events" }));
+    await user.click(details.getByRole("radio", { name: "Wrath of God after turn 5" }));
+    expect(scrolled).toHaveBeenCalledOnce();
+    expect(screen.getByRole("radio", { name: /^All/ })).toBeChecked();
   });
 
   it("leaves the keyboard alone when a run is opened by its address", async () => {

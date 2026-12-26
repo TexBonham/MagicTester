@@ -112,7 +112,7 @@ export class FakeBotLab {
   /** By "first second": what the second run costs against the first. Two that aren't here share no game. */
   readonly comparisons = new Map<string, RunComparison>();
   /** What the program answers when it is asked for a game to watch. */
-  replay: { status: number; body: unknown } = { status: 200, body: { replay: {}, log: [] } };
+  replay: { status: number; body: unknown } = { status: 200, body: { replay: {}, log: [], turn_starts: [], matches: "Same" } };
   /** The first start has to wait for the cards: the run is listed, and its start isn't answered until `cardsRead`. */
   private cards: { read: Promise<void>; done: () => void } | null = null;
   /** Answers the next start in place of a new run. */

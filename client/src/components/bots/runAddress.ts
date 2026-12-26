@@ -8,8 +8,3 @@ export function runAddress(first: string, second?: string): string {
 export function gameAddress(run: string, game: number): string {
   return `/replay?${new URLSearchParams({ run, game: String(game) })}`;
 }
-
-/** What a link to a game carries: the results it was opened from, of one run or of two. */
-export interface ReplayLinkState {
-  results: string;
-}

@@ -5,8 +5,12 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useAudioContext } from "../audio/useAudioContext";
 import { GameBoard } from "../components/board/GameBoard";
 import { SchemesDialog } from "../components/board/SchemesDialog";
-import { runAddress, type ReplayLinkState } from "../components/bots/runAddress";
+import type { ReplayLinkState, ResultsState } from "../components/bots/gamePlace";
+import { runAddress } from "../components/bots/runAddress";
 import { GameLogPanel } from "../components/log/GameLogPanel";
+import { PlayerHand } from "../components/hand/PlayerHand";
+import { OpponentHud } from "../components/hud/OpponentHud";
+import { PlayerHud } from "../components/hud/PlayerHud";
 import { DialogHost } from "../components/modal/DialogHost";
 import { ReplayControls } from "../components/replay/ReplayControls";
 import { TableView } from "../components/table/TableView";
@@ -41,7 +45,7 @@ export function ReplayPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const watched = useWatchedGame();
-  const { failure, tryAgain } = useRunReplay(watched);
+  const { failure, matches, tryAgain } = useRunReplay(watched);
   useAudioContext("menu");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -76,12 +80,19 @@ export function ReplayPage() {
     [loadReplay],
   );
 
-  const results = watched && ((location.state as ReplayLinkState | null)?.results ?? runAddress(watched.run));
+  // Without a link that says where it came from, the way back leads to the game in the results of its run.
+  const cameFrom = location.state as ReplayLinkState | null;
+  const watchedRun = watched?.run, watchedNumber = watched?.number;
   const backLabel = watched ? t("viewer.backToResults") : t("viewer.backToMenu");
   const handleBack = useCallback(() => {
     unload();
-    navigate(results ?? "/");
-  }, [unload, navigate, results]);
+    if (watchedRun === undefined || watchedNumber === undefined) {
+      navigate("/");
+      return;
+    }
+    const place = cameFrom?.place ?? { run: watchedRun, game: watchedNumber, filter: "all" };
+    navigate(cameFrom?.results ?? runAddress(watchedRun), { state: { place } satisfies ResultsState });
+  }, [unload, navigate, cameFrom, watchedRun, watchedNumber]);
 
   const hasLog = useReplayStore((s) => s.hasLog);
   const logOpen = useUiStore((s) => s.logPanelOpen);
@@ -148,9 +159,12 @@ export function ReplayPage() {
     );
   }
 
+  const note = matches === "Different" && <p className="text-xs text-amber-200">{t("viewer.wentDifferently")}</p>;
+
   if (watched && soloView === "table" && tableFits) {
     return (
       <ReplayTable>
+        {note}
         <button type="button" onClick={handleBack} className={menuButtonClass({ tone: "neutral", size: "xs", className: "self-start" })}>
           {backLabel}
         </button>
@@ -160,7 +174,8 @@ export function ReplayPage() {
 
   return (
     <div className="relative flex h-screen min-h-0 flex-col bg-gray-950">
-      <div className="absolute left-3 top-3 z-40 flex gap-2">
+      {/* A watched game has the opponents' life at the top of the board, so there these have a line of their own. */}
+      <div className={`z-40 flex gap-2 ${watched ? "px-3 pt-2" : "absolute left-3 top-3"}`}>
         <button
           type="button"
           onClick={handleBack}
@@ -180,11 +195,16 @@ export function ReplayPage() {
       </div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <GameBoard effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout} />
+          <GameBoard
+            effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
+            oppHud={watched ? <OpponentHud /> : undefined}
+            playerHud={watched ? <PlayerHud /> : undefined}
+          />
+          {watched && <PlayerHand interactionDisabled />}
         </div>
         {hasLog && <GameLogPanel />}
       </div>
-      <ReplayControls />
+      <ReplayControls>{note}</ReplayControls>
       {/* The board's Archenemy panel opens this viewer; it mounts inside a
           DialogHost (anchored only while open, since a replay never acts on a
           prompt) as on the game page. */}

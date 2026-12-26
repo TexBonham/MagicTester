@@ -1,9 +1,15 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useReplayStore } from "../../stores/replayStore";
+import { useLasting } from "../../hooks/useLasting";
+import { replayPosition, useReplayStore } from "../../stores/replayStore";
 
 const SPEED_OPTIONS = [0.5, 1, 2, 4, 8];
+
+/** The slider has stopped when it hasn't moved for so long. */
+const STOPPED_MS = 150;
+/** A step that takes longer than this gets a word. */
+const MOMENT_MS = 400;
 
 const STEP = "rounded bg-white/10 px-2 py-1 hover:bg-white/20 disabled:opacity-40";
 
@@ -28,7 +34,8 @@ interface ReplayControlsProps {
 export function ReplayControls({ look = "bar", children }: ReplayControlsProps) {
   const { t } = useTranslation("replay");
 
-  const currentIndex = useReplayStore((s) => s.currentIndex);
+  const position = useReplayStore(replayPosition);
+  const working = useLasting(useReplayStore((s) => s.goal !== null), MOMENT_MS);
   const totalActions = useReplayStore((s) => s.totalActions);
   const isPlaying = useReplayStore((s) => s.isPlaying);
   const playbackSpeed = useReplayStore((s) => s.playbackSpeed);
@@ -43,6 +50,20 @@ export function ReplayControls({ look = "bar", children }: ReplayControlsProps) 
   const pause = useReplayStore((s) => s.pause);
   const setSpeed = useReplayStore((s) => s.setSpeed);
 
+  // Where the slider is while it moves. The engine is asked only for where it stops, as each step can take a while.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const stopped = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(stopped.current), []);
+  const drag = (to: number) => {
+    setDragged(to);
+    clearTimeout(stopped.current);
+    stopped.current = setTimeout(() => {
+      setDragged(null);
+      void seek(to);
+    }, STOPPED_MS);
+  };
+  const currentIndex = dragged ?? position;
+
   return (
     <section aria-label={t("controls.label")} className={LOOKS[look]}>
       {error && (
@@ -55,7 +76,7 @@ export function ReplayControls({ look = "bar", children }: ReplayControlsProps) 
         min={0}
         max={Math.max(totalActions, 0)}
         value={currentIndex}
-        onChange={(e) => void seek(Number(e.target.value))}
+        onChange={(e) => drag(Number(e.target.value))}
         className="w-full accent-amber-400"
         aria-label={t("controls.actionOf", { current: currentIndex, total: totalActions })}
       />
@@ -105,7 +126,8 @@ export function ReplayControls({ look = "bar", children }: ReplayControlsProps) 
         </div>
 
         <span className="tabular-nums text-slate-400">
-          {t("controls.actionOf", { current: currentIndex, total: totalActions })}
+          {!working && t("controls.actionOf", { current: currentIndex, total: totalActions })}
+          <span role="status">{working && t("controls.working")}</span>
         </span>
 
         <label className="flex items-center gap-2 text-slate-400">

@@ -12,7 +12,8 @@
     "playingAgain": "Il bot gioca di nuovo la partita {{number}}. Può volerci un momento.",
     "playFailed": "Non è stato possibile giocare di nuovo la partita.",
     "otherBuild": "Questa partita è stata giocata da un'altra versione del programma, quindi non si può guardare.",
-    "tryAgain": "Riprova"
+    "tryAgain": "Riprova",
+    "wentDifferently": "Rigiocata, questa partita è andata diversamente."
   },
   "controls": {
     "play": "Riproduci",
@@ -25,7 +26,8 @@
     "seekError": "Impossibile ricostruire questo punto del replay: {{message}}",
     "label": "Replay",
     "previousTurn": "Turno precedente",
-    "nextTurn": "Turno successivo"
+    "nextTurn": "Turno successivo",
+    "working": "Un momento…"
   },
   "export": {
     "button": "Esporta replay",

@@ -2,6 +2,7 @@ import { memo, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject } from "../../adapter/types.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { CardArt } from "./CardArt.tsx";
 import { pictureOf, type CardPicture } from "./cardPicture.ts";
@@ -30,6 +31,8 @@ export function TableHandCard({ card, source, playable, onPress }: TableHandCard
   const { t } = useTranslation("game");
   const { nameOf, typeOf } = useTileWords();
   const cost = useGameStore((s) => s.spellCosts[String(card.id)]) ?? card.mana_cost;
+  // Who only watches a game has nothing to play, so no card is told apart.
+  const waits = !useSpectatorMode() && !playable;
   const press = useLatest((event: MouseEvent) => onPress(card, event));
 
   const signs = costSigns(cost, card.mana_cost);
@@ -43,13 +46,14 @@ export function TableHandCard({ card, source, playable, onPress }: TableHandCard
         label={[
           name, mark, type, numbers,
           signs.length > 0 && t("solo.table.cost", { cost: signs.join(" ") }),
-          !playable && t("solo.table.facts.notNow"),
+          waits && t("solo.table.facts.notNow"),
         ].filter(Boolean).join(", ")}
         signs={signs.join(" ")}
         type={type}
         numbers={numbers}
         mark={mark}
         playable={playable}
+        waits={waits}
         colors={tileColors(card)}
         picture={pictureOf(card, "table")}
         onPress={press}
@@ -67,12 +71,14 @@ interface FaceProps {
   numbers: string;
   mark: string | null;
   playable: boolean;
+  /** It is in the player's hand, but can't be played now. */
+  waits: boolean;
   colors: TileColors;
   picture: CardPicture | null;
   onPress: (event: MouseEvent) => void;
 }
 
-const Face = memo(function Face({ name, label, signs, type, numbers, mark, playable, colors, picture, onPress }: FaceProps) {
+const Face = memo(function Face({ name, label, signs, type, numbers, mark, playable, waits, colors, picture, onPress }: FaceProps) {
   return (
     <button
       type="button"
@@ -81,7 +87,7 @@ const Face = memo(function Face({ name, label, signs, type, numbers, mark, playa
       className={`flex size-full cursor-pointer flex-col gap-[5px] rounded-lg border-2 border-transparent px-[7px] py-1.5 text-left font-table-card table-low:gap-[3px] ${FOCUS_RING}`}
       style={{
         background: colors.paper, color: colors.ink,
-        borderColor: playable ? EDGE.usable : undefined, opacity: playable ? undefined : UNPLAYABLE_OPACITY,
+        borderColor: playable ? EDGE.usable : undefined, opacity: waits ? UNPLAYABLE_OPACITY : undefined,
       }}
     >
       <span className={`line-clamp-2 min-h-[30px] flex-none font-semibold [overflow-wrap:anywhere] ${nameType(name, 22)}`}>{name}</span>

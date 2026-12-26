@@ -12,7 +12,8 @@
     "playingAgain": "Der Bot spielt Partie {{number}} noch einmal. Das kann einen Moment dauern.",
     "playFailed": "Die Partie konnte nicht noch einmal gespielt werden.",
     "otherBuild": "Diese Partie wurde mit einer anderen Version des Programms gespielt und kann deshalb nicht angesehen werden.",
-    "tryAgain": "Noch einmal versuchen"
+    "tryAgain": "Noch einmal versuchen",
+    "wentDifferently": "Beim erneuten Spielen verlief diese Partie anders."
   },
   "controls": {
     "play": "Abspielen",
@@ -25,7 +26,8 @@
     "seekError": "Dieser Punkt der Wiederholung konnte nicht rekonstruiert werden: {{message}}",
     "label": "Wiederholung",
     "previousTurn": "Voriger Zug",
-    "nextTurn": "Nächster Zug"
+    "nextTurn": "Nächster Zug",
+    "working": "Einen Moment…"
   },
   "export": {
     "button": "Wiederholung exportieren",

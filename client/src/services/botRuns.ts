@@ -195,6 +195,10 @@ export interface RecordedGame {
   replay: string;
   /** What each of its actions wrote into the game's log. */
   log: GameLogEntry[][];
+  /** The step at which each turn of the game begins. */
+  turnStarts: number[];
+  /** Whether the game has ended as it did in the run. */
+  matches: "Same" | "Different";
 }
 
 export type ReplayAnswer =
@@ -333,8 +337,11 @@ export async function deleteRun(id: string): Promise<void> {
 export async function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
   const answer = await ask(`${runPath(id)}/games/${number}/replay`, { limitMs: WITH_WORK_MS });
   if (answer.response.ok) {
-    const { replay, log } = read<{ replay: unknown; log: GameLogEntry[][] }>(answer);
-    return { type: "Replay", replay: JSON.stringify(replay), log };
+    // `record`, how the game went this time, comes too, but nothing here shows it.
+    const { replay, log, turn_starts, matches } = read<{
+      replay: unknown; log: GameLogEntry[][]; turn_starts: number[]; matches: RecordedGame["matches"];
+    }>(answer);
+    return { type: "Replay", replay: JSON.stringify(replay), log, turnStarts: turn_starts, matches };
   }
   const refusal = readRefusal<Extract<ReplayAnswer, { type: "OtherBuild" }>>(answer, ["OtherBuild"]);
   if (!refusal) throw unexpected(answer.response);

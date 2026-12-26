@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, expect, it } from "vitest";
 
 import { runGames, runHeader } from "../../../test/helpers/fakeBotLab";
@@ -12,7 +12,13 @@ const RUN = runHeader({ id: "1-1", games: 5000, finished: 5000 });
 
 function AddressProbe() {
   const { pathname, search, state } = useLocation();
-  return <div data-testid="address">{pathname + search} {JSON.stringify(state)}</div>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <div data-testid="address">{pathname + search} {JSON.stringify(state)}</div>
+      <button type="button" onClick={() => void navigate(-1)}>Browser back</button>
+    </>
+  );
 }
 function renderGames(count: number, build = RUN.build) {
   render(
@@ -33,7 +39,8 @@ it("tells how each game ended", () => {
   expect(rows()[9]).toBe("Game 10Lost on turn 9, own cardsWatch");
   expect(rows()[19]).toBe("Game 20No win by turn 20Watch");
   expect(rows()[29]).toBe("Game 30Got stuck: no legal actionWatch");
-  expect(rows()[39]).toBe("Game 40Broke off: index out of bounds");
+  // Its last steps may show which card is behind it.
+  expect(rows()[39]).toBe("Game 40Broke off: index out of boundsWatch");
 });
 
 it("shows only the games that are asked for, with their number", async () => {
@@ -60,9 +67,22 @@ it("draws fifty games at a time, and starts over with another filter", async () 
 
 it("leads to the game, and remembers the way back", async () => {
   renderGames(40);
+  await show(/^Won/);
   await userEvent.click(screen.getByRole("link", { name: "Watch game 12" }));
 
-  expect(screen.getByTestId("address")).toHaveTextContent('/replay?run=1-1&game=12 {"results":"/bots?run=1-0&run=1-1"}');
+  expect(screen.getByTestId("address")).toHaveTextContent(
+    '/replay?run=1-1&game=12 {"results":"/bots?run=1-0&run=1-1","place":{"run":"1-1","game":12,"filter":"won"}}',
+  );
+});
+
+it("remembers the place also for the browser's own way back", async () => {
+  renderGames(40);
+  await userEvent.click(screen.getByRole("link", { name: "Watch game 12" }));
+  await userEvent.click(screen.getByRole("button", { name: "Browser back" }));
+
+  expect(screen.getByTestId("address")).toHaveTextContent(
+    '/bots?run=1-0&run=1-1 {"place":{"run":"1-1","game":12,"filter":"all"}}',
+  );
 });
 
 it("says why a run of another version can't be watched", () => {

@@ -10,7 +10,10 @@ interface ReplayStoreState {
   header: ReplayHeader | null;
   /** Total recorded actions. Valid scrub positions are `0..=totalActions`. */
   totalActions: number;
+  /** The position that is shown. */
   currentIndex: number;
+  /** The position that the engine works out, while it does: for one far away it plays a good part of the game again. */
+  goal: number | null;
   isPlaying: boolean;
   /** Actions advanced per second while playing. */
   playbackSpeed: number;
@@ -18,16 +21,25 @@ interface ReplayStoreState {
   error: string | null;
   /** Whether the replay came with the game's log. A file that the player saved doesn't. */
   hasLog: boolean;
-  /** The positions at which a turn of the game begins, as the log tells them; empty without one. */
+  /** The positions at which a turn of the game begins; empty for a replay that doesn't tell them. */
   turnSteps: readonly number[];
 }
 
+/** What a program that plays a game again can tell beside the recording. */
+export interface ReplayExtras {
+  /** What each of the actions wrote into the game's log. */
+  log: readonly (readonly GameLogEntry[])[];
+  /** The positions at which the turns of the game begin. */
+  turnStarts: readonly number[];
+}
+
 interface ReplayStoreActions {
+  /** Parse and load a replay log (the JSON `replayExport.ts`/`exportReplayLog` produced). */
+  loadReplay: (replayJson: string, extras?: ReplayExtras) => Promise<void>;
   /**
-   * Parse and load a replay log (the JSON `replayExport.ts`/`exportReplayLog` produced). `log` is what each of its
-   * actions wrote into the game's log, where somebody has kept that.
+   * Goes to a position. While the engine is still at another one, only the position that was asked for last comes
+   * next: what lies between is of no use any more. Done when the last one is reached.
    */
-  loadReplay: (replayJson: string, log?: readonly (readonly GameLogEntry[])[]) => Promise<void>;
   seek: (index: number) => Promise<void>;
   stepForward: () => Promise<void>;
   stepBackward: () => Promise<void>;
@@ -76,16 +88,8 @@ function logUntil(index: number): GameLogEntry[] {
   return entries.slice(0, ends[Math.min(index, ends.length - 1)]);
 }
 
-/** The positions after which the log has reached a turn that it hadn't before. */
-function turnStepsOf(log: readonly (readonly GameLogEntry[])[]): number[] {
-  let reached = 0;
-  return log.flatMap((written, action) => {
-    const turn = Math.max(0, ...written.map((entry) => entry.turn));
-    if (turn <= reached) return [];
-    reached = turn;
-    return [action + 1];
-  });
-}
+/** The way to the goal, for all who have asked for one meanwhile. */
+let seeking: Promise<void> = Promise.resolve();
 
 /**
  * Mirror the reconstructed state into the shared `gameStore` so the existing
@@ -108,6 +112,7 @@ const initialState: ReplayStoreState = {
   header: null,
   totalActions: 0,
   currentIndex: 0,
+  goal: null,
   isPlaying: false,
   playbackSpeed: 2,
   isLoading: false,
@@ -116,10 +121,41 @@ const initialState: ReplayStoreState = {
   turnSteps: [],
 };
 
+/** Where the replay is, or is going to: what the next step counts from. */
+export function replayPosition({ currentIndex, goal }: Pick<ReplayStoreState, "currentIndex" | "goal">): number {
+  return goal ?? currentIndex;
+}
+
+/** Shows the goal, and what has become the goal meanwhile. Nothing of it counts for a replay that has been left. */
+async function goToGoal(adapter: ReplayAdapter): Promise<void> {
+  const store = useReplayStore;
+  try {
+    for (let goal = store.getState().goal; goal !== null;) {
+      const state = await adapter.seek(goal);
+      if (store.getState().adapter !== adapter) return;
+      const next = store.getState().goal;
+      store.setState({ currentIndex: goal, goal: next === goal ? null : next, error: null });
+      pushStateToGameStore(state, goal);
+      goal = store.getState().goal;
+    }
+  } catch (err) {
+    if (store.getState().adapter !== adapter) return;
+    // A reconstruction desync (ReplayError::Desync — see
+    // crates/engine/src/game/replay.rs) is a real failure, not "nothing to
+    // show": surface it instead of silently leaving the board on the last
+    // good frame. Caught here (rather than left to propagate) because
+    // `seek` is driven from fire-and-forget call sites (the scrubber
+    // input, the play-loop interval) that can't otherwise react to a
+    // rejected promise without producing an unhandled rejection.
+    store.getState().pause();
+    store.setState({ goal: null, error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 export const useReplayStore = create<ReplayStore>()((set, get) => ({
   ...initialState,
 
-  loadReplay: async (replayJson, log) => {
+  loadReplay: async (replayJson, extras) => {
     get().unload();
     const attempt = replayLoadAttempt;
     const throwIfStale = () => {
@@ -151,12 +187,12 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
         stateHistory: [],
         turnCheckpoints: [],
       });
-      loadedLog = log ? joinLog(log) : NO_LOG;
+      loadedLog = extras ? joinLog(extras.log) : NO_LOG;
       pushStateToGameStore(state, 0);
 
       set({
         adapter, header, totalActions, currentIndex: 0, isLoading: false,
-        hasLog: log !== undefined, turnSteps: log ? turnStepsOf(log) : [],
+        hasLog: extras !== undefined, turnSteps: extras?.turnStarts ?? [],
       });
     } catch (err) {
       adapter.dispose();
@@ -167,50 +203,39 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
   },
 
   seek: async (index) => {
-    const { adapter, totalActions } = get();
+    const { adapter, goal, totalActions } = get();
     if (!adapter) return;
-    const clamped = Math.max(0, Math.min(index, totalActions));
-    try {
-      const state = await adapter.seek(clamped);
-      set({ currentIndex: clamped, error: null });
-      pushStateToGameStore(state, clamped);
-    } catch (err) {
-      // A reconstruction desync (ReplayError::Desync — see
-      // crates/engine/src/game/replay.rs) is a real failure, not "nothing to
-      // show": surface it instead of silently leaving the board on the last
-      // good frame. Caught here (rather than left to propagate) because
-      // `seek` is driven from fire-and-forget call sites (the scrubber
-      // input, the play-loop interval) that can't otherwise react to a
-      // rejected promise without producing an unhandled rejection.
-      get().pause();
-      set({ error: err instanceof Error ? err.message : String(err) });
-    }
+    set({ goal: Math.max(0, Math.min(index, totalActions)) });
+    if (goal === null) seeking = goToGoal(adapter);
+    await seeking;
   },
 
   stepForward: async () => {
-    await get().seek(get().currentIndex + 1);
+    await get().seek(replayPosition(get()) + 1);
   },
 
   stepBackward: async () => {
-    await get().seek(get().currentIndex - 1);
+    await get().seek(replayPosition(get()) - 1);
   },
 
   nextTurn: async () => {
-    const { currentIndex, turnSteps, seek } = get();
-    const next = turnSteps.find((step) => step > currentIndex);
+    const { turnSteps, seek } = get();
+    const next = turnSteps.find((step) => step > replayPosition(get()));
     if (next !== undefined) await seek(next);
   },
 
   previousTurn: async () => {
-    const { currentIndex, turnSteps, seek } = get();
-    await seek(turnSteps.findLast((step) => step < currentIndex) ?? 0);
+    const { turnSteps, seek } = get();
+    await seek(turnSteps.findLast((step) => step < replayPosition(get())) ?? 0);
   },
 
   play: () => {
     stopPlayTimer();
     set({ isPlaying: true });
     playTimer = setInterval(() => {
-      const { currentIndex, totalActions } = get();
+      const { currentIndex, goal, totalActions } = get();
+      // It waits for a step that takes its time.
+      if (goal !== null) return;
       if (currentIndex >= totalActions) {
         get().pause();
         return;

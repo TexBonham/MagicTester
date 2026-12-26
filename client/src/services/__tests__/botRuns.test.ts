@@ -184,9 +184,13 @@ describe("startRun", () => {
 describe("loadReplay", () => {
   it("hands over the replay as the text that the engine loads, and the log of each action", async () => {
     const entry = { seq: 0, turn: 1, phase: "Draw", category: "Turn", segments: [{ type: "Text", value: "Turn 1" }] };
-    const fetch = answering(JSON.stringify({ replay: { actions: [{ seq: 0 }] }, log: [[entry]] }));
+    const fetch = answering(JSON.stringify({
+      replay: { actions: [{ seq: 0 }] }, log: [[entry]], record: { number: 12 }, matches: "Same", turn_starts: [1],
+    }));
 
-    expect(await loadReplay(RUN.id, 12)).toEqual({ type: "Replay", replay: '{"actions":[{"seq":0}]}', log: [[entry]] });
+    expect(await loadReplay(RUN.id, 12)).toEqual({
+      type: "Replay", replay: '{"actions":[{"seq":0}]}', log: [[entry]], matches: "Same", turnStarts: [1],
+    });
     expect(fetch.mock.calls[0][0]).toBe(`/solo/bots/runs/${RUN.id}/games/12/replay`);
   });
 

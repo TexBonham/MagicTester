@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRunDate } from "../../hooks/useRunDate";
@@ -12,6 +12,7 @@ import { CostTile, RunKey } from "./RunCompare";
 import { RunFactsLine } from "./RunFacts";
 import { StuckCards } from "./StuckCards";
 import { WinsByTurn } from "./WinsByTurn";
+import type { GamePlace } from "./gamePlace";
 import { RUN_LINES } from "./runLines";
 import { runNames } from "./runNames";
 
@@ -27,16 +28,22 @@ interface RunResultsProps {
   build: string | null;
   /** Told of the heading, which the page may give the focus to. */
   headingRef?: (heading: HTMLHeadingElement | null) => void;
+  /** Where the player was in these results before a game was watched. */
+  returnTo?: GamePlace | null;
 }
 
 /** What a run shows, or two of them beside each other: the program's numbers, put in words and drawn. */
-export function RunResults({ runs, comparison, build, headingRef }: RunResultsProps) {
+export function RunResults({ runs, comparison, build, headingRef, returnTo = null }: RunResultsProps) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const [first, second] = runs;
   const names = second ? runNames(t, dateOf, first.header, second.header) : null;
   // Of two runs, the one whose details stand below the chart.
-  const [chosen, setChosen] = useState<"first" | "second">("first");
+  const [chosen, setChosen] = useState<"first" | "second">(
+    second && second.header.id === returnTo?.run ? "second" : "first",
+  );
+  const [place, setPlace] = useState(returnTo);
+  const forgetPlace = useCallback(() => setPlace(null), []);
   const index = second && chosen === "second" ? 1 : 0;
   const details = runs[index];
   const decks = second && first.header.deck_name !== second.header.deck_name
@@ -89,7 +96,12 @@ export function RunResults({ runs, comparison, build, headingRef }: RunResultsPr
           {runs.some(({ header }) => isGoing(header)) ? t("bots.results.nothingYet") : t("bots.results.nothing")}
         </p>
       )}
-      {details.games.length > 0 && <GameList key={details.header.id} run={details.header} games={details.games} build={build} />}
+      {details.games.length > 0 && (
+        <GameList
+          key={details.header.id} run={details.header} games={details.games} build={build}
+          returnTo={place} onReturned={forgetPlace}
+        />
+      )}
     </div>
   );
 }

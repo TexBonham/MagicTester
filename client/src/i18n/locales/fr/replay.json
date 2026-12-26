@@ -12,7 +12,8 @@
     "playingAgain": "Le bot rejoue la partie {{number}}. Cela peut prendre un moment.",
     "playFailed": "La partie n'a pas pu être rejouée.",
     "otherBuild": "Cette partie a été jouée par une autre version du programme et ne peut donc pas être regardée.",
-    "tryAgain": "Réessayer"
+    "tryAgain": "Réessayer",
+    "wentDifferently": "Rejouée, cette partie s'est déroulée autrement."
   },
   "controls": {
     "play": "Lecture",
@@ -25,7 +26,8 @@
     "seekError": "Impossible de reconstruire ce point du replay : {{message}}",
     "label": "Replay",
     "previousTurn": "Tour précédent",
-    "nextTurn": "Tour suivant"
+    "nextTurn": "Tour suivant",
+    "working": "Un instant…"
   },
   "export": {
     "button": "Exporter le replay",

@@ -12,7 +12,8 @@
     "playingAgain": "Bot rozgrywa grę {{number}} jeszcze raz. To może chwilę potrwać.",
     "playFailed": "Nie udało się rozegrać tej gry jeszcze raz.",
     "otherBuild": "Tę grę rozegrała inna wersja programu, więc nie można jej obejrzeć.",
-    "tryAgain": "Spróbuj ponownie"
+    "tryAgain": "Spróbuj ponownie",
+    "wentDifferently": "Rozegrana ponownie, ta gra potoczyła się inaczej."
   },
   "controls": {
     "play": "Odtwórz",
@@ -25,7 +26,8 @@
     "seekError": "Nie udało się odtworzyć tego momentu powtórki: {{message}}",
     "label": "Powtórka",
     "previousTurn": "Poprzednia tura",
-    "nextTurn": "Następna tura"
+    "nextTurn": "Następna tura",
+    "working": "Chwileczkę…"
   },
   "export": {
     "button": "Eksportuj powtórkę",

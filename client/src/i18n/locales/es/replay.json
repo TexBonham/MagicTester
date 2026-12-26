@@ -12,7 +12,8 @@
     "playingAgain": "El bot vuelve a jugar la partida {{number}}. Puede tardar un momento.",
     "playFailed": "No se ha podido volver a jugar la partida.",
     "otherBuild": "Esta partida se jugó con otra versión del programa, así que no se puede ver.",
-    "tryAgain": "Intentar de nuevo"
+    "tryAgain": "Intentar de nuevo",
+    "wentDifferently": "Al jugarse de nuevo, esta partida transcurrió de otra manera."
   },
   "controls": {
     "play": "Reproducir",
@@ -25,7 +26,8 @@
     "seekError": "No se pudo reconstruir este punto de la repetición: {{message}}",
     "label": "Repetición",
     "previousTurn": "Turno anterior",
-    "nextTurn": "Turno siguiente"
+    "nextTurn": "Turno siguiente",
+    "working": "Un momento…"
   },
   "export": {
     "button": "Exportar repetición",

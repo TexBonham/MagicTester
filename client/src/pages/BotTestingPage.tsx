@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { useAudioContext } from "../audio/useAudioContext";
 import { RunList } from "../components/bots/RunList";
 import { RunProgress } from "../components/bots/RunProgress";
 import { RunResults } from "../components/bots/RunResults";
 import { RunSetup, type KeptSettings, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
+import type { ResultsState } from "../components/bots/gamePlace";
 import { runAddress } from "../components/bots/runAddress";
 import { MenuPanel, MenuShell } from "../components/menu/MenuShell";
 import { MyDecks } from "../components/menu/MyDecks";
@@ -136,12 +137,14 @@ function EndedRun({ run, opened }: { run: RunHeader; opened: boolean }) {
 function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; headingRef: HeadingRef }) {
   const { t } = useTranslation("game");
   const { results: opened, tryAgain } = useRunResults(ids, bots);
+  const cameFrom = useLocation().state as ResultsState | null;
   return (
     <div className="flex flex-col items-start gap-4">
       <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
       {opened.status === "read" && (
         <RunResults
           runs={opened.runs} comparison={opened.comparison} build={bots.lab?.build ?? null} headingRef={headingRef}
+          returnTo={cameFrom?.place}
         />
       )}
       {opened.status === "reading" && !isLost(bots.connection) && (

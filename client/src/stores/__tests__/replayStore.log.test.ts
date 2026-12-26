@@ -19,7 +19,7 @@ vi.mock("../../adapter/replay-adapter", () => ({
 /** An entry as the program sends it: each action counts its own entries from 0. */
 const entry = (turn: number, text: string, seq = 0): GameLogEntry =>
   ({ seq, turn, phase: "PreCombatMain", category: "Turn", segments: [{ type: "Text", value: text }] });
-/** Six actions; turn 1 begins with the second, turn 2 with the fourth, turn 3 with the last. */
+/** Six actions. The program says where the turns begin: with the second, the fourth and the last. */
 const LOG = [
   [entry(0, "keeps")],
   [entry(1, "turn 1"), entry(1, "draws", 1)],
@@ -35,7 +35,7 @@ const shown = () => useGameStore.getState().logHistory.map(({ segments }) => seg
 afterEach(() => store().unload());
 
 describe("a replay with a log", () => {
-  beforeEach(() => store().loadReplay("{}", LOG));
+  beforeEach(() => store().loadReplay("{}", { log: LOG, turnStarts: [2, 4, 6] }));
 
   it("shows at each step what was written until then", async () => {
     expect(shown()).toEqual([]);
@@ -63,7 +63,6 @@ describe("a replay with a log", () => {
       await step();
       return store().currentIndex;
     };
-    expect(store().turnSteps).toEqual([2, 4, 6]);
     expect(await at(store().nextTurn)).toBe(2);
     expect(await at(store().nextTurn)).toBe(4);
     await store().seek(5);

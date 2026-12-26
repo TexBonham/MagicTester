@@ -12,7 +12,8 @@
     "playingAgain": "The bot plays game {{number}} again. This can take a moment.",
     "playFailed": "The game couldn't be played again.",
     "otherBuild": "This game was played by another version of the program, so it can't be watched.",
-    "tryAgain": "Try again"
+    "tryAgain": "Try again",
+    "wentDifferently": "This game went differently when it was played again."
   },
   "controls": {
     "play": "Play",
@@ -25,7 +26,8 @@
     "seekError": "Couldn't reconstruct this point in the replay: {{message}}",
     "label": "Replay",
     "previousTurn": "Previous turn",
-    "nextTurn": "Next turn"
+    "nextTurn": "Next turn",
+    "working": "One moment…"
   },
   "export": {
     "button": "Export Replay",
