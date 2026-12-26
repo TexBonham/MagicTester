@@ -14,18 +14,14 @@ function useGamesPlayed(): (run: RunHeader) => string {
         return t("bots.facts.gamesStopped", { finished, games });
       case "Running":
         return t("bots.facts.gamesSoFar", { finished, games });
+      case "LoadingCards":
+        return t("bots.progress.loadingCards");
     }
   };
 }
 
-interface RunFactsProps {
-  run: RunHeader;
-  /** A win counts up to this turn; null until the program has said which it is. */
-  turnLimit: number | null;
-}
-
 /** What was played in a run, and its typical win: the head of its results and its entry in the list. */
-export function RunFacts({ run, turnLimit }: RunFactsProps) {
+export function RunFacts({ run }: { run: RunHeader }) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const gamesPlayed = useGamesPlayed();
@@ -46,19 +42,13 @@ export function RunFacts({ run, turnLimit }: RunFactsProps) {
           ))}
         </p>
       )}
-      {run.finished > 0 && <TypicalWin turn={run.typical_win} turnLimit={turnLimit} />}
+      {run.counted > 0 && (
+        <p className="mt-1 text-sm text-slate-200">
+          {run.typical_win === null
+            ? t("bots.facts.noTypicalWin", { turn: run.turn_limit })
+            : t("bots.facts.typicalWin", { turn: run.typical_win })}
+        </p>
+      )}
     </div>
-  );
-}
-
-function TypicalWin({ turn, turnLimit }: { turn: number | null; turnLimit: number | null }) {
-  const { t } = useTranslation("game");
-  if (turn === null && turnLimit === null) return null;
-  return (
-    <p className="mt-1 text-sm text-slate-200">
-      {turn === null
-        ? t("bots.facts.noTypicalWin", { turn: turnLimit })
-        : t("bots.facts.typicalWin", { turn })}
-    </p>
   );
 }

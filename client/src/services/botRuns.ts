@@ -3,14 +3,12 @@
  * computer. Every number comes from there. The types mirror `crates/solo-bots/src/report.rs` and the answers of
  * `crates/solo-lab/src/bots/api.rs`.
  */
-import type { LossReason, ScheduledEventRequest } from "../adapter/types";
+import type { GameLogEntry, LossReason, ScheduledEventRequest } from "../adapter/types";
 import type { DeckListPayload } from "../providers/GameProvider";
 
 const BOTS_URL = "/solo/bots";
 
 export const DEFAULT_GAMES = 500;
-/** Mirrors `MAX_GAMES` of `report.rs`; the program refuses a run with more. */
-export const MAX_GAMES = 5_000;
 
 /** The program behind the app, as it describes itself. */
 export interface BotLab {
@@ -20,6 +18,8 @@ export interface BotLab {
   threads: number;
   /** A game that isn't won by this turn of the player's own counts as "no win". */
   turn_limit: number;
+  /** The most games a run may have. */
+  max_games: number;
 }
 
 /** What a run is started with. */
@@ -30,7 +30,13 @@ export interface RunSettings {
   games: number;
 }
 
-export type RunState = "Running" | "Done" | "Stopped";
+export type RunState =
+  /** Before the first game of the first run, which takes a while. */
+  | "LoadingCards"
+  | "Running"
+  | "Done"
+  /** Ended before its last game: by the player, or with the program. */
+  | "Stopped";
 
 export interface RunHeader {
   id: string;
@@ -47,7 +53,11 @@ export interface RunHeader {
   /** Null when the run is over, and until the program can tell. */
   seconds_left: number | null;
   build: string;
-  /** The turn of the median win; null when that is a game without a win, or no game has finished. */
+  /** The `turn_limit` that the run was played with. */
+  turn_limit: number;
+  /** The finished games that neither crashed nor stalled, on which the results rest. */
+  counted: number;
+  /** The turn of the median win; null when that is a game without a win, or no game counts. */
   typical_win: number | null;
 }
 
@@ -153,9 +163,16 @@ export interface RunComparison {
   won: Estimate;
 }
 
+/** A game to watch. */
+export interface RecordedGame {
+  /** The recording as text, the form in which the engine loads it. */
+  replay: string;
+  /** What each of its actions wrote into the game's log. */
+  log: GameLogEntry[][];
+}
+
 export type ReplayAnswer =
-  /** The replay log as text, the form in which the engine loads it. */
-  | { type: "Replay"; log: string }
+  | ({ type: "Replay" } & RecordedGame)
   /** The run was made by another build of the program, which may play the game differently. */
   | { type: "OtherBuild" };
 
@@ -218,6 +235,11 @@ export async function fetchBotLab(): Promise<BotLab | null> {
   }
 }
 
+/** Whether the run hasn't come to its end. */
+export function isGoing({ state }: RunHeader): boolean {
+  return state === "LoadingCards" || state === "Running";
+}
+
 /** Newest first. */
 export async function listRuns(): Promise<RunHeader[]> {
   return read(await ask("/runs"));
@@ -255,7 +277,10 @@ export async function deleteRun(id: string): Promise<void> {
 /** Has the program play game `number` of the run again. */
 export async function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
   const answer = await ask(`${runPath(id)}/games/${number}/replay`);
-  if (answer.response.ok) return { type: "Replay", log: answer.text };
+  if (answer.response.ok) {
+    const { replay, log } = read<{ replay: unknown; log: GameLogEntry[][] }>(answer);
+    return { type: "Replay", replay: JSON.stringify(replay), log };
+  }
   const refusal = readRefusal<Extract<ReplayAnswer, { type: "OtherBuild" }>>(answer, ["OtherBuild"]);
   if (!refusal) throw unexpected(answer.response);
   return refusal;

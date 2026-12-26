@@ -42,7 +42,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchBotLab", () => {
   it("tells which program serves the app", async () => {
-    expect(await fetchBotLab()).toEqual({ build: "0.149.0+abc1234", threads: 7, turn_limit: 20 });
+    expect(await fetchBotLab()).toEqual({ build: "0.149.0+abc1234", threads: 7, turn_limit: 20, max_games: 5000 });
   });
 
   // An older solo-lab and the development server answer every address without a file with the app's own page.
@@ -138,10 +138,11 @@ describe("startRun", () => {
 });
 
 describe("loadReplay", () => {
-  it("hands over the replay as the text that the replay page loads", async () => {
-    const fetch = answering('{"actions":[]}');
+  it("hands over the replay as the text that the engine loads, and the log of each action", async () => {
+    const entry = { seq: 0, turn: 1, phase: "Draw", category: "Turn", segments: [{ type: "Text", value: "Turn 1" }] };
+    const fetch = answering(JSON.stringify({ replay: { actions: [{ seq: 0 }] }, log: [[entry]] }));
 
-    expect(await loadReplay(RUN.id, 12)).toEqual({ type: "Replay", log: '{"actions":[]}' });
+    expect(await loadReplay(RUN.id, 12)).toEqual({ type: "Replay", replay: '{"actions":[{"seq":0}]}', log: [[entry]] });
     expect(fetch.mock.calls[0][0]).toBe(`/solo/bots/runs/${RUN.id}/games/12/replay`);
   });
 

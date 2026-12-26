@@ -1843,7 +1843,7 @@
     "title": "Test par bot",
     "description": "Un bot joue votre deck de nombreuses fois et vous montre quand et comment il gagne.",
     "unavailable": "Le test par bot a besoin du programme sur votre ordinateur. Démarrez l'application avec start.bat.",
-    "closed": "La fenêtre noire est fermée. Relancez start.bat pour continuer.",
+    "closed": "La fenêtre noire est fermée. Relancez start.bat pour voir vos tests.",
     "back": "Retour",
     "gone": "Ce test n'existe plus.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Partie {{finished, number}} sur {{games, number}}",
+      "loadingCards": "Lecture des cartes…",
       "timeUnknown": "Calcul du temps restant…",
       "underAMinute": "Moins d'une minute restante",
       "minutesLeft_one": "Environ {{count}} minute restante",

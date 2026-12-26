@@ -2253,7 +2253,7 @@
     "title": "机器人测试",
     "description": "机器人用你的套牌进行多局游戏，并告诉你它何时、如何获胜。",
     "unavailable": "机器人测试需要你电脑上的程序。请用 start.bat 启动应用。",
-    "closed": "黑色窗口已关闭。请再次启动 start.bat 以继续。",
+    "closed": "黑色窗口已关闭。请再次启动 start.bat 以查看你的测试。",
     "back": "返回",
     "gone": "此测试已不存在。",
     "setup": {
@@ -2279,6 +2279,7 @@
     },
     "progress": {
       "game": "第 {{finished, number}} 局，共 {{games, number}} 局",
+      "loadingCards": "正在读取卡牌…",
       "timeUnknown": "正在计算剩余时间…",
       "underAMinute": "剩余不到一分钟",
       "minutesLeft_one": "大约剩余 {{count}} 分钟",

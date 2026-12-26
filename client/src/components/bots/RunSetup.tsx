@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BOT_EVENTS_KEY } from "../../constants/storage";
-import { DEFAULT_GAMES, MAX_GAMES, type RunRefusal } from "../../services/botRuns";
+import { DEFAULT_GAMES, type BotLab, type RunRefusal } from "../../services/botRuns";
 import type { SoloEvent } from "../../services/soloEvents";
 import type { SoloOpponentCount } from "../../services/soloPractice";
 import { UnknownCards } from "../solo/SoloCardCheck";
@@ -23,8 +23,8 @@ export interface RunChoices {
 }
 
 interface RunSetupProps extends Pick<SoloPracticePanelProps, "deckName" | "deckProblem" | "cardCheck" | "startingLife" | "onEditDeck"> {
-  /** A win counts up to this turn; null until the program has said which it is. */
-  turnLimit: number | null;
+  /** Null until the program has said what it can do. */
+  lab: BotLab | null;
   /** Whether a run can be started, and if not, whether that is because of the one that goes on. */
   status: "ready" | "waiting" | "starting" | "runGoesOn";
   failure: StartFailure | null;
@@ -33,7 +33,7 @@ interface RunSetupProps extends Pick<SoloPracticePanelProps, "deckName" | "deckP
 
 /** The settings of a run: Solo Practice's panel, with the number of games. */
 export function RunSetup({
-  deckName, deckProblem, cardCheck, startingLife, turnLimit, status, failure, onEditDeck, onRun,
+  deckName, deckProblem, cardCheck, startingLife, lab, status, failure, onEditDeck, onRun,
 }: RunSetupProps) {
   const { t } = useTranslation("game");
   const [games, setGames] = useState(DEFAULT_GAMES);
@@ -47,7 +47,7 @@ export function RunSetup({
       case "NotACommanderDeck":
         return t("bots.refused.notACommanderDeck", { reason: problem.reason });
       case "Games":
-        return t("bots.refused.games", { max: MAX_GAMES });
+        return t("bots.refused.games", { max: lab?.max_games });
       case "Opponents":
         return t("bots.refused.opponents");
       case "AnotherRunIsGoingOn":
@@ -84,15 +84,16 @@ export function RunSetup({
             <IntegerField
               value={games}
               min={1}
-              max={MAX_GAMES}
+              max={lab?.max_games}
               onCommit={setGames}
               className="w-full rounded-[10px] border border-gray-700 bg-gray-800/60 px-3 py-2 text-sm text-white"
             />
           </label>
-          <p className="mt-1 text-xs leading-5 text-slate-400">
-            {t("bots.setup.gamesRange", { max: MAX_GAMES })}
-            {turnLimit !== null && ` ${t("bots.setup.turnLimit", { turn: turnLimit })}`}
-          </p>
+          {lab && (
+            <p className="mt-1 text-xs leading-5 text-slate-400">
+              {t("bots.setup.gamesRange", { max: lab.max_games })} {t("bots.setup.turnLimit", { turn: lab.turn_limit })}
+            </p>
+          )}
         </div>
       </SoloPracticePanel>
       {status === "runGoesOn" && (

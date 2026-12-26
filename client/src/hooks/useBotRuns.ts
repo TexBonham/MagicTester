@@ -4,6 +4,7 @@ import {
   NoAnswerError,
   deleteRun,
   fetchBotLab,
+  isGoing,
   listRuns,
   startRun,
   stopRun,
@@ -46,7 +47,7 @@ const NOTHING_KNOWN: BotRunsState = { connection: "asking", lab: null, runs: [],
 
 /** The run that goes on; the program plays one at a time. */
 export function goingRun(runs: readonly RunHeader[]): RunHeader | undefined {
-  return runs.find((run) => run.state === "Running");
+  return runs.find(isGoing);
 }
 
 function withRuns(state: BotRunsState, runs: RunHeader[]): BotRunsState {

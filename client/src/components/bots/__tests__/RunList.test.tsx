@@ -16,7 +16,7 @@ function renderList(runs: RunHeader[], onDelete = vi.fn(async () => {})) {
   const onCompare = vi.fn();
   render(
     <MemoryRouter>
-      <RunList runs={runs} turnLimit={20} onDelete={onDelete} onCompare={onCompare} />
+      <RunList runs={runs} onDelete={onDelete} onCompare={onCompare} />
     </MemoryRouter>,
   );
   return { onCompare, onDelete };
@@ -46,9 +46,18 @@ describe("RunList", () => {
   });
 
   it("says when most games had no win", () => {
-    renderList([runHeader({ typical_win: null })]);
+    renderList([runHeader({ typical_win: null, turn_limit: 15 })]);
 
-    expect(rows()[0]).toHaveTextContent("Typical win: none by turn 20");
+    expect(rows()[0]).toHaveTextContent("Typical win: none by turn 15");
+  });
+
+  it("says nothing about a win when every game had a problem", () => {
+    renderList([runHeader({ typical_win: null, counted: 0 }), runHeader({ id: "2" }), runHeader({ id: "3" })]);
+
+    expect(rows()[0]).toHaveTextContent("500 games");
+    expect(rows()[0]).not.toHaveTextContent("Typical win");
+    expect(within(rows()[0]).queryByRole("checkbox")).toBeNull();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   });
 
   it("says nothing about a win when no game was finished", () => {
@@ -88,7 +97,7 @@ describe("RunList", () => {
 
   it("forgets a picked run that is deleted", async () => {
     const [first, second, third] = numbered(3);
-    const props = { turnLimit: 20, onDelete: async () => {}, onCompare: vi.fn() };
+    const props = { onDelete: async () => {}, onCompare: vi.fn() };
     const list = (runs: RunHeader[]) => <MemoryRouter><RunList runs={runs} {...props} /></MemoryRouter>;
     const { rerender } = render(list([first, second, third]));
     await userEvent.click(screen.getAllByRole("checkbox")[0]);

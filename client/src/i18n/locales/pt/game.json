@@ -1843,7 +1843,7 @@
     "title": "Teste com bot",
     "description": "Um bot joga com seu deck muitas vezes e mostra quando e como ele vence.",
     "unavailable": "O teste com bot precisa do programa no seu computador. Inicie o aplicativo com start.bat.",
-    "closed": "A janela preta está fechada. Abra start.bat de novo para continuar.",
+    "closed": "A janela preta está fechada. Abra start.bat de novo para ver seus testes.",
     "back": "Voltar",
     "gone": "Este teste não existe mais.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Partida {{finished, number}} de {{games, number}}",
+      "loadingCards": "Lendo as cartas…",
       "timeUnknown": "Calculando o tempo restante…",
       "underAMinute": "Falta menos de um minuto",
       "minutesLeft_one": "Falta cerca de {{count}} minuto",

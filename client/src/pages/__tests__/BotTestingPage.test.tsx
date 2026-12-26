@@ -52,7 +52,7 @@ vi.mock("../../stores/cardDataStore", () => {
 
 const t = ((key: string) => key) as unknown as TFunction<["game", "multiplayer"]>;
 const WIPE: SoloEvent = { kind: "boardWipe", afterTurn: 5, card: "Wrath of God" };
-const CLOSED = "The black window is closed. Start start.bat again to go on.";
+const CLOSED = "The black window is closed. Start start.bat again to see your runs.";
 
 let lab: FakeBotLab;
 let user: ReturnType<typeof userEvent.setup>;
@@ -157,11 +157,12 @@ describe("BotTestingPage — set up", () => {
     expect(JSON.parse(localStorage.getItem(SOLO_EVENTS_KEY)!)).toEqual([WIPE, WIPE]);
   });
 
-  it("takes no more games than a run may have", async () => {
+  it("takes no more games than the program allows", async () => {
+    lab.lab = { ...lab.lab, max_games: 3000 };
     await openPage();
     const games = screen.getByRole("spinbutton", { name: "Games" });
 
-    expect(games).toHaveAttribute("max", "5000");
+    expect(games).toHaveAttribute("max", "3000");
     expect(games).toHaveAttribute("min", "1");
     expect(screen.getByText(/by your turn 20 counts as no win/)).toBeInTheDocument();
   });
@@ -257,6 +258,20 @@ describe("BotTestingPage — a run that goes on", () => {
     expect(screen.getByText("About 3 minutes left")).toBeInTheDocument();
     expect(bar).toHaveAttribute("aria-valuenow", "137");
     expect(bar).toHaveAttribute("aria-valuemax", "500");
+  });
+
+  it("says that the cards are being read, before the first game", async () => {
+    lab.runs = [runHeader({ state: "LoadingCards", finished: 0, typical_win: null })];
+    await openPage();
+
+    expect(screen.getByText("Reading the cards…")).toBeInTheDocument();
+    expect(screen.queryByText(/^Game 0/)).toBeNull();
+    expect(screen.queryByRole("list", { name: "Earlier runs" })).toBeNull();
+    expect(runButton()).toBeDisabled();
+
+    lab.change(lab.runs[0].id, { state: "Running", finished: 1 });
+    await pass(1.1);
+    expect(screen.getByText("Game 1 of 500")).toBeInTheDocument();
   });
 
   it("moves the keyboard to the new run, but never onto Stop", async () => {

@@ -1884,7 +1884,7 @@
     "title": "ボットテスト",
     "description": "ボットが自分のデッキを何度もプレイし、いつどのように勝つかを示します。",
     "unavailable": "ボットテストには、このコンピューターのプログラムが必要です。start.batでアプリを起動してください。",
-    "closed": "黒いウィンドウが閉じています。続けるには、もう一度start.batを起動してください。",
+    "closed": "黒いウィンドウが閉じています。テストを見るには、もう一度start.batを起動してください。",
     "back": "戻る",
     "gone": "このテストはもうありません。",
     "setup": {
@@ -1910,6 +1910,7 @@
     },
     "progress": {
       "game": "{{games, number}}ゲーム中{{finished, number}}ゲーム",
+      "loadingCards": "カードを読み込んでいます…",
       "timeUnknown": "残り時間を計算中…",
       "underAMinute": "残り1分未満",
       "minutesLeft_one": "残り約{{count}}分",

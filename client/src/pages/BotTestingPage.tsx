@@ -17,7 +17,7 @@ import { goingRun, useBotRuns, type BotRuns } from "../hooks/useBotRuns";
 import { useSoloDeck } from "../hooks/useSoloDeck";
 import { buildSoloDeckList } from "../providers/GameProvider";
 import { catalogRequestKey, useAiDeckCatalog, useSettledAiCatalog } from "../services/aiDeckCatalog";
-import { NoAnswerError, type RunHeader } from "../services/botRuns";
+import { NoAnswerError, isGoing, type RunHeader } from "../services/botRuns";
 import type { DeckCompatibilityResult } from "../services/deckCompatibility";
 import { useCardDataStore } from "../stores/cardDataStore";
 import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
@@ -99,7 +99,7 @@ function OpenedRuns({ ids, bots }: { ids: string[]; bots: BotRuns }) {
       <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
       {runs.map((run) => (
         <MenuPanel key={run.id} className="w-full px-4 py-4">
-          <RunFacts run={run} turnLimit={bots.lab?.turn_limit ?? null} />
+          <RunFacts run={run} />
         </MenuPanel>
       ))}
       {bots.connection === "open" && runs.length < ids.length && (
@@ -165,7 +165,7 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
     : going ? "runGoesOn"
     : cardDataLoading || bots.connection === "asking" || bots.connection === "closed" ? "waiting"
     : "ready";
-  const earlier = bots.runs.filter((other) => other.state !== "Running");
+  const earlier = bots.runs.filter((other) => !isGoing(other));
 
   return (
     // As on the setup page: `grid-cols-1` keeps the deck grid from widening a phone's page.
@@ -175,7 +175,6 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
         {earlier.length > 0 && (
           <RunList
             runs={earlier}
-            turnLimit={bots.lab?.turn_limit ?? null}
             onDelete={bots.remove}
             onCompare={(first, second) => void navigate(runAddress(first, second))}
           />
@@ -198,7 +197,7 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
           <RunSetup
             {...deck}
             startingLife={FORMAT_DEFAULTS.Commander.starting_life}
-            turnLimit={bots.lab?.turn_limit ?? null}
+            lab={bots.lab}
             status={status}
             failure={failure}
             onEditDeck={() => activeDeck && editDeck(activeDeck)}

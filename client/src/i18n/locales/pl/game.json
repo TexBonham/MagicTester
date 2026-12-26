@@ -1843,7 +1843,7 @@
     "title": "Test z botem",
     "description": "Bot gra twoją talią wiele razy i pokazuje, kiedy i jak wygrywa.",
     "unavailable": "Test z botem wymaga programu na twoim komputerze. Uruchom aplikację przez start.bat.",
-    "closed": "Czarne okno jest zamknięte. Uruchom ponownie start.bat, aby kontynuować.",
+    "closed": "Czarne okno jest zamknięte. Uruchom ponownie start.bat, aby zobaczyć swoje testy.",
     "back": "Wstecz",
     "gone": "Tego testu już nie ma.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Gra {{finished, number}} z {{games, number}}",
+      "loadingCards": "Wczytywanie kart…",
       "timeUnknown": "Obliczanie pozostałego czasu…",
       "underAMinute": "Została mniej niż minuta",
       "minutesLeft_one": "Została około {{count}} minuta",

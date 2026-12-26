@@ -1843,7 +1843,7 @@
     "title": "Test con bot",
     "description": "Un bot gioca il tuo mazzo molte volte e ti mostra quando e come vince.",
     "unavailable": "Il test con bot ha bisogno del programma sul tuo computer. Avvia l'app con start.bat.",
-    "closed": "La finestra nera è chiusa. Avvia di nuovo start.bat per continuare.",
+    "closed": "La finestra nera è chiusa. Avvia di nuovo start.bat per vedere i tuoi test.",
     "back": "Indietro",
     "gone": "Questo test non esiste più.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Partita {{finished, number}} di {{games, number}}",
+      "loadingCards": "Lettura delle carte…",
       "timeUnknown": "Calcolo del tempo rimanente…",
       "underAMinute": "Manca meno di un minuto",
       "minutesLeft_one": "Manca circa {{count}} minuto",

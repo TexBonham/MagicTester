@@ -15,6 +15,8 @@ export function runHeader(changes: Partial<RunHeader> = {}): RunHeader {
     seconds_left: null,
     build: "0.149.0+abc1234",
     typical_win: 7,
+    turn_limit: 20,
+    counted: changes.finished ?? 500,
     ...changes,
   };
 }
@@ -40,7 +42,7 @@ const json = (body: unknown, status = 200) =>
  * changes `runs` and lets the app ask again. `closed` is the black window closed, so that nothing answers.
  */
 export class FakeBotLab {
-  lab: BotLab = { build: "0.149.0+abc1234", threads: 7, turn_limit: 20 };
+  lab: BotLab = { build: "0.149.0+abc1234", threads: 7, turn_limit: 20, max_games: 5000 };
   runs: RunHeader[] = [];
   closed = false;
   /** Answers the next start in place of a new run. */
@@ -89,7 +91,7 @@ export class FakeBotLab {
       this.refusal = null;
       return json(reason, status);
     }
-    const going = this.runs.find((run) => run.state === "Running");
+    const going = this.runs.find((run) => run.state === "Running" || run.state === "LoadingCards");
     if (going) return json({ type: "AnotherRunIsGoingOn", id: going.id }, 409);
     const run = runHeader({
       id: `20261225-120000-${this.runs.length + 1}`,
@@ -109,6 +111,7 @@ export class FakeBotLab {
 
   /** What the program has done since it was last asked. */
   change(id: string, changes: Partial<RunHeader>): void {
-    this.runs = this.runs.map((run) => (run.id === id ? { ...run, ...changes } : run));
+    const counted = changes.finished === undefined ? {} : { counted: changes.finished };
+    this.runs = this.runs.map((run) => (run.id === id ? { ...run, ...counted, ...changes } : run));
   }
 }

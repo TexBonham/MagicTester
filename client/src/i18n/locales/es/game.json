@@ -1843,7 +1843,7 @@
     "title": "Prueba con bot",
     "description": "Un bot juega tu mazo muchas veces y te muestra cuándo y cómo gana.",
     "unavailable": "La prueba con bot necesita el programa de tu ordenador. Inicia la aplicación con start.bat.",
-    "closed": "La ventana negra está cerrada. Vuelve a abrir start.bat para continuar.",
+    "closed": "La ventana negra está cerrada. Vuelve a abrir start.bat para ver tus pruebas.",
     "back": "Volver",
     "gone": "Esta prueba ya no existe.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Partida {{finished, number}} de {{games, number}}",
+      "loadingCards": "Leyendo las cartas…",
       "timeUnknown": "Calculando el tiempo restante…",
       "underAMinute": "Queda menos de un minuto",
       "minutesLeft_one": "Queda alrededor de {{count}} minuto",

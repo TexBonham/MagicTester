@@ -1843,7 +1843,7 @@
     "title": "Bot-Test",
     "description": "Ein Bot spielt dein Deck viele Male und zeigt dir, wann und wie es gewinnt.",
     "unavailable": "Der Bot-Test braucht das Programm auf deinem Computer. Starte die App mit start.bat.",
-    "closed": "Das schwarze Fenster ist geschlossen. Starte start.bat erneut, um weiterzumachen.",
+    "closed": "Das schwarze Fenster ist geschlossen. Starte start.bat erneut, um deine Testläufe zu sehen.",
     "back": "Zurück",
     "gone": "Diesen Testlauf gibt es nicht mehr.",
     "setup": {
@@ -1869,6 +1869,7 @@
     },
     "progress": {
       "game": "Partie {{finished, number}} von {{games, number}}",
+      "loadingCards": "Karten werden gelesen…",
       "timeUnknown": "Restzeit wird berechnet…",
       "underAMinute": "Weniger als eine Minute übrig",
       "minutesLeft_one": "Noch etwa {{count}} Minute",

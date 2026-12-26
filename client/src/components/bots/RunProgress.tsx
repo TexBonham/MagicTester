@@ -33,7 +33,8 @@ export function RunProgress({ run, takesFocus, onStop }: RunProgressProps) {
   }, [takesFocus]);
 
   const { finished, games } = run;
-  const reached = t("bots.progress.game", { finished, games });
+  const loading = run.state === "LoadingCards";
+  const reached = loading ? t("bots.progress.loadingCards") : t("bots.progress.game", { finished, games });
   const askToStop = async () => {
     setStop("asked");
     try {
@@ -63,7 +64,8 @@ export function RunProgress({ run, takesFocus, onStop }: RunProgressProps) {
         aria-label={run.deck_name}
         aria-valuemin={0}
         aria-valuemax={games}
-        aria-valuenow={finished}
+        // Without a value the bar says that it can't tell yet.
+        aria-valuenow={loading ? undefined : finished}
         aria-valuetext={reached}
         className="h-2 w-full overflow-hidden rounded-full bg-white/10"
       >
@@ -71,7 +73,7 @@ export function RunProgress({ run, takesFocus, onStop }: RunProgressProps) {
       </div>
       <p className="flex flex-wrap justify-between gap-x-4 text-sm text-slate-200 tabular-nums">
         <span>{reached}</span>
-        <span>{timeLeft(t, run.seconds_left)}</span>
+        {!loading && <span>{timeLeft(t, run.seconds_left)}</span>}
       </p>
       <p className="text-xs leading-5 text-slate-400">{t("bots.progress.note")}</p>
       {stop === "failed" && <SoloNotice>{t("bots.progress.stopFailed")}</SoloNotice>}

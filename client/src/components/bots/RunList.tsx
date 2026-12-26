@@ -16,14 +16,13 @@ const LATEST = 3;
 interface RunListProps {
   /** Newest first. */
   runs: readonly RunHeader[];
-  turnLimit: number | null;
   onDelete: (id: string) => Promise<void>;
   /** Called with the older run first. */
   onCompare: (first: string, second: string) => void;
 }
 
 /** The runs that are over: open one, delete one, or pick two to compare. */
-export function RunList({ runs, turnLimit, onDelete, onCompare }: RunListProps) {
+export function RunList({ runs, onDelete, onCompare }: RunListProps) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const headingId = useId();
@@ -36,7 +35,7 @@ export function RunList({ runs, turnLimit, onDelete, onCompare }: RunListProps) 
 
   const nameOf = (run: RunHeader) => t("bots.list.run", { deck: run.deck_name, date: dateOf(run) });
   const shown = showsAll ? runs : runs.slice(0, LATEST);
-  const comparable = runs.filter((run) => run.finished > 0);
+  const comparable = runs.filter((run) => run.counted > 0);
   // In the list's order, and without a run that is gone.
   const chosen = comparable.filter(({ id }) => picked.includes(id));
   const [newer, older] = chosen;
@@ -67,7 +66,7 @@ export function RunList({ runs, turnLimit, onDelete, onCompare }: RunListProps) 
       >
         {shown.map((run) => (
           <li key={run.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-            {comparable.length > 1 && run.finished > 0 && (
+            {comparable.length > 1 && run.counted > 0 && (
               <input
                 type="checkbox"
                 aria-label={t("bots.list.pick", { run: nameOf(run) })}
@@ -77,7 +76,7 @@ export function RunList({ runs, turnLimit, onDelete, onCompare }: RunListProps) 
                 className="h-5 w-5 shrink-0 accent-indigo-500 disabled:opacity-40"
               />
             )}
-            <RunFacts run={run} turnLimit={turnLimit} />
+            <RunFacts run={run} />
             <div className="ml-auto flex shrink-0 gap-2">
               <Link
                 to={runAddress(run.id)}
