@@ -938,8 +938,9 @@ fn a_run_is_kept_with_the_cards_of_its_deck() {
     let id = fake.bots.start(settings(2)).unwrap().id;
     wait_for_the_end(&fake.bots, &id);
     let kept = Store::new(folder.path().into()).stored(&id).unwrap();
-    assert_eq!(kept.cards.len(), 100);
-    assert_eq!(kept.cards[..2], ["Krenko, Mob Boss", "Mountain"]);
+    assert_eq!(kept.cards.commanders, ["Krenko, Mob Boss"]);
+    assert_eq!(kept.cards.cards.len(), 100);
+    assert_eq!(kept.cards.cards[..2], ["Krenko, Mob Boss", "Mountain"]);
 
     let later = Fake::new(folder.path(), 1, won);
     assert_eq!(later.bots.compare(&id, &id).unwrap().games, 2);
@@ -1105,7 +1106,7 @@ fn three_real_games_are_played_kept_replayed_and_compared() {
     let kept = Store::new(folder.path().join("runs"))
         .stored(&alone.1)
         .unwrap();
-    assert_eq!(kept.cards.len(), 100);
+    assert_eq!(kept.cards.cards.len(), 100);
 }
 
 #[test]

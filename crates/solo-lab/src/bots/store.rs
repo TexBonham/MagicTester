@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use solo_bots::report::{GameRecord, RunSettings};
+use solo_bots::report::{DeckCards, GameRecord, RunSettings};
 use time::OffsetDateTime;
 
 use super::{
@@ -80,9 +80,8 @@ pub struct StoredRun {
     format: u32,
     pub header: RunHeader,
     pub settings: Arc<RunSettings>,
-    /// The tested deck by the cards' own names, so that two runs can be compared
-    /// without the card data. Empty for a run that was stopped before it was loaded.
-    pub cards: Vec<String>,
+    /// Empty for a run that was stopped before the card data was loaded.
+    pub cards: DeckCards,
 }
 
 impl StoredRun {
@@ -91,7 +90,7 @@ impl StoredRun {
             format: FORMAT,
             header,
             settings,
-            cards: Vec::new(),
+            cards: DeckCards::default(),
         }
     }
 }

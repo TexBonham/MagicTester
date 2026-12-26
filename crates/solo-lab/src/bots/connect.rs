@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use solo_bots::play::GameTable;
-use solo_bots::report::{GameRecord, GameRecording, RunSettings, SettingsProblem};
+use solo_bots::report::{DeckCards, GameRecord, GameRecording, RunSettings, SettingsProblem};
 
 use super::PlayGames;
 
@@ -14,7 +14,7 @@ impl PlayGames for GameTable {
         GameTable::check(self, settings)
     }
 
-    fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+    fn deck_cards(&self, settings: &RunSettings) -> DeckCards {
         GameTable::deck_cards(self, settings)
     }
 
