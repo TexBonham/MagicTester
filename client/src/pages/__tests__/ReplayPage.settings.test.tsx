@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GameObject } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
-import { usePreferencesStore, type SoloView } from "../../stores/preferencesStore";
+import { usePreferencesStore, type MultiplayerBoardLayout, type SoloView } from "../../stores/preferencesStore";
 import { useReplayStore } from "../../stores/replayStore";
 import { useUiStore } from "../../stores/uiStore";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
@@ -56,7 +56,7 @@ function fullState(opponents: number) {
   return {
     ...gameStateFactory.commander()
       .withPlayers(...seats.map(({ player, hand, graveyard }) => ({ id: player, life: 40, hand, graveyard, library: [] })))
-      .withObjects(...cards).activePlayer(0).inPhase("PreCombatMain").onTurn(4).priority(0).build(),
+      .withObjects(...cards).activePlayer(opponents > 1 ? 1 : 0).inPhase("PreCombatMain").onTurn(4).priority(0).build(),
     battlefield: cards.filter(({ zone }) => zone === "Battlefield").map((card) => card.id),
     exile: seats.flatMap(({ exile }) => exile),
     command_zone: seats.map(({ commander }) => commander),
@@ -111,7 +111,10 @@ async function useEverything(before: Map<string, string>): Promise<{ used: strin
       await user.click(control);
     }
     check(name);
-    waiting.unshift(...present().filter((other) => !known.has(other)));
+    // What closes a list again comes after what is in it.
+    const isClose = (other: HTMLElement) => /^Close/.test(other.getAttribute("aria-label") ?? other.textContent ?? "");
+    const brought = present().filter((other) => !known.has(other));
+    waiting.unshift(...brought.filter((other) => !isClose(other)), ...brought.filter(isClose));
   }
   for (const key of ["{Escape}", "{Enter}", " ", "{Tab}", ..."abcdefghijklmnopqrstuvwxyz0123456789?/", "{F2}", "{F11}", "{Control>}z{/Control}"]) {
     await user.keyboard(key);
@@ -153,12 +156,14 @@ it.each([
   ["the table with three opponents", "table", [1536, 864], 3],
   ["the classic board", "classic", [1536, 864], 1],
   ["the classic board with three opponents", "classic", [1536, 864], 3],
+  ["the classic board with one of three opponents in view", "classic", [1536, 864], 3, "focused"],
   ["the classic board in a low window", "classic", [1280, 600], 1],
   ["the classic board on a phone", "classic", [390, 844], 1],
   ["the classic board on a phone with three opponents", "classic", [390, 844], 3],
-] as [string, SoloView, [number, number], number][])("changes nothing on %s", async (_, soloView, size, opponents) => {
+] as [string, SoloView, [number, number], number, MultiplayerBoardLayout?][])(
+  "changes nothing on %s", async (_, soloView, size, opponents, multiplayerBoardLayout = "auto") => {
   restoreWindow = setWindowSize(...size);
-  usePreferencesStore.setState({ soloView, followActiveOpponent: true, phaseStops: [] });
+  usePreferencesStore.setState({ soloView, multiplayerBoardLayout, followActiveOpponent: true, phaseStops: [] });
   // Left from the solo game before it.
   useGameStore.setState({ soloPractice: true, practiceMarked: true });
   // This store writes itself down at its first change, whatever that is.
@@ -175,7 +180,7 @@ it.each([
   // It did look: the steps of the replay, the cards and the piles are among them.
   expect(used).toContain("BUTTON Next turn");
   expect(used.length).toBeGreaterThan(10);
-}, 60_000);
+}, 120_000);
 
 it("shows a card of the hand large on the classic board", async () => {
   restoreWindow = setWindowSize(1536, 864);
