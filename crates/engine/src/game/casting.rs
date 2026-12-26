@@ -2386,7 +2386,7 @@ pub(in crate::game) fn priority_play_land_announcements(
 }
 
 /// Whether `player` holds priority and may play `object_id` as a land now.
-pub(in crate::game) fn can_play_land_now(
+pub fn can_play_land_now(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
