@@ -1,0 +1,11 @@
+[package]
+name = "solo-bots"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Plays numbered solo games with the bot and says what happened in them"
+
+[dependencies]
+engine = { path = "../engine", package = "phase-engine" }
+phase-ai = { path = "../phase-ai" }
+serde = { workspace = true }

@@ -3107,6 +3107,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "solo-bots"
+version = "0.149.0"
+dependencies = [
+ "phase-ai",
+ "phase-engine",
+ "serde",
+]
+
+[[package]]
 name = "solo-lab"
 version = "0.149.0"
 dependencies = [
