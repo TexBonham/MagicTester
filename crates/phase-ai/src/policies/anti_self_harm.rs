@@ -56,7 +56,8 @@ use super::effect_classify::{
     targets_creatures_only, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
 };
 use super::own_harm::{
-    accepting_only_harms_own_things, commitment_only_harms_own_things, controller_of, is_in_play,
+    accepting_only_harms_own_things, another_own_target_is_better,
+    commitment_only_harms_own_things, controller_of, free_spell_only_harms_own_things, is_in_play,
     is_own_harmful_ability, mode_only_harms_own_things, returns_what_it_takes, takes_its_target,
 };
 use super::registry::{
@@ -197,7 +198,8 @@ fn reject_reason(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
         GameAction::SelectTargets { targets } => targets
             .iter()
             .find_map(|target| target_reject_reason(ctx, target)),
-        _ => None,
+        _ => free_spell_only_harms_own_things(ctx)
+            .then(|| PolicyReason::new("anti_self_harm_free_spell_harms_own_things")),
     }
 }
 
@@ -868,10 +870,24 @@ fn own_permanent_with_opponent_alternative(
         return None;
     }
 
+    // Nothing but own things to choose from: the one with the best reason.
+    let effects = ctx.effects();
+    if ctx.at_root()
+        && matches!(ctx.candidate.action, GameAction::ChooseTarget { .. })
+        && another_own_target_is_better(
+            ctx,
+            &effects,
+            |effect| effect_declares_object(ctx, effect, object_id),
+            object_id,
+            current_target_selection_targets(ctx.state)?,
+        )
+    {
+        return Some(PolicyReason::new("anti_self_harm_less_apt_own_target"));
+    }
+
     // A bounce whose filter can legally reach anyone is a value play on one's own
     // permanent (re-buy an ETB, rescue it in response to removal), and a flicker exiles its
     // target only to bring it back.
-    let effects = ctx.effects();
     if effects.iter().any(is_hostile_or_neutral_bounce) || returns_what_it_takes(&effects) {
         return None;
     }

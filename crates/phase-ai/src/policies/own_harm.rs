@@ -9,17 +9,19 @@
 //!
 //! The scale is a card, in halves:
 //! * lost: the spell itself, or the source an activation spends; the thing that is
-//!   destroyed, exiled or countered, a countered spell with the mana paid for it;
-//! * gained: a card for each effect that brings the AI one, half a card for a gift to
-//!   "its controller" (a token, a basic land, life), and the thing that is saved.
+//!   destroyed, exiled or countered; half a card for the mana of a spell that is countered
+//!   or of a permanent that has to be cast again;
+//! * gained: a card for each effect that brings the AI one, half a card for a token, a
+//!   basic land, life or a better creature, and the thing that is saved.
 //!
 //! What counts as a reason to harm an own thing follows from that count:
 //! * the card says so ("target creature you control"), or returns what it exiles;
 //! * the thing would be lost anyway to an opponent's spell, or an own ability on the stack
 //!   would harm the AI;
-//! * the thing comes back and enters again with an ability that triggers;
 //! * the rest of the effect brings at least as much as is lost ("tap target creature. Draw
-//!   a card", Polymorph on a token);
+//!   a card", Polymorph on a token), counting that a thing which comes back triggers again
+//!   when it enters. A bare return isn't enough: Remand on an own spell costs two cards'
+//!   worth and more for the one it draws;
 //! * nobody forces it: "up to one target" and "you may" can still be declined later.
 
 use engine::game::ability_utils::{
@@ -32,12 +34,12 @@ use engine::game::players::is_opponent;
 use engine::game::stack::stack_object_controller;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
-    extract_target_filter_from_effect, AbilityDefinition, Effect, MultiTargetSpec, QuantityExpr,
-    ResolvedAbility, SpellStackToGraveyardReplacement, TargetFilter, TargetRef,
+    extract_target_filter_from_effect, AbilityDefinition, Effect, ModalChoice, MultiTargetSpec,
+    QuantityExpr, ResolvedAbility, SpellStackToGraveyardReplacement, TargetFilter, TargetRef,
 };
-use engine::types::actions::GameAction;
+use engine::types::actions::{CastChoice, GameAction};
 use engine::types::card_type::CoreType;
-use engine::types::game_state::{GameState, StackEntryKind};
+use engine::types::game_state::{CastOfferKind, GameState, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::player::PlayerId;
@@ -63,48 +65,96 @@ const A_CARD: i32 = 2;
 
 /// Whether committing to the candidate (a cast or an activation) can only harm the AI's own
 /// permanents, spells or abilities, and brings less than it costs.
-///
-/// A modal spell is judged mode by mode: it is refused only when it has fewer other
-/// playable modes than have to be chosen.
 pub(super) fn commitment_only_harms_own_things(ctx: &PolicyContext<'_>) -> bool {
-    let (source, abilities, modal, spent) = match &ctx.candidate.action {
-        GameAction::ActivateAbility {
-            source_id,
-            ability_index,
-            ..
-        } => {
-            let Some(source) = ctx.state.objects.get(source_id) else {
-                return false;
-            };
-            let Some(ability) = source.abilities.get(*ability_index) else {
-                return false;
-            };
-            // CR 602.2b: the cost can spend the source itself, on the battlefield or
-            // from the hand (channel).
-            let spends_the_source = source.zone == Zone::Hand
-                || ability
-                    .cost
-                    .as_ref()
-                    .is_some_and(cost_includes_sacrifice_self);
-            let spent = if spends_the_source { A_CARD } else { 0 };
-            if ability.modal.is_some() {
-                let modes = ability.mode_abilities.iter().collect();
-                (source, modes, ability.modal.as_ref(), spent)
-            } else {
-                (source, vec![ability], None, spent)
-            }
-        }
-        action => {
-            let Some(source) = cast_object_for_action(ctx.state, action, ctx.ai_player) else {
-                return false;
-            };
-            let abilities: Vec<_> = modal_spell_mode_ability_refs(source).collect();
-            (source, abilities, source.modal.as_ref(), A_CARD)
-        }
+    let GameAction::ActivateAbility {
+        source_id,
+        ability_index,
+        ..
+    } = &ctx.candidate.action
+    else {
+        return cast_object_for_action(ctx.state, &ctx.candidate.action, ctx.ai_player)
+            .is_some_and(|spell| spell_only_harms_own_things(ctx, spell, A_CARD));
     };
-    if abilities.is_empty() {
-        return harmful_aura_reaches_only_own_things(ctx, source);
+    let Some(source) = ctx.state.objects.get(source_id) else {
+        return false;
+    };
+    let Some(ability) = source.abilities.get(*ability_index) else {
+        return false;
+    };
+    // CR 602.2b: the cost can spend the source itself, on the battlefield or from the
+    // hand (channel).
+    let spends_the_source = source.zone == Zone::Hand
+        || ability
+            .cost
+            .as_ref()
+            .is_some_and(cost_includes_sacrifice_self);
+    let spent = if spends_the_source { A_CARD } else { 0 };
+    match &ability.modal {
+        Some(modal) => {
+            let modes: Vec<_> = ability.mode_abilities.iter().collect();
+            only_harms_own_things(ctx, source, &modes, Some(modal), spent)
+        }
+        None => only_harms_own_things(ctx, source, &[ability], None, spent),
     }
+}
+
+/// Whether the AI is offered a spell for nothing (cascade, discover, "you may cast that
+/// card") that would only harm its own things. The card is gone either way, except that a
+/// discovered one comes to the hand instead.
+pub(super) fn free_spell_only_harms_own_things(ctx: &PolicyContext<'_>) -> bool {
+    let WaitingFor::CastOffer { kind, .. } = &ctx.state.waiting_for else {
+        return false;
+    };
+    let (spell, spent) = match (kind, &ctx.candidate.action) {
+        (
+            CastOfferKind::Cascade { hit_card, .. },
+            GameAction::CascadeChoice {
+                choice: CastChoice::Cast,
+            },
+        )
+        | (
+            CastOfferKind::Ripple { hit_card, .. },
+            GameAction::RippleChoice {
+                choice: CastChoice::Cast,
+            },
+        ) => (hit_card, 0),
+        (
+            CastOfferKind::Discover { hit_card, .. },
+            GameAction::DiscoverChoice {
+                choice: CastChoice::Cast,
+            },
+        ) => (hit_card, A_CARD),
+        (
+            CastOfferKind::FreeCastWindow { .. },
+            GameAction::FreeCastWindowChoice {
+                selection: Some(selected),
+            },
+        ) => (selected, 0),
+        _ => return false,
+    };
+    ctx.state
+        .objects
+        .get(spell)
+        .is_some_and(|spell| spell_only_harms_own_things(ctx, spell, spent))
+}
+
+fn spell_only_harms_own_things(ctx: &PolicyContext<'_>, spell: &GameObject, spent: i32) -> bool {
+    let abilities: Vec<_> = modal_spell_mode_ability_refs(spell).collect();
+    if abilities.is_empty() {
+        return harmful_aura_reaches_only_own_things(ctx, spell);
+    }
+    only_harms_own_things(ctx, spell, &abilities, spell.modal.as_ref(), spent)
+}
+
+/// A modal spell or ability is judged mode by mode: it is refused only when it has fewer
+/// other playable modes than have to be chosen.
+fn only_harms_own_things(
+    ctx: &PolicyContext<'_>,
+    source: &GameObject,
+    abilities: &[&AbilityDefinition],
+    modal: Option<&ModalChoice>,
+    spent: i32,
+) -> bool {
     // Almost every candidate ends here: it harms nothing at all.
     if !abilities
         .iter()
@@ -214,6 +264,16 @@ pub(super) fn accepting_only_harms_own_things(ctx: &PolicyContext<'_>) -> bool {
     let Some(source) = ctx.state.objects.get(&ability.source_id) else {
         return false;
     };
+    // "You may cast target instant card from your graveyard without paying its mana cost."
+    if let (Effect::CastFromZone { .. }, [TargetRef::Object(spell)]) =
+        (&ability.effect, ability.targets.as_slice())
+    {
+        return ctx
+            .state
+            .objects
+            .get(spell)
+            .is_some_and(|spell| spell_only_harms_own_things(ctx, spell, 0));
+    }
     let line = bound_nodes(ability);
     line.iter().any(|node| node.harms())
         && matches!(judge(ctx, source, &line, 0), Line::OnlyHarmsOwn)
@@ -230,6 +290,41 @@ pub(super) fn takes_its_target(effects: &[&Effect], aimed_here: impl Fn(&Effect)
         .iter()
         .enumerate()
         .any(|(index, effect)| aimed_here(effect) && harm_done(effects, index) == Some(Harm::Taken))
+}
+
+/// Whether another of the `legal` targets, all of them the AI's own, is a better one than
+/// `id`: the creature that is threatened, the one that triggers when it enters, the token.
+/// The line was allowed for that one.
+pub(super) fn another_own_target_is_better(
+    ctx: &PolicyContext<'_>,
+    effects: &[&Effect],
+    aimed_here: impl Fn(&Effect) -> bool,
+    id: ObjectId,
+    legal: &[TargetRef],
+) -> bool {
+    let (state, ai) = (ctx.state, ctx.ai_player);
+    let Some(harm) = effects
+        .iter()
+        .enumerate()
+        .filter(|(_, effect)| aimed_here(effect))
+        .find_map(|(index, _)| harm_done(effects, index))
+    else {
+        return false;
+    };
+    let own: Option<Vec<ObjectId>> = legal
+        .iter()
+        .map(|target| match target {
+            TargetRef::Object(id) if is_in_play(state, *id) => controller_of(state, *id)
+                .and_then(|by| (!is_opponent(state, ai, by)).then_some(*id)),
+            TargetRef::Object(_) | TargetRef::Player(_) => None,
+        })
+        .collect();
+    let worth = |id: ObjectId| {
+        let (cost, benefit) = price(state, ai, id, harm, effects);
+        benefit - cost
+    };
+    let this = worth(id);
+    own.is_some_and(|own| own.into_iter().any(|other| worth(other) > this))
 }
 
 /// Whether the chain puts what it exiles or destroys back onto the battlefield (a flicker),
@@ -428,6 +523,7 @@ fn judge(ctx: &PolicyContext<'_>, source: &GameObject, line: &[Node<'_>], spent:
     let mut lost = spent;
     let mut gained = 0;
     let mut harmed = false;
+    let mut playable = true;
     for (index, node) in line.iter().enumerate() {
         // CR 120.3: damage to each opponent as well is a point of its own.
         if matches!(
@@ -470,9 +566,9 @@ fn judge(ctx: &PolicyContext<'_>, source: &GameObject, line: &[Node<'_>], spent:
             }
         };
         if targets.is_empty() {
-            if index == 0 && !node.declinable {
-                return Line::Unplayable;
-            }
+            // Without a target for its first instruction a spell can still be kicked and
+            // have another one (Tear Asunder).
+            playable &= index > 0 || node.declinable;
             continue;
         }
         let own: Vec<ObjectId> = targets
@@ -517,14 +613,20 @@ fn judge(ctx: &PolicyContext<'_>, source: &GameObject, line: &[Node<'_>], spent:
             // Cards in the own graveyard: exiled for nothing they are lost too, but they
             // cost no card in play.
             Some(_) if effect_polarity(node.effect) == EffectPolarity::Harmful => harmed = true,
-            // It helps an own thing, or does something this can't judge.
+            // It helps an own thing in play ...
+            None if effect_polarity(node.effect) == EffectPolarity::Beneficial => {
+                gained += HALF_A_CARD;
+            }
+            // ... brings a card back from the graveyard, or does what this can't judge.
             Some(_) | None => gained += A_CARD,
         }
     }
     if harmed && (gained == 0 || gained < lost) {
         Line::OnlyHarmsOwn
-    } else {
+    } else if playable || harmed {
         Line::HasAnotherPoint
+    } else {
+        Line::Unplayable
     }
 }
 
@@ -572,7 +674,10 @@ fn price(
     match harm {
         Harm::Taken => (worth, 0),
         Harm::Returned if object.is_token => (0, 0),
-        Harm::Returned if threatened || enters_with_a_trigger(object) => (0, A_CARD),
+        // Its mana has to be paid again, and would be lost with it if it weren't saved.
+        Harm::Returned if threatened => (HALF_A_CARD, A_CARD + HALF_A_CARD),
+        Harm::Returned if enters_with_a_trigger(object) => (HALF_A_CARD, A_CARD),
+        Harm::Returned => (HALF_A_CARD, 0),
         // CR 702.26b: a phased-out permanent is out of reach as well.
         Harm::Hampered
             if threatened && effects.iter().any(|e| matches!(e, Effect::PhaseOut { .. })) =>
@@ -580,7 +685,7 @@ fn price(
             (0, A_CARD)
         }
         Harm::Weakened if lethal_to_creature(state, id, effects) != Some(false) => (worth, 0),
-        Harm::Returned | Harm::Weakened | Harm::Hampered => (0, 0),
+        Harm::Weakened | Harm::Hampered => (0, 0),
     }
 }
 
@@ -600,7 +705,10 @@ fn enters_with_a_trigger(object: &GameObject) -> bool {
 /// What an instruction without a target of its own brings the AI.
 fn gain(ctx: &PolicyContext<'_>, effect: &Effect) -> i32 {
     if untargeted_effect_confirms_ai_payoff(ctx, effect) {
-        return A_CARD;
+        return match effect {
+            Effect::Draw { .. } | Effect::SearchLibrary { .. } => A_CARD,
+            _ => HALF_A_CARD,
+        };
     }
     // "Its controller", who is the AI when every target is its own.
     let gift = |to: &TargetFilter| {
