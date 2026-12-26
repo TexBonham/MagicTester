@@ -82,9 +82,11 @@ function EndedRun({ run }: { run: RunHeader }) {
           ? t("bots.progress.stopped", { deck, finished, games })
           : t("bots.progress.done", { deck, count: games })}
       </p>
-      <Link to={runAddress(run.id)} className={menuButtonClass({ tone: "emerald", size: "sm" })}>
-        {t("bots.progress.results")}
-      </Link>
+      {finished > 0 && (
+        <Link to={runAddress(run.id)} className={menuButtonClass({ tone: "emerald", size: "sm" })}>
+          {t("bots.progress.results")}
+        </Link>
+      )}
     </MenuPanel>
   );
 }

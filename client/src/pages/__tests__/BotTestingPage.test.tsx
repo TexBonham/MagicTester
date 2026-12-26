@@ -296,6 +296,15 @@ describe("BotTestingPage — a run that goes on", () => {
     expect(runButton()).toBeEnabled();
   });
 
+  it("offers no results when it was stopped before a game had finished", async () => {
+    await openPage();
+    await startRun();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(await screen.findByText("Goblins: stopped after 0 of 500 games.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "See the results" })).toBeNull();
+  });
+
   it("is announced when it ends, and not at every step", async () => {
     await openPage();
     await startRun();
