@@ -827,12 +827,16 @@ fn is_deliberate_self_target_rider(effect: &&Effect) -> bool {
     if is_hostile_or_neutral_bounce(effect) {
         return true;
     }
-    // Flicker exiles the target and returns it as a new object, so
-    // aiming it at one's own permanent is the entire point of the card. The
-    // return leg names the exiled target either directly (`ParentTarget` —
-    // Cloudshift, Acrobatic Maneuver) or through the chain's tracked set
-    // (`TrackedSet` — Flicker, Ephemerate, Ghostly Flicker); both are the same
-    // "return it to the battlefield" clause and neither may be vetoed.
+    is_return_of_the_target(effect)
+}
+
+/// Flicker exiles the target and returns it as a new object, so
+/// aiming it at one's own permanent is the entire point of the card. The
+/// return leg names the exiled target either directly (`ParentTarget` —
+/// Cloudshift, Acrobatic Maneuver) or through the chain's tracked set
+/// (`TrackedSet` — Flicker, Ephemerate, Ghostly Flicker); both are the same
+/// "return it to the battlefield" clause and neither may be vetoed.
+pub(crate) fn is_return_of_the_target(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::ChangeZone {
@@ -1172,7 +1176,7 @@ fn score_selected_modes(ctx: &PolicyContext<'_>) -> f64 {
 /// opponent, so a battlefield scan is NOT the whole legal-target space for it
 /// and a mode carrying one is never "own board only". Only a filter whose every
 /// leaf is a typed object population can be answered by scanning permanents.
-fn filter_is_object_population(filter: &TargetFilter) -> bool {
+pub(crate) fn filter_is_object_population(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(_) => true,
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
@@ -1190,7 +1194,7 @@ fn filter_is_object_population(filter: &TargetFilter) -> bool {
 /// Aiming a "harmful" effect at your own board IS the mode there. Mirrors the
 /// `controller: You` exclusion [`is_hostile_or_neutral_bounce`] applies for
 /// `score_pre_cast`.
-fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
+pub(crate) fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => !matches!(
             typed.controller,

@@ -1,6 +1,6 @@
 use crate::game::object_reads::Reader;
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -8943,7 +8943,8 @@ pub fn propagate_banding_block_state(combat: &mut CombatState) {
         return;
     }
 
-    let band_ids: HashSet<u32> = combat
+    // Sorted: a creature that blocks two bands lists its attackers in this order.
+    let band_ids: BTreeSet<u32> = combat
         .attackers
         .iter()
         .filter(|a| a.blocked)

@@ -315,7 +315,7 @@ jobs:
           - name: Engine integration tests
             command: cargo test --locked -p phase-engine --test integration_3
           - name: AI tests
-            command: cargo test --locked -p phase-ai --lib
+            command: cargo test --locked -p phase-ai -p solo-bots --lib --test play --test observe --test summary
           # The integration targets first, on their own, as in ci.yml: beside the
           # library's tests they need more memory than the runner has.
           - name: Clippy (engine)
@@ -323,7 +323,7 @@ jobs:
               bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
               && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
           - name: Clippy (AI)
-            command: cargo clippy --locked -p phase-ai --all-targets -- -D warnings
+            command: cargo clippy --locked -p phase-ai -p solo-bots --all-targets -- -D warnings
     env:
       CARGO_INCREMENTAL: "0"
       # Two engine compilers at once fit in the runner's 16 GB, four do not.

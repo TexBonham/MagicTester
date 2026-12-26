@@ -2,6 +2,7 @@
 // recursion limit of 128 (a future-incompatibility error on newer toolchains).
 #![recursion_limit = "512"]
 pub mod ability_chain;
+pub mod answers;
 pub mod auto_play;
 pub mod card_advantage;
 pub mod card_hints;
@@ -26,6 +27,7 @@ pub mod duel_suite;
 pub mod eval;
 pub mod features;
 pub mod harness_combo_table;
+pub mod harness_game;
 pub mod mana_colors;
 pub(crate) mod manland;
 pub mod passive;

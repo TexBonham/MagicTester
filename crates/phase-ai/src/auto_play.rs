@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use engine::ai_support::AiDecisionContract;
 use engine::game::engine::{
-    apply_interaction, apply_verified_ai_priority_pass, verified_ai_stack_pass_player, EngineError,
+    apply_interaction, apply_verified_ai_priority_pass, priority_window_holder,
+    verified_ai_stack_pass_player, EngineError,
 };
 use engine::game::turn_control;
 use engine::types::actions::GameAction;
@@ -10,6 +11,7 @@ use engine::types::events::GameEvent;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::log::GameLogEntry;
 use engine::types::player::PlayerId;
+use engine::types::replay::RecordedActionKind;
 use rand::Rng;
 use std::sync::Arc;
 
@@ -66,8 +68,11 @@ enum ContestHosting {
 }
 
 /// Result of a single AI action: the action taken and the resulting events.
+/// `actor`, `action` and `kind` are what a `ReplayLog` needs to play it again.
 pub struct AiActionResult {
+    pub actor: PlayerId,
     pub action: GameAction,
+    pub kind: RecordedActionKind,
     pub state: GameState,
     pub events: Vec<GameEvent>,
     pub log_entries: Vec<GameLogEntry>,
@@ -266,6 +271,28 @@ pub fn run_ai_actions_bounded(
     )
 }
 
+/// How `action` goes to the reducer, and so how playback has to repeat it.
+///
+/// The verified helper is the single classifier of a stack recheck pass and
+/// checks that boundary again when applying. Everything else, including payment
+/// finalize, uses the ordinary interaction boundary and its issued
+/// revision/domain check.
+/// CR 601.2h: The reducer owns payment of the spell's total cost.
+fn recorded_kind(
+    state: &GameState,
+    semantic_owner: PlayerId,
+    action: &GameAction,
+) -> RecordedActionKind {
+    if verified_ai_stack_pass_player(state, action).is_some() {
+        RecordedActionKind::VerifiedAiPriorityPass { semantic_owner }
+    } else if matches!(action, GameAction::PassPriority) && priority_window_holder(state).is_some()
+    {
+        RecordedActionKind::OwnedPriorityPass { semantic_owner }
+    } else {
+        RecordedActionKind::Submitted
+    }
+}
+
 /// Choose and commit one AI action through the sequence driver's existing
 /// decision contract and apply boundaries, without a one-element result vector.
 /// The sequence caller owns its cumulative `MAX_AI_ACTIONS_PER_SEQUENCE` budget.
@@ -296,11 +323,8 @@ pub fn run_ai_action(
             return std::ops::ControlFlow::Break(AiActionsStop::ChooseActionNone { player: actor });
         }
     };
-    // The verified helper is the single classifier and checks that boundary
-    // again when applying. Everything else, including payment finalize, uses
-    // the ordinary interaction boundary and its issued revision/domain check.
-    // CR 601.2h: The reducer owns payment of the spell's total cost.
-    let is_stack_recheck_pass = verified_ai_stack_pass_player(state, &action).is_some();
+    let kind = recorded_kind(state, semantic_owner, &action);
+    let is_stack_recheck_pass = matches!(kind, RecordedActionKind::VerifiedAiPriorityPass { .. });
     if !is_stack_recheck_pass && !contract.permits(state, actor, &action) {
         let error = EngineError::InvalidAction(
             "AI chose an action outside its issued decision contract".to_string(),
@@ -320,14 +344,19 @@ pub fn run_ai_action(
     // projection never reads a clock). This in-process driver is the AI's
     // host, so it stamps a spoken saying with the instant it submits it.
     let action = action.stamped_by_host(engine::util::host_clock::epoch_ms());
-    let applied = if is_stack_recheck_pass {
-        apply_verified_ai_priority_pass(state, actor, &contract, action.clone())
-    } else {
-        apply_interaction(state, actor, semantic_owner, action.clone())
+    let applied = match kind {
+        RecordedActionKind::VerifiedAiPriorityPass { .. } => {
+            apply_verified_ai_priority_pass(state, actor, &contract, action.clone())
+        }
+        RecordedActionKind::Submitted | RecordedActionKind::OwnedPriorityPass { .. } => {
+            apply_interaction(state, actor, semantic_owner, action.clone())
+        }
     };
     match applied {
         Ok(result) => std::ops::ControlFlow::Continue(AiActionResult {
+            actor,
             action,
+            kind,
             state: state.clone(),
             events: result.events,
             log_entries: result.log_entries,
@@ -754,7 +783,9 @@ mod tests {
 
     fn dummy_result(state: &GameState) -> AiActionResult {
         AiActionResult {
+            actor: PlayerId(0),
             action: GameAction::PassPriority,
+            kind: RecordedActionKind::Submitted,
             state: state.clone(),
             events: Vec::new(),
             log_entries: Vec::new(),
@@ -852,7 +883,11 @@ mod tests {
         assert!(matches!(
             run.results.as_slice(),
             [AiActionResult {
+                actor: PlayerId(0),
                 action: GameAction::PassPriority,
+                kind: RecordedActionKind::VerifiedAiPriorityPass {
+                    semantic_owner: PlayerId(0),
+                },
                 ..
             }]
         ));
@@ -863,6 +898,32 @@ mod tests {
                 .map(|session| session.policy),
             Some(StackResolutionPolicy::RecheckNoMeaningfulPriorityAction),
             "the native AI runner must use the verified stack-pass seam"
+        );
+    }
+
+    #[test]
+    fn a_pass_says_how_it_is_played_again() {
+        let kind = |state: &GameState| recorded_kind(state, PlayerId(1), &GameAction::PassPriority);
+        let semantic_owner = PlayerId(1);
+        let mut state = recheck_priority_state();
+        assert_eq!(
+            kind(&state),
+            RecordedActionKind::VerifiedAiPriorityPass { semantic_owner }
+        );
+        // The same action confirms a payment, with the spell already on the stack.
+        let window = std::mem::replace(
+            &mut state.waiting_for,
+            WaitingFor::ManaPayment {
+                player: PlayerId(1),
+                convoke_mode: None,
+            },
+        );
+        assert_eq!(kind(&state), RecordedActionKind::Submitted);
+        state.waiting_for = window;
+        state.stack.clear();
+        assert_eq!(
+            kind(&state),
+            RecordedActionKind::OwnedPriorityPass { semantic_owner }
         );
     }
 

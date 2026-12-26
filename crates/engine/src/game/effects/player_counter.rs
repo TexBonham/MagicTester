@@ -530,7 +530,7 @@ fn clear_all_player_counters(
 
     // Drain the generic map — collect kinds first to release the borrow before
     // mutating/emitting events.
-    let drained: Vec<(PlayerCounterKind, u32)> = state
+    let mut drained: Vec<(PlayerCounterKind, u32)> = state
         .players
         .iter()
         .find(|player| player.id == player_id)
@@ -540,6 +540,8 @@ fn clear_all_player_counters(
         .map(|(kind, count)| (*kind, *count))
         .filter(|(_, count)| *count > 0)
         .collect();
+    // One kind after the other, in an order that doesn't change from game to game.
+    drained.sort_unstable();
     for (counter_kind, count) in drained {
         drain_player_counter_kind(state, player_id, counter_kind, count, events);
     }
@@ -639,6 +641,33 @@ mod tests {
     use crate::types::player::{PlayerCounterKind, PlayerId};
     use crate::types::replacements::ReplacementEvent;
     use crate::types::zones::Zone;
+
+    /// Sixteen times, since three kinds come in this order by chance once in six.
+    #[test]
+    fn all_counters_go_in_the_order_of_their_kinds() {
+        use PlayerCounterKind::{Experience, Rad, Ticket};
+        for _ in 0..16 {
+            let mut state = GameState::new_two_player(42);
+            state.players[0].player_counters = [Ticket, Rad, Experience]
+                .into_iter()
+                .map(|kind| (kind, 2))
+                .collect();
+            let mut events = Vec::new();
+            clear_all_player_counters(&mut state, PlayerId(0), &mut events);
+            let gone: Vec<_> = events
+                .into_iter()
+                .filter_map(|event| match event {
+                    GameEvent::PlayerCounterChanged {
+                        counter_kind,
+                        delta: -2,
+                        ..
+                    } => Some(counter_kind),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gone, [Experience, Rad, Ticket]);
+        }
+    }
 
     fn make_ability(
         counter_kind: PlayerCounterKind,

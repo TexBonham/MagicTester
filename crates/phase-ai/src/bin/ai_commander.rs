@@ -65,7 +65,6 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write as _;
 use std::panic::PanicHookInfo;
@@ -93,6 +92,7 @@ use phase_ai::config::{
     create_config_for_players, AiConfig, AiDifficulty, Platform, ACCEPTED_DIFFICULTY_LABELS,
 };
 use phase_ai::harness_combo_table;
+use phase_ai::harness_game::{panic_message, DEFAULT_ACTION_CAP, GAME_THREAD_STACK_SIZE};
 use phase_ai::pod::feed::{load_commander_decks, FeedDeck};
 use phase_ai::pod::report::{
     self, PodComboTable, PodEventRow, PodGameRow, PodReport, PodSeatConfig,
@@ -104,8 +104,6 @@ use phase_ai::pod::{
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-const DEFAULT_ACTION_CAP: usize = 200_000;
-
 /// Seat count when `--players` is absent: the four-seat table this binary
 /// always played before `--players` existed, so every unflagged invocation —
 /// and its stdout — is unchanged.
@@ -114,17 +112,6 @@ const DEFAULT_PLAYERS: u8 = 4;
 /// The only table a `--pod-report` can describe: `PodReport` and `PodEvidence`
 /// record exactly four seats, in the `seat0_*` .. `seat3_*` report fields.
 const POD_REPORT_PLAYERS: u8 = 4;
-
-/// Stack size for the thread that actually drives games. Deep AI search
-/// recursion (even at Easy difficulty — directly reproduced this session:
-/// every seed tried overflowed the plain main thread's default stack
-/// immediately after game start, under this crate's normal release profile)
-/// exceeds the platform default. Mirrors the identical fix already
-/// established in `duel_suite::run` for the same reason. Batching (this
-/// file's `--games-file` mode) makes this *more* important, not less: more
-/// cumulative execution per process is more chances to hit a deep-recursion
-/// case, even though no single game's peak depth changes.
-const GAME_THREAD_STACK_SIZE: usize = 32 << 20;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -1445,20 +1432,6 @@ impl Drop for PanicHookGuard {
     }
 }
 
-/// Best-effort extraction of a human-readable message from a `catch_unwind`
-/// payload. `panic!`/`unwrap`/`expect` payloads are `&str` or `String` in
-/// every case this codebase produces; anything else (a custom `panic_any`
-/// payload) falls back to a fixed placeholder rather than failing to report.
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "<non-string panic payload>".to_string()
-    }
-}
-
 /// Reads an opt-in dump-destination env var once at startup. Absence is a
 /// valid "not capturing" state; any other error (e.g. invalid Unicode) is a
 /// misconfiguration and must not silently disable capture.
@@ -1826,6 +1799,7 @@ mod tests {
     use engine::types::ability::ChoiceType;
     use engine::types::actions::GameAction;
     use engine::types::identifiers::{CardId, ObjectId};
+    use engine::types::replay::RecordedActionKind;
     use engine::types::zones::Zone;
     use phase_ai::auto_play::AiActionResult;
     use phase_ai::pod::feed::select_commander_decks;
@@ -2062,7 +2036,9 @@ mod tests {
 
         let results = vec![
             AiActionResult {
+                actor: PlayerId(0),
                 action: GameAction::PassPriority,
+                kind: RecordedActionKind::Submitted,
                 state: state.clone(),
                 events: vec![GameEvent::SpellCast {
                     card_id: CardId(100),
@@ -2076,7 +2052,9 @@ mod tests {
                 log_entries: Vec::new(),
             },
             AiActionResult {
+                actor: PlayerId(0),
                 action: GameAction::PassPriority,
+                kind: RecordedActionKind::Submitted,
                 state: state.clone(),
                 events: vec![
                     GameEvent::CardDrawn {
@@ -2153,7 +2131,9 @@ mod tests {
         object.controller = PlayerId(1);
         state.objects.insert(object_id, object);
         let result = AiActionResult {
+            actor: PlayerId(0),
             action: GameAction::PassPriority,
+            kind: RecordedActionKind::Submitted,
             state,
             events: vec![
                 GameEvent::SpellCast {
