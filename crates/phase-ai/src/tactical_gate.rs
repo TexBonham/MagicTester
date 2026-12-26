@@ -24,7 +24,7 @@ use engine::game::functioning_abilities::{
     active_replacements, active_trigger_definitions, battlefield_active_triggers,
     game_active_statics, game_functioning_statics,
 };
-use engine::game::last_life::takes_the_last_life;
+use engine::game::last_life::answers_for_the_last_life;
 use engine::game::quantity::{
     ability_definition_has_only_unbound_variable_quantities_for_pre_cast,
     ability_definition_is_cast_stable_for_pre_cast, additional_cost_is_cast_stable_for_pre_cast,
@@ -201,8 +201,12 @@ pub(crate) fn gate_prepared_candidates(
 ) -> Vec<GatedCandidate> {
     let state = sweep.state;
     let decision = sweep.decision;
+    // CR 704.5a: what would be paid with the last life ("you may pay", foretelling, a Phyrexian
+    // pip). A player is warned; the bot doesn't do it.
+    let deadly = answers_for_the_last_life(state);
     candidates
         .into_iter()
+        .filter(|prepared| !deadly.contains(&prepared.candidate.action))
         .filter_map(|prepared| {
             let source_index = prepared.source_index;
             let candidate = prepared.candidate;
@@ -237,11 +241,6 @@ pub(crate) fn gate_prepared_candidates(
 }
 
 fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> GateDecision {
-    // CR 704.5a: a payment that nobody makes by hand ("you may pay", foretelling) takes the
-    // last life if nothing else pays. A player is warned; the bot doesn't do it.
-    if takes_the_last_life(ctx.state, &ctx.candidate.action) {
-        return GateDecision::Reject;
-    }
     match &ctx.candidate.action {
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => {
             assess_pre_cast(stack, ctx)
@@ -13050,7 +13049,10 @@ mod tests {
             };
             assert_eq!(deadly.is_some(), card != "Propaganda", "{case}: reach");
             if let Some(action) = &deadly {
-                assert!(takes_the_last_life(start.state(), action), "{case}: reach");
+                assert!(
+                    answers_for_the_last_life(start.state()).contains(action),
+                    "{case}: reach"
+                );
             }
             for difficulty in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
                 let config = create_config(difficulty, Platform::Native);
@@ -13084,6 +13086,125 @@ mod tests {
                             "{case}, {difficulty:?}, seed {seed}: {shown}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The gate asks once for the whole question, and with life to spare it tries no payment, be
+    /// there sixty amounts to choose from.
+    #[test]
+    fn the_last_life_costs_the_gate_no_trial_payment_while_life_is_long() {
+        use engine::game::combat::AttackTarget;
+        use engine::game::perf_counters::count_automatic_payments;
+        use engine::types::mana::ManaColor;
+        let mut sc = GameScenario::new();
+        sc.at_phase(Phase::PreCombatMain);
+        sc.with_life(P0, 40);
+        sc.add_land_from_oracle(
+            P0,
+            "Mana Confluence",
+            "{T}, Pay 1 life: Add one mana of any color.",
+        );
+        for color in [ManaColor::White, ManaColor::Blue, ManaColor::Black] {
+            sc.add_basic_land(P0, color);
+        }
+        for _ in 0..60 {
+            sc.add_land_from_oracle(P0, "Wastes", "{T}: Add {C}.");
+        }
+        let elenda = sc
+            .add_creature_from_oracle(
+                P0,
+                "Elenda and Azor",
+                6,
+                6,
+                "Whenever Elenda and Azor attacks, you may pay {X}{W}{U}{B}. If you do, draw X cards.",
+            )
+            .id();
+        let mut game = sc.build();
+        game.advance_to_combat();
+        game.act(GameAction::DeclareAttackers {
+            attacks: vec![(elenda, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("an attack");
+        loop {
+            let action = match &game.state().waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    GameAction::DecideOptionalEffect { accept: true }
+                }
+                WaitingFor::PayAmountChoice { .. } => break,
+                other => panic!("{other:?}"),
+            };
+            game.act(action).expect("legal");
+        }
+        let state = game.state();
+        let candidates = engine::ai_support::candidate_actions(state);
+        assert!(candidates.len() > 1, "reach-guard: {candidates:?}");
+        let offered = candidates.len();
+        let config = create_config(AiDifficulty::Medium, Platform::Native);
+        let context = AiContext::empty(&config.weights);
+        let decision = AiDecisionContext {
+            waiting_for: state.waiting_for.clone(),
+            candidates: candidates.clone(),
+        };
+        let (gated, trials) = count_automatic_payments(|| {
+            gate_candidates(state, &decision, candidates, P0, &config, &context)
+        });
+        assert_eq!((gated.len(), trials), (offered, 0));
+    }
+
+    /// CR 107.4f: "({R/P} can be paid with either {R} or 2 life.)" With 2 life and no red mana the
+    /// bot doesn't begin a spell that it could only finish with its last life.
+    #[test]
+    fn a_spell_whose_pip_takes_the_last_life_is_not_cast() {
+        use crate::search::choose_action;
+        for (life, deadly) in [(3, false), (2, true)] {
+            let mut sc = GameScenario::new();
+            sc.at_phase(Phase::PreCombatMain);
+            sc.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+            sc.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+            sc.with_life(P0, life);
+            sc.add_creature(P1, "Llanowar Elves", 1, 1);
+            let gut_shot = sc
+                .add_spell_to_hand_from_oracle(
+                    P0,
+                    "Gut Shot",
+                    true,
+                    "Gut Shot deals 1 damage to any target.",
+                )
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![ManaCostShard::PhyrexianRed],
+                    generic: 0,
+                })
+                .id();
+            let game = sc.build();
+            let state = game.state();
+            assert!(
+                engine::ai_support::candidate_actions(state)
+                    .iter()
+                    .any(|candidate| matches!(candidate.action, GameAction::CastSpell { object_id, .. } if object_id == gut_shot)),
+                "reach-guard: at {life} life"
+            );
+            assert_eq!(
+                cast_takes_the_last_life(state, P0, gut_shot),
+                deadly,
+                "at {life} life"
+            );
+            if !deadly {
+                continue;
+            }
+            for difficulty in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+                let config = create_config(difficulty, Platform::Native);
+                for seed in 0..5 {
+                    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+                    let action = choose_action(state, P0, &config, &mut rng);
+                    assert_eq!(
+                        action,
+                        Some(GameAction::PassPriority),
+                        "{difficulty:?}, seed {seed}"
+                    );
                 }
             }
         }
