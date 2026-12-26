@@ -8887,23 +8887,27 @@ fn a_spend_and_a_seat_threshold_offer_whichever_binds_first() {
 
 /// CR 118.3 + CR 119.4 + CR 732.2a: a period paying its controller's life is counted by the
 /// repetitions it can pay for. Mana Confluence ("{T}, Pay 1 life: Add one mana of any color.")
-/// pays the fifth mana of Bear Umbra's four Mountains, also with Energy Field ("Prevent all
-/// damage that would be dealt to you by sources you don't control.") under P1, where nothing
-/// moves but P0's life. Automatic payment for Aggravated Assault leaves P0 the last life (CR
-/// 704.5a), so the count stops with P0 at 1, as the hand game does; three Treasures beside it pay
-/// for three more from there. Hall of the Bandit Lord ("{T}, Pay 3 life: Add {C}.") from 17 life
-/// pays only while 3 life is left; Treasonous Ogre's "Pay 3 life: Add {R}." is made by hand
-/// inside one step; Underworld Coinsmith's "{W}{B}, Pay 1 life: Each opponent loses 1 life."
-/// spends its lands and life. The payment inside Hellkite Charger's trigger, the Ogre's and the
-/// Coinsmith's own life can be the last: where one leaves P0 at 0 the count includes it and
-/// suggests one fewer.
+/// pays the fifth mana of Bear Umbra's four Mountains, also with Energy Field ("Prevent all damage
+/// that would be dealt to you by sources you don't control.") under P1, where nothing moves but
+/// P0's life. Automatic payment for Aggravated Assault leaves P0 the last life, by CR 704.5a, so
+/// the count stops with P0 at 1, as the hand game does; three Treasures beside it pay for three
+/// more from there. Hall of the Bandit Lord ("{T}, Pay 3 life: Add {C}.") pays only while more
+/// than 3 life is left, so 18 life pays no more often than 17; Treasonous Ogre's "Pay 3 life: Add
+/// {R}." is made by hand inside one step; Underworld Coinsmith's "{W}{B}, Pay 1 life: Each
+/// opponent loses 1 life." spends its lands and life. The payment inside Hellkite Charger's
+/// trigger, the Ogre's and the Coinsmith's own life can be the last: where one leaves P0 at 0 the
+/// count includes it and suggests one fewer.
 #[test]
 fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
     let confluence = AssaultBoard {
         others: &["Mana Confluence"],
         ..UMBRA_FOUR
     };
-    let assault: [AssaultRow; 4] = [
+    let hall = AssaultBoard {
+        others: &["Hall of the Bandit Lord"],
+        ..UMBRA_FOUR
+    };
+    let assault: [AssaultRow; 5] = [
         (
             "Mana Confluence",
             confluence,
@@ -8933,12 +8937,17 @@ fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
         ),
         (
             "Hall of the Bandit Lord",
-            AssaultBoard {
-                others: &["Hall of the Bandit Lord"],
-                ..UMBRA_FOUR
-            },
+            hall,
             &[],
             (17, 0),
+            (4, 4),
+            HandStop::Spent,
+        ),
+        (
+            "Hall of the Bandit Lord, P0 at 18",
+            hall,
+            &[],
+            (18, 0),
             (4, 4),
             HandStop::Spent,
         ),
@@ -9196,11 +9205,10 @@ fn a_long_counted_period_is_offered_at_its_hand_count() {
 }
 
 /// CR 732.2a: a period whose spend changes from cycle to cycle is counted by what the reducer
-/// performs, never by one period. Mana Confluence beside three Treasures pays life once the
-/// Treasures are gone; Old Gnawbone's Treasures behind Wicker Warcrawler ("Whenever this creature
-/// attacks or blocks, put a -1/-1 counter on it at end of combat.") shrink each combat; behind
-/// Predator Ooze ("Whenever this creature attacks, put a +1/+1 counter on it.") they grow, and
-/// P1's life binds at the seventeenth.
+/// performs, never by one period. Old Gnawbone's Treasures behind Wicker Warcrawler ("Whenever
+/// this creature attacks or blocks, put a -1/-1 counter on it at end of combat.") shrink each
+/// combat; behind Predator Ooze ("Whenever this creature attacks, put a +1/+1 counter on it.")
+/// they grow, and P1's life binds at the seventeenth.
 #[test]
 fn a_period_whose_spend_changes_each_cycle_is_offered_at_its_hand_count() {
     let gnawbone = |attacker, treasures| AssaultBoard {
@@ -9671,9 +9679,10 @@ fn take_change(
     }
 }
 
-/// CR 732.2a: the count picker states no magnitude for a counted offer's counts. Predator Ooze ("Whenever this creature attacks, put a +1/+1 counter on it.") deals
-/// one more each period and Mana Confluence's last payment ends the game before its combat, so a
-/// count's consequence is no multiple of one period's.
+/// CR 732.2a: the count picker states no magnitude for a counted offer's counts. Predator Ooze
+/// ("Whenever this creature attacks, put a +1/+1 counter on it.") deals one more each period, and
+/// Mana Confluence's last payment inside Hellkite Charger's trigger ends the game before its
+/// combat, so a count's consequence is no multiple of one period's.
 #[test]
 fn a_counted_offer_previews_only_what_its_take_performs() {
     let gnawbone = |attacker, treasures| AssaultBoard {
@@ -9683,18 +9692,14 @@ fn a_counted_offer_previews_only_what_its_take_performs() {
         mountains: 0,
         treasures,
     };
-    let confluence = AssaultBoard {
-        others: &["Mana Confluence"],
-        ..UMBRA_FOUR
-    };
     let boards: [(&str, MakeHand); 2] = [
         (
             "Predator Ooze",
             Box::new(assault_hand(gnawbone("Predator Ooze", 20), (0, 0))),
         ),
         (
-            "Mana Confluence",
-            Box::new(assault_hand(confluence, (0, 0))),
+            "Hellkite Charger through Mana Confluence",
+            Box::new(charger_hand(6, true, &["Mana Confluence"])),
         ),
     ];
     for (case, make) in boards {
