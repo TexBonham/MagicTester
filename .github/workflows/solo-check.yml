@@ -39,7 +39,7 @@ jobs:
           - name: AI tests
             command: >-
               cargo test --locked -p phase-ai -p solo-bots --lib --bin ai-commander
-              --test ai_commander_batch_equivalence --test play --test observe
+              --test ai_commander_batch_equivalence --test play --test observe --test summary
           - name: Bridge tests
             command: cargo test --locked -p engine-wasm --lib
           - name: Bridge and server compile

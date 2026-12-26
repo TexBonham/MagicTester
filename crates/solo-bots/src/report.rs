@@ -179,12 +179,12 @@ pub struct RunSummary {
     /// The numbers of the games that stalled, and of those that crashed.
     pub stalled: Vec<u32>,
     pub crashed: Vec<u32>,
-    /// The median over all games; `None` when it lies among the games without a win.
+    /// The turn by which half of the games were won; `None` if that never came.
     pub typical_win: Option<u32>,
     pub earliest_win: Option<u32>,
-    /// A game without a win counts as won one turn after the limit.
+    /// A game without a win counts as won one turn after the limit. `None` if none was won.
     pub average_win: Option<Estimate>,
-    /// Games won by each own turn: `[0]` is turn 1.
+    /// Games won by the end of each own turn: `[0]` is turn 1.
     pub won_by_turn: Vec<u32>,
     /// Most frequent first.
     pub ways: Vec<WayToWin>,
@@ -196,6 +196,8 @@ pub struct RunSummary {
     pub turns: Vec<TurnSummary>,
 }
 
+/// Why the last opponent lost. A game counts once, also when several reasons held at the
+/// same time: for the one that a card brought about, if there is one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WayToWin {
     pub reason: LossReason,
@@ -222,7 +224,7 @@ pub struct CardSummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnSummary {
-    /// Games that came to this turn.
+    /// Games in which this turn came to its end.
     pub games: u32,
     pub no_land_played: u32,
     /// Of those, the games without a land in hand.
@@ -233,9 +235,50 @@ pub struct TurnSummary {
 /// Two runs, by the numbers of the games they share: the second minus the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunComparison {
+    /// The games that both have, without those that stalled or crashed in either.
     pub games: u32,
     /// Own turns until the win; a game without a win counts as won one turn after the limit.
     pub turns: Estimate,
-    /// Percent of the games won within the limit.
+    pub turns_difference: Clarity,
+    /// The share of games won within the limit, in percentage points.
     pub won: Estimate,
+    pub won_difference: Clarity,
+    pub change: RunChange,
+}
+
+/// Whether a difference is more than chance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clarity {
+    /// Its margin doesn't reach zero.
+    Clear,
+    /// It does, or a single game has no margin.
+    NotClear,
+}
+
+/// What the second run was started with otherwise than the first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunChange {
+    /// Cards that the second deck has and the first doesn't, one entry for each copy, the
+    /// commander among them. The order of a list and alternate-art names don't count.
+    pub cards_in: Vec<String>,
+    /// Those that the first deck has and the second doesn't.
+    pub cards_out: Vec<String>,
+    pub events: EventChange,
+    pub opponents: Change,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventChange {
+    Same,
+    /// The second run has all events of the first and more.
+    Added,
+    /// The first run has all events of the second and more.
+    Removed,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    Same,
+    Different,
 }

@@ -4,3 +4,4 @@
 pub mod observe;
 pub mod play;
 pub mod report;
+pub mod summary;
