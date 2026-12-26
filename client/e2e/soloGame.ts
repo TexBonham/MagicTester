@@ -47,7 +47,7 @@ export interface HomeOptions {
 export async function openHome(
   page: Page, { view = "table", animationSpeedMultiplier = 0, phaseStops = [], spellPaymentMode = "auto" }: HomeOptions = {},
 ) {
-  await page.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort());
+  await page.route((url) => url.hostname !== "127.0.0.1" && url.hostname !== "localhost", (route) => route.abort());
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   if (!process.env.SOLO_APP_CARDS) {
@@ -68,6 +68,11 @@ export async function openHome(
 
 export async function chooseDeck(page: Page, name: string, list: string) {
   await page.getByRole("button", { name: /^Solo Practice/ }).click();
+  await importDeck(page, name, list);
+}
+
+/** Bring a deck in on a page that starts games with one. It is then the chosen one. */
+export async function importDeck(page: Page, name: string, list: string) {
   await page.getByRole("button", { name: /Import Deck/ }).first().click();
   await page.getByPlaceholder("Deck name").fill(name);
   await page.getByPlaceholder(/Paste deck list here/).fill(list);
