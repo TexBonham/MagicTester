@@ -313,7 +313,9 @@ jobs:
         include:
           - name: Engine unit tests
             command: cargo test --locked -p phase-engine --lib
-          # The one integration target this branch adds tests to.
+          # One of three integration targets with tests of this branch. The other two run
+          # only in solo-check.yml: last_life_questions (integration_4) on check/...,
+          # period_confirm_rows (integration) on check/all...
           - name: Engine integration tests
             command: cargo test --locked -p phase-engine --test integration_3
           - name: AI tests
