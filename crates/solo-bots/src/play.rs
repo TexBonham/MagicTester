@@ -123,8 +123,8 @@ impl GameTable {
         Ok(())
     }
 
-    /// The cards of the tested deck, each by its own name, whatever the list calls it: an
-    /// alternate-art name, one of both faces or both.
+    /// The cards of the tested deck, each by the name of its front face, whatever the list
+    /// calls it: an alternate-art name, one of both faces or both.
     pub fn deck_cards(&self, settings: &RunSettings) -> DeckCards {
         let deck = &settings.deck_list.player;
         let named = |lists: &[&Vec<String>]| {
@@ -133,9 +133,11 @@ impl GameTable {
                 .copied()
                 .flatten()
                 .map(|name| {
-                    self.cards
-                        .get_face_by_name(name)
-                        .map_or_else(|| name.clone(), |face| face.name.clone())
+                    let face = self.cards.get_face_by_name(name);
+                    face.and_then(|face| face.scryfall_oracle_id.as_deref())
+                        .and_then(|card| self.cards.get_face_by_oracle_id(card))
+                        .or(face)
+                        .map_or_else(|| name.clone(), |front| front.name.clone())
                 })
                 .collect();
             cards.sort();

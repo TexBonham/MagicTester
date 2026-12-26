@@ -2,13 +2,14 @@
 //!
 //! Of each action only the events and the hand after it are read. What needs the rules
 //! of the game (why a card stayed in the hand, what the untapped sources could still
-//! have made) is asked once for each own turn, when it is over.
+//! have made) is asked for each own turn when it is over.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use engine::game::casting::can_play_land_now;
 use engine::game::game_object::GameObject;
-use engine::game::hand_card::{hand_card_status, HandCardStatus};
-use engine::game::mana_sources::max_mana_yield;
+use engine::game::hand_card::{can_cast_from_hand, hand_card_status, HandCardStatus};
+use engine::game::mana_sources::unused_mana;
 use engine::game::scheduled_events::PLAYER;
 use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::card_type::CoreType;
@@ -16,6 +17,7 @@ use engine::types::events::{GameEvent, LossReason};
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 use phase_ai::answers::{answer_targets, AnswerTargets};
 use phase_ai::auto_play::AiActionResult;
 
@@ -31,6 +33,8 @@ pub struct GameObserver {
     seen: Vec<SeenCard>,
     /// The hand, for as long as the tested deck is in the game.
     hand: Vec<ObjectId>,
+    /// What went from a hand that was too full, and at the end of which own turn.
+    thrown_away: BTreeMap<ObjectId, u32>,
     turns: Vec<TurnRecord>,
     damage: BTreeMap<String, u32>,
     own_loss: Loss,
@@ -62,13 +66,12 @@ struct Loss {
     card: Option<String>,
 }
 
-/// The own turn that is going on: its land, and moments when any card could be played.
+/// The own turn that is going on: its land, and every moment when any card could be played.
+/// The mana for a card can be there at one and gone at the next.
 #[derive(Default)]
 struct OwnTurn {
     land: Option<ObjectId>,
-    /// The first such moment, or the first after the turn's land: it has the most mana.
-    ready: Option<GameState>,
-    last: Option<GameState>,
+    moments: Vec<GameState>,
 }
 
 impl GameObserver {
@@ -84,6 +87,7 @@ impl GameObserver {
                 .collect(),
             seen: Vec::new(),
             hand: Vec::new(),
+            thrown_away: BTreeMap::new(),
             turns: Vec::new(),
             damage: BTreeMap::new(),
             own_loss: Loss::default(),
@@ -101,6 +105,7 @@ impl GameObserver {
     /// Looks at an action and at the state it led to.
     pub fn note(&mut self, done: AiActionResult) {
         let AiActionResult { state, events, .. } = done;
+        self.note_thrown_away(&events);
         if state.turn_number != self.latest.turn_number {
             self.end_turn();
         }
@@ -155,18 +160,29 @@ impl GameObserver {
             self.end_turn();
         }
         let own_turns = own_turns(&self.latest);
-        let hand = &self.hand;
+        let (hand, thrown_away, objects) = (&self.hand, &self.thrown_away, &self.latest.objects);
+        // Until when a copy stayed in the hand and was of no use at all. From the
+        // graveyard an effect can still have brought it into the game.
+        let useless_until = |id: ObjectId| {
+            let in_graveyard = || {
+                objects
+                    .get(&id)
+                    .is_some_and(|object| object.zone == Zone::Graveyard)
+            };
+            match thrown_away.get(&id) {
+                _ if hand.contains(&id) => Some(own_turns),
+                Some(&turn) if in_graveyard() => Some(turn),
+                Some(_) | None => None,
+            }
+        };
         let cards = self
             .seen
             .into_iter()
-            .map(|seen| {
-                let in_hand = hand.contains(&seen.id);
-                CardFate {
-                    fate: seen.fate(in_hand, own_turns),
-                    card: seen.card.name,
-                    kind: seen.card.kind,
-                    seen_on: seen.on,
-                }
+            .map(|seen| CardFate {
+                fate: seen.fate(useless_until(seen.id)),
+                card: seen.card.name,
+                kind: seen.card.kind,
+                seen_on: seen.on,
             })
             .collect();
         GameRecord {
@@ -202,6 +218,28 @@ impl GameObserver {
         }
     }
 
+    /// Cards that the player had to discard because the hand was too full.
+    fn note_thrown_away(&mut self, events: &[GameEvent]) {
+        let too_full = matches!(
+            self.latest.waiting_for,
+            WaitingFor::DiscardToHandSize { player, .. } if player == PLAYER
+        );
+        if !too_full {
+            return;
+        }
+        let turn = own_turns(&self.latest);
+        for event in events {
+            if let GameEvent::Discarded {
+                player_id: PLAYER,
+                object_id,
+                source_id: None,
+            } = event
+            {
+                self.thrown_away.insert(*object_id, turn);
+            }
+        }
+    }
+
     fn note_plays(&mut self, events: &[GameEvent], turn: u32) {
         for event in events {
             let played = match event {
@@ -215,10 +253,7 @@ impl GameObserver {
                     object_id,
                     ..
                 } if *player_id == PLAYER => {
-                    if self.turn.land.is_none() {
-                        self.turn.land = Some(*object_id);
-                        self.turn.ready = None;
-                    }
+                    self.turn.land.get_or_insert(*object_id);
                     *object_id
                 }
                 _ => continue,
@@ -248,10 +283,11 @@ impl GameObserver {
                 continue;
             };
             if *player != PLAYER {
-                *self
+                let total = self
                     .damage
                     .entry(self.name_of(*source_id, source))
-                    .or_default() += amount;
+                    .or_default();
+                *total = total.saturating_add(*amount);
             }
         }
     }
@@ -304,16 +340,13 @@ impl GameObserver {
             .map_or_else(|| object.name.clone(), |card| card.name.clone())
     }
 
-    /// Keeps the moments of an own turn at which every card in hand could be played.
+    /// Keeps the moments of an own turn at which any card in hand could be played.
     fn watch_main_phase(&mut self, state: &GameState) {
         let main_phase = matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain);
         let has_priority =
             matches!(state.waiting_for, WaitingFor::Priority { player } if player == PLAYER);
         if state.active_player == PLAYER && main_phase && has_priority && state.stack.is_empty() {
-            if self.turn.ready.is_none() {
-                self.turn.ready = Some(state.clone());
-            }
-            self.turn.last = Some(state.clone());
+            self.turn.moments.push(state.clone());
         }
     }
 
@@ -327,7 +360,10 @@ impl GameObserver {
         let kept: Vec<&mut SeenCard> = self
             .seen
             .iter_mut()
-            .filter(|seen| self.hand.contains(&seen.id))
+            .filter(|seen| {
+                self.hand.contains(&seen.id)
+                    || self.thrown_away.get(&seen.id) == Some(&own_turns(state))
+            })
             .collect();
         let has_land = kept.iter().any(|seen| seen.card.kind == CardKind::Land);
         self.turns.push(TurnRecord {
@@ -336,19 +372,16 @@ impl GameObserver {
                 (None, true) => LandDrop::LandKept,
                 (None, false) => LandDrop::NoLandInHand,
             },
-            mana_unused: state
-                .battlefield
-                .iter()
-                .map(|&id| max_mana_yield(state, id, PLAYER))
-                .sum(),
+            mana_unused: unused_mana(state, PLAYER),
         });
         for seen in kept {
-            let moment = [&turn.ready, &turn.last]
-                .into_iter()
-                .flatten()
-                .find(|state| state.players[usize::from(PLAYER.0)].hand.contains(&seen.id));
-            if let (Some(moment), None) = (moment, seen.played) {
-                seen.kept.push(why_kept(moment, seen.id));
+            let moments: Vec<&GameState> = turn
+                .moments
+                .iter()
+                .filter(|state| state.players[usize::from(PLAYER.0)].hand.contains(&seen.id))
+                .collect();
+            if let (Some((last, earlier)), None) = (moments.split_last(), seen.played) {
+                seen.kept.push(why_kept(earlier, last, seen.id));
             }
         }
     }
@@ -368,10 +401,11 @@ impl Card {
 }
 
 impl SeenCard {
-    fn fate(&self, in_hand: bool, own_turns: u32) -> Fate {
+    /// `useless_until`: the own turn until which it stayed in the hand for nothing.
+    fn fate(&self, useless_until: Option<u32>) -> Fate {
         match (self.played, most_frequent(&self.kept)) {
             (Some(turn), _) => Fate::Played { turn },
-            (None, Some(why)) if in_hand && self.on < own_turns => Fate::Stuck {
+            (None, Some(why)) if useless_until.is_some_and(|turn| self.on < turn) => Fate::Stuck {
                 why,
                 turns: self.kept.len() as u32,
             },
@@ -389,12 +423,20 @@ fn most_frequent(reasons: &[StuckReason]) -> Option<StuckReason> {
         .map(|(_, reason)| *reason)
 }
 
-fn why_kept(moment: &GameState, card: ObjectId) -> StuckReason {
-    if answer_targets(moment, PLAYER, card) == AnswerTargets::Missing {
+/// `last` and `earlier` are moments of one turn, with the card in hand at each.
+fn why_kept(earlier: &[&GameState], last: &GameState, card: ObjectId) -> StuckReason {
+    if can_play_land_now(last, PLAYER, card) {
+        return StuckReason::HeldByBot;
+    }
+    let found_nothing =
+        |moment: &GameState| answer_targets(moment, PLAYER, card) == AnswerTargets::Missing;
+    if found_nothing(last) && earlier.iter().all(|moment| found_nothing(moment)) {
         return StuckReason::NothingToAnswer;
     }
-    match hand_card_status(moment, PLAYER, card) {
+    let payable = |moment: &&GameState| can_cast_from_hand(moment, PLAYER, card);
+    match hand_card_status(last, PLAYER, card) {
         HandCardStatus::Playable => StuckReason::HeldByBot,
+        HandCardStatus::CannotPay if earlier.iter().any(payable) => StuckReason::ManaWentElsewhere,
         HandCardStatus::CannotPay => StuckReason::TooExpensive,
         HandCardStatus::NoLegalUse => StuckReason::NotPlayable,
     }
