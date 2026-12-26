@@ -89,6 +89,11 @@ it("doesn't pile up steps while it plays", async () => {
   await answer();
   await vi.advanceTimersByTimeAsync(500);
   expect(engine.asked).toEqual([1, 2]);
+
+  // Nor does it take the player back who goes elsewhere meanwhile.
+  void store().seek(30);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(store().goal).toBe(30);
 });
 
 it("leaves nothing behind when the player goes while a step is worked out", async () => {
