@@ -1,25 +1,28 @@
 //! The bot doesn't aim harm at its own spells and permanents without a reason.
 //!
-//! Found in 260 games of public decks against an opponent who only plays lands: the bot
-//! cast 70 counterspells, all at its own spells. The fixtures parse the printed Oracle
+//! In 200 games of public decks against an opponent who only plays lands the bot cast 61
+//! counterspells, 59 of them at its own spells and abilities. The fixtures parse the printed Oracle
 //! texts, and every test asks the scored path that the chooser samples from, at every
 //! difficulty: a level that samples widely (Easy) takes any candidate that is only a
 //! little worse than passing.
 
 use engine::ai_support::candidate_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
-use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::actions::{CastChoice, GameAction};
+use engine::types::game_state::{CastOfferKind, CastPaymentMode, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 use rand::rngs::SmallRng;
 use rand::SeedableRng;
 
 use crate::config::{create_config, AiConfig, AiDifficulty, Platform};
 use crate::search::{choose_action, score_candidates};
+use crate::test_support::shared_integration_card_db;
 
 const DIFFICULTIES: [AiDifficulty; 6] = [
     AiDifficulty::VeryEasy,
@@ -257,6 +260,11 @@ fn own_artifact(scenario: &mut GameScenario) {
 
 const MURDER: (&str, &str) = ("Murder", "Destroy target creature.");
 const PATH: (&str, &str) = ("Path to Exile", "Exile target creature. Its controller may search their library for a basic land card, put that card onto the battlefield tapped, then shuffle.");
+/// Its card comes back with the draw, but the mana of the creature is spent twice.
+const REPULSE: (&str, &str) = (
+    "Made-up Repulse",
+    "Return target nonland permanent to its owner's hand.\nDraw a card.",
+);
 const DISPERSE: (&str, &str) = (
     "Disperse",
     "Return target nonland permanent to its owner's hand.",
@@ -270,6 +278,8 @@ fn a_harmful_spell_is_not_cast_when_only_own_things_can_be_hit() {
         MURDER,
         PATH,
         DISPERSE,
+        REPULSE,
+        ("Breathe Your Last", "Destroy target creature or planeswalker. You gain 1 life for each of its colors."),
         ("Hero's Downfall", "Destroy target creature or planeswalker."),
         ("Stroke of Midnight", "Destroy target nonland permanent. Its controller creates a 1/1 white Human creature token."),
         ("Withering Torment", "Destroy target creature or enchantment. You lose 2 life."),
@@ -383,8 +393,8 @@ fn a_harmful_spell_at_an_own_thing_stays_possible_with_a_reason() {
             things: own_creature,
         },
         Reason {
-            why: "it enters again with a trigger",
-            spell: DISPERSE,
+            why: "it draws a card and enters again with a trigger",
+            spell: REPULSE,
             things: |scenario| {
                 scenario.add_creature_from_oracle(
                     P0,
@@ -394,14 +404,6 @@ fn a_harmful_spell_at_an_own_thing_stays_possible_with_a_reason() {
                     "When this creature enters, draw a card.",
                 );
             },
-        },
-        Reason {
-            why: "nothing but the spell is spent, and it draws a card",
-            spell: (
-                "Made-up Repulse",
-                "Return target nonland permanent to its owner's hand.\nDraw a card.",
-            ),
-            things: own_creature,
         },
         Reason {
             why: "a tapped creature costs less than the card that it draws",
@@ -446,10 +448,10 @@ fn an_own_token_is_given_up_for_a_card() {
 /// The opponent's Murder is on the stack, aimed at the bot's creature.
 #[test]
 fn a_creature_is_saved_from_the_opponents_removal() {
-    let mut own = None;
-    let mut murder = None;
+    let (mut own, mut other, mut murder) = (None, None, None);
     let (mut runner, disperse) = board(DISPERSE, |scenario| {
         own = Some(scenario.add_creature(P0, "Own Ogre", 3, 3).id());
+        other = Some(scenario.add_creature(P0, "Own Squire", 1, 1).id());
         for _ in 0..3 {
             scenario.add_basic_land(P1, ManaColor::Blue);
         }
@@ -460,7 +462,8 @@ fn a_creature_is_saved_from_the_opponents_removal() {
                 .id(),
         );
     });
-    let (own, murder) = (own.expect("made above"), murder.expect("made above"));
+    let (own, other) = (own.expect("made above"), other.expect("made above"));
+    let murder = murder.expect("made above");
     let before = chance(runner.state(), AiDifficulty::Easy, |action| {
         casts(action, disperse)
     });
@@ -479,6 +482,12 @@ fn a_creature_is_saved_from_the_opponents_removal() {
         casts(action, disperse)
     });
     assert!(after > 0.0, "the return saves the creature");
+    announce(&mut runner, disperse);
+    assert!(offers(runner.state(), |action| aims_at(action, other)));
+    for difficulty in DIFFICULTIES {
+        let wrong = chance(runner.state(), difficulty, |action| aims_at(action, other));
+        assert_eq!(wrong, 0.0, "{difficulty:?} saves the wrong creature");
+    }
 }
 
 fn aims_at(action: &GameAction, thing: ObjectId) -> bool {
@@ -533,7 +542,7 @@ fn with_a_choice_harm_goes_to_the_opponents_creature() {
 /// The bot's creature with `oracle` has entered, and its trigger asks or resolves.
 fn after_it_entered(
     oracle: &str,
-    their_artifact: bool,
+    owner: PlayerId,
     asks: impl Fn(&WaitingFor) -> bool,
 ) -> (GameRunner, ObjectId) {
     let mut scenario = GameScenario::new();
@@ -542,11 +551,8 @@ fn after_it_entered(
         scenario.add_basic_land(P0, ManaColor::Blue);
     }
     let rock = scenario
-        .add_artifact_from_oracle(P0, "Own Rock", "{T}: Add {C}.")
+        .add_artifact_from_oracle(owner, "Rock", "{T}: Add {C}.")
         .id();
-    if their_artifact {
-        scenario.add_artifact_from_oracle(P1, "Their Rock", "{T}: Add {C}.");
-    }
     let creature = scenario
         .add_creature_to_hand_from_oracle(P0, "Made-up Sage", 2, 1, oracle)
         .with_mana_cost(blue(2, &[U]))
@@ -574,7 +580,7 @@ fn after_it_entered(
 fn up_to_one_target_is_left_out_when_only_an_own_thing_is_there() {
     let (runner, rock) = after_it_entered(
         "When this creature enters, destroy up to one target artifact or enchantment.",
-        false,
+        P0,
         |waiting| matches!(waiting, WaitingFor::TriggerTargetSelection { .. }),
     );
     for difficulty in DIFFICULTIES {
@@ -590,7 +596,7 @@ fn you_may_destroy_is_declined_for_an_own_thing_and_accepted_for_theirs() {
         |action: &GameAction| matches!(action, GameAction::DecideOptionalEffect { accept: true });
     let asks = |waiting: &WaitingFor| matches!(waiting, WaitingFor::OptionalEffectChoice { .. });
     let sage = "When this creature enters, you may destroy target artifact or enchantment.";
-    let (runner, _) = after_it_entered(sage, false, asks);
+    let (runner, _) = after_it_entered(sage, P0, asks);
     for difficulty in DIFFICULTIES {
         assert_eq!(
             chance(runner.state(), difficulty, accepts),
@@ -598,6 +604,9 @@ fn you_may_destroy_is_declined_for_an_own_thing_and_accepted_for_theirs() {
             "{difficulty:?}"
         );
     }
+    let (runner, _) = after_it_entered(sage, P1, asks);
+    let theirs = chance(runner.state(), AiDifficulty::Easy, accepts);
+    assert!(theirs > 0.3, "{theirs}");
 }
 
 /// Stifle can only reach the bot's own ability: a draw is let through, a loss may be
@@ -714,5 +723,213 @@ fn a_harmful_aura_is_not_put_on_an_own_creature() {
             casts(action, aura)
         });
         assert_eq!(chance > 0.0, allowed, "theirs: {theirs}, chance {chance}");
+    }
+}
+
+/// A spell that is allowed for the sake of one own thing is aimed at that one: the token,
+/// not the card beside it. The commander is the last to go.
+#[test]
+fn among_own_things_the_one_that_costs_least_is_chosen() {
+    let polymorph = ("Made-up Creativity", "Destroy target artifact or creature. Its controller reveals cards from the top of their library until they reveal a creature card. The player puts that card onto the battlefield and shuffles all other cards revealed this way into their library.");
+    let (mut token, mut card, mut commander) = (None, None, None);
+    let (mut runner, id) = board(polymorph, |scenario| {
+        token = Some(scenario.add_creature(P0, "Own Giant", 8, 8).id());
+        card = Some(scenario.add_creature(P0, "Own Ogre", 3, 3).id());
+        commander = Some(scenario.add_creature(P0, "Own Leader", 1, 1).id());
+    });
+    let (token, card) = (token.expect("made above"), card.expect("made above"));
+    let commander = commander.expect("made above");
+    let objects = &mut runner.state_mut().objects;
+    objects.get_mut(&token).expect("made above").is_token = true;
+    objects
+        .get_mut(&commander)
+        .expect("made above")
+        .is_commander = true;
+    announce(&mut runner, id);
+    for difficulty in DIFFICULTIES {
+        for wrong in [card, commander] {
+            assert!(offers(runner.state(), |action| aims_at(action, wrong)));
+            let chance = chance(runner.state(), difficulty, |action| aims_at(action, wrong));
+            assert_eq!(chance, 0.0, "{difficulty:?}");
+        }
+    }
+    let token_gone = runner.state_mut().objects.get_mut(&token);
+    token_gone.expect("made above").is_token = false;
+    for difficulty in DIFFICULTIES {
+        let wrong = chance(runner.state(), difficulty, |action| {
+            aims_at(action, commander)
+        });
+        assert_eq!(wrong, 0.0, "{difficulty:?}: the commander before a card");
+    }
+}
+
+/// "Up to one ... you control": that is the point of the card, so no target isn't better.
+#[test]
+fn up_to_one_target_you_control_is_still_chosen() {
+    let (runner, rock) = after_it_entered(
+        "When this creature enters, return up to one other target nonland permanent you control to its owner's hand.",
+        P0,
+        |waiting| matches!(waiting, WaitingFor::TriggerTargetSelection { .. }),
+    );
+    let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
+        aims_at(action, rock)
+    });
+    assert!(chance > 0.1, "{chance}");
+}
+
+/// Tear Asunder without an artifact in play can only be cast kicked, at the own creature.
+#[test]
+fn a_kicked_spell_is_judged_by_what_it_does_kicked() {
+    for (theirs, allowed) in [(false, false), (true, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..6 {
+            scenario.add_basic_land(P0, ManaColor::Blue);
+        }
+        own_creature(&mut scenario);
+        if theirs {
+            scenario.add_creature(P1, "Their Ogre", 3, 3);
+        }
+        let tear = {
+            let mut card = scenario.add_spell_to_hand_from_oracle(P0, "Tear Asunder", true, "");
+            card.from_oracle_text_with_keywords(&["Kicker"], "Kicker {1}{U}\nExile target artifact or enchantment. If this spell was kicked, instead exile target nonland permanent.")
+                .with_mana_cost(blue(1, &[U]));
+            card.id()
+        };
+        let runner = scenario.build();
+        assert!(
+            offers(runner.state(), |action| casts(action, tear)),
+            "reach guard"
+        );
+        let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
+            casts(action, tear)
+        });
+        assert_eq!(chance > 0.0, allowed, "theirs: {theirs}, chance {chance}");
+    }
+}
+
+/// Murderous Rider // Swift End ("Destroy target creature or planeswalker. You lose 2 life.")
+/// is announced through the
+/// card, and the face is chosen after that.
+#[test]
+fn an_adventure_is_not_sent_at_own_things() {
+    let db = shared_integration_card_db();
+    for (theirs, allowed) in [(false, false), (true, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..4 {
+            scenario.add_basic_land(P0, ManaColor::Black);
+        }
+        own_creature(&mut scenario);
+        if theirs {
+            scenario.add_creature(P1, "Their Ogre", 3, 3);
+        }
+        let rider = scenario.add_real_card(P0, "Murderous Rider", Zone::Hand, db);
+        let mut runner = scenario.build();
+        assert!(
+            chance(runner.state(), AiDifficulty::Easy, |action| casts(
+                action, rider
+            )) > 0.0,
+            "the creature can be cast"
+        );
+        announce(&mut runner, rider);
+        let swift_end = |action: &GameAction| {
+            matches!(action, GameAction::ChooseAdventureFace { creature: false })
+        };
+        assert!(offers(runner.state(), swift_end), "reach guard");
+        for difficulty in DIFFICULTIES {
+            let chance = chance(runner.state(), difficulty, swift_end);
+            assert!(allowed || chance == 0.0, "{difficulty:?}: {chance}");
+        }
+        let easy = chance(runner.state(), AiDifficulty::Easy, swift_end);
+        assert_eq!(easy > 0.0, allowed, "theirs: {theirs}, chance {easy}");
+    }
+}
+
+/// Cards in the own graveyard cost nothing in play: The Scarab God makes a token of one, and
+/// Scavenging Ooze grows. An exile for nothing is still refused.
+#[test]
+fn own_graveyard_cards_are_spent_for_anything_in_return() {
+    for (ability, allowed) in [
+        ("{0}: Exile target creature card from a graveyard. Create a token that's a copy of it, except it's a 4/4 black Zombie.", true),
+        ("{0}: Exile target card from a graveyard. If it was a creature card, put a +1/+1 counter on this creature.", true),
+        ("{0}: Exile target instant or sorcery card from a graveyard. Each opponent loses 2 life.", true),
+        ("{0}: Exile target card from a graveyard.", false),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_creature_to_graveyard(P0, "Dead Ogre", 3, 3);
+        scenario.add_spell_to_graveyard(P0, "Spent Bolt", true);
+        let source = scenario
+            .add_creature_from_oracle(P0, "Made-up God", 5, 5, ability)
+            .id();
+        let runner = scenario.build();
+        let activates = |action: &GameAction| {
+            matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == source)
+        };
+        assert!(offers(runner.state(), activates), "reach guard: {ability}");
+        let chance = chance(runner.state(), AiDifficulty::Easy, activates);
+        assert_eq!(chance > 0.0, allowed, "{ability}: {chance}");
+    }
+}
+
+/// One damage to each creature takes nothing from a board of big own creatures.
+#[test]
+fn a_sweep_that_everything_survives_costs_nothing() {
+    for (toughness, allowed) in [(3, true), (1, false)] {
+        let (runner, id) = board(
+            (
+                "Made-up Ash",
+                "Made-up Ash deals 1 damage to each creature.",
+            ),
+            |scenario| {
+                scenario.add_creature(P0, "Own Ogre", 3, toughness);
+            },
+        );
+        let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
+            casts(action, id)
+        });
+        assert_eq!(chance > 0.0, allowed, "toughness {toughness}: {chance}");
+    }
+}
+
+/// Cascade finds a spell that could only return an own thing: it is not cast for nothing.
+#[test]
+fn a_free_spell_is_declined_when_only_own_things_can_be_hit() {
+    for (theirs, allowed) in [(false, false), (true, true)] {
+        let (mut runner, spell) = board(DISPERSE, |scenario| {
+            own_artifact(scenario);
+            if theirs {
+                scenario.add_creature(P1, "Their Ogre", 3, 3);
+            }
+        });
+        runner.state_mut().waiting_for = WaitingFor::CastOffer {
+            player: P0,
+            kind: CastOfferKind::Cascade {
+                hit_card: spell,
+                exiled_misses: Vec::new(),
+                source_mv: 5,
+                source_id: spell,
+            },
+        };
+        let casts = |action: &GameAction| {
+            matches!(
+                action,
+                GameAction::CascadeChoice {
+                    choice: CastChoice::Cast
+                }
+            )
+        };
+        assert!(offers(runner.state(), casts), "reach guard");
+        let config = config(AiDifficulty::Easy);
+        let score = score_candidates(runner.state(), P0, &config)
+            .into_iter()
+            .find(|(action, _)| casts(action))
+            .map(|(_, score)| score);
+        assert_eq!(
+            score.is_some_and(f64::is_finite),
+            allowed,
+            "theirs: {theirs}, score {score:?}"
+        );
     }
 }

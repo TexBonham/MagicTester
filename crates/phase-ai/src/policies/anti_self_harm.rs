@@ -22,9 +22,10 @@ use engine::types::ability::AbilityCondition;
 #[cfg(test)]
 use engine::types::ability::DelayedTriggerPlayerBinding;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityKind, ContinuousModification, ControllerRef,
-    DelayedTriggerCondition, Effect, EffectScope, FilterProp, QuantityExpr, ReplacementMode,
-    SubAbilityLink, TapStateChange, TargetFilter, TargetRef,
+    extract_target_filter_from_effect, AbilityCost, AbilityDefinition, AbilityKind,
+    ContinuousModification, ControllerRef, DelayedTriggerCondition, Effect, EffectScope,
+    FilterProp, QuantityExpr, ReplacementMode, SubAbilityLink, TapStateChange, TargetFilter,
+    TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -56,9 +57,10 @@ use super::effect_classify::{
     targets_creatures_only, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
 };
 use super::own_harm::{
-    accepting_only_harms_own_things, another_own_target_is_better,
-    commitment_only_harms_own_things, controller_of, free_spell_only_harms_own_things, is_in_play,
-    is_own_harmful_ability, mode_only_harms_own_things, returns_what_it_takes, takes_its_target,
+    accepting_only_harms_own_things, commitment_only_harms_own_things, controller_of,
+    free_spell_or_face_only_harms_own_things, is_in_play, is_own_harmful_ability,
+    mode_only_harms_own_things, returns_what_it_takes, takes_its_target, worth_as_own_target,
+    OwnTarget,
 };
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX,
@@ -198,8 +200,8 @@ fn reject_reason(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
         GameAction::SelectTargets { targets } => targets
             .iter()
             .find_map(|target| target_reject_reason(ctx, target)),
-        _ => free_spell_only_harms_own_things(ctx)
-            .then(|| PolicyReason::new("anti_self_harm_free_spell_harms_own_things")),
+        _ => free_spell_or_face_only_harms_own_things(ctx)
+            .then(|| PolicyReason::new("anti_self_harm_offered_spell_harms_own_things")),
     }
 }
 
@@ -848,8 +850,9 @@ pub(crate) fn is_return_of_the_target(effect: &Effect) -> bool {
 
 /// Refuse to aim a harmful spell or ability at a thing the AI's team controls (a permanent,
 /// or a spell or ability on the stack) while the same choice offers something better: an
-/// opponent's object, an opponent for damage that can go anywhere, or no target at all
-/// ("up to one target"). Without this the only residual signal was
+/// opponent's object, an opponent for damage that can go anywhere, no target at all
+/// ("up to one target"), or another own thing that costs less. Without this the only
+/// residual signal was
 /// `score_target_object`'s `controller_delta * 2.0`; a land carries no creature
 /// value, so "Beast Within my own Forest" priced at −2.0 and was routinely
 /// outvoted by the 3/3 Beast the search eval saw the AI gaining.
@@ -870,19 +873,19 @@ fn own_permanent_with_opponent_alternative(
         return None;
     }
 
-    // Nothing but own things to choose from: the one with the best reason.
     let effects = ctx.effects();
-    if ctx.at_root()
-        && matches!(ctx.candidate.action, GameAction::ChooseTarget { .. })
-        && another_own_target_is_better(
-            ctx,
-            &effects,
-            |effect| effect_declares_object(ctx, effect, object_id),
-            object_id,
-            current_target_selection_targets(ctx.state)?,
-        )
-    {
-        return Some(PolicyReason::new("anti_self_harm_less_apt_own_target"));
+    let aimed_here = |effect: &Effect| effect_declares_object(ctx, effect, object_id);
+    // The commitment was priced with the best own target, so it has to be that one.
+    if matches!(ctx.candidate.action, GameAction::ChooseTarget { .. }) && ctx.at_root() {
+        if let Some(legal) = current_target_selection_targets(ctx.state) {
+            match worth_as_own_target(ctx, &effects, aimed_here, object_id, legal) {
+                OwnTarget::AnotherIsBetter => {
+                    return Some(PolicyReason::new("anti_self_harm_less_apt_own_target"));
+                }
+                OwnTarget::Gains => return None,
+                OwnTarget::NothingToSay => {}
+            }
+        }
     }
 
     // A bounce whose filter can legally reach anyone is a value play on one's own
@@ -899,6 +902,14 @@ fn own_permanent_with_opponent_alternative(
         return None;
     }
 
+    // "Up to one target creature you control": no target isn't better there, the card is
+    // meant for own things.
+    let can_do_without = in_play
+        && !effects.iter().any(|effect| {
+            aimed_here(effect)
+                && extract_target_filter_from_effect(effect)
+                    .is_some_and(|filter| !filter_can_reach_an_opponent(filter))
+        });
     let can_spare_it = match &ctx.candidate.action {
         GameAction::ChooseTarget {
             target: Some(TargetRef::Object(_)),
@@ -906,7 +917,7 @@ fn own_permanent_with_opponent_alternative(
             let deals_damage = effects
                 .iter()
                 .any(|effect| matches!(effect, Effect::DealDamage { .. }));
-            (in_play
+            (can_do_without
                 && ctx.decision.candidates.iter().any(|candidate| {
                     matches!(candidate.action, GameAction::ChooseTarget { target: None })
                 }))
@@ -930,7 +941,7 @@ fn own_permanent_with_opponent_alternative(
                     .iter()
                     .filter(|id| is_theirs(**id) == Some(true))
                     .count();
-                in_play && theirs >= *min_targets
+                can_do_without && theirs >= *min_targets
             }
             _ => false,
         },
@@ -1101,20 +1112,6 @@ fn score_selected_modes(ctx: &PolicyContext<'_>, indices: &[usize]) -> f64 {
     }
 }
 
-/// CR 115.4: an "any target" / player-reference filter can still be aimed at an
-/// opponent, so a battlefield scan is NOT the whole legal-target space for it
-/// and a mode carrying one is never "own board only". Only a filter whose every
-/// leaf is a typed object population can be answered by scanning permanents.
-fn filter_is_object_population(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(_) => true,
-        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
-            !filters.is_empty() && filters.iter().all(filter_is_object_population)
-        }
-        _ => false,
-    }
-}
-
 /// Whether an opponent's object can meet `filter`. One that names only what the AI
 /// controls or owns ("target creature you control") says by itself that the card is meant
 /// for own things, so aiming a "harmful" effect there IS the play: Orzhov Charm's
@@ -1122,7 +1119,7 @@ fn filter_is_object_population(filter: &TargetFilter) -> bool {
 /// on the Road, Airbender's Reversal, Clash of the Eikons, Nexus Mentality. Mirrors the
 /// `controller: You` exclusion [`is_hostile_or_neutral_bounce`] applies for
 /// `score_pre_cast`.
-fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
+pub(super) fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => {
             !matches!(typed.controller, Some(ControllerRef::You))

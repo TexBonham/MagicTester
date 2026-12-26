@@ -871,7 +871,7 @@ fn effect_has_legal_opposing_line(ctx: &PolicyContext<'_>, effect: &Effect) -> b
 ///   `FilterContext::from_ability` AFTER the companion player is announced
 ///   (CR 601.2c / CR 603.3d). We cannot know the population now, so consumers
 ///   must FAIL OPEN on `None` (treat `!= Some(false)` as useful).
-fn mass_effect_has_opposing_population(
+pub(super) fn mass_effect_has_opposing_population(
     ctx: &PolicyContext<'_>,
     source: &GameObject,
     target: &TargetFilter,
