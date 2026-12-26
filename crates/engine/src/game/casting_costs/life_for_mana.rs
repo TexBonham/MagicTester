@@ -16,6 +16,7 @@ use std::collections::HashSet;
 
 use super::costed_source_plan::PlanPrice;
 use super::{mana_source_has_mana_sub_cost, AutoTapActivationOrder, PlannedPayment};
+use crate::game::life_costs::life_cost_amount;
 use crate::game::mana_payment::{self, ShardRequirement};
 use crate::game::{players, sba, static_abilities};
 use crate::types::ability::{AbilityCost, QuantityExpr};
@@ -134,15 +135,18 @@ pub(in crate::game) fn life_in_mana_cost(
 }
 
 /// [`life_in_mana_cost`] for a cost of any kind, with the life that it asks for by name.
+/// `source` is the permanent or spell that asks, where the amount depends on nothing but it and
+/// the board. An amount that a resolving ability has to say is unknown (`None`).
 pub(in crate::game) fn life_in_cost(
     state: &GameState,
     player: PlayerId,
     cost: &AbilityCost,
+    source: Option<ObjectId>,
 ) -> Option<u32> {
     let parts = |costs: &[AbilityCost]| {
         costs
             .iter()
-            .map(|part| life_in_cost(state, player, part))
+            .map(|part| life_in_cost(state, player, part, source))
             .try_fold(0, |sum: u32, life| Some(sum.saturating_add(life?)))
     };
     match cost {
@@ -159,8 +163,10 @@ pub(in crate::game) fn life_in_cost(
         } => Some(u32::try_from(*value).unwrap_or(0)),
         // One of them is paid. The sum is enough for "can it at all".
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => parts(costs),
-        AbilityCost::PayLife { .. }
-        | AbilityCost::EffectCost { .. }
+        AbilityCost::PayLife { amount } => {
+            source.map(|source| life_cost_amount(state, amount, player, source))
+        }
+        AbilityCost::EffectCost { .. }
         | AbilityCost::PerCounter { .. }
         | AbilityCost::KeywordCostOfCastSpell { .. }
         | AbilityCost::Unimplemented { .. } => None,

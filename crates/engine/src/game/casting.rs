@@ -34591,11 +34591,9 @@ fn find_pay_life_cost(
     source_id: ObjectId,
 ) -> Option<u32> {
     match cost {
-        AbilityCost::PayLife { amount } => {
-            let resolved =
-                super::quantity::resolve_quantity(state, amount, player, source_id).max(0) as u32;
-            Some(resolved)
-        }
+        AbilityCost::PayLife { amount } => Some(super::life_costs::life_cost_amount(
+            state, amount, player, source_id,
+        )),
         AbilityCost::Composite { costs } => costs
             .iter()
             .find_map(|c| find_pay_life_cost(c, state, player, source_id)),

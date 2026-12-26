@@ -452,6 +452,11 @@ fn greed(db: &CardDatabase, life: i32) -> Question {
     activated(db, life, &["Greed", "Swamp"])
 }
 
+/// "Pay half your life, rounded up: This enchantment becomes a 4/4"
+fn lurking_evil(db: &CardDatabase, life: i32) -> Question {
+    activated(db, life, &["Lurking Evil"])
+}
+
 fn activated(db: &CardDatabase, life: i32, field: &[&str]) -> Question {
     let table = table(db, life, Cards { field, ..NOTHING });
     let activate = legal_actions(table.state())
@@ -501,7 +506,7 @@ fn a_question_names_the_answer_that_takes_the_last_life() {
         return;
     };
     type Asked = fn(&CardDatabase, i32) -> Question;
-    let rows: [(&str, Asked, i32); 18] = [
+    let rows: [(&str, Asked, i32); 19] = [
         ("Mentor of the Meek", mentor_of_the_meek, 1),
         ("Kinzu of the Bleak Coven", kinzu, 2),
         ("Dash Hopes", dash_hopes, 5),
@@ -523,6 +528,7 @@ fn a_question_names_the_answer_that_takes_the_last_life() {
         ("Zombie Cutthroat", zombie_cutthroat, 5),
         ("Polluted Delta", polluted_delta, 1),
         ("Greed", greed, 2),
+        ("Lurking Evil", lurking_evil, 1),
         ("K'rrik, Son of Yawgmoth", krrik, 2),
     ];
     for (name, asked, last) in rows {
@@ -865,6 +871,56 @@ fn damage_instead_of_a_payment_is_named_when_it_kills() {
     }
 }
 
+/// War Room under a commander of three colors: "{3}, {T}, Pay life equal to the number of colors in
+/// your commanders' color identity: Draw a card."
+fn war_room(db: &CardDatabase, life: i32) -> Question {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_life(P0, life);
+    scenario.with_library_top(P0, &["Island"; 10]);
+    let elenda = scenario.add_real_card(P0, "Elenda and Azor", Zone::Battlefield, db);
+    scenario.with_commander(elenda);
+    let war_room = scenario
+        .add_land_from_oracle(
+            P0,
+            "War Room",
+            "{T}: Add {C}.\n{3}, {T}, Pay life equal to the number of colors in your commanders' \
+             color identity: Draw a card.",
+        )
+        .id();
+    for _ in 0..3 {
+        scenario.add_real_card(P0, "Wastes", Zone::Battlefield, db);
+    }
+    let table = Table {
+        runner: scenario.build(),
+        field: vec![war_room],
+        hand: vec![],
+        their_hand: vec![],
+    };
+    let draw = legal_actions(table.state())
+        .into_iter()
+        .find(|action| {
+            matches!(action, GameAction::ActivateAbility { source_id, ability_index: 1, .. } if *source_id == war_room)
+        })
+        .expect("War Room draws");
+    (table, draw, GameAction::PassPriority)
+}
+
+/// The life that War Room asks for is counted on the board, so it is known without a trial.
+#[test]
+fn a_life_cost_that_depends_on_the_board_is_named() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    for (life, deadly) in [(4, false), (3, true)] {
+        let (mut table, draw, _) = war_room(db, life);
+        let named = if deadly { vec![wire(&draw)] } else { vec![] };
+        assert_eq!(warned(table.state()), named, "at {life} life");
+        table.act(draw);
+        assert_eq!(table.life(), life - 3);
+    }
+}
+
 /// With life to spare the check tries no payment, for one amount of mana or for a hundred. Where
 /// life is short, it halves its way to the first amount that takes the last.
 #[test]
@@ -874,7 +930,7 @@ fn the_check_tries_no_payment_while_life_is_long() {
     };
     let trials = |state: &GameState| count_automatic_payments(|| answers_for_the_last_life(state));
     type Asked = fn(&CardDatabase, i32) -> Question;
-    let rows: [(&str, Asked); 8] = [
+    let rows: [(&str, Asked); 10] = [
         ("Mentor of the Meek", mentor_of_the_meek),
         ("Anthropede", anthropede),
         ("Mana Leak", mana_leak),
@@ -883,6 +939,8 @@ fn the_check_tries_no_payment_while_life_is_long() {
         ("Willbender", willbender),
         ("Dismember", dismember),
         ("K'rrik, Son of Yawgmoth", krrik),
+        ("Lurking Evil", lurking_evil),
+        ("War Room", war_room),
     ];
     for (name, asked) in rows {
         let (table, ..) = asked(db, 40);
