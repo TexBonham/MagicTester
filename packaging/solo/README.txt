@@ -82,8 +82,10 @@ how it wins, and which cards stay in the hand.
 1. On the start page, choose "Bot Testing". Click your deck, or import one.
 2. Choose how many games and how many opponents. You can add events here too,
    for example a board wipe. This page keeps its own list of them.
-3. Click "Run". You can close the page now, but keep the black window open.
-   If you close the window, the run stops. The games it has finished are kept.
+3. Click "Run". If the button says "Run anyway", some cards may not work. The
+   page says more about it, and you can run the deck all the same.
+   You can close the page now, but keep the black window open. If you close the
+   window, the run stops. The games it has finished are kept.
 4. When all games are played, click "See the results". Later you find the run
    under "Earlier runs". Click "Open" there.
 
@@ -133,6 +135,9 @@ In the game, click "Solo", then "This card is wrong". Choose the card and click
 "Save report". To get your reports as a file, open the same window again and
 click "Download all reports".
 
+A game of the bot that you watch has no "Solo" menu. When a card goes wrong
+there, play it in Solo Practice and report it from that game.
+
 
 GET A NEWER VERSION
 
@@ -164,6 +169,9 @@ KNOWN LIMITS
   than it does. Compare its runs with each other, but don't judge the speed of
   your deck by them.
 - The app warns you before a payment takes your last life, but not always. There
-  is no warning when you raise the count of a combo above the suggested one, when
-  a card says "pay X life", when you pay life instead of mana for a spell, and
-  when you tap a land yourself that costs life.
+  is no warning when you raise the count of a combo above the suggested one, or
+  when you yourself tap a land that costs life. There is none either when a card
+  - says "pay X life",
+  - lets you pay life instead of its whole mana cost,
+  - always costs life on top of its mana,
+  - has an ability that costs life and that you use from your hand or graveyard.

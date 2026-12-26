@@ -89,7 +89,6 @@ describe("a program that takes the question and doesn't answer", () => {
   it.each([
     ["the runs", () => listRuns(), 15],
     ["a start, for which it may read all cards first", () => startRun(SETTINGS), 120],
-    ["a game that it plays again", () => loadReplay(RUN.id, 1), 120],
   ])("is given up: %s", async (_, request, seconds) => {
     const outcome = vi.fn();
     void request().catch(outcome);
@@ -221,6 +220,37 @@ describe("loadReplay", () => {
   it("says when the run was made by another build", async () => {
     answering(JSON.stringify({ type: "OtherBuild" }), 409);
     expect(await loadReplay(RUN.id, 12)).toEqual({ type: "OtherBuild" });
+  });
+});
+
+describe("a game that takes the program long to play again", () => {
+  beforeEach(() => {
+    lab.runs = [RUN];
+  });
+
+  it("is waited for, and played only once however often it is asked for", async () => {
+    vi.useFakeTimers();
+    const { answer } = lab.holdReplay();
+    const [first, second] = [loadReplay(RUN.id, 1), loadReplay(RUN.id, 1)];
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    vi.useRealTimers();
+    const third = loadReplay(RUN.id, 1);
+    expect(lab.requests).toEqual([`GET /solo/bots/runs/${RUN.id}/games/1/replay`]);
+    answer();
+    for (const game of [first, second, third]) expect(await game).toMatchObject({ type: "Replay" });
+
+    await loadReplay(RUN.id, 1);
+    expect(lab.requests).toHaveLength(2);
+  });
+
+  it("isn't taken for a closed window when the browser gives up on it", async () => {
+    const { breakOff } = lab.holdReplay();
+    const game = loadReplay(RUN.id, 1);
+    breakOff();
+    expect(await game).toEqual({ type: "TooLong" });
+
+    lab.closed = true;
+    await expect(loadReplay(RUN.id, 1)).rejects.toMatchObject({ name: "NoAnswerError", kind: "closed" });
   });
 });
 
