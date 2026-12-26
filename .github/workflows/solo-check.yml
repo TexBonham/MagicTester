@@ -23,4 +23,4 @@ jobs:
         run: >-
           cargo clippy --locked -p phase-ast -p phase-parser -p phase-engine -p phase-ai --lib --message-format short --
           -A clippy::all -W clippy::disallowed_methods -W clippy::iter_over_hash_type 2>&1
-          | grep -E "disallowed method|iteration over|^error" | sort -u
+          | grep -E "disallowed|iteration over|does not refer|^error" | sort -u
