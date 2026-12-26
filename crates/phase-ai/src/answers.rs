@@ -55,7 +55,7 @@ pub fn answer_targets(state: &GameState, player: PlayerId, spell: ObjectId) -> A
     };
     if let Some(enchant) = burdened_by(object) {
         return caster
-            .targets(enchant)
+            .legal_targets(enchant)
             .unwrap_or(AnswerTargets::NotAnAnswer);
     }
     let facts = cast_facts_for_object(object);
@@ -103,6 +103,9 @@ impl Caster<'_> {
         // What "it" and "them" stand for.
         let mut meant = None;
         for step in steps {
+            if answer == AnswerTargets::NotAnAnswer && serves_the_caster(&step.effect) {
+                return AnswerTargets::NotAnAnswer;
+            }
             match self.harm(step, meant) {
                 Some(AnswerTargets::Present) => return AnswerTargets::Present,
                 Some(found) => answer = found,
@@ -121,11 +124,11 @@ impl Caster<'_> {
     ) -> Option<AnswerTargets> {
         let effect = &*step.effect;
         let targets = |filter: &TargetFilter| match filter {
-            TargetFilter::ParentTarget => self.targets(meant?),
-            filter => self.targets(filter),
+            TargetFilter::ParentTarget => self.targets(step, meant?),
+            filter => self.targets(step, filter),
         };
         let all = |filter: &TargetFilter| match filter {
-            TargetFilter::ParentTarget => self.targets(meant?),
+            TargetFilter::ParentTarget => self.targets(step, meant?),
             // "All creatures", as the engine reads it.
             TargetFilter::None => {
                 self.population(step, &TargetFilter::Typed(TypedFilter::creature()))
@@ -169,9 +172,7 @@ impl Caster<'_> {
                 target,
                 destination: Zone::Library,
                 ..
-            } => matches!(target.extract_in_zone(), None | Some(Zone::Battlefield))
-                .then(|| targets(target))
-                .flatten(),
+            } => is_in_play(target).then(|| targets(target)).flatten(),
             effect if effect_polarity(effect) == EffectPolarity::Harmful => {
                 targets(extract_target_filter(effect)?)
             }
@@ -180,7 +181,14 @@ impl Caster<'_> {
     }
 
     /// What `filter` can target; `None` if it only means the caster or what they have.
-    fn targets(&self, filter: &TargetFilter) -> Option<AnswerTargets> {
+    fn targets(&self, step: &AbilityDefinition, filter: &TargetFilter) -> Option<AnswerTargets> {
+        if belongs_to_a_target_player(filter) {
+            return self.population(step, filter);
+        }
+        self.legal_targets(filter)
+    }
+
+    fn legal_targets(&self, filter: &TargetFilter) -> Option<AnswerTargets> {
         if filter.is_context_ref()
             || (filter_is_object_population(filter) && !filter_can_reach_an_opponent(filter))
         {
@@ -297,6 +305,43 @@ fn belongs_to_someone_else(filter: &TargetFilter) -> bool {
     }
 }
 
+/// Whether the players are targets, and what they have is only chosen with them.
+fn belongs_to_a_target_player(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => matches!(
+            typed.controller,
+            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+        ),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(belongs_to_a_target_player)
+        }
+        _ => false,
+    }
+}
+
+/// On the battlefield, or a spell on its way there.
+fn is_in_play(filter: &TargetFilter) -> bool {
+    match filter.extract_in_zone() {
+        None | Some(Zone::Battlefield | Zone::Stack) => true,
+        Some(Zone::Library | Zone::Hand | Zone::Graveyard | Zone::Exile | Zone::Command) => false,
+    }
+}
+
+/// Reason enough to cast a spell that begins with it, whatever else it does.
+fn serves_the_caster(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Token { .. }
+            | Effect::Draw {
+                target: TargetFilter::Controller,
+                ..
+            }
+            | Effect::SearchLibrary { .. }
+            | Effect::Dig { .. }
+            | Effect::Mana { .. }
+    )
+}
+
 /// The filter that a later "it" or "them" refers to.
 fn named_by(effect: &Effect) -> Option<&TargetFilter> {
     let filter = match effect {
@@ -361,7 +406,7 @@ fn burdened_by(object: &GameObject) -> Option<&TargetFilter> {
                 .any(|subtype| subtype == "Aura")
         })
         // An Aura on a card in a graveyard brings it back.
-        .filter(|enchant| matches!(enchant.extract_in_zone(), None | Some(Zone::Battlefield)))?;
+        .filter(|enchant| is_in_play(enchant))?;
     let takes_it_away = object
         .static_definitions
         .iter_unchecked()
