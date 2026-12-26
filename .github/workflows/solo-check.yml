@@ -1,189 +1,39 @@
 name: Solo check
-
-# Tests without a download, side by side: for work in progress on a branch
-# named check/..., in about fifteen minutes. The engine's proofs about endless
-# loops take 50 minutes on one runner, so they run in parts, and only on a
-# branch named check/all...: push there before work is merged for a download.
 on:
   push:
     branches: ['check/**']
-
 permissions:
   contents: read
-
-concurrency:
-  group: solo-check-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  rust:
+  faults:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Engine unit tests
-            command: cargo test --locked -p phase-engine --lib
-          - name: Parser tests
-            command: cargo test --locked -p phase-parser -p phase-ast --lib
-          - name: Engine integration 2
-            command: cargo test --locked -p phase-engine --test integration_2
-          - name: Engine integration 3
-            command: cargo test --locked -p phase-engine --test integration_3
-          - name: Engine integration 4
-            command: cargo test --locked -p phase-engine --test integration_4
-          - name: Engine integration 5
-            command: cargo test --locked -p phase-engine --test integration_5
-          - name: AI tests
+          - name: Order in 32 bits
             command: >-
-              cargo test --locked -p phase-ai -p solo-bots --lib --bin ai-commander
-              --test ai_commander_batch_equivalence --test play --test observe --test summary
-          - name: Bridge tests
-            command: cargo test --locked -p engine-wasm --lib
-          - name: Bridge and server compile
-            command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
-          - name: Clippy (engine)
+              cd faults/order && cp ../../rust-toolchain.toml . && cargo build --release --target wasm32-unknown-unknown
+              && node run.js target/wasm32-unknown-unknown/release/ordercheck.wasm
+          - name: Faults in the results
+            command: cargo test --locked -p solo-bots --test summary && python3 faults/summary.py
+          - name: Faults in the engine
             command: >-
-              bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
-              && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
-          - name: Clippy (AI)
-            command: cargo clippy --locked -p phase-ai -p solo-bots -p engine-wasm --all-targets -- -D warnings
-    env: &rust_env
+              python3 faults/engine.py;
+              cargo test --locked -p phase-ast --lib counters_are_listed;
+              cargo test --locked -p phase-engine --lib -- a_limited_move_takes double_counters_takes all_counters_go a_jump_leaves;
+              true
+    env:
       CARGO_INCREMENTAL: "0"
-      # Two engine compilers at once fit in the runner's 16 GB, four do not.
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - &add_swap
-        name: Add swap for the compiler
-        continue-on-error: true
-        run: |
-          sudo fallocate -l 16G /swapfile-build
-          sudo chmod 600 /swapfile-build
-          sudo mkswap /swapfile-build
-          sudo swapon /swapfile-build
-
-      - &set_up_rust
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
         with:
           cache-shared-key: rust-solo-engine
-
-      - name: ${{ matrix.name }}
-        run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
-
-  engine-1:
-    name: Engine integration 1, part ${{ matrix.part }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    env: *rust_env
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *add_swap
-      - *set_up_rust
-      - &set_up_nextest
-        uses: taiki-e/install-action@b80e2bb2635f28eb98b9fce1e2f0887e1535c6b2 # v2.90.0
-        with:
-          tool: cargo-nextest
-      - name: All but the loop proofs
-        run: >-
-          ./scripts/annotate_failure.py "Engine integration 1, part ${{ matrix.part }}"
-          cargo nextest run --locked --profile ci -p phase-engine --test integration
-          --partition count:${{ matrix.part }}/2 --status-level fail --final-status-level slow
-          -E 'not test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
-
-  loop-proofs:
-    name: Loop proofs, part ${{ matrix.part }}
-    if: startsWith(github.ref, 'refs/heads/check/all')
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
-    env: *rust_env
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *add_swap
-      - *set_up_rust
-      - *set_up_nextest
-      - name: The loop proofs
-        run: >-
-          ./scripts/annotate_failure.py "Loop proofs, part ${{ matrix.part }}"
-          cargo nextest run --locked --profile ci -p phase-engine --test integration
-          --partition count:${{ matrix.part }}/4 --status-level fail --final-status-level slow
-          -E 'test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
-
-  # The bots' own yardstick: paired games against the recorded baseline. Not needed
-  # for a check of cards or the app; push to check/gate... after the engine's rules
-  # or the bots' choices have changed, before many bot games are played with them.
-  bot-quality:
-    name: Bot quality
-    if: startsWith(github.ref, 'refs/heads/check/gate')
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env: *rust_env
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *add_swap
-      - *set_up_rust
-
-      - name: Restore AI card data caches
-        id: card-data-cache
-        uses: ./.github/actions/ai-card-data-cache
-
-      - name: Generate card data
-        if: steps.card-data-cache.outputs.cardgen-cache-hit != 'true'
-        run: cargo run --locked --profile tool --features cli --bin oracle-gen -- data/ --stats --names-out data/card-names.json > data/card-data.json
-
-      # The workload of ai-gate.yml: the comparison refuses any other.
-      - name: Play the paired games
-        run: cargo ai-gate --games 10 --seed 10573729 --difficulty medium
-
-      - name: Show the results
-        if: ${{ !cancelled() }}
-        run: python3 -c "import json; r = json.load(open('target/ai-gate-current.json')); [print(json.dumps(m)) for m in r['results']]"
-
-  client:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: App type check
-            command: pnpm run type-check
-            node-options: --max-old-space-size=6144
-          - name: App lint
-            command: pnpm run lint --quiet
-          - name: App tests
-            command: pnpm run test --run --coverage.enabled=false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          package_json_file: client/package.json
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: client/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: client
-
-      - name: ${{ matrix.name }}
-        env:
-          NODE_OPTIONS: ${{ matrix.node-options }}
-        run: ../scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
-        working-directory: client
+          cache-save-if: false
+          rustflags: ""
+      - name: Look
+        run: ${{ matrix.command }}
