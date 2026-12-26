@@ -36,7 +36,7 @@ use solo_bots::report::{
     TURN_LIMIT,
 };
 
-const CARDS: [&str; 82] = [
+const CARDS: [&str; 83] = [
     "Plains",
     "Island",
     "Branchloft Pathway",
@@ -119,6 +119,7 @@ const CARDS: [&str; 82] = [
     "Power Sink",
     "Blot Out the Sky",
     "Azorius Signet",
+    "Bone Miser",
 ];
 
 fn cards() -> &'static Cards {
@@ -753,6 +754,21 @@ fn a_card_thrown_away_because_the_hand_was_too_full() {
         .filter(|card| card.fate == Fate::Other)
         .count();
     assert_eq!(others, 1);
+
+    // Something happens when a card is discarded, so the turn isn't over with it.
+    let (mut turn, hand) = Turn::with(
+        &[ManaColor::Green],
+        &["Colossal Dreadmaw"; 8],
+        &[(P0, "Bone Miser")],
+    );
+    throw(&mut turn, hand[0]);
+    assert_eq!(turn.runner.state().active_player, P0);
+    let record = turn.over();
+    let expected = Fate::Stuck {
+        why: StuckReason::TooExpensive,
+        turns: 1,
+    };
+    assert!(record.cards.iter().all(|card| card.fate == expected));
 
     // Discarded for an effect, it did something.
     let (mut turn, hand) = Turn::with(
