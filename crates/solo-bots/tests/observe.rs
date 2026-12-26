@@ -36,7 +36,7 @@ use solo_bots::report::{
     TURN_LIMIT,
 };
 
-const CARDS: [&str; 74] = [
+const CARDS: [&str; 82] = [
     "Plains",
     "Island",
     "Branchloft Pathway",
@@ -111,6 +111,14 @@ const CARDS: [&str; 74] = [
     "Mirari's Wake",
     "Mana Reflection",
     "Phyrexian Altar",
+    "Flame Sweep",
+    "Threaten",
+    "Cartouche of Strength",
+    "Slip Out the Back",
+    "Glimpse of Tomorrow",
+    "Power Sink",
+    "Blot Out the Sky",
+    "Azorius Signet",
 ];
 
 fn cards() -> &'static Cards {
@@ -393,7 +401,7 @@ fn what_counts_as_an_answer() {
         (P1, "Karn Liberated"),
     ];
     let mine = [(P0, "Grizzly Bears"), (P0, "Sol Ring")];
-    let classes: [(&str, [AnswerTargets; 2], &[&str]); 16] = [
+    let classes: [(&str, [AnswerTargets; 2], &[&str]); 18] = [
         (
             "one permanent, also where a land would do",
             [Missing, Present],
@@ -417,6 +425,7 @@ fn what_counts_as_an_answer() {
                 "Farewell",
                 "Evacuation",
                 "Decree of Pain",
+                "Flame Sweep",
             ],
         ),
         (
@@ -439,6 +448,7 @@ fn what_counts_as_an_answer() {
             [Missing, Present],
             &[
                 "Act of Treason",
+                "Threaten",
                 "Blatant Thievery",
                 "Control Magic",
                 "Mind Control",
@@ -494,7 +504,17 @@ fn what_counts_as_an_answer() {
         (
             "an Aura for the player's own",
             [NotAnAnswer, NotAnAnswer],
-            &["Rancor", "Wild Growth"],
+            &["Rancor", "Wild Growth", "Cartouche of Strength"],
+        ),
+        (
+            "a trick for what the player has",
+            [NotAnAnswer, NotAnAnswer],
+            &["Slip Out the Back", "Glimpse of Tomorrow"],
+        ),
+        (
+            "a spell to counter, which nobody casts here",
+            [Missing, Missing],
+            &["Counterspell", "Power Sink"],
         ),
         (
             "a creature that also stays to fight",
@@ -507,6 +527,7 @@ fn what_counts_as_an_answer() {
             &[
                 "Cryptic Command",
                 "Martial Coup",
+                "Blot Out the Sky",
                 "Mirrodin Besieged",
                 "Divination",
             ],
@@ -605,8 +626,8 @@ fn a_castable_card_the_bot_kept() {
     }
 }
 
-/// Two moments decide: whether there was ever the mana for it, and whether it was still
-/// there at the end.
+/// Two things decide: whether the mana for it was ever there in the turn, and whether it
+/// was still there at the end.
 #[test]
 fn the_mana_went_to_another_card() {
     use ManaColor::{Green, Red};
@@ -618,6 +639,19 @@ fn the_mana_went_to_another_card() {
     let bears = fates(&record, "Grizzly Bears");
     assert_eq!(bears[0].fate, Fate::Played { turn: 1 });
     assert_eq!(bears[1].fate, stuck(StuckReason::ManaWentElsewhere));
+
+    // Neither at the start nor at the end, but in between, with the mana of the ring.
+    let (mut turn, hand) = Turn::with(
+        &[Green],
+        &["Sol Ring", "Azorius Signet", "Azorius Signet"],
+        &[],
+    );
+    turn.cast(hand[0]);
+    turn.cast(hand[1]);
+    let record = turn.over();
+    let signets = fates(&record, "Azorius Signet");
+    assert_eq!(signets[0].fate, Fate::Played { turn: 1 });
+    assert_eq!(signets[1].fate, stuck(StuckReason::ManaWentElsewhere));
 
     // The land comes after the spell: there was never enough for the bears.
     let (mut turn, hand) = Turn::with(

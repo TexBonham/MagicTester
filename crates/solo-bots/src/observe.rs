@@ -2,7 +2,7 @@
 //!
 //! Of each action only the events and the hand after it are read. What needs the rules
 //! of the game (why a card stayed in the hand, what the untapped sources could still
-//! have made) is asked once for each own turn, when it is over, about a few moments of it.
+//! have made) is asked for each own turn when it is over.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -66,14 +66,12 @@ struct Loss {
     card: Option<String>,
 }
 
-/// The own turn that is going on: its land, and moments when any card could be played.
+/// The own turn that is going on: its land, and every moment when any card could be played.
+/// The mana for a card can be there at one and gone at the next.
 #[derive(Default)]
 struct OwnTurn {
     land: Option<ObjectId>,
-    first: Option<GameState>,
-    /// The first with the turn's land. Often it is played late, when mana is already spent.
-    with_land: Option<GameState>,
-    last: Option<GameState>,
+    moments: Vec<GameState>,
 }
 
 impl GameObserver {
@@ -342,17 +340,13 @@ impl GameObserver {
             .map_or_else(|| object.name.clone(), |card| card.name.clone())
     }
 
-    /// Keeps the moments of an own turn at which every card in hand could be played.
+    /// Keeps the moments of an own turn at which any card in hand could be played.
     fn watch_main_phase(&mut self, state: &GameState) {
         let main_phase = matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain);
         let has_priority =
             matches!(state.waiting_for, WaitingFor::Priority { player } if player == PLAYER);
         if state.active_player == PLAYER && main_phase && has_priority && state.stack.is_empty() {
-            self.turn.first.get_or_insert_with(|| state.clone());
-            if self.turn.land.is_some() {
-                self.turn.with_land.get_or_insert_with(|| state.clone());
-            }
-            self.turn.last = Some(state.clone());
+            self.turn.moments.push(state.clone());
         }
     }
 
@@ -381,9 +375,9 @@ impl GameObserver {
             mana_unused: unused_mana(state, PLAYER),
         });
         for seen in kept {
-            let moments: Vec<&GameState> = [&turn.first, &turn.with_land, &turn.last]
-                .into_iter()
-                .flatten()
+            let moments: Vec<&GameState> = turn
+                .moments
+                .iter()
                 .filter(|state| state.players[usize::from(PLAYER.0)].hand.contains(&seen.id))
                 .collect();
             if let (Some((last, earlier)), None) = (moments.split_last(), seen.played) {

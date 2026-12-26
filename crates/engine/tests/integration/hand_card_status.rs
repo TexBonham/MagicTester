@@ -65,6 +65,12 @@ fn a_spell_with_x_waits_for_an_x_of_one() {
             assert_eq!(status(&scenario.build(), card), expected, "{name}, {lands}");
         }
     }
+    // Its X is also how many creatures it takes.
+    let Some((mut scenario, control)) = holding("Mass Manipulation", &[ManaColor::Blue; 6]) else {
+        return;
+    };
+    scenario.add_vanilla(P1, 2, 2);
+    assert_eq!(status(&scenario.build(), control), HandCardStatus::Playable);
 }
 
 #[test]

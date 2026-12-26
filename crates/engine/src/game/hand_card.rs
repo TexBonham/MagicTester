@@ -7,6 +7,7 @@ use crate::types::mana::{ManaType, ManaUnit};
 use crate::types::player::PlayerId;
 
 use super::casting;
+use super::casting_costs::max_x_value;
 
 /// Why a card in hand isn't being cast right now, asked while its owner has
 /// priority in their own main phase with an empty stack. Whether a card can be
@@ -44,18 +45,11 @@ pub fn hand_card_status(
 /// Whether the card can be cast for some effect. With an X of 0, which the rules allow
 /// as well, a spell does next to nothing.
 pub fn can_cast_from_hand(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
-    let has_x = state
-        .objects
-        .get(&object_id)
-        .is_some_and(|object| object.mana_cost.has_x());
-    if !has_x {
-        return casting::can_cast_object_now(state, player, object_id);
-    }
-    let mut with_x_of_one = state.clone();
-    if let Some(object) = with_x_of_one.objects.get_mut(&object_id) {
-        object.mana_cost.concretize_x(1);
-    }
-    casting::can_cast_object_now(&with_x_of_one, player, object_id)
+    casting::can_cast_object_now(state, player, object_id)
+        && state.objects.get(&object_id).is_none_or(|object| {
+            !object.mana_cost.has_x()
+                || max_x_value(state, player, &object.mana_cost, Some(object_id)) >= 1
+        })
 }
 
 fn with_plenty_of_mana(state: &GameState, player: PlayerId) -> GameState {

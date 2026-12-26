@@ -11,9 +11,9 @@ use engine::game::game_object::GameObject;
 use engine::game::players::is_opponent;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
-    AbilityDefinition, ContinuousModification, ControllerRef, Effect, EffectScope, PtValue,
-    ResolvedAbility, TapStateChange, TargetFilter, TargetRef, TriggerDefinition, TypeFilter,
-    TypedFilter,
+    AbilityDefinition, ContinuousModification, ControllerRef, Effect, EffectScope, FilterProp,
+    PtValue, ResolvedAbility, TapStateChange, TargetFilter, TargetRef, TriggerDefinition,
+    TypeFilter, TypedFilter,
 };
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
@@ -25,9 +25,7 @@ use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use crate::cast_facts::{cast_facts_for_object, collect_definitions, CastFacts};
-use crate::policies::anti_self_harm::{
-    filter_can_reach_an_opponent, filter_is_object_population, is_return_of_the_target,
-};
+use crate::policies::anti_self_harm::is_return_of_the_target;
 use crate::policies::effect_classify::{
     aura_polarity, effect_polarity, extract_target_filter, pt_value_is_non_negative, EffectPolarity,
 };
@@ -103,7 +101,7 @@ impl Caster<'_> {
         // What "it" and "them" stand for.
         let mut meant = None;
         for step in steps {
-            if answer == AnswerTargets::NotAnAnswer && serves_the_caster(&step.effect) {
+            if answer == AnswerTargets::NotAnAnswer && serves_the_caster(step) {
                 return AnswerTargets::NotAnAnswer;
             }
             match self.harm(step, meant) {
@@ -111,7 +109,7 @@ impl Caster<'_> {
                 Some(found) => answer = found,
                 None => {}
             }
-            meant = named_by(&step.effect).or(meant);
+            meant = named_by(&step.effect, meant);
         }
         answer
     }
@@ -151,6 +149,7 @@ impl Caster<'_> {
             }
             | Effect::ChangeZoneAll {
                 target,
+                origin: None | Some(Zone::Battlefield | Zone::Graveyard),
                 destination: Zone::Exile | Zone::Library | Zone::Graveyard,
                 ..
             } => all(target),
@@ -162,10 +161,11 @@ impl Caster<'_> {
             Effect::ChooseAndSacrificeRest {
                 sacrifice_filter, ..
             } => all(sacrifice_filter),
-            Effect::Sacrifice { target, .. } => (step.player_scope.is_some()
-                || belongs_to_someone_else(target))
-            .then(|| self.population(step, target))
-            .flatten(),
+            Effect::Sacrifice { target, .. } => {
+                let by_others = step.player_scope.is_some()
+                    || matches!(whose(target), Whose::Opponents | Whose::OfAChosenPlayer);
+                by_others.then(|| self.population(step, target)).flatten()
+            }
             Effect::GainControl { target, .. } => targets(target),
             Effect::PutAtLibraryPosition { target, .. }
             | Effect::ChangeZone {
@@ -173,6 +173,11 @@ impl Caster<'_> {
                 destination: Zone::Library,
                 ..
             } => is_in_play(target).then(|| targets(target)).flatten(),
+            // What "it" gets until the end of the turn can be a trick for an own creature.
+            Effect::GenericEffect {
+                target: Some(TargetFilter::ParentTarget),
+                ..
+            } => None,
             effect if effect_polarity(effect) == EffectPolarity::Harmful => {
                 targets(extract_target_filter(effect)?)
             }
@@ -182,15 +187,17 @@ impl Caster<'_> {
 
     /// What `filter` can target; `None` if it only means the caster or what they have.
     fn targets(&self, step: &AbilityDefinition, filter: &TargetFilter) -> Option<AnswerTargets> {
-        if belongs_to_a_target_player(filter) {
-            return self.population(step, filter);
+        match whose(filter) {
+            Whose::OfAChosenPlayer => self.population(step, filter),
+            Whose::Anyones | Whose::Opponents | Whose::TheCasters | Whose::OfTheTargetsPlayer => {
+                self.legal_targets(filter)
+            }
         }
-        self.legal_targets(filter)
     }
 
     fn legal_targets(&self, filter: &TargetFilter) -> Option<AnswerTargets> {
         if filter.is_context_ref()
-            || (filter_is_object_population(filter) && !filter_can_reach_an_opponent(filter))
+            || matches!(whose(filter), Whose::TheCasters | Whose::OfTheTargetsPlayer)
         {
             return None;
         }
@@ -210,7 +217,13 @@ impl Caster<'_> {
     /// choose; `None` if it leaves opponents alone.
     fn population(&self, step: &AbilityDefinition, filter: &TargetFilter) -> Option<AnswerTargets> {
         let scope = step.player_scope.as_ref();
-        if filter.is_context_ref() || (scope.is_none() && !filter_can_reach_an_opponent(filter)) {
+        let left_alone = match whose(filter) {
+            // Each player named by the scope is "you".
+            Whose::TheCasters => scope.is_none(),
+            Whose::OfTheTargetsPlayer => true,
+            Whose::Anyones | Whose::Opponents | Whose::OfAChosenPlayer => false,
+        };
+        if filter.is_context_ref() || left_alone {
             return None;
         }
         let opponents: Vec<PlayerId> = self
@@ -291,31 +304,57 @@ fn is_a_land(filter: &TypeFilter) -> bool {
     }
 }
 
-/// Whether a player named by the filter has to do it, and not the caster.
-fn belongs_to_someone_else(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(typed) => typed
-            .controller
-            .as_ref()
-            .is_some_and(|controller| *controller != ControllerRef::You),
-        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
-            filters.iter().any(belongs_to_someone_else)
-        }
-        _ => false,
-    }
+/// Whose things a filter means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Anyones,
+    Opponents,
+    TheCasters,
+    /// Of a player who is a target, or who has to do it. What they have is only chosen
+    /// with them.
+    OfAChosenPlayer,
+    /// Of whoever has the target: something that only comes with the target.
+    OfTheTargetsPlayer,
 }
 
-/// Whether the players are targets, and what they have is only chosen with them.
-fn belongs_to_a_target_player(filter: &TargetFilter) -> bool {
+fn whose(filter: &TargetFilter) -> Whose {
     match filter {
-        TargetFilter::Typed(typed) => matches!(
-            typed.controller,
-            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
-        ),
-        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
-            filters.iter().any(belongs_to_a_target_player)
+        TargetFilter::Typed(typed) => {
+            let owner = typed.properties.iter().find_map(|property| match property {
+                FilterProp::Owned { controller } => Some(controller),
+                _ => None,
+            });
+            match typed.controller.as_ref().or(owner) {
+                Some(ControllerRef::You) => Whose::TheCasters,
+                Some(ControllerRef::Opponent | ControllerRef::DefendingPlayer { .. }) => {
+                    Whose::Opponents
+                }
+                Some(
+                    ControllerRef::TargetPlayer
+                    | ControllerRef::TargetOpponent
+                    | ControllerRef::ScopedPlayer,
+                ) => Whose::OfAChosenPlayer,
+                Some(ControllerRef::ParentTargetController | ControllerRef::ParentTargetOwner) => {
+                    Whose::OfTheTargetsPlayer
+                }
+                _ => Whose::Anyones,
+            }
         }
-        _ => false,
+        TargetFilter::And { filters } => filters
+            .iter()
+            .map(whose)
+            .find(|whose| *whose != Whose::Anyones)
+            .unwrap_or(Whose::Anyones),
+        TargetFilter::Or { filters } => {
+            let mut all = filters.iter().map(whose);
+            let first = all.next().unwrap_or(Whose::Anyones);
+            if all.all(|other| other == first) {
+                first
+            } else {
+                Whose::Anyones
+            }
+        }
+        _ => Whose::Anyones,
     }
 }
 
@@ -328,30 +367,40 @@ fn is_in_play(filter: &TargetFilter) -> bool {
 }
 
 /// Reason enough to cast a spell that begins with it, whatever else it does.
-fn serves_the_caster(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::Token { .. }
-            | Effect::Draw {
-                target: TargetFilter::Controller,
-                ..
-            }
-            | Effect::SearchLibrary { .. }
-            | Effect::Dig { .. }
-            | Effect::Mana { .. }
-    )
+fn serves_the_caster(step: &AbilityDefinition) -> bool {
+    step.condition.is_none()
+        && step.player_scope.is_none()
+        && matches!(
+            &*step.effect,
+            Effect::Token { .. }
+                | Effect::Draw {
+                    target: TargetFilter::Controller,
+                    ..
+                }
+                | Effect::Investigate
+                | Effect::SearchLibrary { .. }
+                | Effect::Dig { .. }
+                | Effect::Mana { .. }
+        )
 }
 
-/// The filter that a later "it" or "them" refers to.
-fn named_by(effect: &Effect) -> Option<&TargetFilter> {
-    let filter = match effect {
+/// What "it" or "them" stands for after `effect`, if it stood for `meant` before.
+fn named_by<'a>(effect: &'a Effect, meant: Option<&'a TargetFilter>) -> Option<&'a TargetFilter> {
+    let named = match effect {
         Effect::TargetOnly { target }
+        // Also what is untapped first, to be taken over then.
         | Effect::SetTapState { target, .. }
         | Effect::DestroyAll { target, .. }
-        | Effect::ChangeZoneAll { target, .. } => target,
-        effect => extract_target_filter(effect)?,
+        | Effect::ChangeZoneAll { target, .. } => Some(target),
+        effect => extract_target_filter(effect),
     };
-    (!filter.is_context_ref()).then_some(filter)
+    match (named, effect) {
+        (Some(filter), Effect::SetTapState { .. }) if !filter.is_context_ref() => Some(filter),
+        // Something good for a creature: what follows is for that one as well.
+        (Some(_), effect) if effect_polarity(effect) == EffectPolarity::Beneficial => None,
+        (Some(filter), _) if !filter.is_context_ref() => Some(filter),
+        _ => meant,
+    }
 }
 
 fn shrinks(power: &PtValue, toughness: &PtValue) -> bool {
@@ -445,7 +494,7 @@ fn only_acts_on_entering<'a>(facts: &CastFacts<'a>) -> Option<Vec<&'a AbilityDef
             .iter_unchecked()
             .any(|entry| !is_for_entering_or_leaving(&entry.definition))
         || object.replacement_definitions.iter_unchecked().next().is_some()
-        // What an Aura does for its creature is worth less than what it answers.
+        // What an Aura does for its creature is worth less than what it exiles.
         || !is_aura
             && object.static_definitions.iter_unchecked().any(|definition| {
                 !matches!(
@@ -453,17 +502,21 @@ fn only_acts_on_entering<'a>(facts: &CastFacts<'a>) -> Option<Vec<&'a AbilityDef
                     StaticMode::CantBeCast { .. } | StaticMode::ModifyCost { .. }
                 )
             });
-    if has_another_use || facts.immediate_etb_triggers.is_empty() {
+    if has_another_use {
         return None;
     }
-    Some(
-        facts
-            .immediate_etb_triggers
-            .iter()
-            .filter_map(|trigger| trigger.execute.as_deref())
-            .flat_map(collect_definitions)
-            .collect(),
-    )
+    let entering: Vec<_> = facts
+        .immediate_etb_triggers
+        .iter()
+        .filter_map(|trigger| trigger.execute.as_deref())
+        .flat_map(collect_definitions)
+        .collect();
+    let is_there_for_that = if is_aura {
+        entering.iter().any(|step| exiles(&step.effect))
+    } else {
+        !entering.is_empty()
+    };
+    is_there_for_that.then_some(entering)
 }
 
 fn is_for_entering_or_leaving(trigger: &TriggerDefinition) -> bool {
