@@ -39,6 +39,10 @@
       "title": "Entraînement en solo",
       "description": "Jouez votre deck Commander contre un à trois adversaires qui ne font que poser des terrains."
     },
+    "bots": {
+      "title": "Test par bot",
+      "description": "Laissez un bot jouer votre deck des centaines de fois et voyez comment il gagne."
+    },
     "online": {
       "title": "Jouer en ligne",
       "description": "Hébergez une salle, rejoignez par code ou reconnectez-vous au multijoueur."

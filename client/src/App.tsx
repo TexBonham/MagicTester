@@ -29,6 +29,7 @@ const GamePage = lazy(() =>
 const GameSetupPage = lazy(() =>
   import("./pages/GameSetupPage").then((m) => ({ default: m.GameSetupPage })),
 );
+const BotTestingPage = lazy(() => import("./pages/BotTestingPage").then((m) => ({ default: m.BotTestingPage })));
 const MultiplayerPage = lazy(() => import("./pages/MultiplayerPage").then((m) => ({ default: m.MultiplayerPage })));
 const DeckBuilderPage = lazy(() => import("./pages/DeckBuilderPage").then((m) => ({ default: m.DeckBuilderPage })));
 const MyDecksPage = lazy(() => import("./pages/MyDecksPage").then((m) => ({ default: m.MyDecksPage })));
@@ -141,6 +142,7 @@ function AppContent() {
           <Route element={<AppShell />}>
             <Route path="/" element={<DevStrict><MenuPage /></DevStrict>} />
             <Route path="/setup" element={<DevStrict><GameSetupPage /></DevStrict>} />
+            <Route path="/bots" element={<DevStrict><BotTestingPage /></DevStrict>} />
             <Route path="/multiplayer" element={<DevStrict><MultiplayerPage /></DevStrict>} />
             <Route path="/my-decks" element={<DevStrict><MyDecksPage /></DevStrict>} />
             <Route path="/deck-builder" element={<DevStrict><DeckBuilderPage /></DevStrict>} />

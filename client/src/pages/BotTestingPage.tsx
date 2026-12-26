@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Link, useNavigate, useSearchParams } from "react-router";
+
+import { useAudioContext } from "../audio/useAudioContext";
+import { RunFacts } from "../components/bots/RunFacts";
+import { RunList } from "../components/bots/RunList";
+import { RunProgress } from "../components/bots/RunProgress";
+import { RunSetup, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
+import { runAddress } from "../components/bots/runAddress";
+import { MenuPanel, MenuShell } from "../components/menu/MenuShell";
+import { MyDecks } from "../components/menu/MyDecks";
+import { menuButtonClass } from "../components/menu/buttonStyles";
+import { SoloNotice } from "../components/solo/SoloCardCheck";
+import { ACTIVE_DECK_KEY } from "../constants/storage";
+import { goingRun, useBotRuns, type BotRuns } from "../hooks/useBotRuns";
+import { useSoloDeck } from "../hooks/useSoloDeck";
+import { buildSoloDeckList } from "../providers/GameProvider";
+import { catalogRequestKey, useAiDeckCatalog, useSettledAiCatalog } from "../services/aiDeckCatalog";
+import { NoAnswerError, type RunHeader } from "../services/botRuns";
+import type { DeckCompatibilityResult } from "../services/deckCompatibility";
+import { useCardDataStore } from "../stores/cardDataStore";
+import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
+
+/**
+ * Bot Testing (`/bots`): the player sets up a run of bot games, follows it and finds the earlier ones. The program
+ * that serves the app plays and keeps the runs; this page sends the settings and shows what it answers. With `run`
+ * in the address it shows that run, with two of them both.
+ */
+export function BotTestingPage() {
+  const { t } = useTranslation("game");
+  const [searchParams] = useSearchParams();
+  const bots = useBotRuns();
+  useAudioContext("menu");
+  // The card check needs the card data, also when the page is opened by its address.
+  useEffect(() => {
+    void useCardDataStore.getState().warm();
+  }, []);
+
+  const [startedId, setStartedId] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const closed = bots.connection === "closed";
+  const going = closed ? undefined : goingRun(bots.runs);
+  const opened = searchParams.getAll("run");
+
+  const stop = async (id: string) => {
+    await bots.stop(id);
+    // Stop is gone with the run's progress.
+    endRef.current?.focus();
+  };
+
+  return (
+    <MenuShell title={t("bots.title")} description={t("bots.description")} layout="stacked">
+      {bots.connection === "absent" ? (
+        <p className="text-sm text-slate-200">{t("bots.unavailable")}</p>
+      ) : (
+        <div className="flex w-full flex-col gap-6">
+          {closed && <SoloNotice>{t("bots.closed")}</SoloNotice>}
+          {going && (
+            <RunProgress key={going.id} run={going} takesFocus={going.id === startedId} onStop={() => stop(going.id)} />
+          )}
+          {/* Always there, or a screen reader would miss what appears in it. */}
+          <div ref={endRef} role="status" tabIndex={-1} className={bots.ended ? "outline-none" : "sr-only"}>
+            {bots.ended && <EndedRun run={bots.ended} />}
+          </div>
+          {opened.length > 0
+            ? <OpenedRuns ids={opened} bots={bots} />
+            : <SetUpAndList bots={bots} going={going !== undefined} onStarted={setStartedId} />}
+        </div>
+      )}
+    </MenuShell>
+  );
+}
+
+function EndedRun({ run }: { run: RunHeader }) {
+  const { t } = useTranslation("game");
+  const { deck_name: deck, finished, games } = run;
+  return (
+    <MenuPanel className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-4">
+      <p className="min-w-0 text-sm break-words text-slate-200">
+        {run.state === "Stopped"
+          ? t("bots.progress.stopped", { deck, finished, games })
+          : t("bots.progress.done", { deck, count: games })}
+      </p>
+      <Link to={runAddress(run.id)} className={menuButtonClass({ tone: "emerald", size: "sm" })}>
+        {t("bots.progress.results")}
+      </Link>
+    </MenuPanel>
+  );
+}
+
+function OpenedRuns({ ids, bots }: { ids: string[]; bots: BotRuns }) {
+  const { t } = useTranslation("game");
+  const runs = ids.flatMap((id) => bots.runs.find((run) => run.id === id) ?? []);
+  return (
+    <div className="flex flex-col items-start gap-4">
+      <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
+      {runs.map((run) => (
+        <MenuPanel key={run.id} className="w-full px-4 py-4">
+          <RunFacts run={run} turnLimit={bots.lab?.turn_limit ?? null} />
+        </MenuPanel>
+      ))}
+      {bots.connection === "open" && runs.length < ids.length && (
+        <p className="text-sm text-slate-200">{t("bots.gone")}</p>
+      )}
+    </div>
+  );
+}
+
+interface SetUpAndListProps {
+  bots: BotRuns;
+  going: boolean;
+  onStarted: (id: string) => void;
+}
+
+function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
+  const { t } = useTranslation(["game", "multiplayer"]);
+  const navigate = useNavigate();
+  const [activeDeck, setActiveDeck] = useState(() => localStorage.getItem(ACTIVE_DECK_KEY));
+  const [compat, setCompat] = useState<DeckCompatibilityResult | null>(null);
+  const [failure, setFailure] = useState<StartFailure | null>(null);
+  const [starting, setStarting] = useState(false);
+  const catalog = useAiDeckCatalog({ selectedFormat: "Commander", selectedMatchType: "Bo1" });
+  const settledCatalog = useSettledAiCatalog(catalog, catalogRequestKey("Commander", "Bo1"));
+  const deck = useSoloDeck(activeDeck, compat, catalog);
+  const cardDataLoading = useCardDataStore((s) => s.status) === "loading";
+
+  // Stable, as every deck tile gets them.
+  const selectDeck = useCallback((name: string) => {
+    setActiveDeck(name);
+    localStorage.setItem(ACTIVE_DECK_KEY, name);
+    // The reason was about the deck before it.
+    setFailure(null);
+  }, []);
+  const editDeck = useCallback((name: string) => {
+    void navigate(`/deck-builder?${new URLSearchParams({ deck: name, format: "commander", returnTo: "/bots" })}`);
+  }, [navigate]);
+
+  const startWith = async ({ games, opponents, events }: RunChoices): Promise<StartFailure | null> => {
+    let list;
+    try {
+      list = await buildSoloDeckList(t, opponents, events);
+    } catch (error) {
+      return { type: "NoDeckList", reason: error instanceof Error ? error.message : String(error) };
+    }
+    try {
+      const outcome = await bots.start({ deck_name: list.deckName ?? "", deck_list: list.deckList, games });
+      if (outcome.type === "Refused") return outcome.reason;
+      onStarted(outcome.run.id);
+      return null;
+    } catch (error) {
+      // The page says by itself that the window is closed.
+      return error instanceof NoAnswerError ? null : { type: "Unexplained" };
+    }
+  };
+  const run = async (choices: RunChoices) => {
+    setFailure(null);
+    setStarting(true);
+    setFailure(await startWith(choices));
+    setStarting(false);
+  };
+  const status = starting ? "starting"
+    : going ? "runGoesOn"
+    : cardDataLoading || bots.connection === "asking" || bots.connection === "closed" ? "waiting"
+    : "ready";
+  const earlier = bots.runs.filter((other) => other.state !== "Running");
+
+  return (
+    // As on the setup page: `grid-cols-1` keeps the deck grid from widening a phone's page.
+    <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="flex min-w-0 flex-col gap-6">
+        {bots.connection === "unreadable" && <SoloNotice>{t("bots.list.unreadable")}</SoloNotice>}
+        {earlier.length > 0 && (
+          <RunList
+            runs={earlier}
+            turnLimit={bots.lab?.turn_limit ?? null}
+            onDelete={bots.remove}
+            onCompare={(first, second) => void navigate(runAddress(first, second))}
+          />
+        )}
+        <MyDecks
+          mode="select"
+          selectedFormat="Commander"
+          selectedMatchType="Bo1"
+          onSelectDeck={selectDeck}
+          onEditDeck={editDeck}
+          activeDeckName={activeDeck}
+          randomSelectionMode="defer"
+          bare
+          onActiveDeckCompatChange={setCompat}
+          aiCatalog={settledCatalog}
+        />
+      </div>
+      <div className="order-first md:sticky md:top-8 md:order-last md:self-start">
+        <MenuPanel className="px-4 py-4">
+          <RunSetup
+            {...deck}
+            startingLife={FORMAT_DEFAULTS.Commander.starting_life}
+            turnLimit={bots.lab?.turn_limit ?? null}
+            status={status}
+            failure={failure}
+            onEditDeck={() => activeDeck && editDeck(activeDeck)}
+            onRun={(choices) => void run(choices)}
+          />
+        </MenuPanel>
+      </div>
+    </div>
+  );
+}

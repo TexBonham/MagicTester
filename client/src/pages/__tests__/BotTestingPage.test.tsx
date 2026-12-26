@@ -1,0 +1,443 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { TFunction } from "i18next";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } from "../../constants/storage";
+import { buildSoloDeckList } from "../../providers/GameProvider";
+import type { ParsedDeck } from "../../services/deckParser";
+import type { SoloEvent } from "../../services/soloEvents";
+import { FakeBotLab, runHeader } from "../../test/helpers/fakeBotLab";
+import { BotTestingPage } from "../BotTestingPage";
+
+const deckPicker = vi.hoisted(() => ({ props: null as null | { onSelectDeck?: (name: string) => void } }));
+
+/** Knows every card but "Sol Rign", and cannot play "Planar Nexus" properly. */
+const engine = vi.hoisted(() => ({
+  warmCardDatabase: async () => {},
+  checkDeckCompatibility: async ({ main_deck }: { main_deck: string[] }) => ({
+    unknown_cards: main_deck.filter((name) => name === "Sol Rign"),
+    coverage: {
+      total_unique: 2,
+      supported_unique: 2,
+      unsupported_cards: main_deck.filter((name) => name === "Planar Nexus").map((name) => ({ name, gaps: ["Static:type"] })),
+    },
+  }),
+  query: async () => "Ready",
+  getCardFaceData: async () => null,
+  checkDeckPrintingsBounds: async () => {},
+}));
+
+vi.mock("../../audio/useAudioContext", () => ({ useAudioContext: () => undefined }));
+vi.mock("../../adapter/wasm-adapter", () => ({ getSharedAdapter: () => engine }));
+vi.mock("../../components/menu/MyDecks", () => ({
+  MyDecks: (props: NonNullable<typeof deckPicker.props>) => {
+    deckPicker.props = props;
+    return null;
+  },
+}));
+vi.mock("../../services/aiDeckCatalog", async (importOriginal) => {
+  const catalog = { candidates: [], allCandidates: [], loading: false, error: null, requestKey: null };
+  return {
+    ...await importOriginal<typeof import("../../services/aiDeckCatalog")>(),
+    useAiDeckCatalog: () => catalog,
+  };
+});
+vi.mock("../../stores/cardDataStore", () => {
+  const store = (selector: (state: { status: string }) => unknown) => selector({ status: "ready" });
+  store.getState = () => ({ warm: async () => {} });
+  return { useCardDataStore: store };
+});
+
+const t = ((key: string) => key) as unknown as TFunction<["game", "multiplayer"]>;
+const WIPE: SoloEvent = { kind: "boardWipe", afterTurn: 5, card: "Wrath of God" };
+const CLOSED = "The black window is closed. Start start.bat again to go on.";
+
+let lab: FakeBotLab;
+let user: ReturnType<typeof userEvent.setup>;
+
+function saveDeck(name: string, main: ParsedDeck["main"]) {
+  localStorage.setItem(
+    STORAGE_KEY_PREFIX + name,
+    JSON.stringify({ main, sideboard: [], commander: ["Krenko, Mob Boss"] }),
+  );
+}
+
+function AddressProbe() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="address">{pathname + search}</div>;
+}
+
+/** Lets the page ask again after a second, as often as `seconds` says. */
+const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+
+async function openPage(address = "/bots") {
+  render(
+    <MemoryRouter initialEntries={[address]}>
+      <AddressProbe />
+      <Routes>
+        <Route path="/bots" element={<BotTestingPage />} />
+        <Route path="*" element={null} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await pass(0.5);
+}
+
+const runButton = () => screen.getByRole("button", { name: /^(Run|Run anyway|Starting…|Checking cards…)$/ });
+
+async function startRun() {
+  await waitFor(() => expect(runButton()).toBeEnabled());
+  await user.click(runButton());
+  return screen.findByRole("progressbar");
+}
+
+function setVisibility(state: DocumentVisibilityState) {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTimeAsync(ms) });
+  localStorage.clear();
+  saveDeck("Goblins", [{ name: "Mountain", count: 99 }]);
+  localStorage.setItem(ACTIVE_DECK_KEY, "Goblins");
+  lab = new FakeBotLab();
+  vi.stubGlobal("fetch", lab.fetch);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("BotTestingPage — set up", () => {
+  it("starts 500 games against one opponent with the deck list of a solo game", async () => {
+    await openPage();
+    expect(screen.getByRole("heading", { name: "Bot Testing" })).toBeInTheDocument();
+    expect(screen.getByText("Goblins")).toBeInTheDocument();
+    await startRun();
+
+    expect(lab.starts).toEqual([{
+      deck_name: "Goblins",
+      deck_list: (await buildSoloDeckList(t, 1, [])).deckList,
+      games: 500,
+    }]);
+  });
+
+  it("sends the games, the opponents and the events that were chosen", async () => {
+    localStorage.setItem(BOT_EVENTS_KEY, JSON.stringify([WIPE]));
+    await openPage();
+    const games = screen.getByRole("spinbutton", { name: "Games" });
+    await user.clear(games);
+    await user.type(games, "40");
+    await user.click(screen.getByRole("radio", { name: "3" }));
+    await startRun();
+
+    const { deckList } = await buildSoloDeckList(t, 3, [WIPE]);
+    expect(lab.starts).toEqual([{ deck_name: "Goblins", deck_list: deckList, games: 40 }]);
+    expect(deckList.ai_decks).toHaveLength(2);
+    expect(lab.starts[0].deck_list.scheduled_events).toEqual([
+      { after_turn: 5, card: "Wrath of God", aim: "BestTarget" },
+    ]);
+  });
+
+  it("keeps its own list of events beside Solo Practice's", async () => {
+    localStorage.setItem(SOLO_EVENTS_KEY, JSON.stringify([WIPE, WIPE]));
+    await openPage();
+
+    expect(screen.queryByRole("textbox", { name: "Card" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Add event" }));
+
+    expect(JSON.parse(localStorage.getItem(BOT_EVENTS_KEY)!)).toEqual([WIPE]);
+    expect(JSON.parse(localStorage.getItem(SOLO_EVENTS_KEY)!)).toEqual([WIPE, WIPE]);
+  });
+
+  it("takes no more games than a run may have", async () => {
+    await openPage();
+    const games = screen.getByRole("spinbutton", { name: "Games" });
+
+    expect(games).toHaveAttribute("max", "5000");
+    expect(games).toHaveAttribute("min", "1");
+    expect(screen.getByText(/by your turn 20 counts as no win/)).toBeInTheDocument();
+  });
+
+  it("checks the cards as Solo Practice does", async () => {
+    saveDeck("Typo", [{ name: "Sol Rign", count: 1 }, { name: "Mountain", count: 98 }]);
+    saveDeck("Nexus", [{ name: "Planar Nexus", count: 1 }, { name: "Mountain", count: 98 }]);
+    localStorage.setItem(ACTIVE_DECK_KEY, "Typo");
+    await openPage();
+
+    expect(await screen.findByText("Sol Rign")).toBeInTheDocument();
+    expect(runButton()).toBeDisabled();
+
+    act(() => deckPicker.props?.onSelectDeck?.("Nexus"));
+    expect(await screen.findByText("Planar Nexus")).toBeInTheDocument();
+    await waitFor(() => expect(runButton()).toHaveTextContent("Run anyway"));
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("leads to the deck, and from there back to this page", async () => {
+    saveDeck("Typo", [{ name: "Sol Rign", count: 1 }]);
+    localStorage.setItem(ACTIVE_DECK_KEY, "Typo");
+    await openPage();
+    await user.click(await screen.findByRole("button", { name: "Edit Typo" }));
+
+    const address = new URL(screen.getByTestId("address").textContent!, "http://localhost");
+    expect(address.pathname).toBe("/deck-builder");
+    expect(address.searchParams.get("deck")).toBe("Typo");
+    expect(address.searchParams.get("returnTo")).toBe("/bots");
+  });
+});
+
+describe("BotTestingPage — a refused start", () => {
+  async function refusedWith(body: unknown, status = 400) {
+    lab.refusal = { status, body };
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    return screen.findByRole("alert");
+  }
+
+  it("names the cards that aren't in the card list", async () => {
+    const alert = await refusedWith({ type: "UnknownCards", cards: ["Sol Rign", "Lightnig Bolt"] });
+
+    expect(alert).toHaveTextContent("These cards aren't in the card list.");
+    expect(within(alert).getAllByRole("listitem").map((card) => card.textContent)).toEqual(["Sol Rign", "Lightnig Bolt"]);
+    expect(runButton()).toBeEnabled();
+  });
+
+  it.each([
+    [{ type: "UnplayableEvents", cards: ["Forest", "Island"] }, "These events can't be cast: Forest, Island."],
+    [{ type: "NotACommanderDeck", reason: "Krenko can't be a commander" }, "This deck can't be played: Krenko can't be a commander"],
+    [{ type: "Games" }, "Choose from 1 to 5,000 games."],
+    [{ type: "Opponents" }, "Choose one, two or three opponents."],
+    [{ type: "NoCardData", reason: "card-data.json: not found" }, "The program's card data is missing. Unzip the download again."],
+    [{ type: "Weather" }, "The run didn't start. Try again."],
+  ])("says why: %o", async (body, text) => {
+    expect(await refusedWith(body)).toHaveTextContent(text);
+  });
+
+  it("drops the reason with the deck it was about", async () => {
+    saveDeck("Elves", [{ name: "Forest", count: 99 }]);
+    await refusedWith({ type: "NotACommanderDeck", reason: "60 cards" });
+
+    act(() => deckPicker.props?.onSelectDeck?.("Elves"));
+
+    expect(await screen.findByText("Elves")).toBeInTheDocument();
+    expect(screen.queryByText(/60 cards/)).toBeNull();
+  });
+
+  it("shows the run that another tab has started in the meantime", async () => {
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    lab.runs = [runHeader({ state: "Running", finished: 12 })];
+    await user.click(runButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Another run is going on.");
+    expect(await screen.findByText("Game 12 of 500")).toBeInTheDocument();
+  });
+});
+
+describe("BotTestingPage — a run that goes on", () => {
+  it("shows how far it is and how long it takes, once a second", async () => {
+    await openPage();
+    const bar = await startRun();
+    expect(screen.getByText("Game 0 of 500")).toBeInTheDocument();
+    expect(screen.getByText("You can close this page. Keep the black window open.")).toBeInTheDocument();
+
+    lab.change(lab.runs[0].id, { finished: 137, seconds_left: 170 });
+    await pass(1.1);
+
+    expect(screen.getByText("Game 137 of 500")).toBeInTheDocument();
+    expect(screen.getByText("About 3 minutes left")).toBeInTheDocument();
+    expect(bar).toHaveAttribute("aria-valuenow", "137");
+    expect(bar).toHaveAttribute("aria-valuemax", "500");
+  });
+
+  it("moves the keyboard to the new run, but never onto Stop", async () => {
+    await openPage();
+    await startRun();
+
+    expect(document.activeElement).toHaveTextContent("Goblins");
+    expect(document.activeElement?.tagName).not.toBe("BUTTON");
+  });
+
+  it("starts no second one beside it, and says so", async () => {
+    await openPage();
+    await startRun();
+
+    expect(runButton()).toBeDisabled();
+    expect(screen.getByText(/^Only one run at a time/)).toBeInTheDocument();
+  });
+
+  it("is still there when the page is opened again", async () => {
+    lab.runs = [runHeader({ state: "Running", finished: 60 })];
+    await openPage();
+
+    expect(screen.getByText("Game 60 of 500")).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("stops when told to, and keeps the finished games", async () => {
+    await openPage();
+    await startRun();
+    lab.change(lab.runs[0].id, { finished: 137 });
+    await pass(1.1);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(await screen.findByText("Goblins: stopped after 137 of 500 games.")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("list", { name: "Earlier runs" })).toHaveTextContent("137 of 500 games (stopped)");
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("is announced when it ends, and not at every step", async () => {
+    await openPage();
+    await startRun();
+    const { id } = lab.runs[0];
+    const announced = screen.getByRole("status");
+    lab.change(id, { finished: 250 });
+    await pass(1.1);
+    expect(announced).toBeEmptyDOMElement();
+
+    lab.change(id, { finished: 500, state: "Done", typical_win: 7 });
+    await pass(1.1);
+
+    expect(announced).toHaveTextContent("Goblins: all 500 games are played.");
+    await user.click(screen.getByRole("link", { name: "See the results" }));
+    expect(screen.getByTestId("address")).toHaveTextContent(`/bots?run=${id}`);
+  });
+
+  it("is asked about only while it goes on and the page can be seen", async () => {
+    await openPage();
+    await pass(5);
+    const asked = () => lab.requests.length;
+    const before = asked();
+    await pass(5);
+    expect(asked()).toBe(before);
+
+    await startRun();
+    const started = asked();
+    await pass(5);
+    expect(asked()).toBeGreaterThan(started + 3);
+    expect(asked()).toBeLessThan(started + 7);
+
+    setVisibility("hidden");
+    await pass(1);
+    const hidden = asked();
+    await pass(5);
+    expect(asked()).toBe(hidden);
+
+    lab.change(lab.runs[0].id, { finished: 400 });
+    setVisibility("visible");
+    expect(await screen.findByText("Game 400 of 500")).toBeInTheDocument();
+  });
+});
+
+describe("BotTestingPage — the black window", () => {
+  it("says that it is closed, and goes on by itself when it is back", async () => {
+    await openPage();
+    await startRun();
+    lab.change(lab.runs[0].id, { finished: 137 });
+    await pass(1.1);
+
+    lab.closed = true;
+    await pass(1.1);
+    expect(screen.getByRole("alert")).toHaveTextContent(CLOSED);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(runButton()).toBeDisabled();
+
+    // The program marks the run it finds unfinished as stopped.
+    lab.closed = false;
+    lab.change(lab.runs[0].id, { state: "Stopped" });
+    await pass(1.1);
+    expect(screen.queryByText(CLOSED)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Goblins: stopped after 137 of 500 games.");
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("is noticed at Run, too", async () => {
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    lab.closed = true;
+    await user.click(runButton());
+
+    expect(await screen.findByText(CLOSED)).toBeInTheDocument();
+    lab.closed = false;
+    await pass(1.1);
+    expect(screen.queryByText(CLOSED)).toBeNull();
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("isn't blamed when the app comes from somewhere else", async () => {
+    vi.stubGlobal("fetch", async () => new Response("<!doctype html>"));
+    await openPage();
+
+    expect(await screen.findByText(/^Bot Testing needs the program on your computer/)).toBeInTheDocument();
+    expect(screen.queryByText(CLOSED)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+  });
+});
+
+describe("BotTestingPage — earlier runs", () => {
+  const PLAIN = runHeader({ id: "20261224-090000-1", started: "2026-12-24T09:00:00Z" });
+  const WIPED = runHeader({
+    id: "20261225-101500-1", typical_win: null, events: [{ after_turn: 5, card: "Wrath of God", aim: "BestTarget" }],
+  });
+  const rows = () => within(screen.getByRole("list", { name: "Earlier runs" })).getAllByRole("listitem");
+
+  beforeEach(() => {
+    lab.runs = [WIPED, PLAIN];
+  });
+
+  it("asks before it deletes one", async () => {
+    await openPage();
+    await user.click(within(rows()[1]).getByRole("button", { name: /^Delete/ }));
+    const question = await screen.findByRole("alertdialog", { name: "Delete this run?" });
+    expect(question).toHaveTextContent("Goblins");
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+    expect(lab.runs).toHaveLength(2);
+
+    await user.click(within(rows()[1]).getByRole("button", { name: /^Delete/ }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(lab.runs).toEqual([WIPED]);
+  });
+
+  it("opens one, and comes back to the list", async () => {
+    await openPage();
+    await user.click(within(rows()[0]).getByRole("link", { name: /^Open/ }));
+
+    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261225-101500-1");
+    expect(screen.getByRole("heading", { name: "Goblins" })).toBeInTheDocument();
+    expect(screen.getByText("After your turn 5: Wrath of God")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Earlier runs" })).toBeNull();
+
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("opens two to compare, the older one first", async () => {
+    await openPage();
+    const [newer, older] = rows().map((row) => within(row).getByRole("checkbox"));
+    await user.click(newer);
+    await user.click(older);
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+
+    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261224-090000-1&run=20261225-101500-1");
+    expect(screen.getAllByRole("heading", { name: "Goblins" })).toHaveLength(2);
+  });
+
+  it("says so when the run in the address is gone", async () => {
+    await openPage("/bots?run=20200101-000000-1");
+
+    expect(await screen.findByText("This run isn't there any more.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back" })).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,268 @@
+/**
+ * Runs of bot games, played and kept by `solo-lab`, the small program that also serves the app on the player's own
+ * computer. Every number comes from there. The types mirror `crates/solo-bots/src/report.rs` and the answers of
+ * `crates/solo-lab/src/bots/api.rs`.
+ */
+import type { LossReason, ScheduledEventRequest } from "../adapter/types";
+import type { DeckListPayload } from "../providers/GameProvider";
+
+const BOTS_URL = "/solo/bots";
+
+export const DEFAULT_GAMES = 500;
+/** Mirrors `MAX_GAMES` of `report.rs`; the program refuses a run with more. */
+export const MAX_GAMES = 5_000;
+
+/** The program behind the app, as it describes itself. */
+export interface BotLab {
+  /** Which build of the program this is. */
+  build: string;
+  /** How many games it plays at once. */
+  threads: number;
+  /** A game that isn't won by this turn of the player's own counts as "no win". */
+  turn_limit: number;
+}
+
+/** What a run is started with. */
+export interface RunSettings {
+  deck_name: string;
+  /** Exactly what a solo game with the same choices starts with. */
+  deck_list: DeckListPayload;
+  games: number;
+}
+
+export type RunState = "Running" | "Done" | "Stopped";
+
+export interface RunHeader {
+  id: string;
+  deck_name: string;
+  opponents: number;
+  events: ScheduledEventRequest[];
+  /** How many games were asked for. */
+  games: number;
+  finished: number;
+  state: RunState;
+  /** RFC 3339. */
+  started: string;
+  seconds: number;
+  /** Null when the run is over, and until the program can tell. */
+  seconds_left: number | null;
+  build: string;
+  /** The turn of the median win; null when that is a game without a win, or no game has finished. */
+  typical_win: number | null;
+}
+
+/** Why a run can't start. */
+export type SettingsProblem =
+  | { type: "UnknownCards"; cards: string[] }
+  | { type: "UnplayableEvents"; cards: string[] }
+  | { type: "NotACommanderDeck"; reason: string }
+  | { type: "Games" }
+  | { type: "Opponents" };
+
+export type RunRefusal =
+  | SettingsProblem
+  | { type: "AnotherRunIsGoingOn"; id: string }
+  /** The program has no cards to play with; `reason` is its own note about the file. */
+  | { type: "NoCardData"; reason: string };
+
+export type StartOutcome =
+  | { type: "Started"; run: RunHeader }
+  | { type: "Refused"; reason: RunRefusal };
+
+/** How a game ended for the tested deck; `turn` counts its own turns. */
+export type Ending =
+  | { type: "Won"; turn: number; reasons: LossReason[]; card: string | null }
+  | { type: "LostToOwnCards"; turn: number; reasons: LossReason[]; card: string | null }
+  | { type: "TurnLimit" }
+  | { type: "Stalled"; reason: string }
+  | { type: "Crashed"; message: string };
+
+export interface RunGame {
+  number: number;
+  ending: Ending;
+}
+
+/** A mean with its 95 % margin, which a single game doesn't have. */
+export interface Estimate {
+  value: number;
+  margin: number | null;
+}
+
+export interface WayToWin {
+  reason: LossReason;
+  card: string | null;
+  games: number;
+}
+
+export interface CardDamage {
+  card: string;
+  total: number;
+}
+
+export type StuckReason = "TooExpensive" | "NothingToAnswer" | "NotPlayable" | "HeldByBot";
+
+/** Counts copies, not games. */
+export interface CardSummary {
+  card: string;
+  seen: number;
+  played: number;
+  stuck: Partial<Record<StuckReason, number>>;
+  average_turn_played: number | null;
+}
+
+export interface TurnSummary {
+  games: number;
+  no_land_played: number;
+  /** Of those, the games without a land in hand. */
+  no_land_in_hand: number;
+  mana_unused: number;
+}
+
+/** The results of a run, or of the part of it that is finished. */
+export interface RunSummary {
+  games: number;
+  won: number;
+  no_win: number;
+  lost_to_own_cards: number;
+  /** The numbers of the games that stalled, and of those that crashed. */
+  stalled: number[];
+  crashed: number[];
+  typical_win: number | null;
+  earliest_win: number | null;
+  average_win: Estimate | null;
+  /** Games won by each own turn: the first is turn 1. */
+  won_by_turn: number[];
+  ways: WayToWin[];
+  damage: CardDamage[];
+  cards: CardSummary[];
+  /** Per own turn: the first is turn 1. */
+  turns: TurnSummary[];
+}
+
+export interface RunResults {
+  header: RunHeader;
+  summary: RunSummary;
+  games: RunGame[];
+}
+
+/** Two runs, by the games they share: the second minus the first. */
+export interface RunComparison {
+  games: number;
+  turns: Estimate;
+  /** Percent of the games won within the limit. */
+  won: Estimate;
+}
+
+export type ReplayAnswer =
+  /** The replay log as text, the form in which the engine loads it. */
+  | { type: "Replay"; log: string }
+  /** The run was made by another build of the program, which may play the game differently. */
+  | { type: "OtherBuild" };
+
+/** Nothing answers: the program that serves the app, and with it its window, was closed. */
+export class NoAnswerError extends Error {
+  constructor(cause: unknown) {
+    super("solo-lab doesn't answer", { cause });
+    this.name = "NoAnswerError";
+  }
+}
+
+function unexpected(response: Response): Error {
+  return new Error(`solo-lab answered ${response.status} to ${response.url}`);
+}
+
+interface Answer {
+  response: Response;
+  text: string;
+}
+
+async function ask(path: string, method: "GET" | "POST" | "DELETE" = "GET", body?: unknown): Promise<Answer> {
+  try {
+    const response = await fetch(`${BOTS_URL}${path}`, {
+      method,
+      cache: "no-store",
+      // The program refuses a change without this header, which another website can't send.
+      ...(method !== "GET" && { headers: { "Content-Type": "application/json" } }),
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return { response, text: await response.text() };
+  } catch (error) {
+    throw new NoAnswerError(error);
+  }
+}
+
+function read<T>({ response, text }: Answer): T {
+  if (!response.ok) throw unexpected(response);
+  return JSON.parse(text) as T;
+}
+
+/** The body of a refusal, when it is one that the API names; undefined for any other. */
+function readRefusal<T extends { type: string }>({ text }: Answer, types: readonly T["type"][]): T | undefined {
+  try {
+    const body = JSON.parse(text) as T | null;
+    return body && types.includes(body.type) ? body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const runPath = (id: string) => `/runs/${encodeURIComponent(id)}`;
+
+/** The program that plays the bot games; null when the app isn't served by it, or it doesn't answer. */
+export async function fetchBotLab(): Promise<BotLab | null> {
+  try {
+    const lab = read<Partial<BotLab> | null>(await ask(""));
+    return typeof lab?.build === "string" ? (lab as BotLab) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Newest first. */
+export async function listRuns(): Promise<RunHeader[]> {
+  return read(await ask("/runs"));
+}
+
+const REFUSALS = [
+  "UnknownCards", "UnplayableEvents", "NotACommanderDeck", "Games", "Opponents", "AnotherRunIsGoingOn",
+  "NoCardData",
+] as const satisfies readonly RunRefusal["type"][];
+
+export async function startRun(settings: RunSettings): Promise<StartOutcome> {
+  const answer = await ask("/runs", "POST", settings);
+  if (answer.response.ok) return { type: "Started", run: read(answer) };
+  const reason = readRefusal<RunRefusal>(answer, REFUSALS);
+  if (!reason) throw unexpected(answer.response);
+  return { type: "Refused", reason };
+}
+
+/** The run with its results so far, also while it goes on. */
+export async function loadRun(id: string): Promise<RunResults> {
+  return read(await ask(runPath(id)));
+}
+
+/** Ends the run; the games that have finished stay. */
+export async function stopRun(id: string): Promise<RunHeader> {
+  return read(await ask(`${runPath(id)}/stop`, "POST"));
+}
+
+export async function deleteRun(id: string): Promise<void> {
+  const { response } = await ask(runPath(id), "DELETE");
+  // 404: it is gone already, from another tab.
+  if (!response.ok && response.status !== 404) throw unexpected(response);
+}
+
+/** Has the program play game `number` of the run again. */
+export async function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
+  const answer = await ask(`${runPath(id)}/games/${number}/replay`);
+  if (answer.response.ok) return { type: "Replay", log: answer.text };
+  const refusal = readRefusal<Extract<ReplayAnswer, { type: "OtherBuild" }>>(answer, ["OtherBuild"]);
+  if (!refusal) throw unexpected(answer.response);
+  return refusal;
+}
+
+/** What the second run costs against the first; null when they share no game. */
+export async function compareRuns(first: string, second: string): Promise<RunComparison | null> {
+  const answer = await ask(`/compare?${new URLSearchParams({ first, second })}`);
+  return answer.response.status === 404 ? null : read(answer);
+}

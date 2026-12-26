@@ -2249,6 +2249,88 @@
       }
     }
   },
+  "bots": {
+    "title": "机器人测试",
+    "description": "机器人用你的套牌进行多局游戏，并告诉你它何时、如何获胜。",
+    "unavailable": "机器人测试需要你电脑上的程序。请用 start.bat 启动应用。",
+    "closed": "黑色窗口已关闭。请再次启动 start.bat 以继续。",
+    "back": "返回",
+    "gone": "此测试已不存在。",
+    "setup": {
+      "games": "局数",
+      "gamesRange": "1 到 {{max, number}} 局。",
+      "turnLimit": "到你的第 {{turn}} 个回合仍未获胜的对局计为未获胜。",
+      "run": "开始",
+      "runAnyway": "仍然开始",
+      "starting": "正在开始…",
+      "oneAtATime": "一次只能进行一个测试。这个测试结束后，才能开始下一个。"
+    },
+    "refused": {
+      "unplayableEvents_one": "以下事件无法施放：{{cards}}。",
+      "unplayableEvents_few": "以下事件无法施放：{{cards}}。",
+      "unplayableEvents_many": "以下事件无法施放：{{cards}}。",
+      "unplayableEvents_other": "以下事件无法施放：{{cards}}。",
+      "notACommanderDeck": "无法使用此套牌：{{reason}}",
+      "games": "请选择 1 到 {{max, number}} 局。",
+      "opponents": "请选择一名、两名或三名对手。",
+      "anotherRun": "另一个测试正在进行。请停止它，或等待它结束。",
+      "noCardData": "缺少程序的卡牌数据。请重新解压下载的文件。",
+      "unexplained": "测试未能开始。请重试。"
+    },
+    "progress": {
+      "game": "第 {{finished, number}} 局，共 {{games, number}} 局",
+      "timeUnknown": "正在计算剩余时间…",
+      "underAMinute": "剩余不到一分钟",
+      "minutesLeft_one": "大约剩余 {{count}} 分钟",
+      "minutesLeft_few": "大约剩余 {{count}} 分钟",
+      "minutesLeft_many": "大约剩余 {{count}} 分钟",
+      "minutesLeft_other": "大约剩余 {{count}} 分钟",
+      "hoursLeft": "大约剩余 {{hours}} 小时 {{minutes}} 分钟",
+      "stop": "停止",
+      "stopping": "正在停止…",
+      "stopFailed": "无法停止测试。请重试。",
+      "note": "你可以关闭此页面。请保持黑色窗口打开。",
+      "done_one": "{{deck}}：该局已完成。",
+      "done_few": "{{deck}}：全部 {{count, number}} 局已完成。",
+      "done_many": "{{deck}}：全部 {{count, number}} 局已完成。",
+      "done_other": "{{deck}}：全部 {{count, number}} 局已完成。",
+      "stopped": "{{deck}}：已停止，完成 {{finished, number}} 局，共 {{games, number}} 局。",
+      "results": "查看结果"
+    },
+    "facts": {
+      "games_one": "{{count, number}} 局",
+      "games_few": "{{count, number}} 局",
+      "games_many": "{{count, number}} 局",
+      "games_other": "{{count, number}} 局",
+      "gamesStopped": "{{finished, number}} / {{games, number}} 局（已停止）",
+      "gamesSoFar": "目前 {{finished, number}} / {{games, number}} 局",
+      "opponents_one": "{{count}} 名对手",
+      "opponents_few": "{{count}} 名对手",
+      "opponents_many": "{{count}} 名对手",
+      "opponents_other": "{{count}} 名对手",
+      "typicalWin": "通常获胜：第 {{turn}} 个回合",
+      "noTypicalWin": "通常获胜：到第 {{turn}} 个回合仍无"
+    },
+    "list": {
+      "title": "以往的测试",
+      "run": "{{deck}}，{{date}}",
+      "open": "打开",
+      "openRun": "打开{{run}}",
+      "delete": "删除",
+      "deleteRun": "删除{{run}}",
+      "deleteTitle": "删除此测试？",
+      "deleteMessage": "以下结果将被永久删除：{{run}}",
+      "deleteFailed": "无法删除测试。请重试。",
+      "pick": "比较{{run}}",
+      "compare": "比较",
+      "compareHint": "勾选两个测试即可比较。",
+      "showAll_one": "显示全部 {{count}} 个测试",
+      "showAll_few": "显示全部 {{count}} 个测试",
+      "showAll_many": "显示全部 {{count}} 个测试",
+      "showAll_other": "显示全部 {{count}} 个测试",
+      "unreadable": "无法读取以往的测试。"
+    }
+  },
   "gameSetup": {
     "aiUnsupportedFormat": "{{format}}可用于开设多人对战房间，但尚不支持与 AI 的对局。",
     "bracketViolation": {

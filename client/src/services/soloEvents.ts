@@ -1,5 +1,5 @@
 import type { EventAim, EventTiming, ScheduledEventRequest } from "../adapter/types";
-import { SOLO_EVENTS_KEY } from "../constants/storage";
+import { SOLO_EVENTS_KEY, type BOT_EVENTS_KEY } from "../constants/storage";
 
 /** What the player wants to happen: it sets the card an event starts with and what that card is aimed at. */
 export type SoloEventKind =
@@ -87,10 +87,13 @@ function isSoloEvent(value: unknown): value is SoloEvent {
     && typeof card === "string";
 }
 
+/** Where a page keeps its rows: Solo Practice and Bot Testing each have their own. */
+export type SoloEventsKey = typeof SOLO_EVENTS_KEY | typeof BOT_EVENTS_KEY;
+
 /** The rows as the player left them, for whichever deck; none when they cannot be read. */
-export function loadSoloEvents(): SoloEvent[] {
+export function loadSoloEvents(key: SoloEventsKey = SOLO_EVENTS_KEY): SoloEvent[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(SOLO_EVENTS_KEY) ?? "[]");
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(saved) && saved.length <= MAX_SOLO_EVENTS && saved.every(isSoloEvent) ? saved : [];
   } catch {
     return [];
@@ -98,9 +101,9 @@ export function loadSoloEvents(): SoloEvent[] {
 }
 
 /** Best-effort: without room in the browser the rows still count for the next game. */
-export function saveSoloEvents(events: readonly SoloEvent[]): void {
+export function saveSoloEvents(events: readonly SoloEvent[], key: SoloEventsKey = SOLO_EVENTS_KEY): void {
   try {
-    localStorage.setItem(SOLO_EVENTS_KEY, JSON.stringify(events));
+    localStorage.setItem(key, JSON.stringify(events));
   } catch {
     // Only the next visit to the page misses them.
   }

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SoloCardCheckState } from "../../hooks/useSoloCardCheck";
 import { useSoloEventChecks, type SoloEventCheck } from "../../hooks/useSoloEventChecks";
-import { loadSoloEvents, saveSoloEvents, type SoloEvent } from "../../services/soloEvents";
+import { loadSoloEvents, saveSoloEvents, type SoloEvent, type SoloEventsKey } from "../../services/soloEvents";
 import { SOLO_OPPONENT_COUNTS, type SoloOpponentCount } from "../../services/soloPractice";
 import { menuButtonClass } from "../menu/buttonStyles";
 import { SoloCardCheck, SoloNotice } from "./SoloCardCheck";
@@ -22,7 +22,7 @@ const EVENT_CARD_START: Record<SoloEventCheck, "ready" | "warned" | "checking" |
   CannotAnswerSpells: "blocked",
 };
 
-interface SoloPracticePanelProps {
+export interface SoloPracticePanelProps {
   /** The chosen deck's display name, or null when none is chosen. */
   deckName: string | null;
   /** Why the chosen deck cannot be played, ready to show; null when it can. */
@@ -30,20 +30,26 @@ interface SoloPracticePanelProps {
   /** What is known about whether the deck's cards work; null when no deck is chosen. */
   cardCheck: SoloCardCheckState | null;
   /** Why the last solo game did not start, ready to show; null when none failed. */
-  setupError: string | null;
+  setupError: ReactNode;
   /** Each player's starting life in the format. */
   startingLife: number;
   /** True while card data loads. */
   loading: boolean;
   onEditDeck: () => void;
   onStart: (opponents: SoloOpponentCount, events: SoloEvent[]) => void;
+  /** What the button says for a deck in order, and for one whose cards may play wrongly. */
+  startLabels?: { start: string; startAnyway: string };
+  /** Which page's events these are; Solo Practice's by default. */
+  eventsKey?: SoloEventsKey;
+  /** Further settings, between the deck and the opponents. */
+  children?: ReactNode;
 }
 
 /**
  * Solo practice's side of the setup page: the chosen deck, how many do-nothing opponents, what they will
  * cast and when, which cards may not work, and Start. A deck that cannot be read blocks the start, and so
  * does an unknown card, as the engine would refuse the deck; an unsupported card only warns. The same goes
- * for the card of an event.
+ * for the card of an event. Bot Testing sets up its games with the same panel (`RunSetup`).
  */
 export function SoloPracticePanel({
   deckName,
@@ -54,15 +60,18 @@ export function SoloPracticePanel({
   loading,
   onEditDeck,
   onStart,
+  startLabels,
+  eventsKey,
+  children,
 }: SoloPracticePanelProps) {
   const { t } = useTranslation("game");
   const [opponents, setOpponents] = useState<SoloOpponentCount>(1);
-  const [events, setEvents] = useState(loadSoloEvents);
+  const [events, setEvents] = useState(() => loadSoloEvents(eventsKey));
   const eventChecks = useSoloEventChecks(events);
   const eventCards = eventChecks.map((check) => EVENT_CARD_START[check]);
   const changeEvents = (changed: SoloEvent[]) => {
     setEvents(changed);
-    saveSoloEvents(changed);
+    saveSoloEvents(changed, eventsKey);
   };
   const checking = cardCheck?.status === "checking" || eventCards.includes("checking");
   const unreadable = cardCheck?.status === "unreadable";
@@ -77,8 +86,8 @@ export function SoloPracticePanel({
   const startLabel = checking
     ? t("solo.checkingCards")
     : mayPlayWrongly && !cannotStart
-      ? t("solo.playAnyway")
-      : t("solo.start");
+      ? startLabels?.startAnyway ?? t("solo.playAnyway")
+      : startLabels?.start ?? t("solo.start");
 
   return (
     <div className="flex flex-col gap-4">
@@ -100,6 +109,8 @@ export function SoloPracticePanel({
           </div>
         )}
       </div>
+
+      {children}
 
       <div className="flex flex-col gap-1">
         <span className="text-xs text-slate-400">{t("solo.opponents")}</span>
