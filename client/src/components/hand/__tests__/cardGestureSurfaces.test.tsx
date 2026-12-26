@@ -1489,6 +1489,26 @@ describe("companion surface", () => {
     expect(adapter.submitAction).not.toHaveBeenCalled();
   });
 
+  it.each(["click", "flick"])("asks before a %s that takes the last life", async (how) => {
+    const card = setup();
+    act(() => useGameStore.setState((s) => ({
+      gameState: { ...s.gameState!, derived: { ...s.gameState!.derived, last_life_answers: [{ type: "CompanionToHand" }] } },
+    })));
+    const ask = async () => {
+      if (how === "click") fireEvent.click(card, { detail: 1 });
+      else drive(card, { x: 0, y: -80 });
+      await settle();
+      expect(adapter.submitAction).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: /^Companion to Hand/ })).toHaveTextContent("Paying this takes your last life.");
+    };
+    await ask();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await ask();
+    fireEvent.click(screen.getByRole("button", { name: /^Companion to Hand/ }));
+    await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "CompanionToHand" }, 0));
+  });
+
   it("sends exactly one activation on a flick", async () => {
     const card = setup();
     drive(card, { x: 0, y: -80 });

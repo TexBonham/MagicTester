@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AutoMayChoice, ChoiceOutcomeLabel, ChoicePresentation, GameAction, GameState, PlayerRef, WaitingFor } from "../../adapter/types.ts";
 import { SHORT_LANDSCAPE_QUERY } from "../../constants/ui.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { renderDescription } from "../../utils/description.ts";
@@ -79,6 +80,9 @@ function OptionalEffectPrompt({
   const isShortLandscape = useMediaQuery(SHORT_LANDSCAPE_QUERY);
   const [remember, setRemember] = useState(false);
   const [sameCard, setSameCard] = useState(false);
+  const lastLifeWarning = useLastLifeWarning();
+  const warningFor = (answer: AutoMayChoice["type"]) =>
+    lastLifeWarning({ type: "DecideOptionalEffect", data: { accept: answer === "Accept" } });
 
   // Legacy prompts have no occurrence ID. A single source can fire several
   // different triggers, so start each new waitingFor with both boxes clear.
@@ -209,8 +213,9 @@ function OptionalEffectPrompt({
         id: answer.type,
         label: labelText(remember && remembered_label ? remembered_label : label, answer),
         tone,
+        warning: warningFor(answer.type),
       })) ?? [
-        { id: "Accept", label: t("optionalEffect.yes") },
+        { id: "Accept", label: t("optionalEffect.yes"), warning: warningFor("Accept") },
         { id: "Decline", label: t("optionalEffect.no") },
       ]}
       onChoose={(id) => {

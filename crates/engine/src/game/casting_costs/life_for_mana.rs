@@ -5,17 +5,26 @@
 //! it can: another source pays, be it a creature or one that is sacrificed. For a spell or
 //! an ability the last life is the player's own decision: when nothing else pays,
 //! automatic payment doesn't either, and the player taps the source by hand.
+//!
+//! A payment without a payment window (one inside a resolving effect, a special action) is
+//! different: nothing else pays for it, so it takes the last life if it must. The player is
+//! told before the answer ([`crate::game::last_life`]), which asks with
+//! [`only_with_the_last_life`].
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use super::costed_source_plan::PlanPrice;
 use super::{mana_source_has_mana_sub_cost, AutoTapActivationOrder, PlannedPayment};
+use crate::game::mana_payment::{self, ShardRequirement};
 use crate::game::{players, sba, static_abilities};
+use crate::types::ability::{AbilityCost, QuantityExpr};
 use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
+use crate::types::mana::ManaCost;
 use crate::types::player::PlayerId;
 
-use crate::game::mana_sources::ManaSourceOption;
+use crate::game::mana_sources::{life_for_all_mana, ManaSourceOption, ManaSourcePenalty};
 
 /// How many choices of sources that cost life are planned for one payment. Eight such
 /// lands of which four may be used make 70. Beyond that the best plan found so far
@@ -28,9 +37,157 @@ pub(in crate::game) enum LifeForMana {
     /// Never. For spells and abilities, which the player can pay for by hand.
     #[default]
     SpareTheLast,
-    /// When nothing else pays. For payments that are only made automatically (foretelling, a
-    /// tax on attacking), and to ask whether the player can pay by hand.
+    /// When nothing else pays. To ask whether the player can pay by hand.
     TheLastIfNeeded,
+    /// Like [`Self::TheLastIfNeeded`], and lands may also deal more damage than there is life:
+    /// CR 119.4 limits only what is paid. For payments that are only made automatically
+    /// (foretelling, a tax on attacking, "you may pay").
+    AllItTakes,
+}
+
+impl LifeForMana {
+    /// For a payment without a payment window.
+    pub(super) fn without_a_window() -> Self {
+        if last_life_is_held_back() {
+            Self::SpareTheLast
+        } else {
+            Self::AllItTakes
+        }
+    }
+}
+
+thread_local! {
+    static LAST_LIFE_HELD_BACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether [`holding_back_the_last_life`] is running.
+pub(in crate::game) fn last_life_is_held_back() -> bool {
+    LAST_LIFE_HELD_BACK.get()
+}
+
+/// Runs `pay`, a payment or the question whether one is possible, in which no player spends
+/// the last life: not for mana, and not as a cost of its own.
+pub(in crate::game) fn holding_back_the_last_life<T>(pay: impl FnOnce() -> T) -> T {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            LAST_LIFE_HELD_BACK.set(self.0);
+        }
+    }
+    let _before = Before(LAST_LIFE_HELD_BACK.replace(true));
+    pay()
+}
+
+/// CR 704.5a: whether something can be paid for, and only with the last life. `possible` asks
+/// the payment itself: once where life is left, and a second time where it isn't. Ask
+/// [`life_is_short_for`] first, which tries no payment.
+pub(in crate::game) fn only_with_the_last_life(possible: impl Fn() -> bool) -> bool {
+    !holding_back_the_last_life(&possible) && possible()
+}
+
+/// CR 704.5a: whether a payment can cost `player` the last life at all, with every land and the
+/// life that the cost takes itself (`own`: [`life_in_mana_cost`], [`life_in_cost`]; `None` is
+/// unknown). Without it the answer is no and nothing needs to be tried.
+pub(in crate::game) fn life_is_short_for(
+    state: &GameState,
+    player: PlayerId,
+    own: Option<u32>,
+) -> bool {
+    let spare = life_to_spare(state, player);
+    spare != u32::MAX
+        && own.is_none_or(|own| {
+            let life = life_for_all_mana(state, player).saturating_add(own);
+            life > 0 && life > spare
+        })
+}
+
+/// CR 107.4f: the most life that `cost` can be paid with itself: 2 for each Phyrexian pip, and for
+/// each pip that K'rrik, Son of Yawgmoth lets `player` pay so. `None` for a cost that isn't
+/// known yet.
+pub(in crate::game) fn life_in_mana_cost(
+    state: &GameState,
+    player: PlayerId,
+    cost: &ManaCost,
+) -> Option<u32> {
+    match cost {
+        ManaCost::NoCost => Some(0),
+        ManaCost::SelfManaCost | ManaCost::SelfManaValue | ManaCost::SelfManaCostReduced { .. } => {
+            None
+        }
+        ManaCost::Cost { shards, .. } if shards.is_empty() => Some(0),
+        ManaCost::Cost { shards, .. } => {
+            let life_colors = static_abilities::player_life_payment_colors(state, player);
+            let pips = shards.iter().filter(|shard| {
+                matches!(
+                    mana_payment::effective_shard_requirement(
+                        mana_payment::shard_to_mana_type(**shard),
+                        life_colors,
+                    ),
+                    ShardRequirement::Phyrexian(..)
+                        | ShardRequirement::HybridPhyrexian(..)
+                        | ShardRequirement::TwoGenericHybridPhyrexian(..)
+                )
+            });
+            Some(u32::try_from(pips.count()).map_or(u32::MAX, |pips| pips.saturating_mul(2)))
+        }
+    }
+}
+
+/// [`life_in_mana_cost`] for a cost of any kind, with the life that it asks for by name.
+pub(in crate::game) fn life_in_cost(
+    state: &GameState,
+    player: PlayerId,
+    cost: &AbilityCost,
+) -> Option<u32> {
+    let parts = |costs: &[AbilityCost]| {
+        costs
+            .iter()
+            .map(|part| life_in_cost(state, player, part))
+            .try_fold(0, |sum: u32, life| Some(sum.saturating_add(life?)))
+    };
+    match cost {
+        AbilityCost::Mana { cost }
+        | AbilityCost::Waterbend { cost }
+        | AbilityCost::NinjutsuFamily {
+            mana_cost: cost, ..
+        } => life_in_mana_cost(state, player, cost),
+        AbilityCost::ManaDynamic { printed, .. } => printed
+            .as_ref()
+            .map_or(Some(0), |cost| life_in_mana_cost(state, player, cost)),
+        AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed { value },
+        } => Some(u32::try_from(*value).unwrap_or(0)),
+        // One of them is paid. The sum is enough for "can it at all".
+        AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => parts(costs),
+        AbilityCost::PayLife { .. }
+        | AbilityCost::EffectCost { .. }
+        | AbilityCost::PerCounter { .. }
+        | AbilityCost::KeywordCostOfCastSpell { .. }
+        | AbilityCost::Unimplemented { .. } => None,
+        AbilityCost::Tap
+        | AbilityCost::Untap
+        | AbilityCost::Loyalty { .. }
+        | AbilityCost::SayPhrase { .. }
+        | AbilityCost::Sacrifice(_)
+        | AbilityCost::Discard { .. }
+        | AbilityCost::Exile { .. }
+        | AbilityCost::ExileMaterials { .. }
+        | AbilityCost::CollectEvidence { .. }
+        | AbilityCost::ExileWithAggregate { .. }
+        | AbilityCost::TapCreatures { .. }
+        | AbilityCost::RemoveCounter { .. }
+        | AbilityCost::PayEnergy { .. }
+        | AbilityCost::PaySpeed { .. }
+        | AbilityCost::ReturnToHand { .. }
+        | AbilityCost::Unattach
+        | AbilityCost::UnattachFrom { .. }
+        | AbilityCost::Mill { .. }
+        | AbilityCost::Exert
+        | AbilityCost::Blight { .. }
+        | AbilityCost::Reveal { .. }
+        | AbilityCost::Behold { .. }
+        | AbilityCost::GetPlayerCounters { .. } => Some(0),
+    }
 }
 
 /// CR 119.4 + CR 120.3: the life that `player` can spend. Mana costs none of it for a player
@@ -146,7 +303,33 @@ pub(super) fn plan_within_life(
     }
     within(life_to_spend(state, player))
         .filter(is_paid)
+        .or_else(|| {
+            (life == LifeForMana::AllItTakes)
+                .then(|| plan_with_too_much_damage(available, &plan))
+                .flatten()
+                .filter(is_paid)
+        })
         .or(sparing)
+}
+
+/// CR 119.4 + CR 120.3: the plan in which lands deal more damage than there is life. A source
+/// that is paid for with life stays out: it couldn't be, once the damage is dealt.
+fn plan_with_too_much_damage(
+    available: &[ManaSourceOption],
+    plan: &impl Fn(&[ManaSourceOption]) -> Option<PlannedPayment>,
+) -> Option<PlannedPayment> {
+    let (paid_with_life, rows): (Vec<ManaSourceOption>, Vec<ManaSourceOption>) =
+        available.iter().cloned().partition(|option| {
+            matches!(
+                option.penalty,
+                ManaSourcePenalty::PaysLifeOnActivation { .. }
+            )
+        });
+    let spared = paid_with_life
+        .iter()
+        .map(|option| option.object_id)
+        .collect();
+    plan(&rows).map(|planned| PlannedPayment { spared, ..planned })
 }
 
 /// [`plan_within_life`] for at most `budget` life, which isn't enough for all `sources`.

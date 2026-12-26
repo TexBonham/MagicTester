@@ -37,6 +37,7 @@
 //!   cost that includes that event. A gain that a replacement reduces to zero CAN
 //!   still happen and stays payable (Invigorate's 2020-08-07 ruling).
 
+use crate::game::casting_costs::{last_life_is_held_back, life_to_spare};
 use crate::game::effects::life::{
     try_apply_life_loss_with_prohibition_board, LifeChangeError, ReplacementDeferred,
 };
@@ -128,13 +129,21 @@ pub(super) fn max_phyrexian_life_payments_for_payment(
         return 0;
     }
     // CR 119.4a: in a team format the payable budget is bounded by the team total.
-    u32::try_from((crate::game::players::team_life_total(state, player) / 2).max(0)).unwrap_or(0)
+    let life = if last_life_is_held_back() {
+        life_to_spare(state, player)
+    } else {
+        u32::try_from(crate::game::players::team_life_total(state, player)).unwrap_or(0)
+    };
+    life / 2
 }
 
 /// CR 119.4 + CR 119.4a: whether the player's life total (the team's shared
 /// total in a shared-life format) is at least `amount`. Compared in `i64`
 /// against the exact total, so an amount above `i32::MAX` is never narrowed.
 fn life_total_covers(state: &GameState, player: PlayerId, amount: u32) -> bool {
+    if last_life_is_held_back() {
+        return life_to_spare(state, player) >= amount;
+    }
     crate::game::players::team_life_sum(state, player) >= i64::from(amount)
 }
 

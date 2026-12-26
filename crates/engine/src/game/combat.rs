@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::block_requirement_solver::{
     AttackerSeat, BlockModel, BlockerSeat, HelperGroup, HelperSeat, OfferedPair,
 };
+use super::casting_costs::holding_back_the_last_life;
 use super::game_object::GameObject;
 use super::players;
 use crate::game::filter::{matches_target_filter, type_filter_matches, FilterContext};
@@ -5131,7 +5132,7 @@ fn affordable_blockers(
         return blocks.len();
     }
     (1..=blocks.len())
-        .take_while(|&count| block_tax_is_affordable(state, player, &blocks[..count]))
+        .take_while(|&count| block_tax_can_be_paid(state, player, &blocks[..count]))
         .count()
 }
 
@@ -5745,7 +5746,7 @@ fn defender_has_legal_completion(
     let viable = |candidate: &[(ObjectId, ObjectId)]| {
         !candidate.is_empty()
             && validate_blockers_core(&future, defender, candidate).is_ok()
-            && block_tax_is_affordable(&future, defender, candidate)
+            && block_tax_can_be_paid(&future, defender, candidate)
             && union_cover_satisfied(&future, assignments, candidate, &cover)
     };
     // Probe singleton/pair/triple completions before solving for the defender's
@@ -10149,15 +10150,27 @@ pub enum CombatTaxPosture {
 /// pre-spend mana choice exactly as the probe models it, so a replacement
 /// choice on an auto-tapped source and a choice-owing echo bonus are both
 /// payable here and the declaration commits only after they resolve.
+///
+/// CR 704.5a: a tax that takes the last life isn't affordable, here as in the two questions
+/// below. A player may pay it at the prompt.
 pub fn attack_tax_is_affordable(state: &GameState, attacks: &[(ObjectId, AttackTarget)]) -> bool {
     let Some((total_cost, _)) = compute_attack_tax(state, attacks) else {
         return true;
     };
+    holding_back_the_last_life(|| combat_tax_can_be_paid(state, state.active_player, &total_cost))
+}
+
+/// CR 508.1j + CR 509.1f: whether `player` can pay the combat tax `total_cost` at all.
+pub(super) fn combat_tax_can_be_paid(
+    state: &GameState,
+    player: PlayerId,
+    total_cost: &crate::types::mana::ManaCost,
+) -> bool {
     super::casting::can_pay_effect_mana_cost_after_auto_tap(
         state,
-        state.active_player,
+        player,
         ObjectId(0),
-        &total_cost,
+        total_cost,
         super::casting::PausedManaPayment::Resumable,
     )
 }
@@ -10170,16 +10183,17 @@ pub fn block_tax_is_affordable(
     player: PlayerId,
     blocks: &[(ObjectId, ObjectId)],
 ) -> bool {
-    let Some((total_cost, _)) = compute_block_tax(state, blocks) else {
-        return true;
-    };
-    super::casting::can_pay_effect_mana_cost_after_auto_tap(
-        state,
-        player,
-        ObjectId(0),
-        &total_cost,
-        super::casting::PausedManaPayment::Resumable,
-    )
+    holding_back_the_last_life(|| block_tax_can_be_paid(state, player, blocks))
+}
+
+/// CR 509.1f: whether `player` can pay the tax on `blocks` at all, if there is one.
+fn block_tax_can_be_paid(
+    state: &GameState,
+    player: PlayerId,
+    blocks: &[(ObjectId, ObjectId)],
+) -> bool {
+    compute_block_tax(state, blocks)
+        .is_none_or(|(total_cost, _)| combat_tax_can_be_paid(state, player, &total_cost))
 }
 
 /// CR 508.1j + CR 509.1f: can the seat answering a live `CombatTaxPayment`
@@ -10198,13 +10212,7 @@ pub fn pending_combat_tax_is_affordable(state: &GameState) -> bool {
     else {
         return false;
     };
-    super::casting::can_pay_effect_mana_cost_after_auto_tap(
-        state,
-        *player,
-        ObjectId(0),
-        total_cost,
-        super::casting::PausedManaPayment::Resumable,
-    )
+    holding_back_the_last_life(|| combat_tax_can_be_paid(state, *player, total_cost))
 }
 
 /// CR 508.1d: whether attacking `target` with `creature` alone would incur an

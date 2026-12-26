@@ -12,6 +12,7 @@ import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useSelectionPreview } from "../../hooks/useSelectionPreview.ts";
 import type {
@@ -41,6 +42,7 @@ import {
 } from "./ChoiceOverlay.tsx";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
 import { DialogShell, PeekTab } from "./DialogShell.tsx";
+import { LastLifeWarning } from "./LastLifeWarning.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { useDialogSurface } from "./dialogSurface.ts";
 import { PEEK_OPTION_CLEARANCE } from "./peekTabGeometry.ts";
@@ -1781,6 +1783,7 @@ function DrawnThisTurnTopdeckModal({
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
   const [selected, setSelected] = useState<ObjectId[]>([]);
+  const warning = useLastLifeWarning()({ type: "SelectCards", data: { cards: selected } });
 
   const toggleSelect = useCallback(
     (id: ObjectId) => {
@@ -1821,11 +1824,16 @@ function DrawnThisTurnTopdeckModal({
         life: data.life_payment,
       })}
       footer={
-        <ConfirmButton
-          onClick={handleConfirm}
-          disabled={disabled}
-          label={actionLabel}
-        />
+        <>
+          <div className="mb-2 text-center empty:hidden" aria-live="polite">
+            <LastLifeWarning text={warning} />
+          </div>
+          <ConfirmButton
+            onClick={handleConfirm}
+            disabled={disabled}
+            label={actionLabel}
+          />
+        </>
       }
     >
       <ScrollableCardStrip>

@@ -48,6 +48,7 @@ use crate::types::zones::Zone;
 /// beside the other copy accessors so AI policies ask that single authority
 /// instead of re-deriving a battlefield scan.
 pub use crate::game::engine_replacement::find_copy_targets;
+pub(crate) use candidates::card_selections;
 pub(crate) use candidates::power_threshold_witness;
 pub(crate) use candidates::retarget_response_exists;
 pub use candidates::{
@@ -3859,6 +3860,34 @@ mod tests {
         assert!(probe.stack.is_empty());
         assert!(!runner.state().objects[&forest].tapped);
         assert!(runner.state().players[0].mana_pool.is_empty());
+    }
+
+    /// The check of all grouped mana actions shares one scan of the board: what a trigger adds
+    /// is asked as often for six Forests as for two.
+    #[test]
+    fn grouped_mana_check_asks_each_tap_trigger_once_for_all_lands() {
+        use crate::game::replacement::measure_replacement_work;
+        use crate::game::scenario::{GameScenario, P0};
+        let [two, six] = [2, 6].map(|lands| {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::PreCombatMain);
+            for _ in 0..lands {
+                scenario.add_basic_land(P0, ManaColor::Green);
+            }
+            scenario.add_enchantment_from_oracle(
+                P0,
+                "Heartbeat of Spring",
+                "Whenever a player taps a land for mana, that player adds one mana of any type that land produced.",
+            );
+            let runner = scenario.build();
+            let (queued, work) = measure_replacement_work(|| {
+                super::grouped_mana_requires_priority(runner.state(), P0)
+            });
+            assert!(!queued, "a mana ability resolves at once");
+            work.tap_trigger_questions
+        });
+        assert!(two > 0, "reach-guard: the trigger is asked");
+        assert_eq!(six, two);
     }
 
     /// CR 118.3 + CR 700.5 + CR 605.4a: independently paid C/C precedes

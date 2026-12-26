@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type { AutoMayChoice, ChoicePresentation, GameAction, KickerFamily, ManaCost, WaitingFor } from "../../adapter/types.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { additionalCostChoices, isDisplayableManaCost, manaCostToShards } from "../../viewmodel/costLabel.ts";
 import { ChoiceModal } from "./ChoiceModal.tsx";
 
@@ -163,6 +164,7 @@ export function OptionalCostModalContent({
   dispatch,
 }: OptionalCostModalProps) {
   const { t } = useTranslation("game");
+  const lastLifeWarning = useLastLifeWarning();
   if (presentation && (!opportunity || !presentation.interaction_id || opportunity === presentation.interaction_id)) {
     const fixedKeyword = presentation.question?.type === "PayKeywordCost";
     const prompt = fixedKeyword
@@ -214,7 +216,10 @@ export function OptionalCostModalContent({
   return (
     <ChoiceModal
       title={title}
-      options={options}
+      options={options.map((option) => ({
+        ...option,
+        warning: lastLifeWarning({ type: "DecideOptionalCost", data: { index: Number(option.id) } }),
+      }))}
       onChoose={(id) => {
         const index = parseInt(id, 10);
         if (Number.isNaN(index)) {

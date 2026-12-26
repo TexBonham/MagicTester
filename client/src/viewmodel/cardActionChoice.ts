@@ -5,7 +5,9 @@ import type {
   ObjectId,
   WaitingFor,
 } from "../adapter/types.ts";
+import { useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { takesTheLastLife } from "./lastLife.ts";
 
 /**
  * Look up the legal actions whose `source_object()` is `objectId`.
@@ -82,6 +84,9 @@ export function delveActionsForObject(
  * sorcery-speed card while the stack is non-empty) asks before exiling the
  * card. The engine still owns its legality and cost.
  *
+ * CR 704.5a: a special action whose payment takes the last life (the engine names
+ * it in `derived.last_life_answers`) asks first, so that the chooser can say so.
+ *
  * Benign repeatable abilities ({T}: Scry 1, pingers, mana dorks) have
  * `consumes_source === false` and, with `confirmActivations` off, continue to
  * auto-dispatch on a single tap.
@@ -113,6 +118,7 @@ export function requiresConfirmation(
 ): boolean {
   if (action.type === "CastPreparedCopy") return true;
   if (action.type === "Foretell") return true;
+  if (takesTheLastLife(useGameStore.getState().gameState?.derived?.last_life_answers, action)) return true;
   if (action.type === "ActivateNinjutsu") return usePreferencesStore.getState().confirmActivations;
   if (action.type !== "ActivateAbility") return false;
   const ability = object?.abilities?.[action.data.ability_index];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ManaCost, ObjectId, PassDestination, WaitingFor } from "../../adapter/types.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -89,6 +90,8 @@ export interface TurnButton extends DecisionButton {
 export interface OfferButton extends DecisionButton {
   id: string;
   cost: ManaCost | null;
+  /** What the offer costs beyond `cost` (`useLastLifeWarning`). */
+  warning?: string;
 }
 
 export interface PriorityDecision {
@@ -164,6 +167,7 @@ let selectionFor: "attackers" | "blockers" | null = null;
  */
 export function useActionDecision(): ActionDecision {
   const { t } = useTranslation("game");
+  const lastLifeWarning = useLastLifeWarning();
   const takenOver = useSoleOwner("useActionDecision");
   const playerId = usePlayerId();
   const stateDisplay = useStateDisplay();
@@ -513,6 +517,7 @@ export function useActionDecision(): ActionDecision {
       ...button(t("actionButton.companionToHand"), () => dispatchAction({ type: "CompanionToHand" })),
       id: "companion",
       cost: null,
+      warning: lastLifeWarning({ type: "CompanionToHand" }),
     }] : []),
     // CR 116.2c: pay a continuous effect's printed termination cost.
     // The engine offers this at any priority window while the effect lives and the cost is payable.
@@ -523,6 +528,7 @@ export function useActionDecision(): ActionDecision {
       ),
       id: String(endEffect.data.group),
       cost: endEffect.data.cost,
+      warning: lastLifeWarning(endEffect),
     })),
   ];
 

@@ -1261,6 +1261,9 @@
     "unsatisfiedMustBlock_one": "{{count}}个生物必须阻挡",
     "unsatisfiedMustBlock_other": "{{count}}个生物必须阻挡"
   },
+  "lastLife": {
+    "warning": "支付此费用会耗尽你最后的生命。"
+  },
   "combatTax": {
     "creatureFallback": "生物{{id}}",
     "declineAttack": "拒绝（移出被征税的攻击者）",

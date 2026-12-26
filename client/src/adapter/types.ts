@@ -5173,6 +5173,9 @@ export interface CombatReadyView {
 
 export interface DerivedViews {
   choice_presentation?: ChoicePresentation;
+  /** CR 704.5a: the answers to the standing question that the viewer pays for with their
+   *  last life. Absent when there are none, or when the viewer isn't the one who answers. */
+  last_life_answers?: GameAction[];
   /** Solo practice: the scheduled events, for the player who scheduled them. Absent in a game without events. */
   scheduled_events?: ScheduledEventsView;
   /** Which of the viewer's creatures could attack or block. Absent without a seat, before the first turn and after the game. */

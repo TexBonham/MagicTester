@@ -938,6 +938,7 @@ pub(crate) fn live_mana_output_groups_for_option(
     option: &ManaSourceOption,
     scan: &ManaScan<'_>,
 ) -> LiveManaOutputGroups {
+    debug_assert!(std::ptr::eq(state, scan.state), "a scan of another state");
     let mut base = live_base_mana_output(state, player, option, scan);
     if let Some(replacements) = scan.replacements() {
         base = base_output_after_replacements(state, player, option, base, replacements);
@@ -1140,6 +1141,10 @@ fn live_base_mana_output(
 /// Growth. Neither the tapped permanent nor its mana has a part in the answer except as the
 /// mana chosen for the trigger, so each trigger is asked once for each choice.
 ///
+/// Two printed cards say otherwise, in clauses that the engine doesn't read yet: Sasaya's
+/// Essence counts the other lands with the tapped land's name, and Snowfall adds {U}{U} instead
+/// of {U} for a snow Island. With either of them read, the tapped land belongs to the key.
+///
 /// Holds the state it answers for, so no answer outlives a change of that state.
 struct ManaOfTapTriggers<'a> {
     state: &'a GameState,
@@ -1170,8 +1175,6 @@ impl<'a> ManaOfTapTriggers<'a> {
         {
             return units.clone();
         }
-        #[cfg(any(test, feature = "test-support"))]
-        super::replacement::count_replacement_work(|work| work.tap_trigger_questions += 1);
         let units = live_taps_for_mana_output(self.state, trigger, chosen);
         self.known
             .borrow_mut()
@@ -1189,6 +1192,8 @@ fn live_taps_for_mana_output(
     trigger_ref: &TriggerDefinitionRef,
     production_override: &ProductionOverride,
 ) -> Vec<LiveManaOutputUnit> {
+    #[cfg(any(test, feature = "test-support"))]
+    super::replacement::count_replacement_work(|work| work.tap_trigger_questions += 1);
     let Some(source) = state.objects.get(&trigger_ref.source.object_id) else {
         return Vec::new();
     };
@@ -2596,7 +2601,7 @@ pub fn activatable_land_mana_options(
     )
 }
 
-pub(crate) fn activatable_land_mana_options_indexed_gated(
+fn activatable_land_mana_options_indexed_gated(
     state: &GameState,
     object_id: ObjectId,
     controller: PlayerId,
@@ -3191,7 +3196,14 @@ fn mana_ability_allowed_for_payment(
 /// CR 704.5a: whether the mana abilities of `player`'s permanents can cost more life
 /// together than automatic payment may spend ([`life_to_spare`]).
 pub(super) fn life_is_short_for_mana(state: &GameState, player: PlayerId) -> bool {
-    let life = state
+    let life = life_for_all_mana(state, player);
+    life > 0 && life > life_to_spare(state, player)
+}
+
+/// The life that the mana abilities of `player`'s permanents cost together, each permanent
+/// used once in its dearest way.
+pub(super) fn life_for_all_mana(state: &GameState, player: PlayerId) -> u32 {
+    state
         .battlefield
         .iter()
         .filter_map(|id| state.objects.get(id))
@@ -3206,8 +3218,7 @@ pub(super) fn life_is_short_for_mana(state: &GameState, player: PlayerId) -> boo
                 })
                 .fold(0, u32::max)
         })
-        .fold(0, u32::saturating_add);
-    life > 0 && life > life_to_spare(state, player)
+        .fold(0, u32::saturating_add)
 }
 
 /// Which payment estimate a mana capacity serves.
@@ -5089,6 +5100,7 @@ fn with_taps_for_mana_echo_options(
     sources: &[ObjectId],
     scan: &ManaScan<'_>,
 ) -> Vec<ManaSourceOption> {
+    debug_assert!(std::ptr::eq(state, scan.state), "a scan of another state");
     let Some(first) = options.first() else {
         return options;
     };
@@ -9521,9 +9533,10 @@ mod mana_scan_tests {
         could_produce::could_produce_beside(state, source, &ProducedManaTypes::LookedUpAnew(state))
     }
 
-    /// CR 106.7: whether `row` counts as mana from a source of two or more colors: its source
-    /// could make them (`source`), or a trigger with mana of its own (Fertile Ground) adds
-    /// another color. A trigger that repeats the type of the tap (Vorinclex) adds none.
+    /// Whether the engine marks `row` as one of two or more colors: its source could make them
+    /// (`source`), or a trigger with mana of its own (Fertile Ground) adds another color. A
+    /// trigger that repeats the type of the tap (Vorinclex) adds none. This is how a row is
+    /// marked, and no rule about the mana, whose source is the tapped permanent alone.
     fn is_of_two_or_more_colors(state: &GameState, row: &ManaSourceOption, source: bool) -> bool {
         let has_its_own_mana = |trigger: &TriggerDefinitionRef| {
             let permanent = &state.objects[&trigger.source.object_id];

@@ -1398,6 +1398,28 @@ pub(crate) fn record_mana_readiness_state_clone() {
     });
 }
 
+// Test-only: how many mana payments are planned automatically, to be made or to answer whether they
+// could be. Kept out of [`PerfCounterSnapshot`], whose serialized field set powers the AI
+// performance baseline.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static AUTOMATIC_PAYMENTS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[inline]
+pub(crate) fn record_automatic_payment() {
+    #[cfg(any(test, feature = "test-support"))]
+    AUTOMATIC_PAYMENTS.set(AUTOMATIC_PAYMENTS.get() + 1);
+}
+
+/// What `f` returns, and how many mana payments it planned.
+#[cfg(any(test, feature = "test-support"))]
+pub fn count_automatic_payments<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let before = AUTOMATIC_PAYMENTS.get();
+    let result = f();
+    (result, AUTOMATIC_PAYMENTS.get() - before)
+}
+
 pub(crate) fn record_auto_payment_borrowed_wrapper() {
     let phase = LEGALITY_CLONE_PHASE.with(Cell::get);
     with_mut(|s| {

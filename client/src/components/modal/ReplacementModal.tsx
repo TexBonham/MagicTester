@@ -5,6 +5,7 @@ import type { InteractionChoiceId, ViewerInteraction } from "../../adapter/gener
 import type { AutoMayChoice, ChoicePresentation, ReplacementCandidateSummary } from "../../adapter/types.ts";
 import { dispatchInteraction } from "../../game/dispatch.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
@@ -13,6 +14,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { ChoiceModal } from "./ChoiceModal.tsx";
 import { DialogShell } from "./DialogShell.tsx";
 import { DamageDestination, DamageRowLabel } from "./DistributeAmongModal.tsx";
+import { LastLifeWarning } from "./LastLifeWarning.tsx";
 import { ReorderRow, ReorderRowList } from "./reorder/ReorderRowList";
 import { useReorderList } from "./reorder/useReorderList";
 
@@ -71,6 +73,9 @@ function ReplacementDecision({ presentation }: { presentation?: ChoicePresentati
   const viewer = useGameStore((s) => s.viewerInteraction);
   const dispatch = useGameStore((s) => s.dispatch);
   const hoverProps = useInspectHoverProps();
+  const lastLifeWarning = useLastLifeWarning();
+  const warningFor = (index: number) =>
+    lastLifeWarning({ type: "ChooseReplacement", data: { index } });
 
   const isReplacementChoice = waitingFor?.type === "ReplacementChoice";
   const candidateCount = isReplacementChoice
@@ -182,7 +187,7 @@ function ReplacementDecision({ presentation }: { presentation?: ChoicePresentati
             const description = label.life == null ? undefined
               : id === "Accept" ? t("entryPayment.change", label.life)
               : t("entryPayment.unchanged", { before: label.life.before });
-            return { id, label: text, description, tone };
+            return { id, label: text, description, tone, warning: warningFor(replacementIndex[id]) };
           }
           return {
             id, tone,
@@ -253,6 +258,7 @@ function ReplacementDecision({ presentation }: { presentation?: ChoicePresentati
                         : candidate.source_name}
                     </span>
                   )}
+                  <LastLifeWarning text={isBatch ? undefined : warningFor(index)} />
                   {damage && (
                     <span className="mt-2 block space-y-2">
                       {damage.destination && <DamageDestination destination={damage.destination} />}

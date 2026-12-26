@@ -16,8 +16,8 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{
     ActionResult, BatchCompletion, CastOfferKind, ChangeZoneCountPolicy, ChosenDamageSource,
     ContinuationXAnnouncement, CopyChosenSelection, CostResume, GameState,
-    LibraryPlacementContinuation, ManaAmountComposition, OutsideGameChoiceSource, PayCostKind,
-    PayableResource, PendingContinuation, PendingPlayerScopeSacrificeCompletion, WaitingFor,
+    LibraryPlacementContinuation, OutsideGameChoiceSource, PayCostKind, PayableResource,
+    PendingContinuation, PendingPlayerScopeSacrificeCompletion, WaitingFor,
     ZoneOpponentChooserPurpose,
 };
 use crate::types::identifiers::{ObjectId, TrackedSetId};
@@ -5359,25 +5359,7 @@ pub(super) fn handle_resolution_choice(
                     composition,
                     ..
                 } => {
-                    let cost = match composition {
-                        // CR 107.3f + CR 118.1 + CR 118.12: concretize the chosen
-                        // X into the ORIGINAL cost — any colored/generic pips
-                        // alongside the X shard (e.g. Elenda and Azor's
-                        // `{X}{W}{U}{B}`) survive concretization and are paid
-                        // here too. Paying a synthetic all-generic `{N}` cost
-                        // instead would silently drop the colored requirements
-                        // (#6410).
-                        ManaAmountComposition::ConcretizeX => {
-                            let mut cost = base_cost.clone();
-                            cost.concretize_x(amount);
-                            cost
-                        }
-                        // CR 107.1c + CR 118.1: "pay any amount of {R}" — the
-                        // one-unit base cost repeated `amount` times (Leyline
-                        // Tyrant). `concretize_x` would be a no-op here (the
-                        // unit carries no X shard) and pay the unit once.
-                        ManaAmountComposition::PerUnit => base_cost.scaled(amount),
-                    };
+                    let cost = composition.cost_of(&base_cost, amount);
                     // CR 605.3b + CR 616.1: `pay_unless_cost` below has no resume
                     // root, so a mana source that would pause for a replacement
                     // choice cannot fund this payment.
