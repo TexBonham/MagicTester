@@ -16,7 +16,7 @@ use crate::types::ability::{
 };
 #[cfg(test)]
 use crate::types::counter::parse_counter_type;
-use crate::types::counter::{CounterMatch, CounterType};
+use crate::types::counter::{ordered_counter_entries, CounterMatch, CounterType};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     BattlefieldDepartureSourceContext, CounterAddedRecord, CounterCostChoice, CounterMoveChoice,
@@ -3706,13 +3706,11 @@ fn counter_transfer_source_counters(
         CounterTransferMode::Put => put_source_counters(state, source_id, ability),
     };
 
-    let mut counters: Vec<_> = counters
+    // In the order of the kinds: a limit takes the counters from the front.
+    ordered_counter_entries(&counters)
         .into_iter()
-        .filter(|(ct, count)| *count > 0 && counter_type_filter.is_none_or(|filter| filter == ct))
-        .collect();
-    // The map has no order of its own, and a limit takes the counters from the front.
-    counters.sort_unstable();
-    counters
+        .filter(|(ct, _)| counter_type_filter.is_none_or(|filter| filter == ct))
+        .collect()
 }
 
 fn live_counters(

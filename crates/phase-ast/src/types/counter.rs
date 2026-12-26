@@ -436,10 +436,22 @@ pub fn positive_counter_entries(
         .filter_map(|(counter_type, &count)| (count > 0).then_some((counter_type, count)))
 }
 
-/// Counter types currently present on an object or LKI snapshot (count > 0 only).
+/// [`positive_counter_entries`] in the order of the kinds, for whatever does something
+/// with one kind after the other. The map itself has another order in every process.
+pub fn ordered_counter_entries(counters: &HashMap<CounterType, u32>) -> Vec<(CounterType, u32)> {
+    let mut entries: Vec<_> = positive_counter_entries(counters)
+        .map(|(counter_type, count)| (counter_type.clone(), count))
+        .collect();
+    entries.sort_unstable();
+    entries
+}
+
+/// Counter types currently present on an object or LKI snapshot (count > 0 only), in
+/// their order.
 pub fn positive_counter_types(counters: &HashMap<CounterType, u32>) -> Vec<CounterType> {
-    positive_counter_entries(counters)
-        .map(|(counter_type, _)| counter_type.clone())
+    ordered_counter_entries(counters)
+        .into_iter()
+        .map(|(counter_type, _)| counter_type)
         .collect()
 }
 
@@ -452,8 +464,8 @@ pub fn prune_zero_counters(counters: &mut HashMap<CounterType, u32>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        counter_map_serde, counter_total, has_positive_counters, parse_counter_type,
-        positive_counter_entries, positive_counter_types, prune_zero_counters,
+        counter_map_serde, counter_total, has_positive_counters, ordered_counter_entries,
+        parse_counter_type, positive_counter_entries, positive_counter_types, prune_zero_counters,
         try_parse_counter_type, CounterMatch, CounterType,
     };
     use crate::types::deterministic_serde::test_support::ReverseBuildHasher;
@@ -672,6 +684,25 @@ mod tests {
             positive_counter_types(&counters),
             vec![CounterType::Generic("charge".to_string())]
         );
+    }
+
+    /// With eight kinds, the order of the map would pass once in 40,000 times.
+    #[test]
+    fn counters_are_listed_in_the_order_of_their_kinds() {
+        let kinds = [
+            CounterType::Plus1Plus1,
+            CounterType::Minus1Minus1,
+            CounterType::Generic("charge".to_string()),
+            CounterType::Generic("omen".to_string()),
+            CounterType::Generic("quest".to_string()),
+            CounterType::Generic("time".to_string()),
+            CounterType::Generic("verse".to_string()),
+            CounterType::Generic("wind".to_string()),
+        ];
+        let counters: HashMap<_, _> = kinds.iter().cloned().zip(1..).collect();
+        assert_eq!(positive_counter_types(&counters), kinds);
+        let entries: Vec<_> = kinds.into_iter().zip(1..).collect();
+        assert_eq!(ordered_counter_entries(&counters), entries);
     }
 
     #[test]
