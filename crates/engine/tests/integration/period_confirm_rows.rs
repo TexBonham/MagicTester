@@ -5389,10 +5389,9 @@ fn attacked_in_order(
 /// counting replay keeps the defender order that removes P3 first: with two of them P0 then
 /// survives to win at 6, where attacking P2 first leaves P0 out in repetition 5.
 ///
-/// One Underworld Dreams and P0 at 16 can't tell the orders apart: both win in repetition 6 with
-/// P0 at 1, and the tie goes to the first candidate. With P2 first P0 is at 1 before the sixth
-/// payment. Automatic payment plans no more life than there is, so Ancient Tomb's 2 damage isn't
-/// available for it, P0 isn't asked, and the attack declared before it wins.
+/// With one Underworld Dreams and P0 at 16 the sixth payment decides. P2 attacked first leaves P0
+/// at 1 before it, and Ancient Tomb's 2 damage is no cost that P0 couldn't pay: P0 is asked, says
+/// yes and is out. P3 attacked first leaves P0 at 1 after it, and P0 wins.
 #[test]
 fn a_counted_charger_period_keeps_the_defender_order_its_proposer_survives_longest() {
     let db = shared_card_db().expect("card db");
@@ -5440,16 +5439,28 @@ fn a_counted_charger_period_keeps_the_defender_order_its_proposer_survives_longe
 
     let (mut runner, attackers) = board(19, &[dreams]);
     assert_eq!(lives(runner.state()), [16, 20, 20, 20]);
-    for order in [[P1, P2, P3], [P1, P3, P2]] {
-        let by_hand = attacked_in_order(runner.state(), attackers, order);
+    let p2_first = attacked_in_order(runner.state(), attackers, [P1, P2, P3]);
+    assert_eq!(
+        (lives(&p2_first), &p2_first.waiting_for),
+        (
+            vec![-1, 0, 0, 10],
+            &WaitingFor::GameOver { winner: Some(P3) }
+        )
+    );
+    let p3_first = attacked_in_order(runner.state(), attackers, [P1, P3, P2]);
+    assert_eq!(
+        (lives(&p3_first), &p3_first.waiting_for),
+        (vec![1, 0, 0, 0], &won)
+    );
+    let (count, winner, _, declaration) = defender_offer_parts(runner.state());
+    assert_eq!((count, winner), (6, Some(P0)));
+    let declaration = declaration.expect("a declaration");
+    for attacker in attackers {
         assert_eq!(
-            (lives(&by_hand), &by_hand.waiting_for),
-            (vec![1, 0, 0, 0], &won),
-            "{order:?}"
+            defender_pin(declaration, attacker),
+            [(0, player(P1)), (1, player(P3)), (3, player(P2))]
         );
     }
-    let (count, winner, ..) = defender_offer_parts(runner.state());
-    assert_eq!((count, winner), (6, Some(P0)));
     take(&mut runner, 6);
     assert_eq!(runner.state().waiting_for, won);
     assert_eq!(lives(runner.state()), [1, 0, 0, 0]);
@@ -9041,6 +9052,55 @@ fn a_period_paying_its_controllers_life_is_offered_at_its_hand_count() {
             ("Coinsmith, P0 at 3", stack),
         ]
     );
+}
+
+/// CR 704.5a + CR 732.2a: a shortcut that says yes to Hellkite Charger's "you may pay" for its
+/// taker suggests no repetition that the taker doesn't survive, be the last life paid (Mana
+/// Confluence) or lost to a land's damage (Ancient Tomb, "{T}: Add {C}{C}. This land deals 2 damage
+/// to you."), and performs none beyond its count. The repetition after the suggested one is the
+/// one that the question warns of when it is played by hand.
+#[test]
+fn a_shortcut_suggests_no_payment_with_its_takers_last_life() {
+    use engine::game::derived_views::derive_views;
+    // The land, P0's life at the start, the offer and P0's life after the suggested take.
+    for (land, life, offer, left) in [
+        (&["Mana Confluence"], 20, (19, 18), 1),
+        (&["Ancient Tomb"], 20, (9, 8), 2),
+        (&["Ancient Tomb"], 21, (10, 9), 1),
+    ] {
+        let make = move |mode| {
+            let mut hand = charger_hand(6, true, land)(mode);
+            hand.runner.state_mut().players[0].life = life;
+            hand
+        };
+        let case = format!("{land:?} from {life}");
+        for offered in assert_counted_offer(&case, &make, offer, HandStop::GameEnds) {
+            let after = taken(&offered, offer.1);
+            assert!(!game_over(&after), "{case}");
+            assert_eq!(after.players[0].life, left, "{case}");
+
+            let mut runner = GameRunner::from_state(after);
+            runner.state_mut().loop_detection = LoopDetectionMode::Off;
+            let charger = on_battlefield(runner.state(), "Hellkite Charger");
+            for _ in 0..200 {
+                if matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::OptionalEffectChoice { .. }
+                ) {
+                    break;
+                }
+                charger_step(&mut runner, charger, true);
+            }
+            let yes = GameAction::DecideOptionalEffect { accept: true };
+            assert_eq!(
+                derive_views(runner.state(), Some(P0)).last_life_answers,
+                std::slice::from_ref(&yes),
+                "{case}"
+            );
+            act(&mut runner, yes);
+            assert!(game_over(runner.state()), "{case}");
+        }
+    }
 }
 
 /// CR 704.5a + CR 732.2a: the Mana Confluence period with P0 at 19 life at the offer frame is
