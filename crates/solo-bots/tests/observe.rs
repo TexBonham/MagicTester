@@ -707,7 +707,7 @@ fn a_card_thrown_away_because_the_hand_was_too_full() {
     assert_eq!(record.cards.len(), 8);
     assert!(record.cards.iter().all(|card| card.fate == expected));
 
-    // A turn later, with the card that is drawn. That one came too late to be stuck.
+    // A turn later, or the card that was drawn in that turn.
     let (mut turn, hand) = Turn::with(&[], &["Colossal Dreadmaw"; 7], &[]);
     turn.next_own_turn();
     throw(&mut turn, hand[0]);
@@ -726,7 +726,9 @@ fn a_card_thrown_away_because_the_hand_was_too_full() {
         .last()
         .expect("a full hand");
     throw(&mut turn, drawn);
-    assert_eq!(fates(&turn.over(), "A card")[0].fate, Fate::Other);
+    let record = turn.over();
+    let drawn = &fates(&record, "A card")[0].fate;
+    assert!(matches!(drawn, Fate::Stuck { turns: 1, .. }), "{drawn:?}");
 
     // A land that nobody played is a land kept, also if it is the one to go.
     let mut hand_of_eight = ["Colossal Dreadmaw"; 8];
