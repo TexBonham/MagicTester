@@ -1962,7 +1962,7 @@
       "withoutInList": "without {{events}}"
     },
     "ways": {
-      "damage": "Damage",
+      "damage": "Damage or life loss",
       "poison": "Poison counters",
       "commanderDamage": "Commander damage",
       "emptyLibrary": "Empty library",
@@ -1971,7 +1971,7 @@
       "byCard": "{{card}} ({{how}})"
     },
     "how": {
-      "damage": "damage",
+      "damage": "damage or life loss",
       "poison": "poison counters",
       "commanderDamage": "commander damage",
       "emptyLibrary": "empty library",
@@ -2035,6 +2035,7 @@
         "withoutWin": "A game without a win counts as turn {{turn}}."
       },
       "changed": {
+        "commander": "The commander changed.",
         "in": "In: {{cards}}",
         "out": "Out: {{cards}}",
         "andMore_one": "{{cards}} and {{count, number}} more",
@@ -2056,11 +2057,13 @@
       "mostDamage": "Most damage: {{cards}}",
       "stuck": {
         "title": "Drawn and never played",
-        "note": "How often a card was still in hand at the end, out of all the times it was drawn.",
+        "note": "How often a card was still in hand at the end, or discarded because the hand was full, out of all the times it was drawn.",
         "none": "No card stayed in hand until the end.",
         "onlyLands": "Only lands stayed in hand until the end.",
         "held": "Could have been played",
-        "heldNote": "The bot kept it in hand.",
+        "heldNote": "The bot had the mana and kept it in hand.",
+        "spent": "The mana went to other cards",
+        "spentNote": "The bot could have played it, but spent the mana on something else.",
         "expensive": "Too expensive",
         "expensiveNote": "There wasn't enough mana.",
         "nothing": "Had nothing to answer",

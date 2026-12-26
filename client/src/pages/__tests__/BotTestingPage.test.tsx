@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } from "../../constants/storage";
 import { buildSoloDeckList } from "../../providers/GameProvider";
+import type { RunChange } from "../../services/botRuns";
 import type { ParsedDeck } from "../../services/deckParser";
 import type { SoloEvent } from "../../services/soloEvents";
 import { FakeBotLab, SUMMARY, UNREADABLE, runComparison, runGames, runHeader } from "../../test/helpers/fakeBotLab";
@@ -646,15 +647,18 @@ describe("BotTestingPage — earlier runs", () => {
     ]);
   });
 
-  it("leaves the older run first when the cards were changed too", async () => {
+  it.each<[Partial<RunChange>, RegExp]>([
+    [{ cards_in: ["Goblin Guide"] }, /^No events.*In: Goblin Guide/],
+    [{ commanders: "Different" }, /^No events.*The commander changed\./],
+  ])("leaves the older run first when the deck was changed too: %j", async (change, second) => {
     const [older, newer] = [{ ...WIPED, id: "1-1" }, { ...PLAIN, id: "1-2" }];
     lab.runs = [newer, older];
-    lab.comparisons.set("1-1 1-2", runComparison({ change: { events: "Removed", cards_in: ["Goblin Guide"] } }));
+    lab.comparisons.set("1-1 1-2", runComparison({ change: { events: "Removed", ...change } }));
     await openPage("/bots?run=1-1&run=1-2");
 
     expect(await screen.findByRole("group", { name: "Difference" })).toBeInTheDocument();
     expect(lab.requests).not.toContain("GET /solo/bots/compare?first=1-2&second=1-1");
-    expect(within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem")[1]).toHaveTextContent(/^No events.*In: Goblin Guide/);
+    expect(within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem")[1]).toHaveTextContent(second);
   });
 
   it("moves the keyboard to what was opened, and back to the list", async () => {

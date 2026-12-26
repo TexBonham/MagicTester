@@ -10,12 +10,13 @@ const FIRST_CARDS = 6;
 /** The reasons as the player reads them. */
 const GROUPS = [
   { key: "held", reason: "HeldByBot" },
+  { key: "spent", reason: "ManaWentElsewhere" },
   { key: "expensive", reason: "TooExpensive" },
   { key: "nothing", reason: "NothingToAnswer" },
   { key: "noUse", reason: "NotPlayable" },
 ] as const satisfies readonly { key: string; reason: StuckReason }[];
 
-/** The cards that were still in hand when a game ended, by what kept them there. Lands have a block of their own. */
+/** The cards that were in hand to the end, or until it was too full, by what kept them there. Lands have a block of their own. */
 export function StuckCards({ cards }: { cards: readonly CardSummary[] }) {
   const { t } = useTranslation("game");
   const groups = GROUPS.map(({ key, reason }) => ({
@@ -33,7 +34,7 @@ export function StuckCards({ cards }: { cards: readonly CardSummary[] }) {
       {groups.length === 0
         ? <p className="text-sm text-slate-200">{t(landsStayed ? "bots.results.stuck.onlyLands" : "bots.results.stuck.none")}</p>
         : (
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-8 gap-y-5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11.5rem),1fr))] gap-x-8 gap-y-5">
             {groups.map((group) => <Group key={group.key} name={group.key} cards={group.cards} />)}
           </div>
         )}

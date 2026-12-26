@@ -35,7 +35,8 @@ export function ReplayControls({ look = "bar", children }: ReplayControlsProps) 
   const { t } = useTranslation("replay");
 
   const position = useReplayStore(replayPosition);
-  const working = useLasting(useReplayStore((s) => s.goal !== null), MOMENT_MS);
+  const busy = useReplayStore((s) => s.goal !== null);
+  const working = useLasting(busy, MOMENT_MS);
   const totalActions = useReplayStore((s) => s.totalActions);
   const isPlaying = useReplayStore((s) => s.isPlaying);
   const playbackSpeed = useReplayStore((s) => s.playbackSpeed);
@@ -65,7 +66,7 @@ export function ReplayControls({ look = "bar", children }: ReplayControlsProps) 
   const currentIndex = dragged ?? position;
 
   return (
-    <section aria-label={t("controls.label")} className={LOOKS[look]}>
+    <section aria-label={t("controls.label")} aria-busy={busy} className={LOOKS[look]}>
       {error && (
         <p className="text-xs text-red-400" role="alert">
           {t("controls.seekError", { message: error })}

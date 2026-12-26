@@ -1,15 +1,16 @@
 MTG SOLO SIMULATOR
 
 Play your own Commander decks against one to three opponents who only play
-lands, unless you add events (see below). It runs on this computer, in your web
-browser.
+lands, unless you add events (see below). Or let a bot play a deck hundreds of
+times and see how it wins. It runs on this computer, in your web browser.
 
 
 START
 
 1. Unzip first: right-click the zip file and choose "Extract All".
 2. In the new folder, double-click start.bat. A black window opens, and then
-   the app opens in your browser. Choose "Solo Practice" there.
+   the app opens in your browser. Choose "Solo Practice" or "Bot Testing"
+   there.
 3. Keep the black window open while you play. Close it to stop.
 
 
@@ -73,6 +74,46 @@ To see your events during a game, click "Solo", then "Events". The list says
 which ones are still to come and which were cast.
 
 
+TEST A DECK WITH THE BOT
+
+A bot plays your deck many times. Then you see in which turn it usually wins,
+how it wins, and which cards stay in the hand.
+
+1. On the start page, choose "Bot Testing". Click your deck, or import one.
+2. Choose how many games and how many opponents. You can add events here too,
+   for example a board wipe. This page keeps its own list of them.
+3. Click "Run". You can close the page now, but keep the black window open.
+   If you close the window, the run stops. The games it has finished are kept.
+4. When all games are played, click "See the results". Later you find the run
+   under "Earlier runs". Click "Open" there.
+
+A game counts as "no win" when your deck hasn't won by its own turn 20.
+
+To compare two runs, tick both under "Earlier runs" and click "Compare". Game 1
+is shuffled the same way in every run, game 2 as well, and so on. So luck plays
+a smaller part, and you see better what a change does:
+
+- What does an event cost? Run a deck once without the event and once with it.
+- Is a new version of a deck better? Import it under a name of its own, for
+  example "Goblins 2", and run both. The page names the cards that differ.
+
+To watch a game, open a run and go down to "Games". "Watch" shows the game step
+by step or turn by turn. It works only for runs made by the version you have.
+
+500 games against one opponent take some minutes. Against three opponents it can
+be much longer, up to about 40 minutes on a computer with eight cores. The bot
+uses all cores but one, so other programs are slower meanwhile. "Stop" ends a
+run early.
+
+The runs are not kept in the browser but in this folder on your computer:
+
+   %LOCALAPPDATA%\MTG Solo Simulator\bot-runs
+
+To open it, press the Windows key and R, type that line and press Enter. To
+delete a run, click "Delete" beside it under "Earlier runs". To delete all of
+them, close the black window and delete the folder.
+
+
 YOUR DECKS, GAMES AND REPORTS
 
 The app's address is http://localhost:5180. Your decks, your games and your
@@ -82,7 +123,8 @@ won't see them.
 
 To back up your decks, open "Settings", then "Data", and click "Export
 backup...". You get a file with your decks and settings. "Import backup..." in
-the same place reads it again. Games and reports are not in that file.
+the same place reads it again. Games, reports and the bot's runs are not in that
+file.
 
 
 WHEN A CARD IS WRONG
@@ -97,7 +139,8 @@ GET A NEWER VERSION
 1. Finish the game you are playing. A newer version may not be able to open it.
 2. Close the black window of the old version.
 3. Unzip the new folder anywhere and double-click the start.bat in it. Use the
-   same browser as before. Your decks are still there.
+   same browser as before. Your decks are still there, and so are the bot's
+   runs. You can't watch the games of those older runs any more.
 
 
 WHAT IT USES THE INTERNET FOR
@@ -109,14 +152,18 @@ WHAT IT USES THE INTERNET FOR
   fetches the deck from Moxfield or Archidekt.
 
 These sites see that you ask for these things, as every website does. In solo
-practice nothing about your play is sent anywhere: not your games, not your
-reports, and no usage statistics.
+practice and bot testing nothing about your play is sent anywhere: not your
+games, not your reports, not the bot's runs, and no usage statistics.
 
 
 KNOWN LIMITS
 
 - Not every card works yet. Before a game, the app names the cards in your deck
   that it knows may not work.
-- The game may say that you can't pay for a spell although you can, when a
-  Signet needs mana from another land or creature first. Click that land or
-  creature for mana yourself, then cast the spell again.
+- The bot doesn't know the plan of your deck yet, so you may well win sooner
+  than it does. Compare its runs with each other, but don't judge the speed of
+  your deck by them.
+- The app warns you before a payment takes your last life, but not always. There
+  is no warning when you raise the count of a combo above the suggested one, when
+  a card says "pay X life", when you pay life instead of mana for a spell, and
+  when you tap a land yourself that costs life.

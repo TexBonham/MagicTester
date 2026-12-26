@@ -54,8 +54,8 @@ export const SUMMARY: RunSummary = {
     { card: "Goblin Guide", kind: "Spell", seen: 40, played: 38, stuck: { HeldByBot: 2 }, average_turn_played: 3.25 },
     { card: "Krenko, Mob Boss", kind: "Spell", seen: 100, played: 100, stuck: {}, average_turn_played: 4.5 },
     { card: "Mountain", kind: "Land", seen: 100, played: 100, stuck: { HeldByBot: 12, NotPlayable: 3 }, average_turn_played: 1.2 },
-    { card: "Shatterstorm", kind: "Spell", seen: 14, played: 3, stuck: { HeldByBot: 7, TooExpensive: 1 }, average_turn_played: 9 },
-    { card: "Siege-Gang Commander", kind: "Spell", seen: 30, played: 21, stuck: { TooExpensive: 6 }, average_turn_played: 7.1 },
+    { card: "Shatterstorm", kind: "Spell", seen: 14, played: 3, stuck: { HeldByBot: 7, ManaWentElsewhere: 2, TooExpensive: 1 }, average_turn_played: 9 },
+    { card: "Siege-Gang Commander", kind: "Spell", seen: 30, played: 21, stuck: { ManaWentElsewhere: 3, TooExpensive: 6 }, average_turn_played: 7.1 },
   ],
   turns: Array.from({ length: 20 }, (_, i) => ({
     games: 100 - 4 * i,
@@ -73,7 +73,7 @@ export function runComparison({ change, ...changes }: Partial<Omit<RunComparison
     won: { value: -2, margin: 3 },
     turns_difference: "Clear",
     won_difference: "NotClear",
-    change: { cards_in: [], cards_out: [], events: "Added", opponents: "Same", ...change },
+    change: { cards_in: [], cards_out: [], commanders: "Same", events: "Added", opponents: "Same", ...change },
     ...changes,
   };
 }

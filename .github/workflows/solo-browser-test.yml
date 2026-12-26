@@ -54,7 +54,8 @@ jobs:
           if [ -n "$BEFORE" ] && git fetch --quiet --depth=1 origin "$BEFORE"; then
             app=$(git diff --name-only --no-renames "$BEFORE" "$GITHUB_SHA" -- \
               client crates .cargo data-files.json packaging/solo scripts ':(glob)Cargo.*' rust-toolchain.toml \
-              .github/workflows/solo-build.yml ':(exclude)client/e2e' ':(exclude)client/playwright.solo.config.ts')
+              .github/workflows/solo-build.yml ':(exclude)client/e2e' ':(exclude)client/playwright.solo.config.ts'
+              git diff --name-only --no-renames "$BEFORE" "$GITHUB_SHA" -- client/e2e/soloBots.spec.ts)
             if [ -n "$app" ]; then
               play=false
               echo "Not played here: this push also changes the app, e.g. ${app%%$'\n'*}. Solo build starts for it and plays these tests on the app it builds."
