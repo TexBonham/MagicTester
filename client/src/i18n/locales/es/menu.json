@@ -39,6 +39,10 @@
       "title": "Práctica en solitario",
       "description": "Juega con tu mazo de Commander contra entre uno y tres oponentes que solo juegan tierras."
     },
+    "bots": {
+      "title": "Prueba con bot",
+      "description": "Deja que un bot juegue con tu mazo cientos de veces y mira cómo gana."
+    },
     "online": {
       "title": "Jugar en línea",
       "description": "Hospeda una sala, únete por código o reconéctate al multijugador."

@@ -5,7 +5,15 @@
     "chooseFile": "リプレイファイルを選択",
     "loading": "リプレイを読み込み中…",
     "errorGeneric": "リプレイファイルを読み込めませんでした。",
-    "backToMenu": "メニューに戻る"
+    "backToMenu": "メニューに戻る",
+    "backToResults": "結果に戻る",
+    "log": "ログ",
+    "game": "ゲーム{{number}}",
+    "playingAgain": "ボットがゲーム{{number}}をもう一度プレイしています。少し時間がかかることがあります。",
+    "playFailed": "ゲームをもう一度プレイできませんでした。",
+    "otherBuild": "このゲームはプログラムの別のバージョンでプレイされたため、観ることができません。",
+    "tryAgain": "もう一度試す",
+    "wentDifferently": "もう一度プレイしたところ、このゲームは違う展開になりました。"
   },
   "controls": {
     "play": "再生",
@@ -15,7 +23,11 @@
     "actionOf": "操作 {{current}} / {{total}}",
     "speed": "再生速度",
     "speedValue": "{{value}}倍",
-    "seekError": "リプレイのこの時点を復元できませんでした：{{message}}"
+    "seekError": "リプレイのこの時点を復元できませんでした：{{message}}",
+    "label": "リプレイ",
+    "previousTurn": "前のターン",
+    "nextTurn": "次のターン",
+    "working": "少々お待ちください…"
   },
   "export": {
     "button": "リプレイを書き出す",

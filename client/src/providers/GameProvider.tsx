@@ -52,6 +52,7 @@ import { launchedAiSeats, resolveLocalAiSeatPlan, type LocalAiSeatPlan } from ".
 import { toScheduledEvents, type SoloEvent } from "../services/soloEvents";
 import {
   SOLO_OPPONENT_DECK, SOLO_OPPONENT_DECK_ID, isSoloPractice, keepSoloDeck, keepSoloEvents, soloDeckOf, soloEventsOf, soloOpponentSeats,
+  type SoloOpponentCount,
 } from "../services/soloPractice";
 import { adoptLoadedReturnMode, priorityModeAtLoadStart } from "../stores/loadedReturnMode";
 import { AI_DECK_RANDOM, usePreferencesStore } from "../stores/preferencesStore";
@@ -69,9 +70,11 @@ import { loadP2PSession } from "../services/p2pSession";
 import { loadP2PTerminalResult, type P2PTerminalResult } from "../services/p2pTerminalResult";
 import type { ExpandedDeck, ParsedDeck } from "../services/deckParser";
 import {
+  captureActiveDeck,
   captureActiveDeckSleeve,
   captureLaunchDeck,
   captureSeatSleeve,
+  captureSelectedDeck,
   captureSubmissionArtPreferences,
   captureSubmissionSleeve,
   submitDeckList,
@@ -81,7 +84,7 @@ import {
   type SubmissionDeck,
 } from "../services/deckSubmission";
 import { formatSuppliesDeck } from "../data/formatRegistry";
-import { emptySeatDeck, pileSeatDeck, pileSourceFromParam, type PileSource } from "../services/pileSource";
+import { DEFAULT_PILE_SOURCE, emptySeatDeck, pileSeatDeck, pileSourceFromParam, type PileSource } from "../services/pileSource";
 import { consumeRecentAutoUpdateMarker } from "../pwa/updateMarker";
 import { inspectActiveQuickDraftLifecycle, loadDraftRun } from "../services/quickDraftPersistence";
 import {
@@ -439,7 +442,7 @@ type ExpandedDeckWithTier = SubmittedDeck<ExpandedDeck> & {
   combo_declaration?: ComboDeclaration;
   sleeve?: SubmissionDeck["sleeve"];
 };
-type DeckListPayload = {
+export type DeckListPayload = {
   player: ExpandedDeckWithTier;
   opponent: ExpandedDeckWithTier;
   ai_decks: ExpandedDeckWithTier[];
@@ -832,6 +835,82 @@ export async function buildLocalAiDeckList(
     ai_decks: aiSubmitted.slice(1),
     ai_difficulties: aiDifficulties,
   };
+}
+
+/** The choices that a local AI game's deck list is put together from. */
+interface LocalDeckChoices {
+  /** The player's deck; one with the name of a random deck is drawn here. */
+  selection: LaunchDeckSnapshot;
+  playerCount: number;
+  formatConfig: FormatConfig | undefined;
+  matchType: MatchType | undefined;
+  pile: PileSource;
+  seats: readonly LocalAiSeatPlan[];
+  soloEvents?: readonly SoloEvent[];
+}
+
+interface DealtLocalDecks {
+  /** What the engine starts the game with. */
+  deckList: DeckListPayload;
+  /** The player's deck in it: the selected one, or the one that was drawn. */
+  dealtDeck: LaunchDeckSnapshot;
+  localSleeves: GameSleeveBindings;
+}
+
+async function dealLocalDecks(
+  t: TFunction<["game", "multiplayer"]>,
+  { selection, playerCount, formatConfig, matchType, pile, seats, soloEvents }: LocalDeckChoices,
+): Promise<DealtLocalDecks> {
+  const localSleeves: GameSleeveBindings = { 0: selection.localSleeve };
+  let dealtDeck = selection;
+  const deckList = await buildLocalAiDeckList(
+    t,
+    isRandomDeckSelection(selection.name) ? null : (selection.parsedDeck ?? EMPTY_PARSED_DECK),
+    playerCount,
+    formatConfig,
+    matchType,
+    selection.bracket,
+    selection.combo,
+    pile,
+    seats,
+    selection,
+    localSleeves,
+    ({ name, deck, declaredBracket, comboDeclaration }) => {
+      dealtDeck = { ...selection, name, parsedDeck: deck, bracket: declaredBracket, combo: comboDeclaration };
+    },
+  );
+  return {
+    deckList: soloEvents?.length ? { ...deckList, scheduled_events: toScheduledEvents(soloEvents) } : deckList,
+    dealtDeck,
+    localSleeves,
+  };
+}
+
+/**
+ * What a solo practice game gives the engine when it is started now with this deck and these choices
+ * (`launchSoloPractice`), and the name of the deck in it, which a random one only gets here. Bot Testing plays its
+ * games with this list. A deck that can't be read is refused as at the start of a game.
+ */
+export async function buildSoloDeckList(
+  t: TFunction<["game", "multiplayer"]>,
+  selectedDeck: string,
+  opponents: SoloOpponentCount,
+  events: readonly SoloEvent[],
+): Promise<{ deckName: string; deckList: DeckListPayload }> {
+  const selection = captureSelectedDeck(selectedDeck);
+  if (!selection.parsedDeck && !isRandomDeckSelection(selectedDeck)) {
+    throw new Error(t("multiplayer:page.couldNotLoadDeck"));
+  }
+  const { deckList, dealtDeck } = await dealLocalDecks(t, {
+    selection,
+    playerCount: opponents + 1,
+    formatConfig: FORMAT_DEFAULTS.Commander,
+    matchType: "Bo1",
+    pile: DEFAULT_PILE_SOURCE,
+    seats: soloOpponentSeats(opponents),
+    soloEvents: events,
+  });
+  return { deckName: dealtDeck.name ?? selectedDeck, deckList };
 }
 
 const GameDispatchContext = createContext<(action: GameAction) => Promise<void>>(
@@ -1979,38 +2058,23 @@ export function GameProvider({
     const suppliedPile = pileSourceFromParam(pile);
     const localSelection = ownDeck ?? (suppliesDeck
       ? captureLaunchDeck(suppliedPile.type === "SavedDeck" ? suppliedPile.name : null, null)
-      : {
-          name: activeDeckName,
-          parsedDeck: randomPlayerDeck ? null : loadActiveDeck(),
-          bracket: loadActiveDeckBracket(),
-          combo: loadActiveDeckComboDeclaration(),
-          ...captureSeatSleeve(randomPlayerDeck ? null : activeDeckName),
-        });
+      : captureActiveDeck());
     activateGameSleeve(gameId);
     const buildLocalDeckList = async () => {
-      const localSleeves: GameSleeveBindings = { 0: localSelection.localSleeve };
-      let dealtDeck: LaunchDeckSnapshot = localSelection;
-      const list = await buildLocalAiDeckList(
-        tRef.current,
-        randomPlayerDeck ? null : (localSelection.parsedDeck ?? EMPTY_PARSED_DECK),
-        playerCount ?? 2,
+      const { deckList, dealtDeck, localSleeves } = await dealLocalDecks(tRef.current, {
+        selection: localSelection,
+        playerCount: playerCount ?? 2,
         formatConfig,
-        matchConfig?.match_type,
-        localSelection.bracket,
-        localSelection.combo,
-        suppliedPile,
-        resolveLocalAiSeatPlan(gameId, playerCount ?? 2, launchAiSeats),
-        localSelection,
-        localSleeves,
-        ({ name, deck, declaredBracket, comboDeclaration }) => {
-          dealtDeck = { ...localSelection, name, parsedDeck: deck, bracket: declaredBracket, combo: comboDeclaration };
-        },
-      );
+        matchType: matchConfig?.match_type,
+        pile: suppliedPile,
+        seats: resolveLocalAiSeatPlan(gameId, playerCount ?? 2, launchAiSeats),
+        soloEvents,
+      });
       if (!cancelled) {
         activateGameSleeve(gameId, localSleeves);
         if (soloPractice) keepSoloDeck(gameId, dealtDeck);
       }
-      return soloEvents?.length ? { ...list, scheduled_events: toScheduledEvents(soloEvents) } : list;
+      return deckList;
     };
 
     // AI or local mode — async setup (loadGame is async due to IndexedDB)

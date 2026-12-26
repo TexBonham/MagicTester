@@ -6,6 +6,7 @@ import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
 import { launchAiGame } from "./aiGameLaunch";
 import type { ParsedDeck } from "./deckParser";
 import type { LaunchDeckSnapshot } from "./deckSubmission";
+import type { LocalAiSeatPlan } from "./localAiSeatPlan";
 import { clearGame, loadActiveGame, saveActiveGame, type ActiveGameMeta, type AiSeatMeta } from "./gamePersistence";
 import { withSavedDeckLibraryOrSkip } from "./savedDeckTransaction";
 import type { SoloEvent } from "./soloEvents";
@@ -30,7 +31,7 @@ export const SOLO_OPPONENT_COUNTS = [1, 2, 3] as const;
 export type SoloOpponentCount = (typeof SOLO_OPPONENT_COUNTS)[number];
 
 /** One do-nothing seat per opponent. */
-export function soloOpponentSeats(opponents: number): AiSeatMeta[] {
+export function soloOpponentSeats(opponents: number): LocalAiSeatPlan[] {
   return Array.from({ length: opponents }, () => ({
     difficulty: PASSIVE_DIFFICULTY,
     deckId: SOLO_OPPONENT_DECK_ID,

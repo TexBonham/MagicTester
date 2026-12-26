@@ -4,24 +4,13 @@ import { useTranslation } from "react-i18next";
 import type { EventStatus, ScheduledEventView } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { ModalPanelShell } from "../ui/ModalPanelShell";
+import { eventText } from "./eventText";
 
 const STATUS_CLASS = {
   Waiting: "text-slate-400",
   Retrying: "text-amber-200",
   Played: "text-emerald-300",
 } as const satisfies Record<EventStatus["type"], string>;
-
-function eventText(t: TFunction<"game">, { after_turn: turn, card_name: card, aim, timing }: ScheduledEventView): string {
-  if (timing !== "InResponse") return t("solo.eventList.event", { turn, card });
-  if (turn === 0) {
-    return aim === "Commander"
-      ? t("solo.eventList.counterCommanderFromStart", { card })
-      : t("solo.eventList.counterNextSpellFromStart", { card });
-  }
-  return aim === "Commander"
-    ? t("solo.eventList.counterCommander", { turn, card })
-    : t("solo.eventList.counterNextSpell", { turn, card });
-}
 
 function statusText(t: TFunction<"game">, { status, timing }: ScheduledEventView): string {
   switch (status.type) {
@@ -59,7 +48,7 @@ export function SoloEventsDialog({ open, onClose }: { open: boolean; onClose: ()
         {/* By position: the list never changes during a game, and two events can be the same. */}
         {scheduled.events.map((event, index) => (
           <li key={index} className="flex flex-col gap-1 py-3">
-            <span className="text-sm text-white">{eventText(t, event)}</span>
+            <span className="text-sm text-white">{eventText(t, { ...event, card: event.card_name })}</span>
             <span className={`text-xs ${STATUS_CLASS[event.status.type]}`}>{statusText(t, event)}</span>
           </li>
         ))}

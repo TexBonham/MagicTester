@@ -3,6 +3,7 @@ import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
 import { createContext, Fragment, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
@@ -185,6 +186,9 @@ export function usePhaseStopCycle(phase: Phase): {
  * that already happened stays filled when an added combat moves the turn back
  * over it. Tiles later than the current step are dimmed — unless they started
  * or carry a stop.
+ *
+ * Who only watches a game (a replay, a spectator) gets the same tile as a plain name: a stop set there would hold up
+ * the player's own next game instead.
  */
 function PhaseDot({
   phase,
@@ -201,7 +205,9 @@ function PhaseDot({
   const startedThisTurn = useGameStore(
     (s) => s.gameState?.steps_started_this_turn?.[phase] ?? 0,
   );
-  const { stop, cyclePhase } = usePhaseStopCycle(phase);
+  const watching = useSpectatorMode();
+  const { stop: ownStop, cyclePhase } = usePhaseStopCycle(phase);
+  const stop = watching ? undefined : ownStop;
 
   const isActive = phase === currentPhase;
   const hasStop = stop !== undefined;
@@ -216,7 +222,7 @@ function PhaseDot({
     && tileIndex > currentIndex;
   const speed = usePreferencesStore(s => s.animationSpeedMultiplier);
   const flash = usePhaseFlash(isActive, speed);
-  const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
+  const tooltip = watching ? t(`phaseStop.${PHASE_KEY[phase]}Label`) : getPhaseTooltip(t, phase, stop?.scope, isActive);
 
   // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
   // landscape phone's larger, tap-friendlier size.
@@ -245,23 +251,17 @@ function PhaseDot({
       ? "h-3.5 w-3.5 shrink-0"
       : "h-3 w-3 shrink-0 lg:h-4 lg:w-4";
 
-  return (
-    <button
-      type="button"
-      onClick={cyclePhase}
-      onKeyDown={event => {
-        if (event.key === " " || event.key === "Enter") event.stopPropagation();
-      }}
-      aria-label={tooltip}
-      aria-describedby={tooltipId}
-      aria-pressed={hasStop}
-      data-phase-current={isActive ? "true" : undefined}
-      data-phase-done={isDone ? "true" : undefined}
-      data-phase-dimmed={isLater && !hasStop ? "true" : undefined}
-      data-phase-stop={stop?.scope}
-      className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
-      style={flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
-    >
+  const tile = {
+    "aria-label": tooltip,
+    "data-phase-current": isActive ? "true" : undefined,
+    "data-phase-done": isDone ? "true" : undefined,
+    "data-phase-dimmed": isLater && !hasStop ? "true" : undefined,
+    "data-phase-stop": stop?.scope,
+    className: `group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`,
+    style: flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined,
+  };
+  const content = (
+    <>
       {isActive && <PhaseTickMark key={phase} phase={phase} speed={speed} />}
       <PhaseIconFor phase={phase} className={iconClass} />
       {isActive && (
@@ -293,6 +293,23 @@ function PhaseDot({
       <GameplayTooltip id={tooltipId}>
         {tooltip}
       </GameplayTooltip>
+    </>
+  );
+  if (watching) {
+    return <span role="img" aria-current={isActive ? "step" : undefined} {...tile}>{content}</span>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={cyclePhase}
+      onKeyDown={event => {
+        if (event.key === " " || event.key === "Enter") event.stopPropagation();
+      }}
+      aria-describedby={tooltipId}
+      aria-pressed={hasStop}
+      {...tile}
+    >
+      {content}
     </button>
   );
 }

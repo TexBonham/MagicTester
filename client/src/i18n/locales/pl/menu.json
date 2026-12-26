@@ -39,6 +39,10 @@
       "title": "Trening solo",
       "description": "Zagraj swoją talią Commander przeciwko jednemu, dwóm lub trzem przeciwnikom, którzy tylko zagrywają lądy."
     },
+    "bots": {
+      "title": "Test z botem",
+      "description": "Pozwól botowi zagrać twoją talią setki razy i zobacz, jak wygrywa."
+    },
     "online": {
       "title": "Graj online",
       "description": "Załóż pokój, dołącz przez kod lub połącz się ponownie z trybem wieloosobowym."
