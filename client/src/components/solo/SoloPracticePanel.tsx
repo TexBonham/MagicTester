@@ -41,6 +41,10 @@ export interface SoloPracticePanelProps {
   startLabels?: { start: string; startAnyway: string };
   /** Which page's events these are; Solo Practice's by default. */
   eventsKey?: SoloEventsKey;
+  /** The opponents to begin with, where the page keeps them. */
+  startOpponents?: SoloOpponentCount;
+  /** Told of every change of the opponents or the events. */
+  onSettingsChange?: (opponents: SoloOpponentCount) => void;
   /** Further settings, between the deck and the opponents. */
   children?: ReactNode;
 }
@@ -62,16 +66,23 @@ export function SoloPracticePanel({
   onStart,
   startLabels,
   eventsKey,
+  startOpponents = 1,
+  onSettingsChange,
   children,
 }: SoloPracticePanelProps) {
   const { t } = useTranslation("game");
-  const [opponents, setOpponents] = useState<SoloOpponentCount>(1);
+  const [opponents, setOpponents] = useState(startOpponents);
   const [events, setEvents] = useState(() => loadSoloEvents(eventsKey));
   const eventChecks = useSoloEventChecks(events);
   const eventCards = eventChecks.map((check) => EVENT_CARD_START[check]);
   const changeEvents = (changed: SoloEvent[]) => {
     setEvents(changed);
     saveSoloEvents(changed, eventsKey);
+    onSettingsChange?.(opponents);
+  };
+  const changeOpponents = (count: SoloOpponentCount) => {
+    setOpponents(count);
+    onSettingsChange?.(count);
   };
   const checking = cardCheck?.status === "checking" || eventCards.includes("checking");
   const unreadable = cardCheck?.status === "unreadable";
@@ -125,7 +136,7 @@ export function SoloPracticePanel({
               type="button"
               role="radio"
               aria-checked={opponents === count}
-              onClick={() => setOpponents(count)}
+              onClick={() => changeOpponents(count)}
               className={`rounded-[7px] px-3 py-1.5 text-xs font-medium transition-colors ${
                 opponents === count
                   ? "bg-indigo-600 text-white"

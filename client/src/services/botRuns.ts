@@ -176,13 +176,21 @@ export type ReplayAnswer =
   /** The run was made by another build of the program, which may play the game differently. */
   | { type: "OtherBuild" };
 
-/** Nothing answers: the program that serves the app, and with it its window, was closed. */
+/** The program that serves the app says nothing. */
 export class NoAnswerError extends Error {
-  constructor(cause: unknown) {
+  constructor(
+    /** `closed`: nobody is there, so its window was closed. `silent`: it took the question and never answered. */
+    readonly kind: "closed" | "silent",
+    cause: unknown,
+  ) {
     super("solo-lab doesn't answer", { cause });
     this.name = "NoAnswerError";
   }
 }
+
+/** How long an answer may take: what the program has at hand, and what it may have to read the cards or play a game for. */
+const AT_HAND_MS = 15_000;
+const WITH_WORK_MS = 120_000;
 
 function unexpected(response: Response): Error {
   return new Error(`solo-lab answered ${response.status} to ${response.url}`);
@@ -193,18 +201,29 @@ interface Answer {
   text: string;
 }
 
-async function ask(path: string, method: "GET" | "POST" | "DELETE" = "GET", body?: unknown): Promise<Answer> {
+interface Question {
+  method?: "GET" | "POST" | "DELETE";
+  body?: unknown;
+  limitMs?: number;
+}
+
+async function ask(path: string, { method = "GET", body, limitMs = AT_HAND_MS }: Question = {}): Promise<Answer> {
+  const patience = new AbortController();
+  const timer = setTimeout(() => patience.abort(), limitMs);
   try {
     const response = await fetch(`${BOTS_URL}${path}`, {
       method,
       cache: "no-store",
+      signal: patience.signal,
       // The program refuses a change without this header, which another website can't send.
       ...(method !== "GET" && { headers: { "Content-Type": "application/json" } }),
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     return { response, text: await response.text() };
   } catch (error) {
-    throw new NoAnswerError(error);
+    throw new NoAnswerError(patience.signal.aborted ? "silent" : "closed", error);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -225,14 +244,23 @@ function readRefusal<T extends { type: string }>({ text }: Answer, types: readon
 
 const runPath = (id: string) => `/runs/${encodeURIComponent(id)}`;
 
-/** The program that plays the bot games; null when the app isn't served by it, or it doesn't answer. */
-export async function fetchBotLab(): Promise<BotLab | null> {
+/** The program that plays the bot games; null when something else serves the app and answers in its place. */
+export async function askBotLab(): Promise<BotLab | null> {
+  const answer = await ask("");
+  if (answer.response.status === 404) return null;
+  if (!answer.response.ok) throw unexpected(answer.response);
   try {
-    const lab = read<Partial<BotLab> | null>(await ask(""));
+    const lab = JSON.parse(answer.text) as Partial<BotLab> | null;
     return typeof lab?.build === "string" ? (lab as BotLab) : null;
   } catch {
+    // The app's own page, which its other servers send for every address.
     return null;
   }
+}
+
+/** Whether bot games can be played here: the program, or null for whatever reason there is none. */
+export async function fetchBotLab(): Promise<BotLab | null> {
+  return askBotLab().catch(() => null);
 }
 
 /** Whether the run hasn't come to its end. */
@@ -251,7 +279,7 @@ const REFUSALS = [
 ] as const satisfies readonly RunRefusal["type"][];
 
 export async function startRun(settings: RunSettings): Promise<StartOutcome> {
-  const answer = await ask("/runs", "POST", settings);
+  const answer = await ask("/runs", { method: "POST", body: settings, limitMs: WITH_WORK_MS });
   if (answer.response.ok) return { type: "Started", run: read(answer) };
   const reason = readRefusal<RunRefusal>(answer, REFUSALS);
   if (!reason) throw unexpected(answer.response);
@@ -265,18 +293,18 @@ export async function loadRun(id: string): Promise<RunResults> {
 
 /** Ends the run; the games that have finished stay. */
 export async function stopRun(id: string): Promise<RunHeader> {
-  return read(await ask(`${runPath(id)}/stop`, "POST"));
+  return read(await ask(`${runPath(id)}/stop`, { method: "POST" }));
 }
 
 export async function deleteRun(id: string): Promise<void> {
-  const { response } = await ask(runPath(id), "DELETE");
+  const { response } = await ask(runPath(id), { method: "DELETE" });
   // 404: it is gone already, from another tab.
   if (!response.ok && response.status !== 404) throw unexpected(response);
 }
 
 /** Has the program play game `number` of the run again. */
 export async function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
-  const answer = await ask(`${runPath(id)}/games/${number}/replay`);
+  const answer = await ask(`${runPath(id)}/games/${number}/replay`, { limitMs: WITH_WORK_MS });
   if (answer.response.ok) {
     const { replay, log } = read<{ replay: unknown; log: GameLogEntry[][] }>(answer);
     return { type: "Replay", replay: JSON.stringify(replay), log };

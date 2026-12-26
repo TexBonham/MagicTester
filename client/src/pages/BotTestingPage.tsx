@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
@@ -6,18 +6,18 @@ import { useAudioContext } from "../audio/useAudioContext";
 import { RunFacts } from "../components/bots/RunFacts";
 import { RunList } from "../components/bots/RunList";
 import { RunProgress } from "../components/bots/RunProgress";
-import { RunSetup, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
+import { RunSetup, type KeptSettings, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
 import { runAddress } from "../components/bots/runAddress";
 import { MenuPanel, MenuShell } from "../components/menu/MenuShell";
 import { MyDecks } from "../components/menu/MyDecks";
 import { menuButtonClass } from "../components/menu/buttonStyles";
 import { SoloNotice } from "../components/solo/SoloCardCheck";
 import { ACTIVE_DECK_KEY } from "../constants/storage";
-import { goingRun, useBotRuns, type BotRuns } from "../hooks/useBotRuns";
+import { goingRun, isLost, useBotRuns, type BotRuns } from "../hooks/useBotRuns";
 import { useSoloDeck } from "../hooks/useSoloDeck";
 import { buildSoloDeckList } from "../providers/GameProvider";
 import { catalogRequestKey, useAiDeckCatalog, useSettledAiCatalog } from "../services/aiDeckCatalog";
-import { NoAnswerError, isGoing, type RunHeader } from "../services/botRuns";
+import { DEFAULT_GAMES, NoAnswerError, isGoing, type RunHeader } from "../services/botRuns";
 import type { DeckCompatibilityResult } from "../services/deckCompatibility";
 import { useCardDataStore } from "../stores/cardDataStore";
 import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
@@ -38,10 +38,12 @@ export function BotTestingPage() {
   }, []);
 
   const [startedId, setStartedId] = useState<string | null>(null);
+  const forgetStarted = useCallback(() => setStartedId(null), []);
+  const [settings, setSettings] = useState<KeptSettings>({ games: String(DEFAULT_GAMES), opponents: 1 });
   const endRef = useRef<HTMLDivElement>(null);
-  const closed = bots.connection === "closed";
-  const going = closed ? undefined : goingRun(bots.runs);
+  const going = isLost(bots.connection) ? undefined : goingRun(bots.runs);
   const opened = searchParams.getAll("run");
+  const headingRef = useFocusAtChange(opened.join(" "));
 
   const stop = async (id: string) => {
     await bots.stop(id);
@@ -55,21 +57,46 @@ export function BotTestingPage() {
         <p className="text-sm text-slate-200">{t("bots.unavailable")}</p>
       ) : (
         <div className="flex w-full flex-col gap-6">
-          {closed && <SoloNotice>{t("bots.closed")}</SoloNotice>}
+          {bots.connection === "closed" && <SoloNotice>{t("bots.closed")}</SoloNotice>}
+          {bots.connection === "silent" && <SoloNotice>{t("bots.silent")}</SoloNotice>}
+          {bots.connection === "unreadable" && <SoloNotice>{t("bots.list.unreadable")}</SoloNotice>}
           {going && (
-            <RunProgress key={going.id} run={going} takesFocus={going.id === startedId} onStop={() => stop(going.id)} />
+            <RunProgress
+              key={going.id} run={going} takesFocus={going.id === startedId} onFocusTaken={forgetStarted}
+              onStop={() => stop(going.id)}
+            />
           )}
           {/* Always there, or a screen reader would miss what appears in it. */}
           <div ref={endRef} role="status" tabIndex={-1} className={bots.ended ? "outline-none" : "sr-only"}>
             {bots.ended && <EndedRun run={bots.ended} />}
           </div>
           {opened.length > 0
-            ? <OpenedRuns ids={opened} bots={bots} />
-            : <SetUpAndList bots={bots} going={going !== undefined} onStarted={setStartedId} />}
+            ? <OpenedRuns ids={opened} bots={bots} headingRef={headingRef} />
+            : (
+              <SetUpAndList
+                bots={bots} going={going !== undefined} settings={settings} headingRef={headingRef}
+                onSettings={setSettings} onStarted={setStartedId}
+              />
+            )}
         </div>
       )}
     </MenuShell>
   );
+}
+
+type HeadingRef = RefObject<HTMLHeadingElement | null>;
+
+/** For the heading of what the page shows: it takes the focus when the page changes to something else, as the link that
+ *  led there is gone. Not when the page is opened. */
+function useFocusAtChange(shown: string): HeadingRef {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const before = useRef(shown);
+  useEffect(() => {
+    if (before.current === shown) return;
+    before.current = shown;
+    headingRef.current?.focus();
+  }, [shown]);
+  return headingRef;
 }
 
 function EndedRun({ run }: { run: RunHeader }) {
@@ -91,15 +118,15 @@ function EndedRun({ run }: { run: RunHeader }) {
   );
 }
 
-function OpenedRuns({ ids, bots }: { ids: string[]; bots: BotRuns }) {
+function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; headingRef: HeadingRef }) {
   const { t } = useTranslation("game");
   const runs = ids.flatMap((id) => bots.runs.find((run) => run.id === id) ?? []);
   return (
     <div className="flex flex-col items-start gap-4">
       <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
-      {runs.map((run) => (
+      {runs.map((run, index) => (
         <MenuPanel key={run.id} className="w-full px-4 py-4">
-          <RunFacts run={run} />
+          <RunFacts run={run} headingRef={index === 0 ? headingRef : undefined} />
         </MenuPanel>
       ))}
       {bots.connection === "open" && runs.length < ids.length && (
@@ -112,10 +139,13 @@ function OpenedRuns({ ids, bots }: { ids: string[]; bots: BotRuns }) {
 interface SetUpAndListProps {
   bots: BotRuns;
   going: boolean;
+  settings: KeptSettings;
+  headingRef: HeadingRef;
+  onSettings: (settings: KeptSettings) => void;
   onStarted: (id: string) => void;
 }
 
-function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
+function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted }: SetUpAndListProps) {
   const { t } = useTranslation(["game", "multiplayer"]);
   const navigate = useNavigate();
   const [activeDeck, setActiveDeck] = useState(() => localStorage.getItem(ACTIVE_DECK_KEY));
@@ -138,15 +168,15 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
     void navigate(`/deck-builder?${new URLSearchParams({ deck: name, format: "commander", returnTo: "/bots" })}`);
   }, [navigate]);
 
-  const startWith = async ({ games, opponents, events }: RunChoices): Promise<StartFailure | null> => {
+  const startWith = async (deckName: string, { games, opponents, events }: RunChoices): Promise<StartFailure | null> => {
     let list;
     try {
-      list = await buildSoloDeckList(t, opponents, events);
+      list = await buildSoloDeckList(t, deckName, opponents, events);
     } catch (error) {
       return { type: "NoDeckList", reason: error instanceof Error ? error.message : String(error) };
     }
     try {
-      const outcome = await bots.start({ deck_name: list.deckName ?? "", deck_list: list.deckList, games });
+      const outcome = await bots.start({ deck_name: list.deckName, deck_list: list.deckList, games });
       if (outcome.type === "Refused") return outcome.reason;
       onStarted(outcome.run.id);
       return null;
@@ -156,25 +186,30 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
     }
   };
   const run = async (choices: RunChoices) => {
+    // The deck that the page names, also when another tab has made another one active.
+    if (activeDeck === null) return;
     setFailure(null);
     setStarting(true);
-    setFailure(await startWith(choices));
+    setFailure(await startWith(activeDeck, choices));
     setStarting(false);
   };
   const status = starting ? "starting"
     : going ? "runGoesOn"
-    : cardDataLoading || bots.connection === "asking" || bots.connection === "closed" ? "waiting"
+    : cardDataLoading || bots.connection === "asking" || isLost(bots.connection) ? "waiting"
     : "ready";
+  // No reason any more once the run that was in the way is over.
+  const isOver = failure?.type === "AnotherRunIsGoingOn"
+    && bots.runs.some((other) => other.id === failure.id && !isGoing(other));
   const earlier = bots.runs.filter((other) => !isGoing(other));
 
   return (
     // As on the setup page: `grid-cols-1` keeps the deck grid from widening a phone's page.
     <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
       <div className="flex min-w-0 flex-col gap-6">
-        {bots.connection === "unreadable" && <SoloNotice>{t("bots.list.unreadable")}</SoloNotice>}
         {earlier.length > 0 && (
           <RunList
             runs={earlier}
+            headingRef={headingRef}
             onDelete={bots.remove}
             onCompare={(first, second) => void navigate(runAddress(first, second))}
           />
@@ -199,7 +234,13 @@ function SetUpAndList({ bots, going, onStarted }: SetUpAndListProps) {
             startingLife={FORMAT_DEFAULTS.Commander.starting_life}
             lab={bots.lab}
             status={status}
-            failure={failure}
+            failure={isOver ? null : failure}
+            settings={settings}
+            onChange={(changed) => {
+              onSettings(changed);
+              // The reason was about the settings before it.
+              setFailure(null);
+            }}
             onEditDeck={() => activeDeck && editDeck(activeDeck)}
             onRun={(choices) => void run(choices)}
           />

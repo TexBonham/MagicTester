@@ -1844,6 +1844,7 @@
     "description": "Bot gra twoją talią wiele razy i pokazuje, kiedy i jak wygrywa.",
     "unavailable": "Test z botem wymaga programu na twoim komputerze. Uruchom aplikację przez start.bat.",
     "closed": "Czarne okno jest zamknięte. Uruchom ponownie start.bat, aby zobaczyć swoje testy.",
+    "silent": "Program nie odpowiada. Zamknij czarne okno i uruchom ponownie start.bat.",
     "back": "Wstecz",
     "gone": "Tego testu już nie ma.",
     "setup": {

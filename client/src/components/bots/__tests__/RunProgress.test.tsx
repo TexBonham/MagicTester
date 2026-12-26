@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 function renderProgress(changes: Partial<RunHeader> = {}, onStop = vi.fn(async () => {})) {
   const run = runHeader({ state: "Running", finished: 137, seconds_left: 170, ...changes });
-  render(<RunProgress run={run} takesFocus={false} onStop={onStop} />);
+  render(<RunProgress run={run} takesFocus={false} onFocusTaken={vi.fn()} onStop={onStop} />);
   return onStop;
 }
 

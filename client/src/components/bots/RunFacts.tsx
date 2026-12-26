@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRunDate } from "../../hooks/useRunDate";
@@ -21,14 +22,16 @@ function useGamesPlayed(): (run: RunHeader) => string {
 }
 
 /** What was played in a run, and its typical win: the head of its results and its entry in the list. */
-export function RunFacts({ run }: { run: RunHeader }) {
+export function RunFacts({ run, headingRef }: { run: RunHeader; headingRef?: RefObject<HTMLHeadingElement | null> }) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const gamesPlayed = useGamesPlayed();
 
   return (
     <div className="min-w-0 flex-1 basis-56">
-      <h3 className="text-base font-semibold break-words text-white">{run.deck_name}</h3>
+      <h3 ref={headingRef} tabIndex={headingRef && -1} className="text-base font-semibold break-words text-white outline-none">
+        {run.deck_name}
+      </h3>
       <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs leading-5 text-slate-400">
         <span>{dateOf(run)}</span>
         <span>{gamesPlayed(run)}</span>

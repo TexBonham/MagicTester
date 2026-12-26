@@ -94,6 +94,11 @@ export function captureActiveDeck(): LaunchDeckSnapshot {
   };
 }
 
+/** The same for a deck by its name, whichever is selected now. */
+export function captureSelectedDeck(name: string | null): LaunchDeckSnapshot {
+  return isRandomDeckSelection(name) ? { ...captureLaunchDeck(null), name } : captureLaunchDeck(name);
+}
+
 /** An imported list launched without saving: no library name, bracket or combo declaration. */
 export function captureParsedLaunchDeck(parsedDeck: ParsedDeck): LaunchDeckSnapshot {
   return { ...captureLaunchDeck(null), parsedDeck };

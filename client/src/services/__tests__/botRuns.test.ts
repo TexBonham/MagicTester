@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeBotLab, runHeader } from "../../test/helpers/fakeBotLab";
 import {
   NoAnswerError,
+  askBotLab,
   compareRuns,
   deleteRun,
   fetchBotLab,
@@ -58,6 +59,45 @@ describe("fetchBotLab", () => {
   it("is null when nothing answers", async () => {
     lab.closed = true;
     expect(await fetchBotLab()).toBeNull();
+  });
+});
+
+describe("askBotLab", () => {
+  it("is null only for an answer that isn't the program's", async () => {
+    expect((await askBotLab())?.threads).toBe(7);
+    answering("<!doctype html>");
+    expect(await askBotLab()).toBeNull();
+    answering(null, 404);
+    expect(await askBotLab()).toBeNull();
+  });
+
+  it("fails when nothing answers, or the program itself has a problem", async () => {
+    lab.closed = true;
+    await expect(askBotLab()).rejects.toMatchObject({ name: "NoAnswerError", kind: "closed" });
+    answering(null, 500);
+    await expect(askBotLab()).rejects.not.toBeInstanceOf(NoAnswerError);
+  });
+});
+
+describe("a program that takes the question and doesn't answer", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    lab.silent = true;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["the runs", () => listRuns(), 15],
+    ["a start, for which it may read all cards first", () => startRun(SETTINGS), 120],
+    ["a game that it plays again", () => loadReplay(RUN.id, 1), 120],
+  ])("is given up: %s", async (_, request, seconds) => {
+    const outcome = vi.fn();
+    void request().catch(outcome);
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 100);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(outcome.mock.calls[0][0]).toMatchObject({ name: "NoAnswerError", kind: "silent" });
   });
 });
 

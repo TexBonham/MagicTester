@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -19,14 +19,16 @@ interface RunListProps {
   onDelete: (id: string) => Promise<void>;
   /** Called with the older run first. */
   onCompare: (first: string, second: string) => void;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
 /** The runs that are over: open one, delete one, or pick two to compare. */
-export function RunList({ runs, onDelete, onCompare }: RunListProps) {
+export function RunList({ runs, onDelete, onCompare, headingRef: givenRef }: RunListProps) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const headingId = useId();
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const ownRef = useRef<HTMLHeadingElement>(null);
+  const headingRef = givenRef ?? ownRef;
   const [showsAll, setShowsAll] = useState(false);
   const [picked, setPicked] = useState<readonly string[]>([]);
   // Kept after the answer, so that the dialog fades out with its text.
@@ -34,7 +36,8 @@ export function RunList({ runs, onDelete, onCompare }: RunListProps) {
   const [deleteFailed, setDeleteFailed] = useState(false);
 
   const nameOf = (run: RunHeader) => t("bots.list.run", { deck: run.deck_name, date: dateOf(run) });
-  const shown = showsAll ? runs : runs.slice(0, LATEST);
+  // A picked run stays in sight, or the other boxes would be locked without a reason to see.
+  const shown = showsAll ? runs : runs.filter(({ id }, index) => index < LATEST || picked.includes(id));
   const comparable = runs.filter((run) => run.counted > 0);
   // In the list's order, and without a run that is gone.
   const chosen = comparable.filter(({ id }) => picked.includes(id));
@@ -67,14 +70,17 @@ export function RunList({ runs, onDelete, onCompare }: RunListProps) {
         {shown.map((run) => (
           <li key={run.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
             {comparable.length > 1 && run.counted > 0 && (
-              <input
-                type="checkbox"
-                aria-label={t("bots.list.pick", { run: nameOf(run) })}
-                checked={picked.includes(run.id)}
-                disabled={older !== undefined && !picked.includes(run.id)}
-                onChange={() => pick(run.id)}
-                className="h-5 w-5 shrink-0 accent-indigo-500 disabled:opacity-40"
-              />
+              // 44px around the box for a finger, without room of its own.
+              <label className="-m-3 flex shrink-0 cursor-pointer p-3">
+                <input
+                  type="checkbox"
+                  aria-label={t("bots.list.pick", { run: nameOf(run) })}
+                  checked={picked.includes(run.id)}
+                  disabled={older !== undefined && !picked.includes(run.id)}
+                  onChange={() => pick(run.id)}
+                  className="h-5 w-5 accent-indigo-500 disabled:opacity-40"
+                />
+              </label>
             )}
             <RunFacts run={run} />
             <div className="ml-auto flex shrink-0 gap-2">

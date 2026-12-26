@@ -119,6 +119,20 @@ describe("RunList", () => {
     expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
   });
 
+  it("keeps a picked run in sight when newer ones come", async () => {
+    const runs = numbered(4);
+    const props = { onDelete: async () => {}, onCompare: vi.fn() };
+    const list = (shown: RunHeader[]) => <MemoryRouter><RunList runs={shown} {...props} /></MemoryRouter>;
+    const { rerender } = render(list(runs.slice(1)));
+    await userEvent.click(within(rows()[2]).getByRole("checkbox"));
+    await userEvent.click(within(rows()[1]).getByRole("checkbox"));
+
+    rerender(list(runs));
+
+    expect(rows()).toHaveLength(4);
+    expect(within(rows()[3]).getByRole("checkbox")).toBeChecked();
+  });
+
   it("says when a run couldn't be deleted", async () => {
     renderList(numbered(1), vi.fn(async () => { throw new Error("409"); }));
     await userEvent.click(screen.getByRole("button", { name: /^Delete/ }));

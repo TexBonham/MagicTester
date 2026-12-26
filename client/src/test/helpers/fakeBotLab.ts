@@ -45,6 +45,8 @@ export class FakeBotLab {
   lab: BotLab = { build: "0.149.0+abc1234", threads: 7, turn_limit: 20, max_games: 5000 };
   runs: RunHeader[] = [];
   closed = false;
+  /** It takes the question and never answers. */
+  silent = false;
   /** Answers the next start in place of a new run. */
   refusal: { status: number; body: unknown } | null = null;
   /** Every request as "GET /solo/bots/runs". */
@@ -58,6 +60,10 @@ export class FakeBotLab {
     if (!path.startsWith("/solo/")) return new Response(null, { status: 404 });
     this.requests.push(`${method} ${path}`);
     if (this.closed) throw new TypeError("Failed to fetch");
+    if (this.silent) {
+      return new Promise((_, reject) =>
+        init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    }
     // As the real one: without this, another website could start games.
     if (method !== "GET" && new Headers(init.headers).get("Content-Type") !== "application/json") {
       return new Response(null, { status: 403 });

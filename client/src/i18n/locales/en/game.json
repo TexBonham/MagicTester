@@ -1885,6 +1885,7 @@
     "description": "A bot plays your deck many times and shows you when and how it wins.",
     "unavailable": "Bot Testing needs the program on your computer. Start the app with start.bat.",
     "closed": "The black window is closed. Start start.bat again to see your runs.",
+    "silent": "The program doesn't answer. Close the black window and start start.bat again.",
     "back": "Back",
     "gone": "This run isn't there any more.",
     "setup": {

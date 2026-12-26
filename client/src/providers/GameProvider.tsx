@@ -74,6 +74,7 @@ import {
   captureActiveDeckSleeve,
   captureLaunchDeck,
   captureSeatSleeve,
+  captureSelectedDeck,
   captureSubmissionArtPreferences,
   captureSubmissionSleeve,
   submitDeckList,
@@ -886,16 +887,22 @@ async function dealLocalDecks(
 }
 
 /**
- * What a solo practice game gives the engine when it is started now with these choices (`launchSoloPractice`), and
- * the name of the deck in it. Bot Testing plays its games with this list.
+ * What a solo practice game gives the engine when it is started now with this deck and these choices
+ * (`launchSoloPractice`), and the name of the deck in it, which a random one only gets here. Bot Testing plays its
+ * games with this list. A deck that can't be read is refused as at the start of a game.
  */
 export async function buildSoloDeckList(
   t: TFunction<["game", "multiplayer"]>,
+  selectedDeck: string,
   opponents: SoloOpponentCount,
   events: readonly SoloEvent[],
-): Promise<{ deckName: string | null; deckList: DeckListPayload }> {
+): Promise<{ deckName: string; deckList: DeckListPayload }> {
+  const selection = captureSelectedDeck(selectedDeck);
+  if (!selection.parsedDeck && !isRandomDeckSelection(selectedDeck)) {
+    throw new Error(t("multiplayer:page.couldNotLoadDeck"));
+  }
   const { deckList, dealtDeck } = await dealLocalDecks(t, {
-    selection: captureActiveDeck(),
+    selection,
     playerCount: opponents + 1,
     formatConfig: FORMAT_DEFAULTS.Commander,
     matchType: "Bo1",
@@ -903,7 +910,7 @@ export async function buildSoloDeckList(
     seats: soloOpponentSeats(opponents),
     soloEvents: events,
   });
-  return { deckName: dealtDeck.name, deckList };
+  return { deckName: dealtDeck.name ?? selectedDeck, deckList };
 }
 
 const GameDispatchContext = createContext<(action: GameAction) => Promise<void>>(

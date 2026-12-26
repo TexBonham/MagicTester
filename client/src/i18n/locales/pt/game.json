@@ -1844,6 +1844,7 @@
     "description": "Um bot joga com seu deck muitas vezes e mostra quando e como ele vence.",
     "unavailable": "O teste com bot precisa do programa no seu computador. Inicie o aplicativo com start.bat.",
     "closed": "A janela preta está fechada. Abra start.bat de novo para ver seus testes.",
+    "silent": "O programa não responde. Feche a janela preta e abra start.bat de novo.",
     "back": "Voltar",
     "gone": "Este teste não existe mais.",
     "setup": {

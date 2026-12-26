@@ -78,7 +78,7 @@ it.each([
   ["one opponent, no events", 1, []],
   ["three opponents and events", 3, EVENTS],
 ] as [string, SoloOpponentCount, SoloEvent[]][])("is the list of a solo game: %s", async (_, opponents, events) => {
-  const { deckName, deckList } = await buildSoloDeckList(t, opponents, events);
+  const { deckName, deckList } = await buildSoloDeckList(t, "Dogs", opponents, events);
 
   expect(deckName).toBe("Dogs");
   expect(deckList).toEqual(await soloGameDeckList(opponents, events));
@@ -89,7 +89,7 @@ it.each([
 });
 
 it("carries the events in the engine's own form", async () => {
-  const { deckList } = await buildSoloDeckList(t, 1, EVENTS);
+  const { deckList } = await buildSoloDeckList(t, "Dogs", 1, EVENTS);
 
   expect(deckList.scheduled_events).toEqual([
     { after_turn: 4, card: "Path to Exile", aim: "Commander" },
@@ -98,10 +98,24 @@ it("carries the events in the engine's own form", async () => {
 });
 
 it("names the deck that was drawn for a random one", async () => {
-  localStorage.setItem(ACTIVE_DECK_KEY, RANDOM_DECK_SELECTION);
-
-  const { deckName, deckList } = await buildSoloDeckList(t, 1, []);
+  const { deckName, deckList } = await buildSoloDeckList(t, RANDOM_DECK_SELECTION, 1, []);
 
   expect(deckName).toBe("Elves");
   expect(deckList.player.commander).toEqual(ELVES.commander);
+});
+
+it("takes the deck that is asked for, whichever is active", async () => {
+  localStorage.setItem(`${STORAGE_KEY_PREFIX}Elves`, JSON.stringify(ELVES));
+  localStorage.setItem(ACTIVE_DECK_KEY, "Elves");
+
+  const { deckName, deckList } = await buildSoloDeckList(t, "Dogs", 1, []);
+
+  expect(deckName).toBe("Dogs");
+  expect(deckList.player.commander).toEqual(DOGS.commander);
+});
+
+it("refuses a deck that is gone with the words of a solo game", async () => {
+  localStorage.removeItem(`${STORAGE_KEY_PREFIX}Dogs`);
+
+  await expect(buildSoloDeckList(t, "Dogs", 1, [])).rejects.toThrow("multiplayer:page.couldNotLoadDeck");
 });

@@ -20,17 +20,21 @@ interface RunProgressProps {
   run: RunHeader;
   /** Whether the keyboard goes here when the run appears: the button that started it can't be used any more. */
   takesFocus: boolean;
+  /** Told that it went here, so that it isn't taken a second time. */
+  onFocusTaken: () => void;
   onStop: () => Promise<void>;
 }
 
 /** The run that goes on: how far it is, how long it still takes, and Stop. It speaks only when it is read. */
-export function RunProgress({ run, takesFocus, onStop }: RunProgressProps) {
+export function RunProgress({ run, takesFocus, onFocusTaken, onStop }: RunProgressProps) {
   const { t } = useTranslation("game");
   const [stop, setStop] = useState<"ready" | "asked" | "failed">("ready");
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (takesFocus) headingRef.current?.focus();
-  }, [takesFocus]);
+    if (!takesFocus) return;
+    headingRef.current?.focus();
+    onFocusTaken();
+  }, [onFocusTaken, takesFocus]);
 
   const { finished, games } = run;
   const loading = run.state === "LoadingCards";

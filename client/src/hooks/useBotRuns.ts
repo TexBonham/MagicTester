@@ -2,8 +2,8 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import {
   NoAnswerError,
+  askBotLab,
   deleteRun,
-  fetchBotLab,
   isGoing,
   listRuns,
   startRun,
@@ -23,10 +23,17 @@ export type BotLabConnection =
   | "open"
   /** It answers, but couldn't say which runs there are. */
   | "unreadable"
-  /** Nothing answers: its window was closed. */
+  /** Nobody is there: its window was closed. */
   | "closed"
+  /** It takes the questions and doesn't answer them. */
+  | "silent"
   /** The app is served by something else, which plays no games. */
   | "absent";
+
+/** Whether the program has to come back before the page can show how things stand. */
+export function isLost(connection: BotLabConnection): boolean {
+  return connection === "closed" || connection === "silent";
+}
 
 interface BotRunsState {
   connection: BotLabConnection;
@@ -90,23 +97,24 @@ export function useBotRuns(): BotRuns {
   // An answer counts only if nothing was asked or changed since it was asked for.
   const latest = useRef(0);
 
-  const lost = useCallback(() => {
+  const lost = useCallback(({ kind }: NoAnswerError) => {
     lab.current = null;
-    dispatch({ type: "Failed", connection: "closed" });
+    dispatch({ type: "Failed", connection: kind });
   }, []);
 
   const ask = useCallback(async () => {
     const asked = ++latest.current;
-    const about = lab.current ?? (await fetchBotLab());
+    const isLate = () => asked !== latest.current;
     try {
-      const runs = await listRuns();
-      if (asked !== latest.current) return;
+      const about = lab.current ?? (await askBotLab());
+      const runs = about && (await listRuns());
+      if (isLate()) return;
       lab.current = about;
-      dispatch(about ? { type: "Answered", lab: about, runs } : { type: "Failed", connection: "absent" });
+      dispatch(about && runs ? { type: "Answered", lab: about, runs } : { type: "Failed", connection: "absent" });
     } catch (error) {
-      if (asked !== latest.current) return;
-      if (error instanceof NoAnswerError) lost();
-      else dispatch({ type: "Failed", connection: about ? "unreadable" : "absent" });
+      if (isLate()) return;
+      if (error instanceof NoAnswerError) lost(error);
+      else dispatch({ type: "Failed", connection: "unreadable" });
     }
   }, [lost]);
 
@@ -115,7 +123,7 @@ export function useBotRuns(): BotRuns {
     try {
       return await request();
     } catch (error) {
-      if (error instanceof NoAnswerError) lost();
+      if (error instanceof NoAnswerError) lost(error);
       throw error;
     } finally {
       latest.current++;
@@ -145,14 +153,17 @@ export function useBotRuns(): BotRuns {
 
   useEffect(() => {
     const askWhenSeen = () => {
-      if (document.visibilityState === "visible") void ask();
+      if (document.visibilityState !== "visible") return;
+      // While nobody looked, it may have been closed and a newer one started.
+      lab.current = null;
+      void ask();
     };
     askWhenSeen();
     document.addEventListener("visibilitychange", askWhenSeen);
     return () => document.removeEventListener("visibilitychange", askWhenSeen);
   }, [ask]);
 
-  const waiting = state.connection === "closed" || goingRun(state.runs) !== undefined;
+  const waiting = isLost(state.connection) || goingRun(state.runs) !== undefined;
   useEffect(() => {
     if (!waiting) return;
     let timer: ReturnType<typeof setTimeout>;

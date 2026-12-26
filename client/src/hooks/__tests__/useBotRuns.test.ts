@@ -48,6 +48,30 @@ it("asks for the build again when the program was started anew", async () => {
   expect(result.current.connection).toBe("open");
 });
 
+it("doesn't take a program that is just starting for another one", async () => {
+  lab.closed = true;
+  let questions = 0;
+  // It starts between the first question and the second.
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (++questions > 1) lab.closed = false;
+    return lab.fetch(path, init);
+  });
+  const { result } = renderHook(useBotRuns);
+  await waitFor(() => expect(result.current.connection).toBe("closed"));
+
+  await waitFor(() => expect(result.current.connection).toBe("open"), { timeout: 3000 });
+});
+
+it("asks again what the program is when the page is seen again", async () => {
+  const { result } = renderHook(useBotRuns);
+  await waitFor(() => expect(result.current.lab).not.toBeNull());
+  // Closed and started again while nobody looked.
+  lab.lab = { ...lab.lab, build: "a newer download" };
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+
+  await waitFor(() => expect(result.current.lab?.build).toBe("a newer download"));
+});
+
 it("says when the program can't read its runs, and keeps what was known", async () => {
   lab.runs = [runHeader()];
   const { result } = renderHook(useBotRuns);

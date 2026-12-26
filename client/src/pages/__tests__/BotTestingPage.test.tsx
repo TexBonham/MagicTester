@@ -124,7 +124,7 @@ describe("BotTestingPage — set up", () => {
 
     expect(lab.starts).toEqual([{
       deck_name: "Goblins",
-      deck_list: (await buildSoloDeckList(t, 1, [])).deckList,
+      deck_list: (await buildSoloDeckList(t, "Goblins", 1, [])).deckList,
       games: 500,
     }]);
   });
@@ -138,7 +138,7 @@ describe("BotTestingPage — set up", () => {
     await user.click(screen.getByRole("radio", { name: "3" }));
     await startRun();
 
-    const { deckList } = await buildSoloDeckList(t, 3, [WIPE]);
+    const { deckList } = await buildSoloDeckList(t, "Goblins", 3, [WIPE]);
     expect(lab.starts).toEqual([{ deck_name: "Goblins", deck_list: deckList, games: 40 }]);
     expect(deckList.ai_decks).toHaveLength(2);
     expect(lab.starts[0].deck_list.scheduled_events).toEqual([
@@ -165,6 +165,57 @@ describe("BotTestingPage — set up", () => {
     expect(games).toHaveAttribute("max", "3000");
     expect(games).toHaveAttribute("min", "1");
     expect(screen.getByText(/by your turn 20 counts as no win/)).toBeInTheDocument();
+  });
+
+  it("refuses a number that isn't allowed, and doesn't cut it short", async () => {
+    await openPage();
+    const games = screen.getByRole("spinbutton", { name: "Games" });
+    await user.clear(games);
+    await user.type(games, "9000");
+
+    expect(games).toHaveValue(9000);
+    expect(games).toBeInvalid();
+    expect(screen.getByText("Choose from 1 to 5,000 games.")).toBeInTheDocument();
+    expect(runButton()).toBeDisabled();
+
+    await user.type(games, "{Backspace}");
+    expect(screen.queryByText("Choose from 1 to 5,000 games.")).toBeNull();
+    await startRun();
+    expect(lab.starts[0].games).toBe(900);
+  });
+
+  it("runs the deck that it names, whatever another tab has made active", async () => {
+    saveDeck("Elves", [{ name: "Forest", count: 99 }]);
+    await openPage();
+    localStorage.setItem(ACTIVE_DECK_KEY, "Elves");
+    await startRun();
+
+    expect(lab.starts[0].deck_name).toBe("Goblins");
+    expect(new Set(lab.starts[0].deck_list.player.main_deck)).toEqual(new Set(["Mountain"]));
+  });
+
+  it("refuses a deck that another tab has deleted", async () => {
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}Goblins`);
+    await user.click(runButton());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load deck. Try re-importing it.");
+    expect(lab.starts).toEqual([]);
+  });
+
+  it("keeps the settings while a run is looked at", async () => {
+    lab.runs = [runHeader()];
+    await openPage();
+    const games = () => screen.getByRole("spinbutton", { name: "Games" });
+    await user.clear(games());
+    await user.type(games(), "40");
+    await user.click(screen.getByRole("radio", { name: "3" }));
+    await user.click(screen.getByRole("link", { name: /^Open/ }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+
+    expect(games()).toHaveValue(40);
+    expect(screen.getByRole("radio", { name: "3" })).toBeChecked();
   });
 
   it("checks the cards as Solo Practice does", async () => {
@@ -233,6 +284,19 @@ describe("BotTestingPage — a refused start", () => {
     expect(screen.queryByText(/60 cards/)).toBeNull();
   });
 
+  it("drops the reason when the settings are changed", async () => {
+    await refusedWith({ type: "UnplayableEvents", cards: ["Forest"] });
+    await user.click(screen.getByRole("button", { name: "Add event" }));
+    expect(screen.queryByText(/can't be cast: Forest/)).toBeNull();
+
+    lab.refusal = { status: 400, body: { type: "Opponents" } };
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await screen.findByText("Choose one, two or three opponents.");
+    await user.click(screen.getByRole("radio", { name: "2" }));
+    expect(screen.queryByText("Choose one, two or three opponents.")).toBeNull();
+  });
+
   it("shows the run that another tab has started in the meantime", async () => {
     await openPage();
     await waitFor(() => expect(runButton()).toBeEnabled());
@@ -241,6 +305,13 @@ describe("BotTestingPage — a refused start", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Another run is going on.");
     expect(await screen.findByText("Game 12 of 500")).toBeInTheDocument();
+
+    // It is no reason any more once that run is over.
+    lab.change(lab.runs[0].id, { finished: 500, state: "Done" });
+    await pass(1.1);
+    expect(screen.getByRole("status")).toHaveTextContent("all 500 games are played");
+    expect(screen.queryByText(/^Another run is going on/)).toBeNull();
+    expect(runButton()).toBeEnabled();
   });
 });
 
@@ -280,6 +351,20 @@ describe("BotTestingPage — a run that goes on", () => {
 
     expect(document.activeElement).toHaveTextContent("Goblins");
     expect(document.activeElement?.tagName).not.toBe("BUTTON");
+  });
+
+  it("takes the keyboard only once, not again after a lost answer", async () => {
+    await openPage();
+    await startRun();
+    const games = screen.getByRole("spinbutton", { name: "Games" });
+    games.focus();
+    lab.closed = true;
+    await pass(1.1);
+    lab.closed = false;
+    await pass(1.1);
+
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(games).toHaveFocus();
   });
 
   it("starts no second one beside it, and says so", async () => {
@@ -398,6 +483,20 @@ describe("BotTestingPage — the black window", () => {
     expect(runButton()).toBeEnabled();
   });
 
+  it("isn't called closed when it only doesn't answer", async () => {
+    await openPage();
+    await startRun();
+    lab.silent = true;
+    await pass(17);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The program doesn't answer. Close the black window and start start.bat again.",
+    );
+    lab.silent = false;
+    await pass(17);
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+  });
+
   it("isn't blamed when the app comes from somewhere else", async () => {
     vi.stubGlobal("fetch", async () => new Response("<!doctype html>"));
     await openPage();
@@ -456,6 +555,29 @@ describe("BotTestingPage — earlier runs", () => {
 
     expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261224-090000-1&run=20261225-101500-1");
     expect(screen.getAllByRole("heading", { name: "Goblins" })).toHaveLength(2);
+  });
+
+  it("moves the keyboard to what was opened, and back to the list", async () => {
+    await openPage();
+    await user.click(within(rows()[0]).getByRole("link", { name: /^Open/ }));
+    expect(screen.getByRole("heading", { name: "Goblins" })).toHaveFocus();
+
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    expect(screen.getByRole("heading", { name: "Earlier runs" })).toHaveFocus();
+  });
+
+  it("leaves the keyboard alone when a run is opened by its address", async () => {
+    await openPage(`/bots?run=${PLAIN.id}`);
+    expect(screen.getByRole("heading", { name: "Goblins" })).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("says when the runs can't be read, also for one that is opened", async () => {
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
+      path.endsWith("/runs") ? new Response(null, { status: 500 }) : lab.fetch(path, init));
+    await openPage(`/bots?run=${PLAIN.id}`);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The earlier runs couldn't be read.");
   });
 
   it("says so when the run in the address is gone", async () => {
