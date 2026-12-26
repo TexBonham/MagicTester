@@ -19043,6 +19043,38 @@ pub struct PhyrexianShard {
     pub options: ShardOptions,
 }
 
+impl PhyrexianShard {
+    /// CR 107.4f + CR 601.2f: every way to pay `shards`, one choice for each.
+    pub fn answers(shards: &[Self]) -> Vec<Vec<ShardChoice>> {
+        let mut routes = vec![Vec::with_capacity(shards.len())];
+        for shard in shards {
+            match shard.options {
+                ShardOptions::ManaOnly => {
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayMana));
+                }
+                ShardOptions::LifeOnly => {
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayLife));
+                }
+                ShardOptions::ManaOrLife => {
+                    let mut mana_routes = routes.clone();
+                    routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayLife));
+                    mana_routes
+                        .iter_mut()
+                        .for_each(|route| route.push(ShardChoice::PayMana));
+                    routes.extend(mana_routes);
+                }
+            }
+        }
+        routes
+    }
+}
+
 /// Per-player deck pool — registered (initial) and current (live) card
 /// lists for main deck, sideboard, command-zone deck components, and
 /// supplementary payloads carried across match games.
@@ -33532,6 +33564,21 @@ pub enum ManaAmountComposition {
     /// number of times — `{R}` with N chosen pays `{R}` × N ("pay any amount
     /// of {R}", Leyline Tyrant).
     PerUnit,
+}
+
+impl ManaAmountComposition {
+    /// CR 107.1c + CR 107.3f: the mana cost that the chosen `amount` makes of `base`. The
+    /// other pips beside an {X} stay (Elenda and Azor's `{X}{W}{U}{B}`).
+    pub fn cost_of(self, base: &ManaCost, amount: u32) -> ManaCost {
+        match self {
+            Self::ConcretizeX => {
+                let mut cost = base.clone();
+                cost.concretize_x(amount);
+                cost
+            }
+            Self::PerUnit => base.scaled(amount),
+        }
+    }
 }
 
 /// CR 601.2c: one descent step from a stack entry's root `ResolvedAbility`

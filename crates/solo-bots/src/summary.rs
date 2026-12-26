@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine::types::events::LossReason;
 
 use crate::report::{
-    CardDamage, CardFate, CardSummary, Change, Clarity, Ending, Estimate, EventChange, Fate,
-    GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, TurnSummary, WayToWin,
-    TURN_LIMIT,
+    CardDamage, CardFate, CardSummary, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
+    Fate, GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, TurnSummary,
+    WayToWin, TURN_LIMIT,
 };
 
 /// The results of all games, or of those that are finished.
@@ -61,7 +61,7 @@ pub fn summarize(games: &[GameRecord]) -> RunSummary {
 pub struct PlayedRun<'a> {
     pub settings: &'a RunSettings,
     /// What `GameTable::deck_cards` said about the settings.
-    pub cards: &'a [String],
+    pub cards: &'a DeckCards,
     pub games: &'a [GameRecord],
 }
 
@@ -207,7 +207,8 @@ fn main_reason(reasons: &BTreeSet<LossReason>, card: Option<&String>) -> Option<
 fn damage(games: &[&GameRecord]) -> Vec<CardDamage> {
     let mut totals: BTreeMap<&String, u32> = BTreeMap::new();
     for (card, amount) in games.iter().flat_map(|game| &game.damage) {
-        *totals.entry(card).or_default() += amount;
+        let total = totals.entry(card).or_default();
+        *total = total.saturating_add(*amount);
     }
     let mut damage: Vec<CardDamage> = totals
         .into_iter()
@@ -262,12 +263,12 @@ fn turns(games: &[&GameRecord]) -> Vec<TurnSummary> {
                 .collect();
             let without =
                 |of: fn(LandDrop) -> bool| turns.iter().filter(|turn| of(turn.land)).count() as u32;
-            let unused: u32 = turns.iter().map(|turn| turn.mana_unused).sum();
+            let unused: u64 = turns.iter().map(|turn| u64::from(turn.mana_unused)).sum();
             TurnSummary {
                 games: turns.len() as u32,
                 no_land_played: without(|land| land != LandDrop::Played),
                 no_land_in_hand: without(|land| land == LandDrop::NoLandInHand),
-                mana_unused: f64::from(unused) / turns.len() as f64,
+                mana_unused: unused as f64 / turns.len() as f64,
             }
         })
         .collect()
@@ -296,20 +297,24 @@ fn change(first: PlayedRun<'_>, second: PlayedRun<'_>) -> RunChange {
         opponents.sort();
         opponents
     };
+    let changed = |same: bool| {
+        if same {
+            Change::Same
+        } else {
+            Change::Different
+        }
+    };
     RunChange {
-        cards_in: beyond(second.cards, first.cards),
-        cards_out: beyond(first.cards, second.cards),
+        cards_in: beyond(&second.cards.cards, &first.cards.cards),
+        cards_out: beyond(&first.cards.cards, &second.cards.cards),
+        commanders: changed(first.cards.commanders == second.cards.commanders),
         events: match (added, removed) {
             (false, false) => EventChange::Same,
             (true, false) => EventChange::Added,
             (false, true) => EventChange::Removed,
             (true, true) => EventChange::Other,
         },
-        opponents: if opponents(first) == opponents(second) {
-            Change::Same
-        } else {
-            Change::Different
-        },
+        opponents: changed(opponents(first) == opponents(second)),
     }
 }
 

@@ -18,6 +18,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useLifeBarFits } from "../../hooks/useLifeBarFits.ts";
 import { formatLifeReadout, lifeReadoutTitle, lifeTierClass, useDisplayedLife } from "../../hooks/useDisplayedLife.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsReplay } from "../../hooks/useIsReplay.ts";
 import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -120,6 +121,7 @@ export function OpponentHud({
   const setFollowActiveOpponent = usePreferencesStore((s) => s.setFollowActiveOpponent);
   const opponentHudDensity = usePreferencesStore((s) => s.opponentHudDensity);
   const setOpponentHudDensity = usePreferencesStore((s) => s.setOpponentHudDensity);
+  const isReplay = useIsReplay();
   const gameState = useGameStore((s) => s.gameState);
   const isMobileViewport = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
@@ -255,7 +257,8 @@ export function OpponentHud({
   const handleSelectFocus = useCallback(
     (opId: PlayerId) => {
       if (
-        followActiveOpponent
+        !isReplay
+        && followActiveOpponent
         && activeFollowedOpponent != null
         && opId !== activeFollowedOpponent
       ) {
@@ -266,6 +269,7 @@ export function OpponentHud({
     [
       activeFollowedOpponent,
       followActiveOpponent,
+      isReplay,
       setFocusedOpponent,
       setFollowActiveOpponent,
     ],
@@ -439,7 +443,7 @@ export function OpponentHud({
           }
         />
       ))}
-      {!forceCompactHud && !splitOverview && (
+      {!forceCompactHud && !splitOverview && !isReplay && (
         <DensityToggle
           compact={opponentHudDensity === "compact"}
           onToggle={() =>
@@ -447,11 +451,13 @@ export function OpponentHud({
           }
         />
       )}
-      <FollowActiveToggle
-        enabled={followActiveOpponent}
-        onToggle={handleToggleFollowActiveOpponent}
-        compact={splitOverview}
-      />
+      {!isReplay && (
+        <FollowActiveToggle
+          enabled={followActiveOpponent}
+          onToggle={handleToggleFollowActiveOpponent}
+          compact={splitOverview}
+        />
+      )}
       {createPortal(
         <KickConfirmDialog
           isOpen={kickTarget !== null}

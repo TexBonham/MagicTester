@@ -1733,10 +1733,14 @@ pub struct CombatReadyView {
 /// small — every field becomes mandatory payload on every state snapshot
 /// the client receives. Add a new field only when the frontend would
 /// otherwise have to compute game logic (a CLAUDE.md violation).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DerivedViews {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice_presentation: Option<ChoicePresentation>,
+    /// CR 704.5a: the answers to the viewer's own question for which automatic payment would
+    /// take the last life ([`super::last_life`]), so that the question can say so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_life_answers: Vec<GameAction>,
     /// Where the viewer's next pass leads. Serialized as an explicit `null` when
     /// the engine withholds it, so a display can tell "withheld" apart from an
     /// older writer that never carried the field.
@@ -3531,6 +3535,10 @@ fn derive_views_with_authority(
         shared_life,
         turn: turn_view(state),
         unique_authorized_submitter: unique_authorized_submitter(authority),
+        last_life_answers: viewer
+            .filter(|_| viewer == unique_authorized_submitter(authority))
+            .map(|_| super::last_life::answers_for_the_last_life(authority))
+            .unwrap_or_default(),
         priority_decision_bindings,
         declare_attackers_decision_bindings: declare_attackers_decision_bindings(authority),
         pass_destination,

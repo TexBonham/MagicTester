@@ -1769,8 +1769,7 @@ impl AbilityCostLegPayability for AbilityCost {
             // so dynamic refs (e.g. commander color identity count) resolve at
             // activation time against the current game state.
             AbilityCost::PayLife { amount } => {
-                let resolved =
-                    super::quantity::resolve_quantity(state, amount, player, source).max(0) as u32;
+                let resolved = super::life_costs::life_cost_amount(state, amount, player, source);
                 super::life_costs::can_pay_life_cast_or_activation_cost(state, player, resolved)
             }
             // CR 601.2b: Discard requires a choice of card from hand.

@@ -2469,33 +2469,7 @@ pub fn candidate_actions_broad_with_probe(
         // payment route. Generate all structurally available combinations so
         // the legality filter can retain every fully payable route.
         WaitingFor::PhyrexianPayment { player, shards, .. } => {
-            use crate::types::game_state::{ShardChoice, ShardOptions};
-            let mut routes = vec![Vec::with_capacity(shards.len())];
-            for shard in shards {
-                match shard.options {
-                    ShardOptions::ManaOnly => {
-                        routes
-                            .iter_mut()
-                            .for_each(|route| route.push(ShardChoice::PayMana));
-                    }
-                    ShardOptions::LifeOnly => {
-                        routes
-                            .iter_mut()
-                            .for_each(|route| route.push(ShardChoice::PayLife));
-                    }
-                    ShardOptions::ManaOrLife => {
-                        let mut mana_routes = routes.clone();
-                        routes
-                            .iter_mut()
-                            .for_each(|route| route.push(ShardChoice::PayLife));
-                        mana_routes
-                            .iter_mut()
-                            .for_each(|route| route.push(ShardChoice::PayMana));
-                        routes.extend(mana_routes);
-                    }
-                }
-            }
-            routes
+            crate::types::game_state::PhyrexianShard::answers(shards)
                 .into_iter()
                 .map(|choices| {
                     candidate(
@@ -5978,12 +5952,20 @@ pub(super) fn suspend_payment_candidates_are_exhaustive(
     }
 }
 
+/// The selections from `cards` that [`candidate_actions`] offers for `sizes`.
+pub(crate) fn card_selections(
+    cards: &[ObjectId],
+    sizes: impl IntoIterator<Item = usize>,
+) -> Vec<Vec<ObjectId>> {
+    bounded_combinations_for_sizes(cards, sizes, SELECTION_POOL_CAP, SELECTION_CANDIDATE_CAP)
+}
+
 fn bounded_select_card_candidates(
     player: PlayerId,
     cards: &[crate::types::identifiers::ObjectId],
     sizes: impl IntoIterator<Item = usize>,
 ) -> Vec<CandidateAction> {
-    bounded_combinations_for_sizes(cards, sizes, SELECTION_POOL_CAP, SELECTION_CANDIDATE_CAP)
+    card_selections(cards, sizes)
         .into_iter()
         .map(|combo| {
             candidate(

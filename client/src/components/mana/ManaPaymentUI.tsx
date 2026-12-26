@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
+  GameAction,
   ManaSourceSelection,
   ManaType,
   PhyrexianShard,
@@ -10,6 +11,7 @@ import type {
 } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   abilityCostToManaShards,
@@ -21,6 +23,7 @@ import { useIsNarrowViewport } from "../modal/DialogHost.tsx";
 import { DialogShell, PeekTab } from "../modal/DialogShell.tsx";
 import { useOptionalDialogPeek } from "../modal/dialogPeekContext.ts";
 import { useDialogSurface } from "../modal/dialogSurface.ts";
+import { LastLifeWarning } from "../modal/LastLifeWarning.tsx";
 import { PromptActions, PromptStrip, PromptTitle } from "../modal/PromptStrip.tsx";
 import { ManaBadge } from "./ManaBadge.tsx";
 import { ManaSymbol } from "./ManaSymbol.tsx";
@@ -314,18 +317,18 @@ export function ManaPaymentUI() {
     [],
   );
 
-  const handlePay = useCallback(() => {
-    if (isPhyrexianPayment) {
-      // CR 107.4f + CR 601.2f: Submit the per-shard choices in shard order.
-      const choices: ShardChoice[] = phyrexianShards.map((shard) => {
-        const picked = phyrexianChoices.get(shard.shard_index) ?? "mana";
-        return picked === "life" ? { type: "PayLife" } : { type: "PayMana" };
-      });
-      dispatch({ type: "SubmitPhyrexianChoices", data: { choices } });
-      return;
-    }
-    dispatch({ type: "PassPriority" });
-  }, [dispatch, isPhyrexianPayment, phyrexianChoices, phyrexianShards]);
+  // CR 107.4f + CR 601.2f: Submit the per-shard choices in shard order.
+  const payment = useMemo<GameAction>(() => {
+    if (!isPhyrexianPayment) return { type: "PassPriority" };
+    const choices: ShardChoice[] = phyrexianShards.map((shard) => {
+      const picked = phyrexianChoices.get(shard.shard_index) ?? "mana";
+      return picked === "life" ? { type: "PayLife" } : { type: "PayMana" };
+    });
+    return { type: "SubmitPhyrexianChoices", data: { choices } };
+  }, [isPhyrexianPayment, phyrexianChoices, phyrexianShards]);
+  const handlePay = useCallback(() => dispatch(payment), [dispatch, payment]);
+  const warning = useLastLifeWarning()(payment);
+  const warningId = useId();
 
   const handleCancel = useCallback(() => {
     void cancelDispatch({ type: "CancelCast" });
@@ -649,9 +652,14 @@ export function ManaPaymentUI() {
         )}
       </div>
 
+      <div className="mb-3 text-center empty:hidden" aria-live="polite">
+        <LastLifeWarning id={warningId} text={warning} />
+      </div>
+
       {/* Confirm / Cancel buttons */}
       <PromptActions>
         <button
+          aria-describedby={warning ? warningId : undefined}
           onClick={handlePay}
           className={gameButtonClass({ tone: "emerald", size: "md" })}
         >

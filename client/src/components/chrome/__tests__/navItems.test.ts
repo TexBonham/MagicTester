@@ -47,4 +47,8 @@ describe("activeNavKey", () => {
     expect(navItems[navItems.length - 1]?.key).toBe("tournament");
     expect(activeNavKey("/tournament/ABC123", navItems)).toBe("tournament");
   });
+
+  it("lights Play for Bot Testing, as for Solo Practice", () => {
+    expect(activeNavKey("/bots")).toBe("play");
+  });
 });

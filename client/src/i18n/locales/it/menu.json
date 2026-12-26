@@ -39,6 +39,10 @@
       "title": "Allenamento in solitaria",
       "description": "Gioca con il tuo mazzo Commander contro da uno a tre avversari che giocano solo terre."
     },
+    "bots": {
+      "title": "Test con bot",
+      "description": "Fai giocare il tuo mazzo a un bot centinaia di volte e guarda come vince."
+    },
     "online": {
       "title": "Gioca online",
       "description": "Ospita una stanza, unisciti tramite codice o riconnettiti al multigiocatore."

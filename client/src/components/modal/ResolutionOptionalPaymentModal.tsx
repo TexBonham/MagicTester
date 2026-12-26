@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { GameAction, WaitingFor } from "../../adapter/types.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { formatAbilityCost } from "../../viewmodel/costLabel.ts";
 import { ChoiceModal } from "./ChoiceModal.tsx";
 
@@ -21,6 +22,7 @@ export function ResolutionOptionalPaymentModalContent({
   dispatch,
 }: Props) {
   const { t } = useTranslation("game");
+  const lastLifeWarning = useLastLifeWarning();
   if (!canActForWaitingState) return null;
 
   return (
@@ -33,6 +35,10 @@ export function ResolutionOptionalPaymentModalContent({
           id: `pay:${option.index}`,
           label: t("resolutionOptionalPayment.pay", {
             cost: formatAbilityCost(option.cost),
+          }),
+          warning: lastLifeWarning({
+            type: "ChooseResolutionOptionalPaymentBranch",
+            data: { choice: { type: "Pay", data: { index: option.index } } },
           }),
         })),
       ]}

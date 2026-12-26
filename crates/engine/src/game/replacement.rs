@@ -20723,7 +20723,7 @@ pub fn proposed_draw_survives_replacement(state: &GameState, event: &ProposedEve
     })
 }
 
-fn replacement_definition_for_id(
+pub(super) fn replacement_definition_for_id(
     state: &GameState,
     rid: ReplacementId,
 ) -> Option<&ReplacementDefinition> {

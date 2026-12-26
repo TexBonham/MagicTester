@@ -1,9 +1,10 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
-import { memo, useRef } from "react";
+import { memo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
-import type { CompanionInfo } from "../../adapter/types.ts";
+import type { CompanionInfo, GameAction } from "../../adapter/types.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
@@ -11,11 +12,15 @@ import { useCardCarry } from "../../animation/cardCarry.ts";
 import { CardCarrySurface } from "../animation/CardCarrySurface.tsx";
 import { useFanCardLayer } from "./handFanPresentation.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
+import { ChoiceModal } from "../modal/ChoiceModal.tsx";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { dispatchAction, dispatchActionWithOutcome } from "../../game/dispatch.ts";
 import { decideCardRelease } from "../../game/cardGesture/release.ts";
 import type { ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
+
+const TO_HAND: GameAction = { type: "CompanionToHand" };
 
 interface CompanionFanCardProps {
   companion: CompanionInfo;
@@ -44,6 +49,7 @@ interface CompanionFanCardProps {
 // Both its click and flick-up dispatch the GLOBAL `CompanionToHand` special
 // action — its {3} activation cost is not the card's printed cost — and only
 // when that action is legal (`canActivate`); otherwise the gesture is a no-op.
+// Where its payment takes the last life (`useLastLifeWarning`), both ask first.
 const CompanionFanCard = memo(function CompanionFanCard({
   companion,
   canActivate,
@@ -57,8 +63,12 @@ const CompanionFanCard = memo(function CompanionFanCard({
   slimBar,
   expanded,
 }: CompanionFanCardProps) {
-  const { t } = useTranslation("game");
+  const { t } = useTranslation(["game", "common"]);
   const cardName = companion.card.card.name;
+  const warning = useLastLifeWarning()(TO_HAND);
+  const [asking, setAsking] = useState(false);
+  // The question goes with its reason, and doesn't come back by itself with the next one.
+  if (asking && !warning) setAsking(false);
   const { src, rungs, advanceFailedSource, ownerFace } = useCardImage(cardName, {
     size: "normal",
     // The hook admits an owner printing only with the face's Oracle id, so the
@@ -70,7 +80,8 @@ const CompanionFanCard = memo(function CompanionFanCard({
   // gesture now covers both, so a successful drag cannot activate twice (the
   // synthetic click is swallowed) and a short/sideways drag sends nothing.
   const activate = () => {
-    void dispatchAction({ type: "CompanionToHand" });
+    if (warning) setAsking(true);
+    else void dispatchAction(TO_HAND);
   };
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
   const { rose: refusalRose, nudge, roseShadow } = useUnplayableNudge();
@@ -92,12 +103,34 @@ const CompanionFanCard = memo(function CompanionFanCard({
       eligible: canActivate,
       disabled: interactionDisabled,
     }),
-    commitPlay: () => dispatchActionWithOutcome({ type: "CompanionToHand" }),
+    commitPlay: async () => {
+      if (!warning) return dispatchActionWithOutcome(TO_HAND);
+      setAsking(true);
+      return null;
+    },
   });
   const roseEdge = gesture.refusing || (!canActivate && (gesture.armed || refusalRose));
   const layer = useFanCardLayer(gesture, { position: zIndex, slimBar, expanded, instantHover: !slimBar });
 
   return (
+    <>
+    {/* Over the page: the fan moves and turns what stands in it. */}
+    {asking && warning && createPortal(
+      <ChoiceModal
+        title={cardName}
+        trapFocus
+        options={[
+          { id: "pay", label: t("actionButton.companionToHand"), warning },
+          { id: "cancel", label: t("common:actions.cancel") },
+        ]}
+        onChoose={(id) => {
+          setAsking(false);
+          if (id === "pay") void dispatchAction(TO_HAND);
+        }}
+        onClose={() => setAsking(false)}
+      />,
+      document.body,
+    )}
     <motion.div
       ref={gesture.scope}
       data-companion-fan-card
@@ -161,6 +194,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
       )}
       </CardCarrySurface>
     </motion.div>
+    </>
   );
 });
 

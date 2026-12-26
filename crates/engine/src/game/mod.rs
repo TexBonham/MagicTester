@@ -95,6 +95,7 @@ pub mod interaction;
 #[path = "haunt_tests.rs"]
 mod haunt_tests;
 pub mod keywords;
+pub mod last_life;
 pub mod layers;
 pub mod ledger;
 pub(crate) mod legend_scope;

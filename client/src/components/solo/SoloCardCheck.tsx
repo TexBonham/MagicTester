@@ -29,26 +29,43 @@ export function SoloCardCheck({ check, deckName, onEditDeck }: SoloCardCheckProp
         <>
           {check.unknownCards.length > 0 && (
             <SoloNotice>
-              <p>{t("solo.cardCheck.unknown", { count: check.unknownCards.length })}</p>
-              <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-y-auto font-semibold break-words" tabIndex={0}>
-                {check.unknownCards.map((name) => (
-                  <li key={name}>{name}</li>
-                ))}
-              </ul>
-              {/* The deck list drops an imported deck with an unknown card, and its edit button with it. */}
-              <button
-                type="button"
-                onClick={onEditDeck}
-                className={menuButtonClass({ tone: "amber", size: "xs", className: "mt-3 w-full text-center" })}
-              >
-                {t("gameSetup.deckPreview.editDeck", { name: deckName })}
-              </button>
+              <UnknownCards names={check.unknownCards} deckName={deckName} onEditDeck={onEditDeck} />
             </SoloNotice>
           )}
           {check.unsupportedCards.length > 0 && <UnsupportedCards cards={check.unsupportedCards} />}
         </>
       );
   }
+}
+
+interface UnknownCardsProps {
+  names: readonly string[];
+  deckName: string;
+  onEditDeck: () => void;
+}
+
+/** The names that no card has, and the way to the deck to correct them. */
+export function UnknownCards({ names, deckName, onEditDeck }: UnknownCardsProps) {
+  const { t } = useTranslation("game");
+
+  return (
+    <>
+      <p>{t("solo.cardCheck.unknown", { count: names.length })}</p>
+      <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-y-auto font-semibold break-words" tabIndex={0}>
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+      {/* The deck list drops an imported deck with an unknown card, and its edit button with it. */}
+      <button
+        type="button"
+        onClick={onEditDeck}
+        className={menuButtonClass({ tone: "amber", size: "xs", className: "mt-3 w-full text-center" })}
+      >
+        {t("gameSetup.deckPreview.editDeck", { name: deckName })}
+      </button>
+    </>
+  );
 }
 
 function UnsupportedCards({ cards }: { cards: UnsupportedCard[] }) {

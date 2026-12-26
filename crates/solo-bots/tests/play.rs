@@ -17,25 +17,34 @@ use std::sync::OnceLock;
 use common::{deck, lands, settings, Cards};
 use engine::database::ComboTable;
 use engine::game::deck_loading::PlayerDeckList;
+use engine::game::game_object::GameObject;
 use engine::game::replay::ReplayPlayer;
 use engine::types::card_printing::{CardPrinting, DeckPrinting, DeckSection};
+use engine::types::card_type::CoreType;
 use engine::types::events::LossReason;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
+use engine::types::zones::Zone;
 use phase_ai::auto_play::AiActionResult;
 use solo_bots::play::{GameTable, ACTION_CAP};
-use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT};
+use solo_bots::report::{
+    CardFate, DeckCards, Ending, Fate, GameRecord, RunSettings, SettingsProblem, MAX_GAMES,
+    TURN_LIMIT,
+};
 
 const HOUND: &str = "Isamaru, Hound of Konda";
-const CARDS: [&str; 5] = [
+const CARDS: [&str; 8] = [
     HOUND,
     "Savannah Lions",
     "Serra Angel",
     "Wrath of God",
+    "Counterspell",
     "Plains",
+    "Branchloft Pathway",
+    "Boulderloft Pathway",
 ];
 
 fn cards() -> &'static Cards {
@@ -91,13 +100,22 @@ fn play_watched(
         .expect("nobody cancels it")
 }
 
+/// The game, and the state after each of its actions.
+fn play_through(settings: &RunSettings, number: u32) -> (GameRecord, Vec<GameState>) {
+    let mut states = Vec::new();
+    let record = play_watched(settings, number, ACTION_CAP, &mut |done| {
+        states.push(done.state.clone());
+    });
+    (record, states)
+}
+
 /// The game, and the state it ended with.
 fn play_to_the_end(settings: &RunSettings, number: u32) -> (GameRecord, GameState) {
-    let mut end = None;
-    let record = play_watched(settings, number, ACTION_CAP, &mut |done| {
-        end = Some(done.state.clone());
-    });
-    (record, end.expect("a game has at least one action"))
+    let (record, mut states) = play_through(settings, number);
+    (
+        record,
+        states.pop().expect("a game has at least one action"),
+    )
 }
 
 fn replay(settings: &RunSettings, number: u32) -> ReplayLog {
@@ -315,6 +333,85 @@ fn a_game_stops_after_the_twentieth_own_turn() {
     assert_same_end(&watched, &played);
 }
 
+/// The opponent answers the first spell that the deck casts once its second turn is over.
+#[test]
+fn a_counterspell_event_stops_a_spell_of_the_deck() {
+    let mut settings = settings(hounds(), [lands(99)]);
+    settings.deck_list.scheduled_events = vec![ScheduledEventRequest {
+        timing: EventTiming::InResponse,
+        ..event(2, "Counterspell")
+    }];
+    let (record, states) = play_through(&settings, 3);
+    let end = states.last().expect("a game");
+    let EventStage::Played {
+        caster: PlayerId(1),
+        answers: Some(spell),
+        turn: 3..,
+        ..
+    } = end.scheduled_events[0].stage
+    else {
+        panic!("it answers a spell: {:?}", end.scheduled_events[0].stage);
+    };
+    let countered = &end.objects[&spell];
+    assert_eq!(countered.owner, PlayerId(0));
+    assert_eq!(countered.zone, Zone::Graveyard);
+    let enters = |state: &GameState| state.battlefield.contains(&spell);
+    assert!(
+        !states.iter().any(enters),
+        "{} never enters",
+        countered.name
+    );
+    // For the deck it is a card that was played.
+    let played = |card: &CardFate| {
+        card.card == countered.name && matches!(card.fate, Fate::Played { turn: 3.. })
+    };
+    assert!(record.cards.iter().any(played), "{record:?}");
+    assert_same_end(&watched_end(&settings, 3), end);
+}
+
+/// With three opponents an event still comes once, after the deck's own turns.
+#[test]
+fn one_of_three_opponents_plays_an_event() {
+    let mut settings = settings(hounds(), [lands(60), lands(60), lands(60)]);
+    settings.deck_list.scheduled_events = vec![event(3, "Wrath of God")];
+    let (record, states) = play_through(&settings, 2);
+    let is_played =
+        |state: &GameState| matches!(state.scheduled_events[0].stage, EventStage::Played { .. });
+    let creatures = |state: &GameState| {
+        let is_creature = |id| {
+            state.objects[id]
+                .card_types
+                .core_types
+                .contains(&CoreType::Creature)
+        };
+        state
+            .battlefield
+            .iter()
+            .filter(|id| is_creature(id))
+            .count()
+    };
+    let when = states.iter().position(is_played).expect("it is played");
+    assert_eq!(states[when].players[0].turns_taken, 3);
+    assert_ne!(states[when].active_player, PlayerId(0));
+    assert!(
+        creatures(&states[when - 1]) > 0,
+        "it has something to destroy"
+    );
+    let resolved = states[when..].iter().find(|state| state.stack.is_empty());
+    assert_eq!(resolved.map(creatures), Some(0));
+    let end = states.last().expect("a game");
+    let is_wrath = |object: &GameObject| object.name == "Wrath of God";
+    assert_eq!(
+        end.objects
+            .iter()
+            .filter(|(_, object)| is_wrath(object))
+            .count(),
+        1
+    );
+    assert!(record.own_turns > 3, "the game goes on: {record:?}");
+    assert_same_end(&watched_end(&settings, 2), end);
+}
+
 /// The turn after its twentieth belongs to it, and the deck's next one doesn't. The
 /// opponent runs out of cards: 7 in hand, and one for each of its turns but the first
 /// if it starts.
@@ -461,6 +558,40 @@ fn a_cancelled_game_goes_no_further() {
 
     assert_eq!(table.play(&settings, 3, &cancel), None);
     assert_eq!(table.play(&settings, 3, &AtomicBool::new(false)), ordinary);
+}
+
+#[test]
+fn a_deck_is_known_by_the_names_of_its_front_faces() {
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let player = PlayerDeckList {
+        commander: names(&["isamaru, hound of konda"]),
+        main_deck: names(&[
+            "Plains",
+            "Boulderloft Pathway",
+            "Branchloft Pathway // Boulderloft Pathway",
+            "Plains",
+            "Branchloft Pathway",
+            "Not a card",
+        ]),
+        companion: names(&["Serra Angel"]),
+        ..Default::default()
+    };
+    assert_eq!(
+        cards().table.deck_cards(&settings(player, [lands(60)])),
+        DeckCards {
+            commanders: names(&[HOUND]),
+            cards: names(&[
+                "Branchloft Pathway",
+                "Branchloft Pathway",
+                "Branchloft Pathway",
+                HOUND,
+                "Not a card",
+                "Plains",
+                "Plains",
+                "Serra Angel",
+            ]),
+        }
+    );
 }
 
 #[test]

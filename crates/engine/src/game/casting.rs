@@ -2386,7 +2386,7 @@ pub(in crate::game) fn priority_play_land_announcements(
 }
 
 /// Whether `player` holds priority and may play `object_id` as a land now.
-pub(in crate::game) fn can_play_land_now(
+pub fn can_play_land_now(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
@@ -4062,15 +4062,14 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
             .count(),
         _ => 0,
     };
-    if choices.len() != phyrexian_count
-        || choices
-            .iter()
-            .filter(|choice| matches!(choice, crate::types::game_state::ShardChoice::PayLife))
-            .count()
-            > permissions.max_life as usize
-    {
+    let life_payments = choices
+        .iter()
+        .filter(|choice| matches!(choice, crate::types::game_state::ShardChoice::PayLife))
+        .count();
+    if choices.len() != phyrexian_count || life_payments > permissions.max_life as usize {
         return false;
     }
+    let life = 2 * life_payments as u32;
 
     // CR 601.2h: Preview only the mana actually required by this route.
     // PayLife shards must not consume an untapped producer, while PayMana
@@ -4104,6 +4103,11 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
     // settles before the spend, as the affordability preview does;
     // choice-owing bonuses are not counted here.
     super::triggers::settle_echo_bonuses_for_preview(&mut preview, &preview_events);
+    // CR 119.4: the life is paid after the mana, whose lands may have cost some of it.
+    // `max_life` has said whether life may be paid at all.
+    if !super::life_costs::can_pay_life_cost(&preview, player, life) {
+        return false;
+    }
     let hand_demand = mana_payment::compute_hand_color_demand(&preview, player, spell_object);
     let mut pool = preview
         .players
@@ -28490,10 +28494,18 @@ fn takes_the_last_life(
         )
 }
 
-/// CR 704.5a: whether `player` can pay for the spell `object_id` only with the last life,
-/// for {X} = 0. A player may do that; a bot shouldn't.
+/// CR 704.5a: whether `player` can pay for the spell `object_id` only with the last life, be it
+/// for its mana or for a Phyrexian pip, for {X} = 0. A player may do that; a bot shouldn't.
 pub fn cast_takes_the_last_life(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
-    if !super::mana_sources::life_is_short_for_mana(state, player) {
+    let is_short = |cost: &ManaCost| {
+        casting_costs::life_is_short_for(
+            state,
+            player,
+            casting_costs::life_in_mana_cost(state, player, cost),
+        )
+    };
+    let printed = state.objects.get(&object_id).map(|spell| &spell.mana_cost);
+    if !printed.is_some_and(is_short) {
         return false;
     }
     castable_spell_verdict_with_probe(state, player, object_id, None).is_some_and(|verdict| {
@@ -28501,7 +28513,15 @@ pub fn cast_takes_the_last_life(state: &GameState, player: PlayerId, object_id: 
             let mut cost = cost.clone();
             cost.concretize_x(0);
             let board = verdict.payment_state.as_ref().unwrap_or(state);
-            takes_the_last_life(board, player, object_id, &cost, None)
+            let can_be_paid = |life| {
+                let resumable = PausedManaPayment::Resumable;
+                auto_tap_probe(board, player, object_id, &cost, None, resumable, life)
+            };
+            is_short(&cost)
+                && !casting_costs::holding_back_the_last_life(|| {
+                    can_be_paid(casting_costs::LifeForMana::SpareTheLast)
+                })
+                && can_be_paid(casting_costs::LifeForMana::TheLastIfNeeded)
         })
     })
 }
@@ -28786,12 +28806,13 @@ pub(crate) fn has_manual_mana_ability_for_spell_payment(
 
 /// CR 601.2g-h + CR 605.3a: Whether the caster can pay a residual mana cost by
 /// activating mana abilities the Auto payer can't (choice-bearing or non-tap
-/// ones, or the exact filter-land route).
+/// ones, or the exact filter-land route) or doesn't, because they take the last
+/// life (CR 704.5a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ManualPaymentRoute {
-    /// The castability planner finds such a payment: the exact filter-land
-    /// witness, or a choice-bearing mana ability with activatable mana that
-    /// covers the residual cost.
+    /// The castability planner finds such a payment: one with the last life, the
+    /// exact filter-land witness, or a choice-bearing mana ability with
+    /// activatable mana that covers the residual cost.
     Feasible,
     /// It finds none.
     Infeasible,
@@ -29507,9 +29528,9 @@ fn spell_cost_residual_after_pool(
 /// CR 117.1d + CR 601.2g + CR 605.3a: The manual leg of the castability
 /// feasibility gate: whether `cost` can be paid once the caster activates mana
 /// abilities the Auto payer can't (a choice-bearing or non-tap mana ability,
-/// or the exact producer -> filter-land route). It never asks whether the Auto
-/// payer alone would finish; [`can_feasibly_pay_mana_cost_without_x_with_probe`]
-/// tries that first.
+/// or the exact producer -> filter-land route), or doesn't, because they take the
+/// last life (CR 704.5a). It never asks whether the Auto payer alone would finish;
+/// [`can_feasibly_pay_mana_cost_without_x_with_probe`] tries that first.
 fn manual_mana_payment_route(
     state: &GameState,
     player: PlayerId,
@@ -31310,6 +31331,9 @@ pub(crate) fn can_pay_special_action_mana_cost_after_auto_tap(
 /// (effect-resolution costs and special-action costs). Auto-taps sources,
 /// validates affordability, and executes the spend with the given payment
 /// context so restriction gating routes through the correct rules category.
+///
+/// CR 704.5a: no payment window comes with it, so it takes the last life if it must, and
+/// only then: `super::last_life` tells the player so by the same question.
 fn pay_non_cast_mana_cost(
     state: &mut GameState,
     player: PlayerId,
@@ -31320,7 +31344,48 @@ fn pay_non_cast_mana_cost(
     events: &mut Vec<GameEvent>,
 ) -> Result<ManaCostPayment<()>, EngineError> {
     super::layers::flush_layers(state);
+    let paused = match resume {
+        Some(_) => PausedManaPayment::Resumable,
+        None => PausedManaPayment::Unresumable,
+    };
+    let spares_the_last_life =
+        casting_costs::life_is_short_for(
+            state,
+            player,
+            casting_costs::life_in_mana_cost(state, player, cost),
+        ) && casting_costs::holding_back_the_last_life(|| match (ctx, source_id) {
+            (PaymentContext::SpecialAction(action), _) => {
+                can_pay_special_action_mana_cost_after_auto_tap(
+                    state, player, source_id, cost, action, paused,
+                )
+            }
+            (_, source_id) => can_pay_effect_mana_cost_after_auto_tap(
+                state,
+                player,
+                source_id.unwrap_or(ObjectId(0)),
+                cost,
+                paused,
+            ),
+        });
+    if spares_the_last_life {
+        casting_costs::holding_back_the_last_life(|| {
+            pay_non_cast_mana_cost_now(state, player, source_id, cost, ctx, resume, events)
+        })
+    } else {
+        pay_non_cast_mana_cost_now(state, player, source_id, cost, ctx, resume, events)
+    }
+}
 
+/// [`pay_non_cast_mana_cost`] on flushed layers, once it is decided about the last life.
+fn pay_non_cast_mana_cost_now(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+    cost: &crate::types::mana::ManaCost,
+    ctx: PaymentContext<'_>,
+    resume: Option<&ManaAbilityResume>,
+    events: &mut Vec<GameEvent>,
+) -> Result<ManaCostPayment<()>, EngineError> {
     let events_before = events.len();
     super::casting_costs::auto_tap_mana_sources_with_context_and_resume(
         state,
@@ -34541,11 +34606,9 @@ fn find_pay_life_cost(
     source_id: ObjectId,
 ) -> Option<u32> {
     match cost {
-        AbilityCost::PayLife { amount } => {
-            let resolved =
-                super::quantity::resolve_quantity(state, amount, player, source_id).max(0) as u32;
-            Some(resolved)
-        }
+        AbilityCost::PayLife { amount } => Some(super::life_costs::life_cost_amount(
+            state, amount, player, source_id,
+        )),
         AbilityCost::Composite { costs } => costs
             .iter()
             .find_map(|c| find_pay_life_cost(c, state, player, source_id)),
@@ -45286,6 +45349,31 @@ fn suspend_descriptor_count(
             )
         })
         .then_some(count)
+}
+
+/// CR 116.2f: the abilities by which `source_id` is suspended from a hand.
+pub(super) fn suspend_ability_indices(state: &GameState, source_id: ObjectId) -> Vec<usize> {
+    let source = state.objects.get(&source_id);
+    if source.is_none_or(|object| object.zone != Zone::Hand) {
+        return Vec::new();
+    }
+    activated_ability_definitions(state, source_id)
+        .into_iter()
+        .filter(|(_, ability)| is_suspend_special_action(source, ability))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// What the activated ability `index` of `source_id` costs.
+pub(super) fn activated_cost(
+    state: &GameState,
+    source_id: ObjectId,
+    index: usize,
+) -> Option<AbilityCost> {
+    activated_ability_definitions(state, source_id)
+        .into_iter()
+        .find(|(candidate, _)| *candidate == index)
+        .and_then(|(_, ability)| ability.cost.clone())
 }
 
 fn is_suspend_special_action(source: Option<&GameObject>, ability: &AbilityDefinition) -> bool {

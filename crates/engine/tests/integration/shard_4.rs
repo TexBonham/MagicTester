@@ -288,6 +288,7 @@ mod lady_loki_agent_of_chaos;
 mod laezel_acrobatics_tracked_set_double_exile;
 mod land_equilibrium_forced_sacrifice;
 mod landing_zone_this_way_quantity;
+mod last_life_questions;
 mod last_night_together_restricted_combat;
 mod lasting_cast_from_hand_permission;
 mod lasting_play_from_exile_permission;

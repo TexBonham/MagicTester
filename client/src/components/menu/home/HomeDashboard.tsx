@@ -12,6 +12,7 @@ import { ManaSymbol } from "../../mana/ManaSymbol";
 import { useCardImage } from "../../../hooks/useCardImage";
 import { useResumables } from "../../../hooks/useResumables";
 import { useCardDataStore } from "../../../stores/cardDataStore";
+import { fetchBotLab } from "../../../services/botRuns";
 import { evaluateDeckCompatibility } from "../../../services/deckCompatibility";
 import {
   getDeckCardCount,
@@ -31,9 +32,12 @@ interface ActionDef {
   descKey: ParseKeys<"menu">;
   gated: boolean;
 }
+/** The entry that needs the program on the player's own computer, which plays the bot games. */
+const BOTS_KEY = "bots";
 const ACTIONS: ActionDef[] = [
   { key: "setup", to: "/setup", tone: "arcane", icon: "play", motif: "swords", titleKey: "home.setup.title", descKey: "home.setup.description", gated: true },
   { key: "solo", to: "/setup?solo=1", tone: "arcane", icon: "decks", motif: "pack", titleKey: "home.solo.title", descKey: "home.solo.description", gated: true },
+  { key: BOTS_KEY, to: "/bots", tone: "arcane", icon: "metagame", motif: "network", titleKey: "home.bots.title", descKey: "home.bots.description", gated: true },
   { key: "online", to: "/multiplayer", tone: "jade", icon: "online", motif: "network", titleKey: "home.online.title", descKey: "home.online.description", gated: true },
   { key: "draft", to: "/draft", tone: "ember", icon: "draft", motif: "pack", titleKey: "home.draft.title", descKey: "home.draft.description", gated: false },
 ];
@@ -337,6 +341,16 @@ export function HomeDashboard() {
   const { t } = useTranslation("menu");
   const cardStatus = useCardDataStore((s) => s.status);
   const cardsPending = cardStatus !== "ready" && cardStatus !== "error";
+  const [hasBots, setHasBots] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBotLab().then((lab) => {
+      if (!cancelled) setHasBots(lab !== null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Left-aligned wordmark masthead at the grid's left edge. The wordmark carries
   // the name without re-stating the sigil the rail already owns, so the brand
@@ -358,8 +372,9 @@ export function HomeDashboard() {
     <MenuShell header={masthead} layout="stacked">
       <div className="flex w-full flex-col gap-4">
         <ResumeHero />
-        <div className="grid grid-cols-1 gap-4 min-[680px]:grid-cols-2 min-[1280px]:grid-cols-4">
-          {ACTIONS.map((a) => (
+        {/* One row where there is room for it, with four tiles or five. */}
+        <div className={`grid grid-cols-1 gap-4 min-[680px]:grid-cols-2 ${hasBots ? "min-[1280px]:grid-cols-5" : "min-[1280px]:grid-cols-4"}`}>
+          {ACTIONS.filter((a) => a.key !== BOTS_KEY || hasBots).map((a) => (
             <CardActionButton key={a.key} action={a} disabled={a.gated && cardsPending} />
           ))}
         </div>

@@ -5,7 +5,16 @@
     "chooseFile": "Choisir un fichier de replay",
     "loading": "Chargement du replay…",
     "errorGeneric": "Impossible de charger ce fichier de replay.",
-    "backToMenu": "Retour au menu"
+    "backToMenu": "Retour au menu",
+    "backToResults": "Retour aux résultats",
+    "log": "Journal",
+    "game": "Partie {{number}}",
+    "playingAgain": "Le bot rejoue la partie {{number}}. Cela peut prendre un moment.",
+    "playFailed": "La partie n'a pas pu être rejouée.",
+    "otherBuild": "Cette partie a été jouée par une autre version du programme et ne peut donc pas être regardée.",
+    "noSuchGame": "Ce test n'a pas de partie {{number}} terminée.",
+    "tryAgain": "Réessayer",
+    "wentDifferently": "Rejouée, cette partie s'est déroulée autrement."
   },
   "controls": {
     "play": "Lecture",
@@ -15,7 +24,11 @@
     "actionOf": "Action {{current}} / {{total}}",
     "speed": "Vitesse",
     "speedValue": "{{value}}x",
-    "seekError": "Impossible de reconstruire ce point du replay : {{message}}"
+    "seekError": "Impossible de reconstruire ce point du replay : {{message}}",
+    "label": "Replay",
+    "previousTurn": "Tour précédent",
+    "nextTurn": "Tour suivant",
+    "working": "Un instant…"
   },
   "export": {
     "button": "Exporter le replay",

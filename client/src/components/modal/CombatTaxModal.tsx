@@ -3,10 +3,12 @@ import { useTranslation } from "react-i18next";
 import type { ManaCost, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
 import { DialogShell } from "./DialogShell.tsx";
+import { LastLifeWarning } from "./LastLifeWarning.tsx";
 
 type CombatTaxPayment = Extract<WaitingFor, { type: "CombatTaxPayment" }>;
 
@@ -37,6 +39,7 @@ function CombatTaxContent({ data }: { data: CombatTaxPayment["data"] }) {
   const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
   const objects = useGameStore((s) => s.gameState?.objects);
+  const lastLifeWarning = useLastLifeWarning();
 
   const isAttacking = data.context.type === "Attacking";
   const title = isAttacking
@@ -94,6 +97,9 @@ function CombatTaxContent({ data }: { data: CombatTaxPayment["data"] }) {
           <span className="ml-2">
             <ManaCostSymbols cost={data.total_cost} />
           </span>
+          <LastLifeWarning
+            text={lastLifeWarning({ type: "PayCombatTax", data: { accept: true } })}
+          />
         </button>
         <button
           onClick={() =>

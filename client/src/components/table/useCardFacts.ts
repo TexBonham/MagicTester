@@ -6,6 +6,7 @@ import { useHandPlay } from "../../game/board/useHandPlay.ts";
 import { useDisplayStack, type DisplayStackEntry } from "../../game/decision/useDisplayStack.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { buildGrantedKeywordSources, buildPTSources, formatPTDelta } from "../../viewmodel/attribution.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
@@ -103,7 +104,9 @@ function useHandFacts(card: GameObject | null): string[] {
   const viewer = usePerspectivePlayerId();
   const hand = useHandPlay();
   const commander = useCommanderPlay(viewer);
-  if (!card || card.owner !== viewer) return [];
+  const watching = useSpectatorMode();
+  // Who only watches a game plays nothing, now or later.
+  if (!card || card.owner !== viewer || watching) return [];
   const isHeld = card.zone === "Hand", waits = card.zone === "Command" && card.is_commander === true;
   if (!isHeld && !waits) return [];
   return (waits ? commander : hand).playable(card.id) ? [] : [t("solo.table.facts.notNow")];

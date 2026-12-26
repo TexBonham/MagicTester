@@ -20,7 +20,7 @@ use tower_http::services::ServeDir;
 const HEALTH_PATH: &str = "/solo/health";
 const HEALTH_BODY: &str = "solo-lab";
 /// The app's build names itself in this file (`buildManifest` in `client/vite.config.ts`).
-const BUILD_FILE: &str = "build.json";
+pub const BUILD_FILE: &str = "build.json";
 /// A server on this computer answers at once; anything slower is not ours.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 

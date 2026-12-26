@@ -329,13 +329,16 @@ function offlineShellMarker(buildHash: string): Plugin {
   };
 }
 
-/** `/build.json`: the deployed build's identity, fetched network-only by the Discord-link version gate. */
-function buildManifest(buildHash: string): Plugin {
+/**
+ * `/build.json`: the deployed build's identity, fetched network-only by the Discord-link version gate. `solo-lab` also
+ * reads it, for the card data that this bundle loads.
+ */
+function buildManifest(buildHash: string, cards: string): Plugin {
   return {
     name: "build-manifest",
     apply: "build",
     generateBundle() {
-      this.emitFile({ type: "asset", fileName: "build.json", source: JSON.stringify({ build: buildHash }) });
+      this.emitFile({ type: "asset", fileName: "build.json", source: JSON.stringify({ build: buildHash, cards }) });
     },
   };
 }
@@ -370,7 +373,7 @@ export default defineConfig(({ mode }) => {
     externalEngineWasm(),
     trimManaFont(),
     offlineShellMarker(buildHash),
-    buildManifest(buildHash),
+    buildManifest(buildHash, JSON.parse(define.__CARD_DATA_URL__) as string),
     react(),
     tailwindcss(),
     wasm(),

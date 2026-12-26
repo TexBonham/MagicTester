@@ -5,7 +5,16 @@
     "chooseFile": "选择回放文件",
     "loading": "正在加载回放…",
     "errorGeneric": "无法加载该回放文件。",
-    "backToMenu": "返回主菜单"
+    "backToMenu": "返回主菜单",
+    "backToResults": "返回结果",
+    "log": "日志",
+    "game": "第 {{number}} 局",
+    "playingAgain": "机器人正在重新进行第 {{number}} 局。这可能需要一点时间。",
+    "playFailed": "无法重新进行这一局。",
+    "otherBuild": "这一局由程序的另一个版本进行，因此无法观看。",
+    "noSuchGame": "这个测试没有已结束的第 {{number}} 局。",
+    "tryAgain": "重试",
+    "wentDifferently": "重新进行时，这一局的过程有所不同。"
   },
   "controls": {
     "play": "播放",
@@ -15,7 +24,11 @@
     "actionOf": "动作 {{current}} / {{total}}",
     "speed": "速度",
     "speedValue": "{{value}} 倍速",
-    "seekError": "无法重建回放中的这一位置：{{message}}"
+    "seekError": "无法重建回放中的这一位置：{{message}}",
+    "label": "回放",
+    "previousTurn": "上一回合",
+    "nextTurn": "下一回合",
+    "working": "请稍候…"
   },
   "export": {
     "button": "导出回放",

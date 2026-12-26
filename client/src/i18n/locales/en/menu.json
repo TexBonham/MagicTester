@@ -39,6 +39,10 @@
       "title": "Solo Practice",
       "description": "Play your Commander deck against one to three opponents who only play lands."
     },
+    "bots": {
+      "title": "Bot Testing",
+      "description": "Let a bot play your deck hundreds of times and see how it wins."
+    },
     "online": {
       "title": "Play Online",
       "description": "Host a room, join by code, or reconnect to multiplayer."

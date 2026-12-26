@@ -18,6 +18,7 @@ import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { useIsReplay } from "../../hooks/useIsReplay.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import {
@@ -123,7 +124,8 @@ export function ZoneViewer({
   // only permutes/hides what is shown. Graveyards alone are organized: exile can
   // hold cards face down for this viewer, whose place in a sort or presence in a
   // filter would tell what they are, and a library is shown in library order.
-  const canOrganize = zone === "graveyard";
+  const isReplay = useIsReplay();
+  const canOrganize = zone === "graveyard" && !isReplay;
   const graveyardSort = usePreferencesStore((s) => s.graveyardSort);
   const setGraveyardSort = usePreferencesStore((s) => s.setGraveyardSort);
   const cardIds = useMemo(() => cards.map((obj) => obj.id), [cards]);

@@ -39,6 +39,10 @@
       "title": "Solo-Training",
       "description": "Spiele dein Commander-Deck gegen ein bis drei Gegner, die nur Länder spielen."
     },
+    "bots": {
+      "title": "Bot-Test",
+      "description": "Lass einen Bot dein Deck hunderte Male spielen und sieh, wie es gewinnt."
+    },
     "online": {
       "title": "Online spielen",
       "description": "Hoste einen Raum, tritt per Code bei oder verbinde dich erneut mit dem Mehrspielermodus."

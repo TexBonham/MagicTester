@@ -33,9 +33,11 @@ import {
 
 interface TableViewProps {
   /** Where the page draws its prompts, for the decision box. */
-  prompts: ReactNode;
+  prompts?: ReactNode;
   /** The game menu, drawn in place, for the line of tools at the end of the decision box. */
-  menu: ReactNode;
+  menu?: ReactNode;
+  /** For a replay, in which there is nothing to decide: what moves it on, in the place of the decision box. */
+  replayControls?: ReactNode;
   onViewZone: ViewZone;
   /** The engine doesn't answer: nothing can be played, and only the menus take input. */
   connectionLost?: boolean;
@@ -52,7 +54,7 @@ const NO_ROWS: readonly RowContent[] = [];
  * pointed at, the decision, the stack and the log, always in the same place. GamePage draws it in place of the classic
  * board, never along with it.
  */
-export function TableView({ prompts, menu, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
+export function TableView({ prompts, menu, replayControls, onViewZone, connectionLost = false, bannerHeight = 0 }: TableViewProps) {
   const { t } = useTranslation("game");
   useClassicBoardAtRest();
   usePublishSeatNames();
@@ -94,8 +96,9 @@ export function TableView({ prompts, menu, onViewZone, connectionLost = false, b
           style={{ width: SIDE_WIDTH }}
         >
           <TablePreview density={sizes.density} />
+          {replayControls}
           <QuestionGuard>
-            <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />
+            {!replayControls && <DecisionBox prompts={prompts} menu={menu} connectionLost={connectionLost} />}
             <TableStack connectionLost={connectionLost} />
           </QuestionGuard>
           <TableLog />

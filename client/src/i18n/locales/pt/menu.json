@@ -39,6 +39,10 @@
       "title": "Treino solo",
       "description": "Jogue com seu deck de Commander contra um a três oponentes que só jogam terrenos."
     },
+    "bots": {
+      "title": "Teste com bot",
+      "description": "Deixe um bot jogar com seu deck centenas de vezes e veja como ele vence."
+    },
     "online": {
       "title": "Jogar Online",
       "description": "Hospede uma sala, entre por código ou reconecte-se ao multijogador."

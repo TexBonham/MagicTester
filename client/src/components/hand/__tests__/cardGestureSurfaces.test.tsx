@@ -1489,6 +1489,39 @@ describe("companion surface", () => {
     expect(adapter.submitAction).not.toHaveBeenCalled();
   });
 
+  const lastLifeAnswers = (named: GameAction[]) => act(() => useGameStore.setState((s) => ({
+    gameState: { ...s.gameState!, derived: { ...s.gameState!.derived, last_life_answers: named } },
+  })));
+
+  it("does not ask again by itself when the warning goes and comes back", () => {
+    const card = setup();
+    lastLifeAnswers([{ type: "CompanionToHand" }]);
+    fireEvent.click(card, { detail: 1 });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    lastLifeAnswers([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    lastLifeAnswers([{ type: "CompanionToHand" }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["click", "flick"])("asks before a %s that takes the last life", async (how) => {
+    const card = setup();
+    lastLifeAnswers([{ type: "CompanionToHand" }]);
+    const ask = async () => {
+      if (how === "click") fireEvent.click(card, { detail: 1 });
+      else drive(card, { x: 0, y: -80 });
+      await settle();
+      expect(adapter.submitAction).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: /^Companion to Hand/ })).toHaveTextContent("Paying this takes your last life.");
+    };
+    await ask();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await ask();
+    fireEvent.click(screen.getByRole("button", { name: /^Companion to Hand/ }));
+    await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "CompanionToHand" }, 0));
+  });
+
   it("sends exactly one activation on a flick", async () => {
     const card = setup();
     drive(card, { x: 0, y: -80 });

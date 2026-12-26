@@ -101,6 +101,9 @@ export const DRAFT_RUN_KEY_PREFIX = "phase-draft-run:";
 /** localStorage key for the events on the solo setup page. */
 export const SOLO_EVENTS_KEY = "phase-solo-events";
 
+/** localStorage key for the events on the Bot Testing page. */
+export const BOT_EVENTS_KEY = "phase-bot-events";
+
 /** localStorage key for the Zustand-persisted preferences store. */
 export const PREFERENCES_KEY = "phase-preferences";
 

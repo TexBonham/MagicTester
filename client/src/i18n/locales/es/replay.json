@@ -5,7 +5,16 @@
     "chooseFile": "Elegir archivo de repetición",
     "loading": "Cargando repetición…",
     "errorGeneric": "No se pudo cargar ese archivo de repetición.",
-    "backToMenu": "Volver al menú"
+    "backToMenu": "Volver al menú",
+    "backToResults": "Volver a los resultados",
+    "log": "Registro",
+    "game": "Partida {{number}}",
+    "playingAgain": "El bot vuelve a jugar la partida {{number}}. Puede tardar un momento.",
+    "playFailed": "No se ha podido volver a jugar la partida.",
+    "otherBuild": "Esta partida se jugó con otra versión del programa, así que no se puede ver.",
+    "noSuchGame": "Esta prueba no tiene ninguna partida {{number}} terminada.",
+    "tryAgain": "Intentar de nuevo",
+    "wentDifferently": "Al jugarse de nuevo, esta partida transcurrió de otra manera."
   },
   "controls": {
     "play": "Reproducir",
@@ -15,7 +24,11 @@
     "actionOf": "Acción {{current}} / {{total}}",
     "speed": "Velocidad",
     "speedValue": "{{value}}x",
-    "seekError": "No se pudo reconstruir este punto de la repetición: {{message}}"
+    "seekError": "No se pudo reconstruir este punto de la repetición: {{message}}",
+    "label": "Repetición",
+    "previousTurn": "Turno anterior",
+    "nextTurn": "Turno siguiente",
+    "working": "Un momento…"
   },
   "export": {
     "button": "Exportar repetición",

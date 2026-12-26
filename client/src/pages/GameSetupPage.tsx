@@ -48,7 +48,7 @@ import {
 } from "../constants/storage";
 import { withSavedDeckLibraryOrSkip } from "../services/savedDeckTransaction";
 import { useCardImage } from "../hooks/useCardImage";
-import { useSoloCardCheck } from "../hooks/useSoloCardCheck";
+import { useSoloDeck } from "../hooks/useSoloDeck";
 import { BRACKET_LABEL } from "../types/bracket";
 import { effectiveAiDifficulty, isDeckCedhLegal } from "../services/cedhLock";
 import { canAttemptNativeEngine } from "../services/nativeEngine";
@@ -398,18 +398,11 @@ export function GameSetupPage() {
   );
   const colorPips = getDeckColorIdentityPips(selectedCompat?.color_identity ?? null);
 
-  const soloCardCheck = useSoloCardCheck(solo ? activeDeckName : null);
-  // The standard panel's `noLegalAiDecks`, for the one solo deck that comes from the catalog.
-  const noLegalRandomDeck =
-    randomDeckSelected && !aiCatalog.loading && aiCatalog.candidates.length === 0;
+  const soloDeck = useSoloDeck(solo ? activeDeckName : null, selectedCompat, aiCatalog);
   const soloPanel = (
     <MenuPanel className="px-4 py-4">
       <SoloPracticePanel
-        deckName={randomDeckSelected ? t("gameSetup.deckPreview.randomTitle") : activeDeckName}
-        deckProblem={
-          noLegalRandomDeck ? t("gameSetup.noLegalAiDecks.withFormat", { format: "Commander" }) : deckProblem
-        }
-        cardCheck={soloCardCheck}
+        {...soloDeck}
         setupError={setupError}
         startingLife={FORMAT_DEFAULTS.Commander.starting_life}
         loading={cardDataLoading}

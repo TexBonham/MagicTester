@@ -5,7 +5,16 @@
     "chooseFile": "Scegli file di replay",
     "loading": "Caricamento del replay…",
     "errorGeneric": "Impossibile caricare questo file di replay.",
-    "backToMenu": "Torna al menu"
+    "backToMenu": "Torna al menu",
+    "backToResults": "Torna ai risultati",
+    "log": "Registro",
+    "game": "Partita {{number}}",
+    "playingAgain": "Il bot gioca di nuovo la partita {{number}}. Può volerci un momento.",
+    "playFailed": "Non è stato possibile giocare di nuovo la partita.",
+    "otherBuild": "Questa partita è stata giocata da un'altra versione del programma, quindi non si può guardare.",
+    "noSuchGame": "Questo test non ha una partita {{number}} terminata.",
+    "tryAgain": "Riprova",
+    "wentDifferently": "Rigiocata, questa partita è andata diversamente."
   },
   "controls": {
     "play": "Riproduci",
@@ -15,7 +24,11 @@
     "actionOf": "Azione {{current}} / {{total}}",
     "speed": "Velocità",
     "speedValue": "{{value}}x",
-    "seekError": "Impossibile ricostruire questo punto del replay: {{message}}"
+    "seekError": "Impossibile ricostruire questo punto del replay: {{message}}",
+    "label": "Replay",
+    "previousTurn": "Turno precedente",
+    "nextTurn": "Turno successivo",
+    "working": "Un momento…"
   },
   "export": {
     "button": "Esporta replay",

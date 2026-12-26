@@ -21,6 +21,7 @@ import { elementInCardPreview } from "../../utils/cardHoverProbe.ts";
 import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsReplay } from "../../hooks/useIsReplay.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { getPlayerId, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -158,6 +159,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   // `player.hand`, so drag-to-reorder (ReorderHand) is suppressed below.
   const handSort = usePreferencesStore((s) => s.handSort);
   const setHandSort = usePreferencesStore((s) => s.setHandSort);
+  const isReplay = useIsReplay();
   const handFilter = useUiStore((s) => s.handFilter);
   const setHandFilter = useUiStore((s) => s.setHandFilter);
   // Customize Layout reaches the table seam grips the resting slim-bar hand strip lies over: there the strip takes no
@@ -606,7 +608,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
           hides every card can still be cleared. Hidden on mobile, where the
           drawer carries the same controls. The wrapper stops click propagation
           so opening it never toggles the hand-lift. */}
-      {!isMobile && handCardIds.length > 0 && (
+      {!isMobile && !isReplay && handCardIds.length > 0 && (
         <div className="absolute right-2 top-0 z-50" onClick={(e) => e.stopPropagation()}>
           <PopoverMenu
             ariaLabel={t("hand.organizeLabel")}
