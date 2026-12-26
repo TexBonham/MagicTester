@@ -6,7 +6,7 @@
 /// <reference lib="dom" />
 import { stripVTControlCharacters } from "node:util";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addEvent, importDeck, openHome, pageErrors, reportFailedGames, saw } from "./soloGame";
+import { addEvent, importDeck, openHome, pageErrors, PLAYER, reportFailedGames, saw } from "./soloGame";
 
 /** Made up for these games: small creatures, tokens, and spells that take a target. It wins within ten turns or so. */
 const DECK_NAME = "Test goblins";
@@ -38,8 +38,13 @@ interface Run {
   summary: { won: number; lost_to_own_cards: number; crashed: number[]; stalled: number[] };
   games: { number: number; ending: Ending }[];
 }
+interface LogEntry {
+  segments: { type: string; value?: { player_id?: number } }[];
+  presentation?: { boundary?: string };
+}
 interface Recording {
   replay: { actions: unknown[] };
+  log: LogEntry[][];
   turn_starts: number[];
   matches: "Same" | "Different";
   record: { ending: Ending; own_turns: number };
@@ -144,10 +149,14 @@ async function jumpToEnd(page: Page, { replay }: Recording): Promise<number> {
  * The board of the browser's engine at the last action says what the native program has recorded: whose turn it was,
  * and who was dead. The log can't show a difference, as it comes from the program.
  */
-async function expectRecordedEnd(page: Page, { record }: Recording) {
+async function expectRecordedEnd(page: Page, { log, record }: Recording) {
   await expectNoError(page);
   const { type, reasons = [] } = record.ending;
-  await expect(page.getByRole("navigation", { name: "Turn" })).toContainText(new RegExp(`^(Your turn ${record.own_turns}(?!\\d)|Opponent 1's turn)`));
+  const lastTurn = log.flat().filter(({ presentation }) => presentation?.boundary === "Turn").at(-1);
+  const isOwn = lastTurn?.segments.some(({ value }) => value?.player_id === PLAYER);
+  await expect(page.getByRole("navigation", { name: "Turn" })).toContainText(
+    isOwn ? new RegExp(`^Your turn ${record.own_turns}(?!\\d)`) : /^Opponent 1's turn/,
+  );
   const dead = (seat: number) => expect.poll(async () => Number(await page.locator(`[data-life-total="${seat}"]`).first().innerText()));
   if (reasons.includes("LifeTotal")) await dead(type === "Won" ? 1 : 0).toBeLessThanOrEqual(0);
 }
