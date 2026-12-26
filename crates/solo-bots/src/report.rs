@@ -44,7 +44,8 @@ pub struct GameRecord {
     pub ending: Ending,
     /// How many turns the tested deck took.
     pub own_turns: u32,
-    /// Its own turns in order, at most [`TURN_LIMIT`].
+    /// Its own turns that came to their end, in order, at most [`TURN_LIMIT`]. The
+    /// turn in which it wins is usually cut short and then isn't among them.
     pub turns: Vec<TurnRecord>,
     /// Damage dealt to opponents, by card.
     pub damage: BTreeMap<String, u32>,
@@ -58,9 +59,18 @@ pub struct GameRecording {
     pub replay: ReplayLog,
     /// `log[i]`: what action `i` of the replay wrote to the game's log.
     pub log: Vec<Vec<GameLogEntry>>,
+    /// For each turn of the game in order, how many actions were done when it began:
+    /// where the viewer finds it.
+    pub turn_starts: Vec<u32>,
+    /// What the game came to this time, to be compared with the first.
+    pub record: GameRecord,
 }
 
 /// How a game ended for the tested deck. `turn` counts its own turns.
+///
+/// A draw has no kind of its own: if the tested deck lost together with the others it
+/// is `LostToOwnCards`, and if nobody lost, as in a loop that no player can stop, it
+/// is `Stalled`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Ending {
@@ -102,11 +112,19 @@ pub enum LandDrop {
     LandKept,
 }
 
+/// What a card counts as, by its front face: a spell with a land on its back is a spell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardKind {
+    Land,
+    Spell,
+}
+
 /// What became of one copy of a card after it came to the hand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardFate {
     /// The name in the deck list: a card with two faces has one name, whichever was played.
     pub card: String,
+    pub kind: CardKind,
     /// The own turn it came to the hand; 0 is the opening hand.
     pub seen_on: u32,
     pub fate: Fate,
@@ -118,9 +136,10 @@ pub enum Fate {
     Played {
         turn: u32,
     },
-    /// In hand at the end of the game, after at least one own turn that ended with it there.
+    /// In hand at the end of the game, after at least one own turn that ended with it
+    /// there. A card that only came in the last turn isn't stuck.
     Stuck {
-        /// The reason that held on most of those turns.
+        /// The reason that held on most of those turns, the later one if two held on as many.
         why: StuckReason,
         turns: u32,
     },
@@ -131,8 +150,9 @@ pub enum Fate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StuckReason {
     TooExpensive,
-    /// It answers what an opponent does, and there was nothing of the kind.
+    /// It answers what an opponent has or does, and there was nothing of the kind.
     NothingToAnswer,
+    /// It lacked something else, such as a creature to go on, or was a second land.
     NotPlayable,
     /// The bot could have played it and didn't.
     HeldByBot,
@@ -190,6 +210,7 @@ pub struct CardDamage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CardSummary {
     pub card: String,
+    pub kind: CardKind,
     pub seen: u32,
     pub played: u32,
     pub stuck: BTreeMap<StuckReason, u32>,

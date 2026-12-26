@@ -6,17 +6,20 @@
 // As in phase-ai: the proof that a `GameState` is `Send` exceeds the default of 128.
 #![recursion_limit = "512"]
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, OnceLock};
+use std::sync::{Barrier, OnceLock};
 
-use engine::database::integration_fixture::{self, Shard};
-use engine::database::{CardDatabase, ComboTable};
-use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use common::{deck, lands, settings, Cards};
+use engine::database::ComboTable;
+use engine::game::deck_loading::PlayerDeckList;
 use engine::game::replay::ReplayPlayer;
 use engine::types::events::LossReason;
 use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
@@ -33,69 +36,16 @@ const CARDS: [&str; 5] = [
     "Plains",
 ];
 
-/// The few cards of [`CARDS`], in a file like the app's.
-struct Cards {
-    table: GameTable,
-    /// The same file, read a second time as the replay viewer does.
-    viewer: Arc<CardDatabase>,
-}
-
 fn cards() -> &'static Cards {
-    static CARDS: OnceLock<Cards> = OnceLock::new();
-    CARDS.get_or_init(|| {
-        let dir = tempfile::tempdir().expect("a folder for the cards");
-        let file = dir.path().join("card-data.json");
-        std::fs::write(&file, export()).expect("write the cards");
-        Cards {
-            table: GameTable::open(&file).expect("the cards can be read"),
-            viewer: Arc::new(CardDatabase::from_export(&file).expect("the cards can be read")),
-        }
-    })
-}
-
-fn export() -> String {
-    let keys: Vec<String> = CARDS
-        .iter()
-        .map(|name| format!(r#"{{"key":"{}","#, name.to_lowercase()))
-        .collect();
-    let shards: Vec<Shard> = integration_fixture::read_shards(&integration_fixture::path())
-        .expect("the fixture can be read")
-        .into_iter()
-        .map(|shard| Shard {
-            text: shard
-                .text
-                .lines()
-                .filter(|line| keys.iter().any(|key| line.starts_with(key)))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            name: shard.name,
-        })
-        .collect();
-    let found: usize = shards.iter().map(|shard| shard.text.lines().count()).sum();
-    assert_eq!(found, CARDS.len(), "every card is in the fixture");
-    integration_fixture::splice(&shards).expect("the cards make one file")
-}
-
-fn copies(count: usize, name: &str) -> impl Iterator<Item = String> {
-    std::iter::repeat_n(name.to_string(), count)
-}
-
-fn lands(count: usize) -> PlayerDeckList {
-    PlayerDeckList {
-        main_deck: copies(count, "Plains").collect(),
-        ..Default::default()
-    }
+    static TABLE: OnceLock<Cards> = OnceLock::new();
+    TABLE.get_or_init(|| Cards::named(&CARDS))
 }
 
 /// Small creatures that win by attacking.
 fn hounds() -> PlayerDeckList {
     PlayerDeckList {
-        main_deck: copies(26, "Plains")
-            .chain(copies(22, "Savannah Lions"))
-            .chain(copies(12, "Serra Angel"))
-            .collect(),
         commander: vec![HOUND.to_string()],
-        ..Default::default()
+        ..deck(&[(26, "Plains"), (22, "Savannah Lions"), (12, "Serra Angel")])
     }
 }
 
@@ -104,23 +54,6 @@ fn legal() -> PlayerDeckList {
     PlayerDeckList {
         commander: vec![HOUND.to_string()],
         ..lands(99)
-    }
-}
-
-fn settings<const OPPONENTS: usize>(
-    player: PlayerDeckList,
-    opponents: [PlayerDeckList; OPPONENTS],
-) -> RunSettings {
-    let mut opponents = opponents.into_iter();
-    RunSettings {
-        deck_name: "Made up".to_string(),
-        deck_list: DeckList {
-            player,
-            opponent: opponents.next().expect("at least one opponent"),
-            ai_decks: opponents.collect(),
-            ..Default::default()
-        },
-        games: 5,
     }
 }
 
@@ -171,7 +104,7 @@ fn replay(settings: &RunSettings, number: u32) -> ReplayLog {
 }
 
 fn viewer(log: ReplayLog, combos: &ComboTable) -> ReplayPlayer {
-    ReplayPlayer::load(log, Some(&cards().viewer), combos).expect("the recording loads")
+    ReplayPlayer::load(log, Some(&cards().database), combos).expect("the recording loads")
 }
 
 /// What the viewer shows at the end of the recording of a game.
@@ -233,8 +166,13 @@ fn the_same_number_gives_the_same_game() {
 fn a_recording_plays_back_to_the_same_end() {
     let settings = settings(hounds(), [lands(99)]);
     let (record, played) = play_to_the_end(&settings, 3);
-    let Ending::Won { turn, reasons, .. } = &record.ending else {
-        panic!("the hounds win in time: {record:?}");
+    let Ending::Won {
+        turn,
+        reasons,
+        card: None,
+    } = &record.ending
+    else {
+        panic!("the hounds win in time, and by no card's word: {record:?}");
     };
     assert_eq!(*turn, record.own_turns);
     assert!(!reasons.is_empty());
@@ -243,6 +181,7 @@ fn a_recording_plays_back_to_the_same_end() {
     let recording = cards().table.record(&settings, 3).expect("a recording");
     assert_eq!(recording.log.len(), recording.replay.actions.len());
     assert!(recording.log.iter().any(|entries| !entries.is_empty()));
+    assert_eq!(recording.record, record);
     let actions = &recording.replay.actions;
     for (kind, found) in [
         (
@@ -270,6 +209,26 @@ fn a_recording_plays_back_to_the_same_end() {
         assert!(found, "the recording has no {kind}");
     }
     assert_same_end(&watched_end(&settings, 3), &played);
+}
+
+/// Where the viewer jumps to for each turn of the game, the opponents' among them.
+#[test]
+fn a_recording_says_where_each_turn_begins() {
+    let settings = settings(hounds(), [lands(99)]);
+    let recording = cards().table.record(&settings, 3).expect("a recording");
+    let (_, end) = play_to_the_end(&settings, 3);
+    assert_eq!(recording.turn_starts.len(), end.turn_number as usize);
+    let mut player = viewer(recording.replay, &ComboTable::default());
+    for (turn, &start) in (1..).zip(&recording.turn_starts) {
+        let state = player.seek(start).expect("plays back");
+        assert_eq!(state.turn_number, turn);
+        assert_ne!(state.phase, Phase::Untap, "the mulligans are over");
+        let before = player.seek(start - 1).expect("plays back");
+        assert!(
+            before.turn_number < turn || before.phase == Phase::Untap,
+            "turn {turn} begins no earlier than action {start}"
+        );
+    }
 }
 
 #[test]

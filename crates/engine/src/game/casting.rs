@@ -72,7 +72,10 @@ use super::ability_utils::{
 use super::casting_costs::{self, check_additional_cost_or_pay};
 use super::effects::change_targets::aura_enchant_filter;
 use super::engine::{apply_for_seat_with_mode, PublicFinalizeMode};
-use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrincipal};
+use super::engine::{
+    priority_principal_for_preflight, EngineError, PriorityAnnouncementFacadeAccess,
+    PriorityPrincipal,
+};
 use super::filter::object_has_no_abilities;
 use super::functioning_abilities::{active_static_definitions, static_kind_present};
 use super::game_object::{GameObject, ObjectIncarnationRefExt, PreparedState, PrototypeFormState};
@@ -2382,6 +2385,20 @@ pub(in crate::game) fn priority_play_land_announcements(
         }
     }
     announcements
+}
+
+/// Whether `player` holds priority and may play `object_id` as a land now.
+pub(in crate::game) fn can_play_land_now(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+) -> bool {
+    priority_principal_for_preflight(state).is_ok_and(|principal| {
+        principal.semantic_holder() == player
+            && priority_play_land_announcements(state, &principal)
+                .iter()
+                .any(|land| land.object_id == object_id)
+    })
 }
 
 /// Enumerates only the production OncePerTurn free-cast permission tuples for
