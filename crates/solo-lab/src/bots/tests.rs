@@ -6,6 +6,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use solo_bots::report::{Ending, RunSettings, SettingsProblem};
+#[cfg(debug_assertions)]
+use solo_bots::report::{GameRecord, LandDrop, TurnRecord};
 use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
@@ -34,11 +36,12 @@ fn left_by_a_kill(folder: &Path) -> TempDir {
     for run in fs::read_dir(folder).unwrap() {
         let run = run.unwrap();
         fs::create_dir(copy.path().join(run.file_name())).unwrap();
-        for file in fs::read_dir(run.path()).unwrap() {
-            let file = file.unwrap();
-            let to = copy.path().join(run.file_name()).join(file.file_name());
-            fs::copy(file.path(), to).unwrap();
+        for file in ["run.json", "games.jsonl"] {
+            let to = copy.path().join(run.file_name()).join(file);
+            fs::copy(run.path().join(file), to).unwrap();
         }
+        // Windows doesn't let anybody copy this one while the run goes on.
+        File::create(copy.path().join(run.file_name()).join("lock")).unwrap();
     }
     copy
 }
@@ -492,6 +495,134 @@ fn a_run_this_version_can_not_read_is_in_the_list() {
         assert_eq!(bots.delete(id), Ok(()));
     }
     assert_eq!(headers(&bots).len(), 1);
+}
+
+/// Runs as version 1 of the format keeps them, with every kind of ending and of
+/// fate. If this fails, a type of the engine or of `report.rs` has changed what
+/// players have on their disks: raise `FORMAT` in `store.rs`, keep the files of
+/// the new one beside these, and let the old runs be `Unreadable`.
+#[test]
+fn runs_of_format_1_can_be_read() {
+    let folder = tempdir().unwrap();
+    let run = folder.path().join("20261226-112207-01");
+    fs::create_dir(&run).unwrap();
+    fs::write(run.join("run.json"), include_str!("format-1/run.json")).unwrap();
+    fs::write(
+        run.join("games.jsonl"),
+        include_str!("format-1/games.jsonl"),
+    )
+    .unwrap();
+    let bots = Fake::new(folder.path(), 1, won).bots;
+    let [header] = headers(&bots).try_into().unwrap();
+    assert_eq!((header.state, header.finished), (RunState::Done, 6));
+    assert_eq!((header.opponents, header.events.len()), (3, 2));
+    let results = bots.results(&header.id).unwrap();
+    assert_eq!((results.summary.games, results.summary.won), (6, 2));
+    assert_eq!(results.summary.lost_to_own_cards, 1);
+    assert_eq!(
+        (results.summary.stalled, results.summary.crashed),
+        (vec![6], vec![5])
+    );
+    assert_eq!(results.games.len(), 6);
+    let compared = bots.compare(&header.id, &header.id).unwrap();
+    assert_eq!(compared.games, 4);
+    // What is written today is the same format.
+    let id = bots.start(settings(1)).unwrap().id;
+    wait_for_the_end(&bots, &id);
+    let new = fs::read_to_string(folder_of(folder.path(), &id).join("run.json")).unwrap();
+    assert!(new.starts_with(r#"{"format":1,"#), "{new}");
+}
+
+/// "500 games finished" over an empty page would be a lie.
+#[test]
+fn a_run_whose_games_can_not_be_read_is_unreadable() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let [cut, foreign] = [(); 2].map(|()| {
+        let id = fake.bots.start(settings(3)).unwrap().id;
+        wait_for_the_end(&fake.bots, &id);
+        id
+    });
+    let games = |id| folder_of(folder.path(), id).join("games.jsonl");
+    let text = fs::read_to_string(games(&cut)).unwrap();
+    // The last line may be cut off, by a kill. Any other is as it was written.
+    fs::write(games(&cut), &text[..text.len() - 9]).unwrap();
+    fs::write(games(&foreign), text.replacen("LifeTotal", "OutOfLife", 1)).unwrap();
+
+    let bots = Fake::new(folder.path(), 1, won).bots;
+    let [ListedRun::Unreadable { id, .. }, ListedRun::Readable(header)] = &bots.runs().unwrap()[..]
+    else {
+        panic!("{:?}", bots.runs());
+    };
+    assert_eq!((id, &header.id), (&foreign, &cut));
+    assert_eq!(bots.results(&foreign), Err(Refusal::Unreadable));
+    assert_eq!(bots.results(&cut).unwrap().games.len(), 2);
+}
+
+/// A scanner may hold it for a moment. The page offers to delete what this
+/// version can't read, so that must not be said of a good run.
+#[test]
+fn a_run_that_can_not_be_opened_just_now_is_not_unreadable() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let id = fake.bots.start(settings(2)).unwrap().id;
+    wait_for_the_end(&fake.bots, &id);
+    let file = folder_of(folder.path(), &id).join("run.json");
+    let aside = folder.path().join("aside");
+    fs::rename(&file, &aside).unwrap();
+    // A folder can't be opened as a file.
+    fs::create_dir(&file).unwrap();
+    let bots = Fake::new(folder.path(), 1, won).bots;
+    assert_eq!(bots.runs().unwrap(), []);
+    let results = bots.results(&id);
+    assert!(
+        matches!(results, Err(Refusal::Failed { .. })),
+        "{results:?}"
+    );
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&aside, &file).unwrap();
+    assert_eq!(headers(&bots).len(), 1);
+}
+
+/// It costs the results of this run. The run still ends, and the others are listed.
+#[cfg(debug_assertions)]
+#[test]
+fn a_mistake_in_the_statistics_does_not_hold_up_a_run() {
+    let folder = tempdir().unwrap();
+    // The unused mana of two such games is more than the sum can hold, which is
+    // a panic in a build with checks.
+    let fake = Fake::of_records(folder.path(), 1, |number| match number {
+        3 => never_ends(),
+        _ => GameRecord {
+            turns: vec![TurnRecord {
+                land: LandDrop::Played,
+                mana_unused: u32::MAX,
+            }],
+            ..game(number, won(8))
+        },
+    });
+    let id = fake.bots.start(settings(3)).unwrap().id;
+    until("two games", || headers(&fake.bots)[0].finished == 2);
+    let results = fake.bots.results(&id);
+    assert!(
+        matches!(results, Err(Refusal::Failed { .. })),
+        "{results:?}"
+    );
+    let stopped = fake.bots.stop(&id).unwrap();
+    assert_eq!((stopped.state, stopped.counted), (RunState::Stopped, 2));
+    assert_eq!(
+        fake.bots.start(settings(0)),
+        Err(Refusal::Settings(SettingsProblem::Games))
+    );
+    assert_eq!(headers(&fake.bots), [stopped]);
+
+    // Nor one that ends by itself, or that is worked out after a kill.
+    let id = fake.bots.start(settings(2)).unwrap().id;
+    until("its end", || headers(&fake.bots)[0].state == RunState::Done);
+    let killed = left_by_a_kill(folder.path());
+    let later = Fake::new(killed.path(), 1, won);
+    assert_eq!(headers(&later.bots).len(), 2);
+    assert_eq!(later.bots.delete(&id), Ok(()));
 }
 
 /// 20261225-213045-01 was started at 2026-12-25T21:30:45Z.
