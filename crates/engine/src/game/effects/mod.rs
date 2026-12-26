@@ -18573,7 +18573,7 @@ fn resolve_legacy_effect(
 /// resolver arm and by any engine route that meets a card behaviour it cannot
 /// run, so the outcome is reported rather than silently skipped.
 pub(crate) fn record_runtime_unimplemented(state: &mut GameState, source_id: ObjectId, name: &str) {
-    eprintln!("Warning: Unimplemented effect: {}", name);
+    tracing::warn!(effect = name, "unimplemented effect");
     if let Some(obj) = state.objects.get(&source_id) {
         let id = obj
             .printed_ref

@@ -9,6 +9,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::resume_unwind;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -36,9 +37,10 @@ use crate::report::{
 
 pub use phase_ai::harness_game::DEFAULT_ACTION_CAP as ACTION_CAP;
 
-/// Each action keeps the state after it until its batch is looked through, and
-/// what a batch plays beyond the end of a game is thrown away.
-const ACTIONS_PER_BATCH: usize = 25;
+/// Each action keeps the state after it until its batch is looked through, what a
+/// batch plays beyond the end of a game is thrown away, and a game can be cancelled
+/// only between two batches.
+pub const ACTIONS_PER_BATCH: usize = 5;
 
 /// As many as a solo game in the app can have.
 const MAX_OPPONENTS: usize = 3;
@@ -122,9 +124,15 @@ impl GameTable {
     }
 
     /// Plays one game of settings that passed [`Self::check`]. Crashes and games
-    /// without an end are results too, so a run goes on after them.
-    pub fn play(&self, settings: &RunSettings, number: u32) -> GameRecord {
-        self.play_observed(settings, number, ACTION_CAP, &mut |_| {})
+    /// without an end are results too, so a run goes on after them. `None` once
+    /// `cancel` is set: the game was given up.
+    pub fn play(
+        &self,
+        settings: &RunSettings,
+        number: u32,
+        cancel: &AtomicBool,
+    ) -> Option<GameRecord> {
+        self.play_observed(settings, number, ACTION_CAP, cancel, &mut |_| {})
     }
 
     /// The same game again, for the replay viewer. A game that crashed or stalled is
@@ -134,18 +142,17 @@ impl GameTable {
             replay: ReplayLog::new(header(settings, number)),
             log: Vec::new(),
         };
-        let game = self.play_observed(settings, number, ACTION_CAP, &mut |done| {
+        let nobody_cancels = AtomicBool::new(false);
+        let game = self.play_observed(settings, number, ACTION_CAP, &nobody_cancels, &mut |done| {
             push_action(&mut recording.replay, done);
             recording.log.push(done.log_entries.clone());
         });
-        match game.ending {
-            Ending::Crashed { message } if recording.log.is_empty() => Err(message),
-            Ending::Won { .. }
-            | Ending::LostToOwnCards { .. }
-            | Ending::TurnLimit
-            | Ending::Stalled { .. }
-            | Ending::Crashed { .. } => Ok(recording),
+        if let Some(Ending::Crashed { message }) = game.map(|game| game.ending) {
+            if recording.log.is_empty() {
+                return Err(message);
+            }
         }
+        Ok(recording)
     }
 
     /// [`Self::play`] for someone who wants to see each action of the game itself.
@@ -155,43 +162,48 @@ impl GameTable {
         settings: &RunSettings,
         number: u32,
         action_cap: usize,
+        cancel: &AtomicBool,
         on_action: &mut Observer<'_>,
-    ) -> GameRecord {
+    ) -> Option<GameRecord> {
         let mut own_turns = 0;
         let ending = on_deep_stack(|| {
             self.play_out(
                 &header(settings, number),
                 action_cap,
+                cancel,
                 &mut own_turns,
                 on_action,
             )
         })
-        .unwrap_or_else(|payload| Ending::Crashed {
-            message: panic_message(&*payload),
-        });
-        GameRecord {
+        .unwrap_or_else(|payload| {
+            Some(Ending::Crashed {
+                message: panic_message(&*payload),
+            })
+        })?;
+        Some(GameRecord {
             number,
             ending,
             own_turns,
             turns: Vec::new(),
             damage: BTreeMap::new(),
             cards: Vec::new(),
-        }
+        })
     }
 
     fn play_out(
         &self,
         header: &ReplayHeader,
         action_cap: usize,
+        cancel: &AtomicBool,
         own_turns: &mut u32,
         on_action: &mut Observer<'_>,
-    ) -> Ending {
+    ) -> Option<Ending> {
         let mut state = match reconstruct_initial_state(header, Some(&self.cards), &self.combos) {
             Ok(state) => state,
             Err(error) => {
-                return Ending::Crashed {
+                return Some(Ending::Crashed {
                     message: format!("the game could not start: {error}"),
-                }
+                })
             }
         };
         let configs = seat_configs(header);
@@ -201,6 +213,9 @@ impl GameTable {
         let mut losses = Losses::default();
         let mut actions = 0;
         while actions < action_cap {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let run = run_ai_actions_bounded_headless(
                 &mut state,
                 &bots,
@@ -213,12 +228,13 @@ impl GameTable {
             for done in &run.results {
                 let turn = done.state.players[usize::from(PLAYER.0)].turns_taken;
                 if turn > TURN_LIMIT {
-                    return Ending::TurnLimit;
+                    return Some(Ending::TurnLimit);
                 }
                 *own_turns = turn;
                 losses.note(&done.events);
                 on_action(done);
-                if let Some(ending) = losses.ending(&done.state, turn) {
+                let ending = losses.ending(&done.state, turn);
+                if ending.is_some() {
                     return ending;
                 }
             }
@@ -229,15 +245,15 @@ impl GameTable {
                 | AiActionsStop::ChooseActionNone { .. }
                 | AiActionsStop::ApplyFailed { .. }
                 | AiActionsStop::ActionSafetyCapReached { .. }) => {
-                    return Ending::Stalled {
+                    return Some(Ending::Stalled {
                         reason: format!("{stop:?} at {}", state.waiting_for.variant_name()),
-                    };
+                    });
                 }
             }
         }
-        Ending::Stalled {
+        Some(Ending::Stalled {
             reason: format!("no end after {action_cap} actions"),
-        }
+        })
     }
 }
 

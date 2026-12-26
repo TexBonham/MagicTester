@@ -8,7 +8,8 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier, OnceLock};
 
 use engine::database::integration_fixture::{self, Shard};
 use engine::database::{CardDatabase, ComboTable};
@@ -19,7 +20,8 @@ use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
-use solo_bots::play::{GameTable, ACTION_CAP};
+use phase_ai::auto_play::AiActionResult;
+use solo_bots::play::{GameTable, ACTIONS_PER_BATCH, ACTION_CAP};
 use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT};
 
 const HOUND: &str = "Isamaru, Hound of Konda";
@@ -131,14 +133,35 @@ fn event(after_turn: u32, card: &str) -> ScheduledEventRequest {
     }
 }
 
+fn play(settings: &RunSettings, number: u32) -> GameRecord {
+    play_watched(settings, number, ACTION_CAP, &mut |_| {})
+}
+
+/// A game that nobody cancels, with a look at each of its actions.
+fn play_watched(
+    settings: &RunSettings,
+    number: u32,
+    action_cap: usize,
+    on_action: &mut (dyn FnMut(&AiActionResult) + Send),
+) -> GameRecord {
+    cards()
+        .table
+        .play_observed(
+            settings,
+            number,
+            action_cap,
+            &AtomicBool::new(false),
+            on_action,
+        )
+        .expect("nobody cancels it")
+}
+
 /// The game, and the state it ended with.
 fn play_to_the_end(settings: &RunSettings, number: u32) -> (GameRecord, GameState) {
     let mut end = None;
-    let record = cards()
-        .table
-        .play_observed(settings, number, ACTION_CAP, &mut |done| {
-            end = Some(done.state.clone());
-        });
+    let record = play_watched(settings, number, ACTION_CAP, &mut |done| {
+        end = Some(done.state.clone());
+    });
     (record, end.expect("a game has at least one action"))
 }
 
@@ -185,12 +208,11 @@ fn assert_same_end(watched: &GameState, played: &GameState) {
 #[test]
 fn the_same_number_gives_the_same_game() {
     let settings = settings(hounds(), [lands(99)]);
-    let table = &cards().table;
     let (alone, beside, other) = std::thread::scope(|scope| {
-        let beside = scope.spawn(|| table.play(&settings, 3));
-        let other = scope.spawn(|| table.play(&settings, 4));
+        let beside = scope.spawn(|| play(&settings, 3));
+        let other = scope.spawn(|| play(&settings, 4));
         (
-            table.play(&settings, 3),
+            play(&settings, 3),
             beside.join().expect("game 3"),
             other.join().expect("game 4"),
         )
@@ -383,32 +405,64 @@ fn a_game_ends_when_the_tested_deck_is_out() {
 #[test]
 fn a_panic_is_a_crashed_game() {
     let settings = settings(lands(9), [lands(60)]);
-    let play = |number: u32| {
-        cards()
-            .table
-            .play_observed(&settings, number, ACTION_CAP, &mut |_| {
-                assert_ne!(number, 2, "no luck");
-            })
+    let unlucky = |number: u32| {
+        play_watched(&settings, number, ACTION_CAP, &mut |_| {
+            assert_ne!(number, 2, "no luck");
+        })
     };
-    let crashed = play(2);
+    let crashed = unlucky(2);
     let Ending::Crashed { message } = &crashed.ending else {
         panic!("game 2 crashes: {crashed:?}");
     };
     assert!(message.contains("no luck"), "{message}");
     assert_eq!(crashed.number, 2);
-    assert_eq!(play(3), cards().table.play(&settings, 3));
-    assert!(matches!(play(3).ending, Ending::LostToOwnCards { .. }));
+    let next = unlucky(3);
+    assert!(matches!(next.ending, Ending::LostToOwnCards { .. }));
+    assert_eq!(next, play(&settings, 3));
 }
 
 #[test]
 fn a_game_without_an_end_is_a_stalled_game() {
     let settings = settings(lands(60), [lands(60)]);
-    let record = cards().table.play_observed(&settings, 1, 30, &mut |_| {});
+    let record = play_watched(&settings, 1, 30, &mut |_| {});
     let Ending::Stalled { reason } = &record.ending else {
         panic!("30 actions are not a game: {record:?}");
     };
     assert!(reason.contains("30"), "{reason}");
     assert!(record.own_turns < TURN_LIMIT);
+}
+
+/// Another thread cancels the game after its first action, and the game waits for
+/// that, so the test needs no clock.
+#[test]
+fn a_cancelled_game_goes_no_further_than_its_batch() {
+    let settings = settings(lands(9), [lands(60)]);
+    let table = &cards().table;
+    let ordinary = table.play(&settings, 3, &AtomicBool::new(false));
+    assert_eq!(ordinary, Some(play(&settings, 3)));
+
+    let cancel = AtomicBool::new(false);
+    let (begun, cancelled) = (Barrier::new(2), Barrier::new(2));
+    let mut actions = 0;
+    let game = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            begun.wait();
+            cancel.store(true, Ordering::Relaxed);
+            cancelled.wait();
+        });
+        table.play_observed(&settings, 3, ACTION_CAP, &cancel, &mut |_| {
+            actions += 1;
+            if actions == 1 {
+                begun.wait();
+                cancelled.wait();
+            }
+        })
+    });
+    assert_eq!(game, None);
+    assert!(actions <= ACTIONS_PER_BATCH, "{actions}");
+
+    assert_eq!(table.play(&settings, 3, &cancel), None);
+    assert_eq!(table.play(&settings, 3, &AtomicBool::new(false)), ordinary);
 }
 
 #[test]
