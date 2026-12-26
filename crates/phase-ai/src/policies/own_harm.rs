@@ -54,11 +54,12 @@ use engine::types::keywords::Keyword;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
-use crate::answers::brings_back;
-use crate::cast_facts::{cast_object_for_action, has_immediate_etb_trigger};
+use crate::cast_facts::{
+    cast_object_for_action, collect_definition_effects, has_immediate_etb_trigger,
+};
 
 use super::anti_self_harm::{
-    cost_includes_sacrifice_self, filter_can_reach_an_opponent,
+    cost_includes_sacrifice_self, filter_can_reach_an_opponent, is_return_of_the_target,
     untargeted_effect_confirms_ai_payoff,
 };
 use super::context::{collect_resolved_abilities, PolicyContext};
@@ -410,6 +411,10 @@ pub(super) fn worth_as_own_target(
     else {
         return OwnTarget::NothingToSay;
     };
+    // What comes back costs nothing, so no price speaks for the token.
+    if returns_what_it_takes(effects) {
+        return OwnTarget::NothingToSay;
+    }
     let threats = Threats::to(state, ai);
     let worth = |id: ObjectId| {
         let (cost, benefit) = price(state, &threats, id, harm, effects);
@@ -433,27 +438,41 @@ pub(super) fn worth_as_own_target(
     }
 }
 
-/// Whether the chain puts what it exiles or destroys back onto the battlefield (a flicker),
-/// at once or by a delayed trigger. Aiming that at an own permanent is the point of the
-/// card. A move into the library is none: Chaos Warp's "put that card onto the
-/// battlefield" is about the card revealed after it.
+/// Whether the chain exiles something and then puts that same thing back onto the
+/// battlefield (a flicker), at once or by a delayed trigger. Aiming that at an own permanent
+/// is the point of the card, and nothing is lost by it. Other cards that come onto the
+/// battlefield make none: Finale of Eternity returns the own graveyard, Indomitable
+/// Creativity and Chaos Warp put there what they reveal.
 pub(super) fn returns_what_it_takes(effects: &[&Effect]) -> bool {
-    let taken = effects.iter().position(|effect| {
+    let exiled = effects.iter().position(|effect| {
         matches!(
-            removal_step(effect),
-            Some(
-                RemovalStep::Destroy
-                    | RemovalStep::ChangeZone {
-                        destination: Zone::Exile | Zone::Graveyard
-                    }
-            )
+            effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
         )
     });
-    taken.is_some_and(|taken| {
-        effects[taken + 1..]
+    exiled.is_some_and(|exiled| {
+        effects[exiled + 1..]
             .iter()
-            .any(|effect| brings_back(effect))
+            .any(|effect| puts_it_back(effect))
     })
+}
+
+fn puts_it_back(effect: &Effect) -> bool {
+    match effect {
+        // "Return each of them" (Semester's End).
+        Effect::ChangeZoneAll {
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        } => true,
+        Effect::CreateDelayedTrigger { effect, .. } => collect_definition_effects(effect)
+            .into_iter()
+            .any(puts_it_back),
+        effect => is_return_of_the_target(effect),
+    }
 }
 
 /// Who controls a possible target. The stack is asked first: `state.objects` has no entry
@@ -804,7 +823,8 @@ fn price(
     };
     match harm {
         Harm::Taken => (worth, 0),
-        Harm::Returned if object.is_token => (0, 0),
+        // A token is gone, which is no better than a card that has to be paid for again.
+        Harm::Returned if object.is_token => (HALF_A_CARD, 0),
         // Its mana has to be paid again, and would be lost with it if it weren't saved.
         Harm::Returned if threatened => (HALF_A_CARD, A_CARD + HALF_A_CARD),
         Harm::Returned if is_the_commander => (A_CARD, 0),

@@ -933,3 +933,107 @@ fn a_free_spell_is_declined_when_only_own_things_can_be_hit() {
         );
     }
 }
+
+/// Three small own creatures: a token, one that draws a card when it enters, the commander.
+fn token_card_and_commander(spell: (&str, &str)) -> (GameRunner, ObjectId, [ObjectId; 3]) {
+    let mut own = Vec::new();
+    let (mut runner, id) = board(spell, |scenario| {
+        own.push(scenario.add_creature(P0, "Own Token", 1, 1).id());
+        own.push(
+            scenario
+                .add_creature_from_oracle(
+                    P0,
+                    "Elvish Visionary",
+                    1,
+                    1,
+                    "When this creature enters, draw a card.",
+                )
+                .id(),
+        );
+        own.push(scenario.add_creature(P0, "Own Leader", 1, 1).id());
+    });
+    let own: [ObjectId; 3] = own.try_into().expect("three made above");
+    let objects = &mut runner.state_mut().objects;
+    objects.get_mut(&own[0]).expect("made above").is_token = true;
+    objects.get_mut(&own[2]).expect("made above").is_commander = true;
+    (runner, id, own)
+}
+
+/// Ephemerate and Otherworldly Journey exile a creature and bring it back, so nothing is
+/// lost: the creature that triggers and the commander stay as good targets as the token.
+#[test]
+fn a_flicker_can_take_a_creature_and_the_commander_beside_a_token() {
+    for spell in [
+        (
+            "Ephemerate",
+            "Exile target creature you control, then return it to the battlefield under its owner's control.",
+        ),
+        (
+            "Otherworldly Journey",
+            "Exile target creature. At the beginning of the next end step, return that card to the battlefield under its owner's control with a +1/+1 counter on it.",
+        ),
+    ] {
+        let (mut runner, id, [_, creature, commander]) = token_card_and_commander(spell);
+        announce(&mut runner, id);
+        for (who, target) in [("the creature", creature), ("the commander", commander)] {
+            let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
+                aims_at(action, target)
+            });
+            assert!(chance > 0.05, "{} at {who}: {chance}", spell.0);
+        }
+    }
+}
+
+/// Finale of Eternity and Indomitable Creativity put other cards onto the battlefield than
+/// the one they destroy: that is no flicker.
+#[test]
+fn a_spell_that_brings_other_cards_back_is_aimed_at_the_opponent() {
+    let (mut own, mut theirs) = (None, None);
+    let (mut runner, id) = board(
+        (
+            "Made-up Finale",
+            "Destroy target creature. Return all creature cards from your graveyard to the battlefield.",
+        ),
+        |scenario| {
+            own = Some(scenario.add_creature(P0, "Own Ogre", 3, 3).id());
+            theirs = Some(scenario.add_creature(P1, "Their Ogre", 3, 3).id());
+        },
+    );
+    let (own, theirs) = (own.expect("made above"), theirs.expect("made above"));
+    announce(&mut runner, id);
+    assert!(offers(runner.state(), |action| aims_at(action, own)));
+    for difficulty in DIFFICULTIES {
+        let own = chance(runner.state(), difficulty, |action| aims_at(action, own));
+        assert_eq!(own, 0.0, "{difficulty:?}");
+    }
+    let theirs = chance(runner.state(), AiDifficulty::Easy, |action| {
+        aims_at(action, theirs)
+    });
+    assert!(theirs > 0.5, "{theirs}");
+}
+
+/// A returned token is gone, a returned card is only paid for again.
+#[test]
+fn a_token_is_no_better_than_a_card_to_return() {
+    let rescue = (
+        "Made-up Rescue",
+        "Return target nonland permanent you control to its owner's hand.",
+    );
+    let (mut token, mut rock) = (None, None);
+    let (mut runner, id) = board(rescue, |scenario| {
+        token = Some(scenario.add_creature(P0, "Own Token", 1, 1).id());
+        rock = Some(
+            scenario
+                .add_artifact_from_oracle(P0, "Own Rock", "{T}: Add {C}.")
+                .id(),
+        );
+    });
+    let (token, rock) = (token.expect("made above"), rock.expect("made above"));
+    let token = runner.state_mut().objects.get_mut(&token);
+    token.expect("made above").is_token = true;
+    announce(&mut runner, id);
+    let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
+        aims_at(action, rock)
+    });
+    assert!(chance > 0.05, "{chance}");
+}

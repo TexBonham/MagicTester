@@ -425,7 +425,7 @@ fn exiles(effect: &Effect) -> bool {
 }
 
 /// Puts what was exiled back onto the battlefield, at once or later.
-pub(crate) fn brings_back(effect: &Effect) -> bool {
+fn brings_back(effect: &Effect) -> bool {
     match effect {
         Effect::ChangeZoneAll {
             destination: Zone::Battlefield,
