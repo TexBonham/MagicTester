@@ -47,9 +47,10 @@ use super::match_flow::game_on_board;
 use super::trigger_index::keys_from_trigger_def;
 use super::{players, priority, turn_control};
 
-/// Checkpoints are cached every `CHECKPOINT_INTERVAL` actions, bounding cache
-/// size to roughly `len / CHECKPOINT_INTERVAL` snapshots while keeping any
-/// `seek` to at most this many replayed actions from the nearest one.
+/// Checkpoints are cached every `CHECKPOINT_INTERVAL` actions that a `seek`
+/// passes, bounding cache size to roughly `len / CHECKPOINT_INTERVAL` snapshots
+/// while keeping any `seek` over a stretch that was already passed to at most
+/// this many replayed actions from the nearest one.
 /// `GameState::clone()` is O(log n) (the `im`-backed structural-sharing
 /// containers documented in CLAUDE.md), so caching at this granularity is
 /// cheap relative to re-running `apply` from scratch.
@@ -298,10 +299,12 @@ fn reject_legacy_unrevealed_sheets(
 pub struct ReplayPlayer {
     log: ReplayLog,
     checkpoints: BTreeMap<u32, GameState>,
-    /// Holds the most recently reconstructed state when `seek` lands on a
-    /// non-checkpoint-aligned index, so `seek` can return a borrow of `self`
-    /// without caching every single scrubbed-through position.
-    scratch: Option<GameState>,
+    /// Holds the most recently reconstructed state, with its index, when `seek`
+    /// lands on a non-checkpoint-aligned index, so `seek` can return a borrow of
+    /// `self` without caching every single scrubbed-through position. The next
+    /// `seek` starts from it when it is the nearest state before its target, so
+    /// a single step forward replays a single action.
+    scratch: Option<(u32, GameState)>,
 }
 
 impl ReplayPlayer {
@@ -375,22 +378,31 @@ impl ReplayPlayer {
             return Ok(self.checkpoints.get(&target).expect("just checked"));
         }
 
-        let state = self.replay_from_nearest_checkpoint(target)?;
+        let state = self.replay_from_nearest_state(target)?;
         if target.is_multiple_of(CHECKPOINT_INTERVAL) || target == self.len() {
             self.checkpoints.insert(target, state);
             return Ok(self.checkpoints.get(&target).expect("just inserted"));
         }
 
-        self.scratch = Some(state);
-        Ok(self.scratch.as_ref().expect("just set"))
+        let (_, state) = self.scratch.insert((target, state));
+        Ok(state)
     }
 
-    fn replay_from_nearest_checkpoint(&self, target: u32) -> Result<GameState, ReplayError> {
-        let (&start_idx, base) = self
+    /// The state after action `target`, replayed from the nearest state at hand.
+    /// Leaves a checkpoint at each interval that it passes.
+    fn replay_from_nearest_state(&mut self, target: u32) -> Result<GameState, ReplayError> {
+        let checkpoint = self
             .checkpoints
             .range(..=target)
             .next_back()
+            .map(|(&index, state)| (index, state))
             .expect("index 0 checkpoint is always present");
+        let (start_idx, base) = self
+            .scratch
+            .as_ref()
+            .map(|(index, state)| (*index, state))
+            .filter(|(index, _)| (checkpoint.0..=target).contains(index))
+            .unwrap_or(checkpoint);
         let mut state = base.clone();
         let recorded_without_supplementary_restart = self
             .log
@@ -506,6 +518,10 @@ impl ReplayPlayer {
                     &fast_forward.events,
                     recorded,
                 )?;
+            }
+            if after_action_count.is_multiple_of(CHECKPOINT_INTERVAL) && after_action_count < target
+            {
+                self.checkpoints.insert(after_action_count, state.clone());
             }
         }
         Ok(state)
@@ -3320,6 +3336,55 @@ mod tests {
         assert_eq!(first.turn_number, 1);
         assert_eq!(last.waiting_for, last_again.waiting_for);
         assert_eq!(last.phase, last_again.phase);
+    }
+
+    /// The viewer jumps to a turn and then goes one action at a time, forward and
+    /// back. After the jump an early action is made impossible to replay, so every
+    /// `seek` that would start from the beginning again fails.
+    #[test]
+    fn a_jump_leaves_checkpoints_for_the_steps_after_it() {
+        let header = ReplayHeader {
+            format_config: FormatConfig::standard().with_sandbox(),
+            ..two_player_header(7)
+        };
+        let guest = PlayerId(1);
+        let mut log = ReplayLog::new(header);
+        for step in 0..50 {
+            let player_id = guest;
+            log.push_action(
+                PlayerId(0),
+                if step % 2 == 0 {
+                    GameAction::RevokeDebugPermission { player_id }
+                } else {
+                    GameAction::GrantDebugPermission { player_id }
+                },
+            );
+        }
+        let mut player = ReplayPlayer::load(log, None, &ComboTable::default()).unwrap();
+        let guest_may = |state: &GameState| state.debug_permitted.contains(&guest);
+
+        assert!(!guest_may(player.seek(47).unwrap()));
+        assert_eq!(
+            player.checkpoints.keys().copied().collect::<Vec<_>>(),
+            [0, 20, 40]
+        );
+
+        let impossible = GameAction::Concede {
+            player_id: PlayerId(9),
+        };
+        for early in [3, 23, 43] {
+            player.log.actions[early].action = impossible.clone();
+        }
+        // Forward from where it is: from action 40 on it would meet action 43.
+        for at in 48..=50 {
+            assert_eq!(guest_may(player.seek(at).unwrap()), at % 2 == 0, "{at}");
+        }
+        // Back, from the checkpoints that the jump left.
+        for at in [42, 41, 40, 22, 21, 20] {
+            assert_eq!(guest_may(player.seek(at).unwrap()), at % 2 == 0, "{at}");
+        }
+        // Without one, the early action is in the way.
+        assert!(player.seek(5).is_err());
     }
 
     #[test]
