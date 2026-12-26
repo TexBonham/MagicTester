@@ -17,7 +17,9 @@
 //!   basic land, life or a better creature, and the thing that is saved.
 //!
 //! What counts as a reason to harm an own thing follows from that count:
-//! * the card says so ("target creature you control"), or returns what it exiles;
+//! * the card says so ("target creature you control"), or returns what it exiles. For an
+//!   activated ability that does nothing else the words alone don't count
+//!   ([`only_harms_what_it_names`]): it can wait until there is one of the next reasons;
 //! * only cards of the own graveyard are exiled, and the line does anything else;
 //! * the thing would be lost anyway to an opponent's spell, or an own ability on the stack
 //!   would harm the AI;
@@ -41,8 +43,8 @@ use engine::game::players::is_opponent;
 use engine::game::stack::stack_object_controller;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
-    extract_target_filter_from_effect, AbilityDefinition, AbilityKind, Effect, ModalChoice,
-    MultiTargetSpec, PlayerFilter, PtValue, QuantityExpr, ResolvedAbility,
+    extract_target_filter_from_effect, AbilityCost, AbilityDefinition, AbilityKind, Effect,
+    ModalChoice, MultiTargetSpec, PlayerFilter, PtValue, QuantityExpr, ResolvedAbility,
     SpellStackToGraveyardReplacement, TargetFilter, TargetRef,
 };
 use engine::types::actions::{CastChoice, GameAction};
@@ -64,8 +66,8 @@ use super::anti_self_harm::{
 };
 use super::context::{collect_resolved_abilities, PolicyContext};
 use super::effect_classify::{
-    aura_polarity, effect_polarity, lethal_to_creature, pt_value_is_non_negative,
-    resolved_ability_value_for_controller, EffectPolarity,
+    aura_polarity, effect_polarity, extract_target_filter, lethal_to_creature,
+    pt_value_is_non_negative, resolved_ability_value_for_controller, EffectPolarity,
 };
 use super::removal_lethality::mass_effect_has_opposing_population;
 use super::stack_awareness::{is_harmful, judged_reaches, removal_step, RemovalStep};
@@ -105,8 +107,120 @@ pub(super) fn commitment_only_harms_own_things(ctx: &PolicyContext<'_>) -> bool 
             let modes: Vec<_> = ability.mode_abilities.iter().collect();
             only_harms_own_things(ctx, source, &modes, Some(modal), spent)
         }
-        None => only_harms_own_things(ctx, source, &[ability], None, spent),
+        None => {
+            only_harms_what_it_names(ctx, source, ability)
+                || only_harms_own_things(ctx, source, &[ability], None, spent)
+        }
     }
+}
+
+/// An activated ability that does nothing but harm the own things that its text names:
+/// "destroy target permanent you own" (Despotic Scepter), "exile target creature you
+/// control" (Safe Haven), "exile this creature, return it at the beginning of the next end
+/// step" (Aetherling, Nezahal), "this creature gets +1/-1" (Flowstone Wall). The wording is
+/// no reason here, because the ability can be activated whenever nothing calls for it. A
+/// reason is what [`price`] finds, and what an exile brings: the thing steps aside for an
+/// opponent's spell, or triggers when it enters again. "Destroy up to two target artifacts"
+/// with only own ones there does nothing at all, which is fine for more loyalty only. Any
+/// instruction that isn't of this kind leaves the line to [`judge`].
+fn only_harms_what_it_names(
+    ctx: &PolicyContext<'_>,
+    source: &GameObject,
+    ability: &AbilityDefinition,
+) -> bool {
+    let (state, ai) = (ctx.state, ctx.ai_player);
+    let line = nodes(ability);
+    let effects: Vec<&Effect> = line.iter().map(|node| node.effect).collect();
+    if source.zone != Zone::Battlefield || returns_what_it_takes(&effects) {
+        return false;
+    }
+    let comes_back = effects.iter().any(|effect| puts_the_source_back(effect));
+    // "Tap this creature. It gains indestructible until end of turn."
+    let names_itself = matches!(
+        extract_target_filter(&ability.effect),
+        Some(TargetFilter::SelfRef)
+    );
+    let is_shielded = names_itself
+        && effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::GenericEffect { .. }));
+    let adds_loyalty =
+        matches!(&ability.cost, Some(AbilityCost::Loyalty { amount }) if *amount >= 0);
+    let threats = Threats::to(state, ai);
+    let has_a_reason = |id: ObjectId, harm: Harm, effect: &Effect| {
+        let (cost, benefit) = price(state, &threats, id, harm, &effects);
+        let steps_aside = matches!(effect, Effect::ChangeZone { .. }) || is_shielded;
+        benefit > cost
+            || steps_aside && threats.0.contains(&TargetRef::Object(id))
+            || comes_back
+                && state
+                    .objects
+                    .get(&id)
+                    .is_some_and(|object| !object.is_token && enters_with_a_trigger(object))
+    };
+    let mut harmed = false;
+    for node in &line {
+        match node.effect {
+            Effect::Shuffle { .. } | Effect::SkipNextTurn { .. } => continue,
+            // "Those creatures can't block this turn."
+            Effect::GenericEffect { .. }
+                if names_itself || effect_polarity(node.effect) == EffectPolarity::Harmful =>
+            {
+                continue
+            }
+            effect if puts_the_source_back(effect) => continue,
+            _ => {}
+        }
+        if node.by_opponents || node.conditional || node.declinable && adds_loyalty {
+            return false;
+        }
+        let (Some(harm), Some(filter)) = (harm(node.effect), extract_target_filter(node.effect))
+        else {
+            return false;
+        };
+        let targets = match filter {
+            TargetFilter::SelfRef => vec![TargetRef::Object(source.id)],
+            // What an own thing is hit by for want of another is judged there.
+            filter if !node.declinable && filter_can_reach_an_opponent(filter) => return false,
+            filter => find_legal_targets(state, filter, ai, source.id),
+        };
+        for target in &targets {
+            let own = match target {
+                TargetRef::Object(id) => controller_of(state, *id)
+                    .is_some_and(|by| !is_opponent(state, ai, by))
+                    .then_some(*id),
+                TargetRef::Player(_) => None,
+            };
+            match own {
+                Some(id) if is_in_play(state, id) && !has_a_reason(id, harm, node.effect) => {
+                    harmed = true;
+                }
+                _ => return false,
+            }
+        }
+    }
+    harmed
+}
+
+/// "Return it to the battlefield at the beginning of the next end step", without an
+/// advantage such as "tapped and attacking" (Noctis), "transformed" or a counter.
+fn puts_the_source_back(effect: &Effect) -> bool {
+    let Effect::CreateDelayedTrigger { effect: later, .. } = effect else {
+        return false;
+    };
+    later.sub_ability.is_none()
+        && later.else_ability.is_none()
+        && matches!(
+            &*later.effect,
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                target: TargetFilter::SelfRef,
+                enter_transformed: false,
+                enters_attacking: false,
+                enter_with_counters,
+                ..
+            } if enter_with_counters.is_empty()
+        )
 }
 
 /// A cast that leaves the choice of a face to a later prompt (an Adventure, a split card, a
