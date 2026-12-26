@@ -127,6 +127,20 @@ describe("a click on a step", () => {
   });
 
   // The classic board has a tile for each of the engine's steps: a stop that was set there must not stay hidden here.
+  it("are plain names for who only watches: they stop nothing there, and jump nowhere", () => {
+    setStops({ phase: "DeclareAttackers", scope: "AllTurns" });
+    show("DeclareAttackers");
+    expect(bar().getAllByRole("button")).toHaveLength(8);
+
+    act(() => useGameStore.setState({ gameMode: "spectate" }));
+    expect(bar().queryByRole("button")).toBeNull();
+    expect(bar().getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Untap", "Upkeep", "Draw", "Main 1", "Attack", "Block", "Damage", "Main 2", "End",
+    ]);
+    expect(lit()).toEqual(["Attack"]);
+    expect(document.querySelector("[data-stop-dot]")).toBeNull();
+  });
+
   it("shows and takes away a stop that was set on the classic board in the other half of a step", async () => {
     setStops({ phase: "BeginCombat", scope: "OpponentsTurns" });
     show("PreCombatMain");

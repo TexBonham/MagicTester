@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -211,6 +212,8 @@ export function PlayerBar({
     bumpMeasureRevision((revision) => revision + 1);
   }, []);
   const gameState = useGameStore((s) => s.gameState);
+  // Who only watches has no stops to set, so the menus with them are left out.
+  const watching = useSpectatorMode();
   const moreOpenRef = useRef(false);
   // Set when the details popover closes with focus inside it: the re-measure
   // that follows replaces its trigger, and the keyboard must not lose its place.
@@ -503,7 +506,7 @@ export function PlayerBar({
             every arrangement and hidden by class, so an arrangement change
             never remounts the popover; the collapsed arrangement carries the
             stops inside the "more" popover instead. */}
-        <div className={`${layout === "compact" ? "flex" : "hidden"} shrink-0 items-center`}>
+        {!watching && <div className={`${layout === "compact" ? "flex" : "hidden"} shrink-0 items-center`}>
           <PopoverMenu
             ariaLabel={t("phaseStop.chipAria", { phase: step.step })}
             menuWidthPx={248}
@@ -525,7 +528,7 @@ export function PlayerBar({
               </div>
             )}
           </PopoverMenu>
-        </div>
+        </div>}
         {/* Mana, badges, storm, score, next-up — the plate's content. Inline
             while it fits; otherwise behind one popover that also carries the
             phase stops, so every item stays clickable. */}
@@ -562,9 +565,11 @@ export function PlayerBar({
                   {mana}
                   {trailing}
                 </div>
-                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
-                  <PhaseBarTiles className="flex-wrap" />
-                </div>
+                {!watching && (
+                  <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
+                    <PhaseBarTiles className="flex-wrap" />
+                  </div>
+                )}
               </div>
             )}
           </PopoverMenu>

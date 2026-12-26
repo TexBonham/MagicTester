@@ -136,11 +136,19 @@ function EndedRun({ run, opened }: { run: RunHeader; opened: boolean }) {
 
 function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; headingRef: HeadingRef }) {
   const { t } = useTranslation("game");
-  const { results: opened, tryAgain } = useRunResults(ids, bots);
+  const { results: opened, outdated, tryAgain } = useRunResults(ids, bots);
   const cameFrom = useLocation().state as ResultsState | null;
   return (
     <div className="flex flex-col items-start gap-4">
       <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
+      {(opened.status === "failed" || outdated) && (
+        <>
+          <SoloNotice>{t("bots.results.readFailed")}</SoloNotice>
+          <button type="button" onClick={tryAgain} className={menuButtonClass({ tone: "neutral", size: "sm" })}>
+            {t("bots.results.tryAgain")}
+          </button>
+        </>
+      )}
       {opened.status === "read" && (
         <RunResults
           runs={opened.runs} comparison={opened.comparison} build={bots.lab?.build ?? null} headingRef={headingRef}
@@ -151,14 +159,6 @@ function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; h
         <p className="text-sm text-slate-200">{t("bots.results.reading")}</p>
       )}
       {opened.status === "gone" && <p className="text-sm text-slate-200">{t("bots.gone")}</p>}
-      {opened.status === "failed" && (
-        <>
-          <SoloNotice>{t("bots.results.readFailed")}</SoloNotice>
-          <button type="button" onClick={tryAgain} className={menuButtonClass({ tone: "neutral", size: "sm" })}>
-            {t("bots.results.tryAgain")}
-          </button>
-        </>
-      )}
     </div>
   );
 }

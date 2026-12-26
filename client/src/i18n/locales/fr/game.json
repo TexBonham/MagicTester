@@ -2015,6 +2015,7 @@
         "title": "Piochées et jamais jouées",
         "note": "Combien de fois une carte était encore en main à la fin, sur toutes les fois où elle a été piochée.",
         "none": "Aucune carte n'est restée en main jusqu'à la fin.",
+        "onlyLands": "Seuls des terrains sont restés en main jusqu'à la fin.",
         "held": "Auraient pu être jouées",
         "heldNote": "Le bot les a gardées en main.",
         "expensive": "Trop chères",

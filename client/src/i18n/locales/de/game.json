@@ -2015,6 +2015,7 @@
         "title": "Gezogen und nie gespielt",
         "note": "Wie oft eine Karte am Ende noch auf der Hand war, gemessen daran, wie oft sie gezogen wurde.",
         "none": "Keine Karte blieb bis zum Ende auf der Hand.",
+        "onlyLands": "Nur Länder blieben bis zum Ende auf der Hand.",
         "held": "Hätte gespielt werden können",
         "heldNote": "Der Bot hat sie auf der Hand behalten.",
         "expensive": "Zu teuer",

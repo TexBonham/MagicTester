@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PhaseStopScope } from "../../adapter/types.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { usePhaseStopCycle } from "../controls/PhaseStopBar.tsx";
@@ -55,6 +56,7 @@ interface StepTileProps {
 
 function StepTile({ step, now, viewersTurn }: StepTileProps) {
   const { t } = useTranslation("game");
+  const watching = useSpectatorMode();
   const name = t(`solo.table.steps.${step.name}`);
   const color = !viewersTurn ? EDGE.aimed : COMBAT.has(step.name) ? EDGE.attacking : EDGE.usable;
   const look = {
@@ -64,8 +66,9 @@ function StepTile({ step, now, viewersTurn }: StepTileProps) {
     style: now ? { background: color } : undefined,
     "aria-current": now ? "step" as const : undefined,
   };
-  // Nobody can do anything in the untap step, so the game never stops there.
-  if (step.name === "untap") return <span {...look}>{name}</span>;
+  // Nobody can do anything in the untap step, so the game never stops there. Nor does it stop for who only watches: a
+  // stop set in a replay would hold up the player's own next game.
+  if (step.name === "untap" || watching) return <span {...look}>{name}</span>;
   return <StopButton step={step} name={name} look={look} />;
 }
 

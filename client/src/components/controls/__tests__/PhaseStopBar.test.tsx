@@ -19,6 +19,22 @@ describe("PhaseStopBar", () => {
 
   afterEach(() => {
     cleanup();
+    useGameStore.setState({ gameMode: null });
+  });
+
+  it("only names the steps for who watches a game, and shows no stops", () => {
+    usePreferencesStore.setState({ phaseStops: [{ phase: "Upkeep", scope: "AllTurns" }] });
+    useGameStore.setState({ gameMode: "spectate" });
+    const { container } = render(<PhaseIndicatorLeft />);
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("img").map((step) => step.getAttribute("aria-label"))).toEqual([
+      "Upkeep step", "Draw step", "First main phase",
+    ]);
+    expect(screen.getByRole("img", { name: "First main phase" })).toHaveAttribute("aria-current", "step");
+    expect(container.querySelector("[data-phase-stop], [data-phase-stop-bar]")).toBeNull();
+    fireEvent.click(screen.getByRole("img", { name: "Draw step" }));
+    expect(usePreferencesStore.getState().phaseStops).toHaveLength(1);
   });
 
   it("cycles the selected stop through its four scope states", () => {

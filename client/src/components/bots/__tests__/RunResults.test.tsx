@@ -172,9 +172,13 @@ describe("RunResults — how it won, and what was left", () => {
   });
 
   it("says so when every card was played", () => {
-    show([summaryWith({ cards: SUMMARY.cards.filter(({ card }) => card === "Mountain" || card === "Krenko, Mob Boss") })]);
-
+    const only = (...names: string[]) => [summaryWith({ cards: SUMMARY.cards.filter(({ card }) => names.includes(card)) })];
+    const update = show(only("Krenko, Mob Boss"));
     expect(section("Drawn and never played")).toHaveTextContent("No card stayed in hand until the end.");
+
+    // Lands have their own block, but it would be wrong to say that they were all played.
+    update(only("Krenko, Mob Boss", "Mountain"));
+    expect(section("Drawn and never played")).toHaveTextContent("Only lands stayed in hand until the end.");
   });
 
   it("shows two turns of lands and mana, and all of them on request", async () => {

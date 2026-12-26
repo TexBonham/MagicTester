@@ -26,11 +26,12 @@ export function StuckCards({ cards }: { cards: readonly CardSummary[] }) {
       .filter(({ times }) => times > 0)
       .sort((one, other) => other.times - one.times || one.seen - other.seen || one.card.localeCompare(other.card)),
   })).filter((group) => group.cards.length > 0);
+  const landsStayed = cards.some(({ kind, stuck }) => kind === "Land" && Object.values(stuck).some((times) => times > 0));
 
   return (
     <ResultSection title={t("bots.results.stuck.title")} note={groups.length > 0 ? t("bots.results.stuck.note") : undefined}>
       {groups.length === 0
-        ? <p className="text-sm text-slate-200">{t("bots.results.stuck.none")}</p>
+        ? <p className="text-sm text-slate-200">{t(landsStayed ? "bots.results.stuck.onlyLands" : "bots.results.stuck.none")}</p>
         : (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-8 gap-y-5">
             {groups.map((group) => <Group key={group.key} name={group.key} cards={group.cards} />)}

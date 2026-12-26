@@ -2015,6 +2015,7 @@
         "title": "Dobrane i nigdy niezagrane",
         "note": "Jak często karta była na końcu nadal w ręce, ze wszystkich razy, gdy została dobrana.",
         "none": "Żadna karta nie została w ręce do końca.",
+        "onlyLands": "Do końca zostały w ręce tylko lądy.",
         "held": "Można je było zagrać",
         "heldNote": "Bot zatrzymał je w ręce.",
         "expensive": "Za drogie",

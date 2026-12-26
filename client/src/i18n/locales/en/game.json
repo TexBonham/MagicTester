@@ -2056,6 +2056,7 @@
         "title": "Drawn and never played",
         "note": "How often a card was still in hand at the end, out of all the times it was drawn.",
         "none": "No card stayed in hand until the end.",
+        "onlyLands": "Only lands stayed in hand until the end.",
         "held": "Could have been played",
         "heldNote": "The bot kept it in hand.",
         "expensive": "Too expensive",

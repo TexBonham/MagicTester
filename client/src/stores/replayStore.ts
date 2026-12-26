@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { GameLogEntry, GameState, ReplayHeader } from "../adapter/types";
 import { ReplayAdapter } from "../adapter/replay-adapter";
+import { REPLAY_GAME_ID } from "../constants/game";
 import { useGameStore } from "./gameStore";
 import { useUiStore } from "./uiStore";
 
@@ -175,8 +176,11 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
       throwIfStale();
 
       useGameStore.setState({
-        gameId: "replay",
+        gameId: REPLAY_GAME_ID,
         gameMode: "spectate",
+        // The game before it may have been one; its tools are of no use here.
+        soloPractice: false,
+        practiceMarked: false,
         adapter,
         legalActions: [],
         endContinuousEffectOffers: [],
@@ -264,6 +268,7 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
     set({ ...initialState });
     // Leaving playback leaves no viewer open for the next session.
     useUiStore.getState().setSchemesDialogOpen(false);
+    useUiStore.getState().setMobileHandOpen(false);
     useGameStore.setState({
       gameId: null,
       gameMode: null,

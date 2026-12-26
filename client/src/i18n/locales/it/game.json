@@ -2015,6 +2015,7 @@
         "title": "Pescate e mai giocate",
         "note": "Quante volte una carta era ancora in mano alla fine, su tutte le volte in cui è stata pescata.",
         "none": "Nessuna carta è rimasta in mano fino alla fine.",
+        "onlyLands": "Solo terre sono rimaste in mano fino alla fine.",
         "held": "Si potevano giocare",
         "heldNote": "Il bot le ha tenute in mano.",
         "expensive": "Troppo costose",

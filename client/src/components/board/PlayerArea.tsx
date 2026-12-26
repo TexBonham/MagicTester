@@ -16,6 +16,7 @@ import {
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
+import { useIsReplay } from "../../hooks/useIsReplay.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
@@ -429,6 +430,7 @@ export function PlayerArea({
   // Turn mark: the engine's turn seats (CR 805.4a), never raw `active_player`,
   // so a shared team turn marks every teammate's area.
   const stateDisplay = useStateDisplay();
+  const isReplay = useIsReplay();
   const seatColor = useSeatColor(playerId);
   const turnActive = seatTurnTone(stateDisplay, playerId) !== null;
   // A live turn always has at least one seat. Before the first turn (or on a
@@ -556,6 +558,8 @@ export function PlayerArea({
   // boundary markers so the editor grabs a single, predictable divider — the
   // ratio it sets is global, so every area reflows in step.
   const isOwnArea = mode === "full";
+  // How the rows collapse is a setting of the player's own games.
+  const showCollapseControl = isOwnArea && !isReplay;
   const partitioned = battlefieldView;
   // The viewer's own area stacks creatures, the middle row (lands/support/command), and an optional `other` row, so its
   // lowest battlefield row — the one against the hand strip — is `other` when present and the middle row otherwise.
@@ -614,7 +618,7 @@ export function PlayerArea({
           zone="lands"
           side="left"
           className="justify-start px-0"
-          showCollapseControl={isOwnArea}
+          showCollapseControl={showCollapseControl}
           viewerBottomRow={middleRowIsBottom}
           splitOverview={splitOverview}
           renderInlineRow={constrainOpponentRows && landCount > 0 ? (row) => (
@@ -643,7 +647,7 @@ export function PlayerArea({
           side="right"
           dividerBeforeIndex={supportDividerIndex}
           className="justify-end px-0"
-          showCollapseControl={isOwnArea}
+          showCollapseControl={showCollapseControl}
           viewerBottomRow={middleRowIsBottom}
           splitOverview={splitOverview}
           renderInlineRow={constrainOpponentRows && supportCount > 0 ? (row) => (

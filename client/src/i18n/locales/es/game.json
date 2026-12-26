@@ -2015,13 +2015,14 @@
         "title": "Robadas y nunca jugadas",
         "note": "Cuántas veces seguía una carta en la mano al final, de todas las veces que se robó.",
         "none": "Ninguna carta se quedó en la mano hasta el final.",
+        "onlyLands": "Solo se quedaron tierras en la mano hasta el final.",
         "held": "Se podían haber jugado",
         "heldNote": "El bot se las guardó en la mano.",
         "expensive": "Demasiado caras",
         "expensiveNote": "No había maná suficiente.",
         "nothing": "No tenían nada que responder",
         "nothingNote": "No había nada que contrarrestar ni que quitar. Eso no hace mala a una carta.",
-        "noUse": "Nada en qué usarlas",
+        "noUse": "Nada en que usarlas",
         "noUseNote": "No tenían objetivo o no se cumplía su condición."
       },
       "lands": {

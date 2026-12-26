@@ -8,6 +8,8 @@ import { SchemesDialog } from "../components/board/SchemesDialog";
 import type { ReplayLinkState, ResultsState } from "../components/bots/gamePlace";
 import { runAddress } from "../components/bots/runAddress";
 import { GameLogPanel } from "../components/log/GameLogPanel";
+import { GameCardPreview } from "../components/card/GameCardPreview";
+import { MobileHandDrawer } from "../components/hand/MobileHandDrawer";
 import { PlayerHand } from "../components/hand/PlayerHand";
 import { OpponentHud } from "../components/hud/OpponentHud";
 import { PlayerHud } from "../components/hud/PlayerHud";
@@ -200,10 +202,12 @@ export function ReplayPage() {
             oppHud={watched ? <OpponentHud /> : undefined}
             playerHud={watched ? <PlayerHud /> : undefined}
           />
-          {watched && <PlayerHand interactionDisabled />}
+          {watched && <PlayerHand />}
         </div>
         {hasLog && <GameLogPanel />}
+        {watched && <GameCardPreview />}
       </div>
+      {watched && <MobileHandDrawer />}
       <ReplayControls>{note}</ReplayControls>
       {/* The board's Archenemy panel opens this viewer; it mounts inside a
           DialogHost (anchored only while open, since a replay never acts on a

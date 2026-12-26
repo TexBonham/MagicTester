@@ -24,6 +24,9 @@ export const UNDOABLE_ACTIONS = new Set([
   "ActivateAbility",
 ]);
 
+/** What the game store calls a recorded game on the board, which has no game of its own. */
+export const REPLAY_GAME_ID = "replay";
+
 /** Undo steps kept outside solo practice (`undoLimit`), and debug turn checkpoints kept in every mode. */
 export const MAX_UNDO_HISTORY = 5;
 

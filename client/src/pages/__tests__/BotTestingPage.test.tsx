@@ -778,6 +778,26 @@ describe("BotTestingPage — earlier runs", () => {
     expect(screen.getByRole("button", { name: "Hide the turns" })).toBeInTheDocument();
   });
 
+  it("says so when a run has ended and its last results can't be read", async () => {
+    const id = "20261225-120000-01";
+    lab.runs = [runHeader({ id, state: "Running", finished: 480 })];
+    await openPage(`/bots?run=${id}`);
+    const won = () => screen.getByRole("group", { name: "Won by turn 20" });
+    await waitFor(() => expect(won()).toHaveTextContent("97 of 480"));
+
+    const failure = failsAtResults();
+    lab.change(id, { finished: 500, state: "Done" });
+    await pass(1.5);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The results couldn't be read.");
+    expect(won()).toHaveTextContent("97 of 480");
+
+    failure.now = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(won()).toHaveTextContent("97 of 500"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("So far")).toBeNull();
+  });
+
   it("says when the runs can't be read, also for one that is opened", async () => {
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
       path.endsWith("/runs") ? new Response(null, { status: 500 }) : lab.fetch(path, init));

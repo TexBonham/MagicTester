@@ -44,15 +44,22 @@ async function readResults(ids: readonly string[]): Promise<OpenedResults> {
   return { status: "read", runs: found, comparison };
 }
 
+interface RunResultsRead {
+  results: OpenedResults;
+  /** The results are not the last ones, which couldn't be read. */
+  outdated: boolean;
+  tryAgain: () => void;
+}
+
 /**
  * The results of one run or two: read when they are opened, every few seconds while one of them goes on, and once more
  * when it ends or the program is back. What was read stays until something newer is there.
  */
 export function useRunResults(
   ids: readonly string[], { connection, runs, refresh }: BotRuns,
-): { results: OpenedResults; tryAgain: () => void } {
+): RunResultsRead {
   const opened = ids.join(" ");
-  const [latest, setLatest] = useState<{ opened: string; results: OpenedResults } | null>(null);
+  const [latest, setLatest] = useState<{ opened: string; results: OpenedResults; outdated: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const answers = connection === "open" || connection === "unreadable";
   const going = runs.some((run) => isGoing(run) && ids.includes(run.id));
@@ -65,8 +72,9 @@ export function useRunResults(
       if (over) return;
       // One bad answer doesn't take away what is there.
       setLatest((before) =>
-        results.status === "failed" && before?.opened === opened && before.results.status === "read" ? before
-          : { opened, results });
+        results.status === "failed" && before?.opened === opened && before.results.status === "read"
+          ? { ...before, outdated: true }
+          : { opened, results, outdated: false });
     };
     let unanswered = false;
     const read = async () => {
@@ -99,5 +107,11 @@ export function useRunResults(
   }, [answers, attempt, going, opened, refresh]);
 
   const tryAgain = useCallback(() => setAttempt((before) => before + 1), []);
-  return { results: latest?.opened === opened ? latest.results : { status: "reading" }, tryAgain };
+  const current = latest?.opened === opened ? latest : null;
+  return {
+    results: current?.results ?? { status: "reading" },
+    // While a run goes on, the next reading comes by itself.
+    outdated: !going && (current?.outdated ?? false),
+    tryAgain,
+  };
 }

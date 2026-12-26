@@ -23,6 +23,7 @@ import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import { rememberReleaseFromElement } from "../../animation/releaseOrigin.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
+import { useIsReplay } from "../../hooks/useIsReplay.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
@@ -129,6 +130,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   // The displayed indices only map to the engine hand while unsorted and unfiltered.
   const handSort = usePreferencesStore((s) => s.handSort);
   const setHandSort = usePreferencesStore((s) => s.setHandSort);
+  const isReplay = useIsReplay();
   const handFilter = useUiStore((s) => s.handFilter);
   const setHandFilter = useUiStore((s) => s.setHandFilter);
   const handCardIds = useMemo(
@@ -143,8 +145,8 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
     filter: { value: handFilter, onChange: setHandFilter },
   });
   const reorderHand = player?.hand;
-  // A card left out of the drawer shifts every slot after it, so it locks reorder too.
-  const reorderEnabled = pendingObjectId === null && handCardIds.length === (reorderHand?.length ?? 0)
+  // A card left out of the drawer shifts every slot after it, so it locks reorder too. A recorded hand stays as it was.
+  const reorderEnabled = !isReplay && pendingObjectId === null && handCardIds.length === (reorderHand?.length ?? 0)
     && drawerOrderIsEditable(handSort, handFilter, handCardIds.length);
   const moveCard = useCallback((objectId: ObjectId, targetSlot: number) => {
     const ui = useUiStore.getState();
@@ -267,7 +269,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                       {t("common:actions.close")}
                     </button>
                   </div>
-                  <CardOrganizerToolbar
+                  {!isReplay && <CardOrganizerToolbar
                     className="flex flex-wrap items-center gap-2 text-xs text-slate-300 pointer-coarse:[&_select]:min-h-11 pointer-coarse:[&_select]:min-w-11"
                     sort={organizer.sort}
                     onSortChange={organizer.setSort}
@@ -276,7 +278,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                     showSort
                     showFilter
                     disabled={pendingObjectId != null}
-                  />
+                  />}
                 </div>
 
                 <div

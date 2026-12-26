@@ -2015,6 +2015,7 @@
         "title": "Compradas e nunca jogadas",
         "note": "Quantas vezes uma carta ainda estava na mão no fim, de todas as vezes em que foi comprada.",
         "none": "Nenhuma carta ficou na mão até o fim.",
+        "onlyLands": "Só terrenos ficaram na mão até o fim.",
         "held": "Poderiam ter sido jogadas",
         "heldNote": "O bot as guardou na mão.",
         "expensive": "Caras demais",
