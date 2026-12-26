@@ -72,10 +72,8 @@ use super::ability_utils::{
 use super::casting_costs::{self, check_additional_cost_or_pay};
 use super::effects::change_targets::aura_enchant_filter;
 use super::engine::{apply_for_seat_with_mode, PublicFinalizeMode};
-use super::engine::{
-    priority_principal_for_preflight, EngineError, PriorityAnnouncementFacadeAccess,
-    PriorityPrincipal,
-};
+use super::engine::priority_principal_for_preflight;
+use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrincipal};
 use super::filter::object_has_no_abilities;
 use super::functioning_abilities::{active_static_definitions, static_kind_present};
 use super::game_object::{GameObject, ObjectIncarnationRefExt, PreparedState, PrototypeFormState};
