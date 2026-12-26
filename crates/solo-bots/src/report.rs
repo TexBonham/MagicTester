@@ -139,8 +139,8 @@ pub enum Fate {
     Played {
         turn: u32,
     },
-    /// In hand at the end of the game, or thrown away because the hand was too full. A card
-    /// that only came in the last turn isn't stuck.
+    /// Thrown away because the hand was too full, or still in hand at the end of the game,
+    /// unless it only came in the last turn.
     Stuck {
         /// The reason that held on most of its turns, the later one if two held on as many.
         why: StuckReason,

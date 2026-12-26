@@ -161,25 +161,27 @@ impl GameObserver {
         }
         let own_turns = own_turns(&self.latest);
         let (hand, thrown_away, objects) = (&self.hand, &self.thrown_away, &self.latest.objects);
-        // Until when a copy stayed in the hand and was of no use at all. From the
-        // graveyard an effect can still have brought it into the game.
-        let useless_until = |id: ObjectId| {
-            let in_graveyard = || {
-                objects
-                    .get(&id)
-                    .is_some_and(|object| object.zone == Zone::Graveyard)
-            };
-            match thrown_away.get(&id) {
-                _ if hand.contains(&id) => Some(own_turns),
-                Some(&turn) if in_graveyard() => Some(turn),
-                Some(_) | None => None,
+        let is_stuck = |seen: &SeenCard| {
+            if hand.contains(&seen.id) {
+                return seen.on < own_turns;
             }
+            // Unless an effect has brought it back since.
+            let is_gone =
+                |object: &GameObject| matches!(object.zone, Zone::Graveyard | Zone::Exile);
+            thrown_away.contains_key(&seen.id) && objects.get(&seen.id).is_some_and(is_gone)
         };
         let cards = self
             .seen
             .into_iter()
             .map(|seen| CardFate {
-                fate: seen.fate(useless_until(seen.id)),
+                fate: match (seen.played, most_frequent(&seen.kept)) {
+                    (Some(turn), _) => Fate::Played { turn },
+                    (None, Some(why)) if is_stuck(&seen) => Fate::Stuck {
+                        why,
+                        turns: seen.kept.len() as u32,
+                    },
+                    (None, _) => Fate::Other,
+                },
                 card: seen.card.name,
                 kind: seen.card.kind,
                 seen_on: seen.on,
@@ -396,20 +398,6 @@ impl Card {
             } else {
                 CardKind::Spell
             },
-        }
-    }
-}
-
-impl SeenCard {
-    /// `useless_until`: the own turn until which it stayed in the hand for nothing.
-    fn fate(&self, useless_until: Option<u32>) -> Fate {
-        match (self.played, most_frequent(&self.kept)) {
-            (Some(turn), _) => Fate::Played { turn },
-            (None, Some(why)) if useless_until.is_some_and(|turn| self.on < turn) => Fate::Stuck {
-                why,
-                turns: self.kept.len() as u32,
-            },
-            (None, _) => Fate::Other,
         }
     }
 }
