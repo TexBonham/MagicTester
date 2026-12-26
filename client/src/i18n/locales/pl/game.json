@@ -1847,6 +1847,7 @@
     "silent": "Program nie odpowiada. Zamknij czarne okno i uruchom ponownie start.bat.",
     "back": "Wstecz",
     "gone": "Tego testu już nie ma.",
+    "cantRead": "Ta wersja nie może odczytać tego testu.",
     "setup": {
       "games": "Gry",
       "gamesRange": "Od 1 do {{max, number}}.",
@@ -1881,6 +1882,7 @@
       "stop": "Zatrzymaj",
       "stopping": "Zatrzymywanie…",
       "stopFailed": "Nie udało się zatrzymać testu. Spróbuj ponownie.",
+      "playedElsewhere": "Ten test rozgrywa właśnie inne okno programu.",
       "note": "Możesz zamknąć tę stronę. Zostaw czarne okno otwarte.",
       "done_one": "{{deck}}: gra została rozegrana.",
       "done_few": "{{deck}}: wszystkie {{count, number}} gry zostały rozegrane.",

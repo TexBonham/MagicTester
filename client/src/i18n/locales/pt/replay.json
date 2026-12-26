@@ -12,6 +12,7 @@
     "playingAgain": "O bot joga a partida {{number}} de novo. Isso pode levar um momento.",
     "playFailed": "Não foi possível jogar a partida de novo.",
     "otherBuild": "Esta partida foi jogada por outra versão do programa, então não pode ser assistida.",
+    "noSuchGame": "Este teste não tem uma partida {{number}} terminada.",
     "tryAgain": "Tentar de novo",
     "wentDifferently": "Ao ser jogada de novo, esta partida foi diferente."
   },

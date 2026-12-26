@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import {
   NoAnswerError,
+  RunRefusedError,
   compareRuns,
   isGoing,
   onlyEventsChanged,
@@ -18,6 +19,8 @@ export type OpenedResults =
   | { status: "reading" }
   /** One of the runs doesn't exist, or not any more. */
   | { status: "gone" }
+  /** One of the runs is of a kind that this version can't read. */
+  | { status: "unreadable" }
   | { status: "failed" }
   | {
       status: "read";
@@ -86,6 +89,8 @@ export function useRunResults(
           // If the program is gone, the page itself says so, and what was read stays.
           unanswered = true;
           void refresh();
+        } else if (error instanceof RunRefusedError && error.reason === "Unreadable") {
+          show({ status: "unreadable" });
         } else {
           show({ status: "failed" });
         }

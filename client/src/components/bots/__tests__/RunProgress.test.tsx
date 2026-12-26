@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RunHeader } from "../../../services/botRuns";
+import { RunRefusedError, type RunHeader } from "../../../services/botRuns";
 import { runHeader } from "../../../test/helpers/fakeBotLab";
 import { RunProgress } from "../RunProgress";
 
@@ -52,5 +52,15 @@ describe("RunProgress", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The run couldn't be stopped. Try again.");
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it.each([
+    ["StillRunning", "Another window of the program is playing this run."],
+    ["Unreadable", "This version can't read this run."],
+  ] as const)("says why it isn't stopped: %s", async (reason, text) => {
+    renderProgress({}, vi.fn(async () => { throw new RunRefusedError(reason); }));
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
   });
 });

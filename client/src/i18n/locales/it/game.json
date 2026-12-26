@@ -1847,6 +1847,7 @@
     "silent": "Il programma non risponde. Chiudi la finestra nera e avvia di nuovo start.bat.",
     "back": "Indietro",
     "gone": "Questo test non esiste più.",
+    "cantRead": "Questa versione non può leggere questo test.",
     "setup": {
       "games": "Partite",
       "gamesRange": "Da 1 a {{max, number}}.",
@@ -1881,6 +1882,7 @@
       "stop": "Interrompi",
       "stopping": "Interruzione in corso…",
       "stopFailed": "Non è stato possibile interrompere il test. Riprova.",
+      "playedElsewhere": "Un'altra finestra del programma sta giocando questo test.",
       "note": "Puoi chiudere questa pagina. Lascia aperta la finestra nera.",
       "done_one": "{{deck}}: la partita è stata giocata.",
       "done_few": "{{deck}}: tutte le {{count, number}} partite sono state giocate.",

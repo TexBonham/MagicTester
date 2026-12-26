@@ -1,5 +1,5 @@
 import {
-  isGoing, type BotLab, type RunChange, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
+  isGoing, isUnreadable, type BotLab, type ListedRun, type UnreadableRun, type RunChange, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
 } from "../../services/botRuns";
 
 /** A run as `solo-lab` lists it: finished, unless `changes` say otherwise. */
@@ -22,6 +22,9 @@ export function runHeader(changes: Partial<RunHeader> = {}): RunHeader {
     ...changes,
   };
 }
+
+/** A run on the disk that this version of the program can't read: another format, or a damaged file. */
+export const UNREADABLE: UnreadableRun = { id: "20261220-213045-01", started: "2026-12-20T21:30:45Z", state: "Unreadable" };
 
 /** The results of 100 made-up games: 97 won by turn 20, one without a win and two lost to the deck's own cards. */
 export const SUMMARY: RunSummary = {
@@ -93,6 +96,7 @@ export function runResults(header: RunHeader, summary: RunSummary = SUMMARY, gam
 }
 
 const NOT_FOUND = () => json({ type: "NotFound" }, 404);
+const CANT_READ = () => json({ type: "Unreadable" }, 409);
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -103,7 +107,9 @@ const json = (body: unknown, status = 200) =>
  */
 export class FakeBotLab {
   lab: BotLab = { build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000 };
-  runs: RunHeader[] = [];
+  runs: ListedRun[] = [];
+  /** Another copy of the program plays the run that goes on. */
+  playedElsewhere = false;
   closed = false;
   /** It takes the question and never answers. */
   silent = false;
@@ -155,11 +161,11 @@ export class FakeBotLab {
     if (path === "/runs") return method === "POST" ? this.start(String(init.body)) : json(this.runs);
     if (path.startsWith("/compare?")) {
       const asked = new URLSearchParams(path.slice(path.indexOf("?")));
+      if (this.runs.some((run) => isUnreadable(run) && [...asked.values()].includes(run.id))) return CANT_READ();
       const comparison = this.comparisons.get(`${asked.get("first")} ${asked.get("second")}`);
       return comparison ? json(comparison) : NOT_FOUND();
     }
-    if (path.endsWith("/replay")) return json(this.replay.body, this.replay.status);
-    const [, id, action] = /^\/runs\/([0-9-]+)(\/stop)?$/.exec(path) ?? [];
+    const [, id, action] = /^\/runs\/([0-9-]+)(\/stop|\/games\/\d+\/replay)?$/.exec(path) ?? [];
     const run = this.runs.find((known) => known.id === id);
     if (!run) return NOT_FOUND();
     if (method === "DELETE") {
@@ -167,7 +173,10 @@ export class FakeBotLab {
       this.runs = this.runs.filter((known) => known !== run);
       return new Response(null, { status: 204 });
     }
+    if (isUnreadable(run)) return CANT_READ();
+    if (action?.endsWith("/replay")) return json(this.replay.body, this.replay.status);
     if (action) {
+      if (this.playedElsewhere) return json({ type: "StillRunning" }, 409);
       if (isGoing(run)) this.change(run.id, { state: "Stopped", seconds_left: null });
       return json(this.runs.find((known) => known.id === id));
     }
@@ -213,6 +222,6 @@ export class FakeBotLab {
   /** What the program has done since it was last asked. */
   change(id: string, changes: Partial<RunHeader>): void {
     const counted = changes.finished === undefined ? {} : { counted: changes.finished };
-    this.runs = this.runs.map((run) => (run.id === id ? { ...run, ...counted, ...changes } : run));
+    this.runs = this.runs.map((run) => (run.id === id && !isUnreadable(run) ? { ...run, ...counted, ...changes } : run));
   }
 }

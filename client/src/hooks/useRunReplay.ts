@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { NoAnswerError, loadReplay, type RecordedGame } from "../services/botRuns";
+import { NoAnswerError, RunRefusedError, loadReplay, type RecordedGame } from "../services/botRuns";
 import { useReplayStore } from "../stores/replayStore";
 
 /** A game of a run of bot games. */
@@ -10,7 +10,12 @@ export interface WatchedGame {
 }
 
 /** Why there is nothing to watch. */
-export type WatchFailure = NoAnswerError["kind"] | "otherBuild" | "failed";
+export type WatchFailure = NoAnswerError["kind"] | "otherBuild" | "noSuchGame" | "unreadable" | "failed";
+
+function reasonOf(error: unknown): WatchFailure {
+  if (error instanceof NoAnswerError) return error.kind;
+  return error instanceof RunRefusedError && error.reason === "Unreadable" ? "unreadable" : "failed";
+}
 
 type Outcome =
   | { type: "Failed"; reason: WatchFailure }
@@ -46,14 +51,14 @@ export function useRunReplay(game: WatchedGame | null): RunReplay {
       try {
         const answer = await loadReplay(run, number);
         if (left) return;
-        if (answer.type === "OtherBuild") {
-          end({ type: "Failed", reason: "otherBuild" });
+        if (answer.type !== "Replay") {
+          end({ type: "Failed", reason: answer.type === "OtherBuild" ? "otherBuild" : "noSuchGame" });
           return;
         }
         end({ type: "Played", matches: answer.matches });
         await useReplayStore.getState().loadReplay(answer.replay, answer);
       } catch (error) {
-        end({ type: "Failed", reason: error instanceof NoAnswerError ? error.kind : "failed" });
+        end({ type: "Failed", reason: reasonOf(error) });
       }
     })();
     return () => {

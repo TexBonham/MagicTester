@@ -12,6 +12,7 @@
     "playingAgain": "Bot rozgrywa grę {{number}} jeszcze raz. To może chwilę potrwać.",
     "playFailed": "Nie udało się rozegrać tej gry jeszcze raz.",
     "otherBuild": "Tę grę rozegrała inna wersja programu, więc nie można jej obejrzeć.",
+    "noSuchGame": "Ten test nie ma ukończonej gry {{number}}.",
     "tryAgain": "Spróbuj ponownie",
     "wentDifferently": "Rozegrana ponownie, ta gra potoczyła się inaczej."
   },

@@ -12,6 +12,7 @@
     "playingAgain": "The bot plays game {{number}} again. This can take a moment.",
     "playFailed": "The game couldn't be played again.",
     "otherBuild": "This game was played by another version of the program, so it can't be watched.",
+    "noSuchGame": "This run has no finished game {{number}}.",
     "tryAgain": "Try again",
     "wentDifferently": "This game went differently when it was played again."
   },

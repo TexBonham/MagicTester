@@ -159,6 +159,7 @@ function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; h
         <p className="text-sm text-slate-200">{t("bots.results.reading")}</p>
       )}
       {opened.status === "gone" && <p className="text-sm text-slate-200">{t("bots.gone")}</p>}
+      {opened.status === "unreadable" && <p className="text-sm text-slate-200">{t("bots.cantRead")}</p>}
     </div>
   );
 }

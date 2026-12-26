@@ -8,7 +8,7 @@ import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } 
 import { buildSoloDeckList } from "../../providers/GameProvider";
 import type { ParsedDeck } from "../../services/deckParser";
 import type { SoloEvent } from "../../services/soloEvents";
-import { FakeBotLab, SUMMARY, runComparison, runGames, runHeader } from "../../test/helpers/fakeBotLab";
+import { FakeBotLab, SUMMARY, UNREADABLE, runComparison, runGames, runHeader } from "../../test/helpers/fakeBotLab";
 import { BotTestingPage } from "../BotTestingPage";
 
 const deckPicker = vi.hoisted(() => ({ props: null as null | { onSelectDeck?: (name: string) => void } }));
@@ -804,6 +804,17 @@ describe("BotTestingPage — earlier runs", () => {
     await openPage(`/bots?run=${PLAIN.id}`);
 
     expect(screen.getByRole("alert")).toHaveTextContent("The earlier runs couldn't be read.");
+  });
+
+  it("says so when this version can't read the run in the address, or one of two", async () => {
+    lab.runs = [PLAIN, UNREADABLE];
+    for (const address of [`/bots?run=${UNREADABLE.id}`, `/bots?run=${UNREADABLE.id}&run=${PLAIN.id}`]) {
+      await openPage(address);
+      expect(await screen.findByText("This version can't read this run.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.getByRole("link", { name: "Back" })).toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it("says so when the run in the address is gone", async () => {

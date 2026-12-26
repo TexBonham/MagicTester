@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { RunHeader } from "../../services/botRuns";
+import { RunRefusedError, type RunHeader, type RunProblem } from "../../services/botRuns";
 import { MenuPanel } from "../menu/MenuShell";
 import { menuButtonClass } from "../menu/buttonStyles";
 import { SoloNotice } from "../solo/SoloCardCheck";
@@ -15,6 +15,12 @@ function timeLeft(t: TFunction<"game">, seconds: number | null): string {
     ? t("bots.progress.minutesLeft", { count: minutes })
     : t("bots.progress.hoursLeft", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
+
+/** Why the run goes on although it was to stop. */
+const STOP_REFUSED = {
+  StillRunning: "bots.progress.playedElsewhere",
+  Unreadable: "bots.cantRead",
+} as const satisfies Record<RunProblem, string>;
 
 interface RunProgressProps {
   run: RunHeader;
@@ -29,7 +35,7 @@ interface RunProgressProps {
 /** The run that goes on: how far it is, how long it still takes, and Stop. It speaks only when it is read. */
 export function RunProgress({ run, takesFocus, onFocusTaken, onStop }: RunProgressProps) {
   const { t } = useTranslation("game");
-  const [stop, setStop] = useState<"ready" | "asked" | "failed">("ready");
+  const [stop, setStop] = useState<"ready" | "asked" | "failed" | RunProblem>("ready");
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!takesFocus) return;
@@ -45,8 +51,8 @@ export function RunProgress({ run, takesFocus, onFocusTaken, onStop }: RunProgre
     setStop("asked");
     try {
       await onStop();
-    } catch {
-      setStop("failed");
+    } catch (error) {
+      setStop(error instanceof RunRefusedError ? error.reason : "failed");
     }
   };
 
@@ -82,7 +88,9 @@ export function RunProgress({ run, takesFocus, onFocusTaken, onStop }: RunProgre
         {!loading && <span>{timeLeft(t, run.seconds_left)}</span>}
       </p>
       <p className="text-xs leading-5 text-slate-400">{t("bots.progress.note")}</p>
-      {stop === "failed" && <SoloNotice>{t("bots.progress.stopFailed")}</SoloNotice>}
+      {stop !== "ready" && stop !== "asked" && (
+        <SoloNotice>{stop === "failed" ? t("bots.progress.stopFailed") : t(STOP_REFUSED[stop])}</SoloNotice>
+      )}
     </MenuPanel>
   );
 }

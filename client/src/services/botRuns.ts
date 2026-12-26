@@ -61,6 +61,21 @@ export interface RunHeader {
   typical_win: number | null;
 }
 
+/** A run on the disk that this version of the program can't read. It can only be deleted. */
+export interface UnreadableRun {
+  id: string;
+  /** RFC 3339. */
+  started: string;
+  state: "Unreadable";
+}
+
+/** A line of the program's list. */
+export type ListedRun = RunHeader | UnreadableRun;
+
+export function isUnreadable(run: ListedRun): run is UnreadableRun {
+  return run.state === "Unreadable";
+}
+
 /** Why a run can't start. */
 export type SettingsProblem =
   | { type: "UnknownCards"; cards: string[] }
@@ -203,6 +218,8 @@ export interface RecordedGame {
 
 export type ReplayAnswer =
   | ({ type: "Replay" } & RecordedGame)
+  /** The run has no game with this number, or none that was finished. */
+  | { type: "NoSuchGame" }
   /** The run was made by another build of the program, which may play the game differently. */
   | { type: "OtherBuild" };
 
@@ -218,17 +235,32 @@ export class NoAnswerError extends Error {
   }
 }
 
+const RUN_PROBLEMS = ["Unreadable", "StillRunning"] as const;
+/** `StillRunning`: another copy of the program plays the run, so this one leaves it alone. */
+export type RunProblem = (typeof RUN_PROBLEMS)[number];
+
+/** The program won't do that with this run. */
+export class RunRefusedError extends Error {
+  constructor(readonly reason: RunProblem) {
+    super(`solo-lab refuses: ${reason}`);
+    this.name = "RunRefusedError";
+  }
+}
+
 /** How long an answer may take: what the program has at hand, and what it may have to read the cards or play a game for. */
 const AT_HAND_MS = 15_000;
 const WITH_WORK_MS = 120_000;
 
-function unexpected(response: Response): Error {
-  return new Error(`solo-lab answered ${response.status} to ${response.url}`);
-}
-
 interface Answer {
   response: Response;
   text: string;
+}
+
+/** The error for an answer that isn't what was asked for. */
+function failure(answer: Answer): Error {
+  const problem = readRefusal<{ type: RunProblem }>(answer, RUN_PROBLEMS);
+  const { status, url } = answer.response;
+  return problem ? new RunRefusedError(problem.type) : new Error(`solo-lab answered ${status} to ${url}`);
 }
 
 interface Question {
@@ -257,9 +289,9 @@ async function ask(path: string, { method = "GET", body, limitMs = AT_HAND_MS }:
   }
 }
 
-function read<T>({ response, text }: Answer): T {
-  if (!response.ok) throw unexpected(response);
-  return JSON.parse(text) as T;
+function read<T>(answer: Answer): T {
+  if (!answer.response.ok) throw failure(answer);
+  return JSON.parse(answer.text) as T;
 }
 
 /** The body of a refusal, when it is one that the API names; undefined for any other. */
@@ -278,7 +310,7 @@ const runPath = (id: string) => `/runs/${encodeURIComponent(id)}`;
 export async function askBotLab(): Promise<BotLab | null> {
   const answer = await ask("");
   if (answer.response.status === 404) return null;
-  if (!answer.response.ok) throw unexpected(answer.response);
+  if (!answer.response.ok) throw failure(answer);
   try {
     const lab = JSON.parse(answer.text) as Partial<BotLab> | null;
     return typeof lab?.build === "string" ? (lab as BotLab) : null;
@@ -294,12 +326,13 @@ export async function fetchBotLab(): Promise<BotLab | null> {
 }
 
 /** Whether the run hasn't come to its end. */
-export function isGoing({ state }: RunHeader): boolean {
+export function isGoing(run: ListedRun): run is RunHeader & { state: "LoadingCards" | "Running" } {
+  const { state } = run;
   return state === "LoadingCards" || state === "Running";
 }
 
 /** Newest first. */
-export async function listRuns(): Promise<RunHeader[]> {
+export async function listRuns(): Promise<ListedRun[]> {
   return read(await ask("/runs"));
 }
 
@@ -312,7 +345,7 @@ export async function startRun(settings: RunSettings): Promise<StartOutcome> {
   const answer = await ask("/runs", { method: "POST", body: settings, limitMs: WITH_WORK_MS });
   if (answer.response.ok) return { type: "Started", run: read(answer) };
   const reason = readRefusal<RunRefusal>(answer, REFUSALS);
-  if (!reason) throw unexpected(answer.response);
+  if (!reason) throw failure(answer);
   return { type: "Refused", reason };
 }
 
@@ -328,9 +361,9 @@ export async function stopRun(id: string): Promise<RunHeader> {
 }
 
 export async function deleteRun(id: string): Promise<void> {
-  const { response } = await ask(runPath(id), { method: "DELETE" });
+  const answer = await ask(runPath(id), { method: "DELETE" });
   // 404: it is gone already, from another tab.
-  if (!response.ok && response.status !== 404) throw unexpected(response);
+  if (!answer.response.ok && answer.response.status !== 404) throw failure(answer);
 }
 
 /** Has the program play game `number` of the run again. */
@@ -343,8 +376,9 @@ export async function loadReplay(id: string, number: number): Promise<ReplayAnsw
     }>(answer);
     return { type: "Replay", replay: JSON.stringify(replay), log, turnStarts: turn_starts, matches };
   }
+  if (answer.response.status === 404) return { type: "NoSuchGame" };
   const refusal = readRefusal<Extract<ReplayAnswer, { type: "OtherBuild" }>>(answer, ["OtherBuild"]);
-  if (!refusal) throw unexpected(answer.response);
+  if (!refusal) throw failure(answer);
   return refusal;
 }
 

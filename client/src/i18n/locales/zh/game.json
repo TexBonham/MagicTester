@@ -2257,6 +2257,7 @@
     "silent": "程序没有响应。请关闭黑色窗口，然后再次启动 start.bat。",
     "back": "返回",
     "gone": "此测试已不存在。",
+    "cantRead": "此版本无法读取这个测试。",
     "setup": {
       "games": "局数",
       "gamesRange": "1 到 {{max, number}} 局。",
@@ -2291,6 +2292,7 @@
       "stop": "停止",
       "stopping": "正在停止…",
       "stopFailed": "无法停止测试。请重试。",
+      "playedElsewhere": "程序的另一个窗口正在进行这个测试。",
       "note": "你可以关闭此页面。请保持黑色窗口打开。",
       "done_one": "{{deck}}：该局已完成。",
       "done_few": "{{deck}}：全部 {{count, number}} 局已完成。",
