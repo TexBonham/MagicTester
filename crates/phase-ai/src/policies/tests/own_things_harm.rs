@@ -1037,3 +1037,93 @@ fn a_token_is_no_better_than_a_card_to_return() {
     });
     assert!(chance > 0.05, "{chance}");
 }
+
+// ---- Activated abilities whose text names only own things ----
+
+const COMES_BACK_LATER: &str = "{U}: Exile ~. Return it to the battlefield under its owner's control at the beginning of the next end step.";
+const PHASES_OUT: &str = "{U}: ~ phases out.";
+const HAVEN: &str = "{U}: Exile target permanent you control.";
+const RETURNS_ONE: &str = "{U}: Return target permanent you control to its owner's hand.";
+
+fn activates(action: &GameAction, source: ObjectId) -> bool {
+    matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == source)
+}
+
+/// The bot's main phase with one creature, a 4/5 with that text.
+fn shifter(oracle: &str, things: impl FnOnce(&mut GameScenario)) -> (GameRunner, ObjectId) {
+    let mut source = None;
+    let (runner, _) = board(("Divination", "Draw two cards."), |scenario| {
+        source = Some(
+            scenario
+                .add_creature_from_oracle(P0, "Made-up Shifter", 4, 5, oracle)
+                .id(),
+        );
+        things(scenario);
+    });
+    (runner, source.expect("made above"))
+}
+
+#[test]
+fn an_ability_that_only_harms_what_it_names_needs_a_reason() {
+    let mut wrong = Vec::new();
+    for (oracle, has_a_reason) in [
+        (COMES_BACK_LATER, false),
+        (PHASES_OUT, false),
+        (HAVEN, false),
+        (RETURNS_ONE, false),
+        ("{U}: This creature's owner shuffles it into their library.", false),
+        ("{U}: Destroy target artifact, creature, or land you control.", false),
+        ("{U}: Destroy target permanent you own.", false),
+        ("{U}: ~ gets +1/-1 until end of turn.", false),
+        ("{U}: Tap ~. It gains indestructible until end of turn.", false),
+        ("{U}, Sacrifice ~: Destroy up to two target lands.", false),
+        ("When ~ enters, draw a card.\n{U}: Exile ~. Return it to the battlefield under its owner's control at the beginning of the next end step.", true),
+        ("When ~ enters, draw a card.\n{U}: Return target permanent you control to its owner's hand.", true),
+        ("{U}: This creature's owner shuffles it into their library. Draw two cards.", true),
+    ] {
+        let (runner, source) = shifter(oracle, |_| {});
+        assert!(
+            offers(runner.state(), |action| activates(action, source)),
+            "reach guard: {oracle}"
+        );
+        for difficulty in DIFFICULTIES {
+            let chance = chance(runner.state(), difficulty, |action| {
+                activates(action, source)
+            });
+            if (chance > 0.0) != has_a_reason {
+                wrong.push(format!("{difficulty:?} {chance:.3}: {oracle}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_ability_takes_an_own_creature_out_of_an_opponents_reach() {
+    for oracle in [COMES_BACK_LATER, PHASES_OUT, HAVEN, RETURNS_ONE] {
+        let mut murder = None;
+        let (mut runner, source) = shifter(oracle, |scenario| {
+            for _ in 0..3 {
+                scenario.add_basic_land(P1, ManaColor::Blue);
+            }
+            murder = Some(
+                scenario
+                    .add_spell_to_hand_from_oracle(P1, MURDER.0, true, MURDER.1)
+                    .with_mana_cost(blue(2, &[U]))
+                    .id(),
+            );
+        });
+        runner.act(GameAction::PassPriority).expect("P0 passes");
+        runner
+            .cast(murder.expect("made above"))
+            .target_object(source)
+            .commit();
+        runner.act(GameAction::PassPriority).expect("P1 passes");
+        for difficulty in DIFFICULTIES {
+            let chance = chance(runner.state(), difficulty, |action| {
+                activates(action, source)
+            });
+            assert!(chance > 0.0, "{difficulty:?}: {oracle}");
+        }
+    }
+}
