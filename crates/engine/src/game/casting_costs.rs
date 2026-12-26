@@ -62,7 +62,10 @@ use super::stack;
 use super::triggers::trigger_matcher;
 use super::zone_pipeline::{self, ZoneMoveRequest, ZoneMoveResult};
 use costed_source_plan::PlanPrice;
-pub(super) use life_for_mana::{life_to_spare, life_to_spend, LifeForMana};
+pub(super) use life_for_mana::{
+    holding_back_the_last_life, last_life_is_held_back, life_to_spare, life_to_spend,
+    only_with_the_last_life, LifeForMana,
+};
 
 use super::ability_utils::{
     assign_selected_slots_in_chain, auto_select_targets_for_ability,
@@ -22053,13 +22056,13 @@ fn auto_tap_mana_sources_inner(
         deprioritize_source.and_then(|sid| super::casting::build_spell_meta(state, player, sid));
     let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
     let effective_ctx = payment_context.or(spell_ctx.as_ref());
-    // The last life is the player's own decision where the player can pay by hand. The
-    // payments on the way go by the one that they are a part of.
+    // CR 704.5a: the last life is the player's own decision where the player can pay by
+    // hand. The payments on the way go by the one that they are a part of.
     let life = match effective_ctx {
         _ if is_part_of_a_payment => life,
         Some(PaymentContext::Spell(_) | PaymentContext::Activation { .. }) => life,
         Some(PaymentContext::Effect | PaymentContext::SpecialAction(_)) | None => {
-            LifeForMana::TheLastIfNeeded
+            LifeForMana::without_a_window()
         }
     };
     // CR 609.4b: Auto-tap planning must use the same spend-as-any-color authority

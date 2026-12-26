@@ -28771,12 +28771,13 @@ pub(crate) fn has_manual_mana_ability_for_spell_payment(
 
 /// CR 601.2g-h + CR 605.3a: Whether the caster can pay a residual mana cost by
 /// activating mana abilities the Auto payer can't (choice-bearing or non-tap
-/// ones, or the exact filter-land route).
+/// ones, or the exact filter-land route) or doesn't, because they take the last
+/// life (CR 704.5a).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ManualPaymentRoute {
-    /// The castability planner finds such a payment: the exact filter-land
-    /// witness, or a choice-bearing mana ability with activatable mana that
-    /// covers the residual cost.
+    /// The castability planner finds such a payment: one with the last life, the
+    /// exact filter-land witness, or a choice-bearing mana ability with
+    /// activatable mana that covers the residual cost.
     Feasible,
     /// It finds none.
     Infeasible,
@@ -29492,9 +29493,9 @@ fn spell_cost_residual_after_pool(
 /// CR 117.1d + CR 601.2g + CR 605.3a: The manual leg of the castability
 /// feasibility gate: whether `cost` can be paid once the caster activates mana
 /// abilities the Auto payer can't (a choice-bearing or non-tap mana ability,
-/// or the exact producer -> filter-land route). It never asks whether the Auto
-/// payer alone would finish; [`can_feasibly_pay_mana_cost_without_x_with_probe`]
-/// tries that first.
+/// or the exact producer -> filter-land route), or doesn't, because they take the
+/// last life (CR 704.5a). It never asks whether the Auto payer alone would finish;
+/// [`can_feasibly_pay_mana_cost_without_x_with_probe`] tries that first.
 fn manual_mana_payment_route(
     state: &GameState,
     player: PlayerId,
@@ -31295,6 +31296,9 @@ pub(crate) fn can_pay_special_action_mana_cost_after_auto_tap(
 /// (effect-resolution costs and special-action costs). Auto-taps sources,
 /// validates affordability, and executes the spend with the given payment
 /// context so restriction gating routes through the correct rules category.
+///
+/// CR 704.5a: no payment window comes with it, so it takes the last life if it must, and
+/// only then: `super::last_life` tells the player so by the same question.
 fn pay_non_cast_mana_cost(
     state: &mut GameState,
     player: PlayerId,
@@ -31305,7 +31309,44 @@ fn pay_non_cast_mana_cost(
     events: &mut Vec<GameEvent>,
 ) -> Result<ManaCostPayment<()>, EngineError> {
     super::layers::flush_layers(state);
+    let paused = match resume {
+        Some(_) => PausedManaPayment::Resumable,
+        None => PausedManaPayment::Unresumable,
+    };
+    let spares_the_last_life = super::mana_sources::life_is_short_for_mana(state, player)
+        && casting_costs::holding_back_the_last_life(|| match (ctx, source_id) {
+            (PaymentContext::SpecialAction(action), _) => {
+                can_pay_special_action_mana_cost_after_auto_tap(
+                    state, player, source_id, cost, action, paused,
+                )
+            }
+            (_, source_id) => can_pay_effect_mana_cost_after_auto_tap(
+                state,
+                player,
+                source_id.unwrap_or(ObjectId(0)),
+                cost,
+                paused,
+            ),
+        });
+    if spares_the_last_life {
+        casting_costs::holding_back_the_last_life(|| {
+            pay_non_cast_mana_cost_now(state, player, source_id, cost, ctx, resume, events)
+        })
+    } else {
+        pay_non_cast_mana_cost_now(state, player, source_id, cost, ctx, resume, events)
+    }
+}
 
+/// [`pay_non_cast_mana_cost`] on flushed layers, once it is decided about the last life.
+fn pay_non_cast_mana_cost_now(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: Option<ObjectId>,
+    cost: &crate::types::mana::ManaCost,
+    ctx: PaymentContext<'_>,
+    resume: Option<&ManaAbilityResume>,
+    events: &mut Vec<GameEvent>,
+) -> Result<ManaCostPayment<()>, EngineError> {
     let events_before = events.len();
     super::casting_costs::auto_tap_mana_sources_with_context_and_resume(
         state,
@@ -45271,6 +45312,19 @@ fn suspend_descriptor_count(
             )
         })
         .then_some(count)
+}
+
+/// CR 116.2f: the abilities by which `source_id` is suspended from a hand.
+pub(super) fn suspend_ability_indices(state: &GameState, source_id: ObjectId) -> Vec<usize> {
+    let source = state.objects.get(&source_id);
+    if source.is_none_or(|object| object.zone != Zone::Hand) {
+        return Vec::new();
+    }
+    activated_ability_definitions(state, source_id)
+        .into_iter()
+        .filter(|(_, ability)| is_suspend_special_action(source, ability))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 fn is_suspend_special_action(source: Option<&GameObject>, ability: &AbilityDefinition) -> bool {

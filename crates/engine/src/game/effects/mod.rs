@@ -3,6 +3,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::analysis::repetition_delta::position_eq;
+use crate::game::casting_costs::{
+    holding_back_the_last_life, last_life_is_held_back, only_with_the_last_life,
+};
 use crate::game::engine::EngineError;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::AttackRelationReading;
@@ -23609,6 +23612,16 @@ fn optional_conjunction_verdict(
             }
         }
         ConjunctionHeadFunding::Mana { payer, cost } => {
+            // CR 704.5a: a funding that spares the last life comes first.
+            if !last_life_is_held_back()
+                && crate::game::mana_sources::life_is_short_for_mana(state, payer)
+            {
+                let sparing =
+                    holding_back_the_last_life(|| optional_conjunction_verdict(state, ability));
+                if matches!(sparing, ConjunctionVerdict::Offered(_)) {
+                    return sparing;
+                }
+            }
             let candidates = crate::game::casting::effect_mana_funding_candidates(state, payer);
             // A search cut short by the probe budget has not shown that no
             // funding is performable, so it decides nothing: the option is
@@ -23639,6 +23652,42 @@ fn optional_conjunction_verdict(
             }
         }
     }
+}
+
+/// CR 118.3 + CR 118.12: whether the payer can make the payment that an optional instruction
+/// starts with ("you may pay {1} and discard a card"). False for one that starts otherwise.
+pub(crate) fn optional_payment_can_be_made(state: &GameState, ability: &ResolvedAbility) -> bool {
+    let Effect::PayCost { cost, scale, payer } = &ability.effect else {
+        return false;
+    };
+    let Some(payer) = crate::game::targeting::resolve_effect_player_ref(state, ability, payer)
+    else {
+        return false;
+    };
+    let mut payment = ability.clone();
+    payment.controller = payer;
+    let scaled = scale.as_ref().and_then(|times| match cost {
+        AbilityCost::Mana { cost } => {
+            let times =
+                crate::game::quantity::resolve_quantity_with_targets(state, times, &payment);
+            Some(AbilityCost::Mana {
+                cost: pay::scale_mana_cost(cost, times.max(0).unsigned_abs()),
+            })
+        }
+        _ => None,
+    });
+    !optional_conjunction_is_infeasible(state, ability)
+        && crate::game::costs::can_pay(
+            state,
+            payer,
+            ability.source_id,
+            scaled.as_ref().unwrap_or(cost),
+            &crate::game::costs::PaymentScope::Resolution {
+                ability: &payment,
+                cost_move_root: crate::game::costs::ResolutionCostMoveRoot::EffectPayCost,
+                origin: ResolutionPaymentOrigin::FreshChoice,
+            },
+        )
 }
 
 /// See [`optional_conjunction_verdict`].
@@ -24491,6 +24540,19 @@ pub(crate) fn offered_seat_cannot_accept(
         || opponent_may_selection_pool(state, &bound, seat)
             .is_some_and(|pool| pool.legal.is_empty())
         || seat_cannot_pay_offered_cost(state, &bound, seat)
+}
+
+/// CR 118.3 + CR 608.2d: whether `seat` can pay what `ability`, the unbound offer to several
+/// seats, asks it to pay. False for an offer that asks for no payment.
+pub(crate) fn seat_can_pay_offered_cost(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    seat: PlayerId,
+) -> bool {
+    let mut bound = ability.clone();
+    bind_accepting_seat(&mut bound, seat);
+    matches!(bound.effect, Effect::PayCost { .. })
+        && !seat_cannot_pay_offered_cost(state, &bound, seat)
 }
 
 /// CR 118.3 + CR 608.2d: "A player can't pay a cost without having the necessary
@@ -34443,7 +34505,14 @@ fn resolve_chain_body(
             .as_ref()
             .is_some_and(|key| state.may_trigger_same_card_choice_available(key));
         if let Some(ref key) = may_trigger_key {
-            if let Some(choice) = state.may_trigger_auto_choice_for_live_prompt(key) {
+            // CR 704.5a: a remembered yes isn't one to the last life, so the question is asked.
+            let remembered = state
+                .may_trigger_auto_choice_for_live_prompt(key)
+                .filter(|choice| {
+                    *choice == AutoMayChoice::Decline
+                        || !only_with_the_last_life(|| optional_payment_can_be_made(state, ability))
+                });
+            if let Some(choice) = remembered {
                 // CR 603.5: the remembered answer is the controller's optional choice.
                 state.record_remembered_answer(
                     key.player,

@@ -5,7 +5,13 @@
 //! it can: another source pays, be it a creature or one that is sacrificed. For a spell or
 //! an ability the last life is the player's own decision: when nothing else pays,
 //! automatic payment doesn't either, and the player taps the source by hand.
+//!
+//! A payment without a payment window (one inside a resolving effect, a special action) is
+//! different: nothing else pays for it, so it takes the last life if it must. The player is
+//! told before the answer ([`crate::game::last_life`]), which asks with
+//! [`only_with_the_last_life`].
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use super::costed_source_plan::PlanPrice;
@@ -15,7 +21,7 @@ use crate::types::game_state::GameState;
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 
-use crate::game::mana_sources::ManaSourceOption;
+use crate::game::mana_sources::{ManaSourceOption, ManaSourcePenalty};
 
 /// How many choices of sources that cost life are planned for one payment. Eight such
 /// lands of which four may be used make 70. Beyond that the best plan found so far
@@ -28,9 +34,51 @@ pub(in crate::game) enum LifeForMana {
     /// Never. For spells and abilities, which the player can pay for by hand.
     #[default]
     SpareTheLast,
-    /// When nothing else pays. For payments that are only made automatically (foretelling, a
-    /// tax on attacking), and to ask whether the player can pay by hand.
+    /// When nothing else pays. To ask whether the player can pay by hand.
     TheLastIfNeeded,
+    /// Like [`Self::TheLastIfNeeded`], and lands may also deal more damage than there is life:
+    /// CR 119.4 limits only what is paid. For payments that are only made automatically
+    /// (foretelling, a tax on attacking, "you may pay").
+    AllItTakes,
+}
+
+impl LifeForMana {
+    /// For a payment without a payment window.
+    pub(super) fn without_a_window() -> Self {
+        if last_life_is_held_back() {
+            Self::SpareTheLast
+        } else {
+            Self::AllItTakes
+        }
+    }
+}
+
+thread_local! {
+    static LAST_LIFE_HELD_BACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether [`holding_back_the_last_life`] is running.
+pub(in crate::game) fn last_life_is_held_back() -> bool {
+    LAST_LIFE_HELD_BACK.get()
+}
+
+/// Runs `pay`, a payment or the question whether one is possible, in which no player spends
+/// the last life: not for mana, and not as a cost of its own.
+pub(in crate::game) fn holding_back_the_last_life<T>(pay: impl FnOnce() -> T) -> T {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            LAST_LIFE_HELD_BACK.set(self.0);
+        }
+    }
+    let _before = Before(LAST_LIFE_HELD_BACK.replace(true));
+    pay()
+}
+
+/// CR 704.5a: whether something can be paid for, and only with the last life. `possible` asks
+/// the payment itself.
+pub(in crate::game) fn only_with_the_last_life(possible: impl Fn() -> bool) -> bool {
+    possible() && !holding_back_the_last_life(possible)
 }
 
 /// CR 119.4 + CR 120.3: the life that `player` can spend. Mana costs none of it for a player
@@ -146,7 +194,33 @@ pub(super) fn plan_within_life(
     }
     within(life_to_spend(state, player))
         .filter(is_paid)
+        .or_else(|| {
+            (life == LifeForMana::AllItTakes)
+                .then(|| plan_with_too_much_damage(available, &plan))
+                .flatten()
+                .filter(is_paid)
+        })
         .or(sparing)
+}
+
+/// CR 119.4 + CR 120.3: the plan in which lands deal more damage than there is life. A source
+/// that is paid for with life stays out: it couldn't be, once the damage is dealt.
+fn plan_with_too_much_damage(
+    available: &[ManaSourceOption],
+    plan: &impl Fn(&[ManaSourceOption]) -> Option<PlannedPayment>,
+) -> Option<PlannedPayment> {
+    let (paid_with_life, rows): (Vec<ManaSourceOption>, Vec<ManaSourceOption>) =
+        available.iter().cloned().partition(|option| {
+            matches!(
+                option.penalty,
+                ManaSourcePenalty::PaysLifeOnActivation { .. }
+            )
+        });
+    let spared = paid_with_life
+        .iter()
+        .map(|option| option.object_id)
+        .collect();
+    plan(&rows).map(|planned| PlannedPayment { spared, ..planned })
 }
 
 /// [`plan_within_life`] for at most `budget` life, which isn't enough for all `sources`.

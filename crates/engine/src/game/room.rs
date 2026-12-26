@@ -516,6 +516,26 @@ fn validate_unlock_room_door(
     ))
 }
 
+/// CR 116.2m + CR 709.5e: whether `player` can unlock `door` now, its cost included.
+pub(super) fn can_unlock_door(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    door: RoomDoor,
+) -> bool {
+    validate_unlock_room_door(state, player, object_id, door).is_ok_and(|cost| {
+        casting::can_pay_special_action_mana_cost_after_auto_tap(
+            state,
+            player,
+            Some(object_id),
+            &cost,
+            SpecialAction::UnlockDoor,
+            // Live payment carries `ManaAbilityResume::RoomUnlock`.
+            casting::PausedManaPayment::Resumable,
+        )
+    })
+}
+
 /// CR 116.2m + CR 709.5e + CR 605.3b + CR 616.1: pay the latched unlock cost
 /// through the Room-unlock continuation.
 ///

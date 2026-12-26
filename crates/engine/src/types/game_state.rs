@@ -33534,6 +33534,21 @@ pub enum ManaAmountComposition {
     PerUnit,
 }
 
+impl ManaAmountComposition {
+    /// CR 107.1c + CR 107.3f: the mana cost that the chosen `amount` makes of `base`. The
+    /// other pips beside an {X} stay (Elenda and Azor's `{X}{W}{U}{B}`).
+    pub fn cost_of(self, base: &ManaCost, amount: u32) -> ManaCost {
+        match self {
+            Self::ConcretizeX => {
+                let mut cost = base.clone();
+                cost.concretize_x(amount);
+                cost
+            }
+            Self::PerUnit => base.scaled(amount),
+        }
+    }
+}
+
 /// CR 601.2c: one descent step from a stack entry's root `ResolvedAbility`
 /// toward a node that owns declared targets.
 ///
