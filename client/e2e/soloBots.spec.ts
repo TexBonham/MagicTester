@@ -157,8 +157,11 @@ async function expectRecordedEnd(page: Page, { log, record }: Recording) {
   await expect(page.getByRole("navigation", { name: "Turn" })).toContainText(
     isOwn ? new RegExp(`^Your turn ${record.own_turns}(?!\\d)`) : /^Opponent 1's turn/,
   );
-  const dead = (seat: number) => expect.poll(async () => Number(await page.locator(`[data-life-total="${seat}"]`).first().innerText()));
-  if (reasons.includes("LifeTotal")) await dead(type === "Won" ? 1 : 0).toBeLessThanOrEqual(0);
+  // A dead opponent's line says so instead of its life.
+  await expect(page.getByRole("region", { name: "Opponents" }).getByRole("button", { name: /, Eliminated$/ })).toHaveCount(type === "Won" ? 1 : 0);
+  if (type !== "Won" && reasons.includes("LifeTotal")) {
+    await expect.poll(async () => Number(await page.locator(`[data-life-total="${PLAYER}"]`).innerText())).toBeLessThanOrEqual(0);
+  }
 }
 
 /** Press a button of the controls and wait for the board, both inside the page: a step takes less than a question to it. */

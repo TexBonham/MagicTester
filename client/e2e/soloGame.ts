@@ -77,7 +77,8 @@ export async function importDeck(page: Page, name: string, list: string) {
   await page.getByPlaceholder("Deck name").fill(name);
   await page.getByPlaceholder(/Paste deck list here/).fill(list);
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  // Earlier runs of the bot with this deck have its name as a heading too, without a title.
+  await expect(page.getByRole("heading", { name, exact: true }).and(page.getByTitle(name, { exact: true }))).toBeVisible();
 }
 
 /** Add an event on the setup page. The app fills in the card for what happens. */
