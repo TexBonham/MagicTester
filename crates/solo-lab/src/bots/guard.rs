@@ -22,8 +22,17 @@ pub async fn only_the_app(State(port): State<u16>, request: Request, next: Next)
 }
 
 fn is_from_the_app(port: u16, method: &Method, headers: &HeaderMap) -> bool {
-    let hosts = [format!("localhost:{port}"), format!("127.0.0.1:{port}")];
-    let is_own_host = |host: &str| hosts.iter().any(|own| own == host);
+    // Browsers leave out the port of plain http.
+    let is_own_port = |rest: &str| {
+        rest.strip_prefix(':')
+            .is_some_and(|its| its == port.to_string())
+            || (port == 80 && rest.is_empty())
+    };
+    let is_own_host = |host: &str| {
+        let names = ["localhost", "127.0.0.1"];
+        let mut rests = names.iter().filter_map(|name| host.strip_prefix(name));
+        rests.any(is_own_port)
+    };
     // Text that can't be read is text that isn't ours.
     let value = |name: HeaderName| {
         headers

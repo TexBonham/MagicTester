@@ -1,14 +1,46 @@
-use std::fs::File;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, SystemTime};
 
 use solo_bots::report::{Ending, SettingsProblem};
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
 use super::store::{RunId, Store};
-use super::{seconds_left, Bots, Refusal, RunHeader, RunState};
+use super::{
+    seconds_left, Bots, ListedRun, Matches, Refusal, RunHeader, RunState, UnreadableState,
+};
+
+/// The runs in the list, all of which can be read.
+fn headers(bots: &Bots) -> Vec<RunHeader> {
+    let runs = bots.runs().unwrap().into_iter();
+    runs.map(|run| match run {
+        ListedRun::Readable(header) => header,
+        ListedRun::Unreadable { id, .. } => panic!("{id:?} can't be read"),
+    })
+    .collect()
+}
+
+fn folder_of(folder: &Path, id: &RunId) -> PathBuf {
+    folder.join(String::from(id.clone()))
+}
+
+/// The files as they are now, which is what a program leaves that is killed.
+fn left_by_a_kill(folder: &Path) -> TempDir {
+    let copy = tempdir().unwrap();
+    for run in fs::read_dir(folder).unwrap() {
+        let run = run.unwrap();
+        fs::create_dir(copy.path().join(run.file_name())).unwrap();
+        for file in fs::read_dir(run.path()).unwrap() {
+            let file = file.unwrap();
+            let to = copy.path().join(run.file_name()).join(file.file_name());
+            fs::copy(file.path(), to).unwrap();
+        }
+    }
+    copy
+}
 
 fn wait_for_the_end(bots: &Bots, id: &RunId) -> RunHeader {
     let header = || bots.results(id).unwrap().header;
@@ -51,9 +83,9 @@ fn a_run_plays_each_game_once_and_side_by_side() {
         .path()
         .join(String::from(started.id.clone()))
         .join("games.jsonl");
-    assert_eq!(std::fs::read_to_string(games).unwrap().lines().count(), 40);
+    assert_eq!(fs::read_to_string(games).unwrap().lines().count(), 40);
     let later = Fake::new(folder.path(), 4, won);
-    assert_eq!(later.bots.runs().unwrap(), [ended]);
+    assert_eq!(headers(&later.bots), [ended]);
     assert_eq!(later.bots.results(&started.id).unwrap(), results);
     assert_eq!(later.loaded(), 0);
 }
@@ -110,7 +142,7 @@ fn a_game_that_ends_after_the_stop_is_left_out() {
     assert_eq!((stopped.counted, stopped.typical_win), (1, Some(8)));
     let files = || {
         let run = folder.path().join(String::from(id.clone()));
-        ["run.json", "games.jsonl"].map(|file| std::fs::read_to_string(run.join(file)).unwrap())
+        ["run.json", "games.jsonl"].map(|file| fs::read_to_string(run.join(file)).unwrap())
     };
     let kept = files();
     assert_eq!(kept[1].lines().count(), 1);
@@ -134,7 +166,7 @@ fn a_second_start_is_refused_with_the_first_id() {
     let id = fake.bots.start(settings(5)).unwrap().id;
     let refusal = fake.bots.start(settings(5)).unwrap_err();
     assert_eq!(refusal, Refusal::AnotherRunIsGoingOn { id: id.clone() });
-    assert_eq!(fake.bots.runs().unwrap().len(), 1);
+    assert_eq!(headers(&fake.bots).len(), 1);
     assert_eq!(fake.bots.delete(&id), Err(Refusal::StillRunning));
     fake.bots.stop(&id).unwrap();
     assert!(fake.bots.start(settings(5)).is_ok());
@@ -152,7 +184,7 @@ fn only_one_of_many_starts_at_once_starts() {
         starts.filter(Result::is_ok).count()
     });
     assert_eq!(started, 1);
-    assert_eq!(fake.bots.runs().unwrap().len(), 1);
+    assert_eq!(headers(&fake.bots).len(), 1);
     assert_eq!(fake.loaded(), 1);
 }
 
@@ -208,7 +240,7 @@ fn a_run_is_there_while_the_cards_are_loaded() {
     let fake = Fake::loading("aaa", folder.path(), 1, load, won);
     let run = std::thread::scope(|scope| {
         let start = scope.spawn(|| fake.bots.start(settings(4)));
-        let runs = || fake.bots.runs().unwrap();
+        let runs = || headers(&fake.bots);
         until("the run is listed", || !runs().is_empty());
         let [header] = runs().try_into().unwrap();
         assert_eq!((header.state, header.finished), (RunState::LoadingCards, 0));
@@ -236,10 +268,8 @@ fn a_run_stopped_while_the_cards_are_loaded_plays_nothing() {
     let fake = Fake::loading("aaa", folder.path(), 1, load, |_| panic!("it was stopped"));
     let stopped = std::thread::scope(|scope| {
         let start = scope.spawn(|| fake.bots.start(settings(4)));
-        until("the run is listed", || {
-            !fake.bots.runs().unwrap().is_empty()
-        });
-        let id = fake.bots.runs().unwrap()[0].id.clone();
+        until("the run is listed", || !headers(&fake.bots).is_empty());
+        let id = headers(&fake.bots)[0].id.clone();
         let stopped = fake.bots.stop(&id).unwrap();
         assert_eq!((stopped.state, stopped.finished), (RunState::Stopped, 0));
         loaded.store(true, Ordering::SeqCst);
@@ -249,7 +279,7 @@ fn a_run_stopped_while_the_cards_are_loaded_plays_nothing() {
     wait_for_its_threads(&fake.bots);
     let later = Fake::new(folder.path(), 1, won);
     for bots in [&fake.bots, &later.bots] {
-        assert_eq!(bots.runs().unwrap(), std::slice::from_ref(&stopped));
+        assert_eq!(headers(bots), std::slice::from_ref(&stopped));
     }
 }
 
@@ -263,9 +293,51 @@ fn a_crash_while_loading_does_not_hold_up_the_next_run() {
         panic!("a run without cards");
     };
     assert_eq!(reason, "a torn card file");
-    assert_eq!(fake.bots.runs().unwrap(), []);
+    assert_eq!(headers(&fake.bots), []);
     let id = fake.bots.start(settings(2)).unwrap().id;
     assert_eq!(wait_for_the_end(&fake.bots, &id).state, RunState::Done);
+}
+
+/// Nobody may watch another game than the one in the results without a word.
+#[test]
+fn a_replay_says_whether_it_is_the_same_game() {
+    let folder = tempdir().unwrap();
+    let played = AtomicUsize::new(0);
+    let fake = Fake::new(folder.path(), 1, move |number| {
+        // The run plays three games, and what comes after that is a replay.
+        let again = played.fetch_add(1, Ordering::SeqCst) >= 3;
+        match number {
+            1 => Ending::Crashed {
+                message: "a hole in the engine".to_owned(),
+            },
+            2 if again => won(9),
+            _ => won(8),
+        }
+    });
+    let id = fake.bots.start(settings(3)).unwrap().id;
+    wait_for_the_end(&fake.bots, &id);
+    let replay = |number| fake.bots.replay(&id, number).unwrap();
+    assert_eq!(replay(3).matches, Matches::Same);
+    assert_eq!(replay(2).matches, Matches::Different);
+    assert_eq!(replay(2).recording.record.ending, won(9));
+    // One that crashed can be watched too, up to the crash.
+    assert_eq!(replay(1).matches, Matches::Same);
+}
+
+/// There is nothing it could be compared with.
+#[test]
+fn a_game_that_was_not_finished_has_no_replay() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, |number| match number {
+        2 => never_ends(),
+        _ => won(8),
+    });
+    let id = fake.bots.start(settings(3)).unwrap().id;
+    let finished = || fake.bots.results(&id).unwrap().header.finished;
+    until("the first game", || finished() == 1);
+    fake.bots.stop(&id).unwrap();
+    assert!(fake.bots.replay(&id, 1).is_ok());
+    assert_eq!(fake.bots.replay(&id, 3).unwrap_err(), Refusal::NotFound);
 }
 
 /// Playing a game again takes seconds, and must not cost the run any.
@@ -287,7 +359,16 @@ fn a_replay_and_the_run_go_on_side_by_side() {
     let id = fake.bots.start(settings(5_000)).unwrap().id;
     let header = || fake.bots.results(&id).unwrap().header;
     until("game 2", || header().finished >= 2);
-    assert_eq!(fake.bots.replay(&id, 2).unwrap().replay.header.seed, 2);
+    assert_eq!(
+        fake.bots
+            .replay(&id, 2)
+            .unwrap()
+            .recording
+            .replay
+            .header
+            .seed,
+        2
+    );
     assert_eq!(header().state, RunState::Running);
     fake.bots.stop(&id).unwrap();
 }
@@ -306,7 +387,7 @@ fn results_can_be_read_while_the_run_goes_on() {
     assert_eq!(results().header.counted, 3);
     assert_eq!(results().header.typical_win, Some(8));
     assert!(results().header.seconds_left.is_some());
-    assert_eq!(fake.bots.runs().unwrap()[0].finished, 3);
+    assert_eq!(headers(&fake.bots)[0].finished, 3);
 }
 
 #[test]
@@ -327,19 +408,21 @@ fn a_run_that_the_program_did_not_end_is_stopped_with_what_it_finished() {
         .join("games.jsonl");
     let half = r#"{"number":4,"ending":{"type":"Won","turn":9,"card":"Éom"#;
     let cut = &half.as_bytes()[..half.len() - 3];
-    let mut kept = std::fs::read(&games).unwrap();
+    let mut kept = fs::read(&games).unwrap();
     kept.extend_from_slice(cut);
-    std::fs::write(&games, kept).unwrap();
+    fs::write(&games, kept).unwrap();
+    let folder = left_by_a_kill(folder.path());
 
     let later = Fake::of_build("bbb", folder.path(), 1, won);
-    let [header] = later.bots.runs().unwrap().try_into().unwrap();
+    let [header] = headers(&later.bots).try_into().unwrap();
     assert_eq!((header.state, header.finished), (RunState::Stopped, 3));
     assert_eq!((header.counted, header.typical_win), (3, Some(8)));
     assert_eq!(header.build, "aaa");
     let results = later.bots.results(&id).unwrap();
     assert_eq!((results.header, results.games.len()), (header, 3));
     // It stays that way, and nothing is played for it.
-    assert_eq!(Store::open(folder.path().into()).list().unwrap().len(), 1);
+    let again = Fake::new(folder.path(), 1, won);
+    assert_eq!(headers(&again.bots), headers(&later.bots));
     assert_eq!(later.loaded(), 0);
 }
 
@@ -351,25 +434,290 @@ fn a_run_that_was_finished_but_not_closed_is_done() {
     let games = folder.path().join(String::from(id)).join("games.jsonl");
     let lines =
         [game(2, won(7)), game(1, won(9))].map(|game| serde_json::to_string(&game).unwrap() + "\n");
-    std::fs::write(games, lines.concat()).unwrap();
+    fs::write(games, lines.concat()).unwrap();
+    let folder = left_by_a_kill(folder.path());
     let later = Fake::new(folder.path(), 1, won);
-    let header = &later.bots.runs().unwrap()[0];
+    let header = &headers(&later.bots)[0];
     assert_eq!((header.state, header.finished), (RunState::Done, 2));
 }
 
 #[test]
 fn what_is_not_a_run_is_left_alone() {
     let folder = tempdir().unwrap();
-    for other in ["20261225-210000-01", "photos", "20261225-220000-01"] {
-        std::fs::create_dir(folder.path().join(other)).unwrap();
+    for other in ["20261225-210000-01", "photos", "2026-12-25"] {
+        fs::create_dir(folder.path().join(other)).unwrap();
     }
-    let unreadable = folder.path().join("20261225-220000-01/run.json");
-    std::fs::write(&unreadable, "{").unwrap();
-    std::fs::write(folder.path().join("notes.txt"), "mine").unwrap();
+    fs::write(folder.path().join("photos/run.json"), "{").unwrap();
+    fs::write(folder.path().join("2026-12-25/run.json"), "{").unwrap();
+    fs::write(folder.path().join("notes.txt"), "mine").unwrap();
     let fake = Fake::new(folder.path(), 1, won);
     assert_eq!(fake.bots.runs().unwrap(), []);
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 4);
-    assert_eq!(std::fs::read_to_string(unreadable).unwrap(), "{");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 4);
+}
+
+/// After a change of the format a run must not vanish without a word.
+#[test]
+fn a_run_this_version_can_not_read_is_in_the_list() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let [other_format, damaged, good] = [(); 3].map(|()| {
+        let id = fake.bots.start(settings(2)).unwrap().id;
+        wait_for_the_end(&fake.bots, &id);
+        id
+    });
+    let file = |id| folder_of(folder.path(), id).join("run.json");
+    let text = fs::read_to_string(file(&other_format)).unwrap();
+    let changed = text.replace(r#""format":1"#, r#""format":2"#);
+    assert_ne!(changed, text, "{text}");
+    fs::write(file(&other_format), changed).unwrap();
+    fs::write(file(&damaged), &text[..text.len() / 2]).unwrap();
+
+    let bots = Fake::new(folder.path(), 1, won).bots;
+    let [ListedRun::Readable(first), rest @ ..] = &bots.runs().unwrap()[..] else {
+        panic!("the good run is gone");
+    };
+    assert_eq!((&first.id, first.finished), (&good, 2));
+    let unreadable = [&damaged, &other_format].map(|id| ListedRun::Unreadable {
+        id: id.clone(),
+        started: started_of(id),
+        state: UnreadableState::Unreadable,
+    });
+    assert_eq!(rest, unreadable);
+    for id in [&other_format, &damaged] {
+        assert_eq!(bots.results(id), Err(Refusal::Unreadable));
+        assert_eq!(bots.stop(id), Err(Refusal::Unreadable));
+        assert_eq!(bots.replay(id, 1).unwrap_err(), Refusal::Unreadable);
+        assert_eq!(bots.compare(&good, id), Err(Refusal::Unreadable));
+        assert_eq!(bots.delete(id), Ok(()));
+    }
+    assert_eq!(headers(&bots).len(), 1);
+}
+
+/// 20261225-213045-01 was started at 2026-12-25T21:30:45Z.
+fn started_of(id: &RunId) -> String {
+    let id = String::from(id.clone());
+    let part = |from: usize, to: usize| id[from..to].to_owned();
+    let day = [part(0, 4), part(4, 6), part(6, 8)].join("-");
+    let time = [part(9, 11), part(11, 13), part(13, 15)].join(":");
+    format!("{day}T{time}Z")
+}
+
+#[test]
+fn a_game_that_is_there_twice_counts_once() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let id = fake.bots.start(settings(3)).unwrap().id;
+    wait_for_the_end(&fake.bots, &id);
+    let games = folder_of(folder.path(), &id).join("games.jsonl");
+    let lines = fs::read_to_string(&games).unwrap();
+    fs::write(&games, format!("{lines}{lines}")).unwrap();
+    let later = Fake::new(folder.path(), 1, won);
+    let results = later.bots.results(&id).unwrap();
+    let numbers: Vec<u32> = results.games.iter().map(|game| game.number).collect();
+    assert_eq!((results.summary.games, numbers), (3, vec![1, 2, 3]));
+}
+
+/// A full disk, or a scanner that holds the file. The next start takes the
+/// run's place in the memory of the program.
+#[test]
+fn a_run_whose_end_can_not_be_written_has_ended_all_the_same() {
+    let folder = tempdir().unwrap();
+    let blocked = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&blocked);
+    let fake = Fake::new(folder.path(), 1, move |number| {
+        until("the end is blocked", || gate.load(Ordering::SeqCst));
+        match number {
+            4 => never_ends(),
+            _ => won(8),
+        }
+    });
+    for (games, state) in [(3, RunState::Done), (10, RunState::Stopped)] {
+        let id = fake.bots.start(settings(games)).unwrap().id;
+        // Nothing can take the place of a folder.
+        let blocker = folder_of(folder.path(), &id).join("run.json.new");
+        fs::create_dir(&blocker).unwrap();
+        blocked.store(true, Ordering::SeqCst);
+        until("three games", || {
+            fake.bots.results(&id).unwrap().header.finished == 3
+        });
+        let ended = fake.bots.stop(&id).unwrap();
+        assert_eq!((ended.state, ended.finished), (state, 3));
+
+        assert!(fake.bots.start(settings(0)).is_err());
+        let restarted = Fake::new(folder.path(), 1, won);
+        for bots in [&fake.bots, &restarted.bots] {
+            let listed = headers(bots)[0].clone();
+            assert_eq!((listed.state, listed.finished), (state, 3));
+            assert_eq!((listed.counted, listed.typical_win), (3, Some(8)));
+            assert_eq!(bots.stop(&id).unwrap(), listed);
+            let results = bots.results(&id).unwrap();
+            assert_eq!((results.header, results.summary.games), (listed, 3));
+            assert_eq!(bots.compare(&id, &id).unwrap().games, 3);
+        }
+        blocked.store(false, Ordering::SeqCst);
+        // With room again it is written, by whoever asks first.
+        fs::remove_dir(&blocker).unwrap();
+        let listed = headers(&fake.bots)[0].clone();
+        let file = fs::read_to_string(folder_of(folder.path(), &id).join("run.json")).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&file).unwrap();
+        assert_eq!(written["header"], serde_json::to_value(listed).unwrap());
+    }
+}
+
+/// A folder in `parent` that takes no run. Linux allows 4,095 bytes for a path:
+/// enough for `games.jsonl` in the folder of a run, one too few for `run.json.new`.
+#[cfg(target_os = "linux")]
+fn unwritable(parent: &Path) -> PathBuf {
+    let end = "/20261225-210000-01/games.jsonl".len();
+    let mut path = parent.to_str().unwrap().to_owned();
+    while 4_095 - end - path.len() > 200 {
+        path = path + "/" + &"d".repeat(99);
+    }
+    let rest = 4_095 - end - path.len() - 1;
+    PathBuf::from(path + "/" + &"d".repeat(rest))
+}
+
+/// What stays would be listed nowhere and deleted by nobody.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_that_can_not_be_written_leaves_nothing_behind() {
+    let folder = tempdir().unwrap();
+    let runs = unwritable(folder.path());
+    let fake = Fake::new(&runs, 1, won);
+    let Err(Refusal::Failed { reason }) = fake.bots.start(settings(2)) else {
+        panic!("a run that can't be written");
+    };
+    assert!(reason.contains("too long"), "{reason}");
+    assert_eq!(fake.bots.runs().unwrap(), []);
+    assert_eq!(fs::read_dir(runs).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_was_never_written_can_be_deleted() {
+    let folder = tempdir().unwrap();
+    let loaded = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&loaded);
+    let load = move || until("the cards are there", || gate.load(Ordering::SeqCst));
+    let fake = Fake::loading("aaa", &unwritable(folder.path()), 1, load, won);
+    std::thread::scope(|scope| {
+        scope.spawn(|| fake.bots.start(settings(4)));
+        until("the run is listed", || !headers(&fake.bots).is_empty());
+        let id = headers(&fake.bots)[0].id.clone();
+        assert_eq!(fake.bots.stop(&id).unwrap().state, RunState::Stopped);
+        assert_eq!(headers(&fake.bots).len(), 1);
+        assert_eq!(fake.bots.delete(&id), Ok(()));
+        assert_eq!(headers(&fake.bots), []);
+        loaded.store(true, Ordering::SeqCst);
+    });
+    assert_eq!(headers(&fake.bots), []);
+}
+
+#[test]
+fn a_run_is_deleted_whatever_else_is_in_its_folder() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let [half_written, with_notes] = [(); 2].map(|()| {
+        let id = fake.bots.start(settings(2)).unwrap().id;
+        wait_for_the_end(&fake.bots, &id);
+        id
+    });
+    let [half_written, with_notes] = [half_written, with_notes].map(|id| {
+        let run = folder_of(folder.path(), &id);
+        (id, run)
+    });
+    fs::write(half_written.1.join("run.json.new"), "").unwrap();
+    fs::write(with_notes.1.join("notes.txt"), "mine").unwrap();
+    for (id, _) in [&half_written, &with_notes] {
+        assert_eq!(fake.bots.delete(id), Ok(()));
+    }
+    assert_eq!(fake.bots.runs().unwrap(), []);
+    assert!(!half_written.1.exists());
+    let left: Vec<_> = fs::read_dir(&with_notes.1).unwrap().collect();
+    assert_eq!(left.len(), 1);
+}
+
+#[test]
+fn a_run_deleted_while_the_cards_are_loaded_does_not_come_back() {
+    let folder = tempdir().unwrap();
+    let loaded = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&loaded);
+    let load = move || until("the cards are there", || gate.load(Ordering::SeqCst));
+    let fake = Fake::loading("aaa", folder.path(), 1, load, won);
+    std::thread::scope(|scope| {
+        let start = scope.spawn(|| fake.bots.start(settings(4)));
+        until("the run is listed", || !headers(&fake.bots).is_empty());
+        let id = headers(&fake.bots)[0].id.clone();
+        fake.bots.stop(&id).unwrap();
+        // The next run waits for the same cards. The first is still there.
+        let next = scope.spawn(|| fake.bots.start(settings(4)));
+        until("both are listed", || headers(&fake.bots).len() == 2);
+        assert_eq!(fake.bots.delete(&id), Ok(()));
+        assert_eq!(headers(&fake.bots).len(), 1);
+        loaded.store(true, Ordering::SeqCst);
+        assert_eq!(start.join().unwrap().unwrap().state, RunState::Stopped);
+        let next = next.join().unwrap().unwrap().id;
+        wait_for_the_end(&fake.bots, &next);
+        let left: Vec<RunId> = headers(&fake.bots).into_iter().map(|run| run.id).collect();
+        assert_eq!(left, [next]);
+    });
+}
+
+/// Started by hand on another port. The runs are in the same folder.
+#[test]
+fn a_second_copy_of_the_program_leaves_a_run_alone() {
+    let folder = tempdir().unwrap();
+    let go = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&go);
+    let first = Fake::new(folder.path(), 1, move |number| {
+        if number > 2 {
+            until("the gate opens", || gate.load(Ordering::SeqCst));
+        }
+        won(8)
+    });
+    let id = first.bots.start(settings(5)).unwrap().id;
+    let header = || first.bots.results(&id).unwrap().header;
+    until("two games", || header().finished == 2);
+
+    let second = Fake::new(folder.path(), 1, won);
+    let seen = headers(&second.bots)[0].clone();
+    assert_eq!((seen.state, seen.finished), (RunState::Running, 2));
+    assert_eq!(second.bots.results(&id).unwrap().summary.games, 2);
+    assert_eq!(second.bots.delete(&id), Err(Refusal::StillRunning));
+    assert_eq!(second.bots.stop(&id), Err(Refusal::StillRunning));
+
+    go.store(true, Ordering::SeqCst);
+    let ended = wait_for_the_end(&first.bots, &id);
+    assert_eq!((ended.state, ended.finished), (RunState::Done, 5));
+    assert_eq!(headers(&second.bots), [ended]);
+    assert_eq!(second.bots.delete(&id), Ok(()));
+}
+
+#[test]
+fn a_stopped_run_gives_the_processors_back() {
+    let folder = tempdir().unwrap();
+    let begun = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&begun);
+    let endless = move |_, cancel: &AtomicBool| {
+        count.fetch_add(1, Ordering::SeqCst);
+        while !cancel.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        None
+    };
+    let fake = Fake::cancellable("aaa", folder.path(), 2, || {}, endless);
+    let id = fake.bots.start(settings(10)).unwrap().id;
+    until("two games", || begun.load(Ordering::SeqCst) == 2);
+    assert_eq!(fake.bots.stop(&id).unwrap().finished, 0);
+    wait_for_its_threads(&fake.bots);
+    assert_eq!(begun.load(Ordering::SeqCst), 2);
+    // The next run isn't given up with it.
+    let next = fake.bots.start(settings(10)).unwrap().id;
+    until("two more", || begun.load(Ordering::SeqCst) == 4);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(headers(&fake.bots)[0].state, RunState::Running);
+    assert_eq!(begun.load(Ordering::SeqCst), 4);
+    fake.bots.stop(&next).unwrap();
 }
 
 #[test]
@@ -381,13 +729,7 @@ fn the_newest_run_is_the_first() {
         wait_for_the_end(&fake.bots, &id);
         id
     });
-    let listed: Vec<RunId> = fake
-        .bots
-        .runs()
-        .unwrap()
-        .into_iter()
-        .map(|run| run.id)
-        .collect();
+    let listed: Vec<RunId> = headers(&fake.bots).into_iter().map(|run| run.id).collect();
     assert_eq!(listed, [ids[2].clone(), ids[1].clone(), ids[0].clone()]);
 }
 
@@ -399,8 +741,8 @@ fn a_refused_run_leaves_nothing_behind() {
         fake.bots.start(settings(0)),
         Err(Refusal::Settings(SettingsProblem::Games))
     );
-    assert_eq!(fake.bots.runs().unwrap(), []);
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    assert_eq!(headers(&fake.bots), []);
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
     assert!(fake.bots.start(settings(1)).is_ok());
 }
 
@@ -411,7 +753,7 @@ fn the_card_data_is_loaded_once_and_not_before_the_first_run() {
     let about = fake.bots.about();
     assert_eq!((about.threads, about.turn_limit), (3, 20));
     assert_eq!(about.max_games, 5_000);
-    assert_eq!(fake.bots.runs().unwrap(), []);
+    assert_eq!(headers(&fake.bots), []);
     assert_eq!(fake.loaded(), 0);
     for _ in 0..2 {
         let id = fake.bots.start(settings(2)).unwrap().id;
@@ -432,9 +774,9 @@ fn a_deleted_run_is_gone() {
     fake.bots.delete(&latest).unwrap();
     assert_eq!(fake.bots.results(&latest), Err(Refusal::NotFound));
     assert_eq!(fake.bots.delete(&latest), Err(Refusal::NotFound));
-    assert_eq!(fake.bots.runs().unwrap().len(), 1);
+    assert_eq!(headers(&fake.bots).len(), 1);
     fake.bots.delete(&kept).unwrap();
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -444,16 +786,32 @@ fn a_game_is_only_played_again_by_the_build_that_played_it() {
     let id = fake.bots.start(settings(3)).unwrap().id;
     wait_for_the_end(&fake.bots, &id);
     let replay = |fake: &Fake, number| fake.bots.replay(&id, number);
-    assert_eq!(replay(&fake, 2).unwrap().replay.header.seed, 2);
+    assert_eq!(replay(&fake, 2).unwrap().recording.replay.header.seed, 2);
     for number in [0, 4] {
         assert_eq!(replay(&fake, number).unwrap_err(), Refusal::NotFound);
     }
 
     let same = Fake::new(folder.path(), 1, won);
-    assert_eq!(replay(&same, 3).unwrap().replay.header.seed, 3);
+    assert_eq!(replay(&same, 3).unwrap().recording.replay.header.seed, 3);
     let other = Fake::of_build("bbb", folder.path(), 1, won);
     assert_eq!(replay(&other, 3).unwrap_err(), Refusal::OtherBuild);
     assert_eq!(other.loaded(), 0);
+}
+
+/// Comparing two decks takes their cards, and must not take the card data.
+#[test]
+fn a_run_is_kept_with_the_cards_of_its_deck() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let id = fake.bots.start(settings(2)).unwrap().id;
+    wait_for_the_end(&fake.bots, &id);
+    let kept = Store::new(folder.path().into()).stored(&id).unwrap();
+    assert_eq!(kept.cards.len(), 100);
+    assert_eq!(kept.cards[..2], ["Krenko, Mob Boss", "Mountain"]);
+
+    let later = Fake::new(folder.path(), 1, won);
+    assert_eq!(later.bots.compare(&id, &id).unwrap().games, 2);
+    assert_eq!(later.loaded(), 0);
 }
 
 #[test]
@@ -483,33 +841,44 @@ fn runs_are_compared_by_the_games_they_share() {
 fn without_card_data_a_start_says_what_is_missing() {
     let folder = tempdir().unwrap();
     let app = folder.path().join("app");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("card-data-meta.json"), "{}").unwrap();
-    let bots = Bots::for_app(&app, folder.path().join("runs"), 2);
-    assert_eq!(bots.about().threads, 2);
-    assert_eq!(bots.runs().unwrap(), []);
-    let Err(Refusal::NoCardData { reason }) = bots.start(settings(2)) else {
-        panic!("a run without card data");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("card-data-fedcba9876543210.json"), "{}").unwrap();
+    let reason = || {
+        let bots = Bots::for_app(&app, folder.path().join("runs"), 2);
+        assert_eq!(bots.about().threads, 2);
+        let Err(Refusal::NoCardData { reason }) = bots.start(settings(2)) else {
+            panic!("a run without card data");
+        };
+        assert_eq!(headers(&bots), []);
+        assert!(reason.contains(app.to_str().unwrap()), "{reason}");
+        reason
     };
-    assert!(reason.contains("card data"), "{reason}");
-    assert!(reason.contains(app.to_str().unwrap()), "{reason}");
-    assert_eq!(bots.runs().unwrap(), []);
+    // Another file isn't taken in its place.
+    assert!(reason().contains("build.json"), "{}", reason());
+    let build = r#"{"build":"ee2b9ef6","cards":"/card-data-0123456789abcdef.json"}"#;
+    fs::write(app.join("build.json"), build).unwrap();
+    let missing = "card-data-0123456789abcdef.json";
+    assert!(reason().contains(missing), "{}", reason());
+    let elsewhere = r#"{"build":"ee2b9ef6","cards":"https://example.com/card-data-0.json"}"#;
+    fs::write(app.join("build.json"), elsewhere).unwrap();
+    assert!(reason().contains("build.json"), "{}", reason());
 }
 
-/// The card data decides how a game goes as much as the program does.
+/// The card data decides how a game goes as much as the program does. The bots
+/// play with the file that the app names, whatever else lies beside it.
 #[test]
 fn a_build_is_named_by_the_app_and_its_card_data() {
     let folder = tempdir().unwrap();
     let app = folder.path();
-    let build = || Bots::for_app(app, app.join("runs"), 1).about().build;
-    std::fs::write(app.join("build.json"), r#"{"build":"ee2b9ef6"}"#).unwrap();
-    let first = File::create(app.join("card-data-0123456789abcdef.json")).unwrap();
-    assert_eq!(build(), "ee2b9ef6-0123456789abcdef");
-    // A newer download that was unzipped over the old one.
+    let old = File::create(app.join("card-data-0123456789abcdef.json")).unwrap();
+    fs::write(app.join("card-data-fedcba9876543210.json"), "{}").unwrap();
+    // An older download that was unzipped over a newer one.
     let hour = Duration::from_secs(3600);
-    first.set_modified(SystemTime::now() - hour).unwrap();
-    std::fs::write(app.join("card-data-0000000000000000.json"), "{}").unwrap();
-    assert_eq!(build(), "ee2b9ef6-0000000000000000");
+    old.set_modified(SystemTime::now() - hour).unwrap();
+    let build = r#"{"build":"ee2b9ef6","cards":"/card-data-0123456789abcdef.json"}"#;
+    fs::write(app.join("build.json"), build).unwrap();
+    let bots = Bots::for_app(app, app.join("runs"), 1);
+    assert_eq!(bots.about().build, "ee2b9ef6-0123456789abcdef");
 }
 
 #[test]

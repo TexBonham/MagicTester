@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{middleware, Json, Router};
@@ -18,7 +18,8 @@ const PATH: &str = "/solo/bots";
 /// Four decks with their names and pictures are a small part of it.
 const LARGEST_BODY: usize = 1 << 20;
 
-/// Adds the API to the server of the app, which the browser opens on `port`.
+/// Adds the API to the server of the app, which the browser opens on `port`, and
+/// keeps both out of the frames of other websites.
 pub fn with_bots(app: Router, bots: Arc<Bots>, port: u16) -> Router {
     let api = Router::new()
         .route("/", get(about))
@@ -33,6 +34,17 @@ pub fn with_bots(app: Router, bots: Arc<Bots>, port: u16) -> Router {
         .layer(middleware::from_fn_with_state(port, only_the_app))
         .with_state(bots);
     app.nest(PATH, api)
+        .layer(middleware::map_response(only_in_its_own_frame))
+}
+
+/// Another website could show the app in an invisible frame and lead the
+/// player's click to a button of it.
+async fn only_in_its_own_frame(mut response: Response) -> Response {
+    let policy = HeaderValue::from_static("frame-ancestors 'self'");
+    response
+        .headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, policy);
+    response
 }
 
 /// Does `work` beside the server's own threads and makes its answer there: it
@@ -116,9 +128,10 @@ impl IntoResponse for Refusal {
         let status = match self {
             Self::Settings(_) | Self::NotUnderstood { .. } => StatusCode::BAD_REQUEST,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::AnotherRunIsGoingOn { .. } | Self::StillRunning | Self::OtherBuild => {
-                StatusCode::CONFLICT
-            }
+            Self::AnotherRunIsGoingOn { .. }
+            | Self::StillRunning
+            | Self::OtherBuild
+            | Self::Unreadable => StatusCode::CONFLICT,
             Self::NoCardData { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Failed { .. } => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -169,8 +182,12 @@ mod tests {
         }
 
         async fn send(&self, request: Request<Body>) -> Answer {
+            self.send_on(PORT, request).await
+        }
+
+        async fn send_on(&self, port: u16, request: Request<Body>) -> Answer {
             let app = app_router(self.folder.path().join("app"));
-            let response = with_bots(app, Arc::clone(&self.fake.bots), PORT)
+            let response = with_bots(app, Arc::clone(&self.fake.bots), port)
                 .oneshot(request)
                 .await
                 .unwrap();
@@ -331,6 +348,9 @@ mod tests {
         assert_eq!(replay.status, StatusCode::OK);
         assert_eq!(replay.json()["replay"]["header"]["seed"], 2);
         assert_eq!(replay.json()["log"], json!([[]]));
+        assert_eq!(replay.json()["turn_starts"], json!([0]));
+        assert_eq!(replay.json()["record"]["ending"], ending(2));
+        assert_eq!(replay.json()["matches"], "Same");
         let missing = site
             .get(&format!("/solo/bots/runs/{id}/games/3/replay"))
             .await;
@@ -428,6 +448,94 @@ mod tests {
         let stop = format!("/solo/bots/runs/{id}/stop");
         let answer = site.send(request(Method::POST, &stop, &headers, "")).await;
         assert_eq!(answer.status, StatusCode::OK);
+    }
+
+    /// A browser leaves this port out of both headers.
+    #[tokio::test]
+    async fn the_port_that_browsers_do_not_name_works_too() {
+        let site = Site::new(won);
+        let json = ("content-type", "application/json");
+        let app: &[&[(&str, &str)]] = &[
+            &[("host", "localhost"), json, ("origin", "http://localhost")],
+            &[("host", "127.0.0.1"), json, ("origin", "http://127.0.0.1")],
+            &[
+                ("host", "localhost:80"),
+                json,
+                ("origin", "http://localhost:80"),
+            ],
+        ];
+        let foreign: &[&[(&str, &str)]] = &[
+            &[
+                ("host", "localhost:5180"),
+                json,
+                ("origin", "http://localhost"),
+            ],
+            &[
+                ("host", "localhost"),
+                json,
+                ("origin", "http://localhost:5180"),
+            ],
+            &[("host", "localhost"), json, ("origin", "https://localhost")],
+            &[
+                ("host", "localhost.example.com"),
+                json,
+                ("origin", "http://localhost"),
+            ],
+        ];
+        // Past the guard, there is no such run.
+        for (requests, status) in [
+            (app, StatusCode::NOT_FOUND),
+            (foreign, StatusCode::FORBIDDEN),
+        ] {
+            for headers in requests {
+                let stop = request(Method::POST, "/solo/bots/runs/1/stop", headers, "");
+                let answer = site.send_on(80, stop).await;
+                assert_eq!(answer.status, status, "{headers:?}");
+            }
+        }
+    }
+
+    /// In an invisible frame a click on it would stop or delete a run, and that
+    /// request comes from the app itself.
+    #[tokio::test]
+    async fn another_website_can_not_show_the_app_in_a_frame() {
+        let site = Site::new(won);
+        for path in [
+            "/",
+            "/bots",
+            "/index.html",
+            "/solo/bots",
+            "/solo/bots/nothing",
+            "/missing.js",
+        ] {
+            let policy = site.get(path).await.headers;
+            let policy = policy.get(header::CONTENT_SECURITY_POLICY);
+            let policy = policy.map(|value| value.to_str().unwrap());
+            assert_eq!(policy, Some("frame-ancestors 'self'"), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_that_can_not_be_read_says_so() {
+        let site = Site::new(won);
+        let run = site.folder.path().join("runs/20261225-213045-01");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("run.json"), r#"{"format":2,"name":"Goblins"}"#).unwrap();
+        assert_eq!(
+            site.get("/solo/bots/runs").await.json(),
+            json!([{
+                "id": "20261225-213045-01",
+                "started": "2026-12-25T21:30:45Z",
+                "state": "Unreadable",
+            }])
+        );
+        let path = "/solo/bots/runs/20261225-213045-01";
+        let results = site.get(path).await;
+        assert_eq!(results.status, StatusCode::CONFLICT);
+        assert_eq!(results.json(), json!({ "type": "Unreadable" }));
+        let deleted = site.change(Method::DELETE, path, "").await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+        assert!(!run.exists());
     }
 
     #[tokio::test]

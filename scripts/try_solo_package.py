@@ -139,7 +139,10 @@ def try_bot_games(package: Path) -> None:
     print(f"The replay of game 1 has {len(actions)} actions")
 
     status, answer = change("DELETE", path)
-    expect(status == 204 and not kept.exists(), f"The run is still there: {status} {answer}")
+    listed = [run["id"] for run in json.loads(get(RUNS))]
+    # Windows may keep the folder a moment longer, while its scanner looks at a file.
+    gone = run["id"] not in listed and not (kept / "run.json").exists()
+    expect(status == 204 and gone, f"The run is still there: {status} {answer}")
 
 
 def expect_start(folder: Path, log: Path, words: str, stays: bool) -> None:

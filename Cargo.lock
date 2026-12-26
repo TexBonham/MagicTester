@@ -3122,6 +3122,7 @@ dependencies = [
  "axum",
  "clap",
  "http-body-util",
+ "mimalloc",
  "phase-engine",
  "serde",
  "serde_json",

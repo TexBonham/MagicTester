@@ -1,22 +1,30 @@
 //! The runs on disk. A run is a folder, named by its id, with `run.json` (its
-//! header and settings) and `games.jsonl` (one finished game per line).
+//! header and settings), `games.jsonl` (one finished game per line) and `lock`
+//! (empty, and locked while the run goes on).
 
-use std::fs::{self, File};
+use std::collections::HashSet;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{GameRecord, RunSettings};
 use time::OffsetDateTime;
 
 use super::connect::summarize;
-use super::{counted, RunHeader, RunState};
+use super::{counted, locked, ListedRun, Refusal, RunHeader, RunState, UnreadableState};
+
+/// Of `run.json` and `games.jsonl` together. It goes up with every change that
+/// makes a version of the program misread the files of another.
+const FORMAT: u32 = 1;
 
 const RUN_FILE: &str = "run.json";
 /// Becomes `run.json` when it is complete.
 const NEW_RUN_FILE: &str = "run.json.new";
 const GAMES_FILE: &str = "games.jsonl";
+/// Not `games.jsonl` itself: on Windows nobody else can read a locked file.
+const LOCK_FILE: &str = "lock";
 
 /// Names a run and its folder: digits and dashes only, so it can't lead out of
 /// the folder of the runs.
@@ -33,6 +41,16 @@ impl RunId {
         Self(format!(
             "{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}-{count:02}"
         ))
+    }
+
+    /// The start as RFC 3339, for a run of which nothing else is known. `None`
+    /// for an id that this program doesn't give.
+    fn started(&self) -> Option<String> {
+        let mut parts = self.0.splitn(3, '-');
+        let (day, time, _count) = (parts.next()?, parts.next()?, parts.next()?);
+        let [year, month, day] = [day.get(..4)?, day.get(4..6)?, day.get(6..8)?];
+        let [hour, minute, second] = [time.get(..2)?, time.get(2..4)?, time.get(4..6)?];
+        Some(format!("{year}-{month}-{day}T{hour}:{minute}:{second}Z"))
     }
 }
 
@@ -58,13 +76,32 @@ impl From<RunId> for String {
 /// `run.json`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredRun {
+    format: u32,
     pub header: RunHeader,
     pub settings: Arc<RunSettings>,
+    /// The tested deck by the cards' own names, so that two runs can be compared
+    /// without the card data. Empty for a run that was stopped before it was loaded.
+    pub cards: Vec<String>,
 }
 
-/// The `games.jsonl` of a run that goes on.
+impl StoredRun {
+    pub fn new(header: RunHeader, settings: Arc<RunSettings>) -> Self {
+        Self {
+            format: FORMAT,
+            header,
+            settings,
+            cards: Vec::new(),
+        }
+    }
+}
+
+/// The files of a run that goes on. Until this is dropped, no other copy of the
+/// program takes the run for one that was cut off.
 #[derive(Debug)]
-pub struct GamesFile(File);
+pub struct GamesFile {
+    games: File,
+    lock: File,
+}
 
 impl GamesFile {
     /// Hands the whole line to the system at once, so that a finished game
@@ -72,49 +109,44 @@ impl GamesFile {
     pub fn add(&mut self, game: &GameRecord) -> io::Result<()> {
         let mut line = serde_json::to_vec(game)?;
         line.push(b'\n');
-        self.0.write_all(&line)
+        self.games.write_all(&line)
     }
 }
 
-#[derive(Debug, Clone)]
+impl Drop for GamesFile {
+    fn drop(&mut self) {
+        // Windows takes its time to unlock a file that is only closed.
+        let _ = self.lock.unlock();
+    }
+}
+
+/// What was read of a run, or that there is no such run.
+fn found<T>(read: io::Result<T>) -> Result<T, Refusal> {
+    read.map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => Refusal::NotFound,
+        _ => Refusal::Failed {
+            reason: error.to_string(),
+        },
+    })
+}
+
+#[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
+    /// Held while the files of a run that has ended are changed.
+    changing: Mutex<()>,
 }
 
 impl Store {
-    /// The runs in `folder`. One that was going on when the program ended is
-    /// closed here, with the games it had finished.
-    pub fn open(folder: PathBuf) -> Self {
-        let store = Self { folder };
-        for header in store.list().unwrap_or_default() {
-            if header.state.goes_on() {
-                if let Err(error) = store.close(&header.id) {
-                    let folder = store.folder_of(&header.id);
-                    eprintln!("A run in {} can't be closed: {error}", folder.display());
-                }
-            }
+    pub fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            changing: Mutex::new(()),
         }
-        store
     }
 
-    fn close(&self, id: &RunId) -> io::Result<()> {
-        let mut run = self.run(id)?;
-        let games = self.games(id)?;
-        run.header.finished = u32::try_from(games.len()).unwrap_or(u32::MAX);
-        run.header.state = if run.header.finished == run.header.games {
-            RunState::Done
-        } else {
-            RunState::Stopped
-        };
-        let summary = summarize(&games);
-        run.header.counted = counted(&summary);
-        run.header.typical_win = summary.typical_win;
-        // `run.json` was written at the start and the other file after each game.
-        let written = |file| fs::metadata(self.folder_of(id).join(file))?.modified();
-        run.header.seconds = written(GAMES_FILE)?
-            .duration_since(written(RUN_FILE)?)
-            .map_or(0, |time| time.as_secs());
-        self.save(&run)
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// An id that no run on the disk has, for a run that is the `count`th of this program.
@@ -125,14 +157,26 @@ impl Store {
             .expect("a second has fewer runs than there are numbers")
     }
 
-    /// Makes the folder of a new run, and the file for its games.
+    /// Makes the folder of a new run and its files, or leaves nothing of it.
     pub fn create(&self, run: &StoredRun) -> io::Result<GamesFile> {
         let folder = self.folder_of(&run.header.id);
         fs::create_dir_all(&self.folder)?;
         fs::create_dir(&folder)?;
+        let files = self.create_files(&folder, run);
+        if files.is_err() {
+            clear(&folder);
+        }
+        files
+    }
+
+    /// `run.json` comes last: with it the folder is a run, and by then it is locked.
+    fn create_files(&self, folder: &Path, run: &StoredRun) -> io::Result<GamesFile> {
         let games = File::create_new(folder.join(GAMES_FILE))?;
+        let lock = File::create_new(folder.join(LOCK_FILE))?;
+        // A disk that knows no locks keeps runs all the same.
+        let _ = lock.try_lock();
         self.save(run)?;
-        Ok(GamesFile(games))
+        Ok(GamesFile { games, lock })
     }
 
     /// Replaces `run.json` in one step, so that there is always a whole one.
@@ -146,51 +190,135 @@ impl Store {
         fs::rename(new, folder.join(RUN_FILE))
     }
 
-    /// The runs, newest first. A folder without a readable `run.json` isn't one.
-    pub fn list(&self) -> io::Result<Vec<RunHeader>> {
-        let folders = match fs::read_dir(&self.folder) {
+    /// The runs, newest first, without the one that the caller knows better. A
+    /// folder without a `run.json` isn't one.
+    pub fn list(&self, except: Option<&RunId>) -> Result<Vec<ListedRun>, Refusal> {
+        let folders = match found(fs::read_dir(&self.folder)) {
             Ok(folders) => folders,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
+            Err(Refusal::NotFound) => return Ok(Vec::new()),
+            Err(refusal) => return Err(refusal),
         };
-        let mut runs: Vec<RunHeader> = folders
+        let mut ids: Vec<RunId> = folders
             .filter_map(|folder| {
                 let name = folder.ok()?.file_name().into_string().ok()?;
-                let id = RunId::try_from(name).ok()?;
-                Some(self.run(&id).ok()?.header)
+                RunId::try_from(name).ok()
             })
+            .filter(|id| Some(id) != except)
             .collect();
-        runs.sort_unstable_by(|a, b| b.id.cmp(&a.id));
-        Ok(runs)
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        let listed = |id: RunId| match self.run(&id) {
+            Ok(run) => Some(ListedRun::Readable(run.header)),
+            Err(Refusal::NotFound) => None,
+            Err(_) => Some(ListedRun::Unreadable {
+                started: id.started()?,
+                id,
+                state: UnreadableState::Unreadable,
+            }),
+        };
+        Ok(ids.into_iter().filter_map(listed).collect())
     }
 
-    pub fn run(&self, id: &RunId) -> io::Result<StoredRun> {
-        let mut run: StoredRun =
-            serde_json::from_slice(&fs::read(self.folder_of(id).join(RUN_FILE))?)?;
+    /// A run with its header as it is now. Only one that is really going on, in
+    /// another copy of the program, says so: if `run.json` says it of any other,
+    /// the program was killed or couldn't write the end, and the header is worked
+    /// out from the games.
+    pub fn run(&self, id: &RunId) -> Result<StoredRun, Refusal> {
+        let mut run = self.stored(id)?;
+        if run.header.state.goes_on() && self.is_played(id) {
+            self.count_games(&mut run)?;
+        } else if run.header.state.goes_on() {
+            let _one_at_a_time = locked(&self.changing);
+            // It may have ended since it was read.
+            run = self.stored(id)?;
+            if run.header.state.goes_on() {
+                self.count_games(&mut run)?;
+                run.header.state = if run.header.finished == run.header.games {
+                    RunState::Done
+                } else {
+                    RunState::Stopped
+                };
+                // If it can't be kept, it is worked out again the next time.
+                let _ = self.save(&run);
+            }
+        }
+        Ok(run)
+    }
+
+    /// What `run.json` says. Of a run that goes on, that is from its start.
+    pub fn stored(&self, id: &RunId) -> Result<StoredRun, Refusal> {
+        #[derive(Deserialize)]
+        struct Format {
+            format: u32,
+        }
+        let text = found(fs::read(self.folder_of(id).join(RUN_FILE)))?;
+        let mut run = serde_json::from_slice(&text)
+            .ok()
+            .filter(|found: &Format| found.format == FORMAT)
+            .and_then(|_| serde_json::from_slice::<StoredRun>(&text).ok())
+            .ok_or(Refusal::Unreadable)?;
         run.header.id = id.clone();
         Ok(run)
     }
 
+    /// Whether another copy of the program plays this run at this moment. One
+    /// that was killed has lost its lock.
+    fn is_played(&self, id: &RunId) -> bool {
+        File::open(self.folder_of(id).join(LOCK_FILE))
+            .is_ok_and(|lock| matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock)))
+    }
+
+    fn count_games(&self, run: &mut StoredRun) -> Result<(), Refusal> {
+        let games = self.games(&run.header.id)?;
+        let summary = summarize(&games);
+        run.header.finished = summary.games;
+        run.header.counted = counted(&summary);
+        run.header.typical_win = summary.typical_win;
+        // `run.json` was written at the start and the other file after each game.
+        let folder = self.folder_of(&run.header.id);
+        let written = |file| fs::metadata(folder.join(file)).and_then(|file| file.modified());
+        if let (Ok(start), Ok(end)) = (written(RUN_FILE), written(GAMES_FILE)) {
+            run.header.seconds = end.duration_since(start).map_or(0, |time| time.as_secs());
+        }
+        Ok(())
+    }
+
     /// The finished games of a run, in the order they ended. When the program is
     /// killed while it writes one, that line is cut off and the game doesn't count.
-    pub fn games(&self, id: &RunId) -> io::Result<Vec<GameRecord>> {
-        let lines = fs::read(self.folder_of(id).join(GAMES_FILE))?;
+    pub fn games(&self, id: &RunId) -> Result<Vec<GameRecord>, Refusal> {
+        self.stored(id)?;
+        let lines = match found(fs::read(self.folder_of(id).join(GAMES_FILE))) {
+            Err(Refusal::NotFound) => return Err(Refusal::Unreadable),
+            lines => lines?,
+        };
+        let mut numbers = HashSet::new();
         Ok(lines
             .split(|byte| *byte == b'\n')
-            .filter_map(|line| serde_json::from_slice(line).ok())
+            .filter_map(|line| serde_json::from_slice::<GameRecord>(line).ok())
+            .filter(|game| numbers.insert(game.number))
             .collect())
     }
 
-    /// Deletes what this program has written and nothing else. Without its
-    /// `run.json` it is no run any more, even if the rest can't be deleted.
-    pub fn delete(&self, id: &RunId) -> io::Result<()> {
+    /// Without its `run.json` it is no run any more, even if something else stays.
+    pub fn delete(&self, id: &RunId) -> Result<(), Refusal> {
+        let _one_at_a_time = locked(&self.changing);
+        if self.is_played(id) {
+            return Err(Refusal::StillRunning);
+        }
         let folder = self.folder_of(id);
-        fs::remove_file(folder.join(RUN_FILE))?;
-        fs::remove_file(folder.join(GAMES_FILE))?;
-        fs::remove_dir(folder)
+        found(fs::remove_file(folder.join(RUN_FILE)))?;
+        clear(&folder);
+        Ok(())
     }
 
     fn folder_of(&self, id: &RunId) -> PathBuf {
         self.folder.join(&id.0)
     }
+}
+
+/// Removes what this program writes for a run and nothing else, as far as it can.
+fn clear(folder: &Path) {
+    for file in [RUN_FILE, NEW_RUN_FILE, GAMES_FILE, LOCK_FILE] {
+        let _ = fs::remove_file(folder.join(file));
+    }
+    let _ = fs::remove_dir(folder);
 }

@@ -34,7 +34,7 @@ function emittedAssets(plugin: Plugin): Array<{ type: string; fileName: string; 
 }
 
 describe("build manifest", () => {
-  it("emits /build.json carrying the bundle's __BUILD_HASH__", async () => {
+  it("emits /build.json carrying the bundle's __BUILD_HASH__ and the address of its card data", async () => {
     const { define, plugins } = await buildConfig();
     // Positive control for the traversal: the sibling marker plugin is found
     // by the same lookup.
@@ -50,6 +50,7 @@ describe("build manifest", () => {
     expect(assets[0].fileName).toBe("build.json");
     expect(JSON.parse(assets[0].source)).toEqual({
       build: JSON.parse(define.__BUILD_HASH__ as string),
+      cards: JSON.parse(define.__CARD_DATA_URL__ as string),
     });
   });
 

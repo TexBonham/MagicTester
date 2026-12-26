@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,10 +17,10 @@ use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GA
 use super::connect::GameRecording;
 use super::{Bots, PlayGames};
 
-/// Plays a game by calling a function with its number.
+/// Plays a game by calling a function with its number, which gives up when it is told to.
 struct FakeGames<F>(F);
 
-impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
+impl<F: Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync> PlayGames for FakeGames<F> {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem> {
         if (1..=MAX_GAMES).contains(&settings.games) {
             Ok(())
@@ -29,12 +29,22 @@ impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
         }
     }
 
-    fn play(&self, _: &RunSettings, number: u32) -> GameRecord {
-        game(number, (self.0)(number))
+    fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+        let deck = &settings.deck_list.player;
+        deck.commander
+            .iter()
+            .chain(&deck.main_deck)
+            .cloned()
+            .collect()
+    }
+
+    fn play(&self, _: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord> {
+        (self.0)(number, cancel).map(|ending| game(number, ending))
     }
 
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String> {
-        (self.0)(number);
+        let nobody = AtomicBool::new(false);
+        let ending = (self.0)(number, &nobody).ok_or("nobody gave it up")?;
         let replay = ReplayLog::new(ReplayHeader {
             format_config: FormatConfig::commander(),
             match_config: MatchConfig::default(),
@@ -47,6 +57,8 @@ impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
         Ok(GameRecording {
             replay,
             log: vec![Vec::new()],
+            turn_starts: vec![0],
+            record: game(number, ending),
         })
     }
 }
@@ -82,6 +94,19 @@ impl Fake {
         threads: usize,
         load: impl Fn() + Send + Sync + 'static,
         play: impl Fn(u32) -> Ending + Send + Sync + 'static,
+    ) -> Self {
+        // These games don't listen, as one that hangs in the engine.
+        let play = move |number, _: &AtomicBool| Some(play(number));
+        Self::cancellable(build, folder, threads, load, play)
+    }
+
+    /// `play` is told when its game isn't wanted any more.
+    pub fn cancellable(
+        build: &str,
+        folder: &Path,
+        threads: usize,
+        load: impl Fn() + Send + Sync + 'static,
+        play: impl Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync + 'static,
     ) -> Self {
         let loaded = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&loaded);

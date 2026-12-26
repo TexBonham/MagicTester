@@ -8,7 +8,9 @@ use std::sync::Arc;
 use engine::types::log::GameLogEntry;
 use engine::types::replay::ReplayLog;
 use serde::{Deserialize, Serialize};
-use solo_bots::report::{Ending, Estimate, GameRecord, RunComparison, RunSummary, TURN_LIMIT};
+use solo_bots::report::{
+    Ending, Estimate, GameRecord, RunComparison, RunSettings, RunSummary, TURN_LIMIT,
+};
 
 use super::PlayGames;
 
@@ -18,6 +20,19 @@ pub struct GameRecording {
     pub replay: ReplayLog,
     /// `log[i]` holds the entries of action `i`.
     pub log: Vec<Vec<GameLogEntry>>,
+    pub turn_starts: Vec<u32>,
+    /// What the game came to this time.
+    pub record: GameRecord,
+}
+
+/// Stands in for the type of `solo_bots::summary`.
+#[derive(Clone, Copy)]
+pub struct PlayedRun<'a> {
+    #[allow(dead_code, reason = "the real comparison reads it")]
+    pub settings: &'a RunSettings,
+    #[allow(dead_code, reason = "the real comparison reads it")]
+    pub cards: &'a [String],
+    pub games: &'a [GameRecord],
 }
 
 pub fn open_table(_card_data: &Path) -> Result<Arc<dyn PlayGames>, String> {
@@ -65,10 +80,11 @@ pub fn summarize(games: &[GameRecord]) -> RunSummary {
     }
 }
 
-pub fn compare(first: &[GameRecord], second: &[GameRecord]) -> Option<RunComparison> {
+pub fn compare(first: &PlayedRun, second: &PlayedRun) -> Option<RunComparison> {
     let shared = first
+        .games
         .iter()
-        .filter(|game| second.iter().any(|other| other.number == game.number))
+        .filter(|game| second.games.iter().any(|other| other.number == game.number))
         .count();
     let unknown = Estimate {
         value: 0.0,

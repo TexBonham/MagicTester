@@ -1,8 +1,9 @@
 //! Runs of bot games on this computer: one run at a time, on many threads, each
 //! game kept on disk as soon as it ends.
 //!
-//! A game can't be stopped from outside. So [`Bots::stop`] closes the run at
-//! once: the threads leave after the game they are in, and its result, if it
+//! [`Bots::stop`] closes the run before it answers. The games that are being
+//! played hear of it and give up. One that hangs inside the engine doesn't, and a
+//! thread can't be ended from outside: nobody waits for it, and its result, if it
 //! ever comes, is thrown away.
 
 pub mod api;
@@ -20,8 +21,8 @@ use std::fs;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,7 @@ use solo_bots::report::{
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use self::connect::{compare, summarize, GameRecording};
+use self::connect::{compare, summarize, GameRecording, PlayedRun};
 use self::store::{GamesFile, RunId, Store, StoredRun};
 use crate::serve::BUILD_FILE;
 
@@ -43,7 +44,10 @@ use crate::serve::BUILD_FILE;
 /// needs the whole engine and all cards.
 pub trait PlayGames: Send + Sync {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem>;
-    fn play(&self, settings: &RunSettings, number: u32) -> GameRecord;
+    /// The tested deck by the cards' own names, one entry for each copy.
+    fn deck_cards(&self, settings: &RunSettings) -> Vec<String>;
+    /// `None` when it was given up, because `cancel` was set in the meantime.
+    fn play(&self, settings: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord>;
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String>;
 }
 
@@ -103,6 +107,26 @@ pub struct About {
     pub max_games: u32,
 }
 
+/// A line of the list of runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ListedRun {
+    Readable(RunHeader),
+    /// Damaged, or kept by a version of the program that writes another format.
+    /// Its folder still says when it was started.
+    Unreadable {
+        id: RunId,
+        started: String,
+        state: UnreadableState,
+    },
+}
+
+/// What takes the place of a [`RunState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum UnreadableState {
+    Unreadable,
+}
+
 /// A run as its page shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunResults {
@@ -110,6 +134,21 @@ pub struct RunResults {
     pub summary: RunSummary,
     /// By number.
     pub games: Vec<GameResult>,
+}
+
+/// A game that was played again to be watched.
+#[derive(Debug, Clone, Serialize)]
+pub struct Replay {
+    #[serde(flatten)]
+    pub recording: GameRecording,
+    pub matches: Matches,
+}
+
+/// Whether the game came to the same end as the first time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Matches {
+    Same,
+    Different,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -143,11 +182,14 @@ pub enum Refusal {
     AnotherRunIsGoingOn {
         id: RunId,
     },
-    /// A run has to be stopped before it is deleted.
+    /// A run has to be stopped before it is deleted, and another copy of the
+    /// program has to stop its own.
     StillRunning,
     /// Another build may play the game in another way.
     OtherBuild,
     NotFound,
+    /// This version of the program can't read the run.
+    Unreadable,
     NotUnderstood {
         reason: String,
     },
@@ -162,16 +204,6 @@ pub enum Refusal {
     Settings(SettingsProblem),
 }
 
-/// What was read of a run, or that there is no such run.
-fn found<T>(read: io::Result<T>) -> Result<T, Refusal> {
-    read.map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => Refusal::NotFound,
-        _ => Refusal::Failed {
-            reason: error.to_string(),
-        },
-    })
-}
-
 /// A panic elsewhere must not take the runs with it: what these locks hold is
 /// whole after each step.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -182,11 +214,9 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Bots {
     build: String,
     threads: usize,
-    folder: PathBuf,
-    /// Opened by the first request, to not hold up the start of the app.
-    store: OnceLock<Store>,
+    store: Arc<Store>,
     open_table: OpenTable,
-    /// Opened by the first run, for the same reason: it takes seconds.
+    /// Opened by the first run, to not hold up the start of the app: it takes seconds.
     table: Mutex<Option<Arc<dyn PlayGames>>>,
     /// How many runs this program has started, to tell their ids apart.
     started: AtomicU32,
@@ -197,34 +227,42 @@ pub struct Bots {
 impl Bots {
     /// For the app in `app`, with its card data, keeping the runs in `folder`.
     pub fn for_app(app: &Path, folder: PathBuf, threads: usize) -> Self {
-        let cards = CardData::find(app);
-        let build = build_of(app, cards.as_ref());
-        let missing = format!(
-            "There is no card data in {}: the file card-data-<checksum>.json is missing.",
-            app.display()
-        );
-        let open_table = move || match &cards {
-            Some(cards) => connect::open_table(&cards.path),
-            None => Err(missing.clone()),
+        let build = AppBuild::of(app);
+        let name = match &build {
+            Some(build) => build.name(),
+            None => env!("CARGO_PKG_VERSION").to_owned(),
         };
-        Self::new(build, threads, folder, Box::new(open_table))
+        let app = app.to_owned();
+        let open_table = move || {
+            let Some(cards) = build.as_ref().and_then(AppBuild::card_file) else {
+                return Err(format!(
+                    "The file {} in {} doesn't name the card data of the app.",
+                    BUILD_FILE,
+                    app.display()
+                ));
+            };
+            let file = app.join(cards);
+            if !file.is_file() {
+                return Err(format!(
+                    "There is no card data in {}: the file {cards} is missing.",
+                    app.display()
+                ));
+            }
+            connect::open_table(&file)
+        };
+        Self::new(name, threads, folder, Box::new(open_table))
     }
 
     fn new(build: String, threads: usize, folder: PathBuf, open_table: OpenTable) -> Self {
         Self {
             build,
             threads,
-            folder,
-            store: OnceLock::new(),
+            store: Arc::new(Store::new(folder)),
             open_table,
             table: Mutex::new(None),
             started: AtomicU32::new(0),
             latest: Mutex::new(None),
         }
-    }
-
-    fn store(&self) -> &Store {
-        self.store.get_or_init(|| Store::open(self.folder.clone()))
     }
 
     fn table(&self) -> Result<Arc<dyn PlayGames>, Refusal> {
@@ -249,13 +287,12 @@ impl Bots {
         }
     }
 
-    pub fn runs(&self) -> Result<Vec<RunHeader>, Refusal> {
-        let mut runs = found(self.store().list())?;
-        // What the disk says about it is from its start.
-        if let Some(latest) = self.latest() {
-            runs.retain(|run| run.id != latest.id);
-            runs.insert(0, latest.header());
-        }
+    pub fn runs(&self) -> Result<Vec<ListedRun>, Refusal> {
+        let Some(latest) = self.latest() else {
+            return self.store.list(None);
+        };
+        let mut runs = self.store.list(Some(&latest.id))?;
+        runs.insert(0, ListedRun::Readable(latest.header()));
         Ok(runs)
     }
 
@@ -287,7 +324,7 @@ impl Bots {
             return Err(Refusal::AnotherRunIsGoingOn { id: run.id.clone() });
         }
         let count = self.started.fetch_add(1, Ordering::Relaxed) + 1;
-        let run = Arc::new(Run::new(self.store(), &self.build, settings, count));
+        let run = Arc::new(Run::new(&self.store, &self.build, settings, count));
         *latest = Some(Arc::clone(&run));
         Ok(run)
     }
@@ -298,16 +335,18 @@ impl Bots {
         let failed = |error: io::Error| Refusal::Failed {
             reason: format!(
                 "The run can't be started in {}: {error}",
-                self.folder.display()
+                self.store.folder().display()
             ),
         };
-        run.begin().map_err(failed)?;
+        let cards = table.deck_cards(&run.settings);
+        run.begin(cards).map_err(failed)?;
         let header = run.header();
         for _ in 0..self.threads.min(run.settings.games as usize) {
             let (player, table) = (Arc::clone(run), Arc::clone(&table));
             let started = thread::Builder::new().spawn(move || player.play_games(&*table));
             if let Err(error) = started {
                 run.stop();
+                let _ = self.store.delete(&run.id);
                 return Err(failed(error));
             }
         }
@@ -318,92 +357,103 @@ impl Bots {
         if let Some(run) = self.latest().filter(|run| run.id == *id) {
             return Ok(run.results());
         }
-        let header = found(self.store().run(id))?.header;
-        let games = found(self.store().games(id))?;
+        let header = self.store.run(id)?.header;
+        let games = self.store.games(id)?;
         Ok(RunResults::new(header, summarize(&games), &games))
     }
 
     /// Ends the run with the games that are finished. One that has ended stays as it is.
     pub fn stop(&self, id: &RunId) -> Result<RunHeader, Refusal> {
-        match self.latest().filter(|run| run.id == *id) {
-            Some(run) => Ok(run.stop()),
-            None => found(self.store().run(id)).map(|run| run.header),
+        if let Some(run) = self.latest().filter(|run| run.id == *id) {
+            return Ok(run.stop());
         }
+        let header = self.store.run(id)?.header;
+        if header.state.goes_on() {
+            return Err(Refusal::StillRunning);
+        }
+        Ok(header)
     }
 
     pub fn delete(&self, id: &RunId) -> Result<(), Refusal> {
         let mut latest = locked(&self.latest);
-        if let Some(run) = latest.as_ref().filter(|run| run.id == *id) {
-            if run.goes_on() {
-                return Err(Refusal::StillRunning);
-            }
-            *latest = None;
+        let Some(run) = latest.as_ref().filter(|run| run.id == *id) else {
+            return self.store.delete(id);
+        };
+        if run.goes_on() {
+            return Err(Refusal::StillRunning);
         }
-        found(self.store().delete(id))
+        match self.store.delete(id) {
+            // It could never be written, and is gone with the memory of it.
+            Ok(()) | Err(Refusal::NotFound) => *latest = None,
+            Err(refusal) => return Err(refusal),
+        }
+        Ok(())
     }
 
-    /// Plays a game again, as a recording.
-    pub fn replay(&self, id: &RunId, number: u32) -> Result<GameRecording, Refusal> {
-        let run = found(self.store().run(id))?;
+    /// Plays a finished game again, as a recording.
+    pub fn replay(&self, id: &RunId, number: u32) -> Result<Replay, Refusal> {
+        let run = self.store.stored(id)?;
         if run.header.build != self.build {
             return Err(Refusal::OtherBuild);
         }
-        if !(1..=run.header.games).contains(&number) {
-            return Err(Refusal::NotFound);
-        }
-        self.table()?
+        let games = self.store.games(id)?;
+        let first = games.iter().find(|game| game.number == number);
+        let first = first.ok_or(Refusal::NotFound)?;
+        let recording = self
+            .table()?
             .record(&run.settings, number)
-            .map_err(|reason| Refusal::Failed { reason })
+            .map_err(|reason| Refusal::Failed { reason })?;
+        let end = |game: &GameRecord| (game.ending.clone(), game.own_turns);
+        let matches = if end(first) == end(&recording.record) {
+            Matches::Same
+        } else {
+            Matches::Different
+        };
+        Ok(Replay { recording, matches })
     }
 
     pub fn compare(&self, first: &RunId, second: &RunId) -> Result<RunComparison, Refusal> {
-        let games = |id| found(self.store().games(id));
-        compare(&games(first)?, &games(second)?).ok_or(Refusal::NotFound)
+        let read = |id| Ok((self.store.stored(id)?, self.store.games(id)?));
+        let (first, second) = (read(first)?, read(second)?);
+        let [first, second] = [&first, &second].map(|(run, games)| PlayedRun {
+            settings: &run.settings,
+            cards: &run.cards,
+            games,
+        });
+        compare(&first, &second).ok_or(Refusal::NotFound)
     }
 }
 
-/// The card data in the folder of the app.
-struct CardData {
-    path: PathBuf,
-    /// The part of its name that says what is in it.
-    checksum: String,
+/// What the app's own build writes about it (`buildManifest` in `client/vite.config.ts`).
+#[derive(Deserialize)]
+struct AppBuild {
+    build: String,
+    /// The address from which the app loads its card data.
+    #[serde(default)]
+    cards: Option<String>,
 }
 
-impl CardData {
-    /// An app that was unzipped over an older one has two of them. The later one is its own.
-    fn find(app: &Path) -> Option<Self> {
-        let files = fs::read_dir(app).ok()?.filter_map(Result::ok);
-        files
-            .filter_map(|file| {
-                let name = file.file_name().into_string().ok()?;
-                let checksum = name.strip_prefix("card-data-")?.strip_suffix(".json")?;
-                let is_checksum =
-                    checksum.len() == 16 && checksum.bytes().all(|byte| byte.is_ascii_hexdigit());
-                let changed = file.metadata().ok()?.modified().ok()?;
-                is_checksum.then(|| {
-                    let checksum = checksum.to_owned();
-                    let path = file.path();
-                    (changed, Self { path, checksum })
-                })
-            })
-            .max_by_key(|(changed, _)| *changed)
-            .map(|(_, cards)| cards)
+impl AppBuild {
+    fn of(app: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(app.join(BUILD_FILE)).ok()?).ok()
     }
-}
 
-/// Names what decides how a game goes: the program, which is built with the app, and the card data.
-fn build_of(app: &Path, cards: Option<&CardData>) -> String {
-    #[derive(Deserialize)]
-    struct BuildFile {
-        build: String,
+    /// The card file, when the app has it in its own folder.
+    fn card_file(&self) -> Option<&str> {
+        self.cards.as_deref()?.strip_prefix('/')
     }
-    let named = fs::read(app.join(BUILD_FILE))
-        .ok()
-        .and_then(|file| serde_json::from_slice::<BuildFile>(&file).ok());
-    let build = named.map_or_else(|| env!("CARGO_PKG_VERSION").to_owned(), |file| file.build);
-    match cards {
-        Some(cards) => format!("{build}-{}", cards.checksum),
-        None => build,
+
+    /// Names what decides how a game goes: the program, which is built with the
+    /// app, and the card data, whose file has its checksum in the name.
+    fn name(&self) -> String {
+        let build = &self.build;
+        let checksum = self
+            .card_file()
+            .and_then(|file| file.strip_prefix("card-data-")?.strip_suffix(".json"));
+        match checksum {
+            Some(checksum) => format!("{build}-{checksum}"),
+            None => build.clone(),
+        }
     }
 }
 
@@ -411,8 +461,10 @@ fn build_of(app: &Path, cards: Option<&CardData>) -> String {
 struct Run {
     id: RunId,
     settings: Arc<RunSettings>,
-    store: Store,
+    store: Arc<Store>,
     progress: Mutex<Progress>,
+    /// Set with the end of the run: the games that are being played are given up.
+    ended: AtomicBool,
 }
 
 struct Progress {
@@ -433,7 +485,7 @@ struct Playing {
 
 impl Run {
     /// A run whose cards are still to be loaded. It isn't on the disk yet.
-    fn new(store: &Store, build: &str, settings: RunSettings, count: u32) -> Self {
+    fn new(store: &Arc<Store>, build: &str, settings: RunSettings, count: u32) -> Self {
         let started = OffsetDateTime::now_utc().truncate_to_second();
         let deck_list = &settings.deck_list;
         let header = RunHeader {
@@ -456,38 +508,45 @@ impl Run {
         Self {
             id: header.id.clone(),
             settings: Arc::clone(&settings),
-            store: store.clone(),
+            store: Arc::clone(store),
             progress: Mutex::new(Progress {
-                stored: StoredRun { header, settings },
+                stored: StoredRun::new(header, settings),
                 next: 1,
                 games: Vec::new(),
                 playing: None,
             }),
+            ended: AtomicBool::new(false),
         }
     }
 
     /// Puts the run on the disk and lets its games begin, unless it was stopped
     /// while the cards were loaded.
-    fn begin(&self) -> io::Result<()> {
+    fn begin(&self, cards: Vec<String>) -> io::Result<()> {
         let mut progress = locked(&self.progress);
-        let goes_on = progress.stored.header.state.goes_on();
-        if goes_on {
-            progress.stored.header.state = RunState::Running;
+        if progress.stored.header.state.goes_on() {
+            let mut stored = progress.stored.clone();
+            stored.header.state = RunState::Running;
+            stored.cards = cards;
+            let file = self.store.create(&stored)?;
+            progress.stored = stored;
+            progress.playing = Some(Playing {
+                file,
+                since: Instant::now(),
+            });
         }
-        let file = self.store.create(&progress.stored)?;
-        progress.playing = goes_on.then(|| Playing {
-            file,
-            since: Instant::now(),
-        });
         Ok(())
     }
 
     /// What each thread of the run does.
     fn play_games(&self, table: &dyn PlayGames) {
         while let Some(number) = self.take_number() {
-            let game = catch_unwind(AssertUnwindSafe(|| table.play(&self.settings, number)))
-                .unwrap_or_else(|panic| crashed(number, &*panic));
-            self.hand_in(game);
+            let played = || table.play(&self.settings, number, &self.ended);
+            match catch_unwind(AssertUnwindSafe(played)) {
+                Ok(Some(game)) => self.hand_in(game),
+                // Given up, because the run has ended.
+                Ok(None) => {}
+                Err(panic) => self.hand_in(crashed(number, &*panic)),
+            }
         }
     }
 
@@ -508,7 +567,9 @@ impl Run {
             return;
         };
         if let Err(error) = playing.file.add(&game) {
-            eprintln!("A run was stopped, because its games can't be kept: {error}");
+            tell(format!(
+                "A run was stopped, because its games can't be kept: {error}"
+            ));
             self.end(&mut progress, RunState::Stopped);
             return;
         }
@@ -537,12 +598,17 @@ impl Run {
             seconds_left: None,
             ..progress.header(&summarize(&progress.games))
         };
-        // A run that never played gets to the disk in `begin`.
-        if progress.playing.take().is_some() {
-            // If this fails, the next start of the program closes the run from its games.
-            if let Err(error) = self.store.save(&progress.stored) {
-                eprintln!("The end of a run can't be kept: {error}");
-            }
+        self.ended.store(true, Ordering::Relaxed);
+        let kept = match progress.playing {
+            Some(_) => self.store.save(&progress.stored),
+            // It was stopped while the cards were loaded.
+            None => self.store.create(&progress.stored).map(drop),
+        };
+        // Only now, with its last header on the disk, another copy may have it.
+        progress.playing = None;
+        // If this fails, `Store::run` works the end out from the games.
+        if let Err(error) = kept {
+            tell(format!("The end of a run can't be kept: {error}"));
         }
     }
 
@@ -576,6 +642,13 @@ impl Progress {
             ..header
         }
     }
+}
+
+/// Writes to the program's window, without waiting for it: a click into a Windows
+/// console holds up whoever prints there until a key is pressed.
+fn tell(message: String) {
+    // Without a thread to spare the message is lost, and nothing else.
+    let _ = thread::Builder::new().spawn(move || eprintln!("{message}"));
 }
 
 /// The games that the statistics are about.
