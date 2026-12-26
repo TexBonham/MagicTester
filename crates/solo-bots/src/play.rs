@@ -18,9 +18,7 @@ use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::game::deck_validation::validate_player_deck_for_format;
 use engine::game::replay::reconstruct_initial_state;
 use engine::game::scheduled_events::{unplayable_event_cards, PLAYER};
-use engine::types::events::{GameEvent, LossReason};
 use engine::types::format::FormatConfig;
-use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::match_config::MatchConfig;
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayHeader, ReplayLog};
@@ -31,6 +29,7 @@ use phase_ai::session::AiSession;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
+use crate::observe::{has_begun, own_turns, GameObserver};
 use crate::report::{
     Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT,
 };
@@ -123,6 +122,24 @@ impl GameTable {
         Ok(())
     }
 
+    /// The cards of the tested deck, one entry for each copy, commander and companion
+    /// included, sorted. Each goes by the card's own name, whatever the list calls it: an
+    /// alternate-art name, one of both faces or both.
+    pub fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+        let deck = &settings.deck_list.player;
+        let mut cards: Vec<String> = [&deck.commander, &deck.main_deck, &deck.companion]
+            .into_iter()
+            .flatten()
+            .map(|name| {
+                self.cards
+                    .get_face_by_name(name)
+                    .map_or_else(|| name.clone(), |face| face.name.clone())
+            })
+            .collect();
+        cards.sort();
+        cards
+    }
+
     /// Plays one game of settings that passed [`Self::check`]. Crashes and games
     /// without an end are results too, so a run goes on after them. `None` once
     /// `cancel` is set: the game was given up.
@@ -138,21 +155,35 @@ impl GameTable {
     /// The same game again, for the replay viewer. A game that crashed or stalled is
     /// recorded as far as it came.
     pub fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String> {
-        let mut recording = GameRecording {
-            replay: ReplayLog::new(header(settings, number)),
-            log: Vec::new(),
-        };
+        let mut replay = ReplayLog::new(header(settings, number));
+        let mut log = Vec::new();
+        let mut turn_starts = Vec::new();
         let nobody_cancels = AtomicBool::new(false);
-        let game = self.play_observed(settings, number, ACTION_CAP, &nobody_cancels, &mut |done| {
-            push_action(&mut recording.replay, done);
-            recording.log.push(done.log_entries.clone());
-        });
-        if let Some(Ending::Crashed { message }) = game.map(|game| game.ending) {
-            if recording.log.is_empty() {
-                return Err(message);
-            }
+        let record = self
+            .play_observed(settings, number, ACTION_CAP, &nobody_cancels, &mut |done| {
+                push_action(&mut replay, done);
+                log.push(done.log_entries.clone());
+                // The first turn begins with the end of the mulligans.
+                let turns = has_begun(&done.state).then_some(done.state.turn_number as usize);
+                turn_starts.resize(
+                    turn_starts.len().max(turns.unwrap_or(0)),
+                    replay.actions.len() as u32,
+                );
+            })
+            .ok_or("the game was cancelled")?;
+        match &record.ending {
+            Ending::Crashed { message } if log.is_empty() => Err(message.clone()),
+            Ending::Won { .. }
+            | Ending::LostToOwnCards { .. }
+            | Ending::TurnLimit
+            | Ending::Stalled { .. }
+            | Ending::Crashed { .. } => Ok(GameRecording {
+                replay,
+                log,
+                turn_starts,
+                record,
+            }),
         }
-        Ok(recording)
     }
 
     /// [`Self::play`] for someone who wants to see each action of the game itself.
@@ -166,9 +197,10 @@ impl GameTable {
         on_action: &mut Observer<'_>,
     ) -> Option<GameRecord> {
         let mut own_turns = 0;
-        let ending = on_deep_stack(|| {
+        on_deep_stack(|| {
             self.play_out(
                 &header(settings, number),
+                number,
                 action_cap,
                 cancel,
                 &mut own_turns,
@@ -176,45 +208,48 @@ impl GameTable {
             )
         })
         .unwrap_or_else(|payload| {
-            Some(Ending::Crashed {
-                message: panic_message(&*payload),
-            })
-        })?;
-        Some(GameRecord {
-            number,
-            ending,
-            own_turns,
-            turns: Vec::new(),
-            damage: BTreeMap::new(),
-            cards: Vec::new(),
+            Some(without_details(
+                number,
+                own_turns,
+                Ending::Crashed {
+                    message: panic_message(&*payload),
+                },
+            ))
         })
     }
 
+    /// `None` once `cancel` is set. `reached` keeps the own turn that the game came to,
+    /// for the case that it panics.
     fn play_out(
         &self,
         header: &ReplayHeader,
+        number: u32,
         action_cap: usize,
         cancel: &AtomicBool,
-        own_turns: &mut u32,
+        reached: &mut u32,
         on_action: &mut Observer<'_>,
-    ) -> Option<Ending> {
+    ) -> Option<GameRecord> {
         let mut state = match reconstruct_initial_state(header, Some(&self.cards), &self.combos) {
             Ok(state) => state,
             Err(error) => {
-                return Some(Ending::Crashed {
-                    message: format!("the game could not start: {error}"),
-                })
+                let message = format!("the game could not start: {error}");
+                return Some(without_details(number, 0, Ending::Crashed { message }));
             }
         };
         let configs = seat_configs(header);
         let bots: HashSet<PlayerId> = configs.keys().copied().collect();
         let mut rng = StdRng::seed_from_u64(header.seed);
         let session = AiSession::arc_from_game(&state);
-        let mut losses = Losses::default();
+        let mut observer = GameObserver::new(&state);
         let mut actions = 0;
-        while actions < action_cap {
+        let ending = 'game: loop {
             if cancel.load(Ordering::Relaxed) {
                 return None;
+            }
+            if actions >= action_cap {
+                break Ending::Stalled {
+                    reason: format!("no end after {action_cap} actions"),
+                };
             }
             let run = run_ai_actions_bounded_headless(
                 &mut state,
@@ -225,17 +260,16 @@ impl GameTable {
                 ACTIONS_PER_BATCH.min(action_cap - actions),
             );
             actions += run.results.len();
-            for done in &run.results {
-                let turn = done.state.players[usize::from(PLAYER.0)].turns_taken;
+            for done in run.results {
+                let turn = own_turns(&done.state);
                 if turn > TURN_LIMIT {
-                    return Some(Ending::TurnLimit);
+                    break 'game Ending::TurnLimit;
                 }
-                *own_turns = turn;
-                losses.note(&done.events);
-                on_action(done);
-                let ending = losses.ending(&done.state, turn);
-                if ending.is_some() {
-                    return ending;
+                *reached = turn;
+                on_action(&done);
+                observer.note(done);
+                if let Some(ending) = observer.ending() {
+                    break 'game ending;
                 }
             }
             match run.stop {
@@ -245,63 +279,25 @@ impl GameTable {
                 | AiActionsStop::ChooseActionNone { .. }
                 | AiActionsStop::ApplyFailed { .. }
                 | AiActionsStop::ActionSafetyCapReached { .. }) => {
-                    return Some(Ending::Stalled {
+                    break Ending::Stalled {
                         reason: format!("{stop:?} at {}", state.waiting_for.variant_name()),
-                    });
+                    };
                 }
             }
-        }
-        Some(Ending::Stalled {
-            reason: format!("no end after {action_cap} actions"),
-        })
-    }
-}
-
-/// Why the tested deck and the last opponent to go have lost, as far as they have.
-#[derive(Default)]
-struct Losses {
-    own: BTreeSet<LossReason>,
-    last_opponent: BTreeSet<LossReason>,
-}
-
-impl Losses {
-    fn note(&mut self, events: &[GameEvent]) {
-        for event in events {
-            if let GameEvent::PlayerLost { player_id, reasons } = event {
-                if *player_id == PLAYER {
-                    self.own.clone_from(reasons);
-                } else {
-                    self.last_opponent.clone_from(reasons);
-                }
-            }
-        }
-    }
-
-    /// How the game ended for the tested deck, if it is over for it. Three opponents
-    /// would play on without it, so its own loss is the end.
-    fn ending(&mut self, state: &GameState, turn: u32) -> Option<Ending> {
-        let winner = match &state.waiting_for {
-            WaitingFor::GameOver { winner } => Some(*winner),
-            _ => None,
         };
-        if state.players[usize::from(PLAYER.0)].is_eliminated {
-            Some(Ending::LostToOwnCards {
-                turn,
-                reasons: std::mem::take(&mut self.own),
-                card: None,
-            })
-        } else if winner == Some(Some(PLAYER)) {
-            Some(Ending::Won {
-                turn,
-                reasons: std::mem::take(&mut self.last_opponent),
-                card: None,
-            })
-        } else {
-            // Nobody lost, such as in a loop that no player can stop.
-            winner.map(|_| Ending::Stalled {
-                reason: format!("a draw on turn {turn}"),
-            })
-        }
+        Some(observer.finish(number, ending))
+    }
+}
+
+/// The record of a game that nobody could watch to its end.
+fn without_details(number: u32, own_turns: u32, ending: Ending) -> GameRecord {
+    GameRecord {
+        number,
+        ending,
+        own_turns,
+        turns: Vec::new(),
+        damage: BTreeMap::new(),
+        cards: Vec::new(),
     }
 }
 
