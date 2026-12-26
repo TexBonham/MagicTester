@@ -67,6 +67,8 @@ const CompanionFanCard = memo(function CompanionFanCard({
   const cardName = companion.card.card.name;
   const warning = useLastLifeWarning()(TO_HAND);
   const [asking, setAsking] = useState(false);
+  // The question goes with its reason, and doesn't come back by itself with the next one.
+  if (asking && !warning) setAsking(false);
   const { src, rungs, advanceFailedSource, ownerFace } = useCardImage(cardName, {
     size: "normal",
     // The hook admits an owner printing only with the face's Oracle id, so the
