@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 use engine::types::scheduled_event::ScheduledEventRequest;
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{
-    Ending, GameRecord, GameRecording, RunComparison, RunSettings, RunSummary, SettingsProblem,
-    MAX_GAMES, TURN_LIMIT,
+    DeckCards, Ending, GameRecord, GameRecording, RunComparison, RunSettings, RunSummary,
+    SettingsProblem, MAX_GAMES, TURN_LIMIT,
 };
 use solo_bots::summary::{compare, summarize, PlayedRun};
 use time::format_description::well_known::Rfc3339;
@@ -44,8 +44,7 @@ use crate::serve::BUILD_FILE;
 /// needs the whole engine and all cards.
 pub trait PlayGames: Send + Sync {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem>;
-    /// The tested deck by the cards' own names, one entry for each copy.
-    fn deck_cards(&self, settings: &RunSettings) -> Vec<String>;
+    fn deck_cards(&self, settings: &RunSettings) -> DeckCards;
     /// `None` when it was given up, because `cancel` was set in the meantime.
     fn play(&self, settings: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord>;
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String>;
@@ -521,7 +520,7 @@ impl Run {
 
     /// Puts the run on the disk and lets its games begin, unless it was stopped
     /// while the cards were loaded.
-    fn begin(&self, cards: Vec<String>) -> io::Result<()> {
+    fn begin(&self, cards: DeckCards) -> io::Result<()> {
         let mut progress = locked(&self.progress);
         if progress.stored.header.state.goes_on() {
             let mut stored = progress.stored.clone();

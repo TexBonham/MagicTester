@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine::types::events::LossReason;
 
 use crate::report::{
-    CardDamage, CardFate, CardSummary, Change, Clarity, Ending, Estimate, EventChange, Fate,
-    GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, TurnSummary, WayToWin,
-    TURN_LIMIT,
+    CardDamage, CardFate, CardSummary, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
+    Fate, GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, TurnSummary,
+    WayToWin, TURN_LIMIT,
 };
 
 /// The results of all games, or of those that are finished.
@@ -61,7 +61,7 @@ pub fn summarize(games: &[GameRecord]) -> RunSummary {
 pub struct PlayedRun<'a> {
     pub settings: &'a RunSettings,
     /// What `GameTable::deck_cards` said about the settings.
-    pub cards: &'a [String],
+    pub cards: &'a DeckCards,
     pub games: &'a [GameRecord],
 }
 
@@ -296,20 +296,24 @@ fn change(first: PlayedRun<'_>, second: PlayedRun<'_>) -> RunChange {
         opponents.sort();
         opponents
     };
+    let changed = |same: bool| {
+        if same {
+            Change::Same
+        } else {
+            Change::Different
+        }
+    };
     RunChange {
-        cards_in: beyond(second.cards, first.cards),
-        cards_out: beyond(first.cards, second.cards),
+        cards_in: beyond(&second.cards.cards, &first.cards.cards),
+        cards_out: beyond(&first.cards.cards, &second.cards.cards),
+        commanders: changed(first.cards.commanders == second.cards.commanders),
         events: match (added, removed) {
             (false, false) => EventChange::Same,
             (true, false) => EventChange::Added,
             (false, true) => EventChange::Removed,
             (true, true) => EventChange::Other,
         },
-        opponents: if opponents(first) == opponents(second) {
-            Change::Same
-        } else {
-            Change::Different
-        },
+        opponents: changed(opponents(first) == opponents(second)),
     }
 }
 
