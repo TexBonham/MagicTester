@@ -532,6 +532,14 @@ fn push_unique_abilities<'a>(
     }
 }
 
+/// Whether the permanent has an ability that triggers when it enters.
+pub(crate) fn has_immediate_etb_trigger(object: &GameObject) -> bool {
+    object
+        .trigger_definitions
+        .iter_unchecked()
+        .any(|entry| qualifies_immediate_etb(object, &entry.definition))
+}
+
 fn qualifies_immediate_etb(object: &GameObject, trigger: &TriggerDefinition) -> bool {
     is_permanent_spell(object)
         && trigger.mode == TriggerMode::ChangesZone

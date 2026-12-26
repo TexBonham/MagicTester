@@ -1279,8 +1279,17 @@ pub(crate) fn filter_admits_player(filter: &TargetFilter) -> bool {
 
 /// Returns true if the effect exclusively targets creatures (not "any target").
 /// Used for harmful spells: burn with TargetFilter::Any can still go face.
+///
+/// A creature card in a graveyard is no creature (CR 109.2): The Scarab God's exile of one
+/// isn't removal that waits for an opposing creature.
 pub(crate) fn targets_creatures_only(effect: &Effect) -> bool {
-    extract_target_filter(effect).is_some_and(filter_is_creature_only)
+    extract_target_filter(effect).is_some_and(|filter| {
+        filter_is_creature_only(filter)
+            && !matches!(
+                filter.extract_in_zone(),
+                Some(Zone::Graveyard | Zone::Exile | Zone::Hand | Zone::Library)
+            )
+    })
 }
 
 /// Returns true if an effect's target filter can admit a creature.
@@ -1760,6 +1769,19 @@ pub(crate) fn effect_targets_object(
     let source_id = effect_source_id(ctx);
     let filter_ctx = FilterContext::from_source(ctx.state, source_id);
     extract_target_filter(effect)
+        .is_some_and(|filter| object_matches_effect_filter(ctx, object_id, filter, &filter_ctx))
+}
+
+/// Whether `effect` declares a target slot that `object_id` can fill. The engine's slot
+/// authority answers, so "choose target permanent" (`TargetOnly`) counts, and an
+/// instruction that finds its card without a target (a searched land) doesn't.
+pub(crate) fn effect_declares_object(
+    ctx: &PolicyContext<'_>,
+    effect: &Effect,
+    object_id: ObjectId,
+) -> bool {
+    let filter_ctx = FilterContext::from_source(ctx.state, effect_source_id(ctx));
+    engine::types::ability::extract_target_filter_from_effect(effect)
         .is_some_and(|filter| object_matches_effect_filter(ctx, object_id, filter, &filter_ctx))
 }
 

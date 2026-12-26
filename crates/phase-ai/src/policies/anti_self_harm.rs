@@ -6,7 +6,6 @@ use engine::ai_support::{
 use engine::game::combat;
 use engine::game::cost_payability::AbilityCostPayability;
 use engine::game::effects::draw::can_draw_at_least_one;
-use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::keywords;
 use engine::game::life_safety::{preview_candidate_life_safety, CandidateLifeSafety};
 use engine::game::mana_abilities;
@@ -23,9 +22,10 @@ use engine::types::ability::AbilityCondition;
 #[cfg(test)]
 use engine::types::ability::DelayedTriggerPlayerBinding;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityKind, ContinuousModification, DelayedTriggerCondition,
-    Effect, EffectScope, QuantityExpr, ReplacementMode, SubAbilityLink, TapStateChange,
-    TargetFilter, TargetRef,
+    extract_target_filter_from_effect, AbilityCost, AbilityDefinition, AbilityKind,
+    ContinuousModification, ControllerRef, DelayedTriggerCondition, Effect, EffectScope,
+    FilterProp, QuantityExpr, ReplacementMode, SubAbilityLink, TapStateChange, TargetFilter,
+    TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -40,21 +40,27 @@ use engine::types::statics::StaticMode;
 use engine::types::zones::Zone;
 
 use crate::card_value::intrinsic_value;
-use crate::cast_facts::collect_definition_effects;
+use crate::cast_facts::{collect_definition_effects, is_cast_family_action};
 use crate::damage_reflection::opponent_creature_reflection_penalty;
 use crate::eval::{evaluate_creature, threat_level};
 use engine::game::players;
 
 use super::activation::turn_only;
-use super::context::PolicyContext;
+use super::context::{selected_mode_abilities, PolicyContext};
 use super::copy_value::{
     copy_effect_strips_legendary, copy_target_penalties, score_legend_rule_keep,
 };
 use super::effect_classify::{
-    aggregate_player_impact, aura_polarity, effect_polarity, effect_targets_object,
-    exact_pending_player_impact, extract_target_filter, is_spell_beneficial, lethal_to_creature,
-    targeted_object_impact, targeted_player_impact, targets_creatures, targets_creatures_only,
-    EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
+    aggregate_player_impact, aura_polarity, effect_declares_object, effect_polarity,
+    effect_targets_object, exact_pending_player_impact, extract_target_filter, is_spell_beneficial,
+    lethal_to_creature, targeted_object_impact, targeted_player_impact, targets_creatures,
+    targets_creatures_only, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
+};
+use super::own_harm::{
+    accepting_only_harms_own_things, commitment_only_harms_own_things, controller_of,
+    free_spell_or_face_only_harms_own_things, is_in_play, is_own_harmful_ability,
+    mode_only_harms_own_things, returns_what_it_takes, takes_its_target, worth_as_own_target,
+    OwnTarget,
 };
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX,
@@ -87,7 +93,7 @@ impl AntiSelfHarmPolicy {
                 .iter()
                 .map(|target| score_target_ref(ctx, target))
                 .sum(),
-            GameAction::SelectModes { .. } => score_selected_modes(ctx),
+            GameAction::SelectModes { indices } => score_selected_modes(ctx, indices),
             // Penalise accepting an optional effect whose life cost would kill or nearly kill us.
             GameAction::DecideOptionalEffect { accept: true } => score_optional_effect_accept(ctx),
             GameAction::ChooseLegend { keep } => score_legend_rule_keep(ctx.state, *keep),
@@ -170,11 +176,23 @@ fn reject_reason(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
         {
             Some(PolicyReason::new("anti_self_harm_extra_turn_self_loss"))
         }
-        GameAction::ActivateAbility { .. } => harmful_activation_reaches_only_own_board(ctx),
+        action
+            if is_cast_family_action(action)
+                || matches!(action, GameAction::ActivateAbility { .. }) =>
+        {
+            commitment_harms_only_own_things(ctx)
+        }
         GameAction::DecideOptionalEffect { accept: true }
             if optional_effect_life_cost_is_lethal(ctx) =>
         {
             Some(PolicyReason::new("anti_self_harm_lethal_life_cost"))
+        }
+        GameAction::DecideOptionalEffect { accept: true }
+            if accepting_only_harms_own_things(ctx) =>
+        {
+            Some(PolicyReason::new(
+                "anti_self_harm_accepting_harms_own_things",
+            ))
         }
         GameAction::ChooseTarget { target } => target
             .as_ref()
@@ -182,7 +200,8 @@ fn reject_reason(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
         GameAction::SelectTargets { targets } => targets
             .iter()
             .find_map(|target| target_reject_reason(ctx, target)),
-        _ => None,
+        _ => free_spell_or_face_only_harms_own_things(ctx)
+            .then(|| PolicyReason::new("anti_self_harm_offered_spell_harms_own_things")),
     }
 }
 
@@ -812,24 +831,6 @@ fn slot_is_beneficial(
     }
 }
 
-/// Riders that make aiming a harmful-looking effect at the AI's OWN permanent
-/// the deliberate play. Both are keyed to the target itself, so a payoff that
-/// merely follows the target wherever it lands (Beast Within's "its controller
-/// creates a 3/3", which gifts the token to whoever controlled the destroyed
-/// permanent) can never buy an exemption.
-fn is_deliberate_self_target_rider(effect: &&Effect) -> bool {
-    // A bounce whose filter can legally reach anyone is a value play on one's
-    // own permanent (re-buy an ETB, rescue it in response to removal).
-    // `score_pre_cast` excludes `Effect::Bounce` from its harmful-target class
-    // for exactly this reason. The `controller: You` half needs no arm: such a
-    // slot never offers an opponent-controlled object, so the veto below cannot
-    // fire on it anyway.
-    if is_hostile_or_neutral_bounce(effect) {
-        return true;
-    }
-    is_return_of_the_target(effect)
-}
-
 /// Flicker exiles the target and returns it as a new object, so
 /// aiming it at one's own permanent is the entire point of the card. The
 /// return leg names the exiled target either directly (`ParentTarget` —
@@ -847,9 +848,11 @@ pub(crate) fn is_return_of_the_target(effect: &Effect) -> bool {
     )
 }
 
-/// At a single-object target slot, refuse to spend a harmful spell on
-/// a permanent the AI's team controls while that same slot still offers an
-/// opponent-controlled object. Without this the only residual signal was
+/// Refuse to aim a harmful spell or ability at a thing the AI's team controls (a permanent,
+/// or a spell or ability on the stack) while the same choice offers something better: an
+/// opponent's object, an opponent for damage that can go anywhere, no target at all
+/// ("up to one target"), or another own thing that costs less. Without this the only
+/// residual signal was
 /// `score_target_object`'s `controller_delta * 2.0`; a land carries no creature
 /// value, so "Beast Within my own Forest" priced at −2.0 and was routinely
 /// outvoted by the 3/3 Beast the search eval saw the AI gaining.
@@ -858,185 +861,142 @@ pub(crate) fn is_return_of_the_target(effect: &Effect) -> bool {
 /// current-slot authority (`current_target_selection_targets`, the same
 /// `selection.current_legal_targets` the candidate list itself was issued from),
 /// never a board-wide `find_legal_targets` sweep.
-///
-/// Scope is `ChooseTarget { Some(Object) }` only. A `SelectTargets` submission
-/// commits a whole subset at once, where "an opponent's object is still
-/// available" is not a per-slot question; those stay on the scoring path.
 fn own_permanent_with_opponent_alternative(
     ctx: &PolicyContext<'_>,
     object_id: ObjectId,
 ) -> Option<PolicyReason> {
-    if !matches!(
-        ctx.candidate.action,
-        GameAction::ChooseTarget {
-            target: Some(TargetRef::Object(_))
-        }
-    ) {
+    let is_theirs = |id: ObjectId| {
+        controller_of(ctx.state, id)
+            .map(|controller| players::is_opponent(ctx.state, ctx.ai_player, controller))
+    };
+    if is_theirs(object_id)? || is_own_harmful_ability(ctx.state, object_id) {
         return None;
     }
 
-    if players::is_opponent(
-        ctx.state,
-        ctx.ai_player,
-        ctx.state.objects.get(&object_id)?.controller,
-    ) {
-        return None;
-    }
-
-    if ctx.effects().iter().any(is_deliberate_self_target_rider) {
-        return None;
-    }
-
-    if slot_polarity(ctx, targeted_object_impact(ctx, object_id)) != EffectPolarity::Harmful {
-        return None;
-    }
-
-    current_target_selection_targets(ctx.state)?
-        .iter()
-        .any(|target| match target {
-            TargetRef::Object(id) => ctx.state.objects.get(id).is_some_and(|object| {
-                players::is_opponent(ctx.state, ctx.ai_player, object.controller)
-            }),
-            TargetRef::Player(_) => false,
-        })
-        .then(|| PolicyReason::new("anti_self_harm_own_permanent_with_opponent_target"))
-}
-
-/// Refuse an ACTIVATION whose every legal target is a permanent the AI's team
-/// controls, and whose effect on that permanent is harmful.
-///
-/// # Activation only, deliberately
-///
-/// There is no `CastSpell` arm, and adding one is a mistake this function
-/// already made once. [`PolicyContext::effects`]'s `CastSpell` arm walks every
-/// printed `AbilityDefinition` on the source with no `kind` filter — activated
-/// abilities included — unlike [`action_ability_definitions`], whose own
-/// `CastSpell` arm carries `.filter(|ability| ability.kind == AbilityKind::Spell)`.
-/// So a cast read its source's ACTIVATED abilities: casting Royal Assassin
-/// ("{T}: Destroy target tapped creature") while the AI controlled a tapped
-/// creature and the opponent controlled none produced an own-board-only pool
-/// from an ability that was not even activatable yet, and hard-rejected the
-/// spell — deleting the candidate, since a `Reject` is `-inf`. The AI refused
-/// to deploy Royal Assassin exactly when it was ahead on board.
-///
-/// The CR argument below reaches only the activation case, and the cast case is
-/// already priced: `score_pre_cast` charges `wasted_cast_penalty` for a harmful
-/// creature-only spell with no reachable opponent target, softly and by
-/// deliberate design. See `cast_arm` in
-/// `policies/tests/own_board_only_activation_repro.rs`.
-///
-/// CR 601.2c + CR 601.2h + CR 602.2b: targets are announced at 601.2c and costs
-/// are paid at 601.2h, and CR 602.2b applies that whole 601.2b–i sequence to
-/// activating an ability. Both steps therefore happen inside ONE atomic
-/// process. By the time any target-step policy is consulted the activation cost
-/// is already spent and the ability is on the stack, so a veto there cannot give
-/// back a sacrificed creature. **The activation decision is the last window in
-/// which the AI can decline**, which is why this lives on the pre-cast arm
-/// rather than beside its target-step sibling.
-///
-/// [`own_permanent_with_opponent_alternative`] is that sibling, and it cannot
-/// cover this case by construction: it fires only while the SAME slot still
-/// offers an opponent-controlled object to prefer instead. When the AI's own
-/// board is the ENTIRE legal target pool there is no alternative, so it stands
-/// down — which is how a "{T}, Sacrifice this creature: it deals 2 damage to
-/// target attacking or blocking creature" outlet came to be spent shooting the
-/// AI's own lone attacker.
-///
-/// Board-wide by design, unlike that slot-local sibling: the question here is
-/// "does this action have anywhere worth going at all", and CR 115.2 makes
-/// target legality the engine's to answer — so it asks `find_legal_targets`,
-/// which already honours hexproof, shroud, protection and ward.
-fn harmful_activation_reaches_only_own_board(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
-    let source = ctx.source_object()?;
     let effects = ctx.effects();
+    let aimed_here = |effect: &Effect| effect_declares_object(ctx, effect, object_id);
+    // The commitment was priced with the best own target, so it has to be that one.
+    if matches!(ctx.candidate.action, GameAction::ChooseTarget { .. }) && ctx.at_root() {
+        if let Some(legal) = current_target_selection_targets(ctx.state) {
+            match worth_as_own_target(ctx, &effects, aimed_here, object_id, legal) {
+                OwnTarget::AnotherIsBetter => {
+                    return Some(PolicyReason::new("anti_self_harm_less_apt_own_target"));
+                }
+                OwnTarget::Gains => return None,
+                OwnTarget::NothingToSay => {}
+            }
+        }
+    }
 
-    // Own bounce / flicker: aiming these at one's own permanent IS the play.
-    if effects.iter().any(is_deliberate_self_target_rider) {
+    // A bounce whose filter can legally reach anyone is a value play on one's own
+    // permanent (re-buy an ETB, rescue it in response to removal), and a flicker exiles its
+    // target only to bring it back.
+    if effects.iter().any(is_hostile_or_neutral_bounce) || returns_what_it_takes(&effects) {
         return None;
     }
 
-    // CR 115.10a: a MASS leg (`DestroyAll`, `DamageAll`) is NON-targeted, so it
-    // clears an opposing population that targeting cannot reach at all —
-    // hexproof (CR 702.11b gates targeting only), shroud, protection. A chain
-    // carrying one is a real removal line no matter what its targeted leg can
-    // see, so consult the same resolver-mirroring mass seam `score_pre_cast`
-    // uses for its own no-target branch rather than re-deriving it.
-    if ctx.has_opposing_mass_population() {
-        return None;
-    }
-
-    // A chained leg like `Effect::Draw` carries NO target slot
-    // (`extract_target_filter` returns `None` for it — the field exists on
-    // the type, defaulting to `Controller`, but the variant is simply absent
-    // from that function's match arms), so it is invisible to the per-effect
-    // loop below by construction. "Destroy target creature. Draw a card."
-    // (Garruk, Cursed Huntsman's [-3], and the same shape on Vraska, Relic
-    // Seeker and Teferi, Time Raveler) is a real, engine-guaranteed payoff
-    // this veto must not blind itself to just because the Destroy leg's only
-    // legal target is the AI's own creature — the same reasoning
-    // `score_selected_modes` already uses one level up: "the engine has
-    // already removed modes with no legal target at all ... so this mode IS
-    // playable."
-    //
-    // Global `effect_polarity` alone is NOT sufficient evidence, though:
-    // `effect_polarity(Effect::Draw)` is unconditionally `Beneficial`
-    // regardless of WHO draws, and `extract_target_filter` never surfaces
-    // that recipient for the loop to check either — so a blanket
-    // "no target filter + Beneficial" reading would ALSO stand down for
-    // "Destroy target creature. Target opponent draws a card" (a pure gift,
-    // not a payoff) and for an AI-directed draw off an empty library (no
-    // payoff, and CR 121.3's own SBA loss risk). `untargeted_effect_confirms_ai_payoff`
-    // resolves the actual recipient for each such shape and, for Draw
-    // specifically, also requires the engine's own delivery authority.
-    if effects
-        .iter()
-        .any(|effect| untargeted_effect_confirms_ai_payoff(ctx, effect))
+    let in_play = is_in_play(ctx.state, object_id);
+    if !takes_it_out_of_play(ctx, object_id, &effects)
+        && slot_polarity(ctx, targeted_object_impact(ctx, object_id)) != EffectPolarity::Harmful
     {
         return None;
     }
 
-    let mut harmful_own_board_effects = 0i64;
-    for effect in &effects {
-        let Some(filter) = extract_target_filter(effect) else {
-            continue;
-        };
-        let targets = find_legal_targets(ctx.state, filter, ctx.ai_player, source.id);
-        // An EMPTY pool is the WHIFF case, already priced by `score_pre_cast`'s
-        // `wasted_cast_penalty` branches. Charging it again here would
-        // double-book one mistake as two.
-        if targets.is_empty() {
-            continue;
-        }
-
-        let reaches_beyond_own_board = targets.iter().any(|target| match target {
-            TargetRef::Object(id) => ctx.state.objects.get(id).is_none_or(|object| {
-                players::is_opponent(ctx.state, ctx.ai_player, object.controller)
-            }),
-            // CR 115.4: a player slot the AI can point at an opponent is a real
-            // alternative, so the pool is not own-board-only.
-            TargetRef::Player(player) => players::is_opponent(ctx.state, ctx.ai_player, *player),
+    // "Up to one target creature you control": no target isn't better there, the card is
+    // meant for own things.
+    let can_do_without = in_play
+        && !effects.iter().any(|effect| {
+            aimed_here(effect)
+                && extract_target_filter_from_effect(effect)
+                    .is_some_and(|filter| !filter_can_reach_an_opponent(filter))
         });
-        if reaches_beyond_own_board {
-            return None;
+    let can_spare_it = match &ctx.candidate.action {
+        GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(_)),
+        } => {
+            let deals_damage = effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::DealDamage { .. }));
+            (can_do_without
+                && ctx.decision.candidates.iter().any(|candidate| {
+                    matches!(candidate.action, GameAction::ChooseTarget { target: None })
+                }))
+                || current_target_selection_targets(ctx.state)?
+                    .iter()
+                    .any(|target| match target {
+                        TargetRef::Object(id) => is_theirs(*id) == Some(true),
+                        TargetRef::Player(player) => {
+                            deals_damage && players::is_opponent(ctx.state, ctx.ai_player, *player)
+                        }
+                    })
         }
+        // A whole subset at once: the opponents' objects have to be enough for it.
+        GameAction::SelectTargets { .. } => match &ctx.state.waiting_for {
+            WaitingFor::MultiTargetSelection {
+                legal_targets,
+                min_targets,
+                ..
+            } => {
+                let theirs = legal_targets
+                    .iter()
+                    .filter(|id| is_theirs(**id) == Some(true))
+                    .count();
+                can_do_without && theirs >= *min_targets
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    can_spare_it.then(|| PolicyReason::new("anti_self_harm_own_permanent_with_opponent_target"))
+}
 
-        match effect_polarity(effect) {
-            EffectPolarity::Harmful => harmful_own_board_effects += 1,
-            // A beneficial or contextual leg confined to the AI's own board is
-            // the ability working exactly as printed — a self-pump, a regrowth,
-            // a counter placed on its own source. Never veto those.
-            EffectPolarity::Beneficial | EffectPolarity::Contextual => return None,
-        }
-    }
+/// Whether the pending spell or ability removes `object_id` from play if it is aimed there.
+/// What the chain gives to "its controller" can't turn that into a benefit: counted
+/// together, the land that comes with a Path to Exile did just that, and the AI exiled its
+/// own creature for it.
+fn takes_it_out_of_play(ctx: &PolicyContext<'_>, object_id: ObjectId, effects: &[&Effect]) -> bool {
+    is_in_play(ctx.state, object_id)
+        && takes_its_target(effects, |effect| {
+            effect_declares_object(ctx, effect, object_id)
+        })
+}
 
-    if harmful_own_board_effects == 0 {
+/// Refuse a cast or an activation that can only harm what the AI's team controls
+/// (permanents, and spells and abilities on the stack) and brings less than that costs.
+/// [`own_harm`](super::own_harm) weighs the two and names what counts as a reason.
+///
+/// CR 601.2c + CR 601.2h + CR 602.2b: targets are announced at 601.2c and costs are paid at
+/// 601.2h, both inside ONE atomic process. By the time a target-step policy is consulted
+/// the card and the mana are already committed, and with a single legal target there is no
+/// target step at all: the engine binds it. **This decision is the last window in which the
+/// AI can decline**, which is why it is judged here and not beside its target-step sibling.
+///
+/// A veto, not a price. The AI is asked again at every priority, a hundred times and more
+/// in a game, and a level that samples widely (Easy) takes an option that is 8 points worse
+/// than passing about every fiftieth time. In 200 games against an opponent who never cast
+/// a spell, soft prices alone let it counter 59 of its own spells and abilities.
+///
+/// [`own_permanent_with_opponent_alternative`] is the sibling, and it cannot cover this
+/// case by construction: it fires only while the SAME slot still offers something better.
+/// When the AI's own things are the ENTIRE legal target pool it stands down, which is how a
+/// "{T}, Sacrifice this creature: it deals 2 damage to target attacking or blocking
+/// creature" outlet came to be spent shooting the AI's own lone attacker.
+fn commitment_harms_only_own_things(ctx: &PolicyContext<'_>) -> Option<PolicyReason> {
+    if !commitment_only_harms_own_things(ctx) {
         return None;
+    }
+    if !matches!(ctx.candidate.action, GameAction::ActivateAbility { .. }) {
+        return Some(PolicyReason::new(
+            "anti_self_harm_cast_harms_only_own_things",
+        ));
     }
 
     // An aristocrats board turns the AI's own creature dying into a PAYOFF
     // (CR 603.2 death triggers), so pointing a harmful effect at its own
     // creature can be the correct line there. Reuses the same death-trigger
     // census `FreeOutletActivationPolicy` gates on rather than re-deriving it.
+    // An outlet can be used again; a removal spell is a card, so for a cast this
+    // is no reason.
     let features = ctx
         .context
         .session
@@ -1053,10 +1013,9 @@ fn harmful_activation_reaches_only_own_board(ctx: &PolicyContext<'_>) -> Option<
         return None;
     }
 
-    Some(
-        PolicyReason::new("anti_self_harm_harmful_activation_own_board_only")
-            .with_fact("harmful_own_board_effects", harmful_own_board_effects),
-    )
+    Some(PolicyReason::new(
+        "anti_self_harm_harmful_activation_own_board_only",
+    ))
 }
 
 /// Does `effect` deliver a real, AI-received payoff, for the untargeted
@@ -1066,7 +1025,7 @@ fn harmful_activation_reaches_only_own_board(ctx: &PolicyContext<'_>) -> Option<
 /// `effect_polarity` alone answers a DIFFERENT, WEAKER question — "is this
 /// kind of effect beneficial in the abstract" — true for `Effect::Draw`
 /// regardless of who draws. This function answers the one
-/// [`harmful_activation_reaches_only_own_board`] actually needs: does the
+/// [`own_harm`](super::own_harm) actually needs: does the
 /// AI, specifically, receive it, and — where the engine exposes a delivery
 /// authority — can it actually be delivered rather than fizzle as a no-op.
 ///
@@ -1075,7 +1034,10 @@ fn harmful_activation_reaches_only_own_board(ctx: &PolicyContext<'_>) -> Option<
 /// target, so there is nothing wrong with `extract_target_filter` omitting
 /// them — the bug this closes is upstream of that, in treating "beneficial in
 /// the abstract" as "beneficial to the AI".
-fn untargeted_effect_confirms_ai_payoff(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
+pub(super) fn untargeted_effect_confirms_ai_payoff(
+    ctx: &PolicyContext<'_>,
+    effect: &Effect,
+) -> bool {
     // CR 601.2c + CR 115: none of these five roles are ever announced as a
     // target, so resolving "is it the AI" is exactly `TargetFilter::Controller`
     // — the activating player — with everything else read conservatively as
@@ -1121,115 +1083,61 @@ fn untargeted_effect_confirms_ai_payoff(ctx: &PolicyContext<'_>, effect: &Effect
 }
 
 /// CR 601.2b + CR 700.2a: a mode is chosen while the spell is being cast (or
-/// the ability put on the stack), one step BEFORE targets. Since
-/// [`PolicyContext::effects`] now reports exactly the modes a `SelectModes`
-/// candidate commits to, the same three-way [`slot_polarity`] ladder the target
-/// arms use can price the branch itself: penalise a harmful mode whose own
-/// target filter describes nothing but the AI's own board. Witherbloom Charm
+/// the ability put on the stack), one step BEFORE targets, so the branch itself can be
+/// priced: penalise a mode that can only harm the AI's own permanents, spells or abilities
+/// ([`mode_only_harms_own_things`]). Witherbloom Charm
 /// chose "Destroy target nonland permanent with mana value 2 or less" while its
 /// own Signet was the only permanent matching that filter.
 ///
 /// A soft penalty, not a Reject. The engine has already removed modes with no
 /// legal target at all (`filter_modes_by_target_legality`, CR 700.2a), so this
 /// mode IS playable, and a modal card whose every mode is poor still has to
-/// pick one — the veto belongs at the target step
-/// ([`own_permanent_with_opponent_alternative`]), where an alternative exists.
-///
-/// Root-only, and card-local by construction: one `state.battlefield` property
-/// scan per selected harmful mode, never `find_legal_targets`. The question is
-/// "does this filter describe anything an opponent controls", not target
-/// legality — hexproof and friends are the target step's business.
-fn score_selected_modes(ctx: &PolicyContext<'_>) -> f64 {
+/// pick one — the veto belongs where an alternative exists: at the commitment
+/// ([`commitment_harms_only_own_things`]) and at the target step
+/// ([`own_permanent_with_opponent_alternative`]).
+fn score_selected_modes(ctx: &PolicyContext<'_>, indices: &[usize]) -> f64 {
     if !ctx.at_root() {
         return 0.0;
     }
-
-    let effects = ctx.effects();
-    if effects.iter().any(is_deliberate_self_target_rider) {
-        return 0.0;
-    }
-    if slot_polarity(ctx, None) != EffectPolarity::Harmful {
-        return 0.0;
-    }
-
     let Some(source) = ctx.source_object() else {
         return 0.0;
     };
-    let filter_ctx = FilterContext::from_source(ctx.state, source.id);
-
-    let only_own_board = effects
-        .iter()
-        .filter(|effect| matches!(effect_polarity(effect), EffectPolarity::Harmful))
-        .filter_map(|effect| extract_target_filter(effect))
-        .filter(|filter| filter_is_object_population(filter))
-        .filter(|filter| filter_can_reach_an_opponent(filter))
-        .any(|filter| filter_reaches_only_own_permanents(ctx, filter, &filter_ctx));
-
-    if only_own_board {
+    let only_harms_own = selected_mode_abilities(ctx.state, &ctx.decision.waiting_for, indices)
+        .into_iter()
+        .any(|mode| mode_only_harms_own_things(ctx, source, mode));
+    if only_harms_own {
         ctx.penalties().wasted_cast_penalty
     } else {
         0.0
     }
 }
 
-/// CR 115.4: an "any target" / player-reference filter can still be aimed at an
-/// opponent, so a battlefield scan is NOT the whole legal-target space for it
-/// and a mode carrying one is never "own board only". Only a filter whose every
-/// leaf is a typed object population can be answered by scanning permanents.
-fn filter_is_object_population(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(_) => true,
-        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
-            !filters.is_empty() && filters.iter().all(filter_is_object_population)
-        }
-        _ => false,
-    }
-}
-
-/// A filter that names only the AI's own permanents (`controller: You`) can
-/// never match an opponent's board, so "no opponent matched" is vacuously true
-/// for it and every such mode would be penalised unconditionally: Orzhov Charm's
+/// Whether an opponent's object can meet `filter`. One that names only what the AI
+/// controls or owns ("target creature you control") says by itself that the card is meant
+/// for own things, so aiming a "harmful" effect there IS the play: Orzhov Charm's
 /// self-bounce, Light the Way, Paths of Tuinvale, Alley Evasion, You're Ambushed
-/// on the Road, Airbender's Reversal, Clash of the Eikons, Nexus Mentality.
-/// Aiming a "harmful" effect at your own board IS the mode there. Mirrors the
+/// on the Road, Airbender's Reversal, Clash of the Eikons, Nexus Mentality. Mirrors the
 /// `controller: You` exclusion [`is_hostile_or_neutral_bounce`] applies for
 /// `score_pre_cast`.
-fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
+pub(super) fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
     match filter {
-        TargetFilter::Typed(typed) => !matches!(
-            typed.controller,
-            Some(engine::types::ability::ControllerRef::You)
-        ),
-        // Every conjunct must be satisfiable by an opponent's permanent.
+        TargetFilter::Typed(typed) => {
+            !matches!(typed.controller, Some(ControllerRef::You))
+                && !typed.properties.iter().any(|property| {
+                    matches!(
+                        property,
+                        FilterProp::Owned {
+                            controller: ControllerRef::You
+                        }
+                    )
+                })
+        }
+        // Every conjunct must be satisfiable by an opponent's object.
         TargetFilter::And { filters } => filters.iter().all(filter_can_reach_an_opponent),
         TargetFilter::Or { filters } => filters.iter().any(filter_can_reach_an_opponent),
-        // Unreachable through `filter_is_object_population`, which admits only
-        // the three arms above; conservative for any future caller.
-        _ => false,
+        // A spell or ability on the stack, "any target": nothing says whose.
+        _ => true,
     }
-}
-
-/// True when at least one permanent the AI's team controls matches `filter` and no
-/// permanent an opponent controls does.
-fn filter_reaches_only_own_permanents(
-    ctx: &PolicyContext<'_>,
-    filter: &TargetFilter,
-    filter_ctx: &FilterContext<'_>,
-) -> bool {
-    let mut reaches_own = false;
-    for &id in ctx.state.battlefield.iter() {
-        let Some(object) = ctx.state.objects.get(&id) else {
-            continue;
-        };
-        if !matches_target_filter(ctx.state, id, filter, filter_ctx) {
-            continue;
-        }
-        if players::is_opponent(ctx.state, ctx.ai_player, object.controller) {
-            return false;
-        }
-        reaches_own = true;
-    }
-    reaches_own
 }
 
 /// A recipient check asks about the AI's own seat; only harm scoring uses the team.
@@ -1321,8 +1229,8 @@ fn score_target_ref(ctx: &PolicyContext<'_>, target: &TargetRef) -> f64 {
             4.0 + threat_level(ctx.state, ctx.ai_player, *player_id) * 8.0
         }
         TargetRef::Object(object_id) => {
-            let object_beneficial =
-                slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
+            let object_beneficial = !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
+                && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
             score_target_object(ctx, *object_id, object_beneficial)
         }
     }
@@ -1857,7 +1765,7 @@ fn target_is_sacrificed_source(ctx: &PolicyContext<'_>, object_id: ObjectId) -> 
     cost_includes_sacrifice_self(activation_cost)
 }
 
-fn cost_includes_sacrifice_self(cost: &AbilityCost) -> bool {
+pub(super) fn cost_includes_sacrifice_self(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::Sacrifice(cost)
             if matches!(cost.target, engine::types::ability::TargetFilter::SelfRef) =>
