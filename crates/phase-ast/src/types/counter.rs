@@ -464,8 +464,8 @@ pub fn prune_zero_counters(counters: &mut HashMap<CounterType, u32>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        counter_map_serde, counter_total, has_positive_counters, parse_counter_type,
-        positive_counter_entries, positive_counter_types, prune_zero_counters,
+        counter_map_serde, counter_total, has_positive_counters, ordered_counter_entries,
+        parse_counter_type, positive_counter_entries, positive_counter_types, prune_zero_counters,
         try_parse_counter_type, CounterMatch, CounterType,
     };
     use crate::types::deterministic_serde::test_support::ReverseBuildHasher;

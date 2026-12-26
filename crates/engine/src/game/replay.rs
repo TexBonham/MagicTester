@@ -299,12 +299,10 @@ fn reject_legacy_unrevealed_sheets(
 pub struct ReplayPlayer {
     log: ReplayLog,
     checkpoints: BTreeMap<u32, GameState>,
-    /// Holds the most recently reconstructed state, with its index, when `seek`
-    /// lands on a non-checkpoint-aligned index, so `seek` can return a borrow of
-    /// `self` without caching every single scrubbed-through position. The next
-    /// `seek` starts from it when it is the nearest state before its target, so
-    /// a single step forward replays a single action.
-    scratch: Option<(u32, GameState)>,
+    /// The states between two checkpoints that the last `seek` passed or landed on, by
+    /// index. A single step forward replays a single action from here, and a step
+    /// back none. The next `seek` beyond those checkpoints drops them.
+    nearby: BTreeMap<u32, GameState>,
 }
 
 impl ReplayPlayer {
@@ -330,7 +328,7 @@ impl ReplayPlayer {
         Ok(Self {
             log,
             checkpoints,
-            scratch: None,
+            nearby: BTreeMap::new(),
         })
     }
 
@@ -340,7 +338,7 @@ impl ReplayPlayer {
         Self {
             log,
             checkpoints: BTreeMap::from([(0, checkpoint)]),
-            scratch: None,
+            nearby: BTreeMap::new(),
         }
     }
 
@@ -374,34 +372,36 @@ impl ReplayPlayer {
     pub fn seek(&mut self, target: u32) -> Result<&GameState, ReplayError> {
         let target = target.min(self.len());
 
-        if self.checkpoints.contains_key(&target) {
-            return Ok(self.checkpoints.get(&target).expect("just checked"));
+        if !self.checkpoints.contains_key(&target) && !self.nearby.contains_key(&target) {
+            let state = self.replay_from_nearest_state(target)?;
+            if target.is_multiple_of(CHECKPOINT_INTERVAL) || target == self.len() {
+                self.checkpoints.insert(target, state);
+            } else {
+                self.nearby.insert(target, state);
+            }
         }
-
-        let state = self.replay_from_nearest_state(target)?;
-        if target.is_multiple_of(CHECKPOINT_INTERVAL) || target == self.len() {
-            self.checkpoints.insert(target, state);
-            return Ok(self.checkpoints.get(&target).expect("just inserted"));
-        }
-
-        let (_, state) = self.scratch.insert((target, state));
-        Ok(state)
+        Ok(self
+            .checkpoints
+            .get(&target)
+            .or_else(|| self.nearby.get(&target))
+            .expect("found or just inserted"))
     }
 
     /// The state after action `target`, replayed from the nearest state at hand.
-    /// Leaves a checkpoint at each interval that it passes.
+    /// Leaves a checkpoint at each interval that it passes, and every state in the last
+    /// one.
     fn replay_from_nearest_state(&mut self, target: u32) -> Result<GameState, ReplayError> {
+        let is_nearby = |index: u32| index / CHECKPOINT_INTERVAL == target / CHECKPOINT_INTERVAL;
+        self.nearby.retain(|&index, _| is_nearby(index));
         let checkpoint = self
             .checkpoints
             .range(..=target)
             .next_back()
-            .map(|(&index, state)| (index, state))
             .expect("index 0 checkpoint is always present");
-        let (start_idx, base) = self
-            .scratch
-            .as_ref()
-            .map(|(index, state)| (*index, state))
-            .filter(|(index, _)| (checkpoint.0..=target).contains(index))
+        let (&start_idx, base) = self
+            .nearby
+            .range(*checkpoint.0..=target)
+            .next_back()
             .unwrap_or(checkpoint);
         let mut state = base.clone();
         let recorded_without_supplementary_restart = self
@@ -519,9 +519,12 @@ impl ReplayPlayer {
                     recorded,
                 )?;
             }
-            if after_action_count.is_multiple_of(CHECKPOINT_INTERVAL) && after_action_count < target
-            {
-                self.checkpoints.insert(after_action_count, state.clone());
+            if after_action_count < target {
+                if after_action_count.is_multiple_of(CHECKPOINT_INTERVAL) {
+                    self.checkpoints.insert(after_action_count, state.clone());
+                } else if is_nearby(after_action_count) {
+                    self.nearby.insert(after_action_count, state.clone());
+                }
             }
         }
         Ok(state)
@@ -3379,11 +3382,12 @@ mod tests {
         for at in 48..=50 {
             assert_eq!(guest_may(player.seek(at).unwrap()), at % 2 == 0, "{at}");
         }
-        // Back, from the checkpoints that the jump left.
-        for at in [42, 41, 40, 22, 21, 20] {
+        // Back, from the states since the last checkpoint and then from the ones before.
+        for at in [49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 22, 21, 20] {
             assert_eq!(guest_may(player.seek(at).unwrap()), at % 2 == 0, "{at}");
         }
-        // Without one, the early action is in the way.
+        assert_eq!(player.nearby.keys().copied().collect::<Vec<_>>(), [21, 22]);
+        // Without a state on its way, the early action stops it.
         assert!(player.seek(5).is_err());
     }
 
@@ -3581,7 +3585,7 @@ mod tests {
         ReplayPlayer {
             log,
             checkpoints,
-            scratch: None,
+            nearby: BTreeMap::new(),
         }
     }
 
