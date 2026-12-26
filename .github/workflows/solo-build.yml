@@ -266,7 +266,7 @@ jobs:
   windows:
     name: Windows program
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -277,14 +277,17 @@ jobs:
           # computer that never had Visual C++ installed.
           rustflags: "-D warnings -C target-feature=+crt-static"
 
-      - run: cargo test --locked -p solo-lab
+      # The program has the engine inside, for the bot's games. In this profile it
+      # is fast, and a game that crashes doesn't end the program, as in `release`.
+      # The tests in the same one, so that the engine is compiled only once.
+      - run: cargo test --locked --profile server-release -p solo-lab
 
-      - run: cargo build --locked --release -p solo-lab
+      - run: cargo build --locked --profile server-release -p solo-lab
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: solo-windows
-          path: target/release/solo-lab.exe
+          path: target/server-release/solo-lab.exe
           retention-days: 3
 
   # Also runs on its own, on the app of an earlier build, when only the test has changed.

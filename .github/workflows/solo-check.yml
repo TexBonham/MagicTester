@@ -44,6 +44,11 @@ jobs:
             command: cargo test --locked -p engine-wasm --lib
           - name: Bridge and server compile
             command: cargo check --locked -p engine-wasm -p server-core -p phase-ai --all-targets
+          # The Windows build runs these tests on Windows, an hour later.
+          - name: Program tests
+            command: >-
+              bash -c "cargo test --locked -p solo-lab
+              && cargo clippy --locked -p solo-lab --all-targets -- -D warnings"
           - name: Clippy (engine)
             command: >-
               bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings

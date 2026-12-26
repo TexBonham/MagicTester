@@ -1,0 +1,151 @@
+//! A stand-in for the engine, for the tests of the queue and the API.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use engine::types::events::LossReason;
+use engine::types::format::FormatConfig;
+use engine::types::match_config::MatchConfig;
+use engine::types::replay::{ReplayHeader, ReplayLog};
+use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
+use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES};
+
+use super::{Bots, PlayGames};
+
+/// Plays a game by calling a function with its number.
+struct FakeGames<F>(F);
+
+impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
+    fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem> {
+        if (1..=MAX_GAMES).contains(&settings.games) {
+            Ok(())
+        } else {
+            Err(SettingsProblem::Games)
+        }
+    }
+
+    fn play(&self, _: &RunSettings, number: u32) -> GameRecord {
+        game(number, (self.0)(number))
+    }
+
+    fn record(&self, settings: &RunSettings, number: u32) -> Result<ReplayLog, String> {
+        Ok(ReplayLog::new(ReplayHeader {
+            format_config: FormatConfig::commander(),
+            match_config: MatchConfig::default(),
+            player_count: 2,
+            first_player: None,
+            seed: number.into(),
+            deck_data: Some(settings.deck_list.clone()),
+            accepted_registrations: None,
+        }))
+    }
+}
+
+pub struct Fake {
+    pub bots: Arc<Bots>,
+    /// How often the card data was loaded.
+    pub loaded: Arc<AtomicUsize>,
+}
+
+impl Fake {
+    pub fn new(
+        folder: &Path,
+        threads: usize,
+        play: impl Fn(u32) -> Ending + Send + Sync + 'static,
+    ) -> Self {
+        Self::of_build("aaa", folder, threads, play)
+    }
+
+    pub fn of_build(
+        build: &str,
+        folder: &Path,
+        threads: usize,
+        play: impl Fn(u32) -> Ending + Send + Sync + 'static,
+    ) -> Self {
+        let loaded = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&loaded);
+        let games: Arc<dyn PlayGames> = Arc::new(FakeGames(play));
+        let open_table = move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&games))
+        };
+        let bots = Bots::new(
+            build.to_owned(),
+            threads,
+            folder.to_owned(),
+            Box::new(open_table),
+        );
+        Self {
+            bots: Arc::new(bots),
+            loaded,
+        }
+    }
+
+    pub fn loaded(&self) -> usize {
+        self.loaded.load(Ordering::SeqCst)
+    }
+}
+
+pub fn game(number: u32, ending: Ending) -> GameRecord {
+    GameRecord {
+        number,
+        ending,
+        own_turns: 9,
+        turns: Vec::new(),
+        damage: BTreeMap::new(),
+        cards: Vec::new(),
+    }
+}
+
+pub fn won(turn: u32) -> Ending {
+    Ending::Won {
+        turn,
+        reasons: BTreeSet::from([LossReason::LifeTotal]),
+        card: None,
+    }
+}
+
+pub fn never_ends() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// A made-up deck against two opponents, one of whom wipes the board.
+pub fn settings(games: u32) -> RunSettings {
+    let deck = |commander: &str, land: &str| PlayerDeckList {
+        main_deck: vec![land.to_owned(); 99],
+        commander: vec![commander.to_owned()],
+        ..PlayerDeckList::default()
+    };
+    let nobody = deck("Kenrith, the Returned King", "Plains");
+    RunSettings {
+        deck_name: "Goblins".to_owned(),
+        deck_list: DeckList {
+            player: deck("Krenko, Mob Boss", "Mountain"),
+            opponent: nobody.clone(),
+            ai_decks: vec![nobody],
+            scheduled_events: vec![ScheduledEventRequest {
+                after_turn: 6,
+                card: "Wrath of God".to_owned(),
+                aim: EventAim::BestTarget,
+                timing: EventTiming::OwnTurn,
+            }],
+            ..DeckList::default()
+        },
+        games,
+    }
+}
+
+/// Waits for what other threads do, and gives up on what never comes.
+pub fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !holds() {
+        assert!(Instant::now() < end, "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}

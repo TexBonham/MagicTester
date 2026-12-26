@@ -2,14 +2,17 @@
 """Start the finished Windows download as a player does, and ask it for the app.
 
 Runs on Windows, on the folder that will be offered for download: start.bat, the
-app page, the card data and the health check, then a second start beside the
-first, an older copy left open, and a start.bat that was never unzipped.
+app page, the card data and the health check, a short run of bot games, then a
+second start beside the first, an older copy left open, and a start.bat that was
+never unzipped.
 
 Usage: try_solo_package.py <package folder>
 """
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,10 +21,15 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 ADDRESS = "http://localhost:5180"
 # A program that Windows has never seen is scanned before it runs.
 PATIENCE = 90
+RUNS = "/solo/bots/runs"
+GAMES = 6
+# A bot game takes from half a second to a minute.
+GAMES_PATIENCE = 600
 
 
 def start(folder: Path, log: Path) -> subprocess.Popen[bytes]:
@@ -36,7 +44,7 @@ def start(folder: Path, log: Path) -> subprocess.Popen[bytes]:
 
 
 def get(path: str) -> bytes:
-    with urllib.request.urlopen(ADDRESS + path, timeout=30) as answer:
+    with urllib.request.urlopen(ADDRESS + path, timeout=PATIENCE) as answer:
         return answer.read()
 
 
@@ -58,6 +66,79 @@ def wait_until_it_answers(process: subprocess.Popen[bytes]) -> None:
 def expect(holds: bool, otherwise: str) -> None:
     if not holds:
         sys.exit(otherwise)
+
+
+def change(method: str, path: str, body: object = None, origin: str = ADDRESS) -> tuple[int, Any]:
+    """The answer to a request that changes something, sent as the app sends it."""
+    request = urllib.request.Request(
+        ADDRESS + path,
+        data=json.dumps(body).encode(),
+        headers={"Origin": origin, "Content-Type": "application/json"},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=PATIENCE) as answer:
+            status, text = answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        status, text = error.code, error.read()
+    is_json = text.startswith((b"{", b"["))
+    return status, json.loads(text) if is_json else text.decode()
+
+
+def settings(deck: dict[str, Any]) -> dict[str, Any]:
+    """A run with this deck of a feed, which lists the commander among the other cards."""
+    cards = [card["name"] for card in deck["main"] for _ in range(card["count"])]
+    cards.remove(deck["name"])
+    lands = ["Plains", "Island", "Swamp", "Mountain", "Forest"] * 20
+    return {
+        "deck_name": deck["name"],
+        "deck_list": {
+            "player": {"main_deck": cards, "commander": [deck["name"]]},
+            "opponent": {"main_deck": lands[:99], "commander": ["Kenrith, the Returned King"]},
+            "ai_difficulties": ["Passive"],
+        },
+        "games": GAMES,
+    }
+
+
+def try_bot_games(package: Path) -> None:
+    """A run with a deck that comes with the app: play it, read it, watch a game of it, delete it."""
+    feed = json.loads((package / "app/feeds/mtggoldfish-commander.json").read_text(encoding="utf-8"))
+    # The feed is renewed every week, and a new card may not be playable yet.
+    decks = [settings(deck) for deck in feed["decks"] if any(card["name"] == deck["name"] for card in deck["main"])]
+    expect(bool(decks), "The feed has no deck with its commander")
+
+    status, answer = change("POST", RUNS, decks[0], origin="https://example.com")
+    expect(status == 403, f"Another website started a run: {status} {answer}")
+    began = time.monotonic()
+    for deck in decks:
+        status, run = change("POST", RUNS, deck)
+        if status != 400:
+            break
+        print(f"{deck['deck_name']} can't be played: {run}")
+    expect(status == 201, f"The run was not started: {status} {run}")
+    print(f"{run['deck_name']}: started after {time.monotonic() - began:.1f} seconds")
+
+    kept = Path(os.environ["LOCALAPPDATA"], "MTG Solo Simulator", "bot-runs", run["id"])
+    expect((kept / "run.json").is_file(), f"There is no run in {kept}")
+    path = f"{RUNS}/{run['id']}"
+    end = time.monotonic() + GAMES_PATIENCE
+    while (results := json.loads(get(path)))["header"]["state"] == "Running":
+        expect(time.monotonic() < end, f"The games take too long: {results['header']}")
+        time.sleep(1)
+    header, summary = results["header"], results["summary"]
+    expect(header["state"] == "Done" and header["finished"] == GAMES, f"The run ended as {header}")
+    expect(summary["games"] == GAMES and not summary["crashed"], f"Its results are {summary}")
+    threads = json.loads(get("/solo/bots"))["threads"]
+    print(f"{GAMES} games in {header['seconds']} seconds on {threads} threads: {results['games']}")
+    print(f"That is {header['seconds'] * min(threads, GAMES) / GAMES:.1f} seconds for a game on one thread")
+
+    replay = json.loads(get(f"{path}/games/1/replay"))
+    expect(len(replay["actions"]) > 0, "The replay of game 1 is empty")
+    print(f"The replay of game 1 has {len(replay['actions'])} actions")
+
+    status, answer = change("DELETE", path)
+    expect(status == 204 and not kept.exists(), f"The run is still there: {status} {answer}")
 
 
 def expect_start(folder: Path, log: Path, words: str, stays: bool) -> None:
@@ -93,6 +174,7 @@ def main() -> int:
             expect(page == (package / "app/index.html").read_bytes(), f"/ answered {page[:200]!r}")
             expect(get(f"/{cards.name}") == cards.read_bytes(), f"/{cards.name} is not the file")
             print(f"The app page and {cards.name} ({cards.stat().st_size / 1e6:.0f} MB) are served")
+            try_bot_games(package)
 
             expect_start(package, log, "The simulator is already running", stays=False)
 
