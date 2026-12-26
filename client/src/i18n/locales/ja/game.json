@@ -1962,7 +1962,7 @@
       "withoutInList": "{{events}}なし"
     },
     "ways": {
-      "damage": "ダメージ",
+      "damage": "ダメージまたはライフの喪失",
       "poison": "毒カウンター",
       "commanderDamage": "統率者ダメージ",
       "emptyLibrary": "ライブラリー切れ",
@@ -1971,7 +1971,7 @@
       "byCard": "{{card}}（{{how}}）"
     },
     "how": {
-      "damage": "ダメージ",
+      "damage": "ダメージまたはライフの喪失",
       "poison": "毒カウンター",
       "commanderDamage": "統率者ダメージ",
       "emptyLibrary": "ライブラリー切れ",
@@ -2035,6 +2035,7 @@
         "withoutWin": "勝てなかったゲームは{{turn}}ターン目として数えます。"
       },
       "changed": {
+        "commander": "統率者が変わりました。",
         "in": "追加：{{cards}}",
         "out": "除外：{{cards}}",
         "andMore_one": "{{cards}}、ほか{{count, number}}枚",
@@ -2056,11 +2057,13 @@
       "mostDamage": "最も多くのダメージ：{{cards}}",
       "stuck": {
         "title": "引いたのにプレイされなかったカード",
-        "note": "引いた回数のうち、ゲームの最後まで手札に残っていた回数です。",
+        "note": "引いた回数のうち、ゲームの最後まで手札に残っていたか、手札がいっぱいで捨てられた回数です。",
         "none": "最後まで手札に残ったカードはありません。",
         "onlyLands": "最後まで手札に残ったのは土地だけです。",
         "held": "プレイできたはず",
-        "heldNote": "ボットが手札に残しました。",
+        "heldNote": "ボットはマナがあったのに、手札に残しました。",
+        "spent": "マナを他のカードに使った",
+        "spentNote": "プレイできたはずですが、ボットは他のことにマナを使いました。",
         "expensive": "コストが高すぎる",
         "expensiveNote": "マナが足りませんでした。",
         "nothing": "対応する相手がなかった",

@@ -124,7 +124,7 @@ export interface CardDamage {
   total: number;
 }
 
-export type StuckReason = "TooExpensive" | "NothingToAnswer" | "NotPlayable" | "HeldByBot";
+export type StuckReason = "TooExpensive" | "ManaWentElsewhere" | "NothingToAnswer" | "NotPlayable" | "HeldByBot";
 
 export type CardKind = "Land" | "Spell";
 
@@ -178,6 +178,8 @@ export interface RunChange {
   /** The cards that only the second deck has, and those that only the first one has; a card once for each copy. */
   cards_in: string[];
   cards_out: string[];
+  /** The cards above are those of the whole deck, so a commander that changes places with one of them is in neither list. */
+  commanders: "Same" | "Different";
   /** `Added`: the second run has the events of the first and more; `Removed`: the other way round. */
   events: "Same" | "Added" | "Removed" | "Other";
   opponents: "Same" | "Different";
@@ -200,7 +202,7 @@ export interface RunComparison {
 
 /** Whether the runs differ only in their events, so that the difference in turns comes from these. */
 export function onlyEventsChanged({ change }: RunComparison, events: RunChange["events"]): boolean {
-  return change.events === events && change.opponents === "Same"
+  return change.events === events && change.opponents === "Same" && change.commanders === "Same"
     && change.cards_in.length === 0 && change.cards_out.length === 0;
 }
 

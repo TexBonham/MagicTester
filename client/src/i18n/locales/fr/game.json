@@ -1921,7 +1921,7 @@
       "withoutInList": "sans {{events}}"
     },
     "ways": {
-      "damage": "Blessures",
+      "damage": "Blessures ou perte de points de vie",
       "poison": "Marqueurs « poison »",
       "commanderDamage": "Blessures de commandant",
       "emptyLibrary": "Bibliothèque vide",
@@ -1930,7 +1930,7 @@
       "byCard": "{{card}} ({{how}})"
     },
     "how": {
-      "damage": "blessures",
+      "damage": "blessures ou perte de points de vie",
       "poison": "marqueurs « poison »",
       "commanderDamage": "blessures de commandant",
       "emptyLibrary": "bibliothèque vide",
@@ -1994,6 +1994,7 @@
         "withoutWin": "Une partie sans victoire compte comme le tour {{turn}}."
       },
       "changed": {
+        "commander": "Le commandant a changé.",
         "in": "Ajoutées : {{cards}}",
         "out": "Retirées : {{cards}}",
         "andMore_one": "{{cards}} et {{count, number}} autre",
@@ -2015,11 +2016,13 @@
       "mostDamage": "Le plus de blessures : {{cards}}",
       "stuck": {
         "title": "Piochées et jamais jouées",
-        "note": "Combien de fois une carte était encore en main à la fin, sur toutes les fois où elle a été piochée.",
+        "note": "Combien de fois une carte était encore en main à la fin, ou a été défaussée parce que la main était pleine, sur toutes les fois où elle a été piochée.",
         "none": "Aucune carte n'est restée en main jusqu'à la fin.",
         "onlyLands": "Seuls des terrains sont restés en main jusqu'à la fin.",
         "held": "Auraient pu être jouées",
-        "heldNote": "Le bot les a gardées en main.",
+        "heldNote": "Le bot avait le mana et les a gardées en main.",
+        "spent": "Le mana est allé à d'autres cartes",
+        "spentNote": "Le bot aurait pu les jouer, mais il a dépensé le mana autrement.",
         "expensive": "Trop chères",
         "expensiveNote": "Il n'y avait pas assez de mana.",
         "nothing": "N'avaient rien à contrer",
