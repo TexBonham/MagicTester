@@ -5,7 +5,17 @@ import {
   type ArtChainEntry,
   type CardArtOverride,
 } from "../stores/preferencesStore";
-import { ACTIVE_DECK_KEY, getDeckMeta, loadSavedDeck, loadSavedDeckBracket, loadSavedDeckComboDeclaration } from "../constants/storage";
+import {
+  ACTIVE_DECK_KEY,
+  getDeckMeta,
+  isRandomDeckSelection,
+  loadActiveDeck,
+  loadActiveDeckBracket,
+  loadActiveDeckComboDeclaration,
+  loadSavedDeck,
+  loadSavedDeckBracket,
+  loadSavedDeckComboDeclaration,
+} from "../constants/storage";
 import { UNDECLARED_COMBO } from "../types/bracketEstimate";
 import { sleeveRef, type ProfileSleeve, type SleeveRef } from "./sleeves";
 import { hasAutomaticBasicLandArt, selectSubmissionPrinting } from "./artSelection";
@@ -69,6 +79,18 @@ export function captureLaunchDeck(name: string | null, sleeveDeckName = name) {
     bracket: name ? loadSavedDeckBracket(name) : null,
     combo: name ? loadSavedDeckComboDeclaration(name) : UNDECLARED_COMBO,
     ...captureSeatSleeve(sleeveDeckName),
+  };
+}
+
+/** The selected deck, read synchronously at launch. A random one stays a name here: it is drawn when the game starts. */
+export function captureActiveDeck(): LaunchDeckSnapshot {
+  const name = localStorage.getItem(ACTIVE_DECK_KEY);
+  return {
+    name,
+    parsedDeck: loadActiveDeck(),
+    bracket: loadActiveDeckBracket(),
+    combo: loadActiveDeckComboDeclaration(),
+    ...captureSeatSleeve(isRandomDeckSelection(name) ? null : name),
   };
 }
 
