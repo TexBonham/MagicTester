@@ -11,6 +11,8 @@ use engine::types::replay::ReplayLog;
 use serde::{Deserialize, Serialize};
 
 /// A game that isn't won in this turn of the tested deck's own turns counts as "no win".
+/// The turn lasts until the deck's next one begins, so a win in an opponent's turn after
+/// it still counts.
 pub const TURN_LIMIT: u32 = 20;
 
 /// The most games one run may have.
@@ -66,7 +68,8 @@ pub struct GameRecording {
     pub record: GameRecord,
 }
 
-/// How a game ended for the tested deck. `turn` counts its own turns.
+/// How a game ended for the tested deck. `turn` counts its own turns, and what happens in
+/// an opponent's turn belongs to the own turn before it.
 ///
 /// A draw has no kind of its own: if the tested deck lost together with the others it
 /// is `LostToOwnCards`, and if nobody lost, as in a loop that no player can stop, it

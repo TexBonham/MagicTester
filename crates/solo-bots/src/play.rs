@@ -18,6 +18,7 @@ use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::game::deck_validation::validate_player_deck_for_format;
 use engine::game::replay::reconstruct_initial_state;
 use engine::game::scheduled_events::{unplayable_event_cards, PLAYER};
+use engine::types::card_printing::validate_deck_printings_bounds;
 use engine::types::format::FormatConfig;
 use engine::types::match_config::MatchConfig;
 use engine::types::player::PlayerId;
@@ -35,11 +36,6 @@ use crate::report::{
 };
 
 pub use phase_ai::harness_game::DEFAULT_ACTION_CAP as ACTION_CAP;
-
-/// Each action keeps the state after it until its batch is looked through, what a
-/// batch plays beyond the end of a game is thrown away, and a game can be cancelled
-/// only between two batches.
-pub const ACTIONS_PER_BATCH: usize = 5;
 
 /// As many as a solo game in the app can have.
 const MAX_OPPONENTS: usize = 3;
@@ -101,23 +97,27 @@ impl GameTable {
             return Err(SettingsProblem::UnplayableEvents { cards: unplayable });
         }
         for (seat, deck) in seats(decks).enumerate() {
-            validate_player_deck_for_format(
-                &self.cards,
-                deck.clone(),
-                &decks.draft_set_codes,
-                &FormatConfig::commander(),
-                Some(MatchConfig::default().match_type),
-                seats(decks).count(),
-            )
-            .map_err(|reasons| {
-                let reasons = reasons.join("; ");
-                SettingsProblem::NotACommanderDeck {
-                    reason: match seat {
-                        0 => reasons,
-                        opponent => format!("Opponent {opponent}: {reasons}"),
-                    },
-                }
-            })?;
+            validate_deck_printings_bounds("printings", &deck.printings)
+                .map_err(|reason| vec![reason])
+                .and_then(|()| {
+                    validate_player_deck_for_format(
+                        &self.cards,
+                        deck.clone(),
+                        &decks.draft_set_codes,
+                        &FormatConfig::commander(),
+                        Some(MatchConfig::default().match_type),
+                        seats(decks).count(),
+                    )
+                })
+                .map_err(|reasons| {
+                    let reasons = reasons.join("; ");
+                    SettingsProblem::NotACommanderDeck {
+                        reason: match seat {
+                            0 => reasons,
+                            opponent => format!("Opponent {opponent}: {reasons}"),
+                        },
+                    }
+                })?;
         }
         Ok(())
     }
@@ -251,14 +251,9 @@ impl GameTable {
                     reason: format!("no end after {action_cap} actions"),
                 };
             }
-            let run = run_ai_actions_bounded_headless(
-                &mut state,
-                &bots,
-                &configs,
-                &mut rng,
-                &session,
-                ACTIONS_PER_BATCH.min(action_cap - actions),
-            );
+            // One at a time: what a longer batch had done would be lost if it crashed.
+            let run =
+                run_ai_actions_bounded_headless(&mut state, &bots, &configs, &mut rng, &session, 1);
             actions += run.results.len();
             for done in run.results {
                 let turn = own_turns(&done.state);
@@ -372,15 +367,66 @@ fn push_action(log: &mut ReplayLog, done: &AiActionResult) {
 
 /// Runs the engine or the bot with the stack they need, whatever thread asks, and
 /// hands back a panic instead of passing it on.
-fn on_deep_stack<T: Send>(
-    work: impl FnOnce() -> T + Send,
-) -> Result<T, Box<dyn Any + Send + 'static>> {
+fn on_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> thread::Result<T> {
+    on_stack(GAME_THREAD_STACK_SIZE, work)
+}
+
+/// A thread that the system doesn't start counts as one that panicked.
+fn on_stack<T: Send>(size: usize, work: impl FnOnce() -> T + Send) -> thread::Result<T> {
     thread::scope(|scope| {
         thread::Builder::new()
             .name("solo-bots".to_string())
-            .stack_size(GAME_THREAD_STACK_SIZE)
+            .stack_size(size)
             .spawn_scoped(scope, work)
-            .expect("the system starts another thread")
+            .map_err(|error| {
+                Box::new(format!("no thread to play on: {error}")) as Box<dyn Any + Send>
+            })?
             .join()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use phase_ai::config::ExecutionMode;
+
+    use super::*;
+
+    /// With a clock, the same number could be another game on a slower computer.
+    #[test]
+    fn every_seat_plays_by_the_seed_and_never_by_the_clock() {
+        for opponents in 1..=MAX_OPPONENTS {
+            let deck_list = DeckList {
+                ai_decks: vec![PlayerDeckList::default(); opponents - 1],
+                ..Default::default()
+            };
+            let settings = RunSettings {
+                deck_name: "Made up".to_string(),
+                deck_list,
+                games: 1,
+            };
+            let configs = seat_configs(&header(&settings, 7));
+            assert_eq!(configs.len(), 1 + opponents);
+            for (seat, config) in configs {
+                assert_eq!(
+                    config.execution_mode,
+                    ExecutionMode::Measurement { seed: 7 }
+                );
+                assert_eq!(usize::from(config.player_count), 1 + opponents);
+                let expected = match seat {
+                    PLAYER => AiDifficulty::Easy,
+                    _ => AiDifficulty::Passive,
+                };
+                assert_eq!(config.difficulty, expected, "{seat:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_thread_that_cannot_start_is_an_error_and_no_panic() {
+        assert_eq!(on_stack(GAME_THREAD_STACK_SIZE, || 5).ok(), Some(5));
+        // More than any address space has.
+        let error = on_stack(1 << 60, || 5).expect_err("no such stack");
+        let message = panic_message(&*error);
+        assert!(message.starts_with("no thread to play on: "), "{message}");
+    }
 }

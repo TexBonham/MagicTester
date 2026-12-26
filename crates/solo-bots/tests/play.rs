@@ -11,12 +11,14 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Barrier, OnceLock};
+use std::sync::mpsc::channel;
+use std::sync::OnceLock;
 
 use common::{deck, lands, settings, Cards};
 use engine::database::ComboTable;
 use engine::game::deck_loading::PlayerDeckList;
 use engine::game::replay::ReplayPlayer;
+use engine::types::card_printing::{CardPrinting, DeckPrinting, DeckSection};
 use engine::types::events::LossReason;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::phase::Phase;
@@ -24,7 +26,7 @@ use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
 use phase_ai::auto_play::AiActionResult;
-use solo_bots::play::{GameTable, ACTIONS_PER_BATCH, ACTION_CAP};
+use solo_bots::play::{GameTable, ACTION_CAP};
 use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT};
 
 const HOUND: &str = "Isamaru, Hound of Konda";
@@ -287,8 +289,8 @@ fn a_combo_table_of_the_app_does_not_change_a_recording() {
 fn an_event_is_in_the_recording() {
     let mut settings = settings(hounds(), [lands(99)]);
     settings.deck_list.scheduled_events = vec![event(2, "Wrath of God")];
-    let log = replay(&settings, 3);
-    let mut player = viewer(log, &ComboTable::default());
+    let (_, end) = play_to_the_end(&settings, 3);
+    let mut player = viewer(replay(&settings, 3), &ComboTable::default());
     let played = (0..=player.len()).find_map(|at| {
         let state = player.seek(at).expect("plays back");
         match state.scheduled_events[0].stage {
@@ -297,6 +299,8 @@ fn an_event_is_in_the_recording() {
         }
     });
     assert_eq!(played, Some(2));
+    let last = player.len();
+    assert_same_end(player.seek(last).expect("plays back"), &end);
 }
 
 #[test]
@@ -309,6 +313,36 @@ fn a_game_stops_after_the_twentieth_own_turn() {
     let watched = watched_end(&settings, 1);
     assert_eq!(watched.players[0].turns_taken, 20);
     assert_same_end(&watched, &played);
+}
+
+/// The turn after its twentieth belongs to it, and the deck's next one doesn't. The
+/// opponent runs out of cards: 7 in hand, and one for each of its turns but the first
+/// if it starts.
+#[test]
+fn the_twentieth_turn_lasts_until_the_next_own_one() {
+    for number in [1, 2, 3, 4] {
+        let after = settings(lands(60), [lands(26)]);
+        let (record, played) = play_to_the_end(&after, number);
+        assert_eq!(played.active_player, PlayerId(1), "game {number}");
+        assert_eq!(
+            record.ending,
+            Ending::Won {
+                turn: TURN_LIMIT,
+                reasons: BTreeSet::from([LossReason::DrewFromEmptyLibrary]),
+                card: None,
+            }
+        );
+        let too_late = settings(lands(60), [lands(27)]);
+        assert_eq!(play(&too_late, number).ending, Ending::TurnLimit);
+    }
+}
+
+#[test]
+fn a_recording_with_three_opponents_plays_back_to_the_same_end() {
+    let settings = settings(hounds(), [lands(60), lands(60), lands(60)]);
+    let (record, played) = play_to_the_end(&settings, 2);
+    assert!(matches!(record.ending, Ending::Won { .. }), "{record:?}");
+    assert_same_end(&watched_end(&settings, 2), &played);
 }
 
 #[test]
@@ -394,31 +428,36 @@ fn a_game_without_an_end_is_a_stalled_game() {
 /// Another thread cancels the game after its first action, and the game waits for
 /// that, so the test needs no clock.
 #[test]
-fn a_cancelled_game_goes_no_further_than_its_batch() {
+fn a_cancelled_game_goes_no_further() {
     let settings = settings(lands(9), [lands(60)]);
     let table = &cards().table;
     let ordinary = table.play(&settings, 3, &AtomicBool::new(false));
     assert_eq!(ordinary, Some(play(&settings, 3)));
 
     let cancel = AtomicBool::new(false);
-    let (begun, cancelled) = (Barrier::new(2), Barrier::new(2));
+    let (begin, begun) = channel();
+    let (answer, cancelled) = channel();
     let mut actions = 0;
     let game = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            begun.wait();
-            cancel.store(true, Ordering::Relaxed);
-            cancelled.wait();
+        let cancel = &cancel;
+        scope.spawn(move || {
+            // An error is a game that ended before its first action.
+            if begun.recv().is_ok() {
+                cancel.store(true, Ordering::Relaxed);
+                answer.send(()).expect("the game waits for it");
+            }
         });
-        table.play_observed(&settings, 3, ACTION_CAP, &cancel, &mut |_| {
-            actions += 1;
-            if actions == 1 {
-                begun.wait();
-                cancelled.wait();
+        let actions = &mut actions;
+        table.play_observed(&settings, 3, ACTION_CAP, cancel, &mut move |_| {
+            *actions += 1;
+            if *actions == 1 {
+                begin.send(()).expect("the other thread waits for it");
+                cancelled.recv().expect("the other thread cancels");
             }
         })
     });
     assert_eq!(game, None);
-    assert!(actions <= ACTIONS_PER_BATCH, "{actions}");
+    assert_eq!(actions, 1);
 
     assert_eq!(table.play(&settings, 3, &cancel), None);
     assert_eq!(table.play(&settings, 3, &AtomicBool::new(false)), ordinary);
@@ -486,6 +525,24 @@ fn a_run_that_cannot_start_says_why() {
         panic!("a deck of 99 cards is refused: {short:?}");
     };
     assert!(reason.contains("99"), "{reason}");
+    let too_many = problem(|s| {
+        let printing = DeckPrinting {
+            section: DeckSection::MainDeck,
+            name: "Plains".to_string(),
+            count: 1,
+            printing: CardPrinting {
+                set_code: "M21".to_string(),
+                collector_number: "1".to_string(),
+                automatic_art_catalog_version: None,
+                finish: None,
+            },
+        };
+        s.deck_list.opponent.printings = vec![printing; 10_000];
+    });
+    let SettingsProblem::NotACommanderDeck { reason } = &too_many else {
+        panic!("a list of printings has its limit: {too_many:?}");
+    };
+    assert!(reason.starts_with("Opponent 1: printings"), "{reason}");
     let foreign = problem(|s| s.deck_list.opponent = lands(60));
     let SettingsProblem::NotACommanderDeck { reason } = &foreign else {
         panic!("an opponent without a commander is refused: {foreign:?}");
