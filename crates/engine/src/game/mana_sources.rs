@@ -3407,6 +3407,24 @@ pub(crate) fn life_for_all(choices: &[Vec<ManaForLife>]) -> u32 {
         .fold(0, u32::saturating_add)
 }
 
+/// The mana that `player` could still make by tapping what they have, or by sacrificing
+/// what is only there for its mana. Counts [`max_mana_yield`] sources, each with all that
+/// its tap adds (see [`ManaFromTaps`]).
+pub fn unused_mana(state: &GameState, player: PlayerId) -> u32 {
+    let mana_from_taps = ManaFromTaps::on(state);
+    state
+        .battlefield
+        .iter()
+        .map(|&id| match max_mana_yield(state, id, player) {
+            0 => 0,
+            alone => x_ceiling_mana_capacities(state, id, player, None, None, &mana_from_taps)
+                .iter()
+                .map(|choice| choice.mana)
+                .fold(alone, u32::max),
+        })
+        .fold(0, u32::saturating_add)
+}
+
 pub(crate) fn feasible_mana_capacity(
     state: &GameState,
     object_id: ObjectId,

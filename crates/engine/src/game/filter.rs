@@ -15240,7 +15240,8 @@ const LAND_TYPES: &[&str] = &[
     "Urza's",
 ];
 
-fn is_land_type(subtype: &str) -> bool {
+/// Whether only a land can have this subtype.
+pub fn is_land_type(subtype: &str) -> bool {
     LAND_TYPES
         .iter()
         .any(|land_type| subtype.eq_ignore_ascii_case(land_type))
