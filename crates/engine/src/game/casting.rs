@@ -19054,7 +19054,7 @@ fn trial_resolution_target_assignments(
             }
             if share_payment {
                 // Modifier profiles preserve colored obligations and reduction elections.
-                #[expect(clippy::disallowed_methods, reason = "trial profile key")]
+                
                 let profile = (
                     spell
                         .strive_cost
@@ -33792,7 +33792,7 @@ pub(crate) fn removable_counter_count(
         // counter type from one object. Match the concrete-type choice used by
         // `resolve_counter_match_for_removal` by capping against the largest
         // removable stack, not the sum across unrelated counter types.
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         crate::types::counter::CounterMatch::Any => obj
             .counters(Reader::Ability)
             .values()
@@ -36227,13 +36227,13 @@ impl UntapWitnessNode {
 }
 
 /// The board to expand first.
-#[expect(clippy::disallowed_methods, reason = "witness search order")]
+
 fn next_untap_witness_node(frontier: &[UntapWitnessNode]) -> Option<usize> {
     (0..frontier.len()).min_by_key(|&index| frontier[index].rank())
 }
 
 /// The board to drop when there are too many.
-#[expect(clippy::disallowed_methods, reason = "witness search order")]
+
 fn last_untap_witness_node(frontier: &[UntapWitnessNode]) -> Option<usize> {
     (0..frontier.len()).max_by_key(|&index| frontier[index].rank())
 }
@@ -36729,7 +36729,7 @@ fn witness_most_mana_added(
             paying(colors)
         }),
         ManaProduction::ChoiceAmongCombinations { options } => {
-            #[expect(clippy::disallowed_methods, reason = "mana capacity search")]
+            
             let most = options.iter().map(|combination| paying(combination)).max();
             most
         }

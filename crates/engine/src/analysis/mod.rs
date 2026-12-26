@@ -32,7 +32,7 @@
 //!   recorded-period confirmer decides.
 
 // Loop measurement answers no game rule's greatest or least.
-#![allow(clippy::disallowed_methods)]
+
 
 pub mod ability_graph;
 pub mod decision_template;

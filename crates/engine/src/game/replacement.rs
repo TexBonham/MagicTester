@@ -21745,7 +21745,7 @@ fn choosable_replacement_candidates(
         .into_iter()
         .map(|rid| (rid, replacement_precedence(state, rid, proposed)))
         .collect();
-    #[expect(clippy::disallowed_methods, reason = "replacement tier order")]
+    
     let Some(first) = tiered.iter().map(|(_, tier)| *tier).min() else {
         return Vec::new();
     };
@@ -23120,7 +23120,7 @@ fn run_combat_damage_pass(
         // CR 101.4c: orders competing for one shield must be offered together.
         let apnap = super::players::apnap_order(state);
         let rank = |player: PlayerId| apnap.iter().position(|seat| *seat == player);
-        #[expect(clippy::disallowed_methods, reason = "APNAP rank")]
+        
         let waiting_leg = pass
             .resolved
             .iter()
@@ -23753,7 +23753,7 @@ fn first_chooser_of_unstarted_combat_leg(
         );
     }
     let order = super::players::apnap_order(state);
-    #[expect(clippy::disallowed_methods, reason = "APNAP rank")]
+    
     let earliest = choosers.into_iter().min_by_key(|chooser| {
         order
             .iter()

@@ -771,7 +771,7 @@ impl BlockModel {
             // The flow let these block past the cap. Settle the one worth the most,
             // so a good declaration turns up before the rest are ruled out.
             let values = self.blocker_values(step);
-            #[expect(clippy::disallowed_methods, reason = "block requirement search order")]
+            
             let uncounted = distinct
                 .iter()
                 .copied()
@@ -800,7 +800,7 @@ impl BlockModel {
                     .count() as u32
             })
             .collect();
-        #[expect(clippy::disallowed_methods, reason = "block requirement search order")]
+        
         let short = (0..self.attackers.len())
             .filter(|&index| {
                 let attacker = &self.attackers[index];

@@ -3,7 +3,7 @@
 //! comparison among candidates that may move.
 
 // The authority is the only linted code that calls the std extremum methods unadmitted.
-#![allow(clippy::disallowed_methods)]
+
 
 use std::cell::Cell;
 use std::cmp::Ordering;

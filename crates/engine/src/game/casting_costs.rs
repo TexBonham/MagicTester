@@ -17312,7 +17312,7 @@ pub(super) fn activation_tap_x_max(
                 filter,
                 direction,
             } => Some(count(filter, *direction)),
-            #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+            
             AbilityCost::Composite { costs } => {
                 costs.iter().filter_map(|leg| bound(leg, count)).min()
             }
@@ -17398,7 +17398,7 @@ fn additional_cost_x_max(
             .try_into()
             .unwrap_or(u32::MAX),
         ),
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         AbilityCost::Discard {
             filter: Some(filter),
             ..
@@ -17482,7 +17482,7 @@ fn additional_cost_x_max(
                 .unwrap_or(u32::MAX),
             )
         }
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         AbilityCost::RemoveCounter {
             target,
             count,
@@ -17519,7 +17519,7 @@ fn additional_cost_x_max(
                 },
             )
         }
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         AbilityCost::Composite { costs } => costs
             .iter()
             .filter_map(|cost| {
@@ -17563,7 +17563,7 @@ pub(super) fn bounded_blight_cost_max(
         AbilityCost::Blight {
             count: crate::types::ability::BlightCount::AnnouncedX { maximum },
         } => Some(bounded_blight_x_max(state, player, source, maximum)),
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         AbilityCost::Composite { costs } => costs
             .iter()
             .filter_map(|cost| bounded_blight_cost_max(state, player, source, cost))
@@ -21251,7 +21251,7 @@ fn option_units_for_context(
 
 /// CR 107.4h: ordinary colored payment should use an interchangeable non-snow
 /// unit before consuming the only unit eligible for a pending snow symbol.
-#[expect(clippy::disallowed_methods, reason = "auto-tap source preference")]
+
 fn auto_tap_matching_unit(units: &[AutoTapUnit], need: &AutoTapNeed) -> Option<usize> {
     units
         .iter()
@@ -21317,7 +21317,7 @@ fn find_least_flexible_source(
     };
     let mut sacrificed = None;
     for exclude_reserved in [true, false] {
-        #[expect(clippy::disallowed_methods, reason = "auto-tap source preference")]
+        
         let least_flexible = available
             .iter()
             .filter(|opt| {
@@ -23636,7 +23636,7 @@ fn plan_auto_tap_rows_with_bundle_order(
                 output_projection,
                 payment_context,
             );
-            #[expect(clippy::disallowed_methods, reason = "auto-tap search order")]
+            
             (0..needs.len())
                 .filter(|&i| !assigned[i])
                 .min_by_key(|&i| priority(i))

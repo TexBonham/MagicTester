@@ -993,7 +993,7 @@ pub(crate) fn resolve_with_token_hosts(
                     }
                 )
             }) {
-                #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+                
                 let latest = state
                     .tracked_object_sets
                     .iter()

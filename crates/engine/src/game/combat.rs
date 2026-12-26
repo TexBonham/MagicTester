@@ -2733,7 +2733,7 @@ pub fn passes_combat_attacker_restriction(state: &GameState, obj_id: ObjectId) -
 /// (`defender: None`). Defender-scoped caps ("...attack you each combat") are
 /// enforced separately by `validate_per_defender_attacker_caps_with` because they
 /// restrict only attacks against a specific player.
-#[expect(clippy::disallowed_methods, reason = "printed attack cap")]
+
 fn max_attackers_each_combat(state: &GameState) -> Option<u32> {
     #[cfg(feature = "test-support")]
     crate::game::perf_counters::record_attack_cap_static_sweep();
@@ -5151,7 +5151,7 @@ fn helper_group(seats: Vec<HelperSeat>, creatures: usize) -> HelperGroup {
 
 /// CR 509.1b: Maximum number of distinct blockers this defender can declare
 /// under the player-scoped and combat-wide caps. Uncapped returns `usize::MAX`.
-#[expect(clippy::disallowed_methods, reason = "printed block cap")]
+
 pub fn distinct_blocker_allowance(state: &GameState, player: PlayerId) -> usize {
     if let Some(judged) = block_judgement_state(state) {
         return distinct_blocker_allowance(&judged, player);
@@ -10019,7 +10019,7 @@ impl AttackDeclarationConstraints {
             .candidates
             .iter()
             .map(|&cid| {
-                #[expect(clippy::disallowed_methods, reason = "attack requirement search score")]
+                
                 let best = self
                     .legal_targets
                     .get(&cid)
@@ -10282,7 +10282,7 @@ fn max_no_payment(constraints: &AttackDeclarationConstraints, state: &GameState)
     // `AttackDeclarationConstraints::is_coupled` for why each disjunct is one,
     // including why `per_permanent_defender_caps` (The Eternal Wanderer) counts.
     if !constraints.is_coupled() {
-        #[expect(clippy::disallowed_methods, reason = "attack requirement search score")]
+        
         return constraints
             .candidates
             .iter()
@@ -11792,7 +11792,7 @@ fn declared_blocker_count(state: &GameState) -> usize {
 }
 
 /// CR 509.1b + CR 611.2a: Use the tightest in-force cap affecting this defender.
-#[expect(clippy::disallowed_methods, reason = "printed block cap")]
+
 fn max_blockers_for_player(state: &GameState, player: PlayerId) -> Option<u32> {
     state
         .restrictions
@@ -11823,7 +11823,7 @@ fn max_blockers_for_player(state: &GameState, player: PlayerId) -> Option<u32> {
         .min()
 }
 
-#[expect(clippy::disallowed_methods, reason = "printed block cap")]
+
 fn max_blockers_each_combat(state: &GameState) -> Option<u32> {
     super::functioning_abilities::battlefield_active_statics(state)
         .filter_map(|(_, def)| match def.mode {
@@ -12810,7 +12810,7 @@ pub fn max_blockers_allowed(state: &GameState, attacker_id: ObjectId) -> Option<
 /// CR 509.1b: Maximum blockers allowed (`CantBeBlockedByMoreThan` restriction).
 /// Precomputed-slice variant of [`max_blockers_allowed`]. Hoist
 /// [`BlockRestrictions::from_statics`] once before any attacker loop that only reads statics.
-#[expect(clippy::disallowed_methods, reason = "printed block cap")]
+
 pub fn max_blockers_allowed_from_precomputed(
     state: &GameState,
     attacker_id: ObjectId,

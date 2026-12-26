@@ -2823,7 +2823,7 @@ fn counter_on_object_for_selection(
     selection: CounterCostSelection,
 ) -> u32 {
     match (kind, selection) {
-        #[expect(clippy::disallowed_methods, reason = "bounds an announced X")]
+        
         (crate::types::counter::CounterMatch::Any, CounterCostSelection::SingleObject) => state
             .objects
             .get(&id)

@@ -4920,7 +4920,7 @@ fn entered_together(
 /// timestamp. Ties fall back to the engine's source id and written order.
 pub(crate) fn maximum_hand_size(state: &GameState, player: PlayerId) -> Option<usize> {
     let definitions = hand_size_definitions(state, player);
-    #[expect(clippy::disallowed_methods, reason = "timestamp order")]
+    
     let setter = definitions
         .iter()
         .filter_map(|(key, obj, effect)| match effect {

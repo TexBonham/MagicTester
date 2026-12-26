@@ -772,7 +772,7 @@ pub(crate) fn prevention_rider_choice_rank(
     if earliest != usize::MAX {
         return earliest;
     }
-    #[expect(clippy::disallowed_methods, reason = "player order rank")]
+    
     let earliest_child = rider
         .child_links()
         .map(|(_, child)| prevention_rider_choice_rank(state, child, amount, event_source, rank))

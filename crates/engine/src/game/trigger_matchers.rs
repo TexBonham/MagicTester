@@ -2025,7 +2025,7 @@ pub(super) fn prior_graveyard_arrival(
     else {
         return true;
     };
-    #[expect(clippy::disallowed_methods, reason = "chronological turn ledger index")]
+    
     let Some((first_event, first)) = admitted
         .iter()
         .filter_map(|event| match event {

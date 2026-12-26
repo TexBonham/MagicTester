@@ -3845,7 +3845,7 @@ fn unrecorded_target(
     // CR 732.2a: the proposal is stated at the offer, where no object a repetition
     // creates exists, and the lowest id makes every selecting run choose alike.
     let below = end.selects_below.filter(|_| declared.is_none())?;
-    #[expect(clippy::disallowed_methods, reason = "lowest legal object id")]
+    
     let chosen = (slot.legal_targets.iter())
         .filter_map(|target| match target {
             TargetRef::Object(id) if id.0 < below => Some(*id),
@@ -3881,7 +3881,7 @@ fn declared_replacement(replay: &GameState, declared: Declared<'_>) -> Option<Ga
     if replay.waiting_for.option_point() != Some(ChoicePoint::ReplacementOrder) {
         return None;
     }
-    #[expect(clippy::disallowed_methods, reason = "earliest replacement slot")]
+    
     let (index, _) = candidates
         .iter()
         .enumerate()

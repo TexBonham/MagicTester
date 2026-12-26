@@ -823,7 +823,7 @@ fn visit_characteristic_leaf<'s>(
             {
                 return;
             }
-            #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+            
             let tracked: Vec<(
                 Option<crate::types::identifiers::TrackedSetId>,
                 ObjectId,
@@ -5814,7 +5814,7 @@ fn latest_filtered_tracked_set_members(
     } else {
         None
     };
-    #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+    
     let Some((set_id, members)) = state.tracked_object_sets.iter().max_by_key(|(id, _)| id.0) else {
         return Vec::new();
     };
@@ -7150,7 +7150,7 @@ fn resolve_ref_exact(
         // `effects::publish_tracked_set`. Deliberately not routed through
         // `targeting::resolve_tracked_set_id`: that authority SKIPS empty sets, and
         // under mode scoping not skipping is the correct semantics here.
-        #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+        
         QuantityRef::TrackedSetSize => {
             // CR 608.2c + CR 109.5: a player-scoped reveal fan-out publishes
             // one clause-wide tracked set, but each seat's later continuation
@@ -11684,7 +11684,7 @@ pub(crate) fn possessed_tracked_set_member(
     // `effects::publish_tracked_set`. Deliberately not routed through
     // `targeting::resolve_tracked_set_id`: that authority SKIPS empty sets, and
     // under mode scoping not skipping is the correct semantics here.
-    #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+    
     let Some((set_id, ids)) = state.tracked_object_sets.iter().max_by_key(|(id, _)| id.0) else {
         return false;
     };

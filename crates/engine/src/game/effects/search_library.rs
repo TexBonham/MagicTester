@@ -149,7 +149,7 @@ fn is_library_search_prohibited(
 /// `RestrictLibrarySearchToTop` source under its controller-relative `who`).
 /// None = unrestricted. Multiple sources stack as the minimum (Aven Mindcensor
 /// pairs all converge on the tightest cap).
-#[expect(clippy::disallowed_methods, reason = "printed search cap")]
+
 fn library_search_top_limit(state: &GameState, searcher_id: PlayerId) -> Option<u32> {
     crate::game::functioning_abilities::battlefield_active_statics(state)
         .filter_map(|(bf_obj, def)| match def.mode {

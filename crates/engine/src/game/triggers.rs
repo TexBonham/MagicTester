@@ -8398,7 +8398,7 @@ fn stamp_entry_groups(state: &mut GameState, group: &LogicalZoneChangeGroup) {
             .get(id)
             .is_some_and(|object| object.zone == Zone::Battlefield)
     };
-    #[expect(clippy::disallowed_methods, reason = "timestamp order")]
+    
     let Some(first) = members
         .iter()
         .filter(|id| on_battlefield(state, id))
@@ -13544,7 +13544,7 @@ fn placement_stage<'a>(
     } else {
         TriggerPlacementProcess::Fresh
     };
-    #[expect(clippy::disallowed_methods, reason = "trigger placement part order")]
+    
     let part = pending
         .filter(|ctx| ctx.placement_process == process)
         .map(PendingTriggerContext::placement_part)

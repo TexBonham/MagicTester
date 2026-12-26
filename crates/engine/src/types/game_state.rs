@@ -16600,7 +16600,7 @@ impl GameState {
     /// CR 400.1 as modified by a format's shared-zone axis: the seat whose
     /// container holds every shared-zone card. The lowest `PlayerId`; the seat
     /// set never shrinks, so it is fixed for the life of the game.
-    #[expect(clippy::disallowed_methods, reason = "lowest seat id")]
+    
     pub fn canonical_seat(&self) -> PlayerId {
         self.players
             .iter()
@@ -21983,7 +21983,7 @@ fn validate_restored_entry_hold(state: &GameState) -> Result<(), String> {
 /// reaches, or the action settling). Marks at or below every held row are kept; they cut
 /// completed instructions that hold nothing.
 fn withhold_unestablished_entry_completion(state: &mut GameState) {
-    #[expect(clippy::disallowed_methods, reason = "ledger position order")]
+    
     let Some(first_held_row) = state
         .unsettled_entry_batch_events
         .iter()
@@ -22572,12 +22572,12 @@ fn delayed_install_origins(state: &GameState) -> impl Iterator<Item = DelayedTri
 }
 
 fn normalize_delayed_trigger_allocators(state: &mut GameState) -> Result<(), String> {
-    #[expect(clippy::disallowed_methods, reason = "allocator high-water mark")]
+    
     let max_token = delayed_install_origins(state)
         .map(|origin| origin.token.0)
         .max()
         .unwrap_or(0);
-    #[expect(clippy::disallowed_methods, reason = "allocator high-water mark")]
+    
     let max_instance = delayed_install_origins(state)
         .map(|origin| origin.instance.0)
         .max()
@@ -24357,9 +24357,9 @@ pub(crate) fn validate_trigger_firing_coherence(state: &GameState) -> Result<(),
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "allocator high-water mark")]
+    
     let max_token = roots.keys().map(|(token, _)| *token).max().unwrap_or(0);
-    #[expect(clippy::disallowed_methods, reason = "allocator high-water mark")]
+    
     let max_instance = roots
         .keys()
         .map(|(_, instance)| *instance)
@@ -54326,7 +54326,7 @@ impl GameState {
                     Some(pin) if pin.object_id == *object_id => {
                         retained.insert(pin);
                     }
-                    #[expect(clippy::disallowed_methods, reason = "latest incarnation")]
+                    
                     _ => {
                         if let Some(key) = self
                             .departed_stack_spells

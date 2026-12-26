@@ -3672,7 +3672,7 @@ fn run_damage_batch_phases(
                     None => {}
                 }
             }
-            #[expect(clippy::disallowed_methods, reason = "player order rank")]
+            
             let index = selected_index.or_else(|| {
                 deferred
                     .iter()
@@ -4489,7 +4489,7 @@ fn stage_split_gains_before_result(
         })
     });
     loop {
-        #[expect(clippy::disallowed_methods, reason = "player order rank")]
+        
         let next = results
             .remaining
             .iter()
@@ -5543,7 +5543,7 @@ pub(crate) fn defer_choice_behind_earlier_players(
     }) {
         return false;
     }
-    #[expect(clippy::disallowed_methods, reason = "player order rank")]
+    
     let earliest_outstanding = remaining
         .iter()
         .map(|portion| affected_rank(state, &order, &portion.target))

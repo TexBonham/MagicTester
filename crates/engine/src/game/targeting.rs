@@ -1029,7 +1029,7 @@ pub(crate) fn triggering_spell_for_event<'a>(
     let records = state.departed_stack_spells.get(&object_id);
     let key = match pin {
         Some(pin) => Some(pin.incarnation),
-        #[expect(clippy::disallowed_methods, reason = "latest incarnation")]
+        
         None => records.and_then(|records| records.keys().max().copied()),
     };
     match key.and_then(|key| records.and_then(|records| records.get(&key))) {
@@ -5256,7 +5256,7 @@ impl<'a> TargetingProtectionSource<'a> {
 
         let read_unpinned = || {
             let live = state.targeting_source_object(id);
-            #[expect(clippy::disallowed_methods, reason = "latest incarnation")]
+            
             let name = if live.is_none() {
                 state.lki_by_incarnation.get(&id).and_then(|history| {
                     history
@@ -5692,7 +5692,7 @@ pub(crate) fn extract_explicit_zones(filter: &TargetFilter) -> Vec<Zone> {
 ///
 /// Empty sets are skipped because a continuation can only meaningfully refer to
 /// a set that still has members. Returns `None` when no non-empty set exists.
-#[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+
 pub(crate) fn latest_tracked_set_id(state: &GameState) -> Option<TrackedSetId> {
     state
         .tracked_object_sets

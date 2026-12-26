@@ -1872,7 +1872,7 @@ pub fn resolve_counter_match_for_removal(
 ) -> Option<CounterType> {
     match counter_type {
         crate::types::counter::CounterMatch::OfType(t) => Some(t.clone()),
-        #[expect(clippy::disallowed_methods, reason = "the payer's counter choice")]
+        
         crate::types::counter::CounterMatch::Any => state
             .objects
             .get(&object_id)?
@@ -2584,7 +2584,7 @@ pub fn resolve_add_all(
     // affected no objects).
     let target_filter =
         match crate::game::effects::resolved_object_filter(state, ability, &target_filter) {
-            #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+            
             TargetFilter::TrackedSet {
                 id: crate::types::identifiers::TrackedSetId(0),
             } => state
@@ -2601,7 +2601,7 @@ pub fn resolve_add_all(
                 .unwrap_or(TargetFilter::TrackedSet {
                     id: crate::types::identifiers::TrackedSetId(0),
                 }),
-            #[expect(clippy::disallowed_methods, reason = "latest tracked set id")]
+            
             TargetFilter::TrackedSetFiltered {
                 id: crate::types::identifiers::TrackedSetId(0),
                 filter,

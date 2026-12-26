@@ -40180,7 +40180,7 @@ fn spell_event_incarnation(state: &GameState, id: ObjectId) -> Option<ObjectInca
     if let Some(object) = state.objects.get(&id).filter(|o| o.zone == Zone::Stack) {
         return Some(ObjectIncarnationRef::from_object(object));
     }
-    #[expect(clippy::disallowed_methods, reason = "latest incarnation")]
+    
     let latest = state
         .lki_by_incarnation
         .get(&id)

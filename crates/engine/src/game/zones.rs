@@ -1248,7 +1248,7 @@ fn install_zone_timestamps(
     if let Some(entry) = timestamps.entry {
         state.adopt_replayed_timestamp(entry);
     }
-    #[expect(clippy::disallowed_methods, reason = "timestamp order")]
+    
     let last = rows.iter().map(|row| row.timestamp).max();
     if let Some(last) = last {
         state.adopt_replayed_timestamp(last);

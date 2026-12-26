@@ -1,5 +1,5 @@
 // AI search scores answer no game rule's greatest or least.
-#![allow(clippy::disallowed_methods)]
+
 
 mod candidates;
 mod combat_withdrawal;
