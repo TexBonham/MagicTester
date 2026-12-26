@@ -1,0 +1,115 @@
+name: Solo package trial
+
+# Only on the branch check/bots-package: the package's browser test on this commit's app, with the Windows program, the
+# engine and the card data of an earlier Solo build. Never merged.
+on:
+  push:
+    branches: [check/bots-package]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: solo-package-trial
+  cancel-in-progress: true
+
+env:
+  FROM_RUN: "51939106565"
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: solo-wasm-*
+          merge-multiple: true
+          path: client/src/wasm
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-cards
+          path: client/public
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - name: Build the app
+        env:
+          WASM_PREBUILT: "1"
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          cards=(client/public/card-data-????????????????.json)
+          export CARD_DATA_URL="/$(basename "${cards[0]}")"
+          ./scripts/annotate_failure.py "App build" ./scripts/build-selfhost-web.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: solo-web-trial
+          path: client/dist
+          retention-days: 3
+
+  try:
+    needs: web
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PACKAGE: phase solo windows
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-web-trial
+          path: ${{ env.PACKAGE }}/app
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: solo-windows
+          path: ${{ env.PACKAGE }}
+          run-id: ${{ env.FROM_RUN }}
+          github-token: ${{ github.token }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install the browser and what drives it
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --only-shell chromium
+        working-directory: client
+
+      # The only place where the recordings of the Windows program meet the engine of the browser.
+      - name: Let a bot play in it, and watch the games
+        env:
+          SOLO_PACKAGE: ${{ github.workspace }}/${{ env.PACKAGE }}
+          SOLO_APP_CARDS: "1"
+          SOLO_APP_BUILD: ${{ github.sha }}
+        run: pnpm test:e2e --config playwright.package.config.ts
+        working-directory: client
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # Also after a success: it holds pictures of the results and of a watched game.
+        if: ${{ !cancelled() }}
+        with:
+          name: solo-package-test
+          path: client/test-results
+          if-no-files-found: ignore
+          retention-days: 3
+
