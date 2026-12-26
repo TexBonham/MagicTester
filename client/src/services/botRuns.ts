@@ -223,7 +223,9 @@ export type ReplayAnswer =
   /** The run has no game with this number, or none that was finished. */
   | { type: "NoSuchGame" }
   /** The run was made by another build of the program, which may play the game differently. */
-  | { type: "OtherBuild" };
+  | { type: "OtherBuild" }
+  /** The browser has stopped waiting, and the program is still playing the game. */
+  | { type: "TooLong" };
 
 /** The program that serves the app says nothing. */
 export class NoAnswerError extends Error {
@@ -249,9 +251,9 @@ export class RunRefusedError extends Error {
   }
 }
 
-/** How long an answer may take: what the program has at hand, and what it may have to read the cards or play a game for. */
+/** How long an answer may take: what the program has at hand, and a start, for which it may have to read the cards. */
 const AT_HAND_MS = 15_000;
-const WITH_WORK_MS = 120_000;
+const START_MS = 120_000;
 
 interface Answer {
   response: Response;
@@ -268,12 +270,13 @@ function failure(answer: Answer): Error {
 interface Question {
   method?: "GET" | "POST" | "DELETE";
   body?: unknown;
-  limitMs?: number;
+  /** Null: as long as the browser waits. */
+  limitMs?: number | null;
 }
 
 async function ask(path: string, { method = "GET", body, limitMs = AT_HAND_MS }: Question = {}): Promise<Answer> {
   const patience = new AbortController();
-  const timer = setTimeout(() => patience.abort(), limitMs);
+  const timer = limitMs === null ? undefined : setTimeout(() => patience.abort(), limitMs);
   try {
     const response = await fetch(`${BOTS_URL}${path}`, {
       method,
@@ -344,7 +347,7 @@ const REFUSALS = [
 ] as const satisfies readonly RunRefusal["type"][];
 
 export async function startRun(settings: RunSettings): Promise<StartOutcome> {
-  const answer = await ask("/runs", { method: "POST", body: settings, limitMs: WITH_WORK_MS });
+  const answer = await ask("/runs", { method: "POST", body: settings, limitMs: START_MS });
   if (answer.response.ok) return { type: "Started", run: read(answer) };
   const reason = readRefusal<RunRefusal>(answer, REFUSALS);
   if (!reason) throw failure(answer);
@@ -368,9 +371,31 @@ export async function deleteRun(id: string): Promise<void> {
   if (!answer.response.ok && answer.response.status !== 404) throw failure(answer);
 }
 
-/** Has the program play game `number` of the run again. */
-export async function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
-  const answer = await ask(`${runPath(id)}/games/${number}/replay`, { limitMs: WITH_WORK_MS });
+/** The games that the program is playing again for this page. */
+const replaying = new Map<string, Promise<ReplayAnswer>>();
+
+/**
+ * Has the program play game `number` of the run again. That can take long, and nothing stops the program once it has
+ * begun, so whoever asks for the same game meanwhile gets the same answer.
+ */
+export function loadReplay(id: string, number: number): Promise<ReplayAnswer> {
+  const path = `${runPath(id)}/games/${number}/replay`;
+  const begun = replaying.get(path);
+  if (begun) return begun;
+  const replay = askForReplay(path).finally(() => replaying.delete(path));
+  replaying.set(path, replay);
+  return replay;
+}
+
+async function askForReplay(path: string): Promise<ReplayAnswer> {
+  let answer: Answer;
+  try {
+    answer = await ask(path, { limitMs: null });
+  } catch (error) {
+    // Some browsers break off a question after five minutes. That looks like a closed window, but there the program is gone.
+    if (await fetchBotLab()) return { type: "TooLong" };
+    throw error;
+  }
   if (answer.response.ok) {
     // `record`, how the game went this time, comes too, but nothing here shows it.
     const { replay, log, turn_starts, matches } = read<{

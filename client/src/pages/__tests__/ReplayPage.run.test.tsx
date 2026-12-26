@@ -54,6 +54,7 @@ function openPage(state?: object) {
   render(
     <MemoryRouter initialEntries={[{ pathname: "/replay", search: "?run=1-1&game=12", state }]}>
       <AddressProbe />
+      <Link to="/replay?run=1-1&game=12" role="button">Same game</Link>
       <Link to="/replay?run=1-1&game=13" role="button">Next game</Link>
       <Routes>
         <Route path="/replay" element={<ReplayPage />} />
@@ -79,6 +80,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   restoreWindow();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -180,11 +182,13 @@ it("asks for another game when the address changes, and forgets why the first on
   lab.replay = { status: 409, body: { type: "OtherBuild" } };
   openPage();
   await screen.findByRole("alert");
-  lab.silent = true;
+  const { answer } = lab.holdReplay();
   await userEvent.click(screen.getByRole("button", { name: "Next game" }));
 
   expect(await screen.findByText(/^The bot plays game 13 again/)).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
+  answer();
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
 it("shows life totals and the hand on the classic board", async () => {
@@ -222,6 +226,39 @@ it("says when the window is closed, and tries again when asked", async () => {
   lab.closed = false;
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(screen.getByTestId("table-view")).toBeInTheDocument());
+});
+
+it("keeps waiting for a game that takes long, without a word about the window, and asks for it only once", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const { answer } = lab.holdReplay();
+  openPage();
+  await act(() => vi.advanceTimersByTimeAsync(59_000));
+  expect(screen.getByRole("status")).toHaveTextContent("The bot plays game 12 again.");
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "This game takes longer than usual. The bot is still playing. You can wait or go back to the results.",
+  );
+  await act(() => vi.advanceTimersByTimeAsync(600_000));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Back to the results" }));
+  await user.click(screen.getByRole("button", { name: "Same game" }));
+  expect(screen.getByRole("status")).toHaveTextContent("The bot plays game 12 again.");
+  vi.useRealTimers();
+  answer();
+  expect(await screen.findByTestId("table-view")).toBeInTheDocument();
+  expect(lab.requests).toEqual(["GET /solo/bots/runs/1-1/games/12/replay"]);
+});
+
+it("says so when a game takes too long for the browser, and doesn't start it a second time", async () => {
+  const { breakOff } = lab.holdReplay();
+  openPage();
+  breakOff();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This game takes too long to play again.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
 it("asks no program and shows no log for a file that the player chooses", async () => {

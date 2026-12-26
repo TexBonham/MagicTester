@@ -10,6 +10,8 @@
     "log": "Log",
     "game": "Game {{number}}",
     "playingAgain": "The bot plays game {{number}} again. This can take a moment.",
+    "takesLong": "This game takes longer than usual. The bot is still playing. You can wait or go back to the results.",
+    "tooLong": "This game takes too long to play again.",
     "playFailed": "The game couldn't be played again.",
     "otherBuild": "This game was played by another version of the program, so it can't be watched.",
     "noSuchGame": "This run has no finished game {{number}}.",

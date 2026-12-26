@@ -119,6 +119,7 @@ export class FakeBotLab {
   readonly comparisons = new Map<string, RunComparison>();
   /** What the program answers when it is asked for a game to watch. */
   replay: { status: number; body: unknown } = { status: 200, body: { replay: {}, log: [], turn_starts: [], matches: "Same" } };
+  private playing: Promise<void> | null = null;
   /** The first start has to wait for the cards: the run is listed, and its start isn't answered until `cardsRead`. */
   private cards: { read: Promise<void>; done: () => void } | null = null;
   /** Answers the next start in place of a new run. */
@@ -127,6 +128,16 @@ export class FakeBotLab {
   readonly requests: string[] = [];
   /** The settings of every start that was asked for. */
   readonly starts: RunSettings[] = [];
+
+  /** The program is at the replay from now on, until it answers or the browser has waited long enough. */
+  holdReplay(): { answer: () => void; breakOff: () => void } {
+    let [answer, breakOff] = [() => {}, () => {}];
+    this.playing = new Promise((resolve, reject) => {
+      answer = resolve;
+      breakOff = () => reject(new TypeError("Failed to fetch"));
+    });
+    return { answer, breakOff };
+  }
 
   holdCards(): void {
     let done = () => {};
@@ -174,7 +185,10 @@ export class FakeBotLab {
       return new Response(null, { status: 204 });
     }
     if (isUnreadable(run)) return CANT_READ();
-    if (action?.endsWith("/replay")) return json(this.replay.body, this.replay.status);
+    if (action?.endsWith("/replay")) {
+      await this.playing;
+      return json(this.replay.body, this.replay.status);
+    }
     if (action) {
       if (this.playedElsewhere) return json({ type: "StillRunning" }, 409);
       if (isGoing(run)) this.change(run.id, { state: "Stopped", seconds_left: null });

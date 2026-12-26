@@ -10,6 +10,8 @@
     "log": "Protokoll",
     "game": "Partie {{number}}",
     "playingAgain": "Der Bot spielt Partie {{number}} noch einmal. Das kann einen Moment dauern.",
+    "takesLong": "Diese Partie dauert länger als sonst. Der Bot spielt noch. Du kannst warten oder zu den Ergebnissen zurückgehen.",
+    "tooLong": "Es dauert zu lange, diese Partie noch einmal zu spielen.",
     "playFailed": "Die Partie konnte nicht noch einmal gespielt werden.",
     "otherBuild": "Diese Partie wurde mit einer anderen Version des Programms gespielt und kann deshalb nicht angesehen werden.",
     "noSuchGame": "Dieser Testlauf hat keine beendete Partie {{number}}.",

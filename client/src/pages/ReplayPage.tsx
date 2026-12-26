@@ -47,7 +47,7 @@ export function ReplayPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const watched = useWatchedGame();
-  const { failure, matches, tryAgain } = useRunReplay(watched);
+  const { failure, takesLong, matches, tryAgain } = useRunReplay(watched);
   useAudioContext("menu");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -103,7 +103,7 @@ export function ReplayPage() {
   const tableFits = useTableFits();
 
   if (watched && !isLoaded) {
-    return <WatchedGameLoading game={watched} failure={failure} onTryAgain={tryAgain} onBack={handleBack} />;
+    return <WatchedGameLoading game={watched} failure={failure} takesLong={takesLong} onTryAgain={tryAgain} onBack={handleBack} />;
   }
 
   if (!isLoaded) {
@@ -227,22 +227,23 @@ function useWatchedGame(): WatchedGame | null {
   return run !== null && Number.isInteger(number) && number > 0 ? { run, number } : null;
 }
 
-/** The other reasons stay what they are, however often the player tries. */
-const MAY_CHANGE: ReadonlySet<WatchFailure> = new Set(["closed", "silent", "failed"]);
+/** The other reasons stay what they are, however often the player tries, or the program is still at it. */
+const MAY_CHANGE: ReadonlySet<WatchFailure> = new Set(["closed", "failed"]);
 
 interface WatchedGameLoadingProps {
   game: WatchedGame;
   failure: WatchFailure | null;
+  takesLong: boolean;
   onTryAgain: () => void;
   onBack: () => void;
 }
 
 /** While the program plays the game again, or when it can't. */
-function WatchedGameLoading({ game, failure, onTryAgain, onBack }: WatchedGameLoadingProps) {
+function WatchedGameLoading({ game, failure, takesLong, onTryAgain, onBack }: WatchedGameLoadingProps) {
   const { t } = useTranslation(["replay", "game"]);
   const reason = {
     closed: t("game:bots.closed"),
-    silent: t("game:bots.silent"),
+    tooLong: t("viewer.tooLong"),
     otherBuild: t("viewer.otherBuild"),
     noSuchGame: t("viewer.noSuchGame", { number: game.number }),
     unreadable: t("game:bots.cantRead"),
@@ -254,7 +255,11 @@ function WatchedGameLoading({ game, failure, onTryAgain, onBack }: WatchedGameLo
       <MenuPanel className="relative z-10 flex w-full max-w-md flex-col gap-4">
         <h1 className="text-xl font-semibold text-white">{t("viewer.game", { number: game.number })}</h1>
         {failure === null
-          ? <p role="status" className="text-sm text-slate-200">{t("viewer.playingAgain", { number: game.number })}</p>
+          ? (
+            <p role="status" className="text-sm text-slate-200">
+              {takesLong ? t("viewer.takesLong") : t("viewer.playingAgain", { number: game.number })}
+            </p>
+          )
           : <p role="alert" className="text-sm text-amber-200">{reason[failure]}</p>}
         <div className="flex flex-wrap gap-2">
           {failure !== null && MAY_CHANGE.has(failure) && (
