@@ -104,7 +104,7 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnRecord {
     pub land: LandDrop,
-    /// What its untapped sources could still have made when the turn ended.
+    /// What its untapped sources could still have made when the turn ended, doublers included.
     pub mana_unused: u32,
 }
 
@@ -139,14 +139,15 @@ pub enum Fate {
     Played {
         turn: u32,
     },
-    /// In hand at the end of the game, after at least one own turn that ended with it
-    /// there. A card that only came in the last turn isn't stuck.
+    /// In hand at the end of the game, or thrown away because the hand was too full. A card
+    /// that only came in the last turn isn't stuck.
     Stuck {
-        /// The reason that held on most of those turns, the later one if two held on as many.
+        /// The reason that held on most of its turns, the later one if two held on as many.
         why: StuckReason,
+        /// How many own turns ended with it unplayed.
         turns: u32,
     },
-    /// Discarded or put elsewhere, or it came too late to be played.
+    /// Discarded for an effect or a cost, or put elsewhere, or it came too late to be played.
     Other,
 }
 

@@ -8,38 +8,54 @@ use crate::types::player::PlayerId;
 
 use super::casting;
 
-/// Why a card in hand isn't being played right now, asked while its owner has
-/// priority in their own main phase with an empty stack.
+/// Why a card in hand isn't being cast right now, asked while its owner has
+/// priority in their own main phase with an empty stack. Whether a card can be
+/// played as a land is a question for [`casting::can_play_land_now`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandCardStatus {
-    /// It can be cast or, if it has a land face, played as a land.
+    /// It can be cast, an X of its cost being 1 or more.
     Playable,
     /// Only the mana is missing.
     CannotPay,
     /// No amount of mana would help: it has nothing to target, another of its costs
-    /// can't be paid, or the turn's land is already played.
+    /// can't be paid, or it is a land.
     NoLegalUse,
 }
 
 /// More mana of each type than any cost asks for.
 const PLENTY: usize = 30;
 
-/// Asks the rules for casting spells and playing lands, and asks them once more for
-/// a player with [`PLENTY`] of mana to learn whether it was only the mana.
+/// Asks the rules for casting spells, and asks them once more for a player with
+/// [`PLENTY`] of mana to learn whether it was only the mana.
 pub fn hand_card_status(
     state: &GameState,
     player: PlayerId,
     object_id: ObjectId,
 ) -> HandCardStatus {
-    if casting::can_cast_object_now(state, player, object_id)
-        || casting::can_play_land_now(state, player, object_id)
-    {
+    if can_cast_from_hand(state, player, object_id) {
         HandCardStatus::Playable
-    } else if casting::can_cast_object_now(&with_plenty_of_mana(state, player), player, object_id) {
+    } else if can_cast_from_hand(&with_plenty_of_mana(state, player), player, object_id) {
         HandCardStatus::CannotPay
     } else {
         HandCardStatus::NoLegalUse
     }
+}
+
+/// Whether the card can be cast for some effect. With an X of 0, which the rules allow
+/// as well, a spell does next to nothing.
+pub fn can_cast_from_hand(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
+    let has_x = state
+        .objects
+        .get(&object_id)
+        .is_some_and(|object| object.mana_cost.has_x());
+    if !has_x {
+        return casting::can_cast_object_now(state, player, object_id);
+    }
+    let mut with_x_of_one = state.clone();
+    if let Some(object) = with_x_of_one.objects.get_mut(&object_id) {
+        object.mana_cost.concretize_x(1);
+    }
+    casting::can_cast_object_now(&with_x_of_one, player, object_id)
 }
 
 fn with_plenty_of_mana(state: &GameState, player: PlayerId) -> GameState {

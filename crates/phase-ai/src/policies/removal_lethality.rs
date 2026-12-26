@@ -56,10 +56,9 @@ use engine::types::ability::{
     TypedFilter,
 };
 use engine::types::card_type::CoreType;
-use engine::types::game_state::{DistributionUnit, GameState, WaitingFor};
+use engine::types::game_state::{DistributionUnit, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::player::PlayerId;
 
 use super::context::{PolicyContext, PolicySweep};
 use super::effect_classify::{
@@ -877,16 +876,6 @@ fn mass_effect_has_opposing_population(
     source: &GameObject,
     target: &TargetFilter,
 ) -> Option<bool> {
-    has_opposing_population(ctx.state, ctx.ai_player, source, target)
-}
-
-/// [`mass_effect_has_opposing_population`] for a caller without a decision to make.
-pub(crate) fn has_opposing_population(
-    state: &GameState,
-    player: PlayerId,
-    source: &GameObject,
-    target: &TargetFilter,
-) -> Option<bool> {
     // Mirror destroy.rs `resolve_all`'s `None` -> default creature population.
     let default_population = TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature));
     let effective = if matches!(target, TargetFilter::None) {
@@ -907,13 +896,13 @@ pub(crate) fn has_opposing_population(
         return None;
     }
     let filter_ctx = FilterContext::from_source_with_controller(source.id, source.controller);
-    Some(state.battlefield.iter().any(|&id| {
-        let Some(obj) = state.objects.get(&id) else {
+    Some(ctx.state.battlefield.iter().any(|&id| {
+        let Some(obj) = ctx.state.objects.get(&id) else {
             return false;
         };
-        is_opponent(state, player, obj.controller)
+        is_opponent(ctx.state, ctx.ai_player, obj.controller)
             && !obj.has_keyword(&Keyword::Indestructible)
-            && matches_target_filter(state, id, effective, &filter_ctx)
+            && matches_target_filter(ctx.state, id, effective, &filter_ctx)
     }))
 }
 

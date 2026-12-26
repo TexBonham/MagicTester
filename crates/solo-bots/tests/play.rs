@@ -27,15 +27,19 @@ use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
 use phase_ai::auto_play::AiActionResult;
 use solo_bots::play::{GameTable, ACTION_CAP};
-use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT};
+use solo_bots::report::{
+    DeckCards, Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT,
+};
 
 const HOUND: &str = "Isamaru, Hound of Konda";
-const CARDS: [&str; 5] = [
+const CARDS: [&str; 7] = [
     HOUND,
     "Savannah Lions",
     "Serra Angel",
     "Wrath of God",
     "Plains",
+    "Branchloft Pathway",
+    "Boulderloft Pathway",
 ];
 
 fn cards() -> &'static Cards {
@@ -461,6 +465,40 @@ fn a_cancelled_game_goes_no_further() {
 
     assert_eq!(table.play(&settings, 3, &cancel), None);
     assert_eq!(table.play(&settings, 3, &AtomicBool::new(false)), ordinary);
+}
+
+#[test]
+fn a_deck_is_known_by_the_names_of_its_front_faces() {
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let player = PlayerDeckList {
+        commander: names(&["isamaru, hound of konda"]),
+        main_deck: names(&[
+            "Plains",
+            "Boulderloft Pathway",
+            "Branchloft Pathway // Boulderloft Pathway",
+            "Plains",
+            "Branchloft Pathway",
+            "Not a card",
+        ]),
+        companion: names(&["Serra Angel"]),
+        ..Default::default()
+    };
+    assert_eq!(
+        cards().table.deck_cards(&settings(player, [lands(60)])),
+        DeckCards {
+            commanders: names(&[HOUND]),
+            cards: names(&[
+                "Branchloft Pathway",
+                "Branchloft Pathway",
+                "Branchloft Pathway",
+                HOUND,
+                "Not a card",
+                "Plains",
+                "Plains",
+                "Serra Angel",
+            ]),
+        }
+    );
 }
 
 #[test]

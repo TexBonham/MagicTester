@@ -207,7 +207,8 @@ fn main_reason(reasons: &BTreeSet<LossReason>, card: Option<&String>) -> Option<
 fn damage(games: &[&GameRecord]) -> Vec<CardDamage> {
     let mut totals: BTreeMap<&String, u32> = BTreeMap::new();
     for (card, amount) in games.iter().flat_map(|game| &game.damage) {
-        *totals.entry(card).or_default() += amount;
+        let total = totals.entry(card).or_default();
+        *total = total.saturating_add(*amount);
     }
     let mut damage: Vec<CardDamage> = totals
         .into_iter()
@@ -262,12 +263,12 @@ fn turns(games: &[&GameRecord]) -> Vec<TurnSummary> {
                 .collect();
             let without =
                 |of: fn(LandDrop) -> bool| turns.iter().filter(|turn| of(turn.land)).count() as u32;
-            let unused: u32 = turns.iter().map(|turn| turn.mana_unused).sum();
+            let unused: u64 = turns.iter().map(|turn| u64::from(turn.mana_unused)).sum();
             TurnSummary {
                 games: turns.len() as u32,
                 no_land_played: without(|land| land != LandDrop::Played),
                 no_land_in_hand: without(|land| land == LandDrop::NoLandInHand),
-                mana_unused: f64::from(unused) / turns.len() as f64,
+                mana_unused: unused as f64 / turns.len() as f64,
             }
         })
         .collect()
