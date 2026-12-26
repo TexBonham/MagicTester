@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{GameRecord, RunSettings};
-use solo_bots::summary::summarize;
 use time::OffsetDateTime;
 
-use super::{counted, locked, ListedRun, Refusal, RunHeader, RunState, UnreadableState};
+use super::{
+    count, counted, locked, typical_win, ListedRun, Refusal, RunHeader, RunState, UnreadableState,
+};
 
 /// Of `run.json` and `games.jsonl` together. It goes up with every change that
 /// makes a version of the program misread the files of another.
@@ -28,7 +29,7 @@ const LOCK_FILE: &str = "lock";
 
 /// Names a run and its folder: digits and dashes only, so it can't lead out of
 /// the folder of the runs.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct RunId(String);
 
@@ -135,6 +136,8 @@ pub struct Store {
     folder: PathBuf,
     /// Held while the files of a run that has ended are changed.
     changing: Mutex<()>,
+    /// The ended runs whose games were read once. They don't change any more.
+    readable: Mutex<HashSet<RunId>>,
 }
 
 impl Store {
@@ -142,6 +145,7 @@ impl Store {
         Self {
             folder,
             changing: Mutex::new(()),
+            readable: Mutex::new(HashSet::new()),
         }
     }
 
@@ -208,12 +212,14 @@ impl Store {
         ids.sort_unstable_by(|a, b| b.cmp(a));
         let listed = |id: RunId| match self.run(&id) {
             Ok(run) => Some(ListedRun::Readable(run.header)),
-            Err(Refusal::NotFound) => None,
-            Err(_) => Some(ListedRun::Unreadable {
+            Err(Refusal::Unreadable) => Some(ListedRun::Unreadable {
                 started: id.started()?,
                 id,
                 state: UnreadableState::Unreadable,
             }),
+            // It was deleted, or something holds its files just now: the next
+            // list has it again.
+            Err(_) => None,
         };
         Ok(ids.into_iter().filter_map(listed).collect())
     }
@@ -240,6 +246,11 @@ impl Store {
                 // If it can't be kept, it is worked out again the next time.
                 let _ = self.save(&run);
             }
+        }
+        // A header mustn't promise games that nobody can read.
+        if !run.header.state.goes_on() && !locked(&self.readable).contains(id) {
+            self.games(id)?;
+            locked(&self.readable).insert(id.clone());
         }
         Ok(run)
     }
@@ -269,10 +280,9 @@ impl Store {
 
     fn count_games(&self, run: &mut StoredRun) -> Result<(), Refusal> {
         let games = self.games(&run.header.id)?;
-        let summary = summarize(&games);
-        run.header.finished = summary.games;
-        run.header.counted = counted(&summary);
-        run.header.typical_win = summary.typical_win;
+        run.header.finished = count(games.len());
+        run.header.counted = counted(&games);
+        run.header.typical_win = typical_win(&games);
         // `run.json` was written at the start and the other file after each game.
         let folder = self.folder_of(&run.header.id);
         let written = |file| fs::metadata(folder.join(file)).and_then(|file| file.modified());
@@ -284,18 +294,22 @@ impl Store {
 
     /// The finished games of a run, in the order they ended. When the program is
     /// killed while it writes one, that line is cut off and the game doesn't count.
+    /// It is the last one then: any other was written as a whole.
     pub fn games(&self, id: &RunId) -> Result<Vec<GameRecord>, Refusal> {
         self.stored(id)?;
         let lines = match found(fs::read(self.folder_of(id).join(GAMES_FILE))) {
             Err(Refusal::NotFound) => return Err(Refusal::Unreadable),
             lines => lines?,
         };
+        let mut lines = lines.split(|byte| *byte == b'\n');
+        let last = lines.next_back().unwrap_or_default();
+        let read = |line| serde_json::from_slice::<GameRecord>(line);
+        let whole: Result<Vec<GameRecord>, _> = lines.map(read).collect();
+        let mut games = whole.map_err(|_| Refusal::Unreadable)?;
+        games.extend(read(last));
         let mut numbers = HashSet::new();
-        Ok(lines
-            .split(|byte| *byte == b'\n')
-            .filter_map(|line| serde_json::from_slice::<GameRecord>(line).ok())
-            .filter(|game| numbers.insert(game.number))
-            .collect())
+        games.retain(|game| numbers.insert(game.number));
+        Ok(games)
     }
 
     /// Without its `run.json` it is no run any more, even if something else stays.

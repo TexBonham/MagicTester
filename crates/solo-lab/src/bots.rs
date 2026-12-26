@@ -355,11 +355,11 @@ impl Bots {
 
     pub fn results(&self, id: &RunId) -> Result<RunResults, Refusal> {
         if let Some(run) = self.latest().filter(|run| run.id == *id) {
-            return Ok(run.results());
+            return run.results();
         }
         let header = self.store.run(id)?.header;
         let games = self.store.games(id)?;
-        Ok(RunResults::new(header, summarize(&games), &games))
+        Ok(RunResults::new(header, statistics(&games)?, &games))
     }
 
     /// Ends the run with the games that are finished. One that has ended stays as it is.
@@ -596,7 +596,7 @@ impl Run {
         progress.stored.header = RunHeader {
             state,
             seconds_left: None,
-            ..progress.header(&summarize(&progress.games))
+            ..progress.header(typical_win(&progress.games))
         };
         self.ended.store(true, Ordering::Relaxed);
         let kept = match progress.playing {
@@ -615,30 +615,31 @@ impl Run {
     fn header(&self) -> RunHeader {
         let progress = locked(&self.progress);
         match progress.playing {
-            Some(_) => progress.header(&summarize(&progress.games)),
+            Some(_) => progress.header(typical_win(&progress.games)),
             None => progress.stored.header.clone(),
         }
     }
 
-    fn results(&self) -> RunResults {
+    fn results(&self) -> Result<RunResults, Refusal> {
         let progress = locked(&self.progress);
-        let summary = summarize(&progress.games);
-        RunResults::new(progress.header(&summary), summary, &progress.games)
+        let summary = statistics(&progress.games)?;
+        let header = progress.header(summary.typical_win);
+        Ok(RunResults::new(header, summary, &progress.games))
     }
 }
 
 impl Progress {
-    fn header(&self, summary: &RunSummary) -> RunHeader {
+    fn header(&self, typical_win: Option<u32>) -> RunHeader {
         let header = self.stored.header.clone();
         let Some(playing) = &self.playing else {
             return header;
         };
         let time = playing.since.elapsed();
         RunHeader {
-            counted: counted(summary),
+            counted: counted(&self.games),
             seconds: time.as_secs(),
             seconds_left: seconds_left(time, header.finished, header.games),
-            typical_win: summary.typical_win,
+            typical_win,
             ..header
         }
     }
@@ -651,12 +652,30 @@ fn tell(message: String) {
     let _ = thread::Builder::new().spawn(move || eprintln!("{message}"));
 }
 
+/// What `solo_bots` works out of the games. A mistake there may cost the results
+/// of a run, but not its end nor its place in the list.
+fn statistics(games: &[GameRecord]) -> Result<RunSummary, Refusal> {
+    catch_unwind(|| summarize(games)).map_err(|panic| Refusal::Failed {
+        reason: words_of(&*panic),
+    })
+}
+
+fn typical_win(games: &[GameRecord]) -> Option<u32> {
+    statistics(games).ok()?.typical_win
+}
+
 /// The games that the statistics are about.
-fn counted(summary: &RunSummary) -> u32 {
-    let without_an_end = summary.stalled.len() + summary.crashed.len();
-    summary
-        .games
-        .saturating_sub(u32::try_from(without_an_end).unwrap_or(u32::MAX))
+fn counted(games: &[GameRecord]) -> u32 {
+    let counts = |game: &&GameRecord| match game.ending {
+        Ending::Won { .. } | Ending::LostToOwnCards { .. } | Ending::TurnLimit => true,
+        Ending::Stalled { .. } | Ending::Crashed { .. } => false,
+    };
+    count(games.iter().filter(counts).count())
+}
+
+/// A run has at most [`MAX_GAMES`].
+fn count(games: usize) -> u32 {
+    u32::try_from(games).unwrap_or(u32::MAX)
 }
 
 /// If the other games take as long as those that are finished.

@@ -27,7 +27,7 @@ ADDRESS = "http://localhost:5180"
 # A program that Windows has never seen is scanned before it runs.
 PATIENCE = 90
 RUNS = "/solo/bots/runs"
-GAMES = 6
+GAMES = 12
 # A bot game takes from half a second to a minute.
 GAMES_PATIENCE = 600
 
@@ -122,16 +122,19 @@ def try_bot_games(package: Path) -> None:
     kept = Path(os.environ["LOCALAPPDATA"], "MTG Solo Simulator", "bot-runs", run["id"])
     expect((kept / "run.json").is_file(), f"There is no run in {kept}")
     path = f"{RUNS}/{run['id']}"
-    end = time.monotonic() + GAMES_PATIENCE
+    began = time.monotonic()
+    end = began + GAMES_PATIENCE
     while (results := json.loads(get(path)))["header"]["state"] in ("LoadingCards", "Running"):
         expect(time.monotonic() < end, f"The games take too long: {results['header']}")
-        time.sleep(1)
+        time.sleep(0.1)
+    took = time.monotonic() - began
     header, summary = results["header"], results["summary"]
     expect(header["state"] == "Done" and header["finished"] == GAMES, f"The run ended as {header}")
     expect(summary["games"] == GAMES and not summary["crashed"], f"Its results are {summary}")
     threads = json.loads(get("/solo/bots"))["threads"]
-    print(f"{GAMES} games in {header['seconds']} seconds on {threads} threads: {results['games']}")
-    print(f"That is {header['seconds'] * min(threads, GAMES) / GAMES:.1f} seconds for a game on one thread")
+    endings = ", ".join(f"{game['ending']['type']} {game['ending'].get('turn', '')}".strip() for game in results["games"])
+    print(f"{GAMES} games in {took:.1f} seconds on {threads} threads: {endings}")
+    print(f"That is {took * min(threads, GAMES) / GAMES:.1f} seconds for a game on one thread")
 
     recording = json.loads(get(f"{path}/games/1/replay"))
     actions, log = recording["replay"]["actions"], recording["log"]
