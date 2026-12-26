@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const useOpened = (ids: readonly string[]) => useRunResults(ids, useBotRuns());
+const useOpened = (ids: readonly string[]) => useRunResults(ids, useBotRuns()).results;
 
 it("reads the results also when the player looks at another tab before they are there", async () => {
   const header = runHeader();

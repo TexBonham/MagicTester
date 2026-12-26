@@ -111,9 +111,12 @@ export interface CardDamage {
 
 export type StuckReason = "TooExpensive" | "NothingToAnswer" | "NotPlayable" | "HeldByBot";
 
+export type CardKind = "Land" | "Spell";
+
 /** Counts copies, not games. */
 export interface CardSummary {
   card: string;
+  kind: CardKind;
   seen: number;
   played: number;
   stuck: Partial<Record<StuckReason, number>>;
@@ -155,12 +158,35 @@ export interface RunResults {
   games: RunGame[];
 }
 
+/** What the second of two runs has otherwise than the first. */
+export interface RunChange {
+  /** The cards that only the second deck has, and those that only the first one has; a card once for each copy. */
+  cards_in: string[];
+  cards_out: string[];
+  /** `Added`: the second run has the events of the first and more; `Removed`: the other way round. */
+  events: "Same" | "Added" | "Removed" | "Other";
+  opponents: "Same" | "Different";
+}
+
+/** Whether a difference is more than chance. */
+export type Clarity = "Clear" | "NotClear";
+
 /** Two runs, by the games they share: the second minus the first. */
 export interface RunComparison {
   games: number;
+  /** A game without a win counts as won in the turn after the limit. */
   turns: Estimate;
+  turns_difference: Clarity;
   /** Percent of the games won within the limit. */
   won: Estimate;
+  won_difference: Clarity;
+  change: RunChange;
+}
+
+/** Whether the runs differ only in their events, so that the difference in turns comes from these. */
+export function onlyEventsChanged({ change }: RunComparison, events: RunChange["events"]): boolean {
+  return change.events === events && change.opponents === "Same"
+    && change.cards_in.length === 0 && change.cards_out.length === 0;
 }
 
 /** A game to watch. */

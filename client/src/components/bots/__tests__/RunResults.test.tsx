@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { RunComparison, RunResults as Results, RunSummary } from "../../../services/botRuns";
-import { SUMMARY, runGames, runHeader, runResults } from "../../../test/helpers/fakeBotLab";
+import type { RunChange, RunComparison, RunResults as Results, RunSummary } from "../../../services/botRuns";
+import { SUMMARY, runComparison, runGames, runHeader, runResults } from "../../../test/helpers/fakeBotLab";
 import { RunResults } from "../RunResults";
 
 afterEach(cleanup);
@@ -17,7 +17,7 @@ const WIPED = runResults(runHeader({ ...HUNDRED, id: "1-2", typical_win: 13, eve
   won_by_turn: SUMMARY.won_by_turn.map((won) => Math.max(0, won - 2)),
   ways: [{ reason: "LifeTotal", card: null, games: 95 }],
 });
-const COSTS: RunComparison = { games: 100, turns: { value: 1.71, margin: 0.66 }, won: { value: -2, margin: 3 } };
+const COSTS = runComparison();
 
 function show(runs: Results[], comparison: RunComparison | null = null, build = PLAIN.header.build) {
   const view = (shown: Results[]) => (
@@ -47,8 +47,8 @@ describe("RunResults — the numbers of one run", () => {
   it("shows the typical win, the games won and those lost to its own cards", () => {
     show([PLAIN]);
 
-    expect(tile("Typical win")).toHaveTextContent("Turn 11");
-    expect(tile("Typical win")).toHaveTextContent("Average: turn 11.6, give or take 0.5");
+    // The average takes a game without a win as turn 21, so it is no turn that a player could name.
+    expect(tile("Typical win")).toHaveTextContent(/^Typical winTurn 11$/);
     expect(tile("Won by turn 20")).toHaveTextContent("97 of 100");
     expect(tile("Won by turn 20")).toHaveTextContent("Earliest: turn 6");
     expect(tile("Killed by its own cards")).toHaveTextContent("2 of 100");
@@ -62,31 +62,23 @@ describe("RunResults — the numbers of one run", () => {
     }, { typical_win: null })]);
 
     expect(tile("Typical win")).toHaveTextContent("No win by turn 20");
-    expect(tile("Typical win")).not.toHaveTextContent("Average");
     expect(tile("Won by turn 20")).toHaveTextContent("0 of 100");
     expect(tile("Won by turn 20")).not.toHaveTextContent("Earliest");
     expect(rowsOf(section("How it won"))).toEqual(["No win by turn 20100"]);
     expect(section("How it won")).not.toHaveTextContent("Most damage");
   });
 
-  it("gives a single game no margin", () => {
-    show([summaryWith(
-      { games: 1, won: 1, no_win: 0, lost_to_own_cards: 0, average_win: { value: 11, margin: null } },
-      { games: 1, finished: 1, counted: 1 },
-    )]);
-
-    expect(tile("Typical win")).toHaveTextContent("Average: turn 11.0");
-    expect(tile("Typical win")).not.toHaveTextContent("give or take");
-  });
-
   it("claims nothing when every game had a problem", () => {
-    show([summaryWith({
+    const none = (state: "Running" | "Done") => summaryWith({
       games: 2, won: 0, no_win: 0, lost_to_own_cards: 0, stalled: [2], crashed: [1], typical_win: null, earliest_win: null,
       average_win: null, won_by_turn: [], ways: [], damage: [], cards: [], turns: [],
-    }, { games: 2, finished: 2, counted: 0, typical_win: null })]);
+    }, { games: 2, finished: 2, counted: 0, typical_win: null, state });
+    const update = show([none("Running")]);
 
     expect(screen.queryByRole("group", { name: "Typical win" })).toBeNull();
-    expect(screen.getByText(/^No game has a result yet/)).toBeInTheDocument();
+    expect(screen.getByText("No game has a result yet.")).toBeInTheDocument();
+    update([none("Done")]);
+    expect(screen.getByText("No game has a result.")).toBeInTheDocument();
     expect(screen.getByText(/^2 games had a problem and don't count: 1, 2\./)).toBeInTheDocument();
   });
 
@@ -156,26 +148,40 @@ describe("RunResults — how it won, and what was left", () => {
 
   it("groups the cards that were never played by the reason, most first", () => {
     show([PLAIN]);
-    const [held, expensive, nothing] = within(section("Drawn and never played")).getAllByRole("list");
+    const [held, expensive, nothing, noUse] = within(section("Drawn and never played")).getAllByRole("list");
 
     expect(held).toHaveAccessibleName("Could have been played");
     expect(rowsOf(held)).toEqual(["Shatterstorm7 of 14", "Goblin Guide2 of 40"]);
     expect(expensive).toHaveAccessibleName("Too expensive");
     expect(rowsOf(expensive)).toEqual(["Siege-Gang Commander6 of 30", "Shatterstorm1 of 14"]);
     expect(nothing).toHaveAccessibleName("Had nothing to answer");
-    expect(rowsOf(nothing)).toEqual(["Counterspell18 of 18"]);
+    expect(rowsOf(nothing)).toEqual(["Counterspell17 of 18"]);
+    expect(noUse).toHaveAccessibleName("Nothing to use it on");
+    expect(rowsOf(noUse)).toEqual(["Counterspell1 of 18"]);
+    expect(section("Drawn and never played")).toHaveTextContent("It had no target, or its condition wasn't met.");
+  });
+
+  it("leaves out a group without cards, and lands", () => {
+    show([summaryWith({ cards: SUMMARY.cards.filter(({ card }) => card === "Mountain" || card === "Goblin Guide") })]);
+    const lists = within(section("Drawn and never played")).getAllByRole("list");
+
+    expect(lists).toHaveLength(1);
+    expect(rowsOf(lists[0])).toEqual(["Goblin Guide2 of 40"]);
+    expect(section("Drawn and never played")).not.toHaveTextContent("Nothing to use it on");
+    expect(section("All cards")).toHaveTextContent("Mountain");
   });
 
   it("says so when every card was played", () => {
-    show([summaryWith({ cards: [SUMMARY.cards[2]] })]);
+    show([summaryWith({ cards: SUMMARY.cards.filter(({ card }) => card === "Mountain" || card === "Krenko, Mob Boss") })]);
 
     expect(section("Drawn and never played")).toHaveTextContent("No card stayed in hand until the end.");
   });
 
   it("shows two turns of lands and mana, and all of them on request", async () => {
     show([PLAIN]);
-    expect(tile("No land played on turn 5")).toHaveTextContent("26%");
-    expect(tile("Mana left unused on turn 10")).toHaveTextContent("3.0");
+    // Not every game goes on for so long.
+    expect(tile("No land played on turn 5")).toHaveTextContent("26%of the 84 games that came to it");
+    expect(tile("Mana left unused on turn 10")).toHaveTextContent("3.0on average in 64 games");
     const lands = section("Lands and mana");
     expect(within(lands).queryByRole("table")).toBeNull();
 
@@ -218,7 +224,9 @@ describe("RunResults — two runs", () => {
     show([PLAIN, WIPED], COSTS);
 
     expect(tile("Typical win")).toHaveTextContent("Turn 11Wrath of God after turn 6: turn 13");
-    expect(tile("What Wrath of God after turn 6 costs")).toHaveTextContent("1.7 turnsgive or take 0.7");
+    expect(tile("What Wrath of God after turn 6 costs")).toHaveTextContent(
+      "1.7 turnsgive or take 0.7A game without a win counts as turn 21.",
+    );
     expect(tile("Won by turn 20")).toHaveTextContent("97 of 100Wrath of God after turn 6: 95 of 100");
     expect(tile("Killed by its own cards")).toHaveTextContent("2 of 100Wrath of God after turn 6: 3 of 100");
   });
@@ -247,20 +255,70 @@ describe("RunResults — two runs", () => {
   });
 
   it.each([
-    [{ value: 0.4, margin: 0.66 }, "No clear difference", "0.4 turns later, give or take 0.7"],
-    [{ value: -0.4, margin: 0.66 }, "No clear difference", "0.4 turns sooner, give or take 0.7"],
-    [{ value: 0, margin: 0 }, "No clear difference", null],
-    [{ value: -2, margin: 0.5 }, "2.0 turns sooner", "give or take 0.5"],
-    [{ value: 3, margin: null }, "3.0 turns later", "From one game only"],
-  ])("puts the difference %o in words", (turns, value, small) => {
+    ["NotClear", { value: 0.4, margin: 0.66 }, "No clear difference", "0.4 turns later, give or take 0.7"],
+    ["NotClear", { value: -0.4, margin: 0.66 }, "No clear difference", "0.4 turns sooner, give or take 0.7"],
+    ["NotClear", { value: 0, margin: 0 }, "No clear difference", null],
+    // What is clear is up to the program.
+    ["NotClear", { value: 3, margin: 0.5 }, "No clear difference", "3.0 turns later, give or take 0.5"],
+    ["Clear", { value: -2, margin: 0.5 }, "2.0 turns sooner", "give or take 0.5"],
+    ["Clear", { value: 0.04, margin: 0.03 }, "<0.1 turns later", "give or take <0.1"],
+    ["Clear", { value: 3, margin: null }, "3.0 turns later", "From one game only"],
+  ] as const)("puts a difference in words: %s, %o", (turns_difference, turns, value, small) => {
     const other = runResults({ ...WIPED.header, deck_name: "Elves", events: [] });
     // Only a single game has no margin.
-    show([PLAIN, other], { ...COSTS, games: turns.margin === null ? 1 : 100, turns });
-    const difference = tile("Average win: Elves");
+    show([PLAIN, other], runComparison({
+      games: turns.margin === null ? 1 : 100, turns, turns_difference, change: { cards_in: ["Forest"], cards_out: ["Mountain"], events: "Same" },
+    }));
+    const difference = tile("Difference");
 
     expect(difference).toHaveTextContent(value);
+    expect(difference).toHaveTextContent("Elves against Goblins");
+    expect(difference).toHaveTextContent("A game without a win counts as turn 21.");
     if (small) expect(difference).toHaveTextContent(small);
     else expect(difference).not.toHaveTextContent("give or take");
+  });
+
+  it("says what the event costs, or that this isn't clear, only when nothing else was changed", () => {
+    const unclear = { turns: { value: 0.4, margin: 0.66 }, turns_difference: "NotClear" } as const;
+    show([PLAIN, WIPED], runComparison(unclear));
+    expect(tile("What Wrath of God after turn 6 costs")).toHaveTextContent("No clear difference0.4 turns later, give or take 0.7");
+    cleanup();
+
+    // It costs nothing when the deck wins sooner with it.
+    show([PLAIN, WIPED], runComparison({ turns: { value: -2, margin: 0.5 } }));
+    expect(tile("Difference")).toHaveTextContent("2.0 turns sooner");
+    cleanup();
+
+    const changes: Partial<RunChange>[] = [
+      { cards_in: ["Goblin Guide"] }, { cards_out: ["Shock"] }, { opponents: "Different" }, { events: "Other" }, { events: "Same" },
+    ];
+    for (const change of changes) {
+      show([PLAIN, WIPED], runComparison({ change }));
+      expect(tile("Difference")).toHaveTextContent("1.7 turns later");
+      expect(screen.queryByText(/^What .* costs$/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("shows the cards that were changed between the runs, and all of them on request", async () => {
+    show([PLAIN, WIPED], runComparison({ change: { cards_in: ["Goblin Guide", "Mountain", "Mountain"], cards_out: ["Shock"] } }));
+    const [, second] = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
+    expect(second).toHaveTextContent("In: Goblin Guide, 2 Mountain");
+    expect(second).toHaveTextContent("Out: Shock");
+    expect(within(second).queryByRole("button")).toBeNull();
+    cleanup();
+
+    const many = ["Abrade", "Brute", "Chieftain", "Demolish", "Embercleave", "Fling", "Goblin Guide"];
+    show([PLAIN, WIPED], runComparison({ change: { cards_in: many, cards_out: ["Shock"] } }));
+    const key = screen.getByRole("list", { name: "The two runs" });
+    expect(key).toHaveTextContent("In: Abrade, Brute, Chieftain, Demolish and 3 more");
+    await userEvent.click(within(key).getByRole("button", { name: "Show all changed cards" }));
+    expect(key).toHaveTextContent("In: Abrade, Brute, Chieftain, Demolish, Embercleave, Fling, Goblin Guide");
+  });
+
+  it("names the last turn of the second run when it is another one", () => {
+    show([PLAIN, runResults({ ...WIPED.header, turn_limit: 15 }, WIPED.summary)], COSTS);
+    expect(tile("Won by turn 20")).toHaveTextContent("Wrath of God after turn 6: 95 of 100 by turn 15");
   });
 
   it("says that a difference may come from the program", () => {

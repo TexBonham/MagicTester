@@ -8,7 +8,7 @@ import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } 
 import { buildSoloDeckList } from "../../providers/GameProvider";
 import type { ParsedDeck } from "../../services/deckParser";
 import type { SoloEvent } from "../../services/soloEvents";
-import { FakeBotLab, SUMMARY, runGames, runHeader } from "../../test/helpers/fakeBotLab";
+import { FakeBotLab, SUMMARY, runComparison, runGames, runHeader } from "../../test/helpers/fakeBotLab";
 import { BotTestingPage } from "../BotTestingPage";
 
 const deckPicker = vi.hoisted(() => ({ props: null as null | { onSelectDeck?: (name: string) => void } }));
@@ -312,6 +312,12 @@ describe("BotTestingPage — a refused start", () => {
     expect(screen.getByRole("status")).toHaveTextContent("all 500 games are played");
     expect(screen.queryByText(/^Another run is going on/)).toBeNull();
     expect(runButton()).toBeEnabled();
+
+    // Nor when it is gone altogether.
+    await user.click(screen.getByRole("button", { name: /^Delete Goblins, / }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Earlier runs" })).toBeNull());
+    expect(screen.queryByText(/^Another run is going on/)).toBeNull();
   });
 });
 
@@ -613,7 +619,7 @@ describe("BotTestingPage — earlier runs", () => {
   });
 
   it("opens two to compare, the older one first", async () => {
-    lab.comparison = { games: 500, turns: { value: 1.7, margin: 0.7 }, won: { value: -2, margin: 1 } };
+    lab.comparisons.set("20261224-090000-01 20261225-101500-01", runComparison({ games: 500 }));
     await openPage();
     const [newer, older] = rows().map((row) => within(row).getByRole("checkbox"));
     await user.click(newer);
@@ -623,6 +629,31 @@ describe("BotTestingPage — earlier runs", () => {
     expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261224-090000-01&run=20261225-101500-01");
     expect(await screen.findByRole("group", { name: "What Wrath of God after turn 5 costs" })).toHaveTextContent("1.7 turns");
     expect(lab.requests).toContain("GET /solo/bots/compare?first=20261224-090000-01&second=20261225-101500-01");
+  });
+
+  it("says what an event costs also when the run with it is the older one", async () => {
+    const [older, newer] = [{ ...WIPED, id: "1-1" }, { ...PLAIN, id: "1-2" }];
+    lab.runs = [newer, older];
+    lab.comparisons.set("1-1 1-2", runComparison({ turns: { value: -1.71, margin: 0.66 }, change: { events: "Removed" } }));
+    lab.comparisons.set("1-2 1-1", runComparison());
+    await openPage("/bots?run=1-1&run=1-2");
+
+    expect(await screen.findByRole("group", { name: "What Wrath of God after turn 5 costs" })).toHaveTextContent("1.7 turns");
+    const key = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
+    expect(key.map((run) => run.textContent)).toEqual([
+      expect.stringMatching(/^No events/), expect.stringMatching(/^Wrath of God after turn 5/),
+    ]);
+  });
+
+  it("leaves the older run first when the cards were changed too", async () => {
+    const [older, newer] = [{ ...WIPED, id: "1-1" }, { ...PLAIN, id: "1-2" }];
+    lab.runs = [newer, older];
+    lab.comparisons.set("1-1 1-2", runComparison({ change: { events: "Removed", cards_in: ["Goblin Guide"] } }));
+    await openPage("/bots?run=1-1&run=1-2");
+
+    expect(await screen.findByRole("group", { name: "Difference" })).toBeInTheDocument();
+    expect(lab.requests).not.toContain("GET /solo/bots/compare?first=1-2&second=1-1");
+    expect(within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem")[1]).toHaveTextContent(/^No events.*In: Goblin Guide/);
   });
 
   it("moves the keyboard to what was opened, and back to the list", async () => {
@@ -689,12 +720,41 @@ describe("BotTestingPage — earlier runs", () => {
     expect(await screen.findByRole("group", { name: "Typical win" })).toHaveTextContent("Turn 7");
   });
 
-  it("says when the results can't be read", async () => {
+  /** Whether the program fails at the results of a run, and at nothing else. */
+  function failsAtResults(): { now: boolean } {
+    const failure = { now: true };
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
-      path.includes("/runs/") ? new Response(null, { status: 500 }) : lab.fetch(path, init));
-    await openPage(`/bots?run=${PLAIN.id}`);
+      failure.now && path.includes("/runs/") ? new Response(null, { status: 500 }) : lab.fetch(path, init));
+    return failure;
+  }
 
+  it("says when the results can't be read, and tries again on request", async () => {
+    const failure = failsAtResults();
+    await openPage(`/bots?run=${PLAIN.id}`);
     expect(await screen.findByRole("alert")).toHaveTextContent("The results couldn't be read.");
+
+    failure.now = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("group", { name: "Typical win" })).toHaveTextContent("Turn 7");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the results of a going run, and what is open in them, when one reading fails", async () => {
+    const id = "20261225-120000-01";
+    lab.runs = [runHeader({ id, state: "Running", finished: 60, typical_win: 11 })];
+    await openPage(`/bots?run=${id}`);
+    await user.click(await screen.findByRole("button", { name: "Show all turns" }));
+
+    const failure = failsAtResults();
+    await pass(3.1);
+    expect(screen.getByRole("button", { name: "Hide the turns" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    failure.now = false;
+    lab.change(id, { finished: 200 });
+    await pass(3.1);
+    expect(screen.getByRole("group", { name: "Won by turn 20" })).toHaveTextContent("97 of 200");
+    expect(screen.getByRole("button", { name: "Hide the turns" })).toBeInTheDocument();
   });
 
   it("says when the runs can't be read, also for one that is opened", async () => {

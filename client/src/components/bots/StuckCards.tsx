@@ -7,21 +7,22 @@ import { MoreButton, ResultSection } from "./ResultParts";
 /** So many cards of a group are shown before the player asks for all. */
 const FIRST_CARDS = 6;
 
-/** The reasons as the player reads them. A card that nothing called for and one that couldn't be played go together:
- *  neither says anything against the card. */
+/** The reasons as the player reads them. */
 const GROUPS = [
-  { key: "held", reasons: ["HeldByBot"] },
-  { key: "expensive", reasons: ["TooExpensive"] },
-  { key: "nothing", reasons: ["NothingToAnswer", "NotPlayable"] },
-] as const satisfies readonly { key: string; reasons: readonly StuckReason[] }[];
+  { key: "held", reason: "HeldByBot" },
+  { key: "expensive", reason: "TooExpensive" },
+  { key: "nothing", reason: "NothingToAnswer" },
+  { key: "noUse", reason: "NotPlayable" },
+] as const satisfies readonly { key: string; reason: StuckReason }[];
 
-/** The cards that were still in hand when a game ended, by what kept them there. */
+/** The cards that were still in hand when a game ended, by what kept them there. Lands have a block of their own. */
 export function StuckCards({ cards }: { cards: readonly CardSummary[] }) {
   const { t } = useTranslation("game");
-  const groups = GROUPS.map(({ key, reasons }) => ({
+  const groups = GROUPS.map(({ key, reason }) => ({
     key,
     cards: cards
-      .map(({ card, seen, stuck }) => ({ card, seen, times: reasons.reduce((sum, reason) => sum + (stuck[reason] ?? 0), 0) }))
+      .filter(({ kind }) => kind !== "Land")
+      .map(({ card, seen, stuck }) => ({ card, seen, times: stuck[reason] ?? 0 }))
       .filter(({ times }) => times > 0)
       .sort((one, other) => other.times - one.times || one.seen - other.seen || one.card.localeCompare(other.card)),
   })).filter((group) => group.cards.length > 0);
@@ -31,7 +32,7 @@ export function StuckCards({ cards }: { cards: readonly CardSummary[] }) {
       {groups.length === 0
         ? <p className="text-sm text-slate-200">{t("bots.results.stuck.none")}</p>
         : (
-          <div className="grid grid-cols-1 gap-x-8 gap-y-5 md:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-x-8 gap-y-5">
             {groups.map((group) => <Group key={group.key} name={group.key} cards={group.cards} />)}
           </div>
         )}

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   NoAnswerError,
   compareRuns,
   isGoing,
+  onlyEventsChanged,
   loadRun,
   type RunComparison,
   type RunResults,
@@ -20,27 +21,39 @@ export type OpenedResults =
   | { status: "failed" }
   | {
       status: "read";
+      /** Two in the order in which they are compared. */
       runs: RunResults[];
       /** Null for one run, and for two without a game in common. */
       comparison: RunComparison | null;
     };
 
+/**
+ * One run or two. When the first of two has the events of the second and more, and nothing else is different, they
+ * change places: only so the difference is what these events cost.
+ */
 async function readResults(ids: readonly string[]): Promise<OpenedResults> {
   const [runs, comparison] = await Promise.all([
     Promise.all(ids.map(loadRun)),
     ids.length === 2 ? compareRuns(ids[0], ids[1]) : null,
   ]);
   const found = runs.filter((run) => run !== null);
-  return found.length < ids.length ? { status: "gone" } : { status: "read", runs: found, comparison };
+  if (found.length < ids.length) return { status: "gone" };
+  if (comparison && onlyEventsChanged(comparison, "Removed")) {
+    return { status: "read", runs: found.reverse(), comparison: await compareRuns(ids[1], ids[0]) };
+  }
+  return { status: "read", runs: found, comparison };
 }
 
 /**
  * The results of one run or two: read when they are opened, every few seconds while one of them goes on, and once more
  * when it ends or the program is back. What was read stays until something newer is there.
  */
-export function useRunResults(ids: readonly string[], { connection, runs, refresh }: BotRuns): OpenedResults {
+export function useRunResults(
+  ids: readonly string[], { connection, runs, refresh }: BotRuns,
+): { results: OpenedResults; tryAgain: () => void } {
   const opened = ids.join(" ");
   const [latest, setLatest] = useState<{ opened: string; results: OpenedResults } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const answers = connection === "open" || connection === "unreadable";
   const going = runs.some((run) => isGoing(run) && ids.includes(run.id));
 
@@ -49,7 +62,11 @@ export function useRunResults(ids: readonly string[], { connection, runs, refres
     let over = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const show = (results: OpenedResults) => {
-      if (!over) setLatest({ opened, results });
+      if (over) return;
+      // One bad answer doesn't take away what is there.
+      setLatest((before) =>
+        results.status === "failed" && before?.opened === opened && before.results.status === "read" ? before
+          : { opened, results });
     };
     let unanswered = false;
     const read = async () => {
@@ -79,7 +96,8 @@ export function useRunResults(ids: readonly string[], { connection, runs, refres
       over = true;
       clearTimeout(timer);
     };
-  }, [answers, going, opened, refresh]);
+  }, [answers, attempt, going, opened, refresh]);
 
-  return latest?.opened === opened ? latest.results : { status: "reading" };
+  const tryAgain = useCallback(() => setAttempt((before) => before + 1), []);
+  return { results: latest?.opened === opened ? latest.results : { status: "reading" }, tryAgain };
 }

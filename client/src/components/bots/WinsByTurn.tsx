@@ -39,7 +39,12 @@ export function WinsByTurn({ runs, names }: WinsByTurnProps) {
 
   return (
     <ResultSection title={t("bots.results.chart.title")}>
-      <div ref={measure} className="relative w-full" onPointerLeave={() => setPointedAt(null)}>
+      <div
+        ref={measure}
+        className="relative w-full"
+        // A finger is gone at once; what it asked for stays until it points at another turn.
+        onPointerLeave={(event) => event.pointerType !== "touch" && setPointedAt(null)}
+      >
         <svg aria-hidden="true" width={width} height={HEIGHT} className="block max-w-full text-[11px] tabular-nums">
           {SHARES.map((part) => (
             <g key={part}>

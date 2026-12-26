@@ -135,7 +135,7 @@ function EndedRun({ run, opened }: { run: RunHeader; opened: boolean }) {
 
 function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; headingRef: HeadingRef }) {
   const { t } = useTranslation("game");
-  const opened = useRunResults(ids, bots);
+  const { results: opened, tryAgain } = useRunResults(ids, bots);
   return (
     <div className="flex flex-col items-start gap-4">
       <Link to="/bots" className={menuButtonClass({ tone: "neutral", size: "xs" })}>{t("bots.back")}</Link>
@@ -148,7 +148,14 @@ function OpenedRuns({ ids, bots, headingRef }: { ids: string[]; bots: BotRuns; h
         <p className="text-sm text-slate-200">{t("bots.results.reading")}</p>
       )}
       {opened.status === "gone" && <p className="text-sm text-slate-200">{t("bots.gone")}</p>}
-      {opened.status === "failed" && <SoloNotice>{t("bots.results.readFailed")}</SoloNotice>}
+      {opened.status === "failed" && (
+        <>
+          <SoloNotice>{t("bots.results.readFailed")}</SoloNotice>
+          <button type="button" onClick={tryAgain} className={menuButtonClass({ tone: "neutral", size: "sm" })}>
+            {t("bots.results.tryAgain")}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -216,7 +223,7 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
     : "ready";
   // No reason any more once the run that was in the way is over.
   const isOver = failure?.type === "AnotherRunIsGoingOn"
-    && bots.runs.some((other) => other.id === failure.id && !isGoing(other));
+    && !bots.runs.some((other) => other.id === failure.id && isGoing(other));
   const earlier = bots.runs.filter((other) => !isGoing(other));
 
   return (

@@ -20,16 +20,16 @@ export function LandsAndMana({ turns }: { turns: readonly TurnSummary[] }) {
   if (played.length === 0) return null;
   const landTurn = Math.min(LAND_TURN, played.length);
   const manaTurn = Math.min(MANA_TURN, played.length);
-  const land = played[landTurn - 1];
+  const [land, mana] = [played[landTurn - 1], played[manaTurn - 1]];
 
   return (
     <ResultSection title={t("bots.results.lands.title")}>
       <div className="grid grid-cols-2 gap-3">
         <ResultTile label={t("bots.results.lands.noLandOn", { turn: landTurn })} value={share(land.no_land_played, land.games)}>
-          {t("bots.results.lands.ofGames")}
+          {t("bots.results.lands.ofGames", { count: land.games })}
         </ResultTile>
-        <ResultTile label={t("bots.results.lands.unusedOn", { turn: manaTurn })} value={one(played[manaTurn - 1].mana_unused)}>
-          {t("bots.results.lands.onAverage")}
+        <ResultTile label={t("bots.results.lands.unusedOn", { turn: manaTurn })} value={one(mana.mana_unused)}>
+          {t("bots.results.lands.onAverage", { count: mana.games })}
         </ResultTile>
       </div>
       <MoreButton expanded={showsAll} onClick={() => setShowsAll(!showsAll)}>

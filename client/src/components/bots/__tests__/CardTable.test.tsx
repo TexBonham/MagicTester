@@ -22,16 +22,16 @@ it("shows how often each card was drawn and played, and when", () => {
 it("sorts by each column, and the other way round at the second press", async () => {
   render(<CardTable cards={SUMMARY.cards} />);
   await sortBy("Drawn");
-  expect(names()).toEqual(["Krenko, Mob Boss", "Goblin Guide", "Siege-Gang Commander", "Counterspell", "Shatterstorm"]);
+  expect(names()).toEqual(["Krenko, Mob Boss", "Mountain", "Goblin Guide", "Siege-Gang Commander", "Counterspell", "Shatterstorm"]);
   await sortBy("Drawn");
   expect(names()[0]).toBe("Shatterstorm");
   expect(screen.getByRole("columnheader", { name: "Drawn" })).toHaveAttribute("aria-sort", "ascending");
 
   await sortBy("Average turn");
-  expect(names()).toEqual(["Goblin Guide", "Krenko, Mob Boss", "Siege-Gang Commander", "Shatterstorm", "Counterspell"]);
+  expect(names()).toEqual(["Mountain", "Goblin Guide", "Krenko, Mob Boss", "Siege-Gang Commander", "Shatterstorm", "Counterspell"]);
   await sortBy("Average turn");
   // Never played has no turn, so it stays last.
-  expect(names()).toEqual(["Shatterstorm", "Siege-Gang Commander", "Krenko, Mob Boss", "Goblin Guide", "Counterspell"]);
+  expect(names()).toEqual(["Shatterstorm", "Siege-Gang Commander", "Krenko, Mob Boss", "Goblin Guide", "Mountain", "Counterspell"]);
 });
 
 it("shows ten cards, and all when asked", async () => {

@@ -35,12 +35,9 @@ function ownEvents(run: RunHeader, other: RunHeader): ScheduledEventRequest[] {
   });
 }
 
-/** Whether the second run is the first with further events, so that the difference is what these events cost. */
-export function addsEvents(first: RunHeader, second: RunHeader): boolean {
-  return first.deck_name === second.deck_name
-    && first.opponents === second.opponents
-    && ownEvents(first, second).length === 0
-    && ownEvents(second, first).length > 0;
+/** The events that the second run has and the first one hasn't. */
+export function addedEventNames(t: TFunction<"game">, first: RunHeader, second: RunHeader): string {
+  return eventNames(t, ownEvents(second, first));
 }
 
 /** Whether the name that `run` has beside `other` tells all of its events, so that nobody has to list them again. */

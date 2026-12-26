@@ -1,5 +1,5 @@
 import {
-  isGoing, type BotLab, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
+  isGoing, type BotLab, type RunChange, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
 } from "../../services/botRuns";
 
 /** A run as `solo-lab` lists it: finished, unless `changes` say otherwise. */
@@ -47,11 +47,12 @@ export const SUMMARY: RunSummary = {
     { card: "Mogg Fanatic", total: 44 },
   ],
   cards: [
-    { card: "Counterspell", seen: 18, played: 0, stuck: { NothingToAnswer: 17, NotPlayable: 1 }, average_turn_played: null },
-    { card: "Goblin Guide", seen: 40, played: 38, stuck: { HeldByBot: 2 }, average_turn_played: 3.25 },
-    { card: "Krenko, Mob Boss", seen: 100, played: 100, stuck: {}, average_turn_played: 4.5 },
-    { card: "Shatterstorm", seen: 14, played: 3, stuck: { HeldByBot: 7, TooExpensive: 1 }, average_turn_played: 9 },
-    { card: "Siege-Gang Commander", seen: 30, played: 21, stuck: { TooExpensive: 6 }, average_turn_played: 7.1 },
+    { card: "Counterspell", kind: "Spell", seen: 18, played: 0, stuck: { NothingToAnswer: 17, NotPlayable: 1 }, average_turn_played: null },
+    { card: "Goblin Guide", kind: "Spell", seen: 40, played: 38, stuck: { HeldByBot: 2 }, average_turn_played: 3.25 },
+    { card: "Krenko, Mob Boss", kind: "Spell", seen: 100, played: 100, stuck: {}, average_turn_played: 4.5 },
+    { card: "Mountain", kind: "Land", seen: 100, played: 100, stuck: { HeldByBot: 12, NotPlayable: 3 }, average_turn_played: 1.2 },
+    { card: "Shatterstorm", kind: "Spell", seen: 14, played: 3, stuck: { HeldByBot: 7, TooExpensive: 1 }, average_turn_played: 9 },
+    { card: "Siege-Gang Commander", kind: "Spell", seen: 30, played: 21, stuck: { TooExpensive: 6 }, average_turn_played: 7.1 },
   ],
   turns: Array.from({ length: 20 }, (_, i) => ({
     games: 100 - 4 * i,
@@ -60,6 +61,19 @@ export const SUMMARY: RunSummary = {
     mana_unused: 0.3 * (i + 1),
   })),
 };
+
+/** Two runs of the same deck, the second with further events: 100 shared games, and a clear difference. */
+export function runComparison({ change, ...changes }: Partial<Omit<RunComparison, "change">> & { change?: Partial<RunChange> } = {}): RunComparison {
+  return {
+    games: 100,
+    turns: { value: 1.71, margin: 0.66 },
+    won: { value: -2, margin: 3 },
+    turns_difference: "Clear",
+    won_difference: "NotClear",
+    change: { cards_in: [], cards_out: [], events: "Added", opponents: "Same", ...change },
+    ...changes,
+  };
+}
 
 /** Games 1 to `count`: most are won, and every tenth ends in another way. */
 export function runGames(count: number): RunGame[] {
@@ -95,8 +109,8 @@ export class FakeBotLab {
   silent = false;
   /** What the runs have to show; `SUMMARY` without any games for a run that isn't here. */
   readonly results = new Map<string, Pick<RunResults, "summary" | "games">>();
-  /** Null for two runs that share no game. */
-  comparison: RunComparison | null = null;
+  /** By "first second": what the second run costs against the first. Two that aren't here share no game. */
+  readonly comparisons = new Map<string, RunComparison>();
   /** What the program answers when it is asked for a game to watch. */
   replay: { status: number; body: unknown } = { status: 200, body: { replay: {}, log: [] } };
   /** The first start has to wait for the cards: the run is listed, and its start isn't answered until `cardsRead`. */
@@ -140,7 +154,9 @@ export class FakeBotLab {
     if (path === "") return json(this.lab);
     if (path === "/runs") return method === "POST" ? this.start(String(init.body)) : json(this.runs);
     if (path.startsWith("/compare?")) {
-      return this.comparison ? json(this.comparison) : NOT_FOUND();
+      const asked = new URLSearchParams(path.slice(path.indexOf("?")));
+      const comparison = this.comparisons.get(`${asked.get("first")} ${asked.get("second")}`);
+      return comparison ? json(comparison) : NOT_FOUND();
     }
     if (path.endsWith("/replay")) return json(this.replay.body, this.replay.status);
     const [, id, action] = /^\/runs\/([0-9-]+)(\/stop)?$/.exec(path) ?? [];

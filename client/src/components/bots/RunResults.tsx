@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useNumberFormats } from "../../hooks/useNumberFormats";
 import { useRunDate } from "../../hooks/useRunDate";
 import { isGoing, type RunComparison, type RunResults as Results } from "../../services/botRuns";
 import { CardTable } from "./CardTable";
@@ -56,7 +55,7 @@ export function RunResults({ runs, comparison, build, headingRef }: RunResultsPr
           )}
         </div>
         {second && names
-          ? <RunKey runs={[first, second]} names={names} />
+          ? <RunKey runs={[first, second]} names={names} change={comparison?.change ?? null} />
           : <RunFactsLine run={first.header} />}
         {second && first.header.build !== second.header.build && (
           <p className="text-xs leading-5 text-amber-200">{t("bots.results.otherPrograms")}</p>
@@ -85,7 +84,11 @@ export function RunResults({ runs, comparison, build, headingRef }: RunResultsPr
           <LandsAndMana turns={details.summary.turns} />
           <CardTable cards={details.summary.cards} />
         </>
-      ) : <p className="text-sm text-slate-200">{t("bots.results.nothingYet")}</p>}
+      ) : (
+        <p className="text-sm text-slate-200">
+          {runs.some(({ header }) => isGoing(header)) ? t("bots.results.nothingYet") : t("bots.results.nothing")}
+        </p>
+      )}
       {details.games.length > 0 && <GameList key={details.header.id} run={details.header} games={details.games} build={build} />}
     </div>
   );
@@ -93,12 +96,10 @@ export function RunResults({ runs, comparison, build, headingRef }: RunResultsPr
 
 function Numbers({ runs, names, comparison }: Pick<RunResultsProps, "runs" | "comparison"> & { names: [string, string] | null }) {
   const { t } = useTranslation("game");
-  const { one } = useNumberFormats();
   const [first, second] = runs;
   const { header, summary } = first;
   const other = second && names ? { ...second, name: names[1] } : null;
   const partOf = (part: number, { header: { counted } }: Results) => t("bots.results.partOf", { part, whole: counted });
-  const { average_win: average } = summary;
 
   return (
     <div className={`grid grid-cols-2 gap-3 ${other && comparison ? "lg:grid-cols-4" : "sm:grid-cols-3"}`}>
@@ -107,24 +108,26 @@ function Numbers({ runs, names, comparison }: Pick<RunResultsProps, "runs" | "co
         value={header.typical_win !== null ? t("bots.results.typicalWin.turn", { turn: header.typical_win })
           : header.counted > 0 ? t("bots.results.noWin", { turn: header.turn_limit }) : "–"}
       >
-        {other ? other.header.counted > 0 && (
+        {other && other.header.counted > 0 && (
           <span>
             {other.header.typical_win === null
               ? t("bots.results.typicalWin.otherNone", { run: other.name, turn: other.header.turn_limit })
               : t("bots.results.typicalWin.other", { run: other.name, turn: other.header.typical_win })}
           </span>
-        ) : average && summary.won > 0 && (
-          <span>
-            {average.margin === null
-              ? t("bots.results.typicalWin.average", { turn: one(average.value) })
-              : t("bots.results.typicalWin.averageWithMargin", { turn: one(average.value), margin: one(average.margin) })}
-          </span>
         )}
       </ResultTile>
-      {second && other && comparison && <CostTile runs={[first, second]} name={other.name} comparison={comparison} />}
+      {second && names && comparison && <CostTile runs={[first, second]} names={names} comparison={comparison} />}
       <ResultTile label={t("bots.results.wonBy", { turn: header.turn_limit })} value={partOf(summary.won, first)}>
         {other
-          ? <span>{t("bots.results.other", { run: other.name, value: partOf(other.summary.won, other) })}</span>
+          ? (
+            <span>
+              {other.header.turn_limit === header.turn_limit
+                ? t("bots.results.other", { run: other.name, value: partOf(other.summary.won, other) })
+                : t("bots.results.otherBy", {
+                  run: other.name, value: partOf(other.summary.won, other), turn: other.header.turn_limit,
+                })}
+            </span>
+          )
           : summary.earliest_win !== null && <span>{t("bots.results.earliest", { turn: summary.earliest_win })}</span>}
       </ResultTile>
       <ResultTile label={t("bots.results.ownCards")} value={partOf(summary.lost_to_own_cards, first)}>

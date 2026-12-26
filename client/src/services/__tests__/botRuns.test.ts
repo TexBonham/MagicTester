@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeBotLab, runHeader } from "../../test/helpers/fakeBotLab";
+import { FakeBotLab, runComparison, runHeader } from "../../test/helpers/fakeBotLab";
 import {
   NoAnswerError,
   askBotLab,
@@ -198,7 +198,7 @@ describe("loadReplay", () => {
 
 describe("compareRuns", () => {
   it("compares the second run with the first", async () => {
-    const comparison = { games: 500, turns: { value: 1.7, margin: 0.7 }, won: { value: -2, margin: null } };
+    const comparison = runComparison();
     const fetch = answering(JSON.stringify(comparison));
 
     expect(await compareRuns("1-1", "1-2")).toEqual(comparison);
