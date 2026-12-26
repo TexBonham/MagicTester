@@ -1,0 +1,45 @@
+name: Solo check
+'on':
+  push:
+    branches:
+    - check/**
+permissions:
+  contents: read
+concurrency:
+  group: solo-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bot-quality:
+    name: Bot quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Add swap for the compiler
+      continue-on-error: true
+      run: 'sudo fallocate -l 16G /swapfile-build
+
+        sudo chmod 600 /swapfile-build
+
+        sudo mkswap /swapfile-build
+
+        sudo swapon /swapfile-build
+
+        '
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        cache-shared-key: rust-solo-engine
+    - name: Restore AI card data caches
+      id: card-data-cache
+      uses: ./.github/actions/ai-card-data-cache
+    - name: Generate card data
+      if: steps.card-data-cache.outputs.cardgen-cache-hit != 'true'
+      run: cargo run --locked --profile tool --features cli --bin oracle-gen -- data/ --stats --names-out data/card-names.json > data/card-data.json
+    - name: Play the paired games
+      run: cargo ai-gate --games 10 --seed 10573729 --difficulty medium
+    - name: Show the results
+      if: ${{ !cancelled() }}
+      run: python3 -c "import json; r = json.load(open('target/ai-gate-current.json')); [print(json.dumps(m)) for m in r['results']]"
