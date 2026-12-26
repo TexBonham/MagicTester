@@ -37893,7 +37893,7 @@ declare_game_state! {
     /// Viewer-filtering sidecar: the authoritative prompt submitter projected
     /// before private search-control records are stripped. Double Option keeps
     /// "not filtered" distinct from an authoritative multi/no-actor `None`.
-    // Central object store. Uses FxBuildHasher (fast, deterministic) instead of
+    // Central object store. Uses a hasher of its own (fast, deterministic) instead of
     // the default SipHash RandomState: ObjectId is a thin integer key and this
     // map is looked up millions of times per large-board resolution — profiling
     // showed SipHash hashing + HAMT lookup was ~35% of resolution CPU.

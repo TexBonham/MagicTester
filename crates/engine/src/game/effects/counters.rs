@@ -3706,10 +3706,13 @@ fn counter_transfer_source_counters(
         CounterTransferMode::Put => put_source_counters(state, source_id, ability),
     };
 
-    counters
+    let mut counters: Vec<_> = counters
         .into_iter()
         .filter(|(ct, count)| *count > 0 && counter_type_filter.is_none_or(|filter| filter == ct))
-        .collect()
+        .collect();
+    // The map has no order of its own, and a limit takes the counters from the front.
+    counters.sort_unstable();
+    counters
 }
 
 fn live_counters(
@@ -7982,6 +7985,60 @@ mod tests {
             Some(1),
             "the recipient gets the returned source's current counters, not the departed 2"
         );
+    }
+
+    /// A limit of one takes the first kind in the order of `CounterType`. In the order of
+    /// the map, one of eight kinds would come first by chance, another in each game.
+    #[test]
+    fn a_limited_move_takes_the_same_kind_of_counter_every_time() {
+        let kinds = [
+            CounterType::Plus1Plus1,
+            CounterType::Minus1Minus1,
+            CounterType::Stun,
+            CounterType::Generic("charge".to_string()),
+            CounterType::Generic("omen".to_string()),
+            CounterType::Generic("quest".to_string()),
+            CounterType::Generic("time".to_string()),
+            CounterType::Generic("verse".to_string()),
+        ];
+        for _ in 0..4 {
+            let mut state = GameState::new_two_player(42);
+            let [source, dest] = [1, 2].map(|card| {
+                create_object(
+                    &mut state,
+                    CardId(card),
+                    PlayerId(0),
+                    format!("Permanent {card}"),
+                    Zone::Battlefield,
+                )
+            });
+            for kind in &kinds {
+                state
+                    .objects
+                    .get_mut(&source)
+                    .unwrap()
+                    .counters_mut(Reader::Outside)
+                    .insert(kind.clone(), 1);
+            }
+            let ability = ResolvedAbility::new(
+                Effect::MoveCounters {
+                    source: TargetFilter::SelfRef,
+                    counter_type: None,
+                    count: Some(QuantityExpr::Fixed { value: 1 }),
+                    mode: CounterTransferMode::Move,
+                    selection: CounterMoveSelection::StackTarget,
+                    target: TargetFilter::Any,
+                },
+                vec![TargetRef::Object(dest)],
+                source,
+                PlayerId(0),
+            );
+            resolve_move(&mut state, &ability, &mut Vec::new()).unwrap();
+            assert_eq!(
+                *state.objects[&dest].counters(Reader::Outside),
+                std::collections::HashMap::from([(CounterType::Plus1Plus1, 1)])
+            );
+        }
     }
 
     #[test]

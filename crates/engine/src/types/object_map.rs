@@ -20,17 +20,49 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
-use rustc_hash::FxBuildHasher;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::game::game_object::GameObject;
 use crate::types::identifiers::ObjectId;
 
+/// Hashes an [`ObjectId`] to the same number on every machine.
+///
+/// The map's iteration order reaches the game. Where several objects offer the
+/// same choice they are listed in that order, and a recorded game answers with a
+/// place in the list. So a recording made by a 64-bit program plays back in the
+/// 32-bit browser engine only if both walk the objects in the same order.
+/// `rustc_hash::FxHasher` computes in `usize` and gives each its own. This is its
+/// 64-bit form for a single `u64`, which costs one addition, one multiplication
+/// and one rotation, also in WebAssembly, whose integers have 64 bits. On 32 bits
+/// `FxHasher` takes two of each of the first two.
+#[derive(Debug, Clone, Copy, Default)]
+struct ObjectIdHasher(u64);
+
+impl Hasher for ObjectIdHasher {
+    fn write_u64(&mut self, id: u64) {
+        self.0 = self.0.wrapping_add(id).wrapping_mul(0xf135_7aea_2e62_a9c5);
+    }
+
+    /// Not used by an `ObjectId`, which hashes as one `u64`.
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
 /// The persistent map backing [`ObjectMap`].
-type Inner = im::HashMap<ObjectId, Arc<GameObject>, FxBuildHasher>;
+type Inner = im::HashMap<ObjectId, Arc<GameObject>, BuildHasherDefault<ObjectIdHasher>>;
 
 /// Shared-reference iterator over an [`ObjectMap`], in the underlying map's
 /// iteration order.
@@ -495,13 +527,15 @@ pub(crate) mod sweep_test_support {
 
 #[cfg(test)]
 mod tests {
+    use rustc_hash::FxBuildHasher;
+
     use super::*;
     use crate::types::identifiers::CardId;
     use crate::types::player::PlayerId;
     use crate::types::zones::Zone;
 
     /// The bare map the object store used before `ObjectMap`, used as the
-    /// behavioural reference.
+    /// behavioural reference. Its order is the object store's on 64-bit machines.
     type BareMap = im::HashMap<ObjectId, GameObject, FxBuildHasher>;
 
     /// Builds a distinguishable battlefield object for `id`.
@@ -541,6 +575,34 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         *seed
+    }
+
+    /// The order is the same on every machine: it decides what a place in a
+    /// recorded choice means. A change here makes older recordings play otherwise.
+    #[test]
+    fn the_order_of_the_objects_is_fixed() {
+        let order: Vec<u64> = keys_of(&map_of(40)).iter().map(|id| id.0).collect();
+        assert_eq!(
+            order,
+            [
+                11, 22, 33, 3, 25, 36, 14, 6, 17, 28, 39, 9, 20, 31, 1, 12, 23, 34, 15, 4, 26, 37,
+                7, 18, 40, 29, 21, 10, 32, 13, 24, 2, 35, 5, 16, 27, 38, 19, 30, 8
+            ]
+        );
+        // The ids of a game reach further, and a map is filled in any order.
+        let ids = [7_001, 3, 4_294_967_299, 118, 512, 66_000, 41, 9_999_999_999];
+        let forward: ObjectMap = ids.iter().map(|&id| (ObjectId(id), object(id))).collect();
+        let backward: ObjectMap = ids
+            .iter()
+            .rev()
+            .map(|&id| (ObjectId(id), object(id)))
+            .collect();
+        assert_eq!(keys_of(&forward), keys_of(&backward));
+        let order: Vec<u64> = keys_of(&forward).iter().map(|id| id.0).collect();
+        assert_eq!(
+            order,
+            [3, 4_294_967_299, 512, 7_001, 66_000, 41, 118, 9_999_999_999]
+        );
     }
 
     /// A clone shares the root and every object allocation with its source.
