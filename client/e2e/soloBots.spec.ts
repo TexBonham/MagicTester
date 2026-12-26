@@ -253,10 +253,12 @@ test("a run, one of its games, and a second run with a board wipe", async ({ pag
 
   await stage("compare the two runs", async () => {
     const { header: { id: first } } = plain, { header: { id: second } } = wiped;
-    const boxes = page.getByRole("list", { name: "Earlier runs" }).getByRole("checkbox");
-    await expect(boxes).toHaveCount(2);
-    await boxes.nth(0).check();
-    await boxes.nth(1).check();
+    // The newest are at the top.
+    const runs = page.getByRole("list", { name: "Earlier runs" }).getByRole("listitem");
+    await expect(runs.nth(0)).toContainText("Wrath of God");
+    await expect(runs.nth(1)).not.toContainText("Wrath of God");
+    await runs.nth(0).getByRole("checkbox").check();
+    await runs.nth(1).getByRole("checkbox").check();
     await page.getByRole("button", { name: "Compare", exact: true }).click();
     const { games, turns, turns_difference } = await ask<{ games: number; turns: { value: number }; turns_difference: string }>(
       page, `/compare?first=${first}&second=${second}`);
