@@ -95,7 +95,7 @@ describe("RunResults — the numbers of one run", () => {
 
     const note = screen.getByText(/^16 games had a problem/);
     expect(note).toHaveTextContent("1, 2, 3, 4, 5, 6, 7, 8, 9, 10 …");
-    expect(note).toHaveTextContent("“This card is wrong”");
+    expect(screen.getByText(/^Is a card behind it\?/)).toHaveTextContent("“This card is wrong”");
   });
 
   it("marks what a run shows while it goes on", () => {
@@ -238,6 +238,14 @@ describe("RunResults — two runs", () => {
     expect(tile("What Wrath of God after turn 6 costs")).not.toHaveTextContent("both runs played");
   });
 
+  it("says only once how to report a card when both runs had problems", () => {
+    show([summaryWith({ crashed: [7] }), runResults(WIPED.header, { ...WIPED.summary, crashed: [7], stalled: [3] })], COSTS);
+
+    expect(screen.getByText("No events: 1 game had a problem and doesn't count: 7.")).toBeInTheDocument();
+    expect(screen.getByText("Wrath of God after turn 6: 2 games had a problem and don't count: 3, 7.")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Is a card behind it\?/)).toHaveLength(1);
+  });
+
   it.each([
     [{ value: 0.4, margin: 0.66 }, "No clear difference", "0.4 turns later, give or take 0.7"],
     [{ value: -0.4, margin: 0.66 }, "No clear difference", "0.4 turns sooner, give or take 0.7"],
@@ -246,7 +254,8 @@ describe("RunResults — two runs", () => {
     [{ value: 3, margin: null }, "3.0 turns later", "From one game only"],
   ])("puts the difference %o in words", (turns, value, small) => {
     const other = runResults({ ...WIPED.header, deck_name: "Elves", events: [] });
-    show([PLAIN, other], { ...COSTS, turns });
+    // Only a single game has no margin.
+    show([PLAIN, other], { ...COSTS, games: turns.margin === null ? 1 : 100, turns });
     const difference = tile("Average win: Elves");
 
     expect(difference).toHaveTextContent(value);

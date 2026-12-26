@@ -56,7 +56,7 @@ export function CostTile({ runs: [first, second], name, comparison: { games, tur
       value={clear ? difference : t("bots.results.cost.unclear")}
     >
       {margin === null
-        ? <span>{t("bots.results.cost.oneGame")}</span>
+        ? games === 1 && <span>{t("bots.results.cost.oneGame")}</span>
         : clear
           ? <span>{t("bots.results.cost.margin", { margin })}</span>
           : turns.value !== 0 && <span>{t("bots.results.cost.withMargin", { difference, margin })}</span>}

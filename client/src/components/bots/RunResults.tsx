@@ -63,9 +63,7 @@ export function RunResults({ runs, comparison, build, headingRef }: RunResultsPr
         )}
       </div>
 
-      {runs.map(({ header, summary }, i) => (
-        <Problems key={header.id} name={names?.[i] ?? null} stalled={summary.stalled} crashed={summary.crashed} />
-      ))}
+      <Problems runs={runs} names={names} />
 
       {runs.some(({ header }) => header.counted > 0) ? (
         <>
@@ -137,15 +135,26 @@ function Numbers({ runs, names, comparison }: Pick<RunResultsProps, "runs" | "co
 }
 
 /** The games that crashed or stalled. They say nothing about the deck, but perhaps something about a card. */
-function Problems({ name, stalled, crashed }: { name: string | null; stalled: readonly number[]; crashed: readonly number[] }) {
+function Problems({ runs, names }: Pick<RunResultsProps, "runs"> & { names: [string, string] | null }) {
   const { t } = useTranslation("game");
-  const numbers = [...stalled, ...crashed].sort((one, other) => one - other);
-  if (numbers.length === 0) return null;
-  const named = numbers.slice(0, NAMED_PROBLEMS).join(", ") + (numbers.length > NAMED_PROBLEMS ? " …" : "");
+  const problems = runs.map(({ header, summary: { stalled, crashed } }, index) => ({
+    id: header.id,
+    name: names?.[index],
+    numbers: [...stalled, ...crashed].sort((one, other) => one - other),
+  })).filter(({ numbers }) => numbers.length > 0);
+  if (problems.length === 0) return null;
   return (
-    <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-200">
-      {name && `${name}: `}
-      {t("bots.results.problems", { count: numbers.length, numbers: named })} {t("bots.results.reportCard")}
-    </p>
+    <div className="flex flex-col rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-200">
+      {problems.map(({ id, name, numbers }) => (
+        <p key={id}>
+          {name && `${name}: `}
+          {t("bots.results.problems", {
+            count: numbers.length,
+            numbers: numbers.slice(0, NAMED_PROBLEMS).join(", ") + (numbers.length > NAMED_PROBLEMS ? " …" : ""),
+          })}
+        </p>
+      ))}
+      <p>{t("bots.results.reportCard")}</p>
+    </div>
   );
 }
