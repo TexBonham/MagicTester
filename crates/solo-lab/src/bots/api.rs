@@ -360,7 +360,10 @@ mod tests {
             .get(&format!("/solo/bots/compare?first={id}&second={id}"))
             .await;
         assert_eq!(compared.status, StatusCode::OK);
-        assert_eq!(compared.json()["games"], 2);
+        let compared = compared.json();
+        assert_eq!(compared["games"], 2);
+        assert_eq!(compared["turns_difference"], "NotClear");
+        assert_eq!(compared["change"]["events"], "Same");
     }
 
     #[tokio::test]

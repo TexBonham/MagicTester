@@ -29,13 +29,13 @@ use std::time::{Duration, Instant};
 use engine::types::scheduled_event::ScheduledEventRequest;
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{
-    Ending, GameRecord, RunComparison, RunSettings, RunSummary, SettingsProblem, MAX_GAMES,
-    TURN_LIMIT,
+    Ending, GameRecord, GameRecording, RunComparison, RunSettings, RunSummary, SettingsProblem,
+    MAX_GAMES, TURN_LIMIT,
 };
+use solo_bots::summary::{compare, summarize, PlayedRun};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use self::connect::{compare, summarize, GameRecording, PlayedRun};
 use self::store::{GamesFile, RunId, Store, StoredRun};
 use crate::serve::BUILD_FILE;
 
@@ -420,7 +420,7 @@ impl Bots {
             cards: &run.cards,
             games,
         });
-        compare(&first, &second).ok_or(Refusal::NotFound)
+        compare(first, second).ok_or(Refusal::NotFound)
     }
 }
 

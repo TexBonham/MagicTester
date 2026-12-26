@@ -2,9 +2,10 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use solo_bots::report::{Ending, SettingsProblem};
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use solo_bots::report::{Ending, RunSettings, SettingsProblem};
 use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
@@ -887,6 +888,93 @@ fn the_time_left_follows_from_the_finished_games() {
     assert_eq!(seconds_left(minute, 0, 500), None);
     assert_eq!(seconds_left(minute, 100, 500), Some(240));
     assert_eq!(seconds_left(minute, 500, 500), Some(0));
+}
+
+/// An app folder with the card data of `names` from the engine's fixture. Its
+/// lines are put together here, because the engine's own reader for them is a
+/// feature with which the Windows build would compile the engine a second time.
+fn app_with(folder: &Path, names: &[&str]) {
+    let fixture = "../engine/tests/fixtures/integration_cards";
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+    let keys: Vec<String> = names
+        .iter()
+        .map(|name| format!(r#"{{"key":"{name}","#).to_lowercase())
+        .collect();
+    let mut cards = serde_json::Map::new();
+    for shard in fs::read_dir(fixture).unwrap() {
+        let shard = shard.unwrap().path();
+        if shard.extension().is_none_or(|kind| kind != "jsonl") {
+            continue;
+        }
+        let shard = fs::read_to_string(shard).unwrap();
+        let wanted = |line: &&str| keys.iter().any(|key| line.starts_with(key));
+        for line in shard.lines().filter(wanted) {
+            let mut line: serde_json::Value = serde_json::from_str(line).unwrap();
+            let key = line["key"].as_str().unwrap().to_owned();
+            cards.insert(key, line["card"].take());
+        }
+    }
+    assert_eq!(cards.len(), names.len(), "every card is in the fixture");
+    let file = "card-data-0123456789abcdef.json";
+    fs::write(folder.join(file), serde_json::to_vec(&cards).unwrap()).unwrap();
+    let build = serde_json::json!({ "build": "ee2b9ef6", "cards": format!("/{file}") });
+    fs::write(folder.join("build.json"), build.to_string()).unwrap();
+}
+
+/// The one test with the engine and the bot. How they play is tested in `solo-bots`.
+#[test]
+fn three_real_games_are_played_kept_replayed_and_compared() {
+    let folder = tempdir().unwrap();
+    app_with(folder.path(), &["Isamaru, Hound of Konda", "Plains"]);
+    let deck = PlayerDeckList {
+        main_deck: vec!["Plains".to_owned(); 99],
+        commander: vec!["Isamaru, Hound of Konda".to_owned()],
+        ..PlayerDeckList::default()
+    };
+    let settings = |games| RunSettings {
+        deck_name: "Hounds".to_owned(),
+        deck_list: DeckList {
+            player: deck.clone(),
+            opponent: deck.clone(),
+            ..DeckList::default()
+        },
+        games,
+    };
+    // One after the other and side by side, the same games come out.
+    let [alone, together] = [1, 3].map(|threads| {
+        let bots = Bots::for_app(folder.path(), folder.path().join("runs"), threads);
+        let refused = bots.start(settings(0));
+        assert_eq!(refused, Err(Refusal::Settings(SettingsProblem::Games)));
+        let id = bots.start(settings(3)).unwrap().id;
+        let end = Instant::now() + Duration::from_secs(600);
+        while bots.results(&id).unwrap().header.state == RunState::Running {
+            assert!(Instant::now() < end, "three games in ten minutes");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (bots, id)
+    });
+    let results = |(bots, id): &(Bots, RunId)| bots.results(id).unwrap();
+    let (first, second) = (results(&alone), results(&together));
+    assert_eq!(
+        (first.header.state, first.header.counted),
+        (RunState::Done, 3)
+    );
+    assert_eq!(first.summary, second.summary);
+    assert_eq!(first.games, second.games);
+    assert_eq!(first.summary.won, 3, "{:?}", first.games);
+
+    let replay = alone.0.replay(&alone.1, 2).unwrap();
+    assert_eq!(replay.matches, Matches::Same);
+    let actions = replay.recording.replay.actions.len();
+    assert!(actions > 0 && actions == replay.recording.log.len());
+
+    let compared = alone.0.compare(&alone.1, &together.1).unwrap();
+    assert_eq!((compared.games, compared.turns.value), (3, 0.0));
+    assert!(compared.change.cards_in.is_empty());
+    let kept = Store::new(folder.path().join("runs"))
+        .stored(&alone.1)
+        .unwrap();
+    assert_eq!(kept.cards.len(), 100);
 }
 
 #[test]

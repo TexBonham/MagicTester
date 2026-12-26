@@ -12,9 +12,10 @@ use engine::types::format::FormatConfig;
 use engine::types::match_config::MatchConfig;
 use engine::types::replay::{ReplayHeader, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
-use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES};
+use solo_bots::report::{
+    Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
+};
 
-use super::connect::GameRecording;
 use super::{Bots, PlayGames};
 
 /// Plays a game by calling a function with its number, which gives up when it is told to.

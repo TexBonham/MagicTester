@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{GameRecord, RunSettings};
+use solo_bots::summary::summarize;
 use time::OffsetDateTime;
 
-use super::connect::summarize;
 use super::{counted, locked, ListedRun, Refusal, RunHeader, RunState, UnreadableState};
 
 /// Of `run.json` and `games.jsonl` together. It goes up with every change that
