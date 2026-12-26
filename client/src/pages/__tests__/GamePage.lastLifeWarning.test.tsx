@@ -1,5 +1,5 @@
 /** The engine names the answers that are paid for with the last life; the question says so, in the table view and on the classic board. */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,7 +34,8 @@ const TABLE = gameStateFactory
   .withPlayers(0, 1)
   .withObjects(
     gameObjectFactory.creature(2, 2).named("Bear").withId(10).build(),
-    gameObjectFactory.sorcery().named("Doomskar").withId(30).build({ zone: "Hand" }),
+    gameObjectFactory.sorcery().named("Doomskar").withId(30)
+      .build({ zone: "Hand", mana_cost: { type: "Cost", shards: ["PhyrexianGreen"], generic: 0 } }),
   )
   .onTurn(5).activePlayer(0).inPhase("PreCombatMain");
 const TURN = { turn: { owner: { type: "Individual", data: 0 } }, pass_destination: { type: "Step", data: "End" } };
@@ -119,6 +120,20 @@ const QUESTIONS: [string, object, GameAction, RegExp][] = [
     { type: "ChooseReplacement", data: { index: 0 } },
     /^Pay 2 life/,
   ],
+  [
+    "a Defiler",
+    { type: "DefilerPayment", data: { player: 0, life_cost: 2, mana_reduction: mana(0), pending_cast: {} } },
+    { type: "DecideOptionalCost", data: { index: 0 } },
+    /^Pay 2/,
+  ],
+  [
+    "an additional cost with a choice",
+    { type: "OptionalCostChoice", data: { player: 0, times_kicked: 0, pending_cast: {}, cost: { type: "Choice", data: [
+      { type: "PayLife", amount: { type: "Fixed", value: 4 } }, { type: "Mana", cost: mana(4) },
+    ] } } },
+    { type: "DecideOptionalCost", data: { index: 0 } },
+    /4 life/i,
+  ],
 ];
 
 describe("the warning before the last life is paid", () => {
@@ -146,6 +161,32 @@ describe("the warning before the last life is paid", () => {
         fireEvent.change(entry, { target: { value } });
         expect(screen.queryAllByText(WARNING)).toHaveLength(warned ? 1 : 0);
       }
+    });
+
+    it("stands beside the Phyrexian pips that are paid with life", () => {
+      inView(view);
+      const shards = [{ shard_index: 0, color: "Green", options: { type: "ManaOrLife" } }];
+      open(asks(
+        { type: "PhyrexianPayment", data: { player: 0, spell_object: 30, shards } },
+        [{ type: "SubmitPhyrexianChoices", data: { choices: [{ type: "PayLife" }] } }],
+      ));
+      expect(screen.queryByText(WARNING)).toBeNull();
+      // The pip's own button has no name.
+      const pip = screen.getAllByRole("button").filter((button) => button.className.includes("bg-gray-800 text-gray-300"));
+      expect(pip).toHaveLength(1);
+      fireEvent.click(pip[0]);
+      expect(screen.getAllByText(WARNING)).toHaveLength(1);
+    });
+
+    it("stands beside the cards that are kept for life", () => {
+      inView(view);
+      open(asks(
+        { type: "DrawnThisTurnTopdeckChoice", data: { player: 0, cards: [10, 30], count: 2, min_count: 1, life_payment: 4, source_id: 10 } },
+        [{ type: "SelectCards", data: { cards: [10] } }],
+      ));
+      expect(screen.queryByText(WARNING)).toBeNull();
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Bear/ }));
+      expect(screen.getAllByText(WARNING)).toHaveLength(1);
     });
 
     it("stands on the row of a card's special action", () => {

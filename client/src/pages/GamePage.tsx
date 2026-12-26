@@ -4782,6 +4782,7 @@ function DefilerPaymentModal() {
   const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
   const waitingFor = useGameStore((s) => s.waitingFor);
+  const lastLifeWarning = useLastLifeWarning();
 
   if (waitingFor?.type !== "DefilerPayment") return null;
 
@@ -4792,7 +4793,11 @@ function DefilerPaymentModal() {
       title={t("gamePage.defiler.title")}
       subtitle={t("gamePage.defiler.subtitle", { lifeCost: life_cost })}
       options={[
-        { id: "0", label: t("gamePage.defiler.payLife", { lifeCost: life_cost }) },
+        {
+          id: "0",
+          label: t("gamePage.defiler.payLife", { lifeCost: life_cost }),
+          warning: lastLifeWarning({ type: "DecideOptionalCost", data: { index: 0 } }),
+        },
         { id: "1", label: t("gamePage.defiler.decline") },
       ]}
       onChoose={(id) =>
