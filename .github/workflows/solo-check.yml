@@ -38,8 +38,8 @@ jobs:
             command: cargo test --locked -p phase-engine --test integration_5
           - name: AI tests
             command: >-
-              cargo test --locked -p phase-ai --lib --bin ai-commander
-              --test ai_commander_batch_equivalence
+              cargo test --locked -p phase-ai -p solo-bots --lib --bin ai-commander
+              --test ai_commander_batch_equivalence --test play
           - name: Bridge tests
             command: cargo test --locked -p engine-wasm --lib
           - name: Bridge and server compile
@@ -49,7 +49,7 @@ jobs:
               bash -c "cargo clippy --locked -p phase-engine --test 'integration*' -- -D warnings
               && cargo clippy --locked -p phase-engine --all-targets -- -D warnings"
           - name: Clippy (AI)
-            command: cargo clippy --locked -p phase-ai -p engine-wasm --all-targets -- -D warnings
+            command: cargo clippy --locked -p phase-ai -p solo-bots -p engine-wasm --all-targets -- -D warnings
     env: &rust_env
       CARGO_INCREMENTAL: "0"
       # Two engine compilers at once fit in the runner's 16 GB, four do not.

@@ -3112,7 +3112,10 @@ version = "0.149.0"
 dependencies = [
  "phase-ai",
  "phase-engine",
+ "rand 0.9.4",
  "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

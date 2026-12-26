@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine::game::deck_loading::DeckList;
 use engine::types::events::LossReason;
+use engine::types::log::GameLogEntry;
+use engine::types::replay::ReplayLog;
 use serde::{Deserialize, Serialize};
 
 /// A game that isn't won in this turn of the tested deck's own turns counts as "no win".
@@ -48,6 +50,14 @@ pub struct GameRecord {
     pub damage: BTreeMap<String, u32>,
     /// One entry for each copy that was in hand.
     pub cards: Vec<CardFate>,
+}
+
+/// A game played again for the replay viewer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameRecording {
+    pub replay: ReplayLog,
+    /// `log[i]`: what action `i` of the replay wrote to the game's log.
+    pub log: Vec<Vec<GameLogEntry>>,
 }
 
 /// How a game ended for the tested deck. `turn` counts its own turns.

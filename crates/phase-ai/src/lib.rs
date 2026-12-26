@@ -26,6 +26,7 @@ pub mod duel_suite;
 pub mod eval;
 pub mod features;
 pub mod harness_combo_table;
+pub mod harness_game;
 pub mod mana_colors;
 pub(crate) mod manland;
 pub mod passive;
