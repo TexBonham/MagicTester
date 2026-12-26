@@ -44,7 +44,7 @@ use crate::game::effects::life::{
 use crate::game::static_abilities::{
     player_cant_pay_life_as_cost, player_has_cant_gain_life, player_has_cant_lose_life,
 };
-use crate::types::ability::{CostRecipientSelection, TargetFilter};
+use crate::types::ability::{CostRecipientSelection, QuantityExpr, TargetFilter};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, WaitingFor};
 use crate::types::identifiers::ObjectId;
@@ -135,6 +135,18 @@ pub(super) fn max_phyrexian_life_payments_for_payment(
         u32::try_from(crate::game::players::team_life_total(state, player)).unwrap_or(0)
     };
     life / 2
+}
+
+/// CR 119.4 + CR 903.4: the life that a cost of `source` asks `player` for, worked out from the
+/// board as it is (War Room: "Pay life equal to the number of colors in your commanders' color
+/// identity").
+pub(super) fn life_cost_amount(
+    state: &GameState,
+    amount: &QuantityExpr,
+    player: PlayerId,
+    source: ObjectId,
+) -> u32 {
+    super::quantity::resolve_quantity(state, amount, player, source).max(0) as u32
 }
 
 /// CR 119.4 + CR 119.4a: whether the player's life total (the team's shared

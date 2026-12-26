@@ -266,12 +266,14 @@ fn actions_for_life(state: &GameState, player: PlayerId) -> Vec<GameAction> {
 /// The most life that `answer` takes itself, besides the lands that pay for it ([`life_in_cost`]).
 fn life_in_answer(state: &GameState, player: PlayerId, answer: &GameAction) -> Option<u32> {
     let mana = |cost: &ManaCost| life_in_mana_cost(state, player, cost);
-    let any = |cost: &AbilityCost| life_in_cost(state, player, cost);
+    // Asked for by a permanent or a spell, and by a resolving ability.
+    let of = |source: ObjectId, cost: &AbilityCost| life_in_cost(state, player, cost, Some(source));
+    let any = |cost: &AbilityCost| life_in_cost(state, player, cost, None);
     match (&state.waiting_for, answer) {
         (WaitingFor::Priority { .. }, GameAction::TurnFaceUp { object_id, .. }) => {
             match turn_face_up_prepare(state, *object_id, player) {
                 Ok((_, TurnFaceUpCost::Mana(cost))) => mana(&cost),
-                Ok((_, TurnFaceUpCost::NonMana(cost))) => any(&cost),
+                Ok((_, TurnFaceUpCost::NonMana(cost))) => of(*object_id, &cost),
                 Err(_) => Some(0),
             }
         }
@@ -283,7 +285,7 @@ fn life_in_answer(state: &GameState, player: PlayerId, answer: &GameAction) -> O
                 ..
             },
         ) => casting::activated_cost(state, *source_id, *ability_index)
-            .map_or(Some(0), |cost| any(&cost)),
+            .map_or(Some(0), |cost| of(*source_id, &cost)),
         (WaitingFor::Priority { .. }, GameAction::UnlockRoomDoor { object_id, door }) => {
             room::unlock_cost(state, player, *object_id, *door).map_or(Some(0), |cost| mana(&cost))
         }
@@ -311,7 +313,7 @@ fn life_in_answer(state: &GameState, player: PlayerId, answer: &GameAction) -> O
             GameAction::PayCombatTax { accept: true },
         ) => mana(total_cost),
         (WaitingFor::ReplacementChoice { .. }, GameAction::ChooseReplacement { index: 0 }) => {
-            entry_cost(state, player).map_or(Some(0), |(cost, _)| any(cost))
+            entry_cost(state, player).map_or(Some(0), |(cost, source)| of(source, cost))
         }
         (WaitingFor::PayAmountChoice { resource, .. }, GameAction::SubmitPayAmount { amount }) => {
             match resource {
@@ -334,12 +336,15 @@ fn life_in_answer(state: &GameState, player: PlayerId, answer: &GameAction) -> O
             WaitingFor::DefilerPayment { life_cost, .. },
             GameAction::DecideOptionalCost { index: 0 },
         ) => Some(*life_cost),
-        (WaitingFor::OptionalCostChoice { cost, .. }, GameAction::DecideOptionalCost { index }) => {
-            match optional_cost_options(cost).get(*index) {
-                Some(OptionalCostOption::Pay(cost)) => any(cost),
-                Some(OptionalCostOption::Decline) | None => Some(0),
-            }
-        }
+        (
+            WaitingFor::OptionalCostChoice {
+                cost, pending_cast, ..
+            },
+            GameAction::DecideOptionalCost { index },
+        ) => match optional_cost_options(cost).get(*index) {
+            Some(OptionalCostOption::Pay(cost)) => of(pending_cast.object_id, cost),
+            Some(OptionalCostOption::Decline) | None => Some(0),
+        },
         (
             WaitingFor::DrawnThisTurnTopdeckChoice {
                 count,
@@ -374,7 +379,7 @@ fn life_in_offer(state: &GameState, payer: PlayerId, ability: &ResolvedAbility) 
     let Effect::PayCost { cost, scale, .. } = &ability.effect else {
         return Some(0);
     };
-    match (life_in_cost(state, payer, cost)?, scale) {
+    match (life_in_cost(state, payer, cost, None)?, scale) {
         (life, None) => Some(life),
         // However many times it is paid.
         (0, Some(_)) => Some(0),
