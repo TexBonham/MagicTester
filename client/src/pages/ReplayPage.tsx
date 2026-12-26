@@ -227,6 +227,9 @@ function useWatchedGame(): WatchedGame | null {
   return run !== null && Number.isInteger(number) && number > 0 ? { run, number } : null;
 }
 
+/** The other reasons stay what they are, however often the player tries. */
+const MAY_CHANGE: ReadonlySet<WatchFailure> = new Set(["closed", "silent", "failed"]);
+
 interface WatchedGameLoadingProps {
   game: WatchedGame;
   failure: WatchFailure | null;
@@ -241,6 +244,8 @@ function WatchedGameLoading({ game, failure, onTryAgain, onBack }: WatchedGameLo
     closed: t("game:bots.closed"),
     silent: t("game:bots.silent"),
     otherBuild: t("viewer.otherBuild"),
+    noSuchGame: t("viewer.noSuchGame", { number: game.number }),
+    unreadable: t("game:bots.cantRead"),
     failed: t("viewer.playFailed"),
   };
   return (
@@ -252,7 +257,7 @@ function WatchedGameLoading({ game, failure, onTryAgain, onBack }: WatchedGameLo
           ? <p role="status" className="text-sm text-slate-200">{t("viewer.playingAgain", { number: game.number })}</p>
           : <p role="alert" className="text-sm text-amber-200">{reason[failure]}</p>}
         <div className="flex flex-wrap gap-2">
-          {failure !== null && failure !== "otherBuild" && (
+          {failure !== null && MAY_CHANGE.has(failure) && (
             <button type="button" onClick={onTryAgain} className={menuButtonClass({ tone: "emerald", size: "sm" })}>
               {t("viewer.tryAgain")}
             </button>

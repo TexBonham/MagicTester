@@ -12,6 +12,7 @@
     "playingAgain": "Der Bot spielt Partie {{number}} noch einmal. Das kann einen Moment dauern.",
     "playFailed": "Die Partie konnte nicht noch einmal gespielt werden.",
     "otherBuild": "Diese Partie wurde mit einer anderen Version des Programms gespielt und kann deshalb nicht angesehen werden.",
+    "noSuchGame": "Dieser Testlauf hat keine beendete Partie {{number}}.",
     "tryAgain": "Noch einmal versuchen",
     "wentDifferently": "Beim erneuten Spielen verlief diese Partie anders."
   },

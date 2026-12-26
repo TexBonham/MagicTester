@@ -5,10 +5,12 @@ import {
   askBotLab,
   deleteRun,
   isGoing,
+  isUnreadable,
   listRuns,
   startRun,
   stopRun,
   type BotLab,
+  type ListedRun,
   type RunHeader,
   type RunSettings,
   type StartOutcome,
@@ -39,13 +41,13 @@ interface BotRunsState {
   connection: BotLabConnection;
   lab: BotLab | null;
   /** Newest first. */
-  runs: RunHeader[];
+  runs: ListedRun[];
   /** The run that came to its end while the page was open. */
   ended: RunHeader | null;
 }
 
 type BotRunsEvent =
-  | { type: "Answered"; lab: BotLab; runs: RunHeader[] }
+  | { type: "Answered"; lab: BotLab; runs: ListedRun[] }
   | { type: "Failed"; connection: Exclude<BotLabConnection, "asking" | "open"> }
   | { type: "RunChanged"; run: RunHeader }
   | { type: "RunDeleted"; id: string };
@@ -53,15 +55,15 @@ type BotRunsEvent =
 const NOTHING_KNOWN: BotRunsState = { connection: "asking", lab: null, runs: [], ended: null };
 
 /** The run that goes on; the program plays one at a time. */
-export function goingRun(runs: readonly RunHeader[]): RunHeader | undefined {
+export function goingRun(runs: readonly ListedRun[]): RunHeader | undefined {
   return runs.find(isGoing);
 }
 
-function withRuns(state: BotRunsState, runs: RunHeader[]): BotRunsState {
+function withRuns(state: BotRunsState, runs: ListedRun[]): BotRunsState {
   // The run that the page was following, or the one it has already seen end; a new run takes its place.
   const followed = goingRun(state.runs) ?? state.ended;
   const ended = goingRun(runs) ? undefined : runs.find((run) => run.id === followed?.id);
-  return { ...state, runs, ended: ended ?? null };
+  return { ...state, runs, ended: ended && !isUnreadable(ended) ? ended : null };
 }
 
 function botRunsReducer(state: BotRunsState, event: BotRunsEvent): BotRunsState {

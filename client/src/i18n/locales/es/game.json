@@ -1847,6 +1847,7 @@
     "silent": "El programa no responde. Cierra la ventana negra y vuelve a abrir start.bat.",
     "back": "Volver",
     "gone": "Esta prueba ya no existe.",
+    "cantRead": "Esta versión no puede leer esta prueba.",
     "setup": {
       "games": "Partidas",
       "gamesRange": "De 1 a {{max, number}}.",
@@ -1881,6 +1882,7 @@
       "stop": "Detener",
       "stopping": "Deteniendo…",
       "stopFailed": "No se ha podido detener la prueba. Inténtalo de nuevo.",
+      "playedElsewhere": "Otra ventana del programa está jugando esta prueba.",
       "note": "Puedes cerrar esta página. Deja abierta la ventana negra.",
       "done_one": "{{deck}}: la partida ya se ha jugado.",
       "done_few": "{{deck}}: se han jugado las {{count, number}} partidas.",

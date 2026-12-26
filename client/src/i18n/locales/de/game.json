@@ -1847,6 +1847,7 @@
     "silent": "Das Programm antwortet nicht. Schließe das schwarze Fenster und starte start.bat erneut.",
     "back": "Zurück",
     "gone": "Diesen Testlauf gibt es nicht mehr.",
+    "cantRead": "Diese Version kann diesen Testlauf nicht lesen.",
     "setup": {
       "games": "Partien",
       "gamesRange": "Von 1 bis {{max, number}}.",
@@ -1881,6 +1882,7 @@
       "stop": "Stoppen",
       "stopping": "Wird gestoppt…",
       "stopFailed": "Der Testlauf konnte nicht gestoppt werden. Versuche es noch einmal.",
+      "playedElsewhere": "Ein anderes Fenster des Programms spielt diesen Testlauf gerade.",
       "note": "Du kannst diese Seite schließen. Lass das schwarze Fenster offen.",
       "done_one": "{{deck}}: Die Partie ist gespielt.",
       "done_few": "{{deck}}: Alle {{count, number}} Partien sind gespielt.",

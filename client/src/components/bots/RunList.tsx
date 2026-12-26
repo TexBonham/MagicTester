@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useRunDate } from "../../hooks/useRunDate";
-import type { RunHeader } from "../../services/botRuns";
+import { isUnreadable, type ListedRun } from "../../services/botRuns";
 import { menuButtonClass } from "../menu/buttonStyles";
 import { SoloNotice } from "../solo/SoloCardCheck";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -15,7 +15,7 @@ const LATEST = 3;
 
 interface RunListProps {
   /** Newest first. */
-  runs: readonly RunHeader[];
+  runs: readonly ListedRun[];
   onDelete: (id: string) => Promise<void>;
   /** Called with the older run first. */
   onCompare: (first: string, second: string) => void;
@@ -36,20 +36,21 @@ export function RunList({ runs, onDelete, onCompare, headingRef: tellHeading }: 
   const [showsAll, setShowsAll] = useState(false);
   const [picked, setPicked] = useState<readonly string[]>([]);
   // Kept after the answer, so that the dialog fades out with its text.
-  const [question, setQuestion] = useState<{ run: RunHeader; open: boolean } | null>(null);
+  const [question, setQuestion] = useState<{ run: ListedRun; open: boolean } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
 
-  const nameOf = (run: RunHeader) => t("bots.list.run", { deck: run.deck_name, date: dateOf(run) });
+  const nameOf = (run: ListedRun) =>
+    isUnreadable(run) ? dateOf(run) : t("bots.list.run", { deck: run.deck_name, date: dateOf(run) });
   // A picked run stays in sight, or the other boxes would be locked without a reason to see.
   const shown = showsAll ? runs : runs.filter(({ id }, index) => index < LATEST || picked.includes(id));
-  const comparable = runs.filter((run) => run.counted > 0);
+  const comparable = runs.filter((run) => !isUnreadable(run) && run.counted > 0);
   // In the list's order, and without a run that is gone.
   const chosen = comparable.filter(({ id }) => picked.includes(id));
   const [newer, older] = chosen;
 
   const pick = (id: string) =>
     setPicked(picked.includes(id) ? picked.filter((other) => other !== id) : [...chosen.map((run) => run.id), id]);
-  const deleteAsked = async (run: RunHeader) => {
+  const deleteAsked = async (run: ListedRun) => {
     setQuestion({ run, open: false });
     setDeleteFailed(false);
     try {
@@ -73,7 +74,7 @@ export function RunList({ runs, onDelete, onCompare, headingRef: tellHeading }: 
       >
         {shown.map((run) => (
           <li key={run.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-            {comparable.length > 1 && run.counted > 0 && (
+            {comparable.length > 1 && comparable.includes(run) && (
               // 44px around the box for a finger, without room of its own.
               <label className="-m-3 flex shrink-0 cursor-pointer p-3">
                 <input
@@ -86,15 +87,22 @@ export function RunList({ runs, onDelete, onCompare, headingRef: tellHeading }: 
                 />
               </label>
             )}
-            <RunFacts run={run} />
+            {isUnreadable(run) ? (
+              <div className="min-w-0 flex-1 basis-56">
+                <h3 className="text-base font-semibold text-white">{dateOf(run)}</h3>
+                <p className="text-sm text-slate-200">{t("bots.cantRead")}</p>
+              </div>
+            ) : <RunFacts run={run} />}
             <div className="ml-auto flex shrink-0 gap-2">
-              <Link
-                to={runAddress(run.id)}
-                aria-label={t("bots.list.openRun", { run: nameOf(run) })}
-                className={menuButtonClass({ tone: "neutral", size: "xs" })}
-              >
-                {t("bots.list.open")}
-              </Link>
+              {!isUnreadable(run) && (
+                <Link
+                  to={runAddress(run.id)}
+                  aria-label={t("bots.list.openRun", { run: nameOf(run) })}
+                  className={menuButtonClass({ tone: "neutral", size: "xs" })}
+                >
+                  {t("bots.list.open")}
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => setQuestion({ run, open: true })}

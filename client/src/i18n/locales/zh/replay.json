@@ -12,6 +12,7 @@
     "playingAgain": "机器人正在重新进行第 {{number}} 局。这可能需要一点时间。",
     "playFailed": "无法重新进行这一局。",
     "otherBuild": "这一局由程序的另一个版本进行，因此无法观看。",
+    "noSuchGame": "这个测试没有已结束的第 {{number}} 局。",
     "tryAgain": "重试",
     "wentDifferently": "重新进行时，这一局的过程有所不同。"
   },

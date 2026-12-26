@@ -1847,6 +1847,7 @@
     "silent": "O programa não responde. Feche a janela preta e abra start.bat de novo.",
     "back": "Voltar",
     "gone": "Este teste não existe mais.",
+    "cantRead": "Esta versão não consegue ler este teste.",
     "setup": {
       "games": "Partidas",
       "gamesRange": "De 1 a {{max, number}}.",
@@ -1881,6 +1882,7 @@
       "stop": "Parar",
       "stopping": "Parando…",
       "stopFailed": "Não foi possível parar o teste. Tente de novo.",
+      "playedElsewhere": "Outra janela do programa está jogando este teste.",
       "note": "Você pode fechar esta página. Deixe a janela preta aberta.",
       "done_one": "{{deck}}: a partida foi jogada.",
       "done_few": "{{deck}}: todas as {{count, number}} partidas foram jogadas.",

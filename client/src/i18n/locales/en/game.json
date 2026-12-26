@@ -1888,6 +1888,7 @@
     "silent": "The program doesn't answer. Close the black window and start start.bat again.",
     "back": "Back",
     "gone": "This run isn't there any more.",
+    "cantRead": "This version can't read this run.",
     "setup": {
       "games": "Games",
       "gamesRange": "From 1 to {{max, number}}.",
@@ -1922,6 +1923,7 @@
       "stop": "Stop",
       "stopping": "Stopping…",
       "stopFailed": "The run couldn't be stopped. Try again.",
+      "playedElsewhere": "Another window of the program is playing this run.",
       "note": "You can close this page. Keep the black window open.",
       "done_one": "{{deck}}: the game is played.",
       "done_few": "{{deck}}: all {{count, number}} games are played.",

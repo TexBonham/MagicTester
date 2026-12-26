@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FakeBotLab, runComparison, runHeader } from "../../test/helpers/fakeBotLab";
+import { FakeBotLab, UNREADABLE, runComparison, runHeader } from "../../test/helpers/fakeBotLab";
 import {
   NoAnswerError,
   askBotLab,
@@ -132,6 +132,25 @@ describe("the runs", () => {
     await expect(deleteRun(RUN.id)).resolves.toBeUndefined();
   });
 
+  it("may be of a kind that this version can't read", async () => {
+    lab.runs = [RUN, UNREADABLE];
+    expect(await listRuns()).toEqual([RUN, UNREADABLE]);
+
+    const refused = { name: "RunRefusedError", reason: "Unreadable" };
+    await expect(loadRun(UNREADABLE.id)).rejects.toMatchObject(refused);
+    await expect(stopRun(UNREADABLE.id)).rejects.toMatchObject(refused);
+    await expect(loadReplay(UNREADABLE.id, 1)).rejects.toMatchObject(refused);
+    await expect(compareRuns(RUN.id, UNREADABLE.id)).rejects.toMatchObject(refused);
+    await deleteRun(UNREADABLE.id);
+    expect(lab.runs).toEqual([RUN]);
+  });
+
+  it("aren't stopped when another copy of the program plays them", async () => {
+    lab.runs = [{ ...RUN, state: "Running" }];
+    lab.playedElsewhere = true;
+    await expect(stopRun(RUN.id)).rejects.toMatchObject({ name: "RunRefusedError", reason: "StillRunning" });
+  });
+
   it("say when nothing answers, also when the program stops in the middle of an answer", async () => {
     lab.closed = true;
     await expect(listRuns()).rejects.toBeInstanceOf(NoAnswerError);
@@ -192,6 +211,11 @@ describe("loadReplay", () => {
       type: "Replay", replay: '{"actions":[{"seq":0}]}', log: [[entry]], matches: "Same", turnStarts: [1],
     });
     expect(fetch.mock.calls[0][0]).toBe(`/solo/bots/runs/${RUN.id}/games/12/replay`);
+  });
+
+  it("says when there is no such game, or it wasn't finished", async () => {
+    answering(JSON.stringify({ type: "NotFound" }), 404);
+    expect(await loadReplay(RUN.id, 12)).toEqual({ type: "NoSuchGame" });
   });
 
   it("says when the run was made by another build", async () => {

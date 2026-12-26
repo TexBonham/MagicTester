@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { RunHeader } from "../../../services/botRuns";
-import { runHeader } from "../../../test/helpers/fakeBotLab";
+import type { ListedRun, RunHeader } from "../../../services/botRuns";
+import { UNREADABLE, runHeader } from "../../../test/helpers/fakeBotLab";
 import { RunList } from "../RunList";
 
 afterEach(cleanup);
@@ -12,7 +12,7 @@ afterEach(cleanup);
 const numbered = (count: number) =>
   Array.from({ length: count }, (_, i) => runHeader({ id: `20261225-10150${i}-1`, deck_name: `Deck ${i + 1}` }));
 
-function renderList(runs: RunHeader[], onDelete = vi.fn(async () => {})) {
+function renderList(runs: ListedRun[], onDelete = vi.fn(async () => {})) {
   const onCompare = vi.fn();
   render(
     <MemoryRouter>
@@ -139,6 +139,24 @@ describe("RunList", () => {
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The run couldn't be deleted. Try again.");
+  });
+
+  it("offers nothing but to delete a run that this version can't read", async () => {
+    const { onDelete } = renderList([...numbered(1), UNREADABLE, runHeader({ id: "1" })]);
+    const date = new Date(UNREADABLE.started).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+    const row = rows()[1];
+
+    expect(row).toHaveTextContent(date);
+    expect(row).toHaveTextContent("This version can't read this run.");
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+
+    await userEvent.click(within(row).getByRole("button", { name: `Delete ${date}` }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent(date);
+    await userEvent.click(within(question).getByRole("button", { name: "Delete" }));
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(UNREADABLE.id);
   });
 
   it("names each control after its run", () => {

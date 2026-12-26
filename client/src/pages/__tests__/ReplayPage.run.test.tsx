@@ -199,12 +199,16 @@ it("shows life totals and the hand on the classic board", async () => {
 
 it.each([
   [{ status: 409, body: { type: "OtherBuild" } }, "This game was played by another version of the program, so it can't be watched."],
+  [{ status: 404, body: { type: "NotFound" } }, "This run has no finished game 12."],
+  [{ status: 409, body: { type: "Unreadable" } }, "This version can't read this run."],
   [{ status: 500, body: { type: "Failed", reason: "?" } }, "The game couldn't be played again."],
 ])("says why there is nothing to watch: %o", async (answer, text) => {
   lab.replay = answer;
   openPage();
 
   expect(await screen.findByRole("alert")).toHaveTextContent(text);
+  // Only what may be different the next time is worth another try.
+  expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(answer.status === 500 ? 1 : 0);
   expect(screen.queryByRole("button", { name: "Choose Replay File" })).toBeNull();
   await back();
   expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=1-1");
