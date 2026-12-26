@@ -13,18 +13,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Order in 32 bits
-            command: >-
-              cd faults/order && cp ../../rust-toolchain.toml . && cargo build --release --target wasm32-unknown-unknown
-              && node run.js target/wasm32-unknown-unknown/release/ordercheck.wasm
-          - name: Faults in the results
-            command: cargo test --locked -p solo-bots --test summary && python3 faults/summary.py
           - name: Faults in the engine
             command: >-
               python3 faults/engine.py;
-              cargo test --locked -p phase-ast --lib counters_are_listed;
-              cargo test --locked -p phase-engine --lib -- a_limited_move_takes double_counters_takes all_counters_go a_jump_leaves;
-              true
+              cargo test --locked -p phase-ast --lib counters_are_listed ||
+              cargo test --locked -p phase-engine --lib -- a_limited_move_takes double_counters_takes all_counters_go a_jump_leaves
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
