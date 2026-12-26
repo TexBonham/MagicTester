@@ -584,7 +584,8 @@ fn price(
     }
 }
 
-fn is_in_play(state: &GameState, id: ObjectId) -> bool {
+/// On the battlefield, or on the stack.
+pub(super) fn is_in_play(state: &GameState, id: ObjectId) -> bool {
     state.stack.iter().any(|entry| entry.id == id)
         || state
             .objects

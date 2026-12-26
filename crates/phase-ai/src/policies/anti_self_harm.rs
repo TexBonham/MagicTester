@@ -56,7 +56,7 @@ use super::effect_classify::{
     targets_creatures_only, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
 };
 use super::own_harm::{
-    accepting_only_harms_own_things, commitment_only_harms_own_things, controller_of,
+    accepting_only_harms_own_things, commitment_only_harms_own_things, controller_of, is_in_play,
     is_own_harmful_ability, mode_only_harms_own_things, returns_what_it_takes, takes_its_target,
 };
 use super::registry::{
@@ -876,18 +876,8 @@ fn own_permanent_with_opponent_alternative(
         return None;
     }
 
-    let in_play = ctx
-        .state
-        .objects
-        .get(&object_id)
-        .is_none_or(|object| matches!(object.zone, Zone::Battlefield | Zone::Stack));
-    // What the chain gives to "its controller" can't turn the loss of the target into a
-    // benefit: counted together, the land that comes with a Path to Exile did just that.
-    let takes_it = in_play
-        && takes_its_target(&effects, |effect| {
-            effect_declares_object(ctx, effect, object_id)
-        });
-    if !takes_it
+    let in_play = is_in_play(ctx.state, object_id);
+    if !takes_it_out_of_play(ctx, object_id, &effects)
         && slot_polarity(ctx, targeted_object_impact(ctx, object_id)) != EffectPolarity::Harmful
     {
         return None;
@@ -931,6 +921,17 @@ fn own_permanent_with_opponent_alternative(
         _ => false,
     };
     can_spare_it.then(|| PolicyReason::new("anti_self_harm_own_permanent_with_opponent_target"))
+}
+
+/// Whether the pending spell or ability removes `object_id` from play if it is aimed there.
+/// What the chain gives to "its controller" can't turn that into a benefit: counted
+/// together, the land that comes with a Path to Exile did just that, and the AI exiled its
+/// own creature for it.
+fn takes_it_out_of_play(ctx: &PolicyContext<'_>, object_id: ObjectId, effects: &[&Effect]) -> bool {
+    is_in_play(ctx.state, object_id)
+        && takes_its_target(effects, |effect| {
+            effect_declares_object(ctx, effect, object_id)
+        })
 }
 
 /// Refuse a cast or an activation that can only harm what the AI's team controls
@@ -1215,12 +1216,8 @@ fn score_target_ref(ctx: &PolicyContext<'_>, target: &TargetRef) -> f64 {
             4.0 + threat_level(ctx.state, ctx.ai_player, *player_id) * 8.0
         }
         TargetRef::Object(object_id) => {
-            // As in `own_permanent_with_opponent_alternative`: a gift to "its controller"
-            // doesn't make a removal spell good for its target.
-            let object_beneficial =
-                !takes_its_target(&ctx.effects(), |effect| {
-                    effect_declares_object(ctx, effect, *object_id)
-                }) && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
+            let object_beneficial = !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
+                && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
             score_target_object(ctx, *object_id, object_beneficial)
         }
     }

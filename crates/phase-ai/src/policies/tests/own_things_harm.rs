@@ -357,47 +357,66 @@ fn the_same_spells_are_cast_at_an_opponents_things() {
     }
 }
 
+struct Reason {
+    why: &'static str,
+    spell: (&'static str, &'static str),
+    things: fn(&mut GameScenario),
+}
+
 #[test]
 fn a_harmful_spell_at_an_own_thing_stays_possible_with_a_reason() {
-    let elf = |scenario: &mut GameScenario| {
-        scenario.add_creature_from_oracle(
-            P0,
-            "Elvish Visionary",
-            1,
-            1,
-            "When this creature enters, draw a card.",
-        );
-    };
-    let ogre = own_creature;
-    let rows: [(&str, (&str, &str), &dyn Fn(&mut GameScenario)); 5] = [
-        (
-            "the card says so",
-            ("Made-up Rescue", "Return target permanent you control to its owner's hand."),
-            &ogre,
-        ),
-        (
-            "it comes back at once",
-            ("Made-up Flicker", "Exile target nonland permanent, then return that card to the battlefield under its owner's control."),
-            &ogre,
-        ),
-        ("it enters again with a trigger", DISPERSE, &elf),
-        (
-            "nothing but the spell is spent, and it draws a card",
-            ("Made-up Repulse", "Return target nonland permanent to its owner's hand.\nDraw a card."),
-            &ogre,
-        ),
-        (
-            "a tapped creature costs less than the card that it draws",
-            ("Made-up Chill", "Tap target artifact or creature.\nDraw a card."),
-            &ogre,
-        ),
-    ];
-    for (reason, spell, things) in rows {
+    for Reason { why, spell, things } in [
+        Reason {
+            why: "the card says so",
+            spell: (
+                "Made-up Rescue",
+                "Return target permanent you control to its owner's hand.",
+            ),
+            things: own_creature,
+        },
+        Reason {
+            why: "it comes back at once",
+            spell: (
+                "Made-up Flicker",
+                "Exile target nonland permanent, then return that card to the battlefield under its owner's control.",
+            ),
+            things: own_creature,
+        },
+        Reason {
+            why: "it enters again with a trigger",
+            spell: DISPERSE,
+            things: |scenario| {
+                scenario.add_creature_from_oracle(
+                    P0,
+                    "Elvish Visionary",
+                    1,
+                    1,
+                    "When this creature enters, draw a card.",
+                );
+            },
+        },
+        Reason {
+            why: "nothing but the spell is spent, and it draws a card",
+            spell: (
+                "Made-up Repulse",
+                "Return target nonland permanent to its owner's hand.\nDraw a card.",
+            ),
+            things: own_creature,
+        },
+        Reason {
+            why: "a tapped creature costs less than the card that it draws",
+            spell: (
+                "Made-up Chill",
+                "Tap target artifact or creature.\nDraw a card.",
+            ),
+            things: own_creature,
+        },
+    ] {
         let (runner, id) = board(spell, things);
         let chance = chance(runner.state(), AiDifficulty::Easy, |action| {
             casts(action, id)
         });
-        assert!(chance > 0.0, "{reason}: {}", spell.0);
+        assert!(chance > 0.0, "{why}: {}", spell.0);
     }
 }
 
