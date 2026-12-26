@@ -15,7 +15,7 @@ use std::thread;
 use clap::{Args, Parser, Subcommand};
 
 use crate::bots::api::with_bots;
-use crate::bots::{Bots, DEEP_STACK};
+use crate::bots::Bots;
 use crate::serve::{app_router, start, Started};
 
 #[derive(Parser)]
@@ -49,7 +49,8 @@ struct ServeArgs {
     threads: Option<NonZeroUsize>,
 }
 
-fn main() -> ExitCode {
+#[tokio::main]
+async fn main() -> ExitCode {
     let Task::Serve(args) = Cli::parse().task;
     // What went wrong in a game is kept with its result. Here it could name the
     // cards of a deck, which this window never does.
@@ -58,15 +59,7 @@ fn main() -> ExitCode {
             eprintln!("Something went wrong in the program, at {place}.");
         }
     }));
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(DEEP_STACK)
-        .build();
-    let served = match runtime {
-        Ok(runtime) => runtime.block_on(serve(args)),
-        Err(error) => Err(format!("Could not start: {error}")),
-    };
-    match served {
+    match serve(args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");

@@ -20,32 +20,31 @@ use std::fs;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use engine::types::replay::ReplayLog;
 use engine::types::scheduled_event::ScheduledEventRequest;
 use serde::{Deserialize, Serialize};
 use solo_bots::report::{
-    Ending, GameRecord, RunComparison, RunSettings, RunSummary, SettingsProblem, TURN_LIMIT,
+    Ending, GameRecord, RunComparison, RunSettings, RunSummary, SettingsProblem, MAX_GAMES,
+    TURN_LIMIT,
 };
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use self::connect::{compare, summarize};
+use self::connect::{compare, summarize, GameRecording};
 use self::store::{GamesFile, RunId, Store, StoredRun};
 use crate::serve::BUILD_FILE;
 
-/// The engine calls itself deeply. Windows gives a thread 1 MB, too little for it.
-pub const DEEP_STACK: usize = 32 << 20;
-
-/// The part of `solo_bots::GameTable` that a run needs. Tests put a stand-in
-/// here, because the real one takes the whole engine and all cards.
+/// The part of `solo_bots::GameTable` that a run needs, which brings the deep
+/// stack that the engine takes. Tests put a stand-in here, because the real one
+/// needs the whole engine and all cards.
 pub trait PlayGames: Send + Sync {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem>;
     fn play(&self, settings: &RunSettings, number: u32) -> GameRecord;
-    fn record(&self, settings: &RunSettings, number: u32) -> Result<ReplayLog, String>;
+    fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String>;
 }
 
 /// Loads the card data. Says what is missing when it can't.
@@ -60,6 +59,11 @@ pub struct RunHeader {
     pub events: Vec<ScheduledEventRequest>,
     pub games: u32,
     pub finished: u32,
+    /// The finished games that neither crashed nor stalled, which are those the
+    /// statistics are about.
+    pub counted: u32,
+    /// The own turn that ends a game without a win.
+    pub turn_limit: u32,
     pub state: RunState,
     /// RFC 3339, in UTC.
     pub started: String,
@@ -73,10 +77,21 @@ pub struct RunHeader {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
+    /// From the start until the first game begins. Never on the disk.
+    LoadingCards,
     Running,
     Done,
     /// Ended before its last game: by the player, or with the program.
     Stopped,
+}
+
+impl RunState {
+    fn goes_on(self) -> bool {
+        match self {
+            Self::LoadingCards | Self::Running => true,
+            Self::Done | Self::Stopped => false,
+        }
+    }
 }
 
 /// What the program can do, for the page before the first run.
@@ -85,6 +100,7 @@ pub struct About {
     pub build: String,
     pub threads: usize,
     pub turn_limit: u32,
+    pub max_games: u32,
 }
 
 /// A run as its page shows it.
@@ -172,8 +188,8 @@ pub struct Bots {
     open_table: OpenTable,
     /// Opened by the first run, for the same reason: it takes seconds.
     table: Mutex<Option<Arc<dyn PlayGames>>>,
-    /// Held by a start until its run goes on or is refused.
-    starting: Mutex<()>,
+    /// How many runs this program has started, to tell their ids apart.
+    started: AtomicU32,
     /// The last run of this program. It stays here after its end.
     latest: Mutex<Option<Arc<Run>>>,
 }
@@ -202,7 +218,7 @@ impl Bots {
             store: OnceLock::new(),
             open_table,
             table: Mutex::new(None),
-            starting: Mutex::new(()),
+            started: AtomicU32::new(0),
             latest: Mutex::new(None),
         }
     }
@@ -229,6 +245,7 @@ impl Bots {
             build: self.build.clone(),
             threads: self.threads,
             turn_limit: TURN_LIMIT,
+            max_games: MAX_GAMES,
         }
     }
 
@@ -242,35 +259,59 @@ impl Bots {
         Ok(runs)
     }
 
-    /// Starts a run. Takes seconds for the first one, which loads the card data.
+    /// Starts a run. The first one takes seconds, in which the cards are loaded:
+    /// it is in the list from the beginning, and gone again if it is refused.
     pub fn start(&self, settings: RunSettings) -> Result<RunHeader, Refusal> {
-        let _one_at_a_time = locked(&self.starting);
-        if let Some(run) = self.latest().filter(|run| run.goes_on()) {
+        let run = self.reserve(settings)?;
+        let begun = catch_unwind(AssertUnwindSafe(|| self.begin(&run))).unwrap_or_else(|panic| {
+            Err(Refusal::Failed {
+                reason: words_of(&*panic),
+            })
+        });
+        if begun.is_err() {
+            let mut latest = locked(&self.latest);
+            if latest
+                .as_ref()
+                .is_some_and(|run_there| Arc::ptr_eq(run_there, &run))
+            {
+                *latest = None;
+            }
+        }
+        begun
+    }
+
+    /// Makes this the run that goes on, if there is no other.
+    fn reserve(&self, settings: RunSettings) -> Result<Arc<Run>, Refusal> {
+        let mut latest = locked(&self.latest);
+        if let Some(run) = latest.as_ref().filter(|run| run.goes_on()) {
             return Err(Refusal::AnotherRunIsGoingOn { id: run.id.clone() });
         }
-        let table = self.table()?;
-        table.check(&settings).map_err(Refusal::Settings)?;
+        let count = self.started.fetch_add(1, Ordering::Relaxed) + 1;
+        let run = Arc::new(Run::new(self.store(), &self.build, settings, count));
+        *latest = Some(Arc::clone(&run));
+        Ok(run)
+    }
 
+    fn begin(&self, run: &Arc<Run>) -> Result<RunHeader, Refusal> {
+        let table = self.table()?;
+        table.check(&run.settings).map_err(Refusal::Settings)?;
         let failed = |error: io::Error| Refusal::Failed {
             reason: format!(
                 "The run can't be started in {}: {error}",
                 self.folder.display()
             ),
         };
-        let run = Run::create(self.store(), &self.build, settings).map_err(failed)?;
-        let run = Arc::new(run);
-        *locked(&self.latest) = Some(Arc::clone(&run));
+        run.begin().map_err(failed)?;
+        let header = run.header();
         for _ in 0..self.threads.min(run.settings.games as usize) {
-            let (player, table) = (Arc::clone(&run), Arc::clone(&table));
-            let started = thread::Builder::new()
-                .stack_size(DEEP_STACK)
-                .spawn(move || player.play_games(&*table));
+            let (player, table) = (Arc::clone(run), Arc::clone(&table));
+            let started = thread::Builder::new().spawn(move || player.play_games(&*table));
             if let Err(error) = started {
                 run.stop();
                 return Err(failed(error));
             }
         }
-        Ok(run.header())
+        Ok(header)
     }
 
     pub fn results(&self, id: &RunId) -> Result<RunResults, Refusal> {
@@ -302,7 +343,7 @@ impl Bots {
     }
 
     /// Plays a game again, as a recording.
-    pub fn replay(&self, id: &RunId, number: u32) -> Result<ReplayLog, Refusal> {
+    pub fn replay(&self, id: &RunId, number: u32) -> Result<GameRecording, Refusal> {
         let run = found(self.store().run(id))?;
         if run.header.build != self.build {
             return Err(Refusal::OtherBuild);
@@ -371,57 +412,74 @@ struct Run {
     id: RunId,
     settings: Arc<RunSettings>,
     store: Store,
-    since: Instant,
     progress: Mutex<Progress>,
 }
 
 struct Progress {
-    /// Its header is right in `finished`, and for the rest once the run has ended.
+    /// Its header is complete once the run has ended. Until then
+    /// [`Self::header`] fills in the rest.
     stored: StoredRun,
     /// The next game to be played.
     next: u32,
     games: Vec<GameRecord>,
-    /// Open while the run goes on.
-    file: Option<GamesFile>,
+    /// From the first game to the end of the run.
+    playing: Option<Playing>,
+}
+
+struct Playing {
+    file: GamesFile,
+    since: Instant,
 }
 
 impl Run {
-    fn create(store: &Store, build: &str, settings: RunSettings) -> io::Result<Self> {
+    /// A run whose cards are still to be loaded. It isn't on the disk yet.
+    fn new(store: &Store, build: &str, settings: RunSettings, count: u32) -> Self {
         let started = OffsetDateTime::now_utc().truncate_to_second();
         let deck_list = &settings.deck_list;
         let header = RunHeader {
-            id: store.new_id(started),
+            id: store.new_id(started, count),
             deck_name: settings.deck_name.clone(),
             opponents: u8::try_from(1 + deck_list.ai_decks.len()).unwrap_or(u8::MAX),
             events: deck_list.scheduled_events.clone(),
             games: settings.games,
             finished: 0,
-            state: RunState::Running,
-            started: started.format(&Rfc3339).map_err(io::Error::other)?,
+            counted: 0,
+            turn_limit: TURN_LIMIT,
+            state: RunState::LoadingCards,
+            started: started.format(&Rfc3339).expect("the year has four digits"),
             seconds: 0,
             seconds_left: None,
             build: build.to_owned(),
             typical_win: None,
         };
         let settings = Arc::new(settings);
-        let id = header.id.clone();
-        let stored = StoredRun {
-            header,
+        Self {
+            id: header.id.clone(),
             settings: Arc::clone(&settings),
-        };
-        let file = store.create(&stored)?;
-        Ok(Self {
-            id,
-            settings,
             store: store.clone(),
-            since: Instant::now(),
             progress: Mutex::new(Progress {
-                stored,
+                stored: StoredRun { header, settings },
                 next: 1,
                 games: Vec::new(),
-                file: Some(file),
+                playing: None,
             }),
-        })
+        }
+    }
+
+    /// Puts the run on the disk and lets its games begin, unless it was stopped
+    /// while the cards were loaded.
+    fn begin(&self) -> io::Result<()> {
+        let mut progress = locked(&self.progress);
+        let goes_on = progress.stored.header.state.goes_on();
+        if goes_on {
+            progress.stored.header.state = RunState::Running;
+        }
+        let file = self.store.create(&progress.stored)?;
+        progress.playing = goes_on.then(|| Playing {
+            file,
+            since: Instant::now(),
+        });
+        Ok(())
     }
 
     /// What each thread of the run does.
@@ -436,7 +494,7 @@ impl Run {
     fn take_number(&self) -> Option<u32> {
         let mut progress = locked(&self.progress);
         let number = progress.next;
-        if progress.file.is_none() || number > self.settings.games {
+        if progress.playing.is_none() || number > self.settings.games {
             return None;
         }
         progress.next += 1;
@@ -445,11 +503,11 @@ impl Run {
 
     fn hand_in(&self, game: GameRecord) {
         let mut progress = locked(&self.progress);
-        // Closed while this game was played: its result comes too late.
-        let Some(file) = &mut progress.file else {
+        // The run ended while this game was played: its result comes too late.
+        let Some(playing) = &mut progress.playing else {
             return;
         };
-        if let Err(error) = file.add(&game) {
+        if let Err(error) = playing.file.add(&game) {
             eprintln!("A run was stopped, because its games can't be kept: {error}");
             self.end(&mut progress, RunState::Stopped);
             return;
@@ -462,35 +520,36 @@ impl Run {
     }
 
     fn goes_on(&self) -> bool {
-        locked(&self.progress).file.is_some()
+        locked(&self.progress).stored.header.state.goes_on()
     }
 
     fn stop(&self) -> RunHeader {
         let mut progress = locked(&self.progress);
-        if progress.file.is_some() {
+        if progress.stored.header.state.goes_on() {
             self.end(&mut progress, RunState::Stopped);
         }
         progress.stored.header.clone()
     }
 
     fn end(&self, progress: &mut Progress, state: RunState) {
-        progress.file = None;
-        let header = self.header_so_far(progress, &summarize(&progress.games));
         progress.stored.header = RunHeader {
             state,
             seconds_left: None,
-            ..header
+            ..progress.header(&summarize(&progress.games))
         };
-        // The next start of the program closes the run again, from its games.
-        if let Err(error) = self.store.save(&progress.stored) {
-            eprintln!("The end of a run can't be kept: {error}");
+        // A run that never played gets to the disk in `begin`.
+        if progress.playing.take().is_some() {
+            // If this fails, the next start of the program closes the run from its games.
+            if let Err(error) = self.store.save(&progress.stored) {
+                eprintln!("The end of a run can't be kept: {error}");
+            }
         }
     }
 
     fn header(&self) -> RunHeader {
         let progress = locked(&self.progress);
-        match progress.file {
-            Some(_) => self.header_so_far(&progress, &summarize(&progress.games)),
+        match progress.playing {
+            Some(_) => progress.header(&summarize(&progress.games)),
             None => progress.stored.header.clone(),
         }
     }
@@ -498,23 +557,33 @@ impl Run {
     fn results(&self) -> RunResults {
         let progress = locked(&self.progress);
         let summary = summarize(&progress.games);
-        let header = match progress.file {
-            Some(_) => self.header_so_far(&progress, &summary),
-            None => progress.stored.header.clone(),
-        };
-        RunResults::new(header, summary, &progress.games)
+        RunResults::new(progress.header(&summary), summary, &progress.games)
     }
+}
 
-    fn header_so_far(&self, progress: &Progress, summary: &RunSummary) -> RunHeader {
-        let header = &progress.stored.header;
-        let time = self.since.elapsed();
+impl Progress {
+    fn header(&self, summary: &RunSummary) -> RunHeader {
+        let header = self.stored.header.clone();
+        let Some(playing) = &self.playing else {
+            return header;
+        };
+        let time = playing.since.elapsed();
         RunHeader {
+            counted: counted(summary),
             seconds: time.as_secs(),
             seconds_left: seconds_left(time, header.finished, header.games),
             typical_win: summary.typical_win,
-            ..header.clone()
+            ..header
         }
     }
+}
+
+/// The games that the statistics are about.
+fn counted(summary: &RunSummary) -> u32 {
+    let without_an_end = summary.stalled.len() + summary.crashed.len();
+    summary
+        .games
+        .saturating_sub(u32::try_from(without_an_end).unwrap_or(u32::MAX))
 }
 
 /// If the other games take as long as those that are finished.
@@ -526,17 +595,23 @@ fn seconds_left(time: Duration, finished: u32, games: u32) -> Option<u64> {
 /// `solo_bots` catches what goes wrong in a game. If something gets past it,
 /// one game is lost and not a thread, without which the run would never end.
 fn crashed(number: u32, panic: &(dyn Any + Send)) -> GameRecord {
-    let message = panic
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-        .unwrap_or_else(|| "no message".to_owned());
     GameRecord {
         number,
-        ending: Ending::Crashed { message },
+        ending: Ending::Crashed {
+            message: words_of(panic),
+        },
         own_turns: 0,
         turns: Vec::new(),
         damage: BTreeMap::new(),
         cards: Vec::new(),
     }
+}
+
+/// What a panic said.
+fn words_of(panic: &(dyn Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .unwrap_or_else(|| "no message".to_owned())
 }

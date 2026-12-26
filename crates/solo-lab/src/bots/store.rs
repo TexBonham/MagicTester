@@ -11,7 +11,7 @@ use solo_bots::report::{GameRecord, RunSettings};
 use time::OffsetDateTime;
 
 use super::connect::summarize;
-use super::{RunHeader, RunState};
+use super::{counted, RunHeader, RunState};
 
 const RUN_FILE: &str = "run.json";
 /// Becomes `run.json` when it is complete.
@@ -87,7 +87,7 @@ impl Store {
     pub fn open(folder: PathBuf) -> Self {
         let store = Self { folder };
         for header in store.list().unwrap_or_default() {
-            if header.state == RunState::Running {
+            if header.state.goes_on() {
                 if let Err(error) = store.close(&header.id) {
                     let folder = store.folder_of(&header.id);
                     eprintln!("A run in {} can't be closed: {error}", folder.display());
@@ -106,7 +106,9 @@ impl Store {
         } else {
             RunState::Stopped
         };
-        run.header.typical_win = summarize(&games).typical_win;
+        let summary = summarize(&games);
+        run.header.counted = counted(&summary);
+        run.header.typical_win = summary.typical_win;
         // `run.json` was written at the start and the other file after each game.
         let written = |file| fs::metadata(self.folder_of(id).join(file))?.modified();
         run.header.seconds = written(GAMES_FILE)?
@@ -115,9 +117,9 @@ impl Store {
         self.save(&run)
     }
 
-    /// An id that no run has.
-    pub fn new_id(&self, started: OffsetDateTime) -> RunId {
-        (1..)
+    /// An id that no run on the disk has, for a run that is the `count`th of this program.
+    pub fn new_id(&self, started: OffsetDateTime, count: u32) -> RunId {
+        (count..)
             .map(|count| RunId::new(started, count))
             .find(|id| !self.folder_of(id).exists())
             .expect("a second has fewer runs than there are numbers")

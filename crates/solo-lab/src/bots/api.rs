@@ -8,13 +8,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{middleware, Json, Router};
-use engine::types::replay::ReplayLog;
 use serde::Deserialize;
-use solo_bots::report::{RunComparison, RunSettings};
 
 use super::guard::only_the_app;
 use super::store::RunId;
-use super::{About, Bots, Refusal, RunHeader, RunResults};
+use super::{About, Bots, Refusal};
 
 const PATH: &str = "/solo/bots";
 /// Four decks with their names and pictures are a small part of it.
@@ -37,22 +35,22 @@ pub fn with_bots(app: Router, bots: Arc<Bots>, port: u16) -> Router {
     app.nest(PATH, api)
 }
 
-type Answer<T> = Result<Json<T>, Refusal>;
-
-/// Does `work` beside the server's own threads: it reads the disk, loads the
-/// card data or plays a game. It is finished even if the page doesn't wait for it.
-async fn aside<T: Send + 'static>(
+/// Does `work` beside the server's own threads and makes its answer there: it
+/// reads the disk, loads the cards or plays a game, and the answer can be a few
+/// megabytes. It is finished even if the page doesn't wait for it.
+async fn aside<T: IntoResponse>(
     bots: Arc<Bots>,
     work: impl FnOnce(&Bots) -> Result<T, Refusal> + Send + 'static,
-) -> Result<T, Refusal> {
-    let done = tokio::task::spawn_blocking(move || work(&bots)).await;
-    done.unwrap_or_else(|error| {
-        Err(Refusal::Failed {
-            reason: error.to_string(),
+) -> Response {
+    tokio::task::spawn_blocking(move || work(&bots).into_response())
+        .await
+        .unwrap_or_else(|error| {
+            let reason = error.to_string();
+            Refusal::Failed { reason }.into_response()
         })
-    })
 }
 
+/// An id that can't be one is the id of no run.
 fn id_of(text: String) -> Result<RunId, Refusal> {
     RunId::try_from(text).map_err(|_| Refusal::NotFound)
 }
@@ -61,49 +59,42 @@ async fn about(State(bots): State<Arc<Bots>>) -> Json<About> {
     Json(bots.about())
 }
 
-async fn runs(State(bots): State<Arc<Bots>>) -> Answer<Vec<RunHeader>> {
-    aside(bots, Bots::runs).await.map(Json)
+async fn runs(State(bots): State<Arc<Bots>>) -> Response {
+    aside(bots, |bots| bots.runs().map(Json)).await
 }
 
-async fn start(
-    State(bots): State<Arc<Bots>>,
-    body: Bytes,
-) -> Result<(StatusCode, Json<RunHeader>), Refusal> {
-    let settings: RunSettings =
-        serde_json::from_slice(&body).map_err(|error| Refusal::NotUnderstood {
+async fn start(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
+    aside(bots, move |bots| {
+        let settings = serde_json::from_slice(&body).map_err(|error| Refusal::NotUnderstood {
             reason: error.to_string(),
         })?;
-    let started = aside(bots, |bots| bots.start(settings)).await?;
-    Ok((StatusCode::CREATED, Json(started)))
+        let run = bots.start(settings)?;
+        Ok((StatusCode::CREATED, Json(run)))
+    })
+    .await
 }
 
-async fn results(State(bots): State<Arc<Bots>>, Path(id): Path<String>) -> Answer<RunResults> {
-    let id = id_of(id)?;
-    aside(bots, move |bots| bots.results(&id)).await.map(Json)
+async fn results(State(bots): State<Arc<Bots>>, Path(id): Path<String>) -> Response {
+    aside(bots, |bots| bots.results(&id_of(id)?).map(Json)).await
 }
 
-async fn stop(State(bots): State<Arc<Bots>>, Path(id): Path<String>) -> Answer<RunHeader> {
-    let id = id_of(id)?;
-    aside(bots, move |bots| bots.stop(&id)).await.map(Json)
+async fn stop(State(bots): State<Arc<Bots>>, Path(id): Path<String>) -> Response {
+    aside(bots, |bots| bots.stop(&id_of(id)?).map(Json)).await
 }
 
-async fn delete(
-    State(bots): State<Arc<Bots>>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, Refusal> {
-    let id = id_of(id)?;
-    aside(bots, move |bots| bots.delete(&id)).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn delete(State(bots): State<Arc<Bots>>, Path(id): Path<String>) -> Response {
+    aside(bots, |bots| {
+        bots.delete(&id_of(id)?)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 async fn replay(
     State(bots): State<Arc<Bots>>,
     Path((id, number)): Path<(String, u32)>,
-) -> Answer<ReplayLog> {
-    let id = id_of(id)?;
-    aside(bots, move |bots| bots.replay(&id, number))
-        .await
-        .map(Json)
+) -> Response {
+    aside(bots, move |bots| bots.replay(&id_of(id)?, number).map(Json)).await
 }
 
 #[derive(Deserialize)]
@@ -112,14 +103,12 @@ struct TwoRuns {
     second: String,
 }
 
-async fn compare(
-    State(bots): State<Arc<Bots>>,
-    Query(TwoRuns { first, second }): Query<TwoRuns>,
-) -> Answer<RunComparison> {
-    let (first, second) = (id_of(first)?, id_of(second)?);
-    aside(bots, move |bots| bots.compare(&first, &second))
-        .await
-        .map(Json)
+async fn compare(State(bots): State<Arc<Bots>>, Query(runs): Query<TwoRuns>) -> Response {
+    aside(bots, |bots| {
+        let (first, second) = (id_of(runs.first)?, id_of(runs.second)?);
+        bots.compare(&first, &second).map(Json)
+    })
+    .await
 }
 
 impl IntoResponse for Refusal {
@@ -253,7 +242,7 @@ mod tests {
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
             answer.json(),
-            json!({ "build": "aaa", "threads": 1, "turn_limit": 20 })
+            json!({ "build": "aaa", "threads": 1, "turn_limit": 20, "max_games": 5000 })
         );
         assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
     }
@@ -277,6 +266,8 @@ mod tests {
                 "events": [{ "after_turn": 6, "card": "Wrath of God", "aim": "BestTarget" }],
                 "games": 3,
                 "finished": 0,
+                "counted": 0,
+                "turn_limit": 20,
                 "state": "Running",
                 "started": time,
                 "seconds": 0,
@@ -338,7 +329,8 @@ mod tests {
             .get(&format!("/solo/bots/runs/{id}/games/2/replay"))
             .await;
         assert_eq!(replay.status, StatusCode::OK);
-        assert_eq!(replay.json()["header"]["seed"], 2);
+        assert_eq!(replay.json()["replay"]["header"]["seed"], 2);
+        assert_eq!(replay.json()["log"], json!([[]]));
         let missing = site
             .get(&format!("/solo/bots/runs/{id}/games/3/replay"))
             .await;

@@ -123,7 +123,7 @@ def try_bot_games(package: Path) -> None:
     expect((kept / "run.json").is_file(), f"There is no run in {kept}")
     path = f"{RUNS}/{run['id']}"
     end = time.monotonic() + GAMES_PATIENCE
-    while (results := json.loads(get(path)))["header"]["state"] == "Running":
+    while (results := json.loads(get(path)))["header"]["state"] in ("LoadingCards", "Running"):
         expect(time.monotonic() < end, f"The games take too long: {results['header']}")
         time.sleep(1)
     header, summary = results["header"], results["summary"]
@@ -133,9 +133,10 @@ def try_bot_games(package: Path) -> None:
     print(f"{GAMES} games in {header['seconds']} seconds on {threads} threads: {results['games']}")
     print(f"That is {header['seconds'] * min(threads, GAMES) / GAMES:.1f} seconds for a game on one thread")
 
-    replay = json.loads(get(f"{path}/games/1/replay"))
-    expect(len(replay["actions"]) > 0, "The replay of game 1 is empty")
-    print(f"The replay of game 1 has {len(replay['actions'])} actions")
+    recording = json.loads(get(f"{path}/games/1/replay"))
+    actions, log = recording["replay"]["actions"], recording["log"]
+    expect(len(actions) == len(log) > 0, f"Game 1 has {len(actions)} actions and a log for {len(log)}")
+    print(f"The replay of game 1 has {len(actions)} actions")
 
     status, answer = change("DELETE", path)
     expect(status == 204 and not kept.exists(), f"The run is still there: {status} {answer}")

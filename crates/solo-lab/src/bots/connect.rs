@@ -5,9 +5,20 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use engine::types::log::GameLogEntry;
+use engine::types::replay::ReplayLog;
+use serde::{Deserialize, Serialize};
 use solo_bots::report::{Ending, Estimate, GameRecord, RunComparison, RunSummary, TURN_LIMIT};
 
 use super::PlayGames;
+
+/// Stands in for `solo_bots::report::GameRecording`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameRecording {
+    pub replay: ReplayLog,
+    /// `log[i]` holds the entries of action `i`.
+    pub log: Vec<Vec<GameLogEntry>>,
+}
 
 pub fn open_table(_card_data: &Path) -> Result<Arc<dyn PlayGames>, String> {
     Err("This version of the program can't play bot games yet.".to_owned())

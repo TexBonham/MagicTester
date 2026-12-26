@@ -1,12 +1,14 @@
+use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
+use std::time::{Duration, SystemTime};
 
 use solo_bots::report::{Ending, SettingsProblem};
 use tempfile::tempdir;
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
 use super::store::{RunId, Store};
-use super::{Bots, Refusal, RunHeader, RunState};
+use super::{seconds_left, Bots, Refusal, RunHeader, RunState};
 
 fn wait_for_the_end(bots: &Bots, id: &RunId) -> RunHeader {
     let header = || bots.results(id).unwrap().header;
@@ -81,29 +83,46 @@ fn stop_does_not_wait_for_a_game_that_never_ends() {
     );
 }
 
+/// The page takes the answer to a stop as the last word on the run.
 #[test]
 fn a_game_that_ends_after_the_stop_is_left_out() {
     let folder = tempdir().unwrap();
     let go = Arc::new(AtomicBool::new(false));
-    let played = Arc::new(AtomicUsize::new(0));
-    let (gate, count) = (Arc::clone(&go), Arc::clone(&played));
+    let [begun, ended] = [(); 2].map(|()| Arc::new(AtomicUsize::new(0)));
+    let gate = Arc::clone(&go);
+    let counts = (Arc::clone(&begun), Arc::clone(&ended));
     let fake = Fake::new(folder.path(), 2, move |number| {
-        if number > 4 {
+        counts.0.fetch_add(1, Ordering::SeqCst);
+        if number > 1 {
             until("the gate opens", || gate.load(Ordering::SeqCst));
         }
-        count.fetch_add(1, Ordering::SeqCst);
-        won(8)
+        counts.1.fetch_add(1, Ordering::SeqCst);
+        // The late ones would change the typical win too.
+        won(if number > 1 { 3 } else { 8 })
     });
     let id = fake.bots.start(settings(100)).unwrap().id;
     let results = || fake.bots.results(&id).unwrap();
-    until("four games", || results().header.finished == 4);
+    until("one game to have ended and two to go on", || {
+        results().header.finished == 1 && begun.load(Ordering::SeqCst) == 3
+    });
     let stopped = fake.bots.stop(&id).unwrap();
+    assert_eq!((stopped.state, stopped.finished), (RunState::Stopped, 1));
+    assert_eq!((stopped.counted, stopped.typical_win), (1, Some(8)));
+    let files = || {
+        let run = folder.path().join(String::from(id.clone()));
+        ["run.json", "games.jsonl"].map(|file| std::fs::read_to_string(run.join(file)).unwrap())
+    };
+    let kept = files();
+    assert_eq!(kept[1].lines().count(), 1);
+
     go.store(true, Ordering::SeqCst);
     wait_for_its_threads(&fake.bots);
-    // The two that were being played, and no other.
-    assert_eq!(played.load(Ordering::SeqCst), 6);
+    // The two that were being played have ended, and no other was begun.
+    let counts = [&begun, &ended].map(|count| count.load(Ordering::SeqCst));
+    assert_eq!(counts, [3, 3]);
+    assert_eq!(files(), kept);
     assert_eq!(results().header, stopped);
-    assert_eq!(results().games.len(), 4);
+    assert_eq!((results().games.len(), results().summary.games), (1, 1));
     let later = Fake::new(folder.path(), 2, won);
     assert_eq!(later.bots.results(&id).unwrap(), results());
 }
@@ -153,12 +172,124 @@ fn a_run_goes_on_after_a_game_that_crashes_or_stalls() {
     let results = fake.bots.results(&id).unwrap();
     assert_eq!(results.summary.stalled, [2]);
     assert_eq!(results.summary.crashed, [5]);
+    // These two say nothing about the deck.
+    assert_eq!((ended.counted, ended.typical_win), (6, Some(8)));
     assert_eq!(
         results.games[4].ending,
         Ending::Crashed {
             message: "a hole in the engine".to_owned()
         }
     );
+}
+
+/// Without a win there is no typical win either. Only this one has games to say so.
+#[test]
+fn no_win_is_told_from_no_result() {
+    let folder = tempdir().unwrap();
+    let of = |ending: Ending| {
+        let fake = Fake::new(folder.path(), 1, move |_| ending.clone());
+        let id = fake.bots.start(settings(3)).unwrap().id;
+        let header = wait_for_the_end(&fake.bots, &id);
+        assert_eq!((header.turn_limit, header.finished), (20, 3));
+        (header.counted, header.typical_win)
+    };
+    assert_eq!(of(Ending::TurnLimit), (3, None));
+    let message = "a hole".to_owned();
+    assert_eq!(of(Ending::Crashed { message }), (0, None));
+}
+
+/// Loading takes seconds, in which the page shows what the program does.
+#[test]
+fn a_run_is_there_while_the_cards_are_loaded() {
+    let folder = tempdir().unwrap();
+    let loaded = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&loaded);
+    let load = move || until("the cards are there", || gate.load(Ordering::SeqCst));
+    let fake = Fake::loading("aaa", folder.path(), 1, load, won);
+    let run = std::thread::scope(|scope| {
+        let start = scope.spawn(|| fake.bots.start(settings(4)));
+        let runs = || fake.bots.runs().unwrap();
+        until("the run is listed", || !runs().is_empty());
+        let [header] = runs().try_into().unwrap();
+        assert_eq!((header.state, header.finished), (RunState::LoadingCards, 0));
+        assert_eq!((header.seconds, header.seconds_left), (0, None));
+        assert_eq!(fake.bots.results(&header.id).unwrap().header, header);
+        // Neither waits for the cards.
+        let second = fake.bots.start(settings(4)).unwrap_err();
+        let id = header.id.clone();
+        assert_eq!(second, Refusal::AnotherRunIsGoingOn { id: id.clone() });
+        assert_eq!(fake.bots.delete(&id), Err(Refusal::StillRunning));
+        loaded.store(true, Ordering::SeqCst);
+        let started = start.join().unwrap().unwrap();
+        assert_eq!((started.id, started.state), (id, RunState::Running));
+        header
+    });
+    assert_eq!(wait_for_the_end(&fake.bots, &run.id).state, RunState::Done);
+}
+
+#[test]
+fn a_run_stopped_while_the_cards_are_loaded_plays_nothing() {
+    let folder = tempdir().unwrap();
+    let loaded = Arc::new(AtomicBool::new(false));
+    let gate = Arc::clone(&loaded);
+    let load = move || until("the cards are there", || gate.load(Ordering::SeqCst));
+    let fake = Fake::loading("aaa", folder.path(), 1, load, |_| panic!("it was stopped"));
+    let stopped = std::thread::scope(|scope| {
+        let start = scope.spawn(|| fake.bots.start(settings(4)));
+        until("the run is listed", || {
+            !fake.bots.runs().unwrap().is_empty()
+        });
+        let id = fake.bots.runs().unwrap()[0].id.clone();
+        let stopped = fake.bots.stop(&id).unwrap();
+        assert_eq!((stopped.state, stopped.finished), (RunState::Stopped, 0));
+        loaded.store(true, Ordering::SeqCst);
+        assert_eq!(start.join().unwrap().unwrap(), stopped);
+        stopped
+    });
+    wait_for_its_threads(&fake.bots);
+    let later = Fake::new(folder.path(), 1, won);
+    for bots in [&fake.bots, &later.bots] {
+        assert_eq!(bots.runs().unwrap(), std::slice::from_ref(&stopped));
+    }
+}
+
+#[test]
+fn a_crash_while_loading_does_not_hold_up_the_next_run() {
+    let folder = tempdir().unwrap();
+    let first = AtomicBool::new(true);
+    let load = move || assert!(!first.swap(false, Ordering::SeqCst), "a torn card file");
+    let fake = Fake::loading("aaa", folder.path(), 1, load, won);
+    let Err(Refusal::Failed { reason }) = fake.bots.start(settings(2)) else {
+        panic!("a run without cards");
+    };
+    assert_eq!(reason, "a torn card file");
+    assert_eq!(fake.bots.runs().unwrap(), []);
+    let id = fake.bots.start(settings(2)).unwrap().id;
+    assert_eq!(wait_for_the_end(&fake.bots, &id).state, RunState::Done);
+}
+
+/// Playing a game again takes seconds, and must not cost the run any.
+#[test]
+fn a_replay_and_the_run_go_on_side_by_side() {
+    let folder = tempdir().unwrap();
+    let (played, seconds) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let fake = Fake::new(folder.path(), 1, move |number| {
+        // The second time is the replay: it ends after three more games of the run.
+        if number == 2 && seconds.fetch_add(1, Ordering::SeqCst) == 1 {
+            let before = played.load(Ordering::SeqCst);
+            let more = || played.load(Ordering::SeqCst) >= before + 3;
+            until("the run goes on beside the replay", more);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        played.fetch_add(1, Ordering::SeqCst);
+        won(8)
+    });
+    let id = fake.bots.start(settings(5_000)).unwrap().id;
+    let header = || fake.bots.results(&id).unwrap().header;
+    until("game 2", || header().finished >= 2);
+    assert_eq!(fake.bots.replay(&id, 2).unwrap().replay.header.seed, 2);
+    assert_eq!(header().state, RunState::Running);
+    fake.bots.stop(&id).unwrap();
 }
 
 #[test]
@@ -172,6 +303,7 @@ fn results_can_be_read_while_the_run_goes_on() {
     let results = || fake.bots.results(&id).unwrap();
     until("three games", || results().header.finished == 3);
     assert_eq!(results().summary.games, 3);
+    assert_eq!(results().header.counted, 3);
     assert_eq!(results().header.typical_win, Some(8));
     assert!(results().header.seconds_left.is_some());
     assert_eq!(fake.bots.runs().unwrap()[0].finished, 3);
@@ -202,7 +334,7 @@ fn a_run_that_the_program_did_not_end_is_stopped_with_what_it_finished() {
     let later = Fake::of_build("bbb", folder.path(), 1, won);
     let [header] = later.bots.runs().unwrap().try_into().unwrap();
     assert_eq!((header.state, header.finished), (RunState::Stopped, 3));
-    assert_eq!(header.typical_win, Some(8));
+    assert_eq!((header.counted, header.typical_win), (3, Some(8)));
     assert_eq!(header.build, "aaa");
     let results = later.bots.results(&id).unwrap();
     assert_eq!((results.header, results.games.len()), (header, 3));
@@ -278,6 +410,7 @@ fn the_card_data_is_loaded_once_and_not_before_the_first_run() {
     let fake = Fake::new(folder.path(), 3, won);
     let about = fake.bots.about();
     assert_eq!((about.threads, about.turn_limit), (3, 20));
+    assert_eq!(about.max_games, 5_000);
     assert_eq!(fake.bots.runs().unwrap(), []);
     assert_eq!(fake.loaded(), 0);
     for _ in 0..2 {
@@ -311,13 +444,13 @@ fn a_game_is_only_played_again_by_the_build_that_played_it() {
     let id = fake.bots.start(settings(3)).unwrap().id;
     wait_for_the_end(&fake.bots, &id);
     let replay = |fake: &Fake, number| fake.bots.replay(&id, number);
-    assert_eq!(replay(&fake, 2).unwrap().header.seed, 2);
+    assert_eq!(replay(&fake, 2).unwrap().replay.header.seed, 2);
     for number in [0, 4] {
         assert_eq!(replay(&fake, number).unwrap_err(), Refusal::NotFound);
     }
 
     let same = Fake::new(folder.path(), 1, won);
-    assert_eq!(replay(&same, 3).unwrap().header.seed, 3);
+    assert_eq!(replay(&same, 3).unwrap().replay.header.seed, 3);
     let other = Fake::of_build("bbb", folder.path(), 1, won);
     assert_eq!(replay(&other, 3).unwrap_err(), Refusal::OtherBuild);
     assert_eq!(other.loaded(), 0);
@@ -370,8 +503,21 @@ fn a_build_is_named_by_the_app_and_its_card_data() {
     let app = folder.path();
     let build = || Bots::for_app(app, app.join("runs"), 1).about().build;
     std::fs::write(app.join("build.json"), r#"{"build":"ee2b9ef6"}"#).unwrap();
-    std::fs::write(app.join("card-data-0123456789abcdef.json"), "{}").unwrap();
+    let first = File::create(app.join("card-data-0123456789abcdef.json")).unwrap();
     assert_eq!(build(), "ee2b9ef6-0123456789abcdef");
+    // A newer download that was unzipped over the old one.
+    let hour = Duration::from_secs(3600);
+    first.set_modified(SystemTime::now() - hour).unwrap();
+    std::fs::write(app.join("card-data-0000000000000000.json"), "{}").unwrap();
+    assert_eq!(build(), "ee2b9ef6-0000000000000000");
+}
+
+#[test]
+fn the_time_left_follows_from_the_finished_games() {
+    let minute = Duration::from_secs(60);
+    assert_eq!(seconds_left(minute, 0, 500), None);
+    assert_eq!(seconds_left(minute, 100, 500), Some(240));
+    assert_eq!(seconds_left(minute, 500, 500), Some(0));
 }
 
 #[test]

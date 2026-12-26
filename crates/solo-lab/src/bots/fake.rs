@@ -14,6 +14,7 @@ use engine::types::replay::{ReplayHeader, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
 use solo_bots::report::{Ending, GameRecord, RunSettings, SettingsProblem, MAX_GAMES};
 
+use super::connect::GameRecording;
 use super::{Bots, PlayGames};
 
 /// Plays a game by calling a function with its number.
@@ -32,8 +33,9 @@ impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
         game(number, (self.0)(number))
     }
 
-    fn record(&self, settings: &RunSettings, number: u32) -> Result<ReplayLog, String> {
-        Ok(ReplayLog::new(ReplayHeader {
+    fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String> {
+        (self.0)(number);
+        let replay = ReplayLog::new(ReplayHeader {
             format_config: FormatConfig::commander(),
             match_config: MatchConfig::default(),
             player_count: 2,
@@ -41,7 +43,11 @@ impl<F: Fn(u32) -> Ending + Send + Sync> PlayGames for FakeGames<F> {
             seed: number.into(),
             deck_data: Some(settings.deck_list.clone()),
             accepted_registrations: None,
-        }))
+        });
+        Ok(GameRecording {
+            replay,
+            log: vec![Vec::new()],
+        })
     }
 }
 
@@ -66,11 +72,23 @@ impl Fake {
         threads: usize,
         play: impl Fn(u32) -> Ending + Send + Sync + 'static,
     ) -> Self {
+        Self::loading(build, folder, threads, || {}, play)
+    }
+
+    /// `load` takes the place of reading the card data.
+    pub fn loading(
+        build: &str,
+        folder: &Path,
+        threads: usize,
+        load: impl Fn() + Send + Sync + 'static,
+        play: impl Fn(u32) -> Ending + Send + Sync + 'static,
+    ) -> Self {
         let loaded = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&loaded);
         let games: Arc<dyn PlayGames> = Arc::new(FakeGames(play));
         let open_table = move || {
             counter.fetch_add(1, Ordering::SeqCst);
+            load();
             Ok(Arc::clone(&games))
         };
         let bots = Bots::new(
