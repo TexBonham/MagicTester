@@ -21,7 +21,7 @@ use super::{Bots, PlayGames};
 /// Plays a game by calling a function with its number, which gives up when it is told to.
 struct FakeGames<F>(F);
 
-impl<F: Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync> PlayGames for FakeGames<F> {
+impl<F: Fn(u32, &AtomicBool) -> Option<GameRecord> + Send + Sync> PlayGames for FakeGames<F> {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem> {
         if (1..=MAX_GAMES).contains(&settings.games) {
             Ok(())
@@ -40,12 +40,12 @@ impl<F: Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync> PlayGames for Fake
     }
 
     fn play(&self, _: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord> {
-        (self.0)(number, cancel).map(|ending| game(number, ending))
+        (self.0)(number, cancel)
     }
 
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String> {
         let nobody = AtomicBool::new(false);
-        let ending = (self.0)(number, &nobody).ok_or("nobody gave it up")?;
+        let record = (self.0)(number, &nobody).ok_or("nobody gave it up")?;
         let replay = ReplayLog::new(ReplayHeader {
             format_config: FormatConfig::commander(),
             match_config: MatchConfig::default(),
@@ -59,7 +59,7 @@ impl<F: Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync> PlayGames for Fake
             replay,
             log: vec![Vec::new()],
             turn_starts: vec![0],
-            record: game(number, ending),
+            record,
         })
     }
 }
@@ -109,9 +109,31 @@ impl Fake {
         load: impl Fn() + Send + Sync + 'static,
         play: impl Fn(u32, &AtomicBool) -> Option<Ending> + Send + Sync + 'static,
     ) -> Self {
+        let play = move |number, cancel: &AtomicBool| Some(game(number, play(number, cancel)?));
+        Self::with_games(build, folder, threads, load, FakeGames(play))
+    }
+
+    /// `play` says everything that is kept of a game.
+    #[cfg(debug_assertions)]
+    pub fn of_records(
+        folder: &Path,
+        threads: usize,
+        play: impl Fn(u32) -> GameRecord + Send + Sync + 'static,
+    ) -> Self {
+        let play = move |number, _: &AtomicBool| Some(play(number));
+        Self::with_games("aaa", folder, threads, || {}, FakeGames(play))
+    }
+
+    fn with_games(
+        build: &str,
+        folder: &Path,
+        threads: usize,
+        load: impl Fn() + Send + Sync + 'static,
+        games: impl PlayGames + 'static,
+    ) -> Self {
         let loaded = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&loaded);
-        let games: Arc<dyn PlayGames> = Arc::new(FakeGames(play));
+        let games: Arc<dyn PlayGames> = Arc::new(games);
         let open_table = move || {
             counter.fetch_add(1, Ordering::SeqCst);
             load();

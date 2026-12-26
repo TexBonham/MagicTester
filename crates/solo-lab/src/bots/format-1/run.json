@@ -1,0 +1,147 @@
+{
+  "format": 1,
+  "header": {
+    "id": "20261226-112207-01",
+    "deck_name": "Goblins",
+    "opponents": 3,
+    "events": [
+      {
+        "after_turn": 5,
+        "card": "Wrath of God",
+        "aim": "BestTarget"
+      },
+      {
+        "after_turn": 2,
+        "card": "Counterspell",
+        "aim": "Commander",
+        "timing": "InResponse"
+      }
+    ],
+    "games": 6,
+    "finished": 6,
+    "counted": 4,
+    "turn_limit": 20,
+    "state": "Done",
+    "started": "2026-12-26T11:22:07Z",
+    "seconds": 18,
+    "seconds_left": null,
+    "build": "ee2b9ef6-0123456789abcdef",
+    "typical_win": 9
+  },
+  "settings": {
+    "deck_name": "Goblins",
+    "deck_list": {
+      "player": {
+        "main_deck": [
+          "Mountain",
+          "Mountain"
+        ],
+        "sideboard": [],
+        "commander": [
+          "Krenko, Mob Boss"
+        ],
+        "companion": [],
+        "attraction_deck": [],
+        "planar_deck": [],
+        "scheme_deck": [],
+        "contraption_deck": [],
+        "sticker_sheets": [],
+        "signature_spell": [],
+        "bracket_tier": null,
+        "combo_declaration": {
+          "kind": "undeclared"
+        }
+      },
+      "opponent": {
+        "main_deck": [
+          "Plains",
+          "Plains"
+        ],
+        "sideboard": [],
+        "commander": [
+          "Kenrith, the Returned King"
+        ],
+        "companion": [],
+        "attraction_deck": [],
+        "planar_deck": [],
+        "scheme_deck": [],
+        "contraption_deck": [],
+        "sticker_sheets": [],
+        "signature_spell": [],
+        "bracket_tier": null,
+        "combo_declaration": {
+          "kind": "undeclared"
+        }
+      },
+      "ai_decks": [
+        {
+          "main_deck": [
+            "Island",
+            "Island"
+          ],
+          "sideboard": [],
+          "commander": [
+            "Kenrith, the Returned King"
+          ],
+          "companion": [],
+          "attraction_deck": [],
+          "planar_deck": [],
+          "scheme_deck": [],
+          "contraption_deck": [],
+          "sticker_sheets": [],
+          "signature_spell": [],
+          "bracket_tier": null,
+          "combo_declaration": {
+            "kind": "undeclared"
+          }
+        },
+        {
+          "main_deck": [
+            "Island",
+            "Island"
+          ],
+          "sideboard": [],
+          "commander": [
+            "Kenrith, the Returned King"
+          ],
+          "companion": [],
+          "attraction_deck": [],
+          "planar_deck": [],
+          "scheme_deck": [],
+          "contraption_deck": [],
+          "sticker_sheets": [],
+          "signature_spell": [],
+          "bracket_tier": null,
+          "combo_declaration": {
+            "kind": "undeclared"
+          }
+        }
+      ],
+      "ai_difficulties": [
+        "Passive",
+        "Passive",
+        "Passive"
+      ],
+      "draft_set_codes": [],
+      "scheduled_events": [
+        {
+          "after_turn": 5,
+          "card": "Wrath of God",
+          "aim": "BestTarget"
+        },
+        {
+          "after_turn": 2,
+          "card": "Counterspell",
+          "aim": "Commander",
+          "timing": "InResponse"
+        }
+      ]
+    },
+    "games": 6
+  },
+  "cards": [
+    "Krenko, Mob Boss",
+    "Mountain",
+    "Mountain"
+  ]
+}
