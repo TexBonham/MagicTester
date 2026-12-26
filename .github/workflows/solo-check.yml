@@ -120,6 +120,36 @@ jobs:
           --partition count:${{ matrix.part }}/4 --status-level fail --final-status-level slow
           -E 'test(/^(mandatory_loop_draws|period_confirm_rows|fantastic_four_bounded_loop|loop_[a-z0-9_]+)::/)'
 
+  # The bots' own yardstick: paired games against the recorded baseline. Not needed
+  # for a check of cards or the app; push to check/gate... after the engine's rules
+  # or the bots' choices have changed, before many bot games are played with them.
+  bot-quality:
+    name: Bot quality
+    if: startsWith(github.ref, 'refs/heads/check/gate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env: *rust_env
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *add_swap
+      - *set_up_rust
+
+      - name: Restore AI card data caches
+        id: card-data-cache
+        uses: ./.github/actions/ai-card-data-cache
+
+      - name: Generate card data
+        if: steps.card-data-cache.outputs.cardgen-cache-hit != 'true'
+        run: cargo run --locked --profile tool --features cli --bin oracle-gen -- data/ --stats --names-out data/card-names.json > data/card-data.json
+
+      # The workload of ai-gate.yml: the comparison refuses any other.
+      - name: Play the paired games
+        run: cargo ai-gate --games 10 --seed 10573729 --difficulty medium
+
+      - name: Show the results
+        if: ${{ !cancelled() }}
+        run: python3 -c "import json; r = json.load(open('target/ai-gate-current.json')); [print(json.dumps(m)) for m in r['results']]"
+
   client:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
