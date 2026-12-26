@@ -36,7 +36,7 @@ use solo_bots::report::{
     TURN_LIMIT,
 };
 
-const CARDS: [&str; 73] = [
+const CARDS: [&str; 74] = [
     "Plains",
     "Island",
     "Branchloft Pathway",
@@ -106,6 +106,7 @@ const CARDS: [&str; 73] = [
     "Walking Ballista",
     "Exsanguinate",
     "Shatterskull Smashing",
+    "Shatterskull, the Hammer Pass",
     "Faithless Looting",
     "Mirari's Wake",
     "Mana Reflection",
@@ -385,6 +386,7 @@ fn what_counts_as_an_answer() {
     use AnswerTargets::{Missing, NotAnAnswer, Present};
     let lands = [(P1, "Plains"), (P1, "Island")];
     let full = [
+        (P1, "Plains"),
         (P1, "Grizzly Bears"),
         (P1, "Sol Ring"),
         (P1, "Rancor"),
@@ -687,7 +689,6 @@ fn a_card_thrown_away_because_the_hand_was_too_full() {
     turn.next_own_turn();
     let drawn = *turn.runner.state().players[0]
         .hand
-        .iter()
         .last()
         .expect("a full hand");
     throw(&mut turn, drawn);

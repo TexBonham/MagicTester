@@ -5,9 +5,9 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant, SystemTime};
 
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
-use solo_bots::report::{Ending, RunSettings, SettingsProblem};
 #[cfg(debug_assertions)]
-use solo_bots::report::{GameRecord, LandDrop, TurnRecord};
+use solo_bots::report::{CardFate, CardKind, Fate, GameRecord};
+use solo_bots::report::{Ending, RunSettings, SettingsProblem};
 use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
@@ -589,14 +589,16 @@ fn a_run_that_can_not_be_opened_just_now_is_not_unreadable() {
 #[test]
 fn a_mistake_in_the_statistics_does_not_hold_up_a_run() {
     let folder = tempdir().unwrap();
-    // The unused mana of two such games is more than the sum can hold, which is
-    // a panic in a build with checks.
+    // The turns in which these cards were played, which no game comes to, are more
+    // than the sum can hold. That is a panic in a build with checks.
     let fake = Fake::of_records(folder.path(), 1, |number| match number {
         3 => never_ends(),
         _ => GameRecord {
-            turns: vec![TurnRecord {
-                land: LandDrop::Played,
-                mana_unused: u32::MAX,
+            cards: vec![CardFate {
+                card: "Mountain".to_string(),
+                kind: CardKind::Land,
+                seen_on: 0,
+                fate: Fate::Played { turn: u32::MAX },
             }],
             ..game(number, won(8))
         },
