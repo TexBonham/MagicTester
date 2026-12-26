@@ -5,7 +5,14 @@
     "chooseFile": "Wiederholungsdatei wählen",
     "loading": "Wiederholung wird geladen…",
     "errorGeneric": "Diese Wiederholungsdatei konnte nicht geladen werden.",
-    "backToMenu": "Zurück zum Menü"
+    "backToMenu": "Zurück zum Menü",
+    "backToResults": "Zurück zu den Ergebnissen",
+    "log": "Protokoll",
+    "game": "Partie {{number}}",
+    "playingAgain": "Der Bot spielt Partie {{number}} noch einmal. Das kann einen Moment dauern.",
+    "playFailed": "Die Partie konnte nicht noch einmal gespielt werden.",
+    "otherBuild": "Diese Partie wurde mit einer anderen Version des Programms gespielt und kann deshalb nicht angesehen werden.",
+    "tryAgain": "Noch einmal versuchen"
   },
   "controls": {
     "play": "Abspielen",
@@ -15,7 +22,10 @@
     "actionOf": "Aktion {{current}} / {{total}}",
     "speed": "Geschwindigkeit",
     "speedValue": "{{value}}x",
-    "seekError": "Dieser Punkt der Wiederholung konnte nicht rekonstruiert werden: {{message}}"
+    "seekError": "Dieser Punkt der Wiederholung konnte nicht rekonstruiert werden: {{message}}",
+    "label": "Wiederholung",
+    "previousTurn": "Voriger Zug",
+    "nextTurn": "Nächster Zug"
   },
   "export": {
     "button": "Wiederholung exportieren",

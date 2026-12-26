@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type RefObject } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
@@ -19,16 +19,20 @@ interface RunListProps {
   onDelete: (id: string) => Promise<void>;
   /** Called with the older run first. */
   onCompare: (first: string, second: string) => void;
-  headingRef?: RefObject<HTMLHeadingElement | null>;
+  /** Told of the heading, which the page may give the focus to. */
+  headingRef?: (heading: HTMLHeadingElement | null) => void;
 }
 
 /** The runs that are over: open one, delete one, or pick two to compare. */
-export function RunList({ runs, onDelete, onCompare, headingRef: givenRef }: RunListProps) {
+export function RunList({ runs, onDelete, onCompare, headingRef: tellHeading }: RunListProps) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const headingId = useId();
-  const ownRef = useRef<HTMLHeadingElement>(null);
-  const headingRef = givenRef ?? ownRef;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const keepHeading = useCallback((heading: HTMLHeadingElement | null) => {
+    headingRef.current = heading;
+    tellHeading?.(heading);
+  }, [tellHeading]);
   const [showsAll, setShowsAll] = useState(false);
   const [picked, setPicked] = useState<readonly string[]>([]);
   // Kept after the answer, so that the dialog fades out with its text.
@@ -59,7 +63,7 @@ export function RunList({ runs, onDelete, onCompare, headingRef: givenRef }: Run
 
   return (
     <section className="flex flex-col gap-3">
-      <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-semibold text-white outline-none">
+      <h2 id={headingId} ref={keepHeading} tabIndex={-1} className="text-base font-semibold text-white outline-none">
         {t("bots.list.title")}
       </h2>
       {deleteFailed && <SoloNotice>{t("bots.list.deleteFailed")}</SoloNotice>}

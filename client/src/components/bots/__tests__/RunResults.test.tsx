@@ -1,0 +1,292 @@
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { RunComparison, RunResults as Results, RunSummary } from "../../../services/botRuns";
+import { SUMMARY, runGames, runHeader, runResults } from "../../../test/helpers/fakeBotLab";
+import { RunResults } from "../RunResults";
+
+afterEach(cleanup);
+
+const HUNDRED = { games: 100, finished: 100, counted: 100, typical_win: 11 };
+const PLAIN = runResults(runHeader({ ...HUNDRED, id: "1-1", started: "2026-12-24T09:00:00Z" }));
+const WIPE = { after_turn: 6, card: "Wrath of God", aim: "BestTarget" } as const;
+const WIPED = runResults(runHeader({ ...HUNDRED, id: "1-2", typical_win: 13, events: [WIPE] }), {
+  ...SUMMARY, won: 95, no_win: 2, lost_to_own_cards: 3, typical_win: 13, average_win: { value: 13.3, margin: 0.5 },
+  won_by_turn: SUMMARY.won_by_turn.map((won) => Math.max(0, won - 2)),
+  ways: [{ reason: "LifeTotal", card: null, games: 95 }],
+});
+const COSTS: RunComparison = { games: 100, turns: { value: 1.71, margin: 0.66 }, won: { value: -2, margin: 3 } };
+
+function show(runs: Results[], comparison: RunComparison | null = null, build = PLAIN.header.build) {
+  const view = (shown: Results[]) => (
+    <MemoryRouter>
+      <RunResults runs={shown} comparison={comparison} build={build} />
+    </MemoryRouter>
+  );
+  const { rerender } = render(view(runs));
+  return (shown: Results[]) => rerender(view(shown));
+}
+const summaryWith = (changes: Partial<RunSummary>, header = {}) =>
+  runResults({ ...PLAIN.header, ...header }, { ...SUMMARY, ...changes });
+
+const tile = (label: string | RegExp) => screen.getByRole("group", { name: label });
+const section = (name: string) => screen.getByRole("region", { name });
+const rowsOf = (container: HTMLElement) => within(container).getAllByRole("listitem").map((row) => row.textContent);
+
+describe("RunResults — the numbers of one run", () => {
+  it("names the deck and what was played", () => {
+    show([PLAIN]);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Goblins" })).toBeInTheDocument();
+    expect(screen.getByText("100 games")).toBeInTheDocument();
+    expect(screen.getByText("1 opponent")).toBeInTheDocument();
+  });
+
+  it("shows the typical win, the games won and those lost to its own cards", () => {
+    show([PLAIN]);
+
+    expect(tile("Typical win")).toHaveTextContent("Turn 11");
+    expect(tile("Typical win")).toHaveTextContent("Average: turn 11.6, give or take 0.5");
+    expect(tile("Won by turn 20")).toHaveTextContent("97 of 100");
+    expect(tile("Won by turn 20")).toHaveTextContent("Earliest: turn 6");
+    expect(tile("Killed by its own cards")).toHaveTextContent("2 of 100");
+    expect(screen.getAllByRole("group")).toHaveLength(3 + 2);
+  });
+
+  it("says so when there was no win at all", () => {
+    show([summaryWith({
+      won: 0, no_win: 100, lost_to_own_cards: 0, typical_win: null, earliest_win: null,
+      average_win: { value: 21, margin: 0 }, won_by_turn: Array(20).fill(0), ways: [], damage: [],
+    }, { typical_win: null })]);
+
+    expect(tile("Typical win")).toHaveTextContent("No win by turn 20");
+    expect(tile("Typical win")).not.toHaveTextContent("Average");
+    expect(tile("Won by turn 20")).toHaveTextContent("0 of 100");
+    expect(tile("Won by turn 20")).not.toHaveTextContent("Earliest");
+    expect(rowsOf(section("How it won"))).toEqual(["No win by turn 20100"]);
+    expect(section("How it won")).not.toHaveTextContent("Most damage");
+  });
+
+  it("gives a single game no margin", () => {
+    show([summaryWith(
+      { games: 1, won: 1, no_win: 0, lost_to_own_cards: 0, average_win: { value: 11, margin: null } },
+      { games: 1, finished: 1, counted: 1 },
+    )]);
+
+    expect(tile("Typical win")).toHaveTextContent("Average: turn 11.0");
+    expect(tile("Typical win")).not.toHaveTextContent("give or take");
+  });
+
+  it("claims nothing when every game had a problem", () => {
+    show([summaryWith({
+      games: 2, won: 0, no_win: 0, lost_to_own_cards: 0, stalled: [2], crashed: [1], typical_win: null, earliest_win: null,
+      average_win: null, won_by_turn: [], ways: [], damage: [], cards: [], turns: [],
+    }, { games: 2, finished: 2, counted: 0, typical_win: null })]);
+
+    expect(screen.queryByRole("group", { name: "Typical win" })).toBeNull();
+    expect(screen.getByText(/^No game has a result yet/)).toBeInTheDocument();
+    expect(screen.getByText(/^2 games had a problem and don't count: 1, 2\./)).toBeInTheDocument();
+  });
+
+  it("names the games that had a problem, and how to report a card", () => {
+    show([summaryWith({ games: 116, stalled: [77], crashed: Array.from({ length: 15 }, (_, i) => i + 1) })]);
+
+    const note = screen.getByText(/^16 games had a problem/);
+    expect(note).toHaveTextContent("1, 2, 3, 4, 5, 6, 7, 8, 9, 10 …");
+    expect(note).toHaveTextContent("“This card is wrong”");
+  });
+
+  it("marks what a run shows while it goes on", () => {
+    const update = show([runResults({ ...PLAIN.header, state: "Running", finished: 60, counted: 60, games: 500 })]);
+    expect(screen.getByText("So far")).toBeInTheDocument();
+    expect(screen.getByText("60 of 500 games so far")).toBeInTheDocument();
+
+    update([PLAIN]);
+    expect(screen.queryByText("So far")).toBeNull();
+  });
+});
+
+describe("RunResults — the games won by each turn", () => {
+  it("gives the shares as numbers too", async () => {
+    show([PLAIN]);
+    const chart = section("Games won by each turn");
+    await userEvent.click(within(chart).getByRole("button", { name: "Show the numbers" }));
+    const rows = within(chart).getAllByRole("row");
+
+    expect(rows).toHaveLength(1 + 20);
+    expect(rows[11]).toHaveTextContent("1158%");
+    expect(rows[20]).toHaveTextContent("2097%");
+  });
+
+  it("shows the values of both runs at the turn that is pointed at", async () => {
+    show([PLAIN, WIPED], COSTS);
+    const chart = section("Games won by each turn");
+    const turns = chart.querySelectorAll("[data-turn]");
+    expect(turns).toHaveLength(20);
+    await userEvent.hover(turns[10]);
+
+    const tip = chart.querySelector("[data-chart-tip]")!;
+    expect(tip).toHaveTextContent("Turn 11");
+    expect(tip).toHaveTextContent("58%No events");
+    expect(tip).toHaveTextContent("56%Wrath of God after turn 6");
+  });
+
+  it("tells two runs apart by dash and by point, not by color alone", () => {
+    show([PLAIN, WIPED], COSTS);
+    const lines = [...section("Games won by each turn").querySelectorAll("path[data-run-line]")];
+
+    expect(lines.map((line) => line.getAttribute("stroke-dasharray"))).toEqual([null, expect.any(String)]);
+    expect(section("Games won by each turn").querySelectorAll("circle[data-point]")).toHaveLength(20);
+    expect(section("Games won by each turn").querySelectorAll("rect[data-point]")).toHaveLength(20);
+  });
+});
+
+describe("RunResults — how it won, and what was left", () => {
+  it("lists the ways to win, then the games without a win", () => {
+    show([PLAIN]);
+
+    expect(rowsOf(section("How it won"))).toEqual([
+      "Damage80", "Door to Nothingness14", "Goblin Grenade (damage)3", "No win by turn 201", "Killed by its own cards2",
+    ]);
+    expect(section("How it won")).toHaveTextContent("Most damage: Krenko, Mob Boss, Goblin Guide, Siege-Gang Commander");
+    expect(section("How it won")).not.toHaveTextContent("Mogg Fanatic");
+  });
+
+  it("groups the cards that were never played by the reason, most first", () => {
+    show([PLAIN]);
+    const [held, expensive, nothing] = within(section("Drawn and never played")).getAllByRole("list");
+
+    expect(held).toHaveAccessibleName("Could have been played");
+    expect(rowsOf(held)).toEqual(["Shatterstorm7 of 14", "Goblin Guide2 of 40"]);
+    expect(expensive).toHaveAccessibleName("Too expensive");
+    expect(rowsOf(expensive)).toEqual(["Siege-Gang Commander6 of 30", "Shatterstorm1 of 14"]);
+    expect(nothing).toHaveAccessibleName("Had nothing to answer");
+    expect(rowsOf(nothing)).toEqual(["Counterspell18 of 18"]);
+  });
+
+  it("says so when every card was played", () => {
+    show([summaryWith({ cards: [SUMMARY.cards[2]] })]);
+
+    expect(section("Drawn and never played")).toHaveTextContent("No card stayed in hand until the end.");
+  });
+
+  it("shows two turns of lands and mana, and all of them on request", async () => {
+    show([PLAIN]);
+    expect(tile("No land played on turn 5")).toHaveTextContent("26%");
+    expect(tile("Mana left unused on turn 10")).toHaveTextContent("3.0");
+    const lands = section("Lands and mana");
+    expect(within(lands).queryByRole("table")).toBeNull();
+
+    await userEvent.click(within(lands).getByRole("button", { name: "Show all turns" }));
+    const rows = within(lands).getAllByRole("row");
+    expect(rows).toHaveLength(1 + 20);
+    expect(within(rows[5]).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["84", "26%", "20%", "1.5"]);
+  });
+
+  it("takes the last turn there was, when no game went on for ten", () => {
+    show([summaryWith({ turns: SUMMARY.turns.slice(0, 7) })]);
+
+    expect(tile("Mana left unused on turn 7")).toHaveTextContent("2.1");
+  });
+});
+
+describe("RunResults — two runs", () => {
+  it("names the runs by what differs between them", () => {
+    show([PLAIN, WIPED], COSTS);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Goblins" })).toBeInTheDocument();
+    const key = screen.getByRole("list", { name: "The two runs" });
+    expect(rowsOf(key)).toEqual([expect.stringMatching(/^No events/), expect.stringMatching(/^Wrath of God after turn 6/)]);
+  });
+
+  it("tells a run's events only once, when its name already says them all", () => {
+    show([PLAIN, WIPED], COSTS);
+    expect(screen.queryByText("After your turn 6: Wrath of God")).toBeNull();
+    cleanup();
+
+    show([PLAIN, runResults({ ...WIPED.header, events: [WIPE, WIPE, WIPE] })], COSTS);
+    expect(screen.getAllByText("After your turn 6: Wrath of God")).toHaveLength(3);
+    cleanup();
+
+    show([WIPED, runResults({ ...WIPED.header, id: "2", deck_name: "Elves" })], COSTS);
+    expect(screen.getAllByText("After your turn 6: Wrath of God")).toHaveLength(2);
+  });
+
+  it("shows the second run under the first, and what the event costs", () => {
+    show([PLAIN, WIPED], COSTS);
+
+    expect(tile("Typical win")).toHaveTextContent("Turn 11Wrath of God after turn 6: turn 13");
+    expect(tile("What Wrath of God after turn 6 costs")).toHaveTextContent("1.7 turnsgive or take 0.7");
+    expect(tile("Won by turn 20")).toHaveTextContent("97 of 100Wrath of God after turn 6: 95 of 100");
+    expect(tile("Killed by its own cards")).toHaveTextContent("2 of 100Wrath of God after turn 6: 3 of 100");
+  });
+
+  it("measures each run against its own games that count, and says how many they share", () => {
+    const shorter = runResults({ ...WIPED.header, games: 500, finished: 61, counted: 60, state: "Stopped" }, {
+      ...WIPED.summary, won: 57, crashed: [7],
+    });
+    show([PLAIN, shorter], { ...COSTS, games: 59 });
+
+    expect(tile("Won by turn 20")).toHaveTextContent("97 of 100Wrath of God after turn 6: 57 of 60");
+    expect(tile("What Wrath of God after turn 6 costs")).toHaveTextContent("From the 59 games that both runs played");
+    expect(screen.getByText(/^Wrath of God after turn 6: 1 game had a problem and doesn't count: 7\./)).toBeInTheDocument();
+    cleanup();
+
+    show([PLAIN, WIPED], COSTS);
+    expect(tile("What Wrath of God after turn 6 costs")).not.toHaveTextContent("both runs played");
+  });
+
+  it.each([
+    [{ value: 0.4, margin: 0.66 }, "No clear difference", "0.4 turns later, give or take 0.7"],
+    [{ value: -0.4, margin: 0.66 }, "No clear difference", "0.4 turns sooner, give or take 0.7"],
+    [{ value: 0, margin: 0 }, "No clear difference", null],
+    [{ value: -2, margin: 0.5 }, "2.0 turns sooner", "give or take 0.5"],
+    [{ value: 3, margin: null }, "3.0 turns later", "From one game only"],
+  ])("puts the difference %o in words", (turns, value, small) => {
+    const other = runResults({ ...WIPED.header, deck_name: "Elves", events: [] });
+    show([PLAIN, other], { ...COSTS, turns });
+    const difference = tile("Average win: Elves");
+
+    expect(difference).toHaveTextContent(value);
+    if (small) expect(difference).toHaveTextContent(small);
+    else expect(difference).not.toHaveTextContent("give or take");
+  });
+
+  it("says that a difference may come from the program", () => {
+    show([PLAIN, runResults({ ...WIPED.header, build: "older" })], COSTS);
+    expect(screen.getByText(/different versions of the program/)).toBeInTheDocument();
+  });
+
+  it("shows the details of the run that is chosen", async () => {
+    show([PLAIN, WIPED], COSTS);
+    expect(rowsOf(section("How it won"))).toHaveLength(5);
+
+    await userEvent.click(screen.getByRole("radio", { name: "Wrath of God after turn 6" }));
+
+    expect(rowsOf(section("How it won"))).toEqual(["Damage95", "No win by turn 202", "Killed by its own cards3"]);
+  });
+
+  it("offers no choice of details for one run", () => {
+    show([PLAIN]);
+    expect(screen.queryByRole("radiogroup", { name: "Details of" })).toBeNull();
+  });
+});
+
+describe("RunResults — while a run goes on", () => {
+  it("keeps what the player has opened and sorted", async () => {
+    const going = (finished: number) =>
+      runResults({ ...PLAIN.header, state: "Running", finished, counted: finished, games: 500 }, SUMMARY, runGames(finished));
+    const update = show([going(200)]);
+    await userEvent.click(screen.getByRole("button", { name: "Show all turns" }));
+    await userEvent.click(within(section("All cards")).getByRole("button", { name: "Drawn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+
+    act(() => update([going(230)]));
+
+    expect(within(section("Lands and mana")).getByRole("table")).toBeInTheDocument();
+    expect(within(section("All cards")).getByRole("columnheader", { name: "Drawn" })).toHaveAttribute("aria-sort", "descending");
+    expect(within(section("Games")).getAllByRole("listitem")).toHaveLength(100);
+  });
+});

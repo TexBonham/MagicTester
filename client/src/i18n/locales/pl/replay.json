@@ -5,7 +5,14 @@
     "chooseFile": "Wybierz plik powtórki",
     "loading": "Wczytywanie powtórki…",
     "errorGeneric": "Nie udało się wczytać tego pliku powtórki.",
-    "backToMenu": "Powrót do menu"
+    "backToMenu": "Powrót do menu",
+    "backToResults": "Wróć do wyników",
+    "log": "Dziennik",
+    "game": "Gra {{number}}",
+    "playingAgain": "Bot rozgrywa grę {{number}} jeszcze raz. To może chwilę potrwać.",
+    "playFailed": "Nie udało się rozegrać tej gry jeszcze raz.",
+    "otherBuild": "Tę grę rozegrała inna wersja programu, więc nie można jej obejrzeć.",
+    "tryAgain": "Spróbuj ponownie"
   },
   "controls": {
     "play": "Odtwórz",
@@ -15,7 +22,10 @@
     "actionOf": "Akcja {{current}} / {{total}}",
     "speed": "Szybkość",
     "speedValue": "{{value}}x",
-    "seekError": "Nie udało się odtworzyć tego momentu powtórki: {{message}}"
+    "seekError": "Nie udało się odtworzyć tego momentu powtórki: {{message}}",
+    "label": "Powtórka",
+    "previousTurn": "Poprzednia tura",
+    "nextTurn": "Następna tura"
   },
   "export": {
     "button": "Eksportuj powtórkę",

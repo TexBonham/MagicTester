@@ -18,9 +18,10 @@ function timeLeft(t: TFunction<"game">, seconds: number | null): string {
 
 interface RunProgressProps {
   run: RunHeader;
-  /** Whether the keyboard goes here when the run appears: the button that started it can't be used any more. */
+  /** Whether the keyboard goes here, as the button that started the run can't be used any more. It stays where the
+   *  player has gone in the meantime. */
   takesFocus: boolean;
-  /** Told that it went here, so that it isn't taken a second time. */
+  /** Told that this is done, so that the keyboard isn't taken a second time. */
   onFocusTaken: () => void;
   onStop: () => Promise<void>;
 }
@@ -32,7 +33,8 @@ export function RunProgress({ run, takesFocus, onFocusTaken, onStop }: RunProgre
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!takesFocus) return;
-    headingRef.current?.focus();
+    const at = document.activeElement;
+    if (!at || at === document.body || at.matches(":disabled")) headingRef.current?.focus();
     onFocusTaken();
   }, [onFocusTaken, takesFocus]);
 

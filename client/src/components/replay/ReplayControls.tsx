@@ -1,8 +1,23 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useReplayStore } from "../../stores/replayStore";
 
 const SPEED_OPTIONS = [0.5, 1, 2, 4, 8];
+
+const STEP = "rounded bg-white/10 px-2 py-1 hover:bg-white/20 disabled:opacity-40";
+
+const LOOKS = {
+  bar: "flex w-full flex-col gap-2 border-t border-white/10 bg-black/70 px-4 py-3 backdrop-blur",
+  box: "flex flex-none flex-col gap-3 rounded-md border-2 border-table-edge bg-table-panel p-3.5",
+} as const;
+
+interface ReplayControlsProps {
+  /** A bar below the classic board, or a box among those of the table view. */
+  look?: keyof typeof LOOKS;
+  /** What else belongs into the box, at its end. */
+  children?: ReactNode;
+}
 
 /**
  * Scrubber + playback transport for the Replay Viewer. Reads/drives
@@ -10,7 +25,7 @@ const SPEED_OPTIONS = [0.5, 1, 2, 4, 8];
  * `replayStore.seek` is the only thing that mirrors a reconstructed state
  * into the shared game store the board renders from.
  */
-export function ReplayControls() {
+export function ReplayControls({ look = "bar", children }: ReplayControlsProps) {
   const { t } = useTranslation("replay");
 
   const currentIndex = useReplayStore((s) => s.currentIndex);
@@ -18,15 +33,18 @@ export function ReplayControls() {
   const isPlaying = useReplayStore((s) => s.isPlaying);
   const playbackSpeed = useReplayStore((s) => s.playbackSpeed);
   const error = useReplayStore((s) => s.error);
+  const turnSteps = useReplayStore((s) => s.turnSteps);
   const seek = useReplayStore((s) => s.seek);
   const stepBackward = useReplayStore((s) => s.stepBackward);
   const stepForward = useReplayStore((s) => s.stepForward);
+  const previousTurn = useReplayStore((s) => s.previousTurn);
+  const nextTurn = useReplayStore((s) => s.nextTurn);
   const play = useReplayStore((s) => s.play);
   const pause = useReplayStore((s) => s.pause);
   const setSpeed = useReplayStore((s) => s.setSpeed);
 
   return (
-    <div className="flex w-full flex-col gap-2 border-t border-white/10 bg-black/70 px-4 py-3 backdrop-blur">
+    <section aria-label={t("controls.label")} className={LOOKS[look]}>
       {error && (
         <p className="text-xs text-red-400" role="alert">
           {t("controls.seekError", { message: error })}
@@ -41,13 +59,13 @@ export function ReplayControls() {
         className="w-full accent-amber-400"
         aria-label={t("controls.actionOf", { current: currentIndex, total: totalActions })}
       />
-      <div className="flex items-center justify-between gap-3 text-sm text-slate-200">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-200">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void stepBackward()}
             disabled={currentIndex <= 0}
-            className="rounded bg-white/10 px-2 py-1 hover:bg-white/20 disabled:opacity-40"
+            className={STEP}
             aria-label={t("controls.stepBack")}
           >
             «
@@ -63,11 +81,27 @@ export function ReplayControls() {
             type="button"
             onClick={() => void stepForward()}
             disabled={currentIndex >= totalActions}
-            className="rounded bg-white/10 px-2 py-1 hover:bg-white/20 disabled:opacity-40"
+            className={STEP}
             aria-label={t("controls.stepForward")}
           >
             »
           </button>
+          {turnSteps.length > 0 && (
+            // One unit, so that in a narrow place both go to the next line.
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => void previousTurn()} disabled={currentIndex <= 0} className={STEP}>
+                {t("controls.previousTurn")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void nextTurn()}
+                disabled={currentIndex >= turnSteps[turnSteps.length - 1]}
+                className={STEP}
+              >
+                {t("controls.nextTurn")}
+              </button>
+            </div>
+          )}
         </div>
 
         <span className="tabular-nums text-slate-400">
@@ -89,6 +123,7 @@ export function ReplayControls() {
           </select>
         </label>
       </div>
-    </div>
+      {children}
+    </section>
   );
 }

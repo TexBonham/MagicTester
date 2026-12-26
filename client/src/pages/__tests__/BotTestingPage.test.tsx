@@ -8,7 +8,7 @@ import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } 
 import { buildSoloDeckList } from "../../providers/GameProvider";
 import type { ParsedDeck } from "../../services/deckParser";
 import type { SoloEvent } from "../../services/soloEvents";
-import { FakeBotLab, runHeader } from "../../test/helpers/fakeBotLab";
+import { FakeBotLab, SUMMARY, runGames, runHeader } from "../../test/helpers/fakeBotLab";
 import { BotTestingPage } from "../BotTestingPage";
 
 const deckPicker = vi.hoisted(() => ({ props: null as null | { onSelectDeck?: (name: string) => void } }));
@@ -345,6 +345,71 @@ describe("BotTestingPage — a run that goes on", () => {
     expect(screen.getByText("Game 1 of 500")).toBeInTheDocument();
   });
 
+  it("shows a new run while the program still reads the cards for it", async () => {
+    lab.holdCards();
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await pass(1.1);
+
+    expect(screen.getByText("Reading the cards…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(runButton()).toBeDisabled();
+
+    lab.cardsRead();
+    await pass(0.1);
+    expect(screen.getByText("Game 0 of 500")).toBeInTheDocument();
+    expect(document.activeElement).toHaveTextContent("Goblins");
+  });
+
+  it("takes a new run away again when the cards show that it can't be played", async () => {
+    lab.holdCards();
+    lab.refusal = { status: 400, body: { type: "NotACommanderDeck", reason: "60 cards" } };
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await pass(1.1);
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+    lab.cardsRead();
+    await pass(0.1);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("This deck can't be played: 60 cards");
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("can be stopped while the cards are read", async () => {
+    lab.holdCards();
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await pass(1.1);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Goblins: stopped after 0 of 500 games.")).toBeInTheDocument();
+
+    lab.cardsRead();
+    await pass(1.1);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Goblins: stopped after 0 of 500 games.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(runButton()).toBeEnabled();
+  });
+
+  it("leaves the keyboard where the player has gone while the cards were read", async () => {
+    lab.holdCards();
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await pass(1.1);
+    screen.getByRole("button", { name: "Stop" }).focus();
+
+    lab.cardsRead();
+    await pass(0.1);
+    expect(screen.getByText("Game 0 of 500")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toHaveFocus();
+  });
+
   it("moves the keyboard to the new run, but never onto Stop", async () => {
     await openPage();
     await startRun();
@@ -508,9 +573,9 @@ describe("BotTestingPage — the black window", () => {
 });
 
 describe("BotTestingPage — earlier runs", () => {
-  const PLAIN = runHeader({ id: "20261224-090000-1", started: "2026-12-24T09:00:00Z" });
+  const PLAIN = runHeader({ id: "20261224-090000-01", started: "2026-12-24T09:00:00Z" });
   const WIPED = runHeader({
-    id: "20261225-101500-1", typical_win: null, events: [{ after_turn: 5, card: "Wrath of God", aim: "BestTarget" }],
+    id: "20261225-101500-01", typical_win: null, events: [{ after_turn: 5, card: "Wrath of God", aim: "BestTarget" }],
   });
   const rows = () => within(screen.getByRole("list", { name: "Earlier runs" })).getAllByRole("listitem");
 
@@ -537,8 +602,9 @@ describe("BotTestingPage — earlier runs", () => {
     await openPage();
     await user.click(within(rows()[0]).getByRole("link", { name: /^Open/ }));
 
-    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261225-101500-1");
-    expect(screen.getByRole("heading", { name: "Goblins" })).toBeInTheDocument();
+    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261225-101500-01");
+    expect(await screen.findByRole("heading", { name: "Goblins" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Won by turn 20" })).toHaveTextContent("97 of 500");
     expect(screen.getByText("After your turn 5: Wrath of God")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Earlier runs" })).toBeNull();
 
@@ -547,20 +613,22 @@ describe("BotTestingPage — earlier runs", () => {
   });
 
   it("opens two to compare, the older one first", async () => {
+    lab.comparison = { games: 500, turns: { value: 1.7, margin: 0.7 }, won: { value: -2, margin: 1 } };
     await openPage();
     const [newer, older] = rows().map((row) => within(row).getByRole("checkbox"));
     await user.click(newer);
     await user.click(older);
     await user.click(screen.getByRole("button", { name: "Compare" }));
 
-    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261224-090000-1&run=20261225-101500-1");
-    expect(screen.getAllByRole("heading", { name: "Goblins" })).toHaveLength(2);
+    expect(screen.getByTestId("address")).toHaveTextContent("/bots?run=20261224-090000-01&run=20261225-101500-01");
+    expect(await screen.findByRole("group", { name: "What Wrath of God after turn 5 costs" })).toHaveTextContent("1.7 turns");
+    expect(lab.requests).toContain("GET /solo/bots/compare?first=20261224-090000-01&second=20261225-101500-01");
   });
 
   it("moves the keyboard to what was opened, and back to the list", async () => {
     await openPage();
     await user.click(within(rows()[0]).getByRole("link", { name: /^Open/ }));
-    expect(screen.getByRole("heading", { name: "Goblins" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "Goblins" })).toHaveFocus();
 
     await user.click(screen.getByRole("link", { name: "Back" }));
     expect(screen.getByRole("heading", { name: "Earlier runs" })).toHaveFocus();
@@ -568,8 +636,65 @@ describe("BotTestingPage — earlier runs", () => {
 
   it("leaves the keyboard alone when a run is opened by its address", async () => {
     await openPage(`/bots?run=${PLAIN.id}`);
-    expect(screen.getByRole("heading", { name: "Goblins" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Goblins" })).toBeInTheDocument();
     expect(document.body).toHaveFocus();
+  });
+
+  it("shows the results of a run while it goes on, and its last ones when it ends", async () => {
+    const id = "20261225-120000-1";
+    lab.runs = [runHeader({ id, state: "Running", finished: 60, typical_win: 11 })];
+    lab.results.set(id, { summary: { ...SUMMARY, won: 58 }, games: runGames(60) });
+    await openPage(`/bots?run=${id}`);
+    const won = () => screen.getByRole("group", { name: "Won by turn 20" });
+    await waitFor(() => expect(won()).toHaveTextContent("58 of 60"));
+    expect(screen.getByText("So far")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all turns" }));
+
+    lab.change(id, { finished: 200 });
+    lab.results.set(id, { summary: { ...SUMMARY, won: 190 }, games: runGames(200) });
+    // The first one is the progress above.
+    const [, heading] = screen.getAllByRole("heading", { name: "Goblins", level: 2 });
+    await pass(3.1);
+    expect(won()).toHaveTextContent("190 of 200");
+
+    lab.change(id, { finished: 500, state: "Done" });
+    lab.results.set(id, { summary: { ...SUMMARY, won: 481 }, games: runGames(500) });
+    await pass(1.5);
+    expect(won()).toHaveTextContent("481 of 500");
+    expect(screen.queryByText("So far")).toBeNull();
+    // The page was filled in, not built anew: what the player has opened is still open.
+    expect(screen.getByRole("button", { name: "Hide the turns" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Goblins", level: 2 })).toBe(heading);
+    expect(screen.queryByRole("link", { name: "See the results" })).toBeNull();
+
+    const asked = lab.requests.length;
+    await pass(10);
+    expect(lab.requests).toHaveLength(asked);
+  });
+
+  it("keeps the results on the screen while the window is closed, and reads them when it is back", async () => {
+    lab.runs = [];
+    await openPage(`/bots?run=${PLAIN.id}`);
+    expect(await screen.findByText("This run isn't there any more.")).toBeInTheDocument();
+    cleanup();
+
+    lab.runs = [PLAIN];
+    lab.closed = true;
+    await openPage(`/bots?run=${PLAIN.id}`);
+    expect(screen.getByRole("alert")).toHaveTextContent(CLOSED);
+    expect(screen.queryByText("This run isn't there any more.")).toBeNull();
+    lab.closed = false;
+    await pass(1.5);
+    expect(await screen.findByRole("group", { name: "Typical win" })).toHaveTextContent("Turn 7");
+  });
+
+  it("says when the results can't be read", async () => {
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
+      path.includes("/runs/") ? new Response(null, { status: 500 }) : lab.fetch(path, init));
+    await openPage(`/bots?run=${PLAIN.id}`);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The results couldn't be read.");
   });
 
   it("says when the runs can't be read, also for one that is opened", async () => {

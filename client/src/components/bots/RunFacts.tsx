@@ -1,4 +1,3 @@
-import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRunDate } from "../../hooks/useRunDate";
@@ -21,30 +20,39 @@ function useGamesPlayed(): (run: RunHeader) => string {
   };
 }
 
-/** What was played in a run, and its typical win: the head of its results and its entry in the list. */
-export function RunFacts({ run, headingRef }: { run: RunHeader; headingRef?: RefObject<HTMLHeadingElement | null> }) {
+/** When a run was played, how many games and opponents it had, and which events, unless its name tells them. */
+export function RunFactsLine({ run, namesEvents = false }: { run: RunHeader; namesEvents?: boolean }) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
   const gamesPlayed = useGamesPlayed();
 
   return (
-    <div className="min-w-0 flex-1 basis-56">
-      <h3 ref={headingRef} tabIndex={headingRef && -1} className="text-base font-semibold break-words text-white outline-none">
-        {run.deck_name}
-      </h3>
-      <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs leading-5 text-slate-400">
+    <span className="flex flex-col text-xs leading-5 text-slate-400">
+      <span className="flex flex-wrap gap-x-3">
         <span>{dateOf(run)}</span>
         <span>{gamesPlayed(run)}</span>
         <span>{t("bots.facts.opponents", { count: run.opponents })}</span>
-      </p>
-      {run.events.length > 0 && (
-        <p className="flex flex-wrap gap-x-3 text-xs leading-5 text-slate-400">
+      </span>
+      {run.events.length > 0 && !namesEvents && (
+        <span className="flex flex-wrap gap-x-3">
           {/* By position: the list never changes, and two events can be the same. */}
           {run.events.map((event, index) => (
             <span key={index}>{eventText(t, event)}</span>
           ))}
-        </p>
+        </span>
       )}
+    </span>
+  );
+}
+
+/** A run in the list: what was played, and its typical win. */
+export function RunFacts({ run }: { run: RunHeader }) {
+  const { t } = useTranslation("game");
+
+  return (
+    <div className="min-w-0 flex-1 basis-56">
+      <h3 className="text-base font-semibold break-words text-white">{run.deck_name}</h3>
+      <RunFactsLine run={run} />
       {run.counted > 0 && (
         <p className="mt-1 text-sm text-slate-200">
           {run.typical_win === null

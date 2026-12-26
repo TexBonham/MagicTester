@@ -5,7 +5,14 @@
     "chooseFile": "Choose Replay File",
     "loading": "Loading replay…",
     "errorGeneric": "Couldn't load that replay file.",
-    "backToMenu": "Back to Menu"
+    "backToMenu": "Back to Menu",
+    "backToResults": "Back to the results",
+    "log": "Log",
+    "game": "Game {{number}}",
+    "playingAgain": "The bot plays game {{number}} again. This can take a moment.",
+    "playFailed": "The game couldn't be played again.",
+    "otherBuild": "This game was played by another version of the program, so it can't be watched.",
+    "tryAgain": "Try again"
   },
   "controls": {
     "play": "Play",
@@ -15,7 +22,10 @@
     "actionOf": "Action {{current}} / {{total}}",
     "speed": "Speed",
     "speedValue": "{{value}}x",
-    "seekError": "Couldn't reconstruct this point in the replay: {{message}}"
+    "seekError": "Couldn't reconstruct this point in the replay: {{message}}",
+    "label": "Replay",
+    "previousTurn": "Previous turn",
+    "nextTurn": "Next turn"
   },
   "export": {
     "button": "Export Replay",

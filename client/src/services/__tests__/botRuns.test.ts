@@ -43,7 +43,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchBotLab", () => {
   it("tells which program serves the app", async () => {
-    expect(await fetchBotLab()).toEqual({ build: "0.149.0+abc1234", threads: 7, turn_limit: 20, max_games: 5000 });
+    expect(await fetchBotLab()).toEqual({ build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000 });
   });
 
   // An older solo-lab and the development server answer every address without a file with the app's own page.
@@ -112,7 +112,7 @@ describe("the runs", () => {
   it("are loaded, stopped and deleted by their id", async () => {
     lab.runs = [{ ...RUN, state: "Running" }];
 
-    expect((await loadRun(RUN.id)).header.id).toBe(RUN.id);
+    expect((await loadRun(RUN.id))?.header.id).toBe(RUN.id);
     expect((await stopRun(RUN.id)).state).toBe("Stopped");
     await deleteRun(RUN.id);
 
@@ -122,6 +122,10 @@ describe("the runs", () => {
       `POST /solo/bots/runs/${RUN.id}/stop`,
       `DELETE /solo/bots/runs/${RUN.id}`,
     ]);
+  });
+
+  it("are null when they are gone", async () => {
+    expect(await loadRun(RUN.id)).toBeNull();
   });
 
   it("count as deleted when they are gone already", async () => {

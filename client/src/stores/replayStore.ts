@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { GameState, ReplayHeader } from "../adapter/types";
+import type { GameLogEntry, GameState, ReplayHeader } from "../adapter/types";
 import { ReplayAdapter } from "../adapter/replay-adapter";
 import { useGameStore } from "./gameStore";
 import { useUiStore } from "./uiStore";
@@ -16,14 +16,25 @@ interface ReplayStoreState {
   playbackSpeed: number;
   isLoading: boolean;
   error: string | null;
+  /** Whether the replay came with the game's log. A file that the player saved doesn't. */
+  hasLog: boolean;
+  /** The positions at which a turn of the game begins, as the log tells them; empty without one. */
+  turnSteps: readonly number[];
 }
 
 interface ReplayStoreActions {
-  /** Parse and load a replay log (the JSON `replayExport.ts`/`exportReplayLog` produced). */
-  loadReplay: (replayJson: string) => Promise<void>;
+  /**
+   * Parse and load a replay log (the JSON `replayExport.ts`/`exportReplayLog` produced). `log` is what each of its
+   * actions wrote into the game's log, where somebody has kept that.
+   */
+  loadReplay: (replayJson: string, log?: readonly (readonly GameLogEntry[])[]) => Promise<void>;
   seek: (index: number) => Promise<void>;
   stepForward: () => Promise<void>;
   stepBackward: () => Promise<void>;
+  /** To where the next turn of the game begins; nowhere in the last one. */
+  nextTurn: () => Promise<void>;
+  /** To where the turn at hand began, and from there to the one before it. */
+  previousTurn: () => Promise<void>;
   play: () => void;
   pause: () => void;
   setSpeed: (actionsPerSecond: number) => void;
@@ -44,6 +55,38 @@ function stopPlayTimer(): void {
   }
 }
 
+/** The log of the loaded replay as one list, and how much of it belongs to each position. */
+interface ReplayLogLines {
+  entries: readonly GameLogEntry[];
+  /** `ends[k]`: so many entries were written before position `k`. */
+  ends: readonly number[];
+}
+const NO_LOG: ReplayLogLines = { entries: [], ends: [0] };
+let loadedLog = NO_LOG;
+
+/** Each action counts its own entries, but the log shows them as one list, so they are numbered through. */
+function joinLog(log: readonly (readonly GameLogEntry[])[]): ReplayLogLines {
+  const ends = [0];
+  for (const written of log) ends.push(ends.at(-1)! + written.length);
+  return { entries: log.flat().map((entry, seq) => ({ ...entry, seq })), ends };
+}
+
+function logUntil(index: number): GameLogEntry[] {
+  const { entries, ends } = loadedLog;
+  return entries.slice(0, ends[Math.min(index, ends.length - 1)]);
+}
+
+/** The positions after which the log has reached a turn that it hadn't before. */
+function turnStepsOf(log: readonly (readonly GameLogEntry[])[]): number[] {
+  let reached = 0;
+  return log.flatMap((written, action) => {
+    const turn = Math.max(0, ...written.map((entry) => entry.turn));
+    if (turn <= reached) return [];
+    reached = turn;
+    return [action + 1];
+  });
+}
+
 /**
  * Mirror the reconstructed state into the shared `gameStore` so the existing
  * board UI (`GameBoard` and friends, which read from `useGameStore` directly
@@ -52,10 +95,11 @@ function stopPlayTimer(): void {
  * `game/dispatch.ts`, `hooks/usePlayerId.ts`), so this is read-only from the
  * board's perspective without needing any GamePage/GameProvider changes.
  */
-function pushStateToGameStore(state: GameState | null): void {
+function pushStateToGameStore(state: GameState | null, index: number): void {
   useGameStore.setState({
     gameState: state,
     waitingFor: state?.waiting_for ?? null,
+    logHistory: logUntil(index),
   });
 }
 
@@ -68,12 +112,14 @@ const initialState: ReplayStoreState = {
   playbackSpeed: 2,
   isLoading: false,
   error: null,
+  hasLog: false,
+  turnSteps: [],
 };
 
 export const useReplayStore = create<ReplayStore>()((set, get) => ({
   ...initialState,
 
-  loadReplay: async (replayJson) => {
+  loadReplay: async (replayJson, log) => {
     get().unload();
     const attempt = replayLoadAttempt;
     const throwIfStale = () => {
@@ -105,9 +151,13 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
         stateHistory: [],
         turnCheckpoints: [],
       });
-      pushStateToGameStore(state);
+      loadedLog = log ? joinLog(log) : NO_LOG;
+      pushStateToGameStore(state, 0);
 
-      set({ adapter, header, totalActions, currentIndex: 0, isLoading: false });
+      set({
+        adapter, header, totalActions, currentIndex: 0, isLoading: false,
+        hasLog: log !== undefined, turnSteps: log ? turnStepsOf(log) : [],
+      });
     } catch (err) {
       adapter.dispose();
       if (attempt !== replayLoadAttempt) return;
@@ -123,7 +173,7 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
     try {
       const state = await adapter.seek(clamped);
       set({ currentIndex: clamped, error: null });
-      pushStateToGameStore(state);
+      pushStateToGameStore(state, clamped);
     } catch (err) {
       // A reconstruction desync (ReplayError::Desync — see
       // crates/engine/src/game/replay.rs) is a real failure, not "nothing to
@@ -143,6 +193,17 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
 
   stepBackward: async () => {
     await get().seek(get().currentIndex - 1);
+  },
+
+  nextTurn: async () => {
+    const { currentIndex, turnSteps, seek } = get();
+    const next = turnSteps.find((step) => step > currentIndex);
+    if (next !== undefined) await seek(next);
+  },
+
+  previousTurn: async () => {
+    const { currentIndex, turnSteps, seek } = get();
+    await seek(turnSteps.findLast((step) => step < currentIndex) ?? 0);
   },
 
   play: () => {
@@ -174,6 +235,7 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
     replayLoadAttempt += 1;
     stopPlayTimer();
     get().adapter?.dispose();
+    loadedLog = NO_LOG;
     set({ ...initialState });
     // Leaving playback leaves no viewer open for the next session.
     useUiStore.getState().setSchemesDialogOpen(false);
@@ -183,6 +245,7 @@ export const useReplayStore = create<ReplayStore>()((set, get) => ({
       gameState: null,
       adapter: null,
       waitingFor: null,
+      logHistory: [],
     });
   },
 }));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import {
   NoAnswerError,
@@ -84,11 +84,13 @@ export interface BotRuns extends BotRunsState {
   start: (settings: RunSettings) => Promise<StartOutcome>;
   stop: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  /** Asks how things stand, for a page that got no answer to a question of its own. */
+  refresh: () => Promise<void>;
 }
 
 /**
  * The program that plays the bot games, and its runs, as they stand. It is asked when the page opens or is seen again,
- * and every second while a run goes on or the program doesn't answer.
+ * and every second while a run starts or goes on, or the program doesn't answer.
  */
 export function useBotRuns(): BotRuns {
   const [state, dispatch] = useReducer(botRunsReducer, NOTHING_KNOWN);
@@ -130,15 +132,22 @@ export function useBotRuns(): BotRuns {
     }
   }, [lost]);
 
+  // The program answers a start only when it has read the cards. The run is in its list before that.
+  const [starting, setStarting] = useState(false);
   const start = useCallback(async (settings: RunSettings) => {
-    const outcome = await change(() => startRun(settings));
-    if (outcome.type === "Started") {
-      dispatch({ type: "RunChanged", run: outcome.run });
-    } else if (outcome.reason.type === "AnotherRunIsGoingOn") {
-      // It was started elsewhere, so this page doesn't know it yet.
-      void ask();
+    setStarting(true);
+    try {
+      const outcome = await change(() => startRun(settings));
+      if (outcome.type === "Started") {
+        dispatch({ type: "RunChanged", run: outcome.run });
+      } else {
+        // The refused run is gone from the list, and there may be one from elsewhere that this page doesn't know yet.
+        void ask();
+      }
+      return outcome;
+    } finally {
+      setStarting(false);
     }
-    return outcome;
   }, [ask, change]);
 
   const stop = useCallback(async (id: string) => {
@@ -163,7 +172,7 @@ export function useBotRuns(): BotRuns {
     return () => document.removeEventListener("visibilitychange", askWhenSeen);
   }, [ask]);
 
-  const waiting = isLost(state.connection) || goingRun(state.runs) !== undefined;
+  const waiting = starting || isLost(state.connection) || goingRun(state.runs) !== undefined;
   useEffect(() => {
     if (!waiting) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -181,5 +190,5 @@ export function useBotRuns(): BotRuns {
     };
   }, [ask, waiting]);
 
-  return { ...state, start, stop, remove };
+  return { ...state, start, stop, remove, refresh: ask };
 }

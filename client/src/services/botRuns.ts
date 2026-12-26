@@ -286,9 +286,10 @@ export async function startRun(settings: RunSettings): Promise<StartOutcome> {
   return { type: "Refused", reason };
 }
 
-/** The run with its results so far, also while it goes on. */
-export async function loadRun(id: string): Promise<RunResults> {
-  return read(await ask(runPath(id)));
+/** The run with its results so far, also while it goes on; null when there is no such run. */
+export async function loadRun(id: string): Promise<RunResults | null> {
+  const answer = await ask(runPath(id));
+  return answer.response.status === 404 ? null : read(answer);
 }
 
 /** Ends the run; the games that have finished stay. */
