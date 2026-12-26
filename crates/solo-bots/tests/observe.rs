@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 use common::{deck, lands, settings, Cards};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::TargetRef;
+use engine::game::zones::move_to_zone;
+use engine::types::ability::{EffectKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::{GameEvent, LossReason};
 use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
@@ -26,6 +27,7 @@ use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replay::RecordedActionKind;
 use engine::types::zones::Zone;
+use phase_ai::answers::{answer_targets, AnswerTargets};
 use phase_ai::auto_play::AiActionResult;
 use solo_bots::observe::GameObserver;
 use solo_bots::play::ACTION_CAP;
@@ -34,7 +36,7 @@ use solo_bots::report::{
     TURN_LIMIT,
 };
 
-const CARDS: [&str; 20] = [
+const CARDS: [&str; 82] = [
     "Plains",
     "Island",
     "Branchloft Pathway",
@@ -55,6 +57,68 @@ const CARDS: [&str; 20] = [
     "Boros Guildgate",
     "Selesnya Guildgate",
     "Colossal Dreadmaw",
+    "Toxic Deluge",
+    "Farewell",
+    "Languish",
+    "Black Sun's Zenith",
+    "Evacuation",
+    "Decree of Pain",
+    "Diabolic Edict",
+    "Soul Shatter",
+    "Barter in Blood",
+    "Sheoldred's Edict",
+    "Act of Treason",
+    "Blatant Thievery",
+    "Control Magic",
+    "Mind Control",
+    "Sleep",
+    "Song of the Dryads",
+    "Imprisoned in the Moon",
+    "Darksteel Mutation",
+    "Banishing Light",
+    "Oblivion Ring",
+    "Grasp of Fate",
+    "Detention Sphere",
+    "Stone Rain",
+    "Armageddon",
+    "Fireball",
+    "Animate Dead",
+    "Dance of the Dead",
+    "Reanimate",
+    "Noxious Revival",
+    "Living Death",
+    "Ephemerate",
+    "Eerie Interlude",
+    "Rancor",
+    "Wild Growth",
+    "Ravenous Chupacabra",
+    "Fleshbag Marauder",
+    "Martial Coup",
+    "Mirrodin Besieged",
+    "Divination",
+    "Beast Within",
+    "Generous Gift",
+    "Vindicate",
+    "Oblation",
+    "Chaos Warp",
+    "Commit",
+    "Karn Liberated",
+    "Walking Ballista",
+    "Exsanguinate",
+    "Shatterskull Smashing",
+    "Shatterskull, the Hammer Pass",
+    "Faithless Looting",
+    "Mirari's Wake",
+    "Mana Reflection",
+    "Phyrexian Altar",
+    "Flame Sweep",
+    "Threaten",
+    "Cartouche of Strength",
+    "Slip Out the Back",
+    "Glimpse of Tomorrow",
+    "Power Sink",
+    "Blot Out the Sky",
+    "Azorius Signet",
 ];
 
 fn cards() -> &'static Cards {
@@ -170,6 +234,57 @@ impl Turn {
         panic!("it never comes to that");
     }
 
+    fn next_own_turn(&mut self) {
+        self.idle_until(|state| state.active_player == P1);
+        self.idle_until(|state| state.active_player == P0 && state.phase == Phase::PreCombatMain);
+    }
+
+    fn play_land(&mut self, land: ObjectId) {
+        let card_id = self.runner.state().objects[&land].card_id;
+        self.act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        });
+    }
+
+    /// Casts a spell without targets and lets it resolve.
+    fn cast(&mut self, spell: ObjectId) {
+        let card_id = self.runner.state().objects[&spell].card_id;
+        self.act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        });
+        self.resolve();
+    }
+
+    fn cast_at(&mut self, spell: ObjectId, target: TargetRef) {
+        let card_id = self.runner.state().objects[&spell].card_id;
+        self.act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: CastPaymentMode::Auto,
+        });
+        self.act(GameAction::ChooseTarget {
+            target: Some(target),
+        });
+        self.resolve();
+    }
+
+    /// Both players pass until the stack is empty or someone has to choose.
+    fn resolve(&mut self) {
+        for _ in 0..4 {
+            let state = self.runner.state();
+            if state.stack.is_empty() || !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+                return;
+            }
+            self.act(GameAction::PassPriority);
+        }
+        panic!("the spell never resolves");
+    }
+
     /// The record if the game ended in the opponent's next turn.
     fn over(mut self) -> GameRecord {
         self.idle_until(|state| state.active_player == P1);
@@ -272,6 +387,163 @@ fn a_counterspell_without_a_spell_to_answer() {
     }
 }
 
+/// By what a card does, with the opponent's board as in a run without events (lands only)
+/// and with something of each kind on it. The player has a creature and an artifact.
+#[test]
+fn what_counts_as_an_answer() {
+    use AnswerTargets::{Missing, NotAnAnswer, Present};
+    let lands = [(P1, "Plains"), (P1, "Island")];
+    let full = [
+        (P1, "Plains"),
+        (P1, "Grizzly Bears"),
+        (P1, "Sol Ring"),
+        (P1, "Rancor"),
+        (P1, "Karn Liberated"),
+    ];
+    let mine = [(P0, "Grizzly Bears"), (P0, "Sol Ring")];
+    let classes: [(&str, [AnswerTargets; 2], &[&str]); 18] = [
+        (
+            "one permanent, also where a land would do",
+            [Missing, Present],
+            &[
+                "Swords to Plowshares",
+                "Beast Within",
+                "Generous Gift",
+                "Vindicate",
+            ],
+        ),
+        (
+            "back into the library",
+            [Missing, Present],
+            &["Oblation", "Chaos Warp", "Commit"],
+        ),
+        (
+            "all of a kind destroyed, exiled or returned",
+            [Missing, Present],
+            &[
+                "Day of Judgment",
+                "Farewell",
+                "Evacuation",
+                "Decree of Pain",
+                "Flame Sweep",
+            ],
+        ),
+        (
+            "all creatures shrunk",
+            [Missing, Present],
+            &["Toxic Deluge", "Languish", "Black Sun's Zenith"],
+        ),
+        (
+            "a sacrifice by others",
+            [Missing, Present],
+            &[
+                "Diabolic Edict",
+                "Soul Shatter",
+                "Barter in Blood",
+                "Sheoldred's Edict",
+            ],
+        ),
+        (
+            "control of what others have",
+            [Missing, Present],
+            &[
+                "Act of Treason",
+                "Threaten",
+                "Blatant Thievery",
+                "Control Magic",
+                "Mind Control",
+            ],
+        ),
+        ("all of one player tapped", [Missing, Present], &["Sleep"]),
+        (
+            "an Aura that puts something out of use",
+            [Missing, Present],
+            &[
+                "Pacifism",
+                "Song of the Dryads",
+                "Imprisoned in the Moon",
+                "Darksteel Mutation",
+            ],
+        ),
+        (
+            "an enchantment that is only there for what it exiles",
+            [Missing, Present],
+            &[
+                "Banishing Light",
+                "Oblivion Ring",
+                "Grasp of Fate",
+                "Detention Sphere",
+            ],
+        ),
+        (
+            "lands only",
+            [Present, Present],
+            &["Stone Rain", "Armageddon"],
+        ),
+        (
+            "the opponent's face will do",
+            [Present, Present],
+            &["Lightning Bolt", "Fireball"],
+        ),
+        (
+            "a card back from a graveyard",
+            [NotAnAnswer, NotAnAnswer],
+            &[
+                "Animate Dead",
+                "Dance of the Dead",
+                "Reanimate",
+                "Noxious Revival",
+                "Living Death",
+            ],
+        ),
+        (
+            "exiled to come back",
+            [NotAnAnswer, NotAnAnswer],
+            &["Cloudshift", "Ephemerate", "Eerie Interlude"],
+        ),
+        (
+            "an Aura for the player's own",
+            [NotAnAnswer, NotAnAnswer],
+            &["Rancor", "Wild Growth", "Cartouche of Strength"],
+        ),
+        (
+            "a trick for what the player has",
+            [NotAnAnswer, NotAnAnswer],
+            &["Slip Out the Back", "Glimpse of Tomorrow"],
+        ),
+        (
+            "a spell to counter, which nobody casts here",
+            [Missing, Missing],
+            &["Counterspell", "Power Sink"],
+        ),
+        (
+            "a creature that also stays to fight",
+            [NotAnAnswer, NotAnAnswer],
+            &["Ravenous Chupacabra", "Fleshbag Marauder"],
+        ),
+        (
+            "something else as well",
+            [NotAnAnswer, NotAnAnswer],
+            &[
+                "Cryptic Command",
+                "Martial Coup",
+                "Blot Out the Sky",
+                "Mirrodin Besieged",
+                "Divination",
+            ],
+        ),
+    ];
+    for (class, expected, names) in classes {
+        for name in names {
+            let found = [&lands[..], &full].map(|theirs| {
+                let (turn, hand) = Turn::with(&[], &[name], &[theirs, &mine].concat());
+                answer_targets(turn.runner.state(), P0, hand[0])
+            });
+            assert_eq!(found, expected, "{class}: {name}");
+        }
+    }
+}
+
 /// The bot against someone who only plays lands, over a whole game.
 #[test]
 fn answers_wait_for_something_to_answer() {
@@ -312,6 +584,9 @@ fn a_spell_that_was_never_affordable() {
         (&green[..], "Colossal Dreadmaw"),
         // Enough mana, but none of it green.
         (&white[..], "Colossal Dreadmaw"),
+        // Only for an X of 0.
+        (&[], "Walking Ballista"),
+        (&[ManaColor::Black; 2], "Exsanguinate"),
     ] {
         assert_eq!(
             why_kept(lands, card, &[]),
@@ -323,7 +598,7 @@ fn a_spell_that_was_never_affordable() {
 
 #[test]
 fn a_castable_card_the_bot_kept() {
-    use ManaColor::{Blue, Green, Red, White};
+    use ManaColor::{Black, Blue, Green, Red, White};
     let theirs = [(P1, "Grizzly Bears")];
     let mine = [(P0, "Grizzly Bears")];
     for (lands, card, battlefield) in [
@@ -337,6 +612,11 @@ fn a_castable_card_the_bot_kept() {
         (&[White], "Cloudshift", &mine),
         // One of its modes draws a card.
         (&[Blue; 4], "Cryptic Command", &[]),
+        // An X of 1.
+        (&[Green; 2], "Walking Ballista", &[]),
+        (&[Black; 3], "Exsanguinate", &[]),
+        // A spell without a use, and still a land for the turn.
+        (&[], "Shatterskull Smashing", &[]),
     ] {
         assert_eq!(
             why_kept(lands, card, battlefield),
@@ -344,6 +624,180 @@ fn a_castable_card_the_bot_kept() {
             "{card} with {battlefield:?}"
         );
     }
+}
+
+/// Two things decide: whether the mana for it was ever there in the turn, and whether it
+/// was still there at the end.
+#[test]
+fn the_mana_went_to_another_card() {
+    use ManaColor::{Green, Red};
+    // One of two bears is cast, and the mana is gone.
+    let (mut turn, hand) = Turn::with(&[Green; 2], &["Grizzly Bears", "Grizzly Bears"], &[]);
+    turn.cast(hand[0]);
+    let record = turn.over();
+    let stuck = |why| Fate::Stuck { why, turns: 1 };
+    let bears = fates(&record, "Grizzly Bears");
+    assert_eq!(bears[0].fate, Fate::Played { turn: 1 });
+    assert_eq!(bears[1].fate, stuck(StuckReason::ManaWentElsewhere));
+
+    // Neither at the start nor at the end, but in between, with the mana of the ring.
+    let (mut turn, hand) = Turn::with(
+        &[Green],
+        &["Sol Ring", "Azorius Signet", "Azorius Signet"],
+        &[],
+    );
+    turn.cast(hand[0]);
+    turn.cast(hand[1]);
+    let record = turn.over();
+    let signets = fates(&record, "Azorius Signet");
+    assert_eq!(signets[0].fate, Fate::Played { turn: 1 });
+    assert_eq!(signets[1].fate, stuck(StuckReason::ManaWentElsewhere));
+
+    // The land comes after the spell: there was never enough for the bears.
+    let (mut turn, hand) = Turn::with(
+        &[Red],
+        &[
+            "Lightning Bolt",
+            "Plains",
+            "Grizzly Bears",
+            "Raise the Alarm",
+        ],
+        &[],
+    );
+    turn.cast_at(hand[0], TargetRef::Player(P1));
+    turn.play_land(hand[1]);
+    let record = turn.over();
+    for never in ["Grizzly Bears", "Raise the Alarm"] {
+        let [card] = fates(&record, never)[..] else {
+            panic!("one copy of {never}");
+        };
+        assert_eq!(card.fate, stuck(StuckReason::TooExpensive), "{never}");
+    }
+
+    // With a land that comes late, and mana that was enough before it.
+    let (mut turn, hand) = Turn::with(
+        &[Red, Green],
+        &["Lightning Bolt", "Plains", "Grizzly Bears"],
+        &[],
+    );
+    turn.cast_at(hand[0], TargetRef::Player(P1));
+    turn.play_land(hand[1]);
+    // The land has made up for the bolt.
+    let record = turn.over();
+    assert_eq!(
+        fates(&record, "Grizzly Bears")[0].fate,
+        stuck(StuckReason::HeldByBot)
+    );
+}
+
+/// Eight cards at the end of the turn, and one has to go.
+#[test]
+fn a_card_thrown_away_because_the_hand_was_too_full() {
+    let throw = |turn: &mut Turn, card: ObjectId| {
+        turn.idle_until(|state| matches!(state.waiting_for, WaitingFor::DiscardToHandSize { .. }));
+        turn.act(GameAction::SelectCards { cards: vec![card] });
+    };
+    let (mut turn, hand) = Turn::with(&[ManaColor::Green], &["Colossal Dreadmaw"; 8], &[]);
+    throw(&mut turn, hand[2]);
+    let record = turn.over();
+    let expected = Fate::Stuck {
+        why: StuckReason::TooExpensive,
+        turns: 1,
+    };
+    assert_eq!(record.cards.len(), 8);
+    assert!(record.cards.iter().all(|card| card.fate == expected));
+
+    // A turn later, with the card that is drawn. That one came too late to be stuck.
+    let (mut turn, hand) = Turn::with(&[], &["Colossal Dreadmaw"; 7], &[]);
+    turn.next_own_turn();
+    throw(&mut turn, hand[0]);
+    let record = turn.over();
+    let expected = Fate::Stuck {
+        why: StuckReason::TooExpensive,
+        turns: 2,
+    };
+    let kept = fates(&record, "Colossal Dreadmaw");
+    assert_eq!(kept.len(), 7);
+    assert!(kept.iter().all(|card| card.fate == expected));
+    let (mut turn, _) = Turn::with(&[], &["Colossal Dreadmaw"; 7], &[]);
+    turn.next_own_turn();
+    let drawn = *turn.runner.state().players[0]
+        .hand
+        .last()
+        .expect("a full hand");
+    throw(&mut turn, drawn);
+    assert_eq!(fates(&turn.over(), "A card")[0].fate, Fate::Other);
+
+    // A land that nobody played is a land kept, also if it is the one to go.
+    let mut hand_of_eight = ["Colossal Dreadmaw"; 8];
+    hand_of_eight[0] = "Plains";
+    let (mut turn, hand) = Turn::with(&[], &hand_of_eight, &[]);
+    throw(&mut turn, hand[0]);
+    assert_eq!(turn.over().turns[0].land, LandDrop::LandKept);
+
+    // Thrown away to be brought back from there.
+    let (mut turn, hand) = Turn::with(&[], &["Colossal Dreadmaw"; 8], &[]);
+    throw(&mut turn, hand[0]);
+    let mut events = Vec::new();
+    move_to_zone(
+        turn.runner.state_mut(),
+        hand[0],
+        Zone::Battlefield,
+        &mut events,
+    );
+    turn.note(P0, GameAction::PassPriority, events);
+    let others = fates(&turn.over(), "Colossal Dreadmaw")
+        .iter()
+        .filter(|card| card.fate == Fate::Other)
+        .count();
+    assert_eq!(others, 1);
+
+    // Discarded for an effect, it did something.
+    let (mut turn, hand) = Turn::with(
+        &[ManaColor::Red],
+        &["Faithless Looting", "Colossal Dreadmaw", "Savannah Lions"],
+        &[],
+    );
+    turn.cast(hand[0]);
+    let looted = hand[1..].to_vec();
+    turn.act(GameAction::SelectCards { cards: looted });
+    let record = turn.over();
+    for name in ["Colossal Dreadmaw", "Savannah Lions"] {
+        assert_eq!(fates(&record, name)[0].fate, Fate::Other, "{name}");
+    }
+}
+
+/// The reason that held for most turns, and the later one of two that held for as many.
+#[test]
+fn a_card_with_several_reasons() {
+    for (land_in, why) in [(2, StuckReason::HeldByBot), (3, StuckReason::TooExpensive)] {
+        let (mut turn, hand) = Turn::with(&[], &["Savannah Lions", "Plains"], &[]);
+        for _ in 1..land_in {
+            turn.next_own_turn();
+        }
+        turn.play_land(hand[1]);
+        let record = turn.over();
+        assert_eq!(
+            fates(&record, "Savannah Lions")[0].fate,
+            Fate::Stuck {
+                why,
+                turns: land_in
+            },
+            "the land comes in turn {land_in}"
+        );
+    }
+}
+
+#[test]
+fn a_card_that_comes_back_was_played() {
+    let (mut turn, hand) = Turn::with(&[ManaColor::Green; 2], &["Grizzly Bears"], &[]);
+    turn.cast(hand[0]);
+    let mut events = Vec::new();
+    move_to_zone(turn.runner.state_mut(), hand[0], Zone::Hand, &mut events);
+    turn.note(P0, GameAction::PassPriority, events);
+    let record = turn.over();
+    assert_eq!(record.cards.len(), 1, "one copy: {record:?}");
+    assert_eq!(record.cards[0].fate, Fate::Played { turn: 1 });
 }
 
 #[test]
@@ -451,6 +905,19 @@ fn unused_mana_is_what_the_untapped_sources_could_make() {
         }]
     );
 
+    // Each land gives one more for each doubler.
+    let mana = |own: &[&str]| {
+        let own: Vec<(PlayerId, &str)> = own.iter().map(|name| (P0, *name)).collect();
+        let (turn, _) = Turn::with(&[ManaColor::Green; 2], &[], &own);
+        turn.over().turns[0].mana_unused
+    };
+    assert_eq!(mana(&[]), 2);
+    assert_eq!(mana(&["Mirari's Wake"]), 4);
+    assert_eq!(mana(&["Mana Reflection"]), 4);
+    assert_eq!(mana(&["Mana Reflection", "Sol Ring"]), 8);
+    // What other cards could be sacrificed for isn't mana that lay idle.
+    assert_eq!(mana(&["Phyrexian Altar", "Grizzly Bears"]), 2);
+
     // Once for each own turn: all of a land deck's lands stay untapped.
     let (record, _) = play(&settings(lands(60), [lands(60)]), 1);
     assert_eq!(record.turns.len(), TURN_LIMIT as usize);
@@ -534,6 +1001,53 @@ fn damage_is_counted_by_card_and_only_to_opponents() {
     assert_eq!(
         turn.over().damage,
         BTreeMap::from([("Grizzly Bears".to_string(), 5)])
+    );
+
+    // A card of the deck keeps the name of its front face, whichever is up.
+    let (mut turn, _) = Turn::with(&[], &[], &[(P0, "Branchloft Pathway")]);
+    let state = turn.runner.state_mut();
+    let pathway = state.battlefield[0];
+    let object = state.objects.get_mut(&pathway).expect("the land");
+    object.name = "Boulderloft Pathway".to_string();
+    let hit = |amount| vec![damage(pathway, TargetRef::Player(P1), amount)];
+    turn.note(P0, GameAction::PassPriority, hit(2));
+    // More than any number that fits.
+    turn.note(P0, GameAction::PassPriority, hit(u32::MAX));
+    assert_eq!(
+        turn.over().damage,
+        BTreeMap::from([("Branchloft Pathway".to_string(), u32::MAX)])
+    );
+}
+
+#[test]
+fn an_own_card_that_loses_the_game_is_named() {
+    let (mut turn, _) = Turn::with(&[], &[], &[(P0, "Sol Ring")]);
+    let state = turn.runner.state_mut();
+    let source_id = state.battlefield[0];
+    state.players[0].is_eliminated = true;
+    let reasons = BTreeSet::from([LossReason::EffectStatedLoss]);
+    turn.note(
+        P0,
+        GameAction::PassPriority,
+        vec![
+            GameEvent::EffectResolved {
+                kind: EffectKind::LoseTheGame,
+                source_id,
+                subject: None,
+            },
+            GameEvent::PlayerLost {
+                player_id: P0,
+                reasons: reasons.clone(),
+            },
+        ],
+    );
+    assert_eq!(
+        turn.observer.ending(),
+        Some(Ending::LostToOwnCards {
+            turn: 1,
+            reasons,
+            card: Some("Sol Ring".to_string()),
+        })
     );
 }
 

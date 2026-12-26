@@ -93,6 +93,19 @@ fn the_middle_and_the_mean_of_five_games() {
     assert!(close_to(margin, 2.776 * 5.3572 / 5_f64.sqrt()), "{margin}");
 }
 
+/// From 31 games on the t value is worked out and no longer looked up: 2.021 for 41 games.
+#[test]
+fn the_margin_of_many_games() {
+    let games: Vec<GameRecord> = (1..=41).map(|n| won(n, 8 + 2 * (n % 2))).collect();
+    let average = summarize(&games).average_win.expect("all were won");
+    let deviation = (41.0_f64 * 0.25 * (1.0 - 1.0 / 41.0_f64.powi(2)) / 40.0).sqrt() * 2.0;
+    let margin = average.margin.expect("41 games");
+    assert!(
+        close_to(margin, 2.021 * deviation / 41.0_f64.sqrt()),
+        "{margin}"
+    );
+}
+
 /// Of four games, two are won by turn 8: that is what the player can expect to see.
 #[test]
 fn an_even_number_of_games_takes_the_earlier_middle() {
