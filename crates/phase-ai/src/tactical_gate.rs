@@ -24,6 +24,7 @@ use engine::game::functioning_abilities::{
     active_replacements, active_trigger_definitions, battlefield_active_triggers,
     game_active_statics, game_functioning_statics,
 };
+use engine::game::last_life::takes_the_last_life;
 use engine::game::quantity::{
     ability_definition_has_only_unbound_variable_quantities_for_pre_cast,
     ability_definition_is_cast_stable_for_pre_cast, additional_cost_is_cast_stable_for_pre_cast,
@@ -236,6 +237,11 @@ pub(crate) fn gate_prepared_candidates(
 }
 
 fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> GateDecision {
+    // CR 704.5a: a payment that nobody makes by hand ("you may pay", foretelling) takes the
+    // last life if nothing else pays. A player is warned; the bot doesn't do it.
+    if takes_the_last_life(ctx.state, &ctx.candidate.action) {
+        return GateDecision::Reject;
+    }
     match &ctx.candidate.action {
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => {
             assess_pre_cast(stack, ctx)
@@ -12920,6 +12926,166 @@ mod tests {
                 GateDecision::Reject,
                 "lethal {lethal}"
             );
+        }
+    }
+
+    /// CR 704.5a: the bot isn't talked into its last life, be it paid (Mana Confluence) or lost to
+    /// a land's damage (Ancient Tomb also at 1 life, City of Brass, Llanowar Wastes). Asked for a
+    /// payment that only such a land completes, it says no; it doesn't attack for a tax, or
+    /// foretell a card, that it can't pay otherwise.
+    #[test]
+    fn a_payment_with_the_last_life_is_not_weighed() {
+        use crate::search::{choose_action, score_candidates};
+        use engine::game::engine::apply_as_current_for_simulation;
+        const CONFLUENCE: (&str, &str) = (
+            "Mana Confluence",
+            "{T}, Pay 1 life: Add one mana of any color.",
+        );
+        const TOMB: (&str, &str) = (
+            "Ancient Tomb",
+            "{T}: Add {C}{C}. This land deals 2 damage to you.",
+        );
+        const CITY: (&str, &str) = (
+            "City of Brass",
+            "Whenever this land becomes tapped, it deals 1 damage to you.\n{T}: Add one mana of any color.",
+        );
+        const PAINLAND: (&str, &str) = (
+            "Llanowar Wastes",
+            "{T}: Add {C}.\n{T}: Add {B} or {G}. This land deals 1 damage to you.",
+        );
+        const MENTOR: (&str, &str) = (
+            "Mentor of the Meek",
+            "Whenever another creature you control with power 2 or less enters, you may pay {1}. If you do, draw a card.",
+        );
+        const VISIONARY: (&str, &str) = (
+            "Leaf-Crowned Visionary",
+            "Whenever you cast an Elf spell, you may pay {G}. If you do, draw a card.",
+        );
+        const PROPAGANDA: (&str, &str) = (
+            "Propaganda",
+            "Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.",
+        );
+        const DOOMSKAR: (&str, &str) = (
+            "Doomskar",
+            "Destroy all creatures.\nForetell {1}{W}{W} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)",
+        );
+        let rows = [
+            (MENTOR, CONFLUENCE, 1),
+            (MENTOR, TOMB, 1),
+            (MENTOR, TOMB, 2),
+            (MENTOR, CITY, 1),
+            (VISIONARY, PAINLAND, 1),
+            (VISIONARY, CITY, 1),
+            (PROPAGANDA, CONFLUENCE, 1),
+            (PROPAGANDA, TOMB, 1),
+            (PROPAGANDA, TOMB, 2),
+            (PROPAGANDA, CITY, 1),
+            (DOOMSKAR, CONFLUENCE, 1),
+            (DOOMSKAR, TOMB, 1),
+            (DOOMSKAR, TOMB, 2),
+            (DOOMSKAR, CITY, 1),
+        ];
+        for ((card, text), (land, land_text), life) in rows {
+            let case = format!("{card}, {land} at {life} life");
+            let mut sc = GameScenario::new();
+            sc.at_phase(Phase::PreCombatMain);
+            sc.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+            sc.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+            sc.with_life(P0, life);
+            sc.add_land_from_oracle(P0, land, land_text);
+            // Ancient Tomb pays {2} alone.
+            if land != "Ancient Tomb" && card != "Mentor of the Meek" {
+                sc.add_land_from_oracle(P0, "Wastes", "{T}: Add {C}.");
+            }
+            let start = match card {
+                "Propaganda" => {
+                    sc.add_enchantment_from_oracle(P1, card, text);
+                    sc.add_vanilla(P0, 9, 9);
+                    let mut game = sc.build();
+                    game.advance_to_combat();
+                    assert!(matches!(
+                        game.state().waiting_for,
+                        WaitingFor::DeclareAttackers { .. }
+                    ));
+                    game
+                }
+                "Doomskar" => {
+                    sc.add_spell_to_hand_from_oracle(P0, card, false, text)
+                        .with_mana_cost(ManaCost::Cost {
+                            shards: vec![ManaCostShard::White; 2],
+                            generic: 3,
+                        });
+                    sc.build()
+                }
+                _ => {
+                    sc.add_creature_from_oracle(P0, card, 1, 1, text);
+                    let free = sc
+                        .add_creature_to_hand(P0, "Free Elf", 1, 1)
+                        .with_subtypes(vec!["Elf"])
+                        .with_mana_cost(ManaCost::zero())
+                        .id();
+                    let mut game = sc.build();
+                    game.cast(free).commit();
+                    while matches!(game.state().waiting_for, WaitingFor::Priority { .. }) {
+                        game.act(GameAction::PassPriority).expect("a pass");
+                    }
+                    assert!(
+                        matches!(
+                            game.state().waiting_for,
+                            WaitingFor::OptionalEffectChoice { .. }
+                        ),
+                        "{case}: {:?}",
+                        game.state().waiting_for
+                    );
+                    game
+                }
+            };
+            // The bot could do it: the question is real.
+            let deadly = match card {
+                "Propaganda" => None,
+                "Doomskar" => engine::ai_support::legal_actions(start.state())
+                    .into_iter()
+                    .find(|action| matches!(action, GameAction::Foretell { .. })),
+                _ => Some(GameAction::DecideOptionalEffect { accept: true }),
+            };
+            assert_eq!(deadly.is_some(), card != "Propaganda", "{case}: reach");
+            if let Some(action) = &deadly {
+                assert!(takes_the_last_life(start.state(), action), "{case}: reach");
+            }
+            for difficulty in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+                let config = create_config(difficulty, Platform::Native);
+                // The payment isn't even weighed. A bot that weighs it may be talked into it by
+                // what the payment buys.
+                for (action, _) in score_candidates(start.state(), P0, &config) {
+                    assert_ne!(
+                        Some(&action),
+                        deadly.as_ref(),
+                        "{case}, {difficulty:?}: weighs"
+                    );
+                }
+                for seed in 0..5 {
+                    let mut state = start.state().clone();
+                    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+                    // To the end of its turn.
+                    for _ in 0..60 {
+                        let Some(player) = state.waiting_for.acting_player() else {
+                            break;
+                        };
+                        if state.active_player != P0 {
+                            break;
+                        }
+                        let action = choose_action(&state, player, &config, &mut rng)
+                            .expect("the AI decides");
+                        let shown = format!("{action:?}");
+                        apply_as_current_for_simulation(&mut state, action)
+                            .expect("a legal answer");
+                        assert_eq!(
+                            state.players[0].life, life,
+                            "{case}, {difficulty:?}, seed {seed}: {shown}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
