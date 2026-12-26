@@ -120,7 +120,12 @@ impl Turn {
 
     fn of(scenario: GameScenario) -> Self {
         let mut runner = scenario.build();
-        runner.state_mut().players[0].turns_taken = 1;
+        let state = runner.state_mut();
+        state.players[0].turns_taken = 1;
+        // Some lands were set up tapped, as they would enter.
+        for (_, object) in state.objects.iter_mut() {
+            object.tapped = false;
+        }
         let observer = GameObserver::new(runner.state());
         Self { runner, observer }
     }

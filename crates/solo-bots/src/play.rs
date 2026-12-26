@@ -122,6 +122,24 @@ impl GameTable {
         Ok(())
     }
 
+    /// The cards of the tested deck, one entry for each copy, commander and companion
+    /// included, sorted. Each goes by the card's own name, whatever the list calls it: an
+    /// alternate-art name, one of both faces or both.
+    pub fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+        let deck = &settings.deck_list.player;
+        let mut cards: Vec<String> = [&deck.commander, &deck.main_deck, &deck.companion]
+            .into_iter()
+            .flatten()
+            .map(|name| {
+                self.cards
+                    .get_face_by_name(name)
+                    .map_or_else(|| name.clone(), |face| face.name.clone())
+            })
+            .collect();
+        cards.sort();
+        cards
+    }
+
     /// Plays one game of settings that passed [`Self::check`]. Crashes and games
     /// without an end are results too, so a run goes on after them. `None` once
     /// `cancel` is set: the game was given up.
