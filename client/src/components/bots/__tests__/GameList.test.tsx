@@ -34,7 +34,7 @@ const show = (name: string | RegExp) => userEvent.click(screen.getByRole("radio"
 it("tells how each game ended", () => {
   renderGames(40);
 
-  expect(rows()[0]).toBe("Game 1Won on turn 11, damageWatch");
+  expect(rows()[0]).toBe("Game 1Won on turn 11, damage or life lossWatch");
   expect(rows()[6]).toBe("Game 7Won on turn 9, Door to NothingnessWatch");
   expect(rows()[9]).toBe("Game 10Lost on turn 9, own cardsWatch");
   expect(rows()[19]).toBe("Game 20No win by turn 20Watch");

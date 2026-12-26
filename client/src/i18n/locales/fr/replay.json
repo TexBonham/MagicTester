@@ -10,6 +10,8 @@
     "log": "Journal",
     "game": "Partie {{number}}",
     "playingAgain": "Le bot rejoue la partie {{number}}. Cela peut prendre un moment.",
+    "takesLong": "Cette partie prend plus de temps que d'habitude. Le bot joue encore. Vous pouvez attendre ou revenir aux résultats.",
+    "tooLong": "Rejouer cette partie prend trop de temps.",
     "playFailed": "La partie n'a pas pu être rejouée.",
     "otherBuild": "Cette partie a été jouée par une autre version du programme et ne peut donc pas être regardée.",
     "noSuchGame": "Ce test n'a pas de partie {{number}} terminée.",

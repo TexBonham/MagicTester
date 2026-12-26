@@ -6,8 +6,8 @@ use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::types::events::LossReason;
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
 use solo_bots::report::{
-    CardDamage, CardFate, CardKind, Change, Clarity, Ending, Estimate, EventChange, Fate,
-    GameRecord, LandDrop, RunSettings, StuckReason, TurnRecord, TurnSummary, WayToWin,
+    CardDamage, CardFate, CardKind, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
+    Fate, GameRecord, LandDrop, RunSettings, StuckReason, TurnRecord, TurnSummary, WayToWin,
 };
 use solo_bots::summary::{compare, summarize, PlayedRun};
 
@@ -91,6 +91,19 @@ fn the_middle_and_the_mean_of_five_games() {
     // The sample's standard deviation is 5.357; 2.776 is the t value for five games.
     let margin = average.margin.expect("five games");
     assert!(close_to(margin, 2.776 * 5.3572 / 5_f64.sqrt()), "{margin}");
+}
+
+/// From 31 games on the t value is worked out and no longer looked up: 2.021 for 41 games.
+#[test]
+fn the_margin_of_many_games() {
+    let games: Vec<GameRecord> = (1..=41).map(|n| won(n, 8 + 2 * (n % 2))).collect();
+    let average = summarize(&games).average_win.expect("all were won");
+    let deviation = (41.0_f64 * 0.25 * (1.0 - 1.0 / 41.0_f64.powi(2)) / 40.0).sqrt() * 2.0;
+    let margin = average.margin.expect("41 games");
+    assert!(
+        close_to(margin, 2.021 * deviation / 41.0_f64.sqrt()),
+        "{margin}"
+    );
 }
 
 /// Of four games, two are won by turn 8: that is what the player can expect to see.
@@ -319,7 +332,7 @@ fn the_order_of_the_games_changes_nothing() {
 /// Settings and card names of a run, for [`compare`].
 struct Run {
     settings: RunSettings,
-    cards: Vec<String>,
+    cards: DeckCards,
     games: Vec<GameRecord>,
 }
 
@@ -331,7 +344,7 @@ impl Run {
                 deck_list: DeckList::default(),
                 games: 5,
             },
-            cards: Vec::new(),
+            cards: DeckCards::default(),
             games,
         }
     }
@@ -431,9 +444,11 @@ fn what_changed_between_two_runs() {
     let wipe = event(6, "Wrath of God");
     let later = event(8, "Wrath of God");
     let mut first = Run::of(vec![won(1, 8)]);
-    first.cards = names(&["Isamaru", "Plains", "Plains", "Serra Angel"]);
+    first.cards.cards = names(&["Isamaru", "Plains", "Plains", "Serra Angel"]);
+    first.cards.commanders = names(&["Isamaru"]);
     let mut second = Run::of(vec![won(1, 8)]);
-    second.cards = names(&["Plains", "Savannah Lions", "Savannah Lions", "Isamaru"]);
+    second.cards.cards = names(&["Plains", "Savannah Lions", "Savannah Lions", "Isamaru"]);
+    second.cards.commanders = names(&["Isamaru"]);
     let change =
         |first: &Run, second: &Run| compare(first.played(), second.played()).unwrap().change;
 
@@ -443,9 +458,18 @@ fn what_changed_between_two_runs() {
     assert_eq!(changed.events, EventChange::Same);
     assert_eq!(changed.opponents, Change::Same);
 
-    second.cards = names(&["Serra Angel", "Plains", "Isamaru", "Plains"]);
+    assert_eq!(changed.commanders, Change::Same);
+
+    second.cards.cards = names(&["Serra Angel", "Plains", "Isamaru", "Plains"]);
     let same = change(&first, &second);
     assert!(same.cards_in.is_empty() && same.cards_out.is_empty());
+
+    // The angel leads the same cards.
+    second.cards.commanders = names(&["Serra Angel"]);
+    let led = change(&first, &second);
+    assert!(led.cards_in.is_empty() && led.cards_out.is_empty());
+    assert_eq!(led.commanders, Change::Different);
+    second.cards.commanders = names(&["Isamaru"]);
 
     for (before, after, expected) in [
         (vec![], vec![wipe.clone()], EventChange::Added),

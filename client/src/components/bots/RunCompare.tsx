@@ -20,7 +20,7 @@ interface RunKeyProps {
   change: RunChange | null;
 }
 
-/** Which line is which run, each named by what differs, and the cards that were changed for the second. */
+/** Which line is which run, each named by what differs, and what was changed in the deck for the second. */
 export function RunKey({ runs, names, change }: RunKeyProps) {
   const { t } = useTranslation("game");
   return (
@@ -31,7 +31,7 @@ export function RunKey({ runs, names, change }: RunKeyProps) {
           <span className="min-w-0">
             <span className="text-sm font-medium break-words text-slate-100">{names[index]}</span>
             <RunFactsLine run={header} namesEvents={namesItsEvents(header, runs[1 - index].header)} />
-            {index === 1 && change && <ChangedCards change={change} />}
+            {index === 1 && change && <ChangedDeck change={change} />}
           </span>
         </li>
       ))}
@@ -46,7 +46,7 @@ function withCounts(cards: readonly string[]): string[] {
   return [...counts].map(([card, count]) => (count > 1 ? `${count} ${card}` : card));
 }
 
-function ChangedCards({ change }: { change: RunChange }) {
+function ChangedDeck({ change }: { change: RunChange }) {
   const { t } = useTranslation("game");
   const [showsAll, setShowsAll] = useState(false);
   const [cardsIn, cardsOut] = [withCounts(change.cards_in), withCounts(change.cards_out)];
@@ -57,6 +57,7 @@ function ChangedCards({ change }: { change: RunChange }) {
   };
   return (
     <span className="flex flex-col text-xs leading-5 break-words text-slate-300">
+      {change.commanders === "Different" && <span>{t("bots.results.changed.commander")}</span>}
       {cardsIn.length > 0 && <span>{t("bots.results.changed.in", { cards: list(cardsIn) })}</span>}
       {cardsOut.length > 0 && <span>{t("bots.results.changed.out", { cards: list(cardsOut) })}</span>}
       {!showsAll && Math.max(cardsIn.length, cardsOut.length) > FIRST_CARDS && (

@@ -2334,7 +2334,7 @@
       "withoutInList": "无{{events}}"
     },
     "ways": {
-      "damage": "伤害",
+      "damage": "伤害或失去生命",
       "poison": "中毒指示物",
       "commanderDamage": "指挥官伤害",
       "emptyLibrary": "牌库耗尽",
@@ -2343,7 +2343,7 @@
       "byCard": "{{card}}（{{how}}）"
     },
     "how": {
-      "damage": "伤害",
+      "damage": "伤害或失去生命",
       "poison": "中毒指示物",
       "commanderDamage": "指挥官伤害",
       "emptyLibrary": "牌库耗尽",
@@ -2407,6 +2407,7 @@
         "withoutWin": "未获胜的对局按第 {{turn}} 个回合计算。"
       },
       "changed": {
+        "commander": "指挥官已更换。",
         "in": "加入：{{cards}}",
         "out": "移除：{{cards}}",
         "andMore_one": "{{cards}}以及另外 {{count, number}} 张",
@@ -2428,11 +2429,13 @@
       "mostDamage": "造成伤害最多：{{cards}}",
       "stuck": {
         "title": "抓到却从未使用",
-        "note": "在抓到这张牌的次数中，有多少次到最后仍留在手上。",
+        "note": "在抓到这张牌的次数中，有多少次到最后仍留在手上，或因手牌已满而被弃掉。",
         "none": "没有牌一直留在手上直到最后。",
         "onlyLands": "只有地牌一直留在手上直到最后。",
         "held": "本可以使用",
-        "heldNote": "机器人把它留在了手上。",
+        "heldNote": "机器人有足够的法术力，却把它留在了手上。",
+        "spent": "法术力用在了别的牌上",
+        "spentNote": "机器人本可以使用它，却把法术力花在了别处。",
         "expensive": "费用太高",
         "expensiveNote": "法术力不够。",
         "nothing": "没有可以应对的对象",

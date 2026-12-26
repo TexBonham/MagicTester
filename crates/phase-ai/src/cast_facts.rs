@@ -464,26 +464,37 @@ pub(crate) fn collect_definition_effects_with(
     ability: &AbilityDefinition,
     modes: ModeWalk,
 ) -> Vec<&Effect> {
-    let mut effects = Vec::new();
-    push_ability_effects(&mut effects, ability, modes);
-    effects
+    let mut definitions = Vec::new();
+    push_definitions(&mut definitions, ability, modes);
+    definitions
+        .into_iter()
+        .map(|definition| &*definition.effect)
+        .collect()
 }
 
-fn push_ability_effects<'a>(
-    effects: &mut Vec<&'a Effect>,
+/// The definitions behind [`collect_definition_effects`], for a caller that also asks who
+/// carries out each effect.
+pub(crate) fn collect_definitions(ability: &AbilityDefinition) -> Vec<&AbilityDefinition> {
+    let mut definitions = Vec::new();
+    push_definitions(&mut definitions, ability, ModeWalk::All);
+    definitions
+}
+
+fn push_definitions<'a>(
+    definitions: &mut Vec<&'a AbilityDefinition>,
     ability: &'a AbilityDefinition,
     modes: ModeWalk,
 ) {
-    effects.push(&ability.effect);
+    definitions.push(ability);
     if let Some(sub_ability) = &ability.sub_ability {
-        push_ability_effects(effects, sub_ability, modes);
+        push_definitions(definitions, sub_ability, modes);
     }
     if let Some(else_ability) = &ability.else_ability {
-        push_ability_effects(effects, else_ability, modes);
+        push_definitions(definitions, else_ability, modes);
     }
     if modes == ModeWalk::All {
         for mode_ability in &ability.mode_abilities {
-            push_ability_effects(effects, mode_ability, modes);
+            push_definitions(definitions, mode_ability, modes);
         }
     }
 }

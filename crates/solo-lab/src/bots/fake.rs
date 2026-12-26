@@ -13,7 +13,7 @@ use engine::types::match_config::MatchConfig;
 use engine::types::replay::{ReplayHeader, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
 use solo_bots::report::{
-    Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
+    DeckCards, Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
 };
 
 use super::{Bots, PlayGames};
@@ -30,13 +30,12 @@ impl<F: Fn(u32, &AtomicBool) -> Option<GameRecord> + Send + Sync> PlayGames for 
         }
     }
 
-    fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+    fn deck_cards(&self, settings: &RunSettings) -> DeckCards {
         let deck = &settings.deck_list.player;
-        deck.commander
-            .iter()
-            .chain(&deck.main_deck)
-            .cloned()
-            .collect()
+        DeckCards {
+            commanders: deck.commander.clone(),
+            cards: [&deck.commander[..], &deck.main_deck].concat(),
+        }
     }
 
     fn play(&self, _: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord> {

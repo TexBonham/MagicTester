@@ -140,7 +140,8 @@ describe("RunResults — how it won, and what was left", () => {
     show([PLAIN]);
 
     expect(rowsOf(section("How it won"))).toEqual([
-      "Damage80", "Door to Nothingness14", "Goblin Grenade (damage)3", "No win by turn 201", "Killed by its own cards2",
+      "Damage or life loss80", "Door to Nothingness14", "Goblin Grenade (damage or life loss)3", "No win by turn 201",
+      "Killed by its own cards2",
     ]);
     expect(section("How it won")).toHaveTextContent("Most damage: Krenko, Mob Boss, Goblin Guide, Siege-Gang Commander");
     expect(section("How it won")).not.toHaveTextContent("Mogg Fanatic");
@@ -148,17 +149,24 @@ describe("RunResults — how it won, and what was left", () => {
 
   it("groups the cards that were never played by the reason, most first", () => {
     show([PLAIN]);
-    const [held, expensive, nothing, noUse] = within(section("Drawn and never played")).getAllByRole("list");
+    const [held, spent, expensive, nothing, noUse] = within(section("Drawn and never played")).getAllByRole("list");
 
     expect(held).toHaveAccessibleName("Could have been played");
     expect(rowsOf(held)).toEqual(["Shatterstorm7 of 14", "Goblin Guide2 of 40"]);
+    expect(spent).toHaveAccessibleName("The mana went to other cards");
+    expect(rowsOf(spent)).toEqual(["Siege-Gang Commander3 of 30", "Shatterstorm2 of 14"]);
     expect(expensive).toHaveAccessibleName("Too expensive");
     expect(rowsOf(expensive)).toEqual(["Siege-Gang Commander6 of 30", "Shatterstorm1 of 14"]);
     expect(nothing).toHaveAccessibleName("Had nothing to answer");
     expect(rowsOf(nothing)).toEqual(["Counterspell17 of 18"]);
     expect(noUse).toHaveAccessibleName("Nothing to use it on");
     expect(rowsOf(noUse)).toEqual(["Counterspell1 of 18"]);
-    expect(section("Drawn and never played")).toHaveTextContent("It had no target, or its condition wasn't met.");
+    for (const note of [
+      "How often a card was still in hand at the end, or discarded because the hand was full, out of all the times it was drawn.",
+      "The bot had the mana and kept it in hand.",
+      "The bot could have played it, but spent the mana on something else.",
+      "It had no target, or its condition wasn't met.",
+    ]) expect(section("Drawn and never played")).toHaveTextContent(note);
   });
 
   it("leaves out a group without cards, and lands", () => {
@@ -294,7 +302,8 @@ describe("RunResults — two runs", () => {
     cleanup();
 
     const changes: Partial<RunChange>[] = [
-      { cards_in: ["Goblin Guide"] }, { cards_out: ["Shock"] }, { opponents: "Different" }, { events: "Other" }, { events: "Same" },
+      { cards_in: ["Goblin Guide"] }, { cards_out: ["Shock"] }, { commanders: "Different" }, { opponents: "Different" },
+      { events: "Other" }, { events: "Same" },
     ];
     for (const change of changes) {
       show([PLAIN, WIPED], runComparison({ change }));
@@ -320,6 +329,19 @@ describe("RunResults — two runs", () => {
     expect(key).toHaveTextContent("In: Abrade, Brute, Chieftain, Demolish, Embercleave, Fling, Goblin Guide");
   });
 
+  // The commander is in the deck's cards: swapped with one of them, it is neither "In" nor "Out".
+  it("says that the commander changed, also when the cards are the same", () => {
+    show([PLAIN, WIPED], runComparison({ change: { commanders: "Different" } }));
+    const [first, second] = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
+    expect(second).toHaveTextContent("The commander changed.");
+    expect(second).not.toHaveTextContent(/In:|Out:/);
+    expect(first).not.toHaveTextContent("The commander changed.");
+    cleanup();
+
+    show([PLAIN, WIPED], runComparison({ change: { cards_in: ["Goblin Guide"] } }));
+    expect(screen.getByRole("list", { name: "The two runs" })).not.toHaveTextContent("The commander changed.");
+  });
+
   it("names the last turn of the second run when it is another one", () => {
     show([PLAIN, runResults({ ...WIPED.header, turn_limit: 15 }, WIPED.summary)], COSTS);
     expect(tile("Won by turn 20")).toHaveTextContent("Wrath of God after turn 6: 95 of 100 by turn 15");
@@ -336,7 +358,7 @@ describe("RunResults — two runs", () => {
 
     await userEvent.click(screen.getByRole("radio", { name: "Wrath of God after turn 6" }));
 
-    expect(rowsOf(section("How it won"))).toEqual(["Damage95", "No win by turn 202", "Killed by its own cards3"]);
+    expect(rowsOf(section("How it won"))).toEqual(["Damage or life loss95", "No win by turn 202", "Killed by its own cards3"]);
   });
 
   it("offers no choice of details for one run", () => {

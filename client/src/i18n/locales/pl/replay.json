@@ -10,6 +10,8 @@
     "log": "Dziennik",
     "game": "Gra {{number}}",
     "playingAgain": "Bot rozgrywa grę {{number}} jeszcze raz. To może chwilę potrwać.",
+    "takesLong": "Ta gra trwa dłużej niż zwykle. Bot nadal gra. Możesz poczekać albo wrócić do wyników.",
+    "tooLong": "Ponowne rozegranie tej gry trwa zbyt długo.",
     "playFailed": "Nie udało się rozegrać tej gry jeszcze raz.",
     "otherBuild": "Tę grę rozegrała inna wersja programu, więc nie można jej obejrzeć.",
     "noSuchGame": "Ten test nie ma ukończonej gry {{number}}.",

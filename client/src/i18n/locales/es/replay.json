@@ -10,6 +10,8 @@
     "log": "Registro",
     "game": "Partida {{number}}",
     "playingAgain": "El bot vuelve a jugar la partida {{number}}. Puede tardar un momento.",
+    "takesLong": "Esta partida tarda más de lo normal. El bot sigue jugando. Puedes esperar o volver a los resultados.",
+    "tooLong": "Volver a jugar esta partida tarda demasiado.",
     "playFailed": "No se ha podido volver a jugar la partida.",
     "otherBuild": "Esta partida se jugó con otra versión del programa, así que no se puede ver.",
     "noSuchGame": "Esta prueba no tiene ninguna partida {{number}} terminada.",

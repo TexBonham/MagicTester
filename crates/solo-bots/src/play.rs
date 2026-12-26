@@ -32,7 +32,8 @@ use rand::SeedableRng;
 
 use crate::observe::{has_begun, own_turns, GameObserver};
 use crate::report::{
-    Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES, TURN_LIMIT,
+    DeckCards, Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
+    TURN_LIMIT,
 };
 
 pub use phase_ai::harness_game::DEFAULT_ACTION_CAP as ACTION_CAP;
@@ -122,22 +123,30 @@ impl GameTable {
         Ok(())
     }
 
-    /// The cards of the tested deck, one entry for each copy, commander and companion
-    /// included, sorted. Each goes by the card's own name, whatever the list calls it: an
-    /// alternate-art name, one of both faces or both.
-    pub fn deck_cards(&self, settings: &RunSettings) -> Vec<String> {
+    /// The cards of the tested deck, each by the name of its front face, whatever the list
+    /// calls it: an alternate-art name, one of both faces or both.
+    pub fn deck_cards(&self, settings: &RunSettings) -> DeckCards {
         let deck = &settings.deck_list.player;
-        let mut cards: Vec<String> = [&deck.commander, &deck.main_deck, &deck.companion]
-            .into_iter()
-            .flatten()
-            .map(|name| {
-                self.cards
-                    .get_face_by_name(name)
-                    .map_or_else(|| name.clone(), |face| face.name.clone())
-            })
-            .collect();
-        cards.sort();
-        cards
+        let named = |lists: &[&Vec<String>]| {
+            let mut cards: Vec<String> = lists
+                .iter()
+                .copied()
+                .flatten()
+                .map(|name| {
+                    let face = self.cards.get_face_by_name(name);
+                    face.and_then(|face| face.scryfall_oracle_id.as_deref())
+                        .and_then(|card| self.cards.get_face_by_oracle_id(card))
+                        .or(face)
+                        .map_or_else(|| name.clone(), |front| front.name.clone())
+                })
+                .collect();
+            cards.sort();
+            cards
+        };
+        DeckCards {
+            commanders: named(&[&deck.commander]),
+            cards: named(&[&deck.commander, &deck.main_deck, &deck.companion]),
+        }
     }
 
     /// Plays one game of settings that passed [`Self::check`]. Crashes and games

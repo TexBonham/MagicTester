@@ -1921,7 +1921,7 @@
       "withoutInList": "senza {{events}}"
     },
     "ways": {
-      "damage": "Danno",
+      "damage": "Danno o perdita di punti vita",
       "poison": "Segnalini veleno",
       "commanderDamage": "Danno da comandante",
       "emptyLibrary": "Grimorio vuoto",
@@ -1930,7 +1930,7 @@
       "byCard": "{{card}} ({{how}})"
     },
     "how": {
-      "damage": "danno",
+      "damage": "danno o perdita di punti vita",
       "poison": "segnalini veleno",
       "commanderDamage": "danno da comandante",
       "emptyLibrary": "grimorio vuoto",
@@ -1994,6 +1994,7 @@
         "withoutWin": "Una partita senza vittoria conta come turno {{turn}}."
       },
       "changed": {
+        "commander": "Il comandante è cambiato.",
         "in": "Aggiunte: {{cards}}",
         "out": "Tolte: {{cards}}",
         "andMore_one": "{{cards}} e {{count, number}} altra",
@@ -2015,11 +2016,13 @@
       "mostDamage": "Più danno: {{cards}}",
       "stuck": {
         "title": "Pescate e mai giocate",
-        "note": "Quante volte una carta era ancora in mano alla fine, su tutte le volte in cui è stata pescata.",
+        "note": "Quante volte una carta era ancora in mano alla fine, o è stata scartata perché la mano era piena, su tutte le volte in cui è stata pescata.",
         "none": "Nessuna carta è rimasta in mano fino alla fine.",
         "onlyLands": "Solo terre sono rimaste in mano fino alla fine.",
         "held": "Si potevano giocare",
-        "heldNote": "Il bot le ha tenute in mano.",
+        "heldNote": "Il bot aveva il mana e le ha tenute in mano.",
+        "spent": "Il mana è andato ad altre carte",
+        "spentNote": "Il bot avrebbe potuto giocarle, ma ha speso il mana per altro.",
         "expensive": "Troppo costose",
         "expensiveNote": "Il mana non bastava.",
         "nothing": "Non avevano nulla a cui rispondere",

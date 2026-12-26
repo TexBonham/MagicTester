@@ -72,10 +72,12 @@ it("says that it works on a step that takes longer than a moment", () => {
   const working = screen.getByRole("status");
   expect(screen.getByRole("slider")).toHaveValue("80");
   expect(working).toBeEmptyDOMElement();
+  expect(screen.getByRole("region", { name: "Replay" })).toHaveAttribute("aria-busy", "true");
 
   act(() => void vi.advanceTimersByTime(500));
   expect(working).toHaveTextContent("One moment…");
   act(() => useReplayStore.setState({ currentIndex: 80, goal: null }));
   expect(working).toBeEmptyDOMElement();
   expect(screen.getByText("Action 80 / 90")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Replay" })).toHaveAttribute("aria-busy", "false");
 });

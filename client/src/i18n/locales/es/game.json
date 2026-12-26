@@ -1921,7 +1921,7 @@
       "withoutInList": "sin {{events}}"
     },
     "ways": {
-      "damage": "Daño",
+      "damage": "Daño o pérdida de vidas",
       "poison": "Contadores de veneno",
       "commanderDamage": "Daño de comandante",
       "emptyLibrary": "Biblioteca vacía",
@@ -1930,7 +1930,7 @@
       "byCard": "{{card}} ({{how}})"
     },
     "how": {
-      "damage": "daño",
+      "damage": "daño o pérdida de vidas",
       "poison": "contadores de veneno",
       "commanderDamage": "daño de comandante",
       "emptyLibrary": "biblioteca vacía",
@@ -1994,6 +1994,7 @@
         "withoutWin": "Una partida sin victoria cuenta como turno {{turn}}."
       },
       "changed": {
+        "commander": "El comandante es otro.",
         "in": "Entran: {{cards}}",
         "out": "Salen: {{cards}}",
         "andMore_one": "{{cards}} y {{count, number}} más",
@@ -2015,11 +2016,13 @@
       "mostDamage": "Más daño: {{cards}}",
       "stuck": {
         "title": "Robadas y nunca jugadas",
-        "note": "Cuántas veces seguía una carta en la mano al final, de todas las veces que se robó.",
+        "note": "Cuántas veces seguía una carta en la mano al final, o se descartó porque la mano estaba llena, de todas las veces que se robó.",
         "none": "Ninguna carta se quedó en la mano hasta el final.",
         "onlyLands": "Solo se quedaron tierras en la mano hasta el final.",
         "held": "Se podían haber jugado",
-        "heldNote": "El bot se las guardó en la mano.",
+        "heldNote": "El bot tenía el maná y se las guardó en la mano.",
+        "spent": "El maná se fue en otras cartas",
+        "spentNote": "El bot podía haberlas jugado, pero gastó el maná en otra cosa.",
         "expensive": "Demasiado caras",
         "expensiveNote": "No había maná suficiente.",
         "nothing": "No tenían nada que responder",

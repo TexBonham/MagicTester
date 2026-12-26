@@ -1921,7 +1921,7 @@
       "withoutInList": "bez {{events}}"
     },
     "ways": {
-      "damage": "Obrażenia",
+      "damage": "Obrażenia lub utrata życia",
       "poison": "Znaczniki trucizny",
       "commanderDamage": "Obrażenia od dowódcy",
       "emptyLibrary": "Pusta biblioteka",
@@ -1930,7 +1930,7 @@
       "byCard": "{{card}} ({{how}})"
     },
     "how": {
-      "damage": "obrażenia",
+      "damage": "obrażenia lub utrata życia",
       "poison": "znaczniki trucizny",
       "commanderDamage": "obrażenia od dowódcy",
       "emptyLibrary": "pusta biblioteka",
@@ -1994,6 +1994,7 @@
         "withoutWin": "Gra bez wygranej liczy się jako tura {{turn}}."
       },
       "changed": {
+        "commander": "Zmienił się dowódca.",
         "in": "Dodane: {{cards}}",
         "out": "Usunięte: {{cards}}",
         "andMore_one": "{{cards}} i jeszcze {{count, number}}",
@@ -2015,11 +2016,13 @@
       "mostDamage": "Najwięcej obrażeń: {{cards}}",
       "stuck": {
         "title": "Dobrane i nigdy niezagrane",
-        "note": "Jak często karta była na końcu nadal w ręce, ze wszystkich razy, gdy została dobrana.",
+        "note": "Jak często karta była na końcu nadal w ręce albo została odrzucona, bo ręka była pełna, ze wszystkich razy, gdy została dobrana.",
         "none": "Żadna karta nie została w ręce do końca.",
         "onlyLands": "Do końca zostały w ręce tylko lądy.",
         "held": "Można je było zagrać",
-        "heldNote": "Bot zatrzymał je w ręce.",
+        "heldNote": "Bot miał manę i zatrzymał je w ręce.",
+        "spent": "Mana poszła na inne karty",
+        "spentNote": "Bot mógł je zagrać, ale wydał manę na coś innego.",
         "expensive": "Za drogie",
         "expensiveNote": "Zabrakło many.",
         "nothing": "Nie miały na co odpowiedzieć",

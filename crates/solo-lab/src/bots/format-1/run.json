@@ -139,9 +139,14 @@
     },
     "games": 6
   },
-  "cards": [
-    "Krenko, Mob Boss",
-    "Mountain",
-    "Mountain"
-  ]
+  "cards": {
+    "commanders": [
+      "Krenko, Mob Boss"
+    ],
+    "cards": [
+      "Krenko, Mob Boss",
+      "Mountain",
+      "Mountain"
+    ]
+  }
 }

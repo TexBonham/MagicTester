@@ -104,7 +104,7 @@ pub enum Ending {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnRecord {
     pub land: LandDrop,
-    /// What its untapped sources could still have made when the turn ended.
+    /// What its untapped sources could still have made when the turn ended, doublers included.
     pub mana_unused: u32,
 }
 
@@ -139,25 +139,30 @@ pub enum Fate {
     Played {
         turn: u32,
     },
-    /// In hand at the end of the game, after at least one own turn that ended with it
-    /// there. A card that only came in the last turn isn't stuck.
+    /// In hand at the end of the game, or thrown away because the hand was too full. A card
+    /// that only came in the last turn isn't stuck.
     Stuck {
-        /// The reason that held on most of those turns, the later one if two held on as many.
+        /// The reason that held on most of its turns, the later one if two held on as many.
         why: StuckReason,
+        /// How many own turns ended with it unplayed.
         turns: u32,
     },
-    /// Discarded or put elsewhere, or it came too late to be played.
+    /// Discarded for an effect or a cost, or put elsewhere, or it came too late to be played.
     Other,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StuckReason {
+    /// There was too little mana for it at every moment of the turn.
     TooExpensive,
+    /// There was enough mana for it at some moment of the turn. At the end there no longer
+    /// was: the bot had spent it on other things.
+    ManaWentElsewhere,
     /// It answers what an opponent has or does, and there was nothing of the kind.
     NothingToAnswer,
     /// It lacked something else, such as a creature to go on, or was a second land.
     NotPlayable,
-    /// The bot could have played it and didn't.
+    /// The bot could still have played it when the turn ended, and didn't.
     HeldByBot,
 }
 
@@ -255,6 +260,16 @@ pub enum Clarity {
     NotClear,
 }
 
+/// The tested deck by the cards' own names, whatever the list calls them, sorted. With it
+/// two runs can be compared without the card data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckCards {
+    /// One, or two partners.
+    pub commanders: Vec<String>,
+    /// The whole deck, one entry for each copy: commanders and companion are among them.
+    pub cards: Vec<String>,
+}
+
 /// What the second run was started with otherwise than the first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunChange {
@@ -263,6 +278,8 @@ pub struct RunChange {
     pub cards_in: Vec<String>,
     /// Those that the first deck has and the second doesn't.
     pub cards_out: Vec<String>,
+    /// Another commander can come out of the same cards, so `cards_in` alone doesn't tell.
+    pub commanders: Change,
     pub events: EventChange,
     pub opponents: Change,
 }

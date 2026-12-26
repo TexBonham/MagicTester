@@ -1105,7 +1105,7 @@ fn score_selected_modes(ctx: &PolicyContext<'_>, indices: &[usize]) -> f64 {
 /// opponent, so a battlefield scan is NOT the whole legal-target space for it
 /// and a mode carrying one is never "own board only". Only a filter whose every
 /// leaf is a typed object population can be answered by scanning permanents.
-pub(crate) fn filter_is_object_population(filter: &TargetFilter) -> bool {
+fn filter_is_object_population(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(_) => true,
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
@@ -1122,7 +1122,7 @@ pub(crate) fn filter_is_object_population(filter: &TargetFilter) -> bool {
 /// on the Road, Airbender's Reversal, Clash of the Eikons, Nexus Mentality. Mirrors the
 /// `controller: You` exclusion [`is_hostile_or_neutral_bounce`] applies for
 /// `score_pre_cast`.
-pub(crate) fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
+fn filter_can_reach_an_opponent(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::Typed(typed) => {
             !matches!(typed.controller, Some(ControllerRef::You))
