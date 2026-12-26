@@ -3,9 +3,11 @@
 //! A removal spell whose every legal target is the AI's own is legal to cast, and nothing
 //! about its text says that it shouldn't be: "Counter target spell. Draw a card" draws the
 //! card whoever cast the spell. So [`anti_self_harm`](super::anti_self_harm) asks here
-//! what such a line costs and what it brings, for the three moments at which the AI can
-//! still decline: committing to a spell or an activation (CR 601.2c + CR 602.2b), choosing
-//! a mode (CR 700.2a), and accepting "you may" (CR 608.2d).
+//! what such a line costs and what it brings, wherever the AI can still decline: committing
+//! to a spell or an activation (CR 601.2c + CR 602.2b), choosing a mode (CR 700.2a) or a
+//! face, and accepting "you may" (CR 608.2d) or a spell for nothing. The target step uses
+//! the same prices, so that a line which was allowed for the sake of one own thing is aimed
+//! at that one.
 //!
 //! The scale is a card, in halves:
 //! * lost: the spell itself, or the source an activation spends; the thing that is
