@@ -11,7 +11,6 @@ use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 
 use super::attack::hits_harder;
-use super::library::spare_the_library;
 use crate::cast_facts::{effective_activated_ability, is_cast_family_action};
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::{chain_has_mana_effect, is_ramp_piece_parts};
@@ -143,16 +142,6 @@ fn makes_mana(object: &GameObject) -> bool {
 /// leave. `scored` are all moves that the bot allows itself, so one that something forbids
 /// holds up nothing.
 pub(crate) fn put_in_order(
-    state: &GameState,
-    player: PlayerId,
-    features: &DeckFeatures,
-    scored: &mut [(GameAction, f64)],
-) {
-    order_the_main_phase(state, player, features, scored);
-    spare_the_library(state, player, scored);
-}
-
-fn order_the_main_phase(
     state: &GameState,
     player: PlayerId,
     features: &DeckFeatures,

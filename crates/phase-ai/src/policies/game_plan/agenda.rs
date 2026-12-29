@@ -7,7 +7,7 @@ use engine::types::player::PlayerId;
 
 use crate::cast_facts::is_cast_family_action;
 use crate::game_plan::GamePlan;
-use crate::search::land_to_play_at_once;
+use crate::search::prefer_land_drop;
 use crate::session::AiSession;
 
 use super::super::context::PolicyContext;
@@ -378,7 +378,7 @@ fn plays_the_land_anyway(ctx: &PolicyContext<'_>) -> bool {
         .filter(|action| matches!(action, GameAction::PlayLand { .. }))
         .cloned()
         .collect();
-    land_to_play_at_once(ctx.state, ctx.ai_player, ctx.config.goal, &lands).is_some()
+    prefer_land_drop(ctx.state, ctx.ai_player, &lands).is_some()
 }
 
 /// One step for each card, in the order of the rules. Which of several abilities of a card

@@ -60,7 +60,6 @@ use crate::features::DeckFeatures;
 use crate::search::ability_interacts_with_stack;
 
 pub(super) use self::gains::has_a_part_worth_casting;
-pub(crate) use self::library::is_drawn_empty_by_triggers;
 pub(super) use self::library::{added_to_the_count, cards_taken_by, CARDS_TO_KEEP};
 pub(super) use self::mana::without_altars;
 pub(crate) use self::order::put_in_order;
