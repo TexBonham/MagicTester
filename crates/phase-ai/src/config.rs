@@ -1419,10 +1419,26 @@ pub const UNTUNED_POLICY_PENALTY_FIELDS: &[(&str, &str)] = &[
     ),
 ];
 
+/// What a seat plays for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Goal {
+    /// An ordinary game: opponents do things, and the seat has to live through them.
+    #[default]
+    BeatOpponents,
+    /// A test of the seat's own deck against opponents who only play lands: every
+    /// turn earlier that it wins counts, and nothing else does.
+    WinFast,
+}
+
+/// The choice temperature of a seat that plays to win fast. A habit is worth about a
+/// tenth of a card and up; at an ordinary level's temperature the draw would drown it.
+const WIN_FAST_TEMPERATURE: f64 = 0.1;
+
 /// Full AI configuration combining difficulty, search, and evaluation settings.
 #[derive(Debug, Clone)]
 pub struct AiConfig {
     pub difficulty: AiDifficulty,
+    pub goal: Goal,
     pub temperature: f64,
     pub profile: AiProfile,
     /// Whether the AI plans multi-action plays within a turn before scoring
@@ -1640,6 +1656,7 @@ pub fn create_config(difficulty: AiDifficulty, platform: Platform) -> AiConfig {
 
     let mut config = AiConfig {
         difficulty,
+        goal: Goal::BeatOpponents,
         temperature,
         profile,
         play_lookahead,
@@ -1678,6 +1695,14 @@ impl AiConfig {
     /// eliminate wall-clock flake. Production and benchmarks leave this off.
     pub fn into_measurement(mut self, seed: u64) -> Self {
         self.execution_mode = ExecutionMode::Measurement { seed };
+        self
+    }
+
+    /// The same bot for a test of its own deck: it follows [`Goal::WinFast`], and it takes
+    /// what it thinks best instead of drawing among what it finds nearly as good.
+    pub fn winning_fast(mut self) -> Self {
+        self.goal = Goal::WinFast;
+        self.temperature = WIN_FAST_TEMPERATURE;
         self
     }
 }
@@ -2037,6 +2062,28 @@ mod tests {
     fn from_label_maps_passive() {
         for label in ["Passive", "passive", " Passive "] {
             assert_eq!(AiDifficulty::from_label(label), AiDifficulty::Passive);
+        }
+    }
+
+    /// Nobody plays to win fast unless the caller says so: the ordinary bots don't change.
+    #[test]
+    fn only_a_seat_that_is_told_to_plays_to_win_fast() {
+        for label in ACCEPTED_DIFFICULTY_LABELS {
+            let difficulty = AiDifficulty::from_label(label);
+            for platform in [Platform::Native, Platform::Wasm] {
+                for players in [2, 4, 6] {
+                    let ordinary = create_config_for_players(difficulty, platform, players);
+                    assert_eq!(ordinary.goal, Goal::BeatOpponents, "{label}");
+                    let fast = ordinary.clone().winning_fast();
+                    assert_eq!((fast.goal, fast.temperature), (Goal::WinFast, 0.1));
+                    let renamed = AiConfig {
+                        goal: ordinary.goal,
+                        temperature: ordinary.temperature,
+                        ..fast
+                    };
+                    assert_eq!(format!("{renamed:?}"), format!("{ordinary:?}"), "{label}");
+                }
+            }
         }
     }
 

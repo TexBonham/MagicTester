@@ -318,18 +318,27 @@ fn header(settings: &RunSettings, number: u32) -> ReplayHeader {
     }
 }
 
+/// How the bot plays the tested deck in the game of that number.
+#[doc(hidden)]
+pub fn tested_seat(settings: &RunSettings, number: u32) -> AiConfig {
+    seat_configs(&header(settings, number))
+        .remove(&PLAYER)
+        .expect("the tested deck has a seat")
+}
+
 fn seat_configs(header: &ReplayHeader) -> HashMap<PlayerId, AiConfig> {
     (0..header.player_count)
         .map(PlayerId)
         .map(|seat| {
-            let difficulty = if seat == PLAYER {
-                TESTED_DECK
-            } else {
-                OPPONENT
-            };
-            let config =
+            let level = |difficulty| {
                 create_config_for_players(difficulty, Platform::Native, header.player_count)
-                    .into_measurement(header.seed);
+                    .into_measurement(header.seed)
+            };
+            let config = if seat == PLAYER {
+                level(TESTED_DECK).winning_fast()
+            } else {
+                level(OPPONENT)
+            };
             (seat, config)
         })
         .collect()
@@ -396,7 +405,7 @@ fn on_stack<T: Send>(size: usize, work: impl FnOnce() -> T + Send) -> thread::Re
 
 #[cfg(test)]
 mod tests {
-    use phase_ai::config::ExecutionMode;
+    use phase_ai::config::{ExecutionMode, Goal};
 
     use super::*;
 
@@ -423,10 +432,10 @@ mod tests {
                 );
                 assert_eq!(usize::from(config.player_count), 1 + opponents);
                 let expected = match seat {
-                    PLAYER => AiDifficulty::Easy,
-                    _ => AiDifficulty::Passive,
+                    PLAYER => (AiDifficulty::Easy, Goal::WinFast),
+                    _ => (AiDifficulty::Passive, Goal::BeatOpponents),
                 };
-                assert_eq!(config.difficulty, expected, "{seat:?}");
+                assert_eq!((config.difficulty, config.goal), expected, "{seat:?}");
             }
         }
     }
