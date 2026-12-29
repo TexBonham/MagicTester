@@ -341,6 +341,56 @@ fn capture_snapshots(
     }
 }
 
+/// More than any one move sets off: every trigger takes a pass of each player.
+const PLAY_OUT_CAP: u32 = 2_000;
+
+/// The game after `action` of `player`, with all that it sets off resolved: everybody passes,
+/// `player` declines what is optional, and other choices are the projection's. It stops
+/// earlier when `is_enough` says so or the game ends. `None` if it can't be played out.
+pub(crate) fn play_out(
+    state: &GameState,
+    player: PlayerId,
+    action: &GameAction,
+    is_enough: impl Fn(&GameState) -> bool,
+) -> Option<GameState> {
+    let mut state = state.clone();
+    let mut next = Some((player, action.clone(), None));
+    for _ in 0..PLAY_OUT_CAP {
+        let (seat, action, witnessed_successor) = match next.take() {
+            Some(first) => first,
+            None => {
+                let is_done =
+                    state.stack.is_empty() && state.waiting_for == WaitingFor::Priority { player };
+                if is_done
+                    || matches!(state.waiting_for, WaitingFor::GameOver { .. })
+                    || is_enough(&state)
+                {
+                    return Some(state);
+                }
+                match state.waiting_for {
+                    WaitingFor::OptionalEffectChoice { player: asked, .. } if asked == player => (
+                        player,
+                        GameAction::DecideOptionalEffect { accept: false },
+                        None,
+                    ),
+                    _ => {
+                        let (seat, action, _, successor) =
+                            resolve_choice(&state, player, player).ok()?;
+                        (seat, action, successor)
+                    }
+                }
+            }
+        };
+        if let Some(successor) = witnessed_successor {
+            state = successor;
+        } else {
+            let submitter = turn_control::authorized_submitter_for_player(&state, seat);
+            apply_interaction_for_simulation(&mut state, submitter, seat, action).ok()?;
+        }
+    }
+    Some(state)
+}
+
 /// Pick a legal action for the currently-waiting player based on projection
 /// policy. Returns `(seat, action, is_policy_choice, witnessed_successor)`.
 /// `seat` is the semantic decision owner and NOT the authorized submitter —

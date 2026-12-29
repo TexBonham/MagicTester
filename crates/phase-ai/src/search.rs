@@ -56,7 +56,7 @@ use crate::policies::effect_classify::{
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
 use crate::policies::tutor::score_search_choice_selection;
-use crate::policies::win_fast::put_in_order;
+use crate::policies::win_fast::{is_drawn_empty_by_triggers, put_in_order};
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
@@ -4916,8 +4916,12 @@ pub(crate) fn deterministic_choice_with_deadline(
         return Some(actions[0].clone());
     }
 
-    if let Some(action) = prefer_land_drop(state, ai_player, actions) {
-        return Some(action);
+    let looks_at_each_move =
+        config.goal == Goal::WinFast && is_drawn_empty_by_triggers(state, ai_player);
+    if !looks_at_each_move {
+        if let Some(action) = prefer_land_drop(state, ai_player, actions) {
+            return Some(action);
+        }
     }
 
     // CR 601.2d + CR 608.2d + CR 704.5g: divided-damage split.

@@ -1263,6 +1263,51 @@ fn a_draw_for_each_thing_is_not_cast_into_an_empty_library() {
     }
 }
 
+/// What a land or a spell sets off counts as well, if the bot can't decline it. Without a
+/// move that is safe it passes, and lives on for a few turns.
+#[test]
+fn a_move_that_sets_off_the_last_draws_is_not_made() {
+    let reader = "Whenever a land you control enters, draw two cards.";
+    let choosy = "Whenever a land you control enters, you may draw two cards.";
+    let scholar = "Whenever you cast a creature spell, draw two cards.";
+    let last_word = "When this creature enters, each opponent loses 40 life.";
+    let quiet = "Vigilance";
+    for (watcher, spell, library, expected) in [
+        (reader, None, 6, false),
+        (reader, None, 30, true),
+        (choosy, None, 6, true),
+        (scholar, Some(quiet), 6, false),
+        (scholar, Some(quiet), 30, true),
+        // It takes nothing, so it doesn't matter that the library is short.
+        (reader, Some(quiet), 3, true),
+        // Two cards of three are drawn, and then the game is won.
+        (scholar, Some(last_word), 3, true),
+    ] {
+        let mut scenario = small_library(library);
+        scenario.add_enchantment_from_oracle(P0, "Old Reader", watcher);
+        let creature = spell.map(|text| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, "Made-up Guest", 3, 3, text)
+                .with_mana_cost(green(3))
+                .id()
+        });
+        let land = spell
+            .is_none()
+            .then(|| scenario.add_land_to_hand(P0, "Forest").as_basic().id());
+        let runner = begin(scenario, 10);
+        let is_it = |action: &GameAction| match action {
+            GameAction::PlayLand { object_id, .. } => Some(*object_id) == land,
+            GameAction::CastSpell { object_id, .. } => Some(*object_id) == creature,
+            _ => false,
+        };
+        assert!(offers(runner.state(), is_it), "reach guard: {watcher}");
+        let chance = chance(runner.state(), is_it);
+        let case = format!("{watcher} {spell:?}, {library} cards: {chance}");
+        assert_eq!(chance > NEARLY_ALWAYS, expected, "{case}");
+        assert_eq!(chance < NEARLY_NEVER, !expected, "{case}");
+    }
+}
+
 #[test]
 fn an_optional_draw_is_declined_when_the_library_is_nearly_empty() {
     for (library, expected) in [(30, true), (FIVE, false)] {
