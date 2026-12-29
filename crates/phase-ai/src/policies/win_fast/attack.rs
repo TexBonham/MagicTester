@@ -5,9 +5,10 @@ use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::game_object::GameObject;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::resolve_quantity;
+use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
     quantity_expr_target_slot_filter, AbilityCost, AbilityDefinition, ContinuousModification,
-    Duration, Effect, PtValue, QuantityExpr, TargetFilter,
+    Duration, Effect, PtValue, QuantityExpr, TargetFilter, TargetRef,
 };
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
@@ -23,8 +24,8 @@ use crate::policies::self_protection_classify::opponents_threaten;
 /// A creature with that much power attacks before it is tapped for an ability.
 const POWER_TO_ATTACK_WITH: i32 = 3;
 
-/// Whether the ability puts an Equipment on a creature for the coming combat that nobody
-/// attacks with yet, and adds a point of power for each mana. A creature for that mana
+/// Whether the ability puts an Equipment that nobody attacks with yet on a creature that
+/// attacks this turn, and adds a point of power for each mana. A creature for that mana
 /// doesn't do more, and attacks a turn later.
 pub(super) fn hits_harder(
     state: &GameState,
@@ -32,21 +33,29 @@ pub(super) fn hits_harder(
     source: &GameObject,
     ability: &AbilityDefinition,
 ) -> bool {
-    let is_equip = matches!(*ability.effect, Effect::Attach { .. })
-        && source
-            .card_types
-            .subtypes
-            .iter()
-            .any(|kind| kind == "Equipment");
-    if !is_equip || state.active_player != player || state.phase != Phase::PreCombatMain {
+    let Effect::Attach { target, .. } = &*ability.effect else {
+        return false;
+    };
+    let is_equipment = source
+        .card_types
+        .subtypes
+        .iter()
+        .any(|kind| kind == "Equipment");
+    if !is_equipment || state.active_player != player || state.phase != Phase::PreCombatMain {
         return false;
     }
     let attackers = get_valid_attacker_ids(state);
+    let attacks =
+        |target: &TargetRef| matches!(target, TargetRef::Object(id) if attackers.contains(id));
     let host = source
         .attached_to
         .as_ref()
         .and_then(|host| host.as_object());
-    if attackers.is_empty() || host.is_some_and(|host| attackers.contains(&host)) {
+    if host.is_some_and(|host| attackers.contains(&host))
+        || !find_legal_targets(state, target, player, source.id)
+            .iter()
+            .any(attacks)
+    {
         return false;
     }
     let mana = ability.cost.as_ref().map_or(0, mana_in);

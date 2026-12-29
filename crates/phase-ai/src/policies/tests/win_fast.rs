@@ -273,6 +273,29 @@ fn a_strong_weapon_is_picked_up_before_the_next_spell() {
     }
 }
 
+/// The only creature that attacks can't be aimed at, so the wall would get the sword.
+#[test]
+fn a_weapon_that_no_attacker_can_get_does_not_come_before_a_spell() {
+    for (keyword, armed) in [("Shroud", false), ("Vigilance", true)] {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        scenario.add_creature_from_oracle(P0, "Made-up Recruit", 2, 2, keyword);
+        scenario.add_creature_from_oracle(P0, "Great Wall", 0, 20, "Defender");
+        let sword = scenario
+            .add_artifact_from_oracle(P0, "Long Sword", "Equipped creature gets +3/+3.\nEquip {2}")
+            .with_subtypes(vec!["Equipment"])
+            .id();
+        let bear = creature(&mut scenario, "Bear", 2);
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(sword)), "reach guard");
+        let first = if armed {
+            chance(runner.state(), activates(sword))
+        } else {
+            chance(runner.state(), casts(bear))
+        };
+        assert!(first > NEARLY_ALWAYS, "{keyword}: {first}");
+    }
+}
+
 const TOKEN_ROCK: &str = "{2}, {T}: Create a 1/1 green Saproling creature token.";
 
 /// The bonus is one for each Cave, only the creatures that attack this turn have any use
