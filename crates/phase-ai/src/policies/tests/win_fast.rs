@@ -5,6 +5,7 @@
 //! few lands and does nothing, as in those games, unless the test says otherwise.
 
 use engine::ai_support::candidate_actions;
+use engine::game::engine::apply_as_current;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
@@ -13,6 +14,7 @@ use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 
 use crate::config::{create_config, AiConfig, AiDifficulty, Platform};
 use crate::search::score_candidates;
@@ -788,6 +790,178 @@ fn of_two_tokens_the_one_that_is_mana_is_taken() {
 }
 
 #[test]
+fn up_to_three_cards_are_taken_back_and_not_none() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    for name in ["Far Field", "Far Marsh", "Far Hill"] {
+        scenario.add_land_to_graveyard(P0, name);
+    }
+    let recall = spell(
+        &mut scenario,
+        "Land Recall",
+        "Return up to three target land cards from your graveyard to your hand.",
+        1,
+    );
+    let mut runner = begin(scenario, 6);
+    runner
+        .act(GameAction::CastSpell {
+            object_id: recall,
+            card_id: runner.state().objects[&recall].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("it can be cast");
+    let none = |action: &GameAction| matches!(action, GameAction::ChooseTarget { target: None });
+    assert!(offers(runner.state(), none), "reach guard");
+    let none = chance(runner.state(), none);
+    assert!(none < NEARLY_NEVER, "{none}");
+}
+
+/// The chances of each choice when `runner` is asked what happens instead, with what the
+/// game looks like after it.
+fn instead(runner: &GameRunner) -> Vec<(f64, GameState)> {
+    let state = runner.state();
+    let WaitingFor::ReplacementChoice {
+        candidate_count, ..
+    } = state.waiting_for
+    else {
+        panic!("reach guard: {:?}", state.waiting_for);
+    };
+    (0..candidate_count)
+        .map(|chosen| {
+            let is_it = |action: &GameAction| matches!(action, GameAction::ChooseReplacement { index } if *index == chosen);
+            let mut after = state.clone();
+            apply_as_current(&mut after, GameAction::ChooseReplacement { index: chosen })
+                .expect("it can be chosen");
+            (chance(state, is_it), after)
+        })
+        .collect()
+}
+
+#[test]
+fn a_land_enters_untapped_if_the_bot_can_have_it_so() {
+    let pays = "As this land enters, you may pay 2 life. If you don't, it enters tapped.";
+    let untaps = "Lands you control enter untapped.";
+    for (rule, text, life, expected) in [
+        (None, pays, 40, true),
+        // It would lose the game by it.
+        (None, pays, 2, false),
+        (Some(untaps), "This land enters tapped.", 40, true),
+    ] {
+        let mut scenario = board(Phase::PreCombatMain, 1);
+        scenario.with_life(P0, life);
+        if let Some(rule) = rule {
+            scenario.add_enchantment_from_oracle(P0, "Open Doors", rule);
+        }
+        let land = scenario
+            .add_land_to_hand(P0, "Slow Land")
+            .from_oracle_text(text)
+            .id();
+        let mut runner = begin(scenario, 6);
+        runner
+            .act(GameAction::PlayLand {
+                object_id: land,
+                card_id: runner.state().objects[&land].card_id,
+            })
+            .expect("a land drop");
+        let untapped: f64 = instead(&runner)
+            .into_iter()
+            .filter(|(_, after)| !after.objects[&land].tapped)
+            .map(|(chance, _)| chance)
+            .sum();
+        assert_eq!(
+            untapped > NEARLY_ALWAYS,
+            expected,
+            "{text} {life}: {untapped}"
+        );
+    }
+}
+
+#[test]
+fn a_new_card_is_drawn_rather_than_an_old_one() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    for card in 0..10 {
+        scenario.add_card_to_library_top(P0, &format!("Card {card}"));
+    }
+    let old = scenario
+        .add_spell_to_graveyard(P0, "Old Card", false)
+        .from_oracle_text_with_keywords(&["Dredge"], "Dredge 3")
+        .id();
+    let study = spell(&mut scenario, "Quick Study", "Draw a card.", 0);
+    let mut runner = begin(scenario, 6);
+    runner.cast(study).resolve();
+    let returned: f64 = instead(&runner)
+        .into_iter()
+        .filter(|(_, after)| after.objects[&old].zone == Zone::Hand)
+        .map(|(chance, _)| chance)
+        .sum();
+    assert!(returned < NEARLY_NEVER, "{returned}");
+}
+
+/// Passes until the bot is asked `is_it`.
+fn pass_until(runner: &mut GameRunner, is_it: impl Fn(&WaitingFor) -> bool) {
+    for _ in 0..12 {
+        if is_it(&runner.state().waiting_for) {
+            return;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("nobody answers");
+    }
+    panic!("reach guard: {:?}", runner.state().waiting_for);
+}
+
+#[test]
+fn a_land_is_paid_for_and_not_sacrificed() {
+    let mut scenario = board(Phase::PreCombatMain, 2);
+    let toll = scenario
+        .add_land_to_hand(P0, "Toll Plaza")
+        .from_oracle_text("When this land enters, sacrifice it unless you pay {1}.")
+        .id();
+    let mut runner = begin(scenario, 6);
+    runner
+        .act(GameAction::PlayLand {
+            object_id: toll,
+            card_id: runner.state().objects[&toll].card_id,
+        })
+        .expect("a land drop");
+    pass_until(&mut runner, |asked| {
+        matches!(asked, WaitingFor::UnlessPayment { .. })
+    });
+    let pays = chance(runner.state(), |action| {
+        matches!(action, GameAction::PayUnlessCost { pay: true })
+    });
+    assert!(pays > NEARLY_ALWAYS, "{pays}");
+}
+
+#[test]
+fn a_land_makes_the_color_that_lacks() {
+    let mut scenario = board(Phase::PreCombatMain, 3);
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Red Study", true, "Draw a card.")
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::Red, ManaCostShard::Green],
+        });
+    let gate = scenario
+        .add_land_to_hand(P0, "Prism Gate")
+        .from_oracle_text(
+            "As this land enters, choose a color.\n{T}: Add one mana of the chosen color.",
+        )
+        .id();
+    let mut runner = begin(scenario, 6);
+    runner
+        .act(GameAction::PlayLand {
+            object_id: gate,
+            card_id: runner.state().objects[&gate].card_id,
+        })
+        .expect("a land drop");
+    let red = |action: &GameAction| matches!(action, GameAction::ChooseOption { choice } if choice == "Red");
+    assert!(offers(runner.state(), red), "reach guard");
+    let red = chance(runner.state(), red);
+    assert!(red > NEARLY_ALWAYS, "{red}");
+}
+
+#[test]
 fn a_spell_for_nothing_is_cast() {
     let mut scenario = board(Phase::PreCombatMain, 5);
     creature(&mut scenario, "Big Bear", 3);
@@ -813,6 +987,45 @@ fn a_spell_for_nothing_is_cast() {
         matches!(action, GameAction::DecideOptionalEffect { accept: true })
     });
     assert!(accepts > NEARLY_ALWAYS, "{accepts}");
+}
+
+/// Three life for a card is a good price until the next two would take half of what is left.
+#[test]
+fn cards_are_paid_for_with_life_while_there_is_enough_of_it() {
+    for (life, put_back) in [(40, 0), (6, 2)] {
+        let mut scenario = board(Phase::Upkeep, 3);
+        scenario.with_life(P0, life);
+        scenario.add_enchantment_from_oracle(
+            P0,
+            "Old Shelves",
+            "At the beginning of your draw step, you may draw two additional cards. If you do, \
+             choose two cards in your hand drawn this turn. For each of those cards, pay 3 life \
+             or put the card on top of your library.",
+        );
+        for card in 0..10 {
+            scenario.add_card_to_library_top(P0, &format!("Card {card}"));
+        }
+        let mut runner = begin(scenario, 6);
+        pass_until(&mut runner, |asked| {
+            matches!(asked, WaitingFor::OptionalEffectChoice { .. })
+        });
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("two cards");
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::DrawnThisTurnTopdeckChoice { .. }
+            ),
+            "reach guard: {:?}",
+            runner.state().waiting_for
+        );
+        let chance = chance(
+            runner.state(),
+            |action| matches!(action, GameAction::SelectCards { cards } if cards.len() == put_back),
+        );
+        assert!(chance > NEARLY_ALWAYS, "{life} life: {chance}");
+    }
 }
 
 // ---- Life as a price, and free abilities ----

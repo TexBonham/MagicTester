@@ -12,19 +12,24 @@
 //!   answer, an X spell until X can be 1.
 //! * **What costs only the tap is used.** Each turn. An offer that brings something for
 //!   nothing is accepted, and a spell is cast for the part of it that does something.
+//! * **A choice counts by what it leaves.** A land that is there to use, a card in hand, a
+//!   target that isn't left out, a color that the lands don't make yet.
 //! * **The deck doesn't kill its own player.** Draws leave a few cards in the library, and
 //!   a permanent that takes more life each turn isn't fed when it takes too much.
 
 use engine::game::casting::effective_spell_cost;
+use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
+use engine::game::mana_payment::compute_hand_color_demand;
 use engine::game::mana_sources::unused_mana;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityDefinition, AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect,
-    ObjectScope, QuantityExpr, QuantityRef, ResolvedAbility, TargetFilter,
+    AbilityDefinition, AbilityKind, ActivationRestriction, BasicLandType, ChoiceType,
+    ControllerRef, CostCategory, Effect, ObjectScope, QuantityExpr, QuantityRef, ResolvedAbility,
+    TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -32,7 +37,7 @@ use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::ManaType;
+use engine::types::mana::{ManaColor, ManaType};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::triggers::TriggerMode;
@@ -42,6 +47,7 @@ use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
 use super::context::{collect_resolved_abilities, PolicyContext};
 use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
+use super::land_animation::colors_produced_by_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::strategy_helpers::is_own_main_phase;
 use super::x_cast_gate::activated_x_manacost;
@@ -55,7 +61,7 @@ use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::{chain_has_mana_effect, is_ramp_piece_parts};
 use crate::features::DeckFeatures;
-use crate::search::ability_interacts_with_stack;
+use crate::search::{ability_interacts_with_stack, deck_color_demand};
 
 /// For each mana that would be left over although another choice of spells uses it. More than
 /// what the other policies' opinions about two spells usually differ by.
@@ -87,7 +93,11 @@ impl TacticalPolicy for WinFastPolicy {
     }
 
     fn decision_kinds(&self) -> &'static [DecisionKind] {
-        &[DecisionKind::CastSpell, DecisionKind::ActivateAbility]
+        &[
+            DecisionKind::CastSpell,
+            DecisionKind::ActivateAbility,
+            DecisionKind::SelectTarget,
+        ]
     }
 
     fn activation(
@@ -109,6 +119,20 @@ impl TacticalPolicy for WinFastPolicy {
             GameAction::ActivateAbility { source_id, .. } => activation_verdict(ctx, *source_id),
             GameAction::DecideOptionalEffect { accept: true } => offer_verdict(ctx),
             GameAction::ChooseBranch { index } => branch_verdict(ctx, *index),
+            GameAction::ChooseReplacement { .. } | GameAction::PayUnlessCost { .. } => {
+                outcome_verdict(ctx)
+            }
+            GameAction::SelectCards { .. }
+                if matches!(
+                    ctx.state.waiting_for,
+                    WaitingFor::DrawnThisTurnTopdeckChoice { .. }
+                ) =>
+            {
+                outcome_verdict(ctx)
+            }
+            GameAction::ChooseOption { choice } => named_choice_verdict(ctx, choice),
+            GameAction::ChooseTarget { target: None } => left_out_verdict(),
+            GameAction::SelectTargets { targets } if targets.is_empty() => left_out_verdict(),
             _ => PolicyVerdict::neutral(PolicyReason::new("win_fast_na")),
         }
     }
@@ -257,6 +281,108 @@ fn branch_verdict(ctx: &PolicyContext<'_>, index: usize) -> PolicyVerdict {
         });
     if is_mana {
         PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_a_treasure"))
+    } else {
+        PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
+    }
+}
+
+/// "Up to three": a target that is left out brings nothing. One that would only do harm is
+/// refused, or costs more than this, so the bot still leaves it out.
+fn left_out_verdict() -> PolicyVerdict {
+    PolicyVerdict::preference(
+        -FOR_NOTHING,
+        PolicyReason::new("win_fast_leaves_a_target_out"),
+    )
+}
+
+/// A choice with a price, made on a copy of the game: what counts is what it leaves the bot
+/// in hand and in play. So a land is paid for and not sacrificed, enters ready to use if two
+/// life or the order of two rules can have it so, and a new card is drawn rather than an old
+/// one taken back in its place.
+fn outcome_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
+    let (state, player) = (ctx.state, ctx.ai_player);
+    let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
+    let mut after = state.clone();
+    if apply_as_current_for_simulation(&mut after, ctx.candidate.action.clone()).is_err() {
+        return na();
+    }
+    let life = |state: &GameState| state.players[usize::from(player.0)].life;
+    let paid = life(state) - life(&after);
+    if paid > 0 && costs_too_much_life(2 * paid, life(state)) {
+        return PolicyVerdict::reject(
+            PolicyReason::new("win_fast_costs_too_much_life").with_fact("paid", i64::from(paid)),
+        );
+    }
+    let has = |state: &GameState| {
+        let lands_and_others = state
+            .battlefield
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .filter(|object| object.controller == player);
+        let (ready, all) = lands_and_others.fold((0, 0), |(ready, all), object| {
+            let is_ready = !object.tapped && object.card_types.core_types.contains(&CoreType::Land);
+            (ready + i32::from(is_ready), all + 1)
+        });
+        let hand = state.players[usize::from(player.0)].hand.len() as i32;
+        (hand + all, ready)
+    };
+    let ((cards, ready), (cards_after, ready_after)) = (has(state), has(&after));
+    let old_cards = after.players[usize::from(player.0)]
+        .hand
+        .iter()
+        .any(|card| {
+            state
+                .objects
+                .get(card)
+                .is_some_and(|object| object.zone == Zone::Graveyard)
+        });
+    let left = cards_after - cards + i32::from(ready_after > ready) - i32::from(old_cards);
+    PolicyVerdict::score(
+        FOR_NOTHING * f64::from(left),
+        PolicyReason::new("win_fast_what_it_leaves").with_fact("left", i64::from(left)),
+    )
+}
+
+/// "As this enters, choose a color": the one that the bot's cards ask for and its lands
+/// don't make yet.
+fn named_choice_verdict(ctx: &PolicyContext<'_>, choice: &str) -> PolicyVerdict {
+    let WaitingFor::NamedChoice {
+        player,
+        choice_type,
+        options,
+        ..
+    } = &ctx.state.waiting_for
+    else {
+        return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
+    };
+    let color_of = |choice: &str| match choice_type {
+        ChoiceType::Color { .. } => choice.parse::<ManaColor>().ok(),
+        ChoiceType::BasicLandType => choice
+            .parse::<BasicLandType>()
+            .ok()
+            .map(BasicLandType::mana_color),
+        _ => None,
+    };
+    let (state, bot) = (ctx.state, ctx.ai_player);
+    let of_the_hand = compute_hand_color_demand(state, bot, ObjectId(0));
+    let of_the_deck = deck_color_demand(state, bot);
+    let made: Vec<ManaColor> = state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| object.controller == bot)
+        .flat_map(colors_produced_by_land)
+        .collect();
+    let wanted = |choice: &str| {
+        let color = color_of(choice)?;
+        let at = ManaColor::ALL.iter().position(|known| *known == color)?;
+        let sources = made.iter().filter(|made| **made == color).count() as u32;
+        let lacking = if sources == 0 { of_the_hand[at] } else { 0 };
+        Some((lacking, of_the_deck[at] / (1 + sources)))
+    };
+    let best = options.iter().filter_map(|option| wanted(option)).max();
+    if *player == bot && best.is_some() && wanted(choice) == best {
+        PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_color_that_lacks"))
     } else {
         PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
     }

@@ -193,7 +193,9 @@ fn is_only_source_of_color(ctx: &PolicyContext<'_>, land_id: ObjectId) -> bool {
 }
 
 /// Get the colors a land can produce.
-fn colors_produced_by_land(land: &game_object::GameObject) -> Vec<engine::types::mana::ManaColor> {
+pub(super) fn colors_produced_by_land(
+    land: &game_object::GameObject,
+) -> Vec<engine::types::mana::ManaColor> {
     let mut colors = Vec::new();
     for ability in land.abilities.iter() {
         if let Effect::Mana { produced, .. } = &*ability.effect {
