@@ -166,6 +166,50 @@ fn mana_is_not_spent_before_the_main_phase_while_a_card_could_use_it() {
     }
 }
 
+/// Its own spell is on the stack: what the ability brings can wait until that resolves, and
+/// then another spell may need the mana.
+#[test]
+fn mana_is_not_spent_while_an_own_spell_has_yet_to_resolve() {
+    let mut scenario = board(Phase::PreCombatMain, 8);
+    let land = scenario
+        .add_land_from_oracle(P0, "Token Land", TOKEN_LAND)
+        .id();
+    let bear = creature(&mut scenario, "Bear", 2);
+    creature(&mut scenario, "Big Bear", 3);
+    let mut runner = begin(scenario, 6);
+    runner.cast(bear).commit();
+    let state = runner.state();
+    assert!(
+        !state.stack.is_empty() && offers(state, activates(land)),
+        "reach guard"
+    );
+    let chance = chance(state, activates(land));
+    assert!(chance < NEARLY_NEVER, "{chance}");
+}
+
+#[test]
+fn an_x_spell_takes_what_the_others_leave() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let hydra = scenario
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Made-up Hydra",
+            0,
+            0,
+            "This creature enters with X +1/+1 counters on it.",
+        )
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Green],
+        })
+        .id();
+    let bear = creature(&mut scenario, "Big Bear", 3);
+    let runner = begin(scenario, 6);
+    assert!(offers(runner.state(), casts(hydra)), "reach guard");
+    let bear = chance(runner.state(), casts(bear));
+    assert!(bear > NEARLY_ALWAYS, "{bear}");
+}
+
 #[test]
 fn the_spells_that_use_more_of_the_mana_come_first() {
     // Two and three use all five; four leaves one that nothing can use.
@@ -313,7 +357,7 @@ const SHELTER: (&str, &str) = (
 );
 const RESOLVE: (&str, &str) = (
     "Made-up Resolve",
-    "Draw a card if an opponent has cast a blue spell this turn. Spells you control can't be countered this turn. Creatures you control gain hexproof from blue until end of turn.",
+    "Draw a card if an opponent has cast a blue spell this turn. Spells you control can't be countered this turn. You and creatures you control gain hexproof from blue until end of turn.",
 );
 
 #[test]
@@ -602,6 +646,36 @@ fn an_optional_draw_is_declined_when_the_library_is_nearly_empty() {
         });
         assert_eq!(chance > 0.5, expected, "{library} cards: {chance}");
     }
+}
+
+#[test]
+fn of_two_tokens_the_one_that_is_mana_is_taken() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    scenario.add_creature_from_oracle(
+        P0,
+        "Made-up Cook",
+        1,
+        1,
+        "Whenever another creature enters the battlefield under your control, create a Food token or a Treasure token.",
+    );
+    let bear = creature(&mut scenario, "Bear", 1);
+    let mut runner = begin(scenario, 10);
+    runner.cast(bear).commit();
+    let mut passes = 0;
+    while !matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseOneOfBranch { .. }
+    ) {
+        assert!(passes < 8, "reach guard: {:?}", runner.state().waiting_for);
+        runner
+            .act(GameAction::PassPriority)
+            .expect("nobody answers");
+        passes += 1;
+    }
+    let treasure = chance(runner.state(), |action| {
+        matches!(action, GameAction::ChooseBranch { index: 1 })
+    });
+    assert!(treasure > NEARLY_ALWAYS, "{treasure}");
 }
 
 // ---- Life as a price, and free abilities ----

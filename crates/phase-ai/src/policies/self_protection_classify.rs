@@ -106,7 +106,9 @@ pub(crate) fn protection_only<'a>(spell: &[&'a AbilityDefinition]) -> Option<Vec
         .filter(|effect| !is_exile_of_the_spell(effect))
         .collect();
     let protects = |effect: &&Effect| {
-        (is_self_protection_effect(effect) || keeps_spells_from_being_countered(effect))
+        (is_self_protection_effect(effect)
+            || protects_its_caster_and_their_things(effect)
+            || keeps_spells_from_being_countered(effect))
             && !adds_power(effect)
     };
     (!certain.is_empty() && certain.iter().all(protects)).then_some(certain)
@@ -142,6 +144,19 @@ fn any_own_spell_is_a_target(state: &GameState, player: PlayerId) -> bool {
         .filter(|entry| entry.controller != player)
         .filter_map(|entry| entry.ability())
         .any(|ability| ability.targets.iter().any(is_own_spell))
+}
+
+/// "You and creatures you control gain hexproof."
+fn protects_its_caster_and_their_things(effect: &Effect) -> bool {
+    let all_own = |filter: &TargetFilter| match filter {
+        TargetFilter::Or { filters } => filters.iter().all(target_filter_self_scoped),
+        _ => false,
+    };
+    matches!(effect, Effect::GenericEffect { static_abilities, .. }
+    if static_abilities.iter().any(|definition| {
+        definition.affected.as_ref().is_some_and(all_own)
+            && definition.modifications.iter().any(modification_is_defensive)
+    }))
 }
 
 fn keeps_spells_from_being_countered(effect: &Effect) -> bool {

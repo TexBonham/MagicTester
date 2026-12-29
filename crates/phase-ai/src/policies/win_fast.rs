@@ -50,10 +50,13 @@ use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::{chain_has_mana_effect, is_ramp_piece_parts};
 use crate::features::DeckFeatures;
+use crate::search::ability_interacts_with_stack;
 
-/// For each mana that would be left over although another choice of spells uses it. Several
-/// times what the other policies' opinions about two spells usually differ by.
-const WASTED_MANA: f64 = 0.5;
+/// For each mana that would be left over although another choice of spells uses it. More than
+/// what the other policies' opinions about two spells usually differ by.
+const WASTED_MANA: f64 = 1.0;
+/// An X spell takes what the others leave: it grows with the mana of later turns.
+const X_COMES_LAST: f64 = 1.0;
 /// For a mana maker in the first turns: more than what a creature brings by the other
 /// policies, and six mana that are left over this turn.
 const MANA_MAKER_FIRST: f64 = 3.0;
@@ -117,6 +120,7 @@ impl TacticalPolicy for WinFastPolicy {
             GameAction::CastSpell { object_id, .. } => cast_verdict(ctx, sweep, *object_id),
             GameAction::ActivateAbility { source_id, .. } => activation_verdict(ctx, *source_id),
             GameAction::DecideOptionalEffect { accept: true } => offer_verdict(ctx),
+            GameAction::ChooseBranch { index } => branch_verdict(ctx, *index),
             _ => PolicyVerdict::neutral(PolicyReason::new("win_fast_na")),
         }
     }
@@ -161,9 +165,10 @@ fn cast_verdict(
         return PolicyVerdict::reject(PolicyReason::new("win_fast_only_to_be_sacrificed"));
     }
     if on('3') && // TRIAL
-    waits_for_the_main_phase(state, player)
+    waits_for_a_better_moment(state, player)
+        && !object.abilities.iter().any(ability_interacts_with_stack)
     {
-        return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_main_phase"));
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
     if on('6') {
         // TRIAL
@@ -185,7 +190,17 @@ fn cast_verdict(
     } else {
         0.0
     };
-    let delta = first - WASTED_MANA * f64::from(wasted);
+    let last = if object.mana_cost.has_x() && hand.has_another(spell) {
+        X_COMES_LAST
+    } else {
+        0.0
+    };
+    let last = if on('o') { last } else { 0.0 }; // TRIAL
+    let per_mana = std::env::var("WASTE")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(WASTED_MANA); // TRIAL
+    let delta = first - last - per_mana * f64::from(wasted);
     PolicyVerdict::score(
         delta,
         PolicyReason::new("win_fast_order_of_spells")
@@ -206,10 +221,11 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     let costs = ability.cost_categories();
     if on('3') && // TRIAL
     costs.contains(&CostCategory::ManaOnly)
-        && waits_for_the_main_phase(state, player)
+        && waits_for_a_better_moment(state, player)
         && has_a_card_for_the_mana(state, player)
+        && !ability_interacts_with_stack(&ability)
     {
-        return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_main_phase"));
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
     if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
         let life = state.players[usize::from(player.0)].life;
@@ -276,6 +292,34 @@ fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
     na()
 }
 
+/// "Create a Food token or a Treasure token": the one that is mana for the next spell.
+fn branch_verdict(ctx: &PolicyContext<'_>, index: usize) -> PolicyVerdict {
+    let WaitingFor::ChooseOneOfBranch {
+        controller,
+        branches,
+        ..
+    } = &ctx.state.waiting_for
+    else {
+        return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
+    };
+    let makes_a_treasure = |effect: &Effect| {
+        matches!(effect, Effect::Token { types, owner: TargetFilter::Controller, .. }
+            if types.iter().any(|kind| kind == "Treasure"))
+    };
+    let is_mana = on('m') && // TRIAL
+        *controller == ctx.ai_player
+        && branches.get(index).is_some_and(|branch| {
+            collect_chain_effects(branch)
+                .into_iter()
+                .any(makes_a_treasure)
+        });
+    if is_mana {
+        PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_a_treasure"))
+    } else {
+        PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
+    }
+}
+
 // ---- Mana ----
 
 /// The spells that could be cast now, and the mana for them.
@@ -283,6 +327,8 @@ pub(crate) struct CastableHand {
     mana: u32,
     /// With what each of them costs, an X spell all that there is.
     spells: Vec<(ObjectId, u32)>,
+    /// Those with an X.
+    for_x: Vec<ObjectId>,
 }
 
 impl CastableHand {
@@ -290,6 +336,7 @@ impl CastableHand {
         let (state, player) = (ctx.state, ctx.ai_player);
         let mana = mana_to_spend(state, player);
         let mut spells: Vec<(ObjectId, u32)> = Vec::new();
+        let mut for_x = Vec::new();
         for candidate in &ctx.decision.candidates {
             let GameAction::CastSpell { object_id, .. } = &candidate.action else {
                 continue;
@@ -299,13 +346,27 @@ impl CastableHand {
                 continue;
             }
             let cost = match effective_spell_cost(state, player, *object_id) {
-                Some(cost) if cost.has_x() => mana,
+                Some(cost) if cost.has_x() => {
+                    for_x.push(*object_id);
+                    mana
+                }
                 Some(cost) => cost.mana_value().min(mana),
                 None => continue,
             };
             spells.push((*object_id, cost));
         }
-        Self { mana, spells }
+        Self {
+            mana,
+            spells,
+            for_x,
+        }
+    }
+
+    /// Whether there is a spell besides this one that isn't cast for X.
+    fn has_another(&self, spell: ObjectId) -> bool {
+        self.spells
+            .iter()
+            .any(|(other, _)| *other != spell && !self.for_x.contains(other))
     }
 
     /// The most mana that the spells can use together, `first` being one of them.
@@ -374,12 +435,19 @@ fn would_only_be_evoked(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
             .any(|effect| brings_something(ctx, effect))
 }
 
-/// The own upkeep or draw step with nothing going on. What can be done there can also be
-/// done in the main phase, where the bot has seen its card. Floating mana can't wait.
-fn waits_for_the_main_phase(state: &GameState, player: PlayerId) -> bool {
+/// A moment of the own turn at which spending mana gains nothing over the main phase with an
+/// empty stack: the bot has not seen its card yet, or what it has done has yet to resolve.
+/// Floating mana can't wait, and neither can an answer to what an opponent does.
+fn waits_for_a_better_moment(state: &GameState, player: PlayerId) -> bool {
+    let only_the_own_things = state.stack.iter().all(|entry| entry.controller == player);
+    let is_too_early = match state.phase {
+        Phase::Upkeep | Phase::Draw => true,
+        Phase::PreCombatMain | Phase::PostCombatMain => !state.stack.is_empty(),
+        _ => false,
+    };
     state.active_player == player
-        && matches!(state.phase, Phase::Upkeep | Phase::Draw)
-        && state.stack.is_empty()
+        && only_the_own_things
+        && is_too_early
         && !loses_floating_mana(state, player)
 }
 

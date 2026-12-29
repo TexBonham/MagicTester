@@ -1323,7 +1323,7 @@ fn activated_ability_definition(
         .and_then(|object| object.abilities.get(ability_index))
 }
 
-fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
+pub(crate) fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
     effect_interacts_with_stack(&ability.effect)
         || ability
             .sub_ability
