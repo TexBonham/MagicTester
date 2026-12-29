@@ -382,7 +382,7 @@ fn push_action(log: &mut ReplayLog, done: &AiActionResult) {
 
 /// Runs the engine or the bot with the stack they need, whatever thread asks, and
 /// hands back a panic instead of passing it on.
-fn on_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> thread::Result<T> {
+pub fn on_deep_stack<T: Send>(work: impl FnOnce() -> T + Send) -> thread::Result<T> {
     on_stack(GAME_THREAD_STACK_SIZE, work)
 }
 

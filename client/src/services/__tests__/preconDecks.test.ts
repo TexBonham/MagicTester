@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { savePreconDeck } from "../preconDecks";
 import type { DeckEntry } from "../../hooks/useDecks";
 import {
+  captureSavedDeck,
   getDeckMeta,
   loadSavedDeckPlan,
   saveSavedDeckPlan,
@@ -61,5 +62,9 @@ describe("savePreconDeck", () => {
     await savePreconDeck("Precon", precon, { type: "replace" });
 
     expect(loadSavedDeckPlan("Precon")).toEqual(plan);
+
+    // Another ready-made deck, which the player has saved over it.
+    await savePreconDeck("Precon", precon, { type: "replace", expected: captureSavedDeck("Precon") });
+    expect(loadSavedDeckPlan("Precon")).toBeNull();
   });
 });

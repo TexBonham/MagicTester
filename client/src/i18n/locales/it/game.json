@@ -1925,7 +1925,7 @@
       "withoutInList": "senza {{events}}",
       "withPlan": "Con il piano di gioco",
       "withPlanInList": "con il piano di gioco",
-      "withoutPlan": "Senza",
+      "withoutPlan": "Senza il piano di gioco",
       "withoutPlanInList": "senza piano di gioco"
     },
     "ways": {
@@ -2115,6 +2115,8 @@
     "plan": {
       "title": "Piano di gioco",
       "newerDownload": "Vuoi dire al bot come vince questo mazzo? Un download più recente può farlo.",
+      "leftOut": "Questa versione non conosce i piani di gioco, quindi un test tralascia il piano di questo mazzo. Un download più recente può seguirlo.",
+      "startedWithout": "Questo test viene giocato senza il piano di gioco: lo ha avviato una versione precedente del programma.",
       "none": "Di' al bot come vince questo mazzo.",
       "rules": "Regole del piano di gioco",
       "add": "Aggiungi una regola",
@@ -2211,7 +2213,7 @@
       "kept": {
         "feedDeck": "Questo mazzo viene aggiornato da una lista di mazzi, quindi il suo piano non può essere salvato con esso. Resta finché non chiudi questa scheda.",
         "noDeck": "Questo mazzo non è più salvato. Il suo piano resta finché non chiudi questa scheda.",
-        "notSaved": "Non è stato possibile salvare l'ultima modifica con il mazzo. Resta finché non lasci questa pagina."
+        "notSaved": "Non è stato possibile salvare l'ultima modifica con il mazzo. Resta finché non apri un test o lasci questa pagina."
       },
       "suggestFailed": "Non c'è nessun suggerimento. Riprova."
     }

@@ -322,7 +322,7 @@ test("a run, one of its games, a second run with a board wipe, and a third with 
     }>(page, `/compare?first=${first}&second=${second}`);
     expect(change.plan).toBe("Different");
     const names = page.getByRole("list", { name: "The two runs" }).getByRole("listitem");
-    await expect(names.nth(0)).toContainText(/^Without it/);
+    await expect(names.nth(0)).toContainText(/^Without the game plan/);
     await expect(names.nth(1)).toContainText(/^With the game plan/);
     // A plan that makes the deck slower brings nothing, and the page doesn't say so.
     const difference = tile(page, /^(What the game plan brings|Difference)$/);

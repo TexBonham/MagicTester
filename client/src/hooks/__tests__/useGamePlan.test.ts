@@ -2,6 +2,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { deleteDeck, captureSavedDeck, loadSavedDeckPlan, saveDeckOrigins, STORAGE_KEY_PREFIX } from "../../constants/storage";
+import { adoptFeedDeck } from "../../services/feedService";
 import type { GamePlan } from "../../services/gamePlan";
 import {
   installFifoWebLocks,
@@ -70,6 +71,18 @@ describe("useGamePlan", () => {
 
     expect(open("Goblins").shown()).toMatchObject({ plan: early("Krenko, Mob Boss"), keeping: "feedDeck" });
     expect(loadSavedDeckPlan("Goblins")).toBeNull();
+  });
+
+  it("goes on with that plan when the player saves such a deck as his own", async () => {
+    saveDeck("Goblins");
+    saveDeckOrigins({ Goblins: "daily" });
+    const page = open("Goblins");
+    page.change(early("Krenko, Mob Boss"));
+    await act(async () => void await adoptFeedDeck("Goblins", "My goblins"));
+
+    expect(page.shown()).toEqual({ deckName: "Goblins", plan: early("Krenko, Mob Boss"), keeping: "withDeck" });
+    page.choose("My goblins");
+    expect(page.shown()).toEqual({ deckName: "My goblins", plan: early("Krenko, Mob Boss"), keeping: "withDeck" });
   });
 
   it("keeps the plan of a deck that is deleted meanwhile for this visit, and doesn't bring the deck back", async () => {

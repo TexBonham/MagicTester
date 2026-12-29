@@ -142,7 +142,8 @@ brings.
 The plan is saved with your deck, in your browser and in a backup of your decks.
 It stays when you change the deck. The page then names the cards that are not in
 the deck any more, and the bot skips them. A deck from a deck list that updates
-itself can't keep a plan: that one is gone when you close the tab.
+itself can't keep a plan: it is gone when you close the tab, unless you save the
+deck as your own before that.
 
 
 YOUR DECKS, GAMES AND REPORTS

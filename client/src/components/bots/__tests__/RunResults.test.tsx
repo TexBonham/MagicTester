@@ -402,7 +402,7 @@ describe("RunResults — a run with a game plan", () => {
     show([PLAIN, PLANNED], faster);
 
     const key = screen.getByRole("list", { name: "The two runs" });
-    expect(rowsOf(key)).toEqual([expect.stringMatching(/^Without it/), expect.stringMatching(/^With the game plan.*Game plan: 4 rules$/)]);
+    expect(rowsOf(key)).toEqual([expect.stringMatching(/^Without the game plan/), expect.stringMatching(/^With the game plan.*Game plan: 4 rules$/)]);
     expect(tile("What the game plan brings")).toHaveTextContent(
       "1.3 turns soonergive or take 0.4A game without a win counts as turn 21.",
     );
@@ -419,7 +419,7 @@ describe("RunResults — a run with a game plan", () => {
   it("doesn't say that a plan brings something when the deck wins later with it", () => {
     show([PLAIN, PLANNED], runComparison({ turns: { value: 1.27, margin: 0.41 }, change }));
 
-    expect(tile("Difference")).toHaveTextContent("1.3 turns laterWith the game plan against Without itgive or take 0.4");
+    expect(tile("Difference")).toHaveTextContent("1.3 turns laterWith the game plan against Without the game plangive or take 0.4");
   });
 
   it("doesn't put down to the plan, or to an event, what may come from the other", () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DeckPlan } from "../../hooks/useGamePlan";
@@ -8,7 +8,7 @@ import { menuButtonClass } from "../menu/buttonStyles";
 import { SoloNotice } from "../solo/SoloCardCheck";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { PlanRuleForm, type ChoicesState } from "./PlanRuleForm";
-import { kindText, namesIn, ruleText, ruleWords } from "./planText";
+import { kindText, ruleText, ruleWords } from "./planText";
 
 /** Whether the next run is played with the deck's plan. */
 export type PlanUse = "with" | "without";
@@ -24,8 +24,8 @@ export interface GamePlanEditorProps {
   answers: boolean;
   onChange: (plan: GamePlan) => void;
   onUse: (use: PlanUse) => void;
-  /** Has the program say what a rule can name. Rejects when no answer comes. */
-  loadChoices: () => Promise<PlanChoices>;
+  /** Has the program say what a rule can name, and what these rules name in vain. Rejects when no answer comes. */
+  loadChoices: (rules: PlanRule[]) => Promise<PlanChoices>;
   suggest: () => Promise<SuggestionOutcome>;
 }
 
@@ -34,9 +34,10 @@ export interface GamePlanEditorProps {
  * remove them or to have the program suggest some. For another deck it has to be another one (`key`).
  */
 export function GamePlanEditor({
-  gamePlan: { deckName, plan, keeping }, use, turnLimit, answers, onChange, onUse, loadChoices, suggest,
+  gamePlan, use, turnLimit, answers, onChange, onUse, loadChoices, suggest,
 }: GamePlanEditorProps) {
   const { t } = useTranslation("game");
+  const { deckName, plan, keeping } = gamePlan;
   const titleId = useId();
   const useName = useId();
   const box = useRef<HTMLElement>(null);
@@ -49,7 +50,7 @@ export function GamePlanEditor({
   const say = (text: string) => setSaid((before) => ({ text, count: (before?.count ?? 0) + 1 }));
   const { rules } = plan;
   // The program reads all its cards for the first question, so none is asked without need.
-  const { choices, readAgain } = useChoices(rules.length > 0 || adding, answers, loadChoices);
+  const { choices, missing, readAgain } = useChoices(gamePlan, rules.length > 0 || adding, answers, loadChoices);
 
   // Where the keyboard goes when the button it was on is gone, once the new list is there.
   const focusNext = useRef<string | null>(null);
@@ -121,7 +122,7 @@ export function GamePlanEditor({
             {/* By position: a row keeps nothing of its own. */}
             {rules.map((rule, index) => (
               <RuleRow
-                key={index} rule={rule} index={index} choices={choices} locked={suggesting}
+                key={index} rule={rule} index={index} missing={missing.get(rule) ?? []} locked={suggesting}
                 onMoveUp={() => moveUp(index)} onRemove={() => remove(index)}
               />
             ))}
@@ -204,45 +205,62 @@ export function GamePlanEditor({
   );
 }
 
-/** What a rule can name, read once when it is needed for the first time and the program answers. */
-function useChoices(needed: boolean, answers: boolean, load: () => Promise<PlanChoices>): { choices: ChoicesState; readAgain: () => void } {
-  const [read, setRead] = useState<ChoicesState | null>(null);
+interface ProgramAnswer {
+  choices: PlanChoices;
+  missing: ReadonlyMap<PlanRule, readonly string[]>;
+}
+
+const NOTHING_MISSING: ProgramAnswer["missing"] = new Map();
+
+/** What the program finds in the deck, and what the plan names in vain: asked when it is needed, and after each change. */
+function useChoices(
+  gamePlan: DeckPlan, needed: boolean, answers: boolean, load: GamePlanEditorProps["loadChoices"],
+): { choices: ChoicesState; missing: ProgramAnswer["missing"]; readAgain: () => void } {
+  // Stays until the next answer: a rule keeps its note while it is moved.
+  const [answer, setAnswer] = useState<ProgramAnswer | null>(null);
+  const [failedFor, setFailedFor] = useState<DeckPlan | null>(null);
   const latestLoad = useRef(load);
   useEffect(() => {
     latestLoad.current = load;
   });
-  const due = needed && answers && read === null;
+  const due = needed && answers && failedFor !== gamePlan;
   useEffect(() => {
     if (!due) return;
     let over = false;
-    latestLoad.current().then(
-      (choices) => !over && setRead({ status: "read", choices }),
-      () => !over && setRead({ status: "failed" }),
+    // A rule that this version doesn't know would be refused together with all others.
+    const rules = gamePlan.plan.rules.filter(isKnownRule);
+    latestLoad.current(rules).then(
+      (choices) => {
+        if (!over) setAnswer({ choices, missing: new Map(rules.map((rule, index) => [rule, choices.missing[index] ?? []])) });
+      },
+      () => {
+        if (!over) setFailedFor(gamePlan);
+      },
     );
     return () => {
       over = true;
     };
-  }, [due]);
-  return { choices: read ?? { status: "reading" }, readAgain: useCallback(() => setRead(null), []) };
+  }, [due, gamePlan]);
+  return {
+    choices: answer ? { status: "read", choices: answer.choices } : { status: failedFor === gamePlan ? "failed" : "reading" },
+    missing: answer?.missing ?? NOTHING_MISSING,
+    readAgain: () => setFailedFor(null),
+  };
 }
 
 interface RuleRowProps {
   rule: PlanRule;
   index: number;
-  choices: ChoicesState;
+  /** What it names and the deck hasn't. */
+  missing: readonly string[];
   locked: boolean;
   onMoveUp: () => void;
   onRemove: () => void;
 }
 
-function RuleRow({ rule, index, choices, locked, onMoveUp, onRemove }: RuleRowProps) {
+function RuleRow({ rule, index, missing, locked, onMoveUp, onRemove }: RuleRowProps) {
   const { t } = useTranslation("game");
   const name = ruleText(t, rule);
-  const named = namesIn(rule);
-  const missing = choices.status !== "read" ? [] : [
-    ...named.cards.filter((card) => !choices.choices.cards.includes(card)),
-    ...named.subtypes.filter((subtype) => !choices.choices.subtypes.includes(subtype)),
-  ];
   const isFirst = index === 0;
   return (
     <li className="flex items-start gap-1">

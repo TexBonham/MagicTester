@@ -53,7 +53,7 @@ pub trait PlayGames: Send + Sync {
     fn deck_cards(&self, settings: &RunSettings) -> DeckCards;
     /// For a deck that has passed [`Self::check`].
     fn suggest_plan(&self, deck: &PlayerDeckList) -> GamePlan;
-    fn plan_choices(&self, deck: &PlayerDeckList) -> PlanChoices;
+    fn plan_choices(&self, deck: &PlayerDeckList, plan: &GamePlan) -> PlanChoices;
     /// `None` when it was given up, because `cancel` was set in the meantime.
     fn play(&self, settings: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord>;
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String>;
@@ -188,6 +188,13 @@ impl RunResults {
             games,
         }
     }
+}
+
+/// A question of the page about a plan that it shows.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeckAndPlan {
+    pub deck_list: DeckList,
+    pub plan: GamePlan,
 }
 
 /// Why a request isn't carried out, as the page gets it.
@@ -442,10 +449,12 @@ impl Bots {
         Ok(table.suggest_plan(&settings.deck_list.player))
     }
 
-    /// What the rules of a plan for that deck can name. A deck that no run can start
-    /// with has them too, as its plan can be changed before the deck is put right.
-    pub fn plan_choices(&self, deck_list: DeckList) -> Result<PlanChoices, Refusal> {
-        Ok(self.table()?.plan_choices(&deck_list.player))
+    /// What the rules of a plan for the player's deck can name, and what they name in
+    /// vain. A deck that no run can start with has an answer too, as its plan can be
+    /// changed before the deck is put right.
+    pub fn plan_choices(&self, asked: &DeckAndPlan) -> Result<PlanChoices, Refusal> {
+        let table = self.table()?;
+        Ok(table.plan_choices(&asked.deck_list.player, &asked.plan))
     }
 
     pub fn compare(&self, first: &RunId, second: &RunId) -> Result<RunComparison, Refusal> {

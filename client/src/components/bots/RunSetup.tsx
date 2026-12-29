@@ -3,19 +3,21 @@ import { useTranslation } from "react-i18next";
 
 import { BOT_EVENTS_KEY } from "../../constants/storage";
 import type { DeckPlan } from "../../hooks/useGamePlan";
-import { knowsPlans, type BotLab, type PlanChoices, type RunRefusal } from "../../services/botRuns";
+import { knowsPlans, type BotLab, type RunRefusal } from "../../services/botRuns";
 import { isKnownRule, type GamePlan } from "../../services/gamePlan";
 import type { SoloEvent } from "../../services/soloEvents";
 import type { SoloOpponentCount } from "../../services/soloPractice";
-import { UnknownCards } from "../solo/SoloCardCheck";
+import { SoloNotice, UnknownCards } from "../solo/SoloCardCheck";
 import { SoloPracticePanel, type SoloPracticePanelProps } from "../solo/SoloPracticePanel";
-import { GamePlanEditor, type PlanUse, type SuggestionOutcome } from "./GamePlanEditor";
+import { GamePlanEditor, type GamePlanEditorProps, type PlanUse, type SuggestionOutcome } from "./GamePlanEditor";
 
-/** Why a run did not start. */
+/** Why a run did not start, or not as it was set. */
 export type StartFailure =
   | RunRefusal
   /** The deck list couldn't be put together, for this reason. */
   | { type: "NoDeckList"; reason: string }
+  /** It did start, but an older program plays it and left the game plan out. */
+  | { type: "PlanLeftOut" }
   | { type: "Unexplained" };
 
 /** What the page keeps of the settings while it shows something else. The events have a list of their own. */
@@ -39,7 +41,7 @@ export interface RunChoices {
 export interface PlanSettings {
   gamePlan: DeckPlan;
   onChange: (plan: GamePlan) => void;
-  loadChoices: () => Promise<PlanChoices>;
+  loadChoices: GamePlanEditorProps["loadChoices"];
   suggest: () => Promise<{ type: "Suggested"; plan: GamePlan } | { type: "Refused"; reason: StartFailure }>;
 }
 
@@ -58,7 +60,7 @@ interface RunSetupProps extends Pick<SoloPracticePanelProps, "deckName" | "deckP
   settings: KeptSettings;
   /** Null without a deck, and for one that is only drawn at the start. */
   plan: PlanSettings | null;
-  /** Told of every change, also of the events and the game plan, with what the page keeps. */
+  /** Told of every change, also of the events, with what the page keeps. A change of the plan goes to `plan`. */
   onChange: (settings: KeptSettings) => void;
   onRun: (choices: RunChoices) => void;
 }
@@ -93,6 +95,8 @@ export function RunSetup({
         return t("bots.refused.noCardData");
       case "NoDeckList":
         return problem.reason;
+      case "PlanLeftOut":
+        return t("bots.plan.startedWithout");
       case "Unexplained":
         return t("bots.refused.unexplained");
     }
@@ -131,16 +135,15 @@ export function RunSetup({
               use={settings.planUse}
               turnLimit={lab.turn_limit}
               answers={status !== "waiting"}
-              onChange={(changed) => {
-                plan.onChange(changed);
-                onChange(settings);
-              }}
+              onChange={plan.onChange}
               onUse={(planUse) => onChange({ ...settings, planUse })}
               loadChoices={plan.loadChoices}
               suggest={() => suggestionOf(plan)}
             />
           )
-          : <p className="text-xs leading-5 text-slate-400">{t("bots.plan.newerDownload")}</p>)}
+          : rules.length > 0
+            ? <SoloNotice>{t("bots.plan.leftOut")}</SoloNotice>
+            : <p className="text-xs leading-5 text-slate-400">{t("bots.plan.newerDownload")}</p>)}
       >
         <div className="flex flex-col gap-1">
           <label className="flex flex-col gap-1 text-xs text-slate-400">

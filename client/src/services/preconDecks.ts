@@ -53,8 +53,10 @@ export function savePreconDeck(
     } else if (onExisting.expected && !savedDeckUnchanged(txn, onExisting.expected)) {
       return "kept-existing";
     }
-    // The cards are the ready-made deck's, the plan is the player's.
-    const gamePlan = loadSavedDeckPlan(savedName);
+    // The deck list writes the same deck again without `expected`: the plan for it stays. A deck that the player has
+    // saved over another one has none yet.
+    const isSameDeck = onExisting.type === "replace" && !onExisting.expected;
+    const gamePlan = isSameDeck ? loadSavedDeckPlan(savedName) : null;
     writeSavedDeckData(txn, savedName, JSON.stringify(gamePlan ? { ...parsed, gamePlan } : parsed));
     clearDeckAutosaveMarker(txn, savedName);
     return "saved";

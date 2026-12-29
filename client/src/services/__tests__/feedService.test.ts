@@ -43,7 +43,11 @@ import {
   ACTIVE_DECK_KEY,
   FEED_SUBSCRIPTIONS_KEY,
   bumpProfileReplacementGeneration,
+  keepPlanForVisit,
+  loadSavedDeckPlan,
+  loadVisitPlan,
 } from "../../constants/storage";
+import type { GamePlan } from "../gamePlan";
 import { set as idbSet, entries as idbEntries } from "idb-keyval";
 import { useConnectivityStore } from "../../stores/connectivityStore";
 import { FEED_REGISTRY } from "../../data/feedRegistry";
@@ -1568,6 +1572,21 @@ describe("adoptFeedDeck", () => {
     expect(localStorage.getItem(STORAGE_KEY_PREFIX + "My Copy")).not.toBeNull();
     expect(getDeckFeedOrigin("My Copy")).toBeNull();
   });
+
+  // Bot Testing keeps it for as long as the deck can't have one. Both decks are the player's own from here on.
+  it.each([["Test Deck", undefined], ["Test Deck", "Test Deck"], ["Test Deck", "My Copy"]])(
+    "takes the game plan along that was kept for the visit: %s as %s", async (deck, name) => {
+      const plan: GamePlan = { rules: [{ type: "PlayEarly", card: "Lightning Bolt" }] };
+      mockFetch(VALID_FEED);
+      await subscribe("https://example.com/feed.json");
+      keepPlanForVisit(deck, plan);
+
+      await adoptFeedDeck(deck, name);
+
+      for (const own of new Set([deck, name ?? deck])) expect(loadSavedDeckPlan(own)).toEqual(plan);
+      expect(loadVisitPlan(deck)).toBeUndefined();
+    },
+  );
 });
 
 describe("getFeedDecksByFeed", () => {

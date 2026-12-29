@@ -1966,7 +1966,7 @@
       "withoutInList": "without {{events}}",
       "withPlan": "With the game plan",
       "withPlanInList": "with the game plan",
-      "withoutPlan": "Without it",
+      "withoutPlan": "Without the game plan",
       "withoutPlanInList": "without a game plan"
     },
     "ways": {
@@ -2156,6 +2156,8 @@
     "plan": {
       "title": "Game plan",
       "newerDownload": "Want to tell the bot how this deck wins? A newer download can do that.",
+      "leftOut": "This version doesn't know game plans, so a run leaves the plan of this deck out. A newer download can follow it.",
+      "startedWithout": "This run is played without the game plan: an older version of the program has started it.",
       "none": "Tell the bot how this deck wins.",
       "rules": "Rules of the game plan",
       "add": "Add a rule",
@@ -2252,7 +2254,7 @@
       "kept": {
         "feedDeck": "This deck is updated by a deck list, so its plan can't be saved with it. It is kept until you close this tab.",
         "noDeck": "This deck isn't saved any more. Its plan is kept until you close this tab.",
-        "notSaved": "The last change couldn't be saved with the deck. It is kept until you leave this page."
+        "notSaved": "The last change couldn't be saved with the deck. It is kept until you open a run or leave this page."
       },
       "suggestFailed": "There is no suggestion. Try again."
     }

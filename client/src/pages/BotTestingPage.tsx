@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -21,7 +21,7 @@ import { useSoloDeck } from "../hooks/useSoloDeck";
 import { buildSoloDeckList, type DeckListPayload } from "../providers/GameProvider";
 import { catalogRequestKey, useAiDeckCatalog, useSettledAiCatalog } from "../services/aiDeckCatalog";
 import {
-  DEFAULT_GAMES, NoAnswerError, isGoing, loadPlanChoices, suggestPlan, type RunHeader,
+  DEFAULT_GAMES, NoAnswerError, isGoing, isPlanLeftOut, loadPlanChoices, suggestPlan, type RunHeader,
 } from "../services/botRuns";
 import type { DeckCompatibilityResult } from "../services/deckCompatibility";
 import { useCardDataStore } from "../stores/cardDataStore";
@@ -174,7 +174,7 @@ interface SetUpAndListProps {
   going: boolean;
   settings: KeptSettings;
   headingRef: HeadingRef;
-  onSettings: (settings: KeptSettings) => void;
+  onSettings: Dispatch<SetStateAction<KeptSettings>>;
   onStarted: (id: string) => void;
 }
 
@@ -191,13 +191,18 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
   const cardDataLoading = useCardDataStore((s) => s.status) === "loading";
   const { gamePlan, changePlan } = useGamePlan(isRandomDeckSelection(activeDeck) ? null : activeDeck);
 
+  /** A deck that has a plan is played with it, unless the player says otherwise for this deck. */
+  const resetPlanUse = useCallback(() => onSettings((before) => ({ ...before, planUse: "with" })), [onSettings]);
   // Stable, as every deck tile gets them.
+  const chosenDeck = useRef(activeDeck);
   const selectDeck = useCallback((name: string) => {
+    if (name !== chosenDeck.current) resetPlanUse();
+    chosenDeck.current = name;
     setActiveDeck(name);
     localStorage.setItem(ACTIVE_DECK_KEY, name);
     // The reason was about the deck before it.
     setFailure(null);
-  }, []);
+  }, [resetPlanUse]);
   const editDeck = useCallback((name: string) => {
     void navigate(`/deck-builder?${new URLSearchParams({ deck: name, format: "commander", returnTo: "/bots" })}`);
   }, [navigate]);
@@ -212,10 +217,11 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
       return { type: "NoDeckList", reason: error instanceof Error ? error.message : String(error) };
     }
     try {
-      const outcome = await bots.start({ deck_name: list.deckName, deck_list: list.deckList, games, ...(plan && { plan }) });
+      const asked = { deck_name: list.deckName, deck_list: list.deckList, games, ...(plan && { plan }) };
+      const outcome = await bots.start(asked);
       if (outcome.type === "Refused") return outcome.reason;
       onStarted(outcome.run.id);
-      return null;
+      return isPlanLeftOut(asked, outcome.run) ? { type: "PlanLeftOut" } : null;
     } catch (error) {
       // The page says by itself that the window is closed.
       return error instanceof NoAnswerError ? null : { type: "Unexplained" };
@@ -232,8 +238,13 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
   };
   const plan: PlanSettings | null = gamePlan && {
     gamePlan,
-    onChange: changePlan,
-    loadChoices: () => askAboutPlan(loadPlanChoices, gamePlan.deckName),
+    onChange: (changed) => {
+      changePlan(changed);
+      if (changed.rules.length === 0 || gamePlan.plan.rules.length === 0) resetPlanUse();
+      // The reason was about the plan before it.
+      setFailure(null);
+    },
+    loadChoices: (rules) => askAboutPlan((deckList) => loadPlanChoices(deckList, { rules }), gamePlan.deckName),
     suggest: () => askAboutPlan(suggestPlan, gamePlan.deckName).catch(() => ({ type: "Refused", reason: { type: "Unexplained" } })),
   };
   const run = async (choices: RunChoices) => {

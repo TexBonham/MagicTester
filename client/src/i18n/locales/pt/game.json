@@ -1925,7 +1925,7 @@
       "withoutInList": "sem {{events}}",
       "withPlan": "Com o plano de jogo",
       "withPlanInList": "com o plano de jogo",
-      "withoutPlan": "Sem ele",
+      "withoutPlan": "Sem o plano de jogo",
       "withoutPlanInList": "sem plano de jogo"
     },
     "ways": {
@@ -2115,6 +2115,8 @@
     "plan": {
       "title": "Plano de jogo",
       "newerDownload": "Quer dizer ao bot como este deck vence? Um download mais recente permite isso.",
+      "leftOut": "Esta versão não conhece planos de jogo, por isso um teste deixa de fora o plano deste deck. Um download mais recente pode segui-lo.",
+      "startedWithout": "Este teste é jogado sem o plano de jogo: uma versão mais antiga do programa o iniciou.",
       "none": "Diga ao bot como este deck vence.",
       "rules": "Regras do plano de jogo",
       "add": "Adicionar uma regra",
@@ -2211,7 +2213,7 @@
       "kept": {
         "feedDeck": "Este deck é atualizado por uma lista de decks, por isso o plano não pode ser salvo com ele. Ele fica até você fechar esta aba.",
         "noDeck": "Este deck não está mais salvo. O plano dele fica até você fechar esta aba.",
-        "notSaved": "Não foi possível salvar a última mudança com o deck. Ela fica até você sair desta página."
+        "notSaved": "Não foi possível salvar a última mudança com o deck. Ela fica até você abrir um teste ou sair desta página."
       },
       "suggestFailed": "Não há sugestão. Tente de novo."
     }

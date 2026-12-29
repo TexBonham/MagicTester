@@ -1925,7 +1925,7 @@
       "withoutInList": "bez {{events}}",
       "withPlan": "Z planem gry",
       "withPlanInList": "z planem gry",
-      "withoutPlan": "Bez niego",
+      "withoutPlan": "Bez planu gry",
       "withoutPlanInList": "bez planu gry"
     },
     "ways": {
@@ -2115,6 +2115,8 @@
     "plan": {
       "title": "Plan gry",
       "newerDownload": "Chcesz powiedzieć botowi, jak ta talia wygrywa? Nowsza wersja do pobrania to potrafi.",
+      "leftOut": "Ta wersja nie zna planów gry, więc test pomija plan tej talii. Nowsza wersja do pobrania może go wykonać.",
+      "startedWithout": "Ten test jest rozgrywany bez planu gry: uruchomiła go starsza wersja programu.",
       "none": "Powiedz botowi, jak ta talia wygrywa.",
       "rules": "Zasady planu gry",
       "add": "Dodaj zasadę",
@@ -2211,7 +2213,7 @@
       "kept": {
         "feedDeck": "Tę talię aktualizuje lista talii, więc jej planu nie można z nią zapisać. Zostanie do zamknięcia tej karty przeglądarki.",
         "noDeck": "Ta talia nie jest już zapisana. Jej plan zostanie do zamknięcia tej karty przeglądarki.",
-        "notSaved": "Nie udało się zapisać ostatniej zmiany z talią. Zostanie, dopóki nie opuścisz tej strony."
+        "notSaved": "Nie udało się zapisać ostatniej zmiany z talią. Zostanie, dopóki nie otworzysz testu lub nie opuścisz tej strony."
       },
       "suggestFailed": "Nie ma propozycji. Spróbuj ponownie."
     }

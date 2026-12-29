@@ -4,13 +4,14 @@ import {
   DECKS_CHANGED_EVENT,
   FEED_DECK_ORIGINS_KEY,
   STORAGE_KEY_PREFIX,
-  VISIT_PLANS_KEY,
   captureSavedDeck,
+  keepPlanForVisit,
   loadDeckOrigins,
   loadSavedDeckPlan,
+  loadVisitPlan,
   saveSavedDeckPlan,
 } from "../constants/storage";
-import { readGamePlan, type GamePlan } from "../services/gamePlan";
+import type { GamePlan } from "../services/gamePlan";
 import { withSavedDeckLibrary } from "../services/savedDeckTransaction";
 
 export type PlanKeeping =
@@ -31,24 +32,6 @@ export interface DeckPlan {
 
 const NO_PLAN: GamePlan = { rules: [] };
 
-/** The plans that no saved deck can keep, by the deck's name. They end with the browser's tab. */
-function visitPlans(): Record<string, unknown> {
-  try {
-    const plans: unknown = JSON.parse(sessionStorage.getItem(VISIT_PLANS_KEY) ?? "{}");
-    return typeof plans === "object" && plans !== null ? (plans as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function keepForVisit({ deckName, plan }: DeckPlan): void {
-  try {
-    sessionStorage.setItem(VISIT_PLANS_KEY, JSON.stringify({ ...visitPlans(), [deckName]: plan }));
-  } catch {
-    // Without room for it, the plan is there until the player leaves the page.
-  }
-}
-
 function keepingOf(deckName: string): PlanKeeping {
   if (Object.hasOwn(loadDeckOrigins(), deckName)) return "feedDeck";
   return captureSavedDeck(deckName).raw === null ? "noDeck" : "withDeck";
@@ -56,10 +39,8 @@ function keepingOf(deckName: string): PlanKeeping {
 
 function readPlan(deckName: string): DeckPlan {
   const keeping = keepingOf(deckName);
-  const kept = visitPlans();
-  const plan = keeping !== "withDeck" && Object.hasOwn(kept, deckName)
-    ? readGamePlan(kept[deckName])
-    : loadSavedDeckPlan(deckName);
+  const kept = keeping === "withDeck" ? undefined : loadVisitPlan(deckName);
+  const plan = kept === undefined ? loadSavedDeckPlan(deckName) : kept;
   return { deckName, plan: plan ?? NO_PLAN, keeping };
 }
 
@@ -85,7 +66,7 @@ export function useGamePlan(deckName: string | null): { gamePlan: DeckPlan | nul
       const shown = latest.current;
       if (shown) {
         const gone = keepingOf(shown.deckName) === "noDeck";
-        if (gone && shown.keeping !== "noDeck" && shown.plan.rules.length > 0) keepForVisit(shown);
+        if (gone && shown.keeping !== "noDeck" && shown.plan.rules.length > 0) keepPlanForVisit(shown.deckName, shown.plan);
         // What is stored is older than this.
         if (!gone && shown.keeping === "notSaved") return;
       }
@@ -108,7 +89,7 @@ export function useGamePlan(deckName: string | null): { gamePlan: DeckPlan | nul
     if (deckName === null) return;
     const show = (keeping: PlanKeeping) => {
       const shown = { deckName, plan, keeping };
-      if (keeping === "feedDeck" || keeping === "noDeck") keepForVisit(shown);
+      if (keeping === "feedDeck" || keeping === "noDeck") keepPlanForVisit(deckName, plan);
       setChanged(shown);
     };
     const keeping = keepingOf(deckName);

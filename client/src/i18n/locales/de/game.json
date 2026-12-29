@@ -1925,7 +1925,7 @@
       "withoutInList": "ohne {{events}}",
       "withPlan": "Mit dem Spielplan",
       "withPlanInList": "mit dem Spielplan",
-      "withoutPlan": "Ohne ihn",
+      "withoutPlan": "Ohne den Spielplan",
       "withoutPlanInList": "ohne Spielplan"
     },
     "ways": {
@@ -2115,6 +2115,8 @@
     "plan": {
       "title": "Spielplan",
       "newerDownload": "Willst du dem Bot sagen, wie dieses Deck gewinnt? Ein neuerer Download kann das.",
+      "leftOut": "Diese Version kennt keine Spielpläne, deshalb lässt ein Testlauf den Plan dieses Decks weg. Ein neuerer Download kann ihn befolgen.",
+      "startedWithout": "Dieser Testlauf wird ohne den Spielplan gespielt: Eine ältere Version des Programms hat ihn gestartet.",
       "none": "Sag dem Bot, wie dieses Deck gewinnt.",
       "rules": "Regeln des Spielplans",
       "add": "Regel hinzufügen",
@@ -2211,7 +2213,7 @@
       "kept": {
         "feedDeck": "Dieses Deck wird von einer Deckliste aktualisiert, deshalb kann sein Plan nicht mit ihm gespeichert werden. Er bleibt, bis du diesen Tab schließt.",
         "noDeck": "Dieses Deck ist nicht mehr gespeichert. Sein Plan bleibt, bis du diesen Tab schließt.",
-        "notSaved": "Die letzte Änderung konnte nicht mit dem Deck gespeichert werden. Sie bleibt, bis du diese Seite verlässt."
+        "notSaved": "Die letzte Änderung konnte nicht mit dem Deck gespeichert werden. Sie bleibt, bis du einen Testlauf öffnest oder diese Seite verlässt."
       },
       "suggestFailed": "Es gibt keinen Vorschlag. Versuche es noch einmal."
     }

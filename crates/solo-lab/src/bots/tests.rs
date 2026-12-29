@@ -14,7 +14,8 @@ use tempfile::{tempdir, TempDir};
 use super::fake::{game, never_ends, settings, until, won, Fake};
 use super::store::{RunId, Store};
 use super::{
-    seconds_left, Bots, ListedRun, Matches, Refusal, RunHeader, RunState, UnreadableState,
+    seconds_left, Bots, DeckAndPlan, ListedRun, Matches, Refusal, RunHeader, RunState,
+    UnreadableState,
 };
 
 /// The runs in the list, all of which can be read.
@@ -465,7 +466,7 @@ fn what_is_not_a_run_is_left_alone() {
 fn a_run_this_version_can_not_read_is_in_the_list() {
     let folder = tempdir().unwrap();
     let fake = Fake::new(folder.path(), 1, won);
-    let [other_format, damaged, good] = [(); 3].map(|()| {
+    let [other_format, damaged, newer_plan, good] = [(); 4].map(|()| {
         let id = fake.bots.start(settings(2)).unwrap().id;
         wait_for_the_end(&fake.bots, &id);
         id
@@ -476,19 +477,24 @@ fn a_run_this_version_can_not_read_is_in_the_list() {
     assert_ne!(changed, text, "{text}");
     fs::write(file(&other_format), changed).unwrap();
     fs::write(file(&damaged), &text[..text.len() / 2]).unwrap();
+    // Without that rule it would be a run with another plan than it was played with.
+    let rule = r#""plan":{"rules":[{"type":"PlayLate","card":"Mountain"}]}"#;
+    let changed = text.replace(r#""plan":{"rules":[]}"#, rule);
+    assert_ne!(changed, text, "{text}");
+    fs::write(file(&newer_plan), changed).unwrap();
 
     let bots = Fake::new(folder.path(), 1, won).bots;
     let [ListedRun::Readable(first), rest @ ..] = &bots.runs().unwrap()[..] else {
         panic!("the good run is gone");
     };
     assert_eq!((&first.id, first.finished), (&good, 2));
-    let unreadable = [&damaged, &other_format].map(|id| ListedRun::Unreadable {
+    let unreadable = [&newer_plan, &damaged, &other_format].map(|id| ListedRun::Unreadable {
         id: id.clone(),
         started: started_of(id),
         state: UnreadableState::Unreadable,
     });
     assert_eq!(rest, unreadable);
-    for id in [&other_format, &damaged] {
+    for id in [&other_format, &damaged, &newer_plan] {
         assert_eq!(bots.results(id), Err(Refusal::Unreadable));
         assert_eq!(bots.stop(id), Err(Refusal::Unreadable));
         assert_eq!(bots.replay(id, 1).unwrap_err(), Refusal::Unreadable);
@@ -1147,7 +1153,16 @@ fn three_real_games_are_played_kept_replayed_and_compared() {
     assert!(actions > 0 && actions == replay.recording.log.len());
 
     let deck_list = || settings(1).deck_list;
-    let choices = alone.0.plan_choices(deck_list()).unwrap();
+    let asked = DeckAndPlan {
+        deck_list: deck_list(),
+        plan: GamePlan {
+            rules: vec![PlanRule::PlayEarly {
+                card: "Greed".to_owned(),
+            }],
+        },
+    };
+    let choices = alone.0.plan_choices(&asked).unwrap();
+    assert_eq!(choices.missing, [["Greed"]]);
     assert_eq!(choices.cards, ["Isamaru, Hound of Konda", "Plains"]);
     assert_eq!(choices.subtypes, ["Dog", "Plains"]);
     let suggested = alone.0.suggest_plan(deck_list()).unwrap();

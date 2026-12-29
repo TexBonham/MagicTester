@@ -546,7 +546,9 @@ export function saveBuilderDeck(
       // surviving deck's identity now living under nextName.
       moveSavedDeck(txn, effective.name, nextName);
     }
-    const saved = writeSavedDeckData(txn, nextName, data);
+    // Of the same deck, what is stored is by now what `effective` has.
+    const kept = effective?.name === nextName ? withStoredPlan(data, effective.raw) : data;
+    const saved = writeSavedDeckData(txn, nextName, kept);
     const pause = savedDeckTxnGate("builder-save-after-data-write");
     if (pause) await pause;
     stampDeckMeta(txn, nextName);
@@ -767,6 +769,61 @@ export function saveSavedDeckPlan(txn: SavedDeckTxn, deckName: string, plan: Gam
   else deck.gamePlan = plan;
   localStorage.setItem(STORAGE_KEY_PREFIX + deckName, JSON.stringify(deck));
   return true;
+}
+
+function visitPlans(): Record<string, unknown> {
+  try {
+    const plans: unknown = JSON.parse(sessionStorage.getItem(VISIT_PLANS_KEY) ?? "{}");
+    return typeof plans === "object" && plans !== null ? (plans as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveVisitPlans(plans: Record<string, unknown>): void {
+  try {
+    sessionStorage.setItem(VISIT_PLANS_KEY, JSON.stringify(plans));
+  } catch {
+    // Without room for it, the plan is there until the player leaves the page.
+  }
+}
+
+/**
+ * The game plan of a deck that can't have one itself, as it comes from a feed or is gone. It ends with the browser's
+ * tab. Undefined when none was kept, null when there is none in what was.
+ */
+export function loadVisitPlan(deckName: string): GamePlan | null | undefined {
+  const plans = visitPlans();
+  return Object.hasOwn(plans, deckName) ? readGamePlan(plans[deckName]) : undefined;
+}
+
+export function keepPlanForVisit(deckName: string, plan: GamePlan): void {
+  saveVisitPlans({ ...visitPlans(), [deckName]: plan });
+}
+
+/** Give the plan that was kept for the visit to `owners`, saved decks that can have one from now on. */
+export function moveVisitPlan(txn: SavedDeckTxn, deckName: string, owners: Iterable<string>): void {
+  const plan = loadVisitPlan(deckName);
+  if (!plan) return;
+  for (const owner of owners) saveSavedDeckPlan(txn, owner, plan);
+  const { [deckName]: _moved, ...others } = visitPlans();
+  saveVisitPlans(others);
+}
+
+/**
+ * The deck in `data` with the game plan that `stored` has. The plan is changed on the Bot Testing page only, so a
+ * copy of it that a deck builder has in hand is never newer.
+ */
+function withStoredPlan(data: string, stored: string | null): string {
+  try {
+    const { gamePlan: own, ...deck } = JSON.parse(data) as Record<string, unknown>;
+    const { gamePlan } = JSON.parse(stored ?? "null") as Record<string, unknown>;
+    if (JSON.stringify(own) === JSON.stringify(gamePlan)) return data;
+    return JSON.stringify({ ...deck, gamePlan });
+  } catch {
+    // Nothing is stored that could have one.
+    return data;
+  }
 }
 
 /** Load the currently active deck from localStorage. */

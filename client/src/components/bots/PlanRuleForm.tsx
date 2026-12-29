@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import type { PlanChoices } from "../../services/botRuns";
 import type { PlanRule, Until, Wanted } from "../../services/gamePlan";
 import { menuButtonClass } from "../menu/buttonStyles";
-import { IntegerField } from "../ui/IntegerField";
 import { MenuSelect } from "../ui/MenuSelect";
 import { RULE_KINDS, wantedText } from "./planText";
 
@@ -15,9 +14,9 @@ export type ChoicesState =
 
 const UNTILS = ["ItWins", "XIsAtLeast", "Creatures", "Turn"] as const satisfies readonly Until["type"][];
 
-/** What the numbers of a rule begin with. */
-const FIRST_NUMBERS = { x: 10, count: 5, turn: 8, life: 10 };
-type Numbers = typeof FIRST_NUMBERS;
+/** What the numbers of a rule begin with, as the text of their fields. */
+const FIRST_NUMBERS = { x: "10", count: "5", turn: "8", life: "10" };
+type NumberName = keyof typeof FIRST_NUMBERS;
 /** More creatures, mana or life than this isn't a plan any more. */
 const LARGEST_NUMBER = 999;
 
@@ -38,6 +37,7 @@ export function PlanRuleForm({ choices, turnLimit, onReadAgain, onAdd, onCancel 
   const { t } = useTranslation("game");
   const titleId = useId();
   const wantedId = useId();
+  const rangeId = useId();
   const form = useRef<HTMLFormElement>(null);
   const [kind, setKind] = useState<PlanRule["type"] | null>(null);
   const [card, setCard] = useState<string | null>(null);
@@ -48,12 +48,19 @@ export function PlanRuleForm({ choices, turnLimit, onReadAgain, onAdd, onCancel 
   // The button that led here is gone.
   useEffect(() => form.current?.querySelector("button")?.focus(), []);
 
-  const untilOf = (): Until => {
+  const largest = (name: NumberName) => (name === "turn" ? turnLimit : LARGEST_NUMBER);
+  /** The number in a field, or null when it isn't allowed. The text stays as it was typed, and no rule comes of it. */
+  const read = (name: NumberName): number | null => {
+    const number = numbers[name].trim() === "" ? NaN : Number(numbers[name]);
+    return Number.isInteger(number) && number >= 1 && number <= largest(name) ? number : null;
+  };
+  const untilOf = (): Until | null => {
+    const [x, count, turn] = [read("x"), read("count"), read("turn")];
     switch (until) {
       case "ItWins": return { type: until };
-      case "XIsAtLeast": return { type: until, x: numbers.x };
-      case "Creatures": return { type: until, count: numbers.count };
-      case "Turn": return { type: until, turn: numbers.turn };
+      case "XIsAtLeast": return x === null ? null : { type: until, x };
+      case "Creatures": return count === null ? null : { type: until, count };
+      case "Turn": return turn === null ? null : { type: until, turn };
     }
   };
   /** The rule as far as it is chosen, or null while something is missing. */
@@ -62,23 +69,39 @@ export function PlanRuleForm({ choices, turnLimit, onReadAgain, onAdd, onCancel 
     if (kind === "FindFirst") return wanted.length > 0 ? { type: kind, wanted } : null;
     if (card === null) return null;
     switch (kind) {
-      case "SaveUntil": return { type: kind, card, until: untilOf() };
-      case "StopAtLife": return { type: kind, card, life: numbers.life };
+      case "SaveUntil": {
+        const then = untilOf();
+        return then && { type: kind, card, until: then };
+      }
+      case "StopAtLife": {
+        const life = read("life");
+        return life === null ? null : { type: kind, card, life };
+      }
       default: return { type: kind, card };
     }
   };
   const rule = ruleOf();
 
-  const number = (name: keyof Numbers, label: string, max = LARGEST_NUMBER) => (
-    <label className="flex items-center justify-between gap-2 text-xs text-slate-400">
-      {label}
-      <IntegerField
-        value={numbers[name]} min={1} max={max}
-        onCommit={(value) => setNumbers((before) => ({ ...before, [name]: value }))}
-        className={`w-16 text-right ${FIELD_CLASS}`}
-      />
-    </label>
-  );
+  const number = (name: NumberName, label: string) => {
+    const isWrong = read(name) === null;
+    return (
+      <div className="flex flex-col gap-1">
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-400">
+          {label}
+          <input
+            type="number" min={1} max={largest(name)} value={numbers[name]}
+            aria-invalid={isWrong} aria-describedby={isWrong ? rangeId : undefined}
+            onChange={(event) => {
+              const { value } = event.currentTarget;
+              setNumbers((before) => ({ ...before, [name]: value }));
+            }}
+            className={`w-16 text-right ${FIELD_CLASS}`}
+          />
+        </label>
+        {isWrong && <p id={rangeId} className="text-xs leading-5 text-amber-200">{t("bots.setup.gamesRange", { max: largest(name) })}</p>}
+      </div>
+    );
+  };
 
   return (
     <form
@@ -182,7 +205,7 @@ export function PlanRuleForm({ choices, turnLimit, onReadAgain, onAdd, onCancel 
           />
           {until === "XIsAtLeast" && number("x", t("bots.plan.form.x"))}
           {until === "Creatures" && number("count", t("bots.plan.form.creatures"))}
-          {until === "Turn" && number("turn", t("bots.plan.form.turn"), turnLimit)}
+          {until === "Turn" && number("turn", t("bots.plan.form.turn"))}
         </>
       )}
       {kind === "StopAtLife" && number("life", t("bots.plan.form.life"))}

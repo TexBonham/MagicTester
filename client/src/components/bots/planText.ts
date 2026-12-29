@@ -45,13 +45,3 @@ export function ruleText(t: TFunction<"game">, rule: PlanRule): string {
   if (!isKnownRule(rule)) return kindText(t, rule);
   return t("bots.plan.words.withKind", { kind: kindText(t, rule), words: ruleWords(t, rule) });
 }
-
-/** The cards and the subtypes that the rule names. */
-export function namesIn(rule: PlanRule): { cards: string[]; subtypes: string[] } {
-  if (!isKnownRule(rule)) return { cards: [], subtypes: [] };
-  if (rule.type !== "FindFirst") return { cards: [rule.card], subtypes: [] };
-  return {
-    cards: rule.wanted.flatMap((wanted) => (wanted.type === "Card" ? [wanted.name] : [])),
-    subtypes: rule.wanted.flatMap((wanted) => (wanted.type === "NewOfType" ? [wanted.subtype] : [])),
-  };
-}

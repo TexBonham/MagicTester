@@ -1925,7 +1925,7 @@
       "withoutInList": "sans {{events}}",
       "withPlan": "Avec le plan de jeu",
       "withPlanInList": "avec le plan de jeu",
-      "withoutPlan": "Sans lui",
+      "withoutPlan": "Sans le plan de jeu",
       "withoutPlanInList": "sans plan de jeu"
     },
     "ways": {
@@ -2115,6 +2115,8 @@
     "plan": {
       "title": "Plan de jeu",
       "newerDownload": "Vous voulez dire au bot comment ce deck gagne ? Un téléchargement plus récent le permet.",
+      "leftOut": "Cette version ne connaît pas les plans de jeu, un test laisse donc de côté le plan de ce deck. Un téléchargement plus récent peut le suivre.",
+      "startedWithout": "Ce test est joué sans le plan de jeu : une version plus ancienne du programme l'a lancé.",
       "none": "Dites au bot comment ce deck gagne.",
       "rules": "Règles du plan de jeu",
       "add": "Ajouter une règle",
@@ -2211,7 +2213,7 @@
       "kept": {
         "feedDeck": "Ce deck est mis à jour par une liste de decks, son plan ne peut donc pas être enregistré avec lui. Il est conservé jusqu'à la fermeture de cet onglet.",
         "noDeck": "Ce deck n'est plus enregistré. Son plan est conservé jusqu'à la fermeture de cet onglet.",
-        "notSaved": "Le dernier changement n'a pas pu être enregistré avec le deck. Il est conservé jusqu'à ce que vous quittiez cette page."
+        "notSaved": "Le dernier changement n'a pas pu être enregistré avec le deck. Il est conservé jusqu'à ce que vous ouvriez un test ou quittiez cette page."
       },
       "suggestFailed": "Il n'y a pas de suggestion. Réessayez."
     }

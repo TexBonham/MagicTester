@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PlanKeeping } from "../../../hooks/useGamePlan";
@@ -13,6 +13,7 @@ afterEach(cleanup);
 const CHOICES: PlanChoices = {
   cards: ["Fireball", "Goblin Guide", "Greed", "Krenko, Mob Boss", "Trumpet Blast"],
   subtypes: ["Elf", "Goblin"],
+  missing: [],
 };
 const FIND: PlanRule = { type: "FindFirst", wanted: [{ type: "Card", name: "Krenko, Mob Boss" }, { type: "NewOfType", subtype: "Goblin" }] };
 const BLAST: PlanRule = { type: "SaveUntil", card: "Trumpet Blast", until: { type: "ItWins" } };
@@ -21,7 +22,7 @@ const GREED: PlanRule = { type: "StopAtLife", card: "Greed", life: 10 };
 interface Shown {
   rules?: PlanRule[];
   keeping?: PlanKeeping;
-  loadChoices?: () => Promise<PlanChoices>;
+  loadChoices?: (rules: PlanRule[]) => Promise<PlanChoices>;
   suggest?: () => Promise<SuggestionOutcome>;
 }
 
@@ -32,9 +33,10 @@ function show({ rules = [], keeping = "withDeck", loadChoices = async () => CHOI
   function Page() {
     const [plan, setPlan] = useState<GamePlan>({ rules });
     const [use, setUse] = useState<PlanUse>("with");
+    const gamePlan = useMemo(() => ({ deckName: "Red deck", plan, keeping }), [plan]);
     return (
       <GamePlanEditor
-        gamePlan={{ deckName: "Red deck", plan, keeping }}
+        gamePlan={gamePlan}
         use={use}
         turnLimit={20}
         answers
@@ -92,11 +94,24 @@ describe("GamePlanEditor — the rules in words", () => {
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
-  it("names what isn't in the deck, once the program has said what is", async () => {
-    show({ rules: [GREED, { type: "FindFirst", wanted: [{ type: "Card", name: "Shivan Dragon" }, { type: "Card", name: "Krenko, Mob Boss" }, { type: "NewOfType", subtype: "Zombie" }] }] });
+  // The program says what is missing; the page finds nothing out by itself.
+  it("names what the program doesn't find in the deck, and asks again after each change", async () => {
+    const dragon: PlanRule = { type: "PlayEarly", card: "Shivan Dragon" };
+    const unknown = { type: "PlayLate", card: "Fireball" } as unknown as PlanRule;
+    const loadChoices = vi.fn(async (rules: PlanRule[]) => ({
+      ...CHOICES, missing: rules.map((rule) => (rule === dragon ? ["Shivan Dragon", "Zombie"] : [])),
+    }));
+    show({ rules: [unknown, GREED, dragon], loadChoices });
+    const note = "Not in this deck: Shivan Dragon, Zombie. The bot skips it.";
 
-    expect(await screen.findByText("Not in this deck: Shivan Dragon, Zombie. The bot skips it.")).toBeInTheDocument();
-    expect(rows()[0]).toBe("Stop at lifeGreed, at 10 life");
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    expect(rows()[2]).toBe(`Play earlyShivan Dragon${note}`);
+    expect(loadChoices).toHaveBeenLastCalledWith([GREED, dragon]);
+
+    await userEvent.click(button(/^Move up: Play early/));
+    expect(rows()[1]).toBe(`Play earlyShivan Dragon${note}`);
+    await waitFor(() => expect(loadChoices).toHaveBeenLastCalledWith([dragon, GREED]));
+    expect(loadChoices).toHaveBeenCalledTimes(2);
   });
 
   it("asks the program nothing for a deck without a plan", async () => {
@@ -220,6 +235,28 @@ describe("GamePlanEditor — a new rule", () => {
     await add("Save until");
     await choose("Until when", "My turn");
     expect(screen.getByRole("spinbutton", { name: "My turn" })).toHaveAttribute("max", "20");
+  });
+
+  it("takes no number that isn't allowed for another one", async () => {
+    const { changes } = show();
+    await add("Save until");
+    await choose("Card", "Trumpet Blast");
+    await choose("Until when", "My turn");
+    const turn = screen.getByRole("spinbutton", { name: "My turn" });
+    for (const wrong of ["25", "0", "1.5"]) {
+      await userEvent.clear(turn);
+      await userEvent.type(turn, wrong);
+      expect(turn).toBeInvalid();
+      expect(turn).toHaveAccessibleDescription("From 1 to 20.");
+      await userEvent.click(button("Add"));
+      await userEvent.type(turn, "{Enter}");
+      expect(changes).toEqual([]);
+    }
+    await userEvent.clear(turn);
+    await userEvent.type(turn, "12");
+    expect(turn).toBeValid();
+    await done();
+    expect(changes.at(-1)?.rules).toEqual([{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Turn", turn: 12 } }]);
   });
 
   it("stops at a life total", async () => {

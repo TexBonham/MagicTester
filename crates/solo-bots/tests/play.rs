@@ -29,6 +29,7 @@ use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
 use engine::types::zones::Zone;
 use phase_ai::auto_play::AiActionResult;
+use phase_ai::game_plan::{GamePlan, PlanRule, Wanted};
 use solo_bots::plan::PlanChoices;
 use solo_bots::play::{GameTable, ACTION_CAP};
 use solo_bots::report::{
@@ -606,8 +607,33 @@ fn a_plan_is_chosen_from_the_cards_of_the_deck() {
         companion: names(&["Serra Angel"]),
         ..Default::default()
     };
+    let find = |wanted: Vec<Wanted>| PlanRule::FindFirst { wanted };
+    let card = |name: &str| Wanted::Card {
+        name: name.to_string(),
+    };
+    let new_of_type = |subtype: &str| Wanted::NewOfType {
+        subtype: subtype.to_string(),
+    };
+    let plan = GamePlan {
+        rules: vec![
+            // By the name of its back face no rule would ever meet it.
+            find(vec![card("Boulderloft Pathway"), card(HOUND)]),
+            find(vec![
+                new_of_type("Shrine"),
+                card("Greed"),
+                new_of_type("Dog"),
+            ]),
+            PlanRule::PlayEarly {
+                card: "Serra Angel".to_string(),
+            },
+            PlanRule::StopAtLife {
+                card: "Greed".to_string(),
+                life: 10,
+            },
+        ],
+    };
     assert_eq!(
-        cards().table.plan_choices(&player),
+        cards().table.plan_choices(&player, &plan),
         PlanChoices {
             cards: names(&[
                 "Branchloft Pathway",
@@ -617,6 +643,12 @@ fn a_plan_is_chosen_from_the_cards_of_the_deck() {
                 "Serra Angel",
             ]),
             subtypes: names(&["Angel", "Dog", "Plains"]),
+            missing: vec![
+                names(&["Boulderloft Pathway"]),
+                names(&["Greed", "Shrine"]),
+                names(&[]),
+                names(&["Greed"]),
+            ],
         }
     );
     let list = names(&[

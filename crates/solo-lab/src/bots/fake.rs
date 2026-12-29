@@ -43,11 +43,12 @@ impl<F: Fn(u32, &AtomicBool) -> Option<GameRecord> + Send + Sync> PlayGames for 
         }
     }
 
-    fn plan_choices(&self, deck: &PlayerDeckList) -> PlanChoices {
+    fn plan_choices(&self, deck: &PlayerDeckList, plan: &GamePlan) -> PlanChoices {
         let cards: BTreeSet<&String> = deck.commander.iter().chain(&deck.main_deck).collect();
         PlanChoices {
             cards: cards.into_iter().cloned().collect(),
             subtypes: vec!["Goblin".to_owned()],
+            missing: vec![Vec::new(); plan.rules.len()],
         }
     }
 

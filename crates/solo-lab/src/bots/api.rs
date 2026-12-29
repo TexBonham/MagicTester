@@ -93,7 +93,7 @@ async fn suggest_plan(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
 
 async fn plan_choices(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
     aside(bots, move |bots| {
-        bots.plan_choices(understood(&body)?).map(Json)
+        bots.plan_choices(&understood(&body)?).map(Json)
     })
     .await
 }
@@ -428,13 +428,22 @@ mod tests {
             suggested.json(),
             json!({ "rules": [{ "type": "PlayEarly", "card": "Krenko, Mob Boss" }] })
         );
+        let question = json!({ "deck_list": deck(), "plan": suggested.json() });
         let choices = site
-            .change(Method::POST, "/solo/bots/plan/choices", deck().to_string())
+            .change(
+                Method::POST,
+                "/solo/bots/plan/choices",
+                question.to_string(),
+            )
             .await;
         assert_eq!(choices.status, StatusCode::OK);
         assert_eq!(
             choices.json(),
-            json!({ "cards": ["Krenko, Mob Boss", "Mountain"], "subtypes": ["Goblin"] })
+            json!({
+                "cards": ["Krenko, Mob Boss", "Mountain"],
+                "subtypes": ["Goblin"],
+                "missing": [[]],
+            })
         );
         assert_eq!(site.fake.loaded(), 1);
     }

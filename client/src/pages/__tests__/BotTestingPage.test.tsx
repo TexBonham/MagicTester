@@ -116,8 +116,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", lab.fetch);
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // What the page was still about to ask goes to the faked program, not to the network.
+  await vi.advanceTimersByTimeAsync(200);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -258,6 +260,8 @@ describe("BotTestingPage — the game plan", () => {
   const EARLY: PlanRule = { type: "PlayEarly", card: "Krenko, Mob Boss" };
   const PLAN: GamePlan = { rules: [EARLY, { type: "FindFirst", wanted: [{ type: "NewOfType", subtype: "Goblin" }] }] };
   const planned = (plan: GamePlan = PLAN) => saveDeck("Goblins", [{ name: "Mountain", count: 99 }], plan);
+  const NEWER = "Want to tell the bot how this deck wins? A newer download can do that.";
+  const LEFT_OUT = "This version doesn't know game plans, so a run leaves the plan of this deck out. A newer download can follow it.";
   const box = () => screen.getByRole("region", { name: "Game plan" });
   const press = (name: string | RegExp) => user.click(within(box()).getByRole("button", { name }));
 
@@ -329,6 +333,53 @@ describe("BotTestingPage — the game plan", () => {
     expect(box()).toHaveTextContent("2 rules suggested.");
   });
 
+  it("leaves alone what the player sets while the program still thinks about a suggestion", async () => {
+    planned();
+    lab.suggestion = { rules: [EARLY] };
+    let answer = () => {};
+    lab.thinking = new Promise((resolve) => { answer = resolve; });
+    await openPage();
+    await press("Suggest a plan");
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace" }));
+
+    const games = screen.getByRole("spinbutton", { name: "Games" });
+    await user.clear(games);
+    await user.type(games, "20");
+    await user.click(screen.getByRole("radio", { name: "3" }));
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    answer();
+    await waitFor(() => expect(box()).toHaveTextContent("1 rule suggested."));
+
+    expect(games).toHaveValue(20);
+    expect(screen.getByRole("radio", { name: "Without it" })).toBeChecked();
+    await startRun();
+    expect(lab.starts[0]).toMatchObject({ games: 20 });
+    expect(lab.starts[0].deck_list.ai_decks).toHaveLength(2);
+    expect(lab.starts[0]).not.toHaveProperty("plan");
+  });
+
+  it("is chosen again with another deck, and with the first rules of a deck", async () => {
+    planned();
+    saveDeck("Elves", [{ name: "Forest", count: 99 }], { rules: [EARLY] });
+    lab.suggestion = { rules: [EARLY] };
+    await openPage();
+    const withPlan = () => screen.getByRole("radio", { name: "With the game plan" });
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    // The deck list names the chosen deck again whenever it is shown.
+    act(() => deckPicker.props?.onSelectDeck?.("Goblins"));
+    expect(withPlan()).not.toBeChecked();
+    act(() => deckPicker.props?.onSelectDeck?.("Elves"));
+    expect(withPlan()).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    await press(/^Remove: Play early/);
+    expect(screen.queryByRole("radio", { name: "Without it" })).toBeNull();
+    await press("Suggest a plan");
+    await waitFor(() => expect(withPlan()).toBeChecked());
+    await startRun();
+    expect(lab.starts[0]).toMatchObject({ deck_name: "Elves", plan: { rules: [EARLY] } });
+  });
+
   it("says in the box why there is no suggestion", async () => {
     lab.planRefusal = { status: 400, body: { type: "NotACommanderDeck", reason: "60 cards" } };
     await openPage();
@@ -354,12 +405,33 @@ describe("BotTestingPage — the game plan", () => {
     lab.lab = { ...lab.lab, plans: undefined };
     await openPage();
     expect(screen.queryByRole("region", { name: "Game plan" })).toBeNull();
-    expect(screen.getByText("Want to tell the bot how this deck wins? A newer download can do that.")).toBeInTheDocument();
+    expect(screen.getByText(LEFT_OUT)).toBeInTheDocument();
+    expect(screen.queryByText(NEWER)).toBeNull();
     await startRun();
 
     expect(lab.starts[0]).not.toHaveProperty("plan");
     expect(lab.asked).toEqual([]);
     expect(loadSavedDeckPlan("Goblins")).toEqual(PLAN);
+  });
+
+  it("is only offered by a newer download, where a deck has none", async () => {
+    lab.lab = { ...lab.lab, plans: undefined };
+    await openPage();
+    expect(screen.getByText(NEWER)).toBeInTheDocument();
+    expect(screen.queryByText(LEFT_OUT)).toBeNull();
+  });
+
+  it("says so when an older program was started beside the open page and has left the plan out", async () => {
+    planned();
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    lab.lab = { ...lab.lab, plans: undefined };
+    await startRun();
+
+    expect(lab.starts[0].plan).toEqual(PLAN);
+    expect(await screen.findByText(/^This run is played without the game plan/)).toBeInTheDocument();
+    expect(await screen.findByText(LEFT_OUT)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Game plan" })).toBeNull();
   });
 
   it("isn't sent with a rule that this version can't read", async () => {
@@ -406,7 +478,7 @@ describe("BotTestingPage — the game plan", () => {
 
     expect(await screen.findByRole("group", { name: "What the game plan brings" })).toHaveTextContent("1.3 turns sooner");
     const key = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
-    expect(key.map((run) => run.textContent)).toEqual([expect.stringMatching(/^Without it/), expect.stringMatching(/^With the game plan/)]);
+    expect(key.map((run) => run.textContent)).toEqual([expect.stringMatching(/^Without the game plan/), expect.stringMatching(/^With the game plan/)]);
   });
 });
 

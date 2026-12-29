@@ -5,6 +5,7 @@ import {
   askBotLab,
   deleteRun,
   isGoing,
+  isPlanLeftOut,
   isUnreadable,
   listRuns,
   startRun,
@@ -142,6 +143,11 @@ export function useBotRuns(): BotRuns {
       const outcome = await change(() => startRun(settings));
       if (outcome.type === "Started") {
         dispatch({ type: "RunChanged", run: outcome.run });
+        if (isPlanLeftOut(settings, outcome.run)) {
+          // Another program than the page thought: an older one, started while the page was in sight.
+          lab.current = null;
+          void ask();
+        }
       } else {
         // The refused run is gone from the list, and there may be one from elsewhere that this page doesn't know yet.
         void ask();

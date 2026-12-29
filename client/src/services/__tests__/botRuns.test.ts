@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeBotLab, UNREADABLE, runComparison, runHeader } from "../../test/helpers/fakeBotLab";
+import type { GamePlan } from "../gamePlan";
 import {
   NoAnswerError,
   askBotLab,
@@ -294,17 +295,19 @@ describe("a game plan for a deck", () => {
   });
 
   it("names what the program finds in the deck", async () => {
-    lab.choices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin"] };
-    expect(await loadPlanChoices(deck)).toEqual(lab.choices);
+    lab.choices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin"], missing: [["Shivan Dragon"]] };
+    const plan: GamePlan = { rules: [{ type: "PlayEarly", card: "Shivan Dragon" }] };
+    expect(await loadPlanChoices(deck, plan)).toEqual(lab.choices);
+    expect([lab.asked, lab.askedPlans]).toEqual([[deck], [plan]]);
     lab.planRefusal = { status: 503, body: { type: "NoCardData", reason: "no file" } };
-    await expect(loadPlanChoices(deck)).rejects.toThrow("503");
+    await expect(loadPlanChoices(deck, plan)).rejects.toThrow("503");
   });
 
   // An address is kept in the browser's history, and a request's address in many a log.
   it("is never in an address", async () => {
     lab.suggestion = { rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] };
     await suggestPlan(deck);
-    await loadPlanChoices(deck);
+    await loadPlanChoices(deck, lab.suggestion);
     await startRun({ ...SETTINGS, plan: lab.suggestion });
     expect(lab.requests).toEqual(["POST /solo/bots/plan", "POST /solo/bots/plan/choices", "POST /solo/bots/runs"]);
     expect(lab.starts[0].plan).toEqual(lab.suggestion);

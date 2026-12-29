@@ -376,11 +376,13 @@ export async function startRun(settings: RunSettings): Promise<StartOutcome> {
   return { type: "Refused", reason };
 }
 
-/** What the rules of a plan for a deck can name, as the program finds it in the deck. */
+/** What the rules of a plan for a deck can name, as the program finds it in the deck, and what they name in vain. */
 export interface PlanChoices {
   /** Each card once, by the name that a rule has to use. */
   cards: string[];
   subtypes: string[];
+  /** For each rule that was asked about, in their order, what it names and the deck hasn't. The bot skips that. */
+  missing: string[][];
 }
 
 export type PlanSuggestion =
@@ -397,8 +399,13 @@ export async function suggestPlan(deckList: DeckListPayload): Promise<PlanSugges
   return { type: "Refused", reason };
 }
 
-export async function loadPlanChoices(deckList: DeckListPayload): Promise<PlanChoices> {
-  return read(await ask("/plan/choices", { method: "POST", body: deckList, limitMs: START_MS }));
+export async function loadPlanChoices(deckList: DeckListPayload, plan: GamePlan): Promise<PlanChoices> {
+  return read(await ask("/plan/choices", { method: "POST", body: { deck_list: deckList, plan }, limitMs: START_MS }));
+}
+
+/** Whether the program plays the run without the game plan that it was given, because it doesn't know any. */
+export function isPlanLeftOut({ plan }: RunSettings, run: RunHeader): boolean {
+  return Boolean(plan?.rules.length) && !run.plan_rules;
 }
 
 /** The run with its results so far, also while it goes on; null when there is no such run. */

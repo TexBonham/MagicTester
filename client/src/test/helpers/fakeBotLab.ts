@@ -127,11 +127,14 @@ export class FakeBotLab {
   refusal: { status: number; body: unknown } | null = null;
   /** What the program suggests for every deck, and finds in it. */
   suggestion: GamePlan = { rules: [] };
-  choices: PlanChoices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin", "Warrior"] };
+  choices: PlanChoices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin", "Warrior"], missing: [] };
   /** Answers every question about a plan in place of these. */
   planRefusal: { status: number; body: unknown } | null = null;
-  /** The deck list of every question about a plan. */
+  /** The suggestion waits for this, as the real one does while all cards are read. */
+  thinking: Promise<void> | null = null;
+  /** The deck list of every question about a plan, and the plans that it was asked about. */
   readonly asked: RunSettings["deck_list"][] = [];
+  readonly askedPlans: GamePlan[] = [];
   /** Every request as "GET /solo/bots/runs". */
   readonly requests: string[] = [];
   /** The settings of every start that was asked for. */
@@ -179,7 +182,14 @@ export class FakeBotLab {
     if (path === "") return json(this.lab);
     if (path === "/runs") return method === "POST" ? this.start(String(init.body)) : json(this.runs);
     if (path === "/plan" || path === "/plan/choices") {
-      this.asked.push(JSON.parse(String(init.body)) as RunSettings["deck_list"]);
+      const body: unknown = JSON.parse(String(init.body));
+      if (path === "/plan") this.asked.push(body as RunSettings["deck_list"]);
+      else {
+        const { deck_list, plan } = body as Pick<RunSettings, "deck_list"> & { plan: GamePlan };
+        this.asked.push(deck_list);
+        this.askedPlans.push(plan);
+      }
+      if (path === "/plan") await this.thinking;
       if (this.planRefusal) return json(this.planRefusal.body, this.planRefusal.status);
       return json(path === "/plan" ? this.suggestion : this.choices);
     }
@@ -235,7 +245,8 @@ export class FakeBotLab {
       deck_name: settings.deck_name,
       opponents: 1 + settings.deck_list.ai_decks.length,
       events: settings.deck_list.scheduled_events ?? [],
-      plan_rules: settings.plan?.rules.length ?? 0,
+      // One from before there were plans plays without them and says nothing.
+      ...(this.lab.plans && { plan_rules: settings.plan?.rules.length ?? 0 }),
       games: settings.games,
       finished: 0,
       state: "LoadingCards",
