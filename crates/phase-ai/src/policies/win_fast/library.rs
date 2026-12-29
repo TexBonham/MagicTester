@@ -30,9 +30,6 @@ pub(in crate::policies) const CARDS_TO_KEEP: usize = 5;
 const SHORT_LIBRARY: usize = 40;
 /// A move so far behind the best one is practically never made.
 const NO_RIVAL: f64 = 1.0;
-/// So many moves are played out for one decision. If all of them draw too much, the others
-/// most likely do as well, and each takes its time on a board that sets off so much.
-const MOST_PLAYED_OUT: usize = 8;
 
 /// Whether the library is short and a permanent of the bot takes cards from it whenever the
 /// bot does something ("whenever a land you control enters, draw a card"). Then each move
@@ -76,7 +73,6 @@ pub(super) fn spare_the_library(
         return;
     }
     let mut looked_at = vec![false; scored.len()];
-    let mut played_out = 0;
     loop {
         let best = scored
             .iter()
@@ -87,49 +83,33 @@ pub(super) fn spare_the_library(
             return;
         };
         looked_at[at] = true;
-        if !can_set_something_off(&scored[at].0) {
-            continue;
-        }
-        if played_out == MOST_PLAYED_OUT || draws_too_much(state, player, &scored[at].0) {
+        if draws_too_much(state, player, &scored[at].0) {
             scored[at].1 = f64::NEG_INFINITY;
         }
-        played_out = (played_out + 1).min(MOST_PLAYED_OUT);
     }
 }
 
-fn can_set_something_off(action: &GameAction) -> bool {
-    matches!(
+fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> bool {
+    let sets_something_off = matches!(
         action,
         GameAction::PlayLand { .. } | GameAction::ActivateAbility { .. }
-    ) || is_cast_family_action(action)
-}
-
-fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> bool {
+    ) || is_cast_family_action(action);
+    if !sets_something_off {
+        return false;
+    }
     let library = |state: &GameState| state.players[usize::from(player.0)].library.len();
     let is_out = |state: &GameState| state.players[usize::from(player.0)].is_eliminated;
-    // The more a move sets off, the less certain it is how many cards it takes in the end.
-    let runs_dry = |after: &GameState| {
-        let taken = library(state).saturating_sub(library(after));
-        taken > 0 && library(after) < CARDS_TO_KEEP + taken / 2
-    };
+    let runs_dry =
+        |after: &GameState| library(after) < CARDS_TO_KEEP && library(after) < library(state);
     let answer = |now: &GameState| answer_of_the_bot(now, player);
-    // With an empty library the next draw is what matters.
-    let is_enough = |now: &GameState| is_out(now) || library(now) == 0 && library(state) > 0;
-    let after = play_out(state, player, action, answer, is_enough);
-    tracing::debug!(
-        target: "phase_ai::decision_trace",
-        ?action,
-        library = library(state),
-        after = ?after.as_ref().map(library),
-        "a move is played out"
-    );
-    match after {
-        Ok(after) => match after.waiting_for {
+    let is_enough = |now: &GameState| is_out(now) || library(now) == 0;
+    match play_out(state, player, action, answer, is_enough) {
+        Some(after) => match after.waiting_for {
             WaitingFor::GameOver { winner } => winner != Some(player),
             _ => is_out(&after) || runs_dry(&after),
         },
         // Nobody knows, and there is little left to lose.
-        Err(_) => library(state) <= 2 * CARDS_TO_KEEP,
+        None => library(state) <= 2 * CARDS_TO_KEEP,
     }
 }
 
