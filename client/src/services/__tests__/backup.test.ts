@@ -18,6 +18,7 @@ import {
   FEED_DECK_ORIGINS_KEY,
   FEED_SUBSCRIPTIONS_KEY,
   getDeckMeta,
+  loadSavedDeckPlan,
   PREFERENCES_KEY,
   saveBuilderDeck,
   STORAGE_KEY_PREFIX,
@@ -45,6 +46,27 @@ it("round-trips a deck sleeve through save, rename, and backup", async () => {
   } finally {
     uninstallWebLocks();
   }
+});
+
+describe("backup — the game plan of a deck", () => {
+  const deckWith = (card: string) => JSON.stringify({
+    main: [{ name: "Mountain", count: 99 }], sideboard: [], gamePlan: { rules: [{ type: "PlayEarly", card }] },
+  });
+
+  it("goes with the deck, and a deck of the same name keeps its own when the backup is added", () => {
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Goblins`, deckWith("Krenko, Mob Boss"));
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Elves`, deckWith("Ezuri, Renegade Leader"));
+    const backup = buildBackup();
+
+    localStorage.clear();
+    localStorage.setItem(`${STORAGE_KEY_PREFIX}Goblins`, deckWith("Goblin Guide"));
+    applyBackup(testSavedDeckTxn, backup, "merge");
+    expect(loadSavedDeckPlan("Goblins")).toEqual({ rules: [{ type: "PlayEarly", card: "Goblin Guide" }] });
+    expect(loadSavedDeckPlan("Elves")).toEqual({ rules: [{ type: "PlayEarly", card: "Ezuri, Renegade Leader" }] });
+
+    applyBackup(testSavedDeckTxn, backup, "overwrite");
+    expect(loadSavedDeckPlan("Goblins")).toEqual({ rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] });
+  });
 });
 
 describe("backup — cloud projection", () => {

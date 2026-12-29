@@ -1,5 +1,6 @@
 import {
   clearDeckAutosaveMarker,
+  loadSavedDeckPlan,
   savedDeckUnchanged,
   STORAGE_KEY_PREFIX,
   writeSavedDeckData,
@@ -52,7 +53,9 @@ export function savePreconDeck(
     } else if (onExisting.expected && !savedDeckUnchanged(txn, onExisting.expected)) {
       return "kept-existing";
     }
-    writeSavedDeckData(txn, savedName, JSON.stringify(parsed));
+    // The cards are the ready-made deck's, the plan is the player's.
+    const gamePlan = loadSavedDeckPlan(savedName);
+    writeSavedDeckData(txn, savedName, JSON.stringify(gamePlan ? { ...parsed, gamePlan } : parsed));
     clearDeckAutosaveMarker(txn, savedName);
     return "saved";
   });

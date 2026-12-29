@@ -694,6 +694,7 @@ export function useDeckBuilder({
         sticker_sheets: projected.sticker_sheets ? [...projected.sticker_sheets] : undefined,
         signature_spell: projected.signature_spell ? [...projected.signature_spell] : undefined,
         companion: companionInDedicatedSlot,
+        gamePlan: projected.gamePlan,
       },
       identity,
       revision,
@@ -703,7 +704,8 @@ export function useDeckBuilder({
   }, [format, isCommander, onFormatChange, publishEditor]);
 
   const handleImport = useCallback((imported: ParsedDeck) => {
-    applyDeckToEditor(imported);
+    // A new card list for the open deck, which keeps its game plan.
+    applyDeckToEditor({ gamePlan: liveEditor.current.deck.gamePlan, ...imported });
     markDirty();
   }, [applyDeckToEditor, markDirty]);
 

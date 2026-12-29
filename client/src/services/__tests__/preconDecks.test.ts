@@ -2,8 +2,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { savePreconDeck } from "../preconDecks";
 import type { DeckEntry } from "../../hooks/useDecks";
-import { getDeckMeta, STORAGE_KEY_PREFIX, writeDraftAutosaveDeck } from "../../constants/storage";
-import { installFifoWebLocks, resetSavedDeckLibraryForTests, uninstallWebLocks } from "../../test/helpers/webLocks";
+import {
+  getDeckMeta,
+  loadSavedDeckPlan,
+  saveSavedDeckPlan,
+  STORAGE_KEY_PREFIX,
+  writeDraftAutosaveDeck,
+} from "../../constants/storage";
+import type { GamePlan } from "../gamePlan";
+import {
+  installFifoWebLocks,
+  resetSavedDeckLibraryForTests,
+  testSavedDeckTxn,
+  uninstallWebLocks,
+} from "../../test/helpers/webLocks";
 
 beforeEach(async () => {
   localStorage.clear();
@@ -31,5 +43,23 @@ describe("savePreconDeck", () => {
     expect(getDeckMeta(name)?.autosaveSlot).toBeUndefined();
     const persisted = JSON.parse(localStorage.getItem(STORAGE_KEY_PREFIX + name) ?? "{}");
     expect(persisted.main).toEqual([{ name: "Forest", count: 40 }]);
+  });
+
+  // The deck list saves a ready-made deck again with every click on it.
+  it("keeps the game plan of the deck whose cards it writes again", async () => {
+    const precon: DeckEntry = {
+      name: "Precon", code: "SET", type: "Commander Deck", coveragePct: 100,
+      mainBoard: [{ name: "Forest", count: 99 }],
+      sideBoard: [],
+      commander: [{ name: "Krenko, Mob Boss", count: 1 }],
+    };
+    const plan: GamePlan = { rules: [{ type: "SpareMana", card: "Krenko, Mob Boss" }] };
+    await savePreconDeck("Precon", precon, { type: "replace" });
+    expect(loadSavedDeckPlan("Precon")).toBeNull();
+    saveSavedDeckPlan(testSavedDeckTxn, "Precon", plan);
+
+    await savePreconDeck("Precon", precon, { type: "replace" });
+
+    expect(loadSavedDeckPlan("Precon")).toEqual(plan);
   });
 });

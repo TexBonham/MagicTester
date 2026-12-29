@@ -9,6 +9,7 @@ import {
 } from "../types/bracket";
 import type { FeedSubscription } from "../types/feed";
 import { isCommanderEntryArray, repairParsedDeck, type ParsedDeck } from "../services/deckParser";
+import { readGamePlan, type GamePlan } from "../services/gamePlan";
 import { projectSavedDeckSpecialSlots } from "../services/savedDeckProjection";
 import {
   savedDeckTxnGate,
@@ -103,6 +104,9 @@ export const SOLO_EVENTS_KEY = "phase-solo-events";
 
 /** localStorage key for the events on the Bot Testing page. */
 export const BOT_EVENTS_KEY = "phase-bot-events";
+
+/** sessionStorage key for the game plans of Bot Testing that no saved deck can keep. */
+export const VISIT_PLANS_KEY = "phase-visit-game-plans";
 
 /** localStorage key for the Zustand-persisted preferences store. */
 export const PREFERENCES_KEY = "phase-preferences";
@@ -737,6 +741,32 @@ export function saveSavedDeckComboDeclaration(
   } catch {
     // Corrupt JSON: leave it alone. The deck builder will overwrite on save.
   }
+}
+
+/** The data of a saved deck, or null when there is none that can be read. */
+function savedDeckFields(deckName: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY_PREFIX + deckName) ?? "null");
+    return typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> | null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read the game plan of a saved deck; null when it has none. */
+export function loadSavedDeckPlan(deckName: string): GamePlan | null {
+  return readGamePlan(savedDeckFields(deckName)?.gamePlan);
+}
+
+/** Write the game plan of a saved deck, or remove it when it is empty. False when there is no such deck to write to. */
+export function saveSavedDeckPlan(txn: SavedDeckTxn, deckName: string, plan: GamePlan): boolean {
+  void txn;
+  const deck = savedDeckFields(deckName);
+  if (!deck) return false;
+  if (plan.rules.length === 0) delete deck.gamePlan;
+  else deck.gamePlan = plan;
+  localStorage.setItem(STORAGE_KEY_PREFIX + deckName, JSON.stringify(deck));
+  return true;
 }
 
 /** Load the currently active deck from localStorage. */
