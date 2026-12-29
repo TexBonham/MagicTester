@@ -100,7 +100,7 @@ fn spell_x_manacost(object: &GameObject) -> Option<&ManaCost> {
 /// X-checked directly; `Composite`/`OneOf` search their sub-costs. Every other
 /// cost variant is fail-open (`None`) — a cost shape we do not model simply gets
 /// no gate rather than a spurious veto.
-fn activated_x_manacost(cost: &AbilityCost) -> Option<&ManaCost> {
+pub(super) fn activated_x_manacost(cost: &AbilityCost) -> Option<&ManaCost> {
     match cost {
         AbilityCost::Mana { cost } => mana_cost_has_x(cost).then_some(cost),
         AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {

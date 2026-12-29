@@ -9,6 +9,7 @@ use engine::types::player::PlayerId;
 use super::activation::arch_times_turn;
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use crate::config::Goal;
 use crate::deck_profile::DeckArchetype;
 use crate::features::DeckFeatures;
 use crate::zone_eval;
@@ -34,7 +35,11 @@ impl ManaEfficiencyPolicy {
         }
 
         if matches!(ctx.candidate.action, GameAction::PassPriority) {
-            let holdback = instant_speed_mana_needed(ctx.state, ctx.ai_player);
+            // Nobody does anything that such a seat would keep mana for.
+            let holdback = match ctx.config.goal {
+                Goal::BeatOpponents => instant_speed_mana_needed(ctx.state, ctx.ai_player),
+                Goal::WinFast => 0,
+            };
             let available = zone_eval::available_mana(ctx.state, ctx.ai_player) as usize;
             let wasteable = available.saturating_sub(holdback);
             let total = total_mana_sources(ctx.state, ctx.ai_player);

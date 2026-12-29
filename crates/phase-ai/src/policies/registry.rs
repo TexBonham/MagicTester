@@ -186,6 +186,8 @@ pub enum PolicyId {
     /// when nothing in reach can spend it in this window.
     RitualSink,
     RevealUntilNameChoice,
+    /// The habits of a seat that tests its own deck.
+    WinFast,
 }
 
 /// Coarse routing kind for a candidate decision. Each policy declares which
@@ -463,6 +465,7 @@ impl Default for PolicyRegistry {
             Box::new(super::pile_partition::PilePartitionPolicy),
             Box::new(super::ritual_sink::RitualSinkPolicy),
             Box::new(super::reveal_until_name_choice::RevealUntilNameChoicePolicy),
+            Box::new(super::win_fast::WinFastPolicy),
         ];
         Self::from_policies(policies)
     }
@@ -564,6 +567,9 @@ impl PolicyRegistry {
         for &idx in indices {
             let policy = &self.policies[idx];
             let policy_id = policy.id();
+            if super::win_fast::has_no_say(ctx.config.goal, policy_id) {
+                continue;
+            }
             let Some(activation) = policy.activation(session_features, ctx.state, ctx.ai_player)
             else {
                 continue;

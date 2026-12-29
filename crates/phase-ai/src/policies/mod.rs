@@ -80,6 +80,7 @@ mod tokens_wide;
 mod tribal_lord_priority;
 pub(crate) mod tutor;
 mod vehicle_deployment;
+pub(crate) mod win_fast;
 mod x_cast_gate;
 mod x_reference;
 mod x_value;

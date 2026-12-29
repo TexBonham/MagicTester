@@ -37,7 +37,7 @@ use crate::combat_ai::{
     choose_attackers_with_targets_with_profile_and_deadline_and_threat, choose_blocker_declaration,
     AttackTargetingContext, CombatLookahead,
 };
-use crate::config::{AiConfig, AiDifficulty, PlannerMode, ThreatAwareness};
+use crate::config::{AiConfig, AiDifficulty, Goal, PlannerMode, ThreatAwareness};
 use crate::context::AiContext;
 use crate::eval;
 use crate::features::DeckFeatures;
@@ -56,6 +56,7 @@ use crate::policies::effect_classify::{
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
 use crate::policies::tutor::score_search_choice_selection;
+use crate::policies::win_fast::put_in_order;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
@@ -1322,7 +1323,7 @@ fn activated_ability_definition(
         .and_then(|object| object.abilities.get(ability_index))
 }
 
-fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
+pub(crate) fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
     effect_interacts_with_stack(&ability.effect)
         || ability
             .sub_ability
@@ -1462,7 +1463,7 @@ fn large_board_main_phase_fast_action_from_actions(
     let mut sweep = PolicySweep::new(state, &decision);
     let candidates = gate_candidates_in_sweep(&mut sweep, candidates, ai_player, config, &context);
 
-    candidates
+    let mut scored: Vec<_> = candidates
         .into_iter()
         .filter(|candidate| {
             priority_action_is_allowed_by_loop_guards(state, ai_player, &candidate.candidate.action)
@@ -1492,6 +1493,17 @@ fn large_board_main_phase_fast_action_from_actions(
                 .rest;
             (candidate.action, baseline + tactical + penalty)
         })
+        .collect();
+    if config.goal == Goal::WinFast {
+        let features = session
+            .features
+            .get(&ai_player)
+            .cloned()
+            .unwrap_or_default();
+        put_in_order(state, ai_player, &features, &mut scored);
+    }
+    scored
+        .into_iter()
         .filter(|(_, score)| score.is_finite())
         .max_by(|(left_action, left_score), (right_action, right_score)| {
             left_score
@@ -4345,6 +4357,14 @@ fn score_candidates_core_for_root(
                 (candidate.candidate.action, score)
             })
             .collect();
+        if config.goal == Goal::WinFast {
+            let features = session
+                .features
+                .get(&ai_player)
+                .cloned()
+                .unwrap_or_default();
+            put_in_order(state, ai_player, &features, &mut out);
+        }
         out.sort_by(|a, b| a.0.cmp_stable(&b.0));
         out
     }

@@ -186,6 +186,26 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
     }
 }
 
+/// Whether the move turns a fetch land into one that can be tapped this turn.
+pub(super) fn fetches_an_untapped_land(state: &GameState, action: &GameAction) -> bool {
+    let GameAction::ActivateAbility {
+        source_id,
+        ability_index,
+        ..
+    } = action
+    else {
+        return false;
+    };
+    state
+        .objects
+        .get(source_id)
+        .filter(|source| source.card_types.core_types.contains(&CoreType::Land))
+        .and_then(|source| source.abilities.get(*ability_index))
+        .filter(|ability| cost_sacrifices_self(ability.cost.as_ref()))
+        .and_then(classify_land_fetch)
+        .is_some_and(|fetch| fetch.kind == LandFetchKind::EntersUntapped)
+}
+
 /// True if `cost` sacrifices the source permanent itself (CR 701.21) — the
 /// signature of a one-shot fetch land. Recurses into composite costs so it
 /// matches "{T}, Sacrifice ~" and "{1}, {T}, Sacrifice ~" alike.
