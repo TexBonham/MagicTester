@@ -405,8 +405,13 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // Sakashima / Sliver Gravemother class).
     // Reuse the engine's own legend-rule predicate (`engine::game::sba::legend_rule_exempt`)
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
+    let is_a_second_one =
+        ctx.config.goal == Goal::BeatOpponents || is_cast_family_action(&ctx.candidate.action);
     let legend_penalty = ctx
         .source_object()
+        // An ability of the one that is there brings no second one. The ordinary bots
+        // still charge it, until their quality check is run again.
+        .filter(|_| is_a_second_one)
         .filter(|source| source.card_types.supertypes.contains(&Supertype::Legendary))
         .and_then(|source| {
             ctx.state
@@ -466,6 +471,10 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         }
         None => (0.0, 0.0),
     };
+
+    if ctx.config.goal == Goal::WinFast && super::win_fast::has_a_part_worth_casting(ctx) {
+        return legend_penalty + copy_whiff_penalty;
+    }
 
     if !has_beneficial_creature_target && !has_harmful_creature_only_target && !has_harmful_bounce {
         return legend_penalty + etb_whiff_penalty + copy_whiff_penalty;

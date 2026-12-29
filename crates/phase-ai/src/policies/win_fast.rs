@@ -10,12 +10,15 @@
 //!   ([`put_in_order`]).
 //! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
 //!   answer, an X spell until X can be 1.
+//! * **What costs only the tap is used.** Each turn. An offer that brings something for
+//!   nothing is accepted, and a spell is cast for the part of it that does something.
 //! * **The deck doesn't kill its own player.** Draws leave a few cards in the library.
 
 use engine::game::casting::effective_spell_cost;
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
 use engine::game::mana_sources::unused_mana;
+use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
@@ -38,11 +41,13 @@ use super::context::{collect_resolved_abilities, PolicyContext};
 use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use super::strategy_helpers::is_own_main_phase;
 use super::x_cast_gate::activated_x_manacost;
 use crate::ability_chain::collect_chain_effects;
 use crate::answers::{answer_targets, AnswerTargets};
 use crate::cast_facts::{
-    cast_facts_for_object, effective_activated_ability, is_cast_family_action,
+    cast_facts_for_object, collect_definition_effects, effective_activated_ability,
+    is_cast_family_action,
 };
 use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
@@ -61,6 +66,10 @@ const MANA_MAKER_FIRST: f64 = 4.0;
 /// So many own turns a mana maker comes before everything else. It pays for itself in the
 /// turns after it, and there must be some.
 const MANA_MAKER_TURNS: u32 = 4;
+/// A card, or something like it, that costs nothing, or only the tap.
+const FOR_NOTHING: f64 = 1.5;
+/// A creature with that much power attacks before it is tapped for an ability.
+const POWER_TO_ATTACK_WITH: i32 = 3;
 /// What draws leave in the library, so that the deck lives through its next turns.
 pub(super) const CARDS_TO_KEEP: usize = 5;
 /// How far above passing a spell stays at least, whatever its place among the others is.
@@ -97,6 +106,7 @@ impl TacticalPolicy for WinFastPolicy {
             GameAction::CastSpell { object_id, .. } => cast_verdict(ctx, *object_id),
             GameAction::ActivateAbility { source_id, .. } => activation_verdict(ctx, *source_id),
             GameAction::DecideOptionalEffect { accept: true } => offer_verdict(ctx),
+            GameAction::ChooseBranch { index } => branch_verdict(ctx, *index),
             _ => PolicyVerdict::neutral(PolicyReason::new("win_fast_na")),
         }
     }
@@ -143,7 +153,10 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
 fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdict {
     let (state, player) = (ctx.state, ctx.ai_player);
     let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
-    let Some(ability) = ctx.effective_activated_ability() else {
+    let (Some(object), Some(ability)) = (
+        state.objects.get(&source),
+        ctx.effective_activated_ability(),
+    ) else {
         return na();
     };
     let costs = ability.cost_categories();
@@ -160,10 +173,27 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     if let Some(refused) = empties_the_library(state, player, taken) {
         return refused;
     }
+    if costs == [CostCategory::TapsSelf] && is_own_main_phase(ctx) {
+        if attacks_first(state, object) {
+            return PolicyVerdict::preference(
+                -FOR_NOTHING,
+                PolicyReason::new("win_fast_attacks_first"),
+            );
+        }
+        if collect_chain_effects(&ability)
+            .into_iter()
+            .any(|effect| brings_something(ctx, effect))
+        {
+            return PolicyVerdict::preference(
+                FOR_NOTHING,
+                PolicyReason::new("win_fast_costs_only_the_tap"),
+            );
+        }
+    }
     na()
 }
 
-/// "You may": not what empties the library.
+/// "You may": what brings something for nothing is accepted.
 fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
     let (state, player) = (ctx.state, ctx.ai_player);
     let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
@@ -178,7 +208,46 @@ fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
     if let Some(refused) = empties_the_library(state, player, taken) {
         return refused;
     }
+    let steps: Vec<&Effect> = collect_resolved_abilities(offer)
+        .into_iter()
+        .map(|step| &step.effect)
+        .collect();
+    if steps.iter().any(|effect| brings_something(ctx, effect))
+        && !steps.iter().any(|effect| takes_a_card(effect))
+    {
+        return PolicyVerdict::preference(
+            FOR_NOTHING,
+            PolicyReason::new("win_fast_offer_for_nothing"),
+        );
+    }
     na()
+}
+
+/// "Create a Food token or a Treasure token": the one that is mana for the next spell.
+fn branch_verdict(ctx: &PolicyContext<'_>, index: usize) -> PolicyVerdict {
+    let WaitingFor::ChooseOneOfBranch {
+        controller,
+        branches,
+        ..
+    } = &ctx.state.waiting_for
+    else {
+        return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
+    };
+    let makes_a_treasure = |effect: &Effect| {
+        matches!(effect, Effect::Token { types, owner: TargetFilter::Controller, .. }
+            if types.iter().any(|kind| kind == "Treasure"))
+    };
+    let is_mana = *controller == ctx.ai_player
+        && branches.get(index).is_some_and(|branch| {
+            collect_chain_effects(branch)
+                .into_iter()
+                .any(makes_a_treasure)
+        });
+    if is_mana {
+        PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_a_treasure"))
+    } else {
+        PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
+    }
 }
 
 // ---- Mana ----
@@ -464,6 +533,55 @@ fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
                 .is_none_or(|who| *who == ControllerRef::You),
             _ => false,
         }
+}
+
+/// Whether the spell has a part that brings the bot something, so that it is worth casting
+/// when another part finds nothing: one of the modes to choose from, or an instruction of
+/// what happens when the permanent enters.
+pub(super) fn has_a_part_worth_casting(ctx: &PolicyContext<'_>) -> bool {
+    if !is_cast_family_action(&ctx.candidate.action) {
+        return false;
+    }
+    let Some(facts) = ctx.cast_facts() else {
+        return false;
+    };
+    let modes = facts
+        .object
+        .modal
+        .is_some()
+        .then_some(&facts.primary_effects);
+    let on_entry = facts
+        .immediate_etb_triggers
+        .iter()
+        .filter_map(|trigger| trigger.execute.as_deref());
+    modes
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(on_entry)
+        .flat_map(collect_definition_effects)
+        .any(|effect| brings_something(ctx, effect))
+}
+
+/// Whether the effect asks for a card or a permanent of the bot.
+fn takes_a_card(effect: &Effect) -> bool {
+    match effect {
+        Effect::Sacrifice { .. } | Effect::Discard { .. } => true,
+        Effect::PayCost { cost, .. } => cost.categories().iter().any(|category| {
+            !matches!(
+                category,
+                CostCategory::ManaOnly | CostCategory::PaysLife | CostCategory::PaysEnergy
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Whether the permanent is a creature that is better used in the coming combat.
+fn attacks_first(state: &GameState, object: &GameObject) -> bool {
+    state.phase == Phase::PreCombatMain
+        && object.card_types.core_types.contains(&CoreType::Creature)
+        && object.power(Reader::Outside).unwrap_or(0) >= POWER_TO_ATTACK_WITH
 }
 
 // ---- Life as a price ----

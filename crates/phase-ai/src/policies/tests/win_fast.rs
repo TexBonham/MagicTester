@@ -6,6 +6,7 @@
 
 use engine::ai_support::candidate_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -142,6 +143,32 @@ fn an_ability_gets_the_mana_that_no_spell_in_hand_can_use() {
         let runner = begin(scenario, 6);
         let chance = chance(runner.state(), activates(land));
         assert!(chance > NEARLY_ALWAYS, "{hand:?}: {chance}");
+    }
+}
+
+/// What X can be isn't known before the cost is paid, so the ability must not read as empty.
+#[test]
+fn mana_that_nothing_else_uses_goes_into_an_ability_with_x() {
+    for token_land in [false, true] {
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        let engine = scenario
+            .add_enchantment_from_oracle(
+                P0,
+                "Charge Engine",
+                "{X}: Put X charge counters on this enchantment.",
+            )
+            .id();
+        let land = token_land.then(|| {
+            scenario
+                .add_land_from_oracle(P0, "Token Land", TOKEN_LAND)
+                .id()
+        });
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(engine)), "reach guard");
+        // An ability with a price of its own comes first, X takes the rest.
+        let first = land.unwrap_or(engine);
+        let chance = chance(runner.state(), activates(first));
+        assert!(chance > NEARLY_ALWAYS, "{token_land}: {chance}");
     }
 }
 
@@ -360,6 +387,49 @@ fn a_land_that_fetches_a_tapped_one_is_used_at_once_but_after_the_spells() {
     }
 }
 
+#[test]
+fn a_fetch_land_and_a_free_draw_come_before_the_spells() {
+    type Helps = fn(&mut GameScenario) -> ObjectId;
+    let helps: [(&str, Helps); 2] = [
+        ("a fetch land", |scenario| {
+            scenario
+                .add_land_from_oracle(P0, "Strand", "{T}, Pay 1 life, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield, then shuffle.")
+                .id()
+        }),
+        ("a draw", |scenario| {
+            scenario
+                .add_artifact_from_oracle(P0, "Machine", "{T}: Draw a card.")
+                .id()
+        }),
+    ];
+    for (what, helper) in helps {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        let helper = helper(&mut scenario);
+        scenario.add_land_to_library_top(P0, "Forest").as_basic();
+        // A mana maker in an early turn: nothing else in hand is wanted more.
+        scenario
+            .add_artifact_to_hand_from_oracle(P0, "Rock", "{T}: Add {G}.")
+            .with_mana_cost(green(1));
+        let runner = begin(scenario, 3);
+        let first = chance(runner.state(), activates(helper));
+        assert!(first > NEARLY_ALWAYS, "{what}: {first}");
+    }
+}
+
+#[test]
+fn a_big_creature_attacks_before_it_is_tapped_for_its_ability() {
+    for (phase, expected) in [(Phase::PreCombatMain, false), (Phase::PostCombatMain, true)] {
+        let mut scenario = board(phase, 3);
+        let giant = scenario
+            .add_creature_from_oracle(P0, "Giant", 5, 5, "{T}: Draw a card.")
+            .id();
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(giant)), "reach guard");
+        let used = chance(runner.state(), activates(giant));
+        assert_eq!(used > 0.5, expected, "{phase:?}: {used}");
+    }
+}
+
 // ---- Answers and protection wait for a reason ----
 
 const SHELTER: (&str, &str) = (
@@ -503,6 +573,33 @@ fn a_counterspell_is_answered_with_the_protection_that_waited() {
     assert!(chance > NEARLY_ALWAYS, "{chance}");
 }
 
+/// Opponents who only play lands never have a target for the part that wants one.
+#[test]
+fn a_spell_is_cast_for_the_part_that_does_something() {
+    let charm = "Choose one —\n\
+                 • Destroy target creature an opponent controls.\n\
+                 • Destroy target artifact.\n\
+                 • Search your library for a land card, put it into your hand, then shuffle.";
+    let hall = "When this enchantment enters, draw a card, then you may put a land card from \
+                your hand onto the battlefield.";
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    // The only artifact there is, so the second mode would only hit an own one.
+    scenario.add_artifact_from_oracle(P0, "Own Stone", "{T}: Add {C}.");
+    let charm = spell(&mut scenario, "Green Charm", charm, 2);
+    let modal = begin(scenario, 6);
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let hall = scenario
+        .add_enchantment_to_hand_from_oracle(P0, "Hall of Doors", hall)
+        .with_mana_cost(green(2))
+        .id();
+    let entry = begin(scenario, 6);
+    for (runner, spell) in [(modal, charm), (entry, hall)] {
+        assert!(offers(runner.state(), casts(spell)), "reach guard");
+        let chance = chance(runner.state(), casts(spell));
+        assert!(chance > NEARLY_ALWAYS, "{spell:?}: {chance}");
+    }
+}
+
 #[test]
 fn a_creature_is_not_cast_only_to_be_sacrificed() {
     for (what, entering, expected) in [
@@ -628,4 +725,179 @@ fn a_draw_for_each_thing_is_not_cast_into_an_empty_library() {
         let chance = chance(runner.state(), casts(shout));
         assert_eq!(chance > 0.5, expected, "{library} cards: {chance}");
     }
+}
+
+#[test]
+fn an_optional_draw_is_declined_when_the_library_is_nearly_empty() {
+    for (library, expected) in [(30, true), (FIVE, false)] {
+        let mut scenario = small_library(library);
+        scenario.add_creature_from_oracle(
+            P0,
+            "Greeter",
+            1,
+            1,
+            "Whenever another creature enters the battlefield under your control, you may draw a card.",
+        );
+        let bear = creature(&mut scenario, "Bear", 1);
+        let mut runner = begin(scenario, 10);
+        runner.cast(bear).commit().stop_at_optional().resolve();
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::OptionalEffectChoice { .. }
+            ),
+            "reach guard: {:?}",
+            runner.state().waiting_for
+        );
+        let chance = chance(runner.state(), |action| {
+            matches!(action, GameAction::DecideOptionalEffect { accept: true })
+        });
+        assert_eq!(chance > 0.5, expected, "{library} cards: {chance}");
+    }
+}
+
+#[test]
+fn of_two_tokens_the_one_that_is_mana_is_taken() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    scenario.add_creature_from_oracle(
+        P0,
+        "Made-up Cook",
+        1,
+        1,
+        "Whenever another creature enters the battlefield under your control, create a Food token or a Treasure token.",
+    );
+    let bear = creature(&mut scenario, "Bear", 1);
+    let mut runner = begin(scenario, 10);
+    runner.cast(bear).commit();
+    let mut passes = 0;
+    while !matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseOneOfBranch { .. }
+    ) {
+        assert!(passes < 8, "reach guard: {:?}", runner.state().waiting_for);
+        runner
+            .act(GameAction::PassPriority)
+            .expect("nobody answers");
+        passes += 1;
+    }
+    let treasure = chance(runner.state(), |action| {
+        matches!(action, GameAction::ChooseBranch { index: 1 })
+    });
+    assert!(treasure > NEARLY_ALWAYS, "{treasure}");
+}
+
+#[test]
+fn a_spell_for_nothing_is_cast() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    creature(&mut scenario, "Big Bear", 3);
+    let gift = spell(
+        &mut scenario,
+        "Made-up Gift",
+        "Draw a card.\nYou may cast a spell with mana value 5 or less from your hand without \
+         paying its mana cost.",
+        2,
+    );
+    scenario.add_card_to_library_top(P0, "Next Card");
+    let mut runner = begin(scenario, 6);
+    runner.cast(gift).commit().stop_at_optional().resolve();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { .. }
+        ),
+        "reach guard: {:?}",
+        runner.state().waiting_for
+    );
+    let accepts = chance(runner.state(), |action| {
+        matches!(action, GameAction::DecideOptionalEffect { accept: true })
+    });
+    assert!(accepts > NEARLY_ALWAYS, "{accepts}");
+}
+
+// ---- Life as a price, and free abilities ----
+
+#[test]
+fn an_ability_that_only_costs_the_tap_is_used_each_turn() {
+    for (what, oracle) in [
+        ("draws", "{T}: Draw a card."),
+        (
+            "makes a token",
+            "{T}: Create a 1/1 green Saproling creature token.",
+        ),
+        (
+            "adds a counter",
+            "{T}: Put a +1/+1 counter on target creature you control.",
+        ),
+        ("proliferates", "{T}: Proliferate."),
+        (
+            "draws and discards",
+            "{T}: Draw a card, then discard a card.",
+        ),
+    ] {
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        scenario
+            .add_creature(P0, "Own Ogre", 3, 3)
+            .with_plus_counters(1);
+        scenario.add_card_to_hand(P0, "Unknown Card");
+        let machine = scenario
+            .add_artifact_from_oracle(P0, "Machine", oracle)
+            .id();
+        let runner = begin(scenario, 6);
+        assert!(
+            offers(runner.state(), activates(machine)),
+            "reach guard: {what}"
+        );
+        let chance = chance(runner.state(), activates(machine));
+        assert!(chance > NEARLY_ALWAYS, "{what}: {chance}");
+    }
+}
+
+/// The ordinary bots take the ability of a legendary permanent for a second copy of it.
+#[test]
+fn a_legendary_permanent_is_used_as_well() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let machine = scenario
+        .add_artifact_from_oracle(P0, "Machine", "{T}: Draw a card.")
+        .as_legendary()
+        .id();
+    let twin = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Machine", "{T}: Draw a card.")
+        .as_legendary()
+        .with_mana_cost(green(1))
+        .id();
+    let runner = begin(scenario, 6);
+    let state = runner.state();
+    let used = chance(state, activates(machine));
+    assert!(used > NEARLY_ALWAYS, "{used}");
+    assert!(offers(state, casts(twin)), "reach guard");
+    let second = chance(state, casts(twin));
+    assert!(second < NEARLY_NEVER, "{second}");
+}
+
+/// Whom an ability aims at is a later choice; the test above would pass with either.
+#[test]
+fn a_counter_goes_on_an_own_creature() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let ogre = scenario.add_creature(P0, "Own Ogre", 3, 3).id();
+    scenario.add_creature(P1, "Their Ogre", 3, 3);
+    let machine = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Machine",
+            "{T}: Put a +1/+1 counter on target creature.",
+        )
+        .id();
+    let mut runner = begin(scenario, 6);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: machine,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("the machine works");
+    let chance = chance(
+        runner.state(),
+        |action| matches!(action, GameAction::ChooseTarget { target: Some(TargetRef::Object(id)) } if *id == ogre),
+    );
+    assert!(chance > NEARLY_ALWAYS, "{chance}");
 }
