@@ -45,15 +45,13 @@ fn find_the_mine() -> GamePlan {
     plan(&[find(&[card("Strip Mine")])])
 }
 
-/// The bot after a spell with this text, with a Baloth, an Angel and the mine on top of its
-/// library.
+const TOP: [&str; 3] = ["Thunderfoot Baloth", "Serra Angel", "Strip Mine"];
+
+/// The bot after a spell with this text, with these three cards on top of its library.
 fn after(text: &str) -> GameRunner {
     let mut board = Board::new().with_lands(1, "Island");
     made_up_sorcery(&mut board, "Quiet Study", text);
-    let top: Vec<ObjectId> = ["Thunderfoot Baloth", "Serra Angel", "Strip Mine"]
-        .iter()
-        .map(|name| board.add(Zone::Library, name))
-        .collect();
+    let top = TOP.map(|name| board.add(Zone::Library, name));
     let mut game = board.build();
     put_on_top(game.state_mut(), &top);
     cast(&mut game, "Quiet Study");
@@ -80,21 +78,24 @@ fn a_wanted_card_stays_on_top() {
 /// What goes to the graveyard or into exile isn't found.
 #[test]
 fn a_search_that_throws_the_card_away_does_not_take_a_wanted_one() {
+    // Whichever of them the bot takes by itself, the plan wants another one too.
+    let plans = TOP.map(|name| (name, plan(&[find(&[card(name)])])));
     for text in [
         "Search your library for a card, put that card into your graveyard, then shuffle.",
         "Search your library for a card, exile it, then shuffle.",
     ] {
         let game = after(text);
         assert_eq!(question(&game), "SearchChoice", "{text}");
-        assert_eq!(
-            choose(&game, &find_the_mine()),
-            choose(&game, &GamePlan::default()),
-            "{text}"
-        );
+        let alone = choose(&game, &GamePlan::default());
+        for (name, wants_it) in &plans {
+            assert_eq!(choose(&game, wants_it), alone, "{name}: {text}");
+        }
     }
     let found =
         after("Search your library for a card, put that card into your hand, then shuffle.");
-    assert_eq!(answer(&found, &find_the_mine()), ["Strip Mine"]);
+    for (name, wants_it) in &plans {
+        assert_eq!(answer(&found, wants_it), [*name]);
+    }
 }
 
 #[test]
