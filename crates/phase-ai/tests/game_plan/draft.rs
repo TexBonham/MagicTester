@@ -125,8 +125,8 @@ fn a_card_that_wins_as_it_comes_is_kept_until_it_does() {
         assert_eq!(
             draft(&[name]),
             [
-                find(&[card(name)]),
                 save(name, Until::ItWins),
+                find(&[card(name)]),
                 early(COMMANDER),
             ]
         );
@@ -155,6 +155,20 @@ fn what_makes_the_team_bigger_is_kept_until_it_wins() {
             save("Overrun", Until::ItWins),
             save("Overwhelming Stampede", Until::ItWins),
             save("Captain of the Last Charge", Until::ItWins),
+            early(COMMANDER),
+        ]
+    );
+}
+
+/// In the turn in which its moment comes the card gets the mana before any ability does.
+#[test]
+fn the_cards_to_save_stand_above_the_abilities() {
+    assert_eq!(
+        draft(&["Door to Nothingness", "Overwhelming Stampede"]),
+        [
+            save("Overwhelming Stampede", Until::ItWins),
+            find(&[card("Door to Nothingness")]),
+            each_turn("Door to Nothingness"),
             early(COMMANDER),
         ]
     );
@@ -290,8 +304,8 @@ fn a_public_deck_with_a_typical_finisher() {
     assert_eq!(
         suggest(&entries(&["Wan Shi Tong, Librarian"]), &deck).rules,
         [
-            find(&[card("Thassa's Oracle")]),
             save("Thassa's Oracle", Until::ItWins),
+            find(&[card("Thassa's Oracle")]),
         ]
     );
 }

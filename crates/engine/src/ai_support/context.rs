@@ -336,11 +336,14 @@ mod tests {
     use super::*;
     use crate::game::zones::create_object;
     use crate::types::{
-        ability::{Effect, ResolvedAbility},
+        ability::{Effect, ResolvedAbility, SearchSelectionConstraint},
         actions::GameAction,
         card_type::CoreType,
         format::FormatConfig,
-        game_state::{StackEntry, StackEntryKind, StackResolutionBudget, StackResolutionPolicy},
+        game_state::{
+            PendingScopedLibrarySearch, ScopedLibrarySearchPhase, StackEntry, StackEntryKind,
+            StackResolutionBudget, StackResolutionPolicy,
+        },
         identifiers::{CardId, ObjectId},
         player::PlayerId,
         zones::Zone,
@@ -693,5 +696,91 @@ mod tests {
             ),
             AiProposalApplication::AppliedAction { .. }
         ));
+    }
+
+    /// A search for two of twenty cards, of which only the first few are issued.
+    fn search_for_two() -> (GameState, Vec<ObjectId>) {
+        let mut state = GameState::new_two_player(42);
+        let cards: Vec<ObjectId> = (1..=20)
+            .map(|number| {
+                let name = format!("Card {number}");
+                create_object(&mut state, CardId(number), PlayerId(0), name, Zone::Library)
+            })
+            .collect();
+        state.waiting_for = WaitingFor::SearchChoice {
+            player: PlayerId(0),
+            library_owner: None,
+            cards: cards.clone(),
+            count: 2,
+            reveal: false,
+            up_to: false,
+            allows_partial_find: false,
+            constraint: SearchSelectionConstraint::None,
+            ordering_hint: Default::default(),
+            split: None,
+            other_zones: Vec::new(),
+            unopened_library: None,
+        };
+        (state, cards)
+    }
+
+    fn take(cards: &[ObjectId]) -> GameAction {
+        GameAction::SelectCards {
+            cards: cards.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_search_for_several_cards_accepts_every_selection_that_the_rules_allow() {
+        let (state, cards) = search_for_two();
+        let contract = AiDecisionContract::issue(&state, PlayerId(0));
+        let last_two = take(&cards[18..]);
+        assert!(
+            !contract
+                .candidates
+                .iter()
+                .any(|candidate| candidate_action_matches(&candidate.action, &last_two)),
+            "it isn't issued"
+        );
+        assert!(contract.contains_action(&state, &last_two));
+        assert!(contract.permits(&state, PlayerId(0), &last_two));
+
+        for (refused, why) in [
+            (take(&cards[17..]), "three cards"),
+            (take(&cards[19..]), "one card"),
+            (take(&[cards[19], cards[19]]), "one card twice"),
+            (take(&[cards[19], ObjectId(9_999)]), "a card from elsewhere"),
+        ] {
+            assert!(!contract.contains_action(&state, &refused), "{why}");
+        }
+        let of_the_other = AiDecisionContract::issue(&state, PlayerId(1));
+        assert!(
+            !of_the_other.contains_action(&state, &last_two),
+            "the other player has no answer to give"
+        );
+    }
+
+    /// "Each player searches": what may be found was fixed beforehand, and the guard of an
+    /// ordinary search doesn't know it.
+    #[test]
+    fn a_search_of_all_players_stays_with_the_issued_selections() {
+        let (mut state, cards) = search_for_two();
+        state.pending_scoped_library_search = Some(PendingScopedLibrarySearch {
+            ability: Box::new(ResolvedAbility::new(
+                Effect::NoOp,
+                Vec::new(),
+                ObjectId(900),
+                PlayerId(0),
+            )),
+            phase: ScopedLibrarySearchPhase::Delivering {
+                search_keys: Vec::new(),
+                placement: None,
+            },
+            completion: Default::default(),
+            after_scope: None,
+        });
+        let contract = AiDecisionContract::issue(&state, PlayerId(0));
+        assert!(contract.contains_action(&state, &take(&cards[..2])));
+        assert!(!contract.contains_action(&state, &take(&cards[18..])));
     }
 }

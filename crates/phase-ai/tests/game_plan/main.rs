@@ -7,17 +7,22 @@
 #![recursion_limit = "512"]
 
 mod draft;
+mod order;
+mod prompts;
 
 use std::sync::{Arc, OnceLock};
 
 use engine::database::CardDatabase;
+use engine::game::game_object::GameObject;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, GameRng, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 use phase_ai::config::{create_config_for_players, AiConfig, AiDifficulty, Platform};
 use phase_ai::game_plan::{GamePlan, PlanRule, Until, Wanted};
@@ -26,6 +31,7 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 
 const SEEDS: u64 = 12;
+const THIS_TURN: u32 = 9;
 
 fn cards() -> &'static CardDatabase {
     static CARDS: OnceLock<CardDatabase> = OnceLock::new();
@@ -79,7 +85,7 @@ impl Board {
         let mut game = self.scenario.build();
         let state = game.state_mut();
         // The turn of the board: nothing on it came into play in this turn.
-        state.turn_number = 9;
+        state.turn_number = THIS_TURN;
         state.players[0].turns_taken = 5;
         for id in state.battlefield.clone() {
             let object = state.objects.get_mut(&id).expect("a permanent");
@@ -133,9 +139,9 @@ fn new_cave() -> Wanted {
 
 /// The seat that the solo games are played with, and a steady hand, so that a test is about
 /// what the bot prefers and not about what it draws.
-fn config(seed: u64) -> AiConfig {
-    let mut config =
-        create_config_for_players(AiDifficulty::Easy, Platform::Native, 2).into_measurement(seed);
+fn config(players: usize, seed: u64) -> AiConfig {
+    let mut config = create_config_for_players(AiDifficulty::Easy, Platform::Native, players as u8)
+        .into_measurement(seed);
     config.temperature = 0.1;
     config
 }
@@ -148,7 +154,7 @@ fn choice(state: &GameState, session: &Arc<AiSession>, seed: u64) -> GameAction 
     choose_action_with_session(
         state,
         P0,
-        &config(seed),
+        &config(state.players.len(), seed),
         &mut StdRng::seed_from_u64(seed),
         session,
     )
@@ -171,6 +177,15 @@ fn choose(game: &GameRunner, plan: &GamePlan) -> GameAction {
         "the choice depends on the seed: {choices:?}"
     );
     choices[0].clone()
+}
+
+/// Puts cards of the library on its top, the first one uppermost.
+fn put_on_top(state: &mut GameState, cards: &[ObjectId]) {
+    let library = &mut state.players[0].library;
+    library.retain(|id| !cards.contains(id));
+    for id in cards.iter().rev() {
+        library.push_front(*id);
+    }
 }
 
 /// The name of the card that an action plays, casts, uses or takes.
@@ -360,11 +375,7 @@ fn a_look_at_the_top_cards_takes_the_wanted_one() {
         .map(|name| board.add(Zone::Library, name))
         .collect();
     let mut game = board.build();
-    let library = &mut game.state_mut().players[0].library;
-    library.retain(|id| !top.contains(id));
-    for id in top {
-        library.push_front(id);
-    }
+    put_on_top(game.state_mut(), &top);
     cast(&mut game, "Impulse");
     game.advance_until_stack_empty();
     assert!(
@@ -537,6 +548,148 @@ fn a_card_that_wins_by_attacking_waits_for_the_attack() {
 }
 
 #[test]
+fn only_creatures_that_can_attack_count_for_a_win() {
+    for hinder in [
+        |angel: &mut GameObject| angel.tapped = true,
+        |angel: &mut GameObject| angel.entered_battlefield_turn = Some(THIS_TURN),
+    ] {
+        let mut game = at_forty(stampede(5));
+        let state = game.state_mut();
+        let angel = *state
+            .battlefield
+            .iter()
+            .find(|id| state.objects[id].name == "Serra Angel")
+            .expect("an Angel");
+        hinder(state.objects.get_mut(&angel).expect("the Angel"));
+        assert!(!casts(&game, &stampede_plan(), STAMPEDE));
+    }
+}
+
+#[test]
+fn a_creature_that_comes_with_a_bonus_for_all_can_win() {
+    const CAPTAIN: &str = "Captain of the Last Charge";
+    let until_it_wins = plan(&[save(CAPTAIN, Until::ItWins)]);
+    // It can't attack itself; the Angels hit for 8 each.
+    for (angels, wins) in [(4, false), (5, true)] {
+        let mut board = Board::new()
+            .with_lands(4, "Plains")
+            .with(Zone::Battlefield, &vec!["Serra Angel"; angels]);
+        board
+            .scenario
+            .add_creature_to_hand_from_oracle(
+                P0,
+                CAPTAIN,
+                3,
+                3,
+                "When this creature enters, creatures you control get +4/+4 until end of turn.",
+            )
+            .with_mana_cost(ManaCost::generic(4));
+        assert_eq!(
+            casts(&at_forty(board), &until_it_wins, CAPTAIN),
+            wins,
+            "{angels} Angels"
+        );
+    }
+}
+
+/// Its back is a land, and playing that wins nothing.
+#[test]
+fn a_spell_with_a_land_on_its_back_is_asked_for_itself() {
+    let mut game = Board::new()
+        .with_lands(2, "Plains")
+        .with(Zone::Battlefield, &["Serra Angel"])
+        .with(Zone::Hand, &["Legion Leadership"])
+        .build();
+    // "Double target creature's power."
+    game.state_mut().players[1].life = 8;
+    let leadership = plan(&[save("Legion Leadership", Until::ItWins)]);
+    assert!(casts(&game, &leadership, "Legion Leadership"));
+}
+
+#[test]
+fn one_opponent_without_a_blocker_is_enough_for_a_win() {
+    for (blockers, wins) in [
+        (&[P1][..], true),
+        (&[PlayerId(2)][..], true),
+        (&[P1, PlayerId(2)][..], false),
+    ] {
+        let mut board = Board {
+            scenario: GameScenario::new_n_player(3, 7),
+        }
+        .at(Phase::PreCombatMain)
+        .with_lands(5, "Forest")
+        .with(Zone::Hand, &[STAMPEDE])
+        .with(Zone::Battlefield, &["Serra Angel"; 5]);
+        for blocker in blockers {
+            board
+                .scenario
+                .add_real_card(*blocker, "Squire", Zone::Battlefield, cards());
+        }
+        let mut game = board.build();
+        for opponent in &mut game.state_mut().players[1..] {
+            opponent.life = 40;
+        }
+        assert_eq!(
+            casts(&game, &stampede_plan(), STAMPEDE),
+            wins,
+            "blockers of {blockers:?}"
+        );
+    }
+}
+
+/// "Reveal cards from the top of your library until you reveal a nonland card. Erratic
+/// Explosion deals damage equal to that card's mana value."
+#[test]
+fn the_order_of_the_library_does_not_tell_whether_a_card_wins() {
+    let on_top = |top: &str| {
+        let mut board = Board::new()
+            .with_lands(3, "Mountain")
+            .with(Zone::Hand, &["Erratic Explosion"]);
+        let deck: Vec<ObjectId> = ["Squire", "Squire", "Squire", "Thunderfoot Baloth"]
+            .iter()
+            .map(|name| board.add(Zone::Library, name))
+            .collect();
+        let mut game = board.build();
+        let state = game.state_mut();
+        state.players[1].life = 6;
+        let first = *deck
+            .iter()
+            .find(|id| state.objects[id].name == top)
+            .expect("the card is there");
+        put_on_top(state, &[first]);
+        choices(&game, &plan(&[save("Erratic Explosion", Until::ItWins)]))
+    };
+    assert_eq!(on_top("Thunderfoot Baloth"), on_top("Squire"));
+}
+
+#[test]
+fn the_dice_to_come_do_not_tell_whether_a_card_wins() {
+    const SHOT: &str = "Lucky Shot";
+    let mut board = Board::new().with_lands(2, "Mountain");
+    board
+        .scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            SHOT,
+            false,
+            "Flip a coin. If you win the flip, this spell deals 20 damage to target opponent.",
+        )
+        .with_mana_cost(ManaCost::generic(2));
+    let mut game = board.build();
+    let until_it_wins = plan(&[save(SHOT, Until::ItWins)]);
+    let answers: Vec<GameAction> = (0..8)
+        .map(|dice| {
+            game.state_mut().rng = GameRng::seed_from_u64(dice);
+            choice(game.state(), &session(game.state(), &until_it_wins), 1)
+        })
+        .collect();
+    assert!(
+        answers.iter().all(|answer| *answer == answers[0]),
+        "{answers:?}"
+    );
+}
+
+#[test]
 fn a_spell_that_takes_the_last_life_wins() {
     // X is 7 with eight lands.
     for (life, wins) in [(7, true), (8, false)] {
@@ -570,6 +723,20 @@ fn a_card_saved_in_vain_is_cast_in_the_third_turn_without_anything_else_to_do() 
                 "turn {turn}"
             );
         }
+    }
+    let action = choice_in_turn(&mut game, &session, 8);
+    assert_eq!(acts_on(&game, &action).as_deref(), Some(STAMPEDE));
+}
+
+/// The ability would take any amount of mana.
+#[test]
+fn a_card_saved_in_vain_does_not_wait_for_the_spare_mana_as_well() {
+    let rules = plan(&[save(STAMPEDE, Until::ItWins), spare_mana(WELL)]);
+    let mut game = at_forty(stampede(1).with_the_well());
+    let session = session(game.state(), &rules);
+    for turn in [6, 7] {
+        let action = choice_in_turn(&mut game, &session, turn);
+        assert_eq!(action, GameAction::PassPriority, "turn {turn}");
     }
     let action = choice_in_turn(&mut game, &session, 8);
     assert_eq!(acts_on(&game, &action).as_deref(), Some(STAMPEDE));
@@ -716,6 +883,11 @@ fn well(hand: &[&str]) -> Board {
         .with(Zone::Hand, hand)
 }
 
+/// The same after combat, when what is left of the mana has no other use.
+fn well_after_combat(hand: &[&str]) -> Board {
+    well(hand).at(Phase::PostCombatMain)
+}
+
 #[test]
 fn an_ability_is_used_once_each_turn() {
     let every_turn = plan(&[each_turn(WELL)]);
@@ -732,24 +904,22 @@ fn an_ability_is_used_once_each_turn() {
 #[test]
 fn spare_mana_goes_in_after_the_last_spell() {
     let spare = plan(&[spare_mana(WELL)]);
-    let waiting = well(&["Merfolk Looter"]).build();
+    let waiting = well_after_combat(&["Merfolk Looter"]).build();
     assert!(casts(&waiting, &spare, "Merfolk Looter"));
     // Too dear for four lands.
-    let mut game = well(&["Thunderfoot Baloth"]).build();
+    let mut game = well_after_combat(&["Thunderfoot Baloth"]).build();
     assert!(uses(&game, &spare, WELL));
     let action = choose(&game, &spare);
     game.act(action).expect("it can be used");
     assert_eq!(choose(&game, &spare), GameAction::ChooseX { value: 4 });
 }
 
+/// Creatures that make mana attack first, and combat can bring a card.
 #[test]
-fn without_any_mana_left_the_spare_mana_goes_nowhere() {
+fn spare_mana_waits_until_after_combat() {
     let spare = plan(&[spare_mana(WELL)]);
-    let mut game = well(&[]).build();
-    for id in game.state().battlefield.clone() {
-        game.state_mut().objects.get_mut(&id).expect("there").tapped = true;
-    }
-    assert!(!uses(&game, &spare, WELL));
+    assert!(!uses(&well(&[]).build(), &spare, WELL));
+    assert!(uses(&well_after_combat(&[]).build(), &spare, WELL));
 }
 
 #[test]
@@ -758,7 +928,8 @@ fn a_card_that_is_saved_does_not_keep_the_spare_mana() {
         spare_mana(WELL),
         save("Merfolk Looter", Until::Turn { turn: 20 }),
     ]);
-    assert!(uses(&well(&["Merfolk Looter"]).build(), &spare, WELL));
+    let game = well_after_combat(&["Merfolk Looter"]).build();
+    assert!(uses(&game, &spare, WELL));
 }
 
 #[test]
