@@ -2144,7 +2144,7 @@
         "UseEveryTurn": "In jedem seiner Züge bezahlt der Bot die Fähigkeit dieser Karte, bevor er Zaubersprüche wirkt.",
         "PlayEarly": "Der Bot wirkt diese Karte, sobald er sie bezahlen kann.",
         "SaveUntil": "Diese Karte bleibt bis dahin auf der Hand.",
-        "SpareMana": "Die Fähigkeit dieser Karte bekommt das Mana, das keine Handkarte nutzen kann.",
+        "SpareMana": "Nach seinem Angriff gibt der Bot das Mana, das keine Handkarte nutzen kann, für die Fähigkeit dieser Karte aus. Mana, das er dank einer Karte im Spiel behalten darf, gibt er dafür nicht aus.",
         "StopAtLife": "Bei so viel Leben oder weniger nutzt der Bot die Fähigkeit dieser Karte nicht mehr."
       },
       "words": {

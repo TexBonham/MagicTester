@@ -248,6 +248,13 @@ describe("GamePlanEditor — a new rule", () => {
     expect(screen.queryByText(note)).toBeNull();
   });
 
+  it("says when spare mana is spent, and which mana isn't", async () => {
+    show();
+    await add("Spare mana");
+    expect(screen.getByText(/^After its attack, the bot spends the mana that no card in hand can use/))
+      .toHaveTextContent(/It doesn't spend mana that a card in play lets it keep\.$/);
+  });
+
   it("waits for no turn that a game doesn't have", async () => {
     show();
     await add("Save until");

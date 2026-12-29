@@ -2144,7 +2144,7 @@
         "UseEveryTurn": "À chacun de ses tours, le bot paie la capacité de cette carte avant de lancer des sorts.",
         "PlayEarly": "Le bot lance cette carte dès qu'il peut la payer.",
         "SaveUntil": "Cette carte reste en main jusque-là.",
-        "SpareMana": "La capacité de cette carte reçoit le mana qu'aucune carte en main ne peut utiliser.",
+        "SpareMana": "Après son attaque, le bot dépense pour la capacité de cette carte le mana qu'aucune carte en main ne peut utiliser. Il ne dépense pas le mana qu'une carte en jeu lui permet de garder.",
         "StopAtLife": "À ce total de points de vie ou moins, le bot n'utilise plus la capacité de cette carte."
       },
       "words": {

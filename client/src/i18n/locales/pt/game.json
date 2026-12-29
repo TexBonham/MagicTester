@@ -2144,7 +2144,7 @@
         "UseEveryTurn": "Em cada turno dele, o bot paga a habilidade desta carta antes de conjurar mágicas.",
         "PlayEarly": "O bot conjura esta carta assim que pode pagar por ela.",
         "SaveUntil": "Esta carta fica na mão até lá.",
-        "SpareMana": "A habilidade desta carta recebe o mana que nenhuma carta da mão pode usar.",
+        "SpareMana": "Depois do ataque dele, o bot gasta na habilidade desta carta o mana que nenhuma carta da mão pode usar. Ele não gasta o mana que uma carta em jogo permite guardar.",
         "StopAtLife": "Com esta vida ou menos, o bot não usa mais a habilidade desta carta."
       },
       "words": {

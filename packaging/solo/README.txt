@@ -135,7 +135,8 @@ the "Bot Testing" page, choose your deck and go down to "Game plan".
      is big enough, until you have enough creatures, or until a turn you pick.
      The first three may never happen. So if the bot could pay for the card in
      three of its turns and had nothing else to cast, it casts it anyway.
-   - "Spare mana": this card's ability gets the mana that is left over.
+   - "Spare mana": after its attack, it spends the mana that no card in hand
+     can use on this card's ability, but not mana that a card lets it keep.
    - "Stop at life": it doesn't use the card's ability at that life or less.
 3. The arrow moves a rule up, the cross removes it. When two rules contradict
    each other, the higher one wins.

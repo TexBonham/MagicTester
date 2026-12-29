@@ -2144,7 +2144,7 @@
         "UseEveryTurn": "W każdej swojej turze bot opłaca zdolność tej karty, zanim zacznie rzucać czary.",
         "PlayEarly": "Bot rzuca tę kartę, gdy tylko może ją opłacić.",
         "SaveUntil": "Do tego czasu karta zostaje na ręce.",
-        "SpareMana": "Zdolność tej karty dostaje manę, której nie może użyć żadna karta z ręki.",
+        "SpareMana": "Po swoim ataku bot wydaje na zdolność tej karty manę, której nie może użyć żadna karta z ręki. Nie wydaje many, którą karta w grze pozwala mu zachować.",
         "StopAtLife": "Przy tej liczbie żyć lub mniejszej bot nie używa już zdolności tej karty."
       },
       "words": {

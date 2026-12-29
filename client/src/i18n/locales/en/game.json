@@ -2185,7 +2185,7 @@
         "UseEveryTurn": "On each of its turns, the bot pays for this card's ability before it casts spells.",
         "PlayEarly": "The bot casts this card as soon as it can pay for it.",
         "SaveUntil": "This card stays in hand until then.",
-        "SpareMana": "This card's ability gets the mana that no card in hand can use.",
+        "SpareMana": "After its attack, the bot spends the mana that no card in hand can use on this card's ability. It doesn't spend mana that a card in play lets it keep.",
         "StopAtLife": "At this life or less, the bot doesn't use this card's ability any more."
       },
       "words": {
