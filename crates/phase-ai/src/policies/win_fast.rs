@@ -61,8 +61,8 @@ const WASTED_MANA: f64 = 1.0;
 /// An X spell takes what the others leave: it grows with the mana of later turns.
 const X_COMES_LAST: f64 = 1.0;
 /// For a mana maker in the first turns: more than what a creature brings by the other
-/// policies, and six mana that are left over this turn.
-const MANA_MAKER_FIRST: f64 = 3.0;
+/// policies, and three mana that are left over this turn.
+const MANA_MAKER_FIRST: f64 = 4.0;
 /// So many own turns a mana maker comes before everything else. It pays for itself in the
 /// turns after it, and there must be some.
 const MANA_MAKER_TURNS: u32 = 4;
@@ -186,7 +186,11 @@ fn cast_verdict(
     let is_early = state.players[usize::from(player.0)].turns_taken <= MANA_MAKER_TURNS;
     let is_early = is_early && on('r'); // TRIAL
     let first = if is_early && makes_mana(object) {
-        MANA_MAKER_FIRST
+        let ramp = std::env::var("RAMP")
+            .ok()
+            .and_then(|w| w.parse().ok())
+            .unwrap_or(MANA_MAKER_FIRST); // TRIAL
+        ramp // TRIAL
     } else {
         0.0
     };
