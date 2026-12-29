@@ -56,7 +56,7 @@ use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX, STRONG_MAX,
 };
 use super::tutor::score_search_choice_selection;
-use super::x_value::greatest_x_that_leaves_a_library;
+use super::x_value::best_x_to_win_fast;
 
 /// What a step is worth to a bot that searches, where the plan is one opinion among others:
 /// the first one the most that a policy can give, each later one less.
@@ -1020,7 +1020,7 @@ fn verdict_by(
                 })?;
             let best = match ctx.config.goal {
                 Goal::WinFast if !wins_by_the_plan(ctx, pending_cast.object_id) => {
-                    greatest_x_that_leaves_a_library(ctx, &pending_cast.ability, *max)
+                    best_x_to_win_fast(ctx, &pending_cast.ability, *max)
                 }
                 Goal::WinFast | Goal::BeatOpponents => *max,
             };

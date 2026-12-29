@@ -1,9 +1,9 @@
 //! Saving mana that an effect keeps in the pool.
 //!
 //! Mana that nobody spends is lost with the step, so the bot never taps a land ahead of
-//! need, and the engine doesn't offer it. With an effect that keeps it ("you don't lose
-//! unspent green mana", "that mana becomes another color instead") every source that stays untapped
-//! at the end of the main phase is a mana less for the next turn.
+//! need, and the engine doesn't offer it. With an effect that keeps it (it stays, or it
+//! becomes another color) every source that stays untapped at the end of the main phase is
+//! a mana less for the next turn.
 
 use engine::ai_support::AiDecisionContract;
 use engine::game::game_object::GameObject;
@@ -314,6 +314,29 @@ mod tests {
         let done = main_phase(&mut runner, Phase::PreCombatMain, easy().winning_fast());
         assert!(matches!(done[0], GameAction::CastSpell { .. }), "{done:?}");
         assert!(taps(&done) >= 1, "{done:?}");
+    }
+
+    /// An ability with X could take all of it, and the creature would be small again.
+    #[test]
+    fn mana_that_a_creature_grows_with_ends_up_in_the_pool() {
+        let mut runner = board(Some(KEEPS_GREEN), |scenario| {
+            scenario.add_creature_from_oracle(
+                P0,
+                "Made-up Hoarder",
+                1,
+                1,
+                "Made-up Hoarder gets +2/+2 for each unspent green mana you have.",
+            );
+            scenario.add_enchantment_from_oracle(
+                P0,
+                "Charge Engine",
+                "{X}: Put X charge counters on this enchantment.",
+            );
+        });
+        let done = main_phase(&mut runner, Phase::PreCombatMain, easy().winning_fast());
+        assert_eq!(taps(&done), 3, "{done:?}");
+        let pool = &runner.state().players[usize::from(P0.0)].mana_pool;
+        assert_eq!(pool.count_color(ManaType::Green), 3);
     }
 
     #[test]

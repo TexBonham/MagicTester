@@ -1,19 +1,21 @@
 //! Whether a spell that acts against an opponent finds anything of theirs to act on.
 //!
-//! For whoever watches the bot play, not for the bot: a counterspell that nobody gave
-//! a reason to cast wasn't kept by mistake. It reads what a spell does the way the
-//! bot's policies read it, and further where they leave open whom an effect harms.
+//! For whoever watches the bot play, and for a bot that plays to win fast: a counterspell
+//! that nobody gave a reason to cast isn't kept by mistake. The ordinary bots don't ask. It
+//! reads what a spell does the way the bot's policies read it, and further where they leave
+//! open whom an effect harms.
 
 use engine::game::ability_utils::modal_spell_mode_ability_refs;
 use engine::game::effects::matches_player_scope;
 use engine::game::filter::{is_land_type, matches_target_filter, FilterContext};
 use engine::game::game_object::GameObject;
 use engine::game::players::is_opponent;
+use engine::game::quantity::resolve_quantity;
 use engine::game::targeting::find_legal_targets;
 use engine::types::ability::{
     AbilityDefinition, ContinuousModification, ControllerRef, Effect, EffectScope, FilterProp,
-    PtValue, ResolvedAbility, TapStateChange, TargetFilter, TargetRef, TriggerDefinition,
-    TypeFilter, TypedFilter,
+    PtValue, QuantityExpr, ResolvedAbility, TapStateChange, TargetFilter, TargetRef,
+    TriggerDefinition, TypeFilter, TypedFilter,
 };
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
@@ -118,18 +120,76 @@ impl Caster<'_> {
         let mut answer = AnswerTargets::NotAnAnswer;
         // What "it" and "them" stand for.
         let mut meant = None;
+        // Whether the spell can be cast without the harm that finds nothing.
+        let mut spares_the_harm = true;
+        let mut helps_an_own_thing = false;
         for step in steps {
-            if answer == AnswerTargets::NotAnAnswer && serves_the_caster(step) {
+            let is_use_enough = match answer {
+                AnswerTargets::NotAnAnswer => serves_the_caster(step),
+                AnswerTargets::Missing | AnswerTargets::Present => {
+                    spares_the_harm && self.brings_the_caster_something(step)
+                }
+            };
+            if is_use_enough {
                 return AnswerTargets::NotAnAnswer;
             }
             match self.harm(step, meant) {
                 Some(AnswerTargets::Present) => return AnswerTargets::Present,
-                Some(found) => answer = found,
-                None => {}
+                Some(found) => {
+                    answer = found;
+                    spares_the_harm &= self.can_be_left_out(step);
+                }
+                None => helps_an_own_thing |= helps_the_casters_target(step),
             }
             meant = named_by(&step.effect, meant);
         }
+        if spares_the_harm && helps_an_own_thing {
+            return AnswerTargets::NotAnAnswer;
+        }
         answer
+    }
+
+    /// Whether a harmful instruction that finds nothing of an opponent's does no harm either:
+    /// "up to one target", or all of a kind of which the caster has none.
+    fn can_be_left_out(&self, step: &AbilityDefinition) -> bool {
+        let Some(filter) = means_all(&step.effect) else {
+            return takes_no_target(step);
+        };
+        let hits_the_caster = step.player_scope.as_ref().is_none_or(|scope| {
+            matches_player_scope(self.state, self.player, scope, self.player, self.object.id)
+        });
+        let creatures = TargetFilter::Typed(TypedFilter::creature());
+        let filter = match filter {
+            TargetFilter::None => &creatures,
+            filter => filter,
+        };
+        let context = FilterContext::from_source_with_controller(self.object.id, self.player);
+        !hits_the_caster
+            || whose(filter) == Whose::Opponents
+            || !self.state.battlefield.iter().any(|&id| {
+                self.state
+                    .objects
+                    .get(&id)
+                    .is_some_and(|object| object.controller == self.player)
+                    && matches_target_filter(self.state, id, filter, &context)
+            })
+    }
+
+    /// Like [`serves_the_caster`], for an instruction after the harm: it may count what was
+    /// harmed, or be for whoever had it.
+    fn brings_the_caster_something(&self, step: &AbilityDefinition) -> bool {
+        let is_some = |count: &QuantityExpr| {
+            count.contains_x()
+                || resolve_quantity(self.state, count, self.player, self.object.id) > 0
+        };
+        serves_the_caster(step)
+            && match &*step.effect {
+                Effect::Token { owner, count, .. } => {
+                    *owner == TargetFilter::Controller && is_some(count)
+                }
+                Effect::Draw { count, .. } => is_some(count),
+                _ => true,
+            }
     }
 
     /// What a harmful instruction finds; `None` if it isn't one against opponents.
@@ -419,6 +479,44 @@ fn serves_the_caster(step: &AbilityDefinition) -> bool {
                 | Effect::Dig { .. }
                 | Effect::Mana { .. }
         )
+}
+
+/// A bonus, a counter or the like for a target of the caster's own.
+fn helps_the_casters_target(step: &AbilityDefinition) -> bool {
+    step.condition.is_none()
+        && effect_polarity(&step.effect) == EffectPolarity::Beneficial
+        && extract_target_filter(&step.effect)
+            .is_some_and(|filter| whose(filter) == Whose::TheCasters)
+}
+
+/// "Up to one target creature".
+pub(crate) fn takes_no_target(step: &AbilityDefinition) -> bool {
+    step.multi_target
+        .as_ref()
+        .is_some_and(|targets| targets.min == QuantityExpr::Fixed { value: 0 })
+}
+
+/// The filter of a harmful instruction that hits all of a kind.
+fn means_all(effect: &Effect) -> Option<&TargetFilter> {
+    match effect {
+        Effect::DestroyAll { target, .. }
+        | Effect::DamageAll { target, .. }
+        | Effect::BounceAll { target, .. }
+        | Effect::GainControlAll { target, .. }
+        | Effect::ChangeZoneAll { target, .. }
+        | Effect::PumpAll { target, .. }
+        | Effect::Sacrifice { target, .. }
+        | Effect::ChooseAndSacrificeRest {
+            sacrifice_filter: target,
+            ..
+        }
+        | Effect::SetTapState {
+            target,
+            scope: EffectScope::All,
+            ..
+        } => Some(target),
+        _ => None,
+    }
 }
 
 /// What "it" or "them" stands for after `effect`, if it stood for `meant` before.

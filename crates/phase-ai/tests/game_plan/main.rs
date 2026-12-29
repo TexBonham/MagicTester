@@ -1061,7 +1061,7 @@ fn spare_mana_waits_until_after_combat() {
 #[test]
 fn spare_mana_does_not_go_into_a_bonus_until_end_of_turn() {
     const GRINDER: &str = "Blade Grinder";
-    for phase in [Phase::PreCombatMain, Phase::PostCombatMain] {
+    let at = |phase| {
         let mut board = Board::new().with_lands(3, "Mountain").at(phase);
         board.scenario.add_creature_from_oracle(
             P0,
@@ -1070,13 +1070,16 @@ fn spare_mana_does_not_go_into_a_bonus_until_end_of_turn() {
             2,
             "{1}: This creature gets +1/+0 until end of turn.",
         );
-        let game = board.build();
-        assert_eq!(
-            choices(&game, &plan(&[spare_mana(GRINDER)])),
-            choices(&game, &GamePlan::default()),
-            "{phase:?}"
-        );
-    }
+        board.build()
+    };
+    let spare = plan(&[spare_mana(GRINDER)]);
+    let before = at(Phase::PreCombatMain);
+    assert_eq!(
+        choices(&before, &spare),
+        choices(&before, &GamePlan::default())
+    );
+    let after = at(Phase::PostCombatMain);
+    assert_eq!(choose(&after, &spare), GameAction::PassPriority);
 }
 
 /// Mana that stays in the pool isn't spare. Which lands pay is the engine's choice; of lands

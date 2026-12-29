@@ -24,6 +24,7 @@
 //! Krasis), and counters-X (Reinforce X, Helix Pinnacle) all share this shape
 //! and all want a non-zero X when affordable.
 
+use engine::game::max_x_value;
 use engine::types::ability::ResolvedAbility;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{GameState, WaitingFor};
@@ -37,7 +38,7 @@ use super::context::PolicyContext;
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, STRONG_MAX,
 };
-use super::win_fast::{cards_taken_by, CARDS_TO_KEEP};
+use super::win_fast::{cards_taken_by, without_altars, CARDS_TO_KEEP};
 use super::x_reference::{effect_references_x, spell_object_references_x};
 
 /// What each X short of the best costs a seat that plays to win fast.
@@ -77,6 +78,17 @@ impl XValuePolicy {
     }
 }
 
+/// The highest X for which no permanent is sacrificed for mana, unless it is a token.
+fn most_without_a_sacrifice(ctx: &PolicyContext<'_>, max: u32) -> u32 {
+    let WaitingFor::ChooseXValue { pending_cast, .. } = &ctx.decision.waiting_for else {
+        return max;
+    };
+    without_altars(ctx.state, ctx.ai_player).map_or(max, |state| {
+        let (cost, id) = (&pending_cast.cost, pending_cast.object_id);
+        max.min(max_x_value(&state, ctx.ai_player, cost, Some(id)))
+    })
+}
+
 /// For a seat that plays to win fast: the nearer to the best X the better.
 fn short_of_the_best_x(
     ctx: &PolicyContext<'_>,
@@ -84,12 +96,12 @@ fn short_of_the_best_x(
     max: u32,
     x: u32,
 ) -> f64 {
-    let best = greatest_x_that_leaves_a_library(ctx, ability, max);
+    let best = best_x_to_win_fast(ctx, ability, max);
     -(PER_X * f64::from(best.abs_diff(x))).min(STRONG_MAX)
 }
 
-/// The highest X up to `max` after which enough of the own library is left.
-pub(super) fn greatest_x_that_leaves_a_library(
+/// The highest X up to `max` that costs no permanent and leaves enough of the own library.
+pub(super) fn best_x_to_win_fast(
     ctx: &PolicyContext<'_>,
     ability: &ResolvedAbility,
     max: u32,
@@ -103,7 +115,10 @@ pub(super) fn greatest_x_that_leaves_a_library(
         let taken = cards_taken_by(ctx.state, ctx.ai_player, &announced) as usize;
         taken == 0 || library >= taken + CARDS_TO_KEEP
     };
-    (0..=max).rev().find(leaves_enough).unwrap_or(0)
+    (0..=most_without_a_sacrifice(ctx, max))
+        .rev()
+        .find(leaves_enough)
+        .unwrap_or(0)
 }
 
 impl TacticalPolicy for XValuePolicy {

@@ -104,24 +104,26 @@ impl TacticalPolicy for ReactiveSelfProtectionPolicy {
             return PolicyVerdict::neutral(PolicyReason::new("reactive_self_protection_na"));
         };
         if ctx.config.goal == Goal::WinFast {
-            if let Some(protection) = protection_only(&cast_facts.primary_effects) {
-                // Neither a low life total nor an own attack is a threat of an opponent who
-                // does nothing. What an opponent does in earnest is answered, though.
-                let spell = cast_facts.object.id;
-                return if protection_answers_something(
-                    &mut sweep.stack,
-                    ctx.ai_player,
-                    spell,
-                    &protection,
-                ) {
-                    PolicyVerdict::strong(
-                        ANSWERS_A_THREAT,
-                        PolicyReason::new("reactive_self_protection_exact_payoff"),
-                    )
-                } else {
-                    PolicyVerdict::reject(PolicyReason::new("reactive_self_protection_no_payoff"))
-                };
-            }
+            let Some(protection) = protection_only(&cast_facts.primary_effects) else {
+                // It has another use, or makes an attack stronger.
+                return PolicyVerdict::neutral(PolicyReason::new("reactive_self_protection_na"));
+            };
+            // Neither a low life total nor an own attack is a threat of an opponent who does
+            // nothing. What an opponent does in earnest is answered, though.
+            let spell = cast_facts.object.id;
+            return if protection_answers_something(
+                &mut sweep.stack,
+                ctx.ai_player,
+                spell,
+                &protection,
+            ) {
+                PolicyVerdict::strong(
+                    ANSWERS_A_THREAT,
+                    PolicyReason::new("reactive_self_protection_exact_payoff"),
+                )
+            } else {
+                PolicyVerdict::reject(PolicyReason::new("reactive_self_protection_no_payoff"))
+            };
         }
         let spell_effects: Vec<_> = cast_facts
             .primary_effects

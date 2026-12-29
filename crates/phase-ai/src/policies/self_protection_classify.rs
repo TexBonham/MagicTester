@@ -79,7 +79,7 @@ pub(crate) fn any_immediate_threat(state: &GameState, ai_player: PlayerId) -> bo
 /// Whether an opponent does something right now that protection could answer: a spell or
 /// ability of theirs aims at `player` or their things or hits all of them, or a creature of
 /// theirs attacks or blocks.
-fn opponents_threaten(state: &GameState, player: PlayerId) -> bool {
+pub(super) fn opponents_threaten(state: &GameState, player: PlayerId) -> bool {
     any_stack_targets_ai_or_ai_permanent(state, player)
         || any_stack_has_untargeted_mass_threat(state, player)
         || state.combat.as_ref().is_some_and(|combat| {
@@ -164,11 +164,18 @@ fn keeps_spells_from_being_countered(effect: &Effect) -> bool {
         if static_abilities.iter().any(|definition| definition.mode == StaticMode::CantBeCountered))
 }
 
+/// More damage by an attack: a bonus, also one that is counted, or double strike.
 fn adds_power(effect: &Effect) -> bool {
+    let stronger = |modification: &ContinuousModification| match modification {
+        ContinuousModification::AddPower { value } => *value > 0,
+        ContinuousModification::AddDynamicPower { .. }
+        | ContinuousModification::AddKeyword {
+            keyword: Keyword::DoubleStrike,
+        } => true,
+        _ => false,
+    };
     matches!(effect, Effect::GenericEffect { static_abilities, .. }
-    if static_abilities.iter().flat_map(|definition| &definition.modifications).any(
-        |modification| matches!(modification, ContinuousModification::AddPower { value } if *value > 0)
-    ))
+        if static_abilities.iter().flat_map(|definition| &definition.modifications).any(stronger))
 }
 
 /// "Exile this spell" as its last instruction.

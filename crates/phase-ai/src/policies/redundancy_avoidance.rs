@@ -67,8 +67,8 @@ use engine::game::keywords::{has_flash, has_keyword};
 use engine::game::object_reads::Reader;
 use engine::game::quantity::resolve_quantity;
 use engine::types::ability::{
-    ContinuousModification, Duration, Effect, EffectScope, QuantityExpr, ShieldKind,
-    StaticDefinition, TapStateChange, TargetFilter,
+    quantity_expr_target_slot_filter, ContinuousModification, Duration, Effect, EffectScope,
+    QuantityExpr, ShieldKind, StaticDefinition, TapStateChange, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -231,7 +231,7 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
             if ctx.config.goal == Goal::WinFast
                 && (draws_what_it_adds(ctx, source_id, &effects[..at], effect)
                     || is_one_part_of_many
-                    || counts_the_chosen_x(effect))
+                    || counts_what_is_yet_to_be_chosen(effect))
             {
                 continue;
             }
@@ -310,12 +310,15 @@ fn draws_what_it_adds(
         if added_to_the_count(ctx.state, ctx.ai_player, source, before, count) > 0)
 }
 
-/// Whether the effect is as large as the X that is only chosen when the cost is paid, so
-/// that it reads as nothing until then. `XCastGatePolicy` looks after an X that can only be 0.
-fn counts_the_chosen_x(effect: &Effect) -> bool {
+/// Whether the effect is as large as the X or the target that is only chosen later, so that
+/// it reads as nothing until then. `XCastGatePolicy` looks after an X that can only be 0.
+fn counts_what_is_yet_to_be_chosen(effect: &Effect) -> bool {
     match effect {
-        Effect::PutCounter { count, .. } | Effect::Draw { count, .. } => count.contains_x(),
-        Effect::DealDamage { amount, .. } => amount.contains_x(),
+        Effect::PutCounter { count: amount, .. }
+        | Effect::Draw { count: amount, .. }
+        | Effect::DealDamage { amount, .. } => {
+            amount.contains_x() || quantity_expr_target_slot_filter(amount).is_some()
+        }
         _ => false,
     }
 }
