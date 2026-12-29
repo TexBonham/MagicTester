@@ -10,17 +10,21 @@
 //!   ([`put_in_order`]).
 //! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
 //!   answer, an X spell until X can be 1.
+//! * **The deck doesn't kill its own player.** Draws leave a few cards in the library.
 
 use engine::game::casting::effective_spell_cost;
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
 use engine::game::mana_sources::unused_mana;
+use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect,
+    AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect, ObjectScope,
+    QuantityExpr, QuantityRef, ResolvedAbility, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -30,7 +34,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
-use super::context::PolicyContext;
+use super::context::{collect_resolved_abilities, PolicyContext};
 use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
@@ -57,6 +61,8 @@ const MANA_MAKER_FIRST: f64 = 4.0;
 /// So many own turns a mana maker comes before everything else. It pays for itself in the
 /// turns after it, and there must be some.
 const MANA_MAKER_TURNS: u32 = 4;
+/// What draws leave in the library, so that the deck lives through its next turns.
+pub(super) const CARDS_TO_KEEP: usize = 5;
 /// How far above passing a spell stays at least, whatever its place among the others is.
 const STILL_WANTED: f64 = 0.5;
 /// How far below passing a move goes that has to wait for another.
@@ -89,7 +95,8 @@ impl TacticalPolicy for WinFastPolicy {
         }
         match &ctx.candidate.action {
             GameAction::CastSpell { object_id, .. } => cast_verdict(ctx, *object_id),
-            GameAction::ActivateAbility { .. } => activation_verdict(ctx),
+            GameAction::ActivateAbility { source_id, .. } => activation_verdict(ctx, *source_id),
+            GameAction::DecideOptionalEffect { accept: true } => offer_verdict(ctx),
             _ => PolicyVerdict::neutral(PolicyReason::new("win_fast_na")),
         }
     }
@@ -127,10 +134,13 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
+    if let Some(refused) = empties_the_library(state, player, cards_taken_by_spell(ctx, object)) {
+        return refused;
+    }
     PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
 }
 
-fn activation_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
+fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdict {
     let (state, player) = (ctx.state, ctx.ai_player);
     let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
     let Some(ability) = ctx.effective_activated_ability() else {
@@ -145,6 +155,28 @@ fn activation_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
             .contains(&ActivationRestriction::DuringYourUpkeep)
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
+    }
+    let taken = cards_taken(state, player, source, &collect_chain_effects(&ability));
+    if let Some(refused) = empties_the_library(state, player, taken) {
+        return refused;
+    }
+    na()
+}
+
+/// "You may": not what empties the library.
+fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
+    let (state, player) = (ctx.state, ctx.ai_player);
+    let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
+    let Some(offer) = state
+        .active_optional_effect_frame()
+        .map(|frame| &*frame.ability)
+        .filter(|ability| ability.controller == player)
+    else {
+        return na();
+    };
+    let taken = cards_taken_by(state, player, offer);
+    if let Some(refused) = empties_the_library(state, player, taken) {
+        return refused;
     }
     na()
 }
@@ -432,4 +464,146 @@ fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
                 .is_none_or(|who| *who == ControllerRef::You),
             _ => false,
         }
+}
+
+// ---- Life as a price ----
+
+/// The kind and number of counters that `effect` puts on the permanent it comes from.
+fn counters_put_on_itself<'a>(
+    state: &GameState,
+    player: PlayerId,
+    source: ObjectId,
+    effect: &'a Effect,
+) -> Option<(&'a CounterType, i32)> {
+    match effect {
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target: TargetFilter::SelfRef,
+        } => Some((counter_type, resolve_quantity(state, count, player, source))),
+        _ => None,
+    }
+}
+
+fn counts_own_counters(amount: &QuantityExpr, counter: &CounterType) -> bool {
+    amount.any_ref(&mut |quantity| {
+        matches!(quantity, QuantityRef::CountersOn { scope: ObjectScope::Source, counter_type }
+            if counter_type.as_ref().is_none_or(|counted| counted == counter))
+    })
+}
+
+// ---- The own library ----
+
+/// Refuses what takes so many cards of the own library that fewer than [`CARDS_TO_KEEP`]
+/// stay. `None` if it doesn't, also for what takes none.
+fn empties_the_library(state: &GameState, player: PlayerId, taken: u32) -> Option<PolicyVerdict> {
+    let library = state.players[usize::from(player.0)].library.len();
+    let stays = library.saturating_sub(taken as usize);
+    (taken > 0 && stays < CARDS_TO_KEEP).then(|| {
+        PolicyVerdict::reject(
+            PolicyReason::new("win_fast_empties_the_library")
+                .with_fact("library", library as i64)
+                .with_fact("taken", i64::from(taken)),
+        )
+    })
+}
+
+/// What a spell takes from the own library, on resolving and when it enters.
+fn cards_taken_by_spell(ctx: &PolicyContext<'_>, spell: &GameObject) -> u32 {
+    let facts = cast_facts_for_object(spell);
+    let entering = facts
+        .immediate_etb_triggers
+        .iter()
+        .filter_map(|trigger| trigger.execute.as_deref());
+    let effects: Vec<&Effect> = facts
+        .primary_effects
+        .iter()
+        .copied()
+        .chain(entering)
+        .flat_map(collect_chain_effects)
+        .collect();
+    cards_taken(ctx.state, ctx.ai_player, spell.id, &effects)
+}
+
+fn cards_taken(state: &GameState, player: PlayerId, source: ObjectId, effects: &[&Effect]) -> u32 {
+    if effects.iter().any(|effect| wins(effect)) {
+        return 0;
+    }
+    effects
+        .iter()
+        .enumerate()
+        .filter_map(|(at, effect)| Some((at, own_cards_moved(effect)?)))
+        .map(|(at, count)| {
+            let added = added_to_the_count(state, player, source, &effects[..at], count);
+            resolve_quantity(state, count, player, source) + added
+        })
+        .fold(0, |total, cards| total + cards.max(0) as u32)
+}
+
+/// What the instructions `before` it add to a count: "put a counter on it, then draw a card
+/// for each counter on it".
+pub(super) fn added_to_the_count(
+    state: &GameState,
+    player: PlayerId,
+    source: ObjectId,
+    before: &[&Effect],
+    count: &QuantityExpr,
+) -> i32 {
+    before
+        .iter()
+        .filter_map(|effect| counters_put_on_itself(state, player, source, effect))
+        .filter(|(counter, _)| counts_own_counters(count, counter))
+        .map(|(_, added)| added)
+        .sum()
+}
+
+/// The same for an ability that waits for an answer, with its X if it has one.
+pub(super) fn cards_taken_by(
+    state: &GameState,
+    player: PlayerId,
+    ability: &ResolvedAbility,
+) -> u32 {
+    let steps = collect_resolved_abilities(ability);
+    if ability.controller != player || steps.iter().any(|step| wins(&step.effect)) {
+        return 0;
+    }
+    steps
+        .into_iter()
+        .filter_map(|step| {
+            own_cards_moved(&step.effect)
+                .map(|count| resolve_quantity_with_targets(state, count, step))
+        })
+        .fold(0, |total, cards| total + cards.max(0) as u32)
+}
+
+/// How many cards `effect` takes from the top of the own library, if any.
+fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
+    match effect {
+        Effect::Draw {
+            count,
+            target: TargetFilter::Controller,
+        }
+        | Effect::Mill {
+            count,
+            target: TargetFilter::Controller,
+            ..
+        }
+        | Effect::ExileTop {
+            count,
+            player: TargetFilter::Controller,
+            ..
+        }
+        // "Reveal the top X cards ... put the rest into your graveyard."
+        | Effect::Dig {
+            count,
+            player: TargetFilter::Controller,
+            rest_destination: Some(Zone::Graveyard | Zone::Exile | Zone::Hand),
+            ..
+        } => Some(count),
+        _ => None,
+    }
+}
+
+fn wins(effect: &Effect) -> bool {
+    matches!(effect, Effect::WinTheGame { .. })
 }

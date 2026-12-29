@@ -532,3 +532,100 @@ fn a_creature_is_not_cast_only_to_be_sacrificed() {
         }
     }
 }
+
+// ---- The library is not emptied ----
+
+const FIVE: usize = 5;
+
+/// A board whose library has `cards` cards, with ten Forests.
+fn small_library(cards: usize) -> GameScenario {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..10 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    for _ in 0..cards {
+        scenario.add_card_to_library_top(P0, "Unknown Card");
+    }
+    for _ in 0..30 {
+        scenario.add_card_to_library_top(P1, "Unknown Card");
+    }
+    scenario
+}
+
+fn x_spell(scenario: &mut GameScenario, oracle: &str) -> ObjectId {
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Deep Study", false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![ManaCostShard::X, ManaCostShard::Green],
+        })
+        .id()
+}
+
+/// The X that the bot most likely chooses.
+fn chosen_x(scenario: GameScenario, spell: ObjectId) -> u32 {
+    let mut runner = begin(scenario, 10);
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell can be cast");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ChooseXValue { .. }),
+        "reach guard: {:?}",
+        runner.state().waiting_for
+    );
+    (0..=9)
+        .max_by(|&one, &other| {
+            let of = |x| {
+                chance(
+                    runner.state(),
+                    |action| matches!(action, GameAction::ChooseX { value } if *value == x),
+                )
+            };
+            of(one).total_cmp(&of(other))
+        })
+        .expect("there are values")
+}
+
+#[test]
+fn an_x_that_draws_leaves_five_cards_in_the_library() {
+    for (oracle, library, x) in [
+        ("Draw X cards.", 30, 9),
+        ("Draw X cards.", 9, 9 - FIVE as u32),
+        ("Mill X cards, then draw a card.", 9, 3),
+        ("Exile the top X cards of your library.", 9, 4),
+        ("Reveal the top X cards of your library. You may put any number of creature cards from among them onto the battlefield. Put the rest into your graveyard.", 9, 4),
+        // It draws nothing.
+        ("Create X 1/1 green Saproling creature tokens.", 9, 9),
+    ] {
+        let mut scenario = small_library(library);
+        let spell = x_spell(&mut scenario, oracle);
+        assert_eq!(chosen_x(scenario, spell), x, "{oracle} with {library}");
+    }
+}
+
+#[test]
+fn a_draw_for_each_thing_is_not_cast_into_an_empty_library() {
+    for (library, expected) in [(30, true), (12, true), (10, false)] {
+        let mut scenario = small_library(library);
+        for _ in 0..6 {
+            scenario.add_vanilla(P0, 1, 1);
+        }
+        let shout = spell(
+            &mut scenario,
+            "War Cry",
+            "Draw a card for each creature you control.",
+            2,
+        );
+        let runner = begin(scenario, 10);
+        assert!(offers(runner.state(), casts(shout)), "reach guard");
+        let chance = chance(runner.state(), casts(shout));
+        assert_eq!(chance > 0.5, expected, "{library} cards: {chance}");
+    }
+}
