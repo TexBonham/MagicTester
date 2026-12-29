@@ -188,13 +188,26 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
 
 /// Whether the move turns a fetch land into one that can be tapped this turn.
 pub(super) fn fetches_an_untapped_land(state: &GameState, action: &GameAction) -> bool {
+    fetch_for_an_untapped_land(state, action).is_some()
+}
+
+/// The same if the library has such a land.
+pub(super) fn finds_an_untapped_land(ctx: &PolicyContext<'_>, action: &GameAction) -> bool {
+    fetch_for_an_untapped_land(ctx.state, action)
+        .is_some_and(|(source, filter)| library_holds_search_match(ctx, source, filter))
+}
+
+fn fetch_for_an_untapped_land<'a>(
+    state: &'a GameState,
+    action: &GameAction,
+) -> Option<(ObjectId, &'a TargetFilter)> {
     let GameAction::ActivateAbility {
         source_id,
         ability_index,
         ..
     } = action
     else {
-        return false;
+        return None;
     };
     state
         .objects
@@ -203,7 +216,8 @@ pub(super) fn fetches_an_untapped_land(state: &GameState, action: &GameAction) -
         .and_then(|source| source.abilities.get(*ability_index))
         .filter(|ability| cost_sacrifices_self(ability.cost.as_ref()))
         .and_then(classify_land_fetch)
-        .is_some_and(|fetch| fetch.kind == LandFetchKind::EntersUntapped)
+        .filter(|fetch| fetch.kind == LandFetchKind::EntersUntapped)
+        .map(|fetch| (*source_id, fetch.search_filter))
 }
 
 /// True if `cost` sacrifices the source permanent itself (CR 701.21) — the

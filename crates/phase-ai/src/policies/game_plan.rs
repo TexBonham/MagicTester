@@ -19,10 +19,13 @@ use std::collections::HashMap;
 
 use engine::ai_support::{AiDecisionContract, CandidateAction};
 use engine::game::casting::effective_spell_cost;
+use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::game_object::GameObject;
 use engine::game::mana_abilities::is_mana_ability;
+use engine::game::mana_sources::{activatable_mana_options, max_mana_yield};
 use engine::game::players;
 use engine::game::restrictions::ability_usage_key;
+use engine::game::turns::unspent_mana_stays;
 use engine::game::{extract_x_mana_cost, max_x_value};
 use engine::types::ability::{
     AbilityDefinition, AbilityKind, CostCategory, Effect, TargetFilter, TargetRef,
@@ -31,12 +34,14 @@ use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::game_state::{GameState, PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::cast_facts::{effective_activated_ability, is_cast_family_action};
 use crate::combat_ai::unblocked_attack_beats;
+use crate::config::Goal;
 use crate::context::AiContext;
 use crate::features::DeckFeatures;
 use crate::game_plan::{GamePlan, PlanRule, Until, Wanted};
@@ -44,10 +49,13 @@ use crate::projection::settle_after;
 use crate::session::{AiSession, PolicyState};
 
 use super::context::{collect_ability_effects, PolicyContext, PolicySweep};
+use super::effect_classify::ability_is_temporary_combat_modifier;
+use super::fetch_land_patience::finds_an_untapped_land;
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX, STRONG_MAX,
 };
 use super::tutor::score_search_choice_selection;
+use super::x_value::greatest_x_that_leaves_a_library;
 
 /// What a step is worth to a bot that searches, where the plan is one opinion among others:
 /// the first one the most that a policy can give, each later one less.
@@ -56,6 +64,10 @@ const STEP_DOWN: f64 = 3.0;
 const LAST_STEP: f64 = STRONG_MAX + 0.5;
 /// What the plan is against where rejecting it could leave no answer at all.
 const ONLY_IF_THERE_IS_NOTHING_ELSE: f64 = -CRITICAL_MAX;
+
+/// So many times a card has to win with other libraries and other dice before it counts as
+/// winning. Otherwise a card that wins now and then would be cast after a few turns.
+const ATTEMPTS_THAT_AGREE: u64 = 3;
 
 /// In so many own turns a saved card could be paid and nothing else in hand was worth
 /// casting: then it is cast although its moment hasn't come.
@@ -159,6 +171,7 @@ impl Agenda {
             waiting: Vec::new(),
         };
         let (mut wins, mut now, mut lands) = (Vec::new(), Vec::new(), Vec::new());
+        let mut fetches = Vec::new();
         let mut seen: Vec<Move> = Vec::new();
         for candidate in &ctx.decision.candidates {
             let Some(mv) = Move::of(&candidate.action).filter(|mv| !seen.contains(mv)) else {
@@ -166,6 +179,9 @@ impl Agenda {
             };
             seen.push(mv);
             let is_a_land = matches!(mv, Move::Play(_));
+            if finds_an_untapped_land(ctx, &candidate.action) {
+                fetches.push(mv);
+            }
             match position.word_on(ctx, mv, candidate) {
                 Some(Word::Wins) => wins.push(mv),
                 Some(Word::Now(rule)) => {
@@ -205,6 +221,10 @@ impl Agenda {
         order.extend(card_by_card(now));
         order.extend(card_by_card(early_lands));
         order.extend(position.lands_in_order(lands, !after_the_land.is_empty()));
+        // One that lies there to be fetched is a land too.
+        if !after_the_land.is_empty() {
+            order.push(fetches);
+        }
         order.extend(card_by_card(after_the_land));
         for (place, step) in order.iter().filter(|step| !step.is_empty()).enumerate() {
             for mv in step {
@@ -314,10 +334,9 @@ pub(crate) fn keep_to_the_plan(
             && matches!(Move::of(action), Some(Move::Play(_) | Move::Cast(_)))
             && agenda.why_it_waits(action).is_none()
     });
-    let is_possible = |(_, mv): &(usize, Move)| {
-        scored
-            .iter()
-            .any(|(action, _)| Move::of(action) == Some(*mv))
+    let possible = |mv: Move| {
+        let mut actions = scored.iter().map(|(action, _)| action);
+        actions.find(|action| Move::of(action) == Some(mv))
     };
     let position = Position {
         state,
@@ -336,9 +355,18 @@ pub(crate) fn keep_to_the_plan(
     } else {
         &[]
     };
-    let last_resort = given_up.iter().chain(spare).copied().find(is_possible);
+    let last_resort = given_up
+        .iter()
+        .map(|(_, mv)| *mv)
+        .find(|mv| possible(*mv).is_some())
+        .or_else(|| {
+            spare
+                .iter()
+                .map(|(_, mv)| *mv)
+                .find(|mv| possible(*mv).is_some_and(|action| position.spares_what_stays(action)))
+        });
     match last_resort {
-        Some((_, chosen)) => {
+        Some(chosen) => {
             // Which of several abilities of the card to use is left to the other policies.
             let is_the_card = |action: &GameAction| {
                 Move::of(action).is_some_and(|mv| {
@@ -493,9 +521,12 @@ impl<'a> Position<'a> {
                 }
                 (PlanRule::SpareMana { .. }, Move::Use { .. }) => {
                     let definition = self.definition(&candidate.action)?;
+                    // A bonus until end of turn is of no use after combat. The bot has its
+                    // own eye for the moment of those.
                     let gets_the_mana = self.is_own_turn()
                         && object.zone != Zone::Hand
                         && costs_mana(&definition)
+                        && !ability_is_temporary_combat_modifier(&definition)
                         && self.has_mana_for_x(&definition);
                     gets_the_mana.then_some(Word::Spare(place))
                 }
@@ -525,6 +556,34 @@ impl<'a> Position<'a> {
             .as_ref()
             .and_then(extract_x_mana_cost)
             .is_none_or(|(cost, _)| max_x_value(self.state, self.player, &cost, None) > 0)
+    }
+
+    /// Whether the bot can do this and pay for it with mana that would go away. Mana that an
+    /// effect keeps in the pool when the steps end isn't spare. Asked on a copy of the game,
+    /// because which mana pays is the engine's choice: if that takes some that stays, the
+    /// ability waits. What costs X is asked for the least that does something.
+    fn spares_what_stays(&self, action: &GameAction) -> bool {
+        let kept: Vec<ManaType> = ManaType::ALL
+            .into_iter()
+            .filter(|mana| unspent_mana_stays(self.state, self.player, *mana).is_some())
+            .collect();
+        if kept.is_empty() {
+            return true;
+        }
+        let mut after = self.state.clone();
+        if apply_as_current_for_simulation(&mut after, action.clone()).is_err() {
+            return false;
+        }
+        if let WaitingFor::ChooseXValue { min, .. } = after.waiting_for {
+            let least = GameAction::ChooseX { value: min.max(1) };
+            if apply_as_current_for_simulation(&mut after, least).is_err() {
+                return false;
+            }
+        }
+        // Another question comes before the payment: it can't be told yet.
+        matches!(after.waiting_for, WaitingFor::Priority { .. })
+            && mana_that_stays(&after, self.player, &kept)
+                >= mana_that_stays(self.state, self.player, &kept)
     }
 
     fn was_used_this_turn(&self, source: ObjectId, ability: usize) -> bool {
@@ -585,10 +644,17 @@ impl<'a> Position<'a> {
         let answer = players::opponents(self.state, self.player)
             .into_iter()
             .any(|opponent| {
-                settle_after(self.state, self.player, opponent, action)
-                    .is_some_and(|after| self.has_beaten(opponent, &after))
+                (0..ATTEMPTS_THAT_AGREE).all(|attempt| {
+                    settle_after(self.state, self.player, opponent, action, attempt)
+                        .is_some_and(|after| self.has_beaten(opponent, &after))
+                })
             });
-        with_notes(session, |notes| notes.keep(asked_at, mv, answer));
+        with_notes(session, |notes| {
+            notes.keep(asked_at, mv, answer);
+            if answer {
+                notes.winner = Some((self.state.turn_number, mv.object()));
+            }
+        });
         answer
     }
 
@@ -704,6 +770,25 @@ impl<'a> Position<'a> {
     }
 }
 
+/// How much mana of these types there is: in the pool, and what the untapped sources of them
+/// can still add.
+fn mana_that_stays(state: &GameState, player: PlayerId, kept: &[ManaType]) -> u32 {
+    let pool = &state.players[usize::from(player.0)].mana_pool;
+    let floating: usize = kept.iter().map(|mana| pool.count_color(*mana)).sum();
+    let makes_it = |source: &ObjectId| {
+        activatable_mana_options(state, *source, player)
+            .iter()
+            .any(|option| kept.contains(&option.mana_type))
+    };
+    let to_come = state
+        .battlefield
+        .iter()
+        .filter(|source| makes_it(source))
+        .map(|source| max_mana_yield(state, *source, player))
+        .sum::<u32>();
+    floating as u32 + to_come
+}
+
 /// The better of two sets of wanted cards is `Less`: the one whose first card the plan
 /// wants more, and of two alike the one that goes on.
 fn compare_worth(left: &[usize], right: &[usize]) -> Ordering {
@@ -766,6 +851,8 @@ pub struct PlanNotes {
     /// The position in which it was last asked what wins, and the answers there.
     asked_at: Option<u64>,
     answers: HashMap<Move, bool>,
+    /// The card that was last found to win, and the turn in which it was.
+    winner: Option<(u32, ObjectId)>,
 }
 
 impl PlanNotes {
@@ -803,6 +890,28 @@ fn with_notes<T>(session: &AiSession, note: impl FnOnce(&mut PlanNotes) -> T) ->
         PolicyState::GamePlan(notes) => Some(note(notes)),
         PolicyState::None | PolicyState::LandfallTiming { .. } => None,
     }
+}
+
+/// Whether the plan has found in this turn that `card` wins the game.
+pub(super) fn wins_by_the_plan(ctx: &PolicyContext<'_>, card: ObjectId) -> bool {
+    let session = &ctx.context.session;
+    session.game_plan(ctx.ai_player).is_some()
+        && with_notes(session, |notes| {
+            notes.winner == Some((ctx.state.turn_number, card))
+        }) == Some(true)
+}
+
+/// Whether the plan says at what life the bot stops using `card`.
+pub(super) fn has_a_life_limit(ctx: &PolicyContext<'_>, card: ObjectId) -> bool {
+    let (Some(plan), Some(object)) = (
+        ctx.context.session.game_plan(ctx.ai_player),
+        ctx.state.objects.get(&card),
+    ) else {
+        return false;
+    };
+    plan.rules
+        .iter()
+        .any(|rule| matches!(rule, PlanRule::StopAtLife { card, .. } if card == goes_by(object)))
 }
 
 pub struct GamePlanPolicy;
@@ -869,6 +978,7 @@ fn verdict_by(
             };
             let name = goes_by(ctx.state.objects.get(&pending_cast.object_id)?);
             let is_cast = pending_cast.activation_ability_index.is_none();
+            let mut is_spare = false;
             let least = position
                 .rules()
                 .filter(|(_, rule)| names_the_card(rule, name))
@@ -877,10 +987,27 @@ fn verdict_by(
                         Until::XIsAtLeast { x } => *x,
                         Until::ItWins | Until::Creatures { .. } | Until::Turn { .. } => 0,
                     }),
-                    PlanRule::SpareMana { .. } if !is_cast => Some(0),
+                    PlanRule::SpareMana { .. } if !is_cast => {
+                        is_spare = true;
+                        Some(0)
+                    }
                     _ => None,
                 })?;
-            if *value == *max {
+            let best = match ctx.config.goal {
+                Goal::WinFast if !wins_by_the_plan(ctx, pending_cast.object_id) => {
+                    greatest_x_that_leaves_a_library(ctx, &pending_cast.ability, *max)
+                }
+                Goal::WinFast | Goal::BeatOpponents => *max,
+            };
+            let best = if is_spare {
+                (1..=best)
+                    .rev()
+                    .find(|x| position.spares_what_stays(&GameAction::ChooseX { value: *x }))
+                    .unwrap_or(best)
+            } else {
+                best
+            };
+            if *value == best {
                 // The moment was measured with it, and spare mana is all that is left.
                 Some(PolicyVerdict::critical(
                     step_score(1),
@@ -1076,20 +1203,28 @@ pub(crate) fn choose_wanted_cards(
         })
 }
 
-/// Where the next instruction puts the cards that are being chosen.
-fn next_destination(state: &GameState) -> Option<Zone> {
-    let next = state.active_ability_continuation()?;
-    collect_ability_effects(&next.chain)
-        .into_iter()
-        .find_map(|effect| match effect {
+/// Whether the cards that are being chosen go where the bot can't use them: to the
+/// graveyard, or into exile unless they may be cast from there. `destination` is where the
+/// choice itself puts them; without one the next instruction that moves them counts.
+fn are_lost(state: &GameState, destination: Option<Zone>) -> bool {
+    let next = state.active_ability_continuation();
+    let effects = next.map_or_else(Vec::new, |next| collect_ability_effects(&next.chain));
+    let destination = destination.or_else(|| {
+        effects.iter().find_map(|effect| match effect {
             Effect::ChangeZone { destination, .. } => Some(*destination),
             _ => None,
         })
-}
-
-/// What goes to the graveyard or into exile isn't found.
-fn is_lost(destination: Option<Zone>) -> bool {
-    matches!(destination, Some(Zone::Graveyard | Zone::Exile))
+    });
+    match destination {
+        Some(Zone::Graveyard) => true,
+        Some(Zone::Exile) => !effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::CastFromZone { .. } | Effect::GrantCastingPermission { .. }
+            )
+        }),
+        _ => false,
+    }
 }
 
 /// The cards on offer, where the prompt is a choice of own cards that can be used after it:
@@ -1106,12 +1241,11 @@ fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
             cards,
             ..
         } => {
-            let destination = split
-                .as_ref()
-                .map(|split| split.primary_destination)
-                .or_else(|| next_destination(state));
-            (is_own(chooser) && library_owner.as_ref().is_none_or(is_own) && !is_lost(destination))
-                .then_some(cards)
+            let destination = split.as_ref().map(|split| split.primary_destination);
+            (is_own(chooser)
+                && library_owner.as_ref().is_none_or(is_own)
+                && !are_lost(state, destination))
+            .then_some(cards)
         }
         WaitingFor::DigChoice {
             player: chooser,
@@ -1119,12 +1253,8 @@ fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
             kept_destination,
             selectable_cards,
             ..
-        } => {
-            // Without a destination of its own the choice only names the cards for what follows.
-            let destination = kept_destination.or_else(|| next_destination(state));
-            (is_own(chooser) && is_own(library_owner) && !is_lost(destination))
-                .then_some(selectable_cards)
-        }
+        } => (is_own(chooser) && is_own(library_owner) && !are_lost(state, *kept_destination))
+            .then_some(selectable_cards),
         WaitingFor::EffectZoneChoice {
             player: chooser,
             zone,

@@ -248,11 +248,11 @@ pub fn project_to(
 }
 
 /// A copy of the game that knows no more than its players: the libraries lie in another order
-/// and the dice fall otherwise. Which ones follows from the position alone, so that the same
-/// question always gets the same answer.
-fn without_foresight(base: &GameState) -> GameState {
+/// and the dice fall otherwise. Which ones follows from the position and the number of the
+/// `attempt` alone, so that the same question always gets the same answer.
+fn without_foresight(base: &GameState, attempt: u64) -> GameState {
     let mut state = base.clone();
-    let seed = cached_position_hash(base);
+    let seed = splitmix64(cached_position_hash(base).wrapping_add(attempt));
     state.rng_seed = seed;
     state.rng = GameRng::seed_from_u64(seed);
     let mut order = ChaCha20Rng::seed_from_u64(splitmix64(seed));
@@ -273,14 +273,15 @@ fn without_foresight(base: &GameState) -> GameState {
 /// nor how the dice will fall. The AI aims at `opponent` where it may, otherwise
 /// at its own strongest creature, and takes the greatest X; every other choice is the
 /// projection's own. `None` where that can't be told. `base` is never changed, and no clock
-/// is asked.
+/// is asked. Another `attempt` gives the libraries and the dice another chance.
 pub(crate) fn settle_after(
     base: &GameState,
     ai_player: PlayerId,
     opponent: PlayerId,
     action: &GameAction,
+    attempt: u64,
 ) -> Option<GameState> {
-    let mut state = without_foresight(base);
+    let mut state = without_foresight(base, attempt);
     let submitter = turn_control::authorized_submitter_for_player(&state, ai_player);
     apply_interaction_for_simulation(&mut state, submitter, ai_player, action.clone()).ok()?;
     for _ in 0..STEP_CAP {

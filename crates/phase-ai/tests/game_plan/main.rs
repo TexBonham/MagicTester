@@ -18,9 +18,10 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{CastPaymentMode, GameRng, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaCost;
+use engine::types::mana::{ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -49,9 +50,9 @@ impl Board {
     fn new() -> Self {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
-        // Nobody draws from an empty library while a card is played out.
+        // Enough for a few draws: the bot leaves five cards in its library.
         for player in [P0, P1] {
-            for _ in 0..5 {
+            for _ in 0..10 {
                 scenario.add_real_card(player, "Plains", Zone::Library, cards());
             }
         }
@@ -137,13 +138,11 @@ fn new_cave() -> Wanted {
     }
 }
 
-/// The seat that the solo games are played with, and a steady hand, so that a test is about
-/// what the bot prefers and not about what it draws.
+/// The seat that the solo games are played with.
 fn config(players: usize, seed: u64) -> AiConfig {
-    let mut config = create_config_for_players(AiDifficulty::Easy, Platform::Native, players as u8)
-        .into_measurement(seed);
-    config.temperature = 0.1;
-    config
+    create_config_for_players(AiDifficulty::Easy, Platform::Native, players as u8)
+        .into_measurement(seed)
+        .winning_fast()
 }
 
 fn session(state: &GameState, plan: &GamePlan) -> Arc<AiSession> {
@@ -177,6 +176,14 @@ fn choose(game: &GameRunner, plan: &GamePlan) -> GameAction {
         "the choice depends on the seed: {choices:?}"
     );
     choices[0].clone()
+}
+
+/// Leaves so many cards in the library.
+fn cut_library(game: &mut GameRunner, cards: usize) {
+    let library = &mut game.state_mut().players[0].library;
+    while library.len() > cards {
+        library.pop_back();
+    }
 }
 
 /// Puts cards of the library on its top, the first one uppermost.
@@ -689,6 +696,134 @@ fn the_dice_to_come_do_not_tell_whether_a_card_wins() {
     );
 }
 
+/// A card that wins now and then isn't played as soon as one trial of it wins.
+#[test]
+fn a_card_that_wins_every_other_time_does_not_count_as_winning() {
+    const SHOT: &str = "Lucky Shot";
+    let mut board = Board::new().with_lands(2, "Mountain");
+    board
+        .scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            SHOT,
+            false,
+            "Flip a coin. If you win the flip, this spell deals 20 damage to target opponent.",
+        )
+        .with_mana_cost(ManaCost::generic(2));
+    let mut game = board.build();
+    let until_it_wins = plan(&[save(SHOT, Until::ItWins)]);
+    // In each position the trials fall otherwise.
+    let positions = 40;
+    let cast = (0..positions)
+        .filter(|position| {
+            game.state_mut().players[0].life = 20 + position;
+            let action = choice(game.state(), &session(game.state(), &until_it_wins), 1);
+            acts_on(&game, &action).as_deref() == Some(SHOT)
+        })
+        .count();
+    assert!(cast * 4 < positions as usize, "{cast} of {positions}");
+}
+
+/// The bot keeps some cards in its library, but not when the game ends with this draw.
+#[test]
+fn a_draw_that_wins_may_empty_the_library() {
+    const FLOOD: &str = "Flood of Thought";
+    let with_the_opponent_at = |life, text: &str, cost| {
+        let mut board = Board::new().with_lands(6, "Island");
+        board.scenario.add_enchantment_from_oracle(
+            P0,
+            "Biting Whispers",
+            "Whenever you draw a card, each opponent loses 1 life.",
+        );
+        board
+            .scenario
+            .add_spell_to_hand_from_oracle(P0, FLOOD, false, text)
+            .with_mana_cost(cost);
+        let mut game = board.build();
+        cut_library(&mut game, 5);
+        game.state_mut().players[1].life = life;
+        game
+    };
+    let until_it_wins = plan(&[save(FLOOD, Until::ItWins)]);
+    let four = |life| with_the_opponent_at(life, "Draw four cards.", ManaCost::generic(2));
+    assert!(!casts(&four(4), &plan(&[early(FLOOD)]), FLOOD));
+    assert!(!casts(&four(5), &until_it_wins, FLOOD));
+    assert!(casts(&four(4), &until_it_wins, FLOOD));
+
+    let x = ManaCost::Cost {
+        shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+        generic: 0,
+    };
+    let mut game = with_the_opponent_at(5, "Draw X cards.", x);
+    let action = choose(&game, &until_it_wins);
+    let session = session(game.state(), &until_it_wins);
+    assert_eq!(acts_on(&game, &action).as_deref(), Some(FLOOD));
+    // The session remembers what the card is cast for.
+    assert_eq!(choice(game.state(), &session, 1), action);
+    game.act(action).expect("it can be cast");
+    assert_eq!(
+        choice(game.state(), &session, 1),
+        GameAction::ChooseX { value: 5 }
+    );
+}
+
+/// The habits keep a spell that only takes something from opponents who have nothing. Not
+/// when the plan has found that it wins.
+#[test]
+fn a_spell_that_finds_nothing_to_harm_is_cast_if_it_wins() {
+    const STORM: &str = "Storm over the Plains";
+    let with_the_opponent_at = |life| {
+        let mut board = Board::new().with_lands(4, "Plains");
+        board.scenario.add_enchantment_from_oracle(
+            P0,
+            "Hollow Chorus",
+            "Whenever you cast a sorcery spell, each opponent loses 3 life.",
+        );
+        board
+            .scenario
+            .add_spell_to_hand_from_oracle(
+                P0,
+                STORM,
+                false,
+                "Destroy all creatures your opponents control.",
+            )
+            .with_mana_cost(ManaCost::generic(4));
+        let mut game = board.build();
+        game.state_mut().players[1].life = life;
+        game
+    };
+    let until_it_wins = plan(&[save(STORM, Until::ItWins)]);
+    assert!(!casts(
+        &with_the_opponent_at(3),
+        &GamePlan::default(),
+        STORM
+    ));
+    assert!(!casts(&with_the_opponent_at(4), &until_it_wins, STORM));
+    assert!(casts(&with_the_opponent_at(3), &until_it_wins, STORM));
+}
+
+/// The moment has come, but it isn't the last one.
+#[test]
+fn a_card_with_a_great_enough_x_leaves_some_of_the_library() {
+    const FLOOD: &str = "Flood of Thought";
+    let mut board = Board::new().with_lands(9, "Island");
+    board
+        .scenario
+        .add_spell_to_hand_from_oracle(P0, FLOOD, false, "Draw X cards.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+            generic: 0,
+        });
+    let mut game = board.build();
+    cut_library(&mut game, 9);
+    let from_three = plan(&[save(FLOOD, Until::XIsAtLeast { x: 3 })]);
+    let action = choose(&game, &from_three);
+    assert_eq!(acts_on(&game, &action).as_deref(), Some(FLOOD));
+    game.act(action).expect("it can be cast");
+    // It could be eight, but there are only nine cards.
+    assert_eq!(choose(&game, &from_three), GameAction::ChooseX { value: 4 });
+}
+
 #[test]
 fn a_spell_that_takes_the_last_life_wins() {
     // X is 7 with eight lands.
@@ -922,6 +1057,55 @@ fn spare_mana_waits_until_after_combat() {
     assert!(uses(&well_after_combat(&[]).build(), &spare, WELL));
 }
 
+/// After combat it would be wasted, and before that the bot sees to it itself.
+#[test]
+fn spare_mana_does_not_go_into_a_bonus_until_end_of_turn() {
+    const GRINDER: &str = "Blade Grinder";
+    for phase in [Phase::PreCombatMain, Phase::PostCombatMain] {
+        let mut board = Board::new().with_lands(3, "Mountain").at(phase);
+        board.scenario.add_creature_from_oracle(
+            P0,
+            GRINDER,
+            2,
+            2,
+            "{1}: This creature gets +1/+0 until end of turn.",
+        );
+        let game = board.build();
+        assert_eq!(
+            choices(&game, &plan(&[spare_mana(GRINDER)])),
+            choices(&game, &GamePlan::default()),
+            "{phase:?}"
+        );
+    }
+}
+
+/// Mana that stays in the pool isn't spare. Which lands pay is the engine's choice; of lands
+/// that are alike it takes the first ones, here the Islands.
+#[test]
+fn spare_mana_is_what_would_go_away() {
+    const JAR: &str = "Jar of Sunlight";
+    let spare = plan(&[spare_mana(WELL)]);
+    let with_lands = |islands, forests| {
+        let mut board = Board::new()
+            .with_lands(islands, "Island")
+            .with_lands(forests, "Forest")
+            .with_the_well()
+            .at(Phase::PostCombatMain);
+        board.scenario.add_enchantment_from_oracle(
+            P0,
+            JAR,
+            "Players don't lose unspent green mana as steps and phases end.",
+        );
+        board.build()
+    };
+    assert_eq!(choose(&with_lands(0, 4), &spare), GameAction::PassPriority);
+    let mut game = with_lands(2, 4);
+    assert!(uses(&game, &spare, WELL));
+    let action = choose(&game, &spare);
+    game.act(action).expect("it can be used");
+    assert_eq!(choose(&game, &spare), GameAction::ChooseX { value: 2 });
+}
+
 #[test]
 fn a_card_that_is_saved_does_not_keep_the_spare_mana() {
     let spare = plan(&[
@@ -950,6 +1134,42 @@ fn an_ability_that_costs_life_stops_in_time() {
     assert!(uses(&at_life(11), &careful, LEDGER));
     assert!(!uses(&at_life(10), &careful, LEDGER));
     assert!(!uses(&at_life(10), &plan(&[stop]), LEDGER));
+}
+
+/// Without a rule the bot decides by itself how much life a card may cost. With one the
+/// player's number counts, whether it is lower or higher.
+#[test]
+fn the_life_at_which_to_stop_is_the_players_choice() {
+    const DEBT: &str = "Debt Machine";
+    let uses_it = |debt, life, rules: &GamePlan| {
+        let mut board = Board::new().with_lands(1, "Plains");
+        let machine = board
+            .scenario
+            .add_artifact_from_oracle(
+                P0,
+                DEBT,
+                "At the beginning of your upkeep, you lose 1 life for each debt counter on \
+                 this artifact.\n{T}: Put a debt counter on this artifact, then draw a card.",
+            )
+            .id();
+        let debt_counter = CounterType::Generic("debt".to_string());
+        board.scenario.with_counter(machine, debt_counter, debt);
+        let mut game = board.build();
+        game.state_mut().players[0].life = life;
+        uses(&game, rules, DEBT)
+    };
+    let alone = GamePlan::default();
+    let until = |life| {
+        plan(&[PlanRule::StopAtLife {
+            card: DEBT.into(),
+            life,
+        }])
+    };
+    assert!(!uses_it(5, 25, &alone));
+    assert!(uses_it(5, 25, &until(10)));
+    assert!(!uses_it(5, 10, &until(10)));
+    assert!(uses_it(1, 30, &alone));
+    assert!(!uses_it(1, 30, &until(30)));
 }
 
 // The plan as a whole.

@@ -51,6 +51,7 @@ use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
 use super::context::{collect_resolved_abilities, PolicyContext};
 use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
+use super::game_plan::{has_a_life_limit, wins_by_the_plan};
 use super::land_animation::colors_produced_by_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::strategy_helpers::is_own_main_phase;
@@ -162,6 +163,9 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     let Some(object) = state.objects.get(&spell) else {
         return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
     };
+    if wins_by_the_plan(ctx, spell) {
+        return PolicyVerdict::neutral(PolicyReason::new("win_fast_the_plan_wins"));
+    }
     if answer_targets(state, player, spell) == AnswerTargets::Missing {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
@@ -176,7 +180,7 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
-    if let Some(refused) = empties_the_library(state, player, cards_taken_by_spell(ctx, object)) {
+    if let Some(refused) = empties_the_library(ctx, spell, cards_taken_by_spell(ctx, object)) {
         return refused;
     }
     PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
@@ -206,7 +210,10 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
-    if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
+    // Where the player has said how far to go, that counts.
+    let price = life_price_of_feeding(state, player, object, &ability)
+        .filter(|_| !has_a_life_limit(ctx, source));
+    if let Some(price) = price {
         let life = state.players[usize::from(player.0)].life;
         if costs_too_much_life(price, life) {
             return PolicyVerdict::reject(
@@ -217,7 +224,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         }
     }
     let taken = cards_taken(state, player, source, &collect_chain_effects(&ability));
-    if let Some(refused) = empties_the_library(state, player, taken) {
+    if let Some(refused) = empties_the_library(ctx, source, taken) {
         return refused;
     }
     if costs == [CostCategory::TapsSelf] && is_own_main_phase(ctx) {
@@ -274,7 +281,7 @@ fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
         return na();
     };
     let taken = cards_taken_by(state, player, offer);
-    if let Some(refused) = empties_the_library(state, player, taken) {
+    if let Some(refused) = empties_the_library(ctx, offer.source_id, taken) {
         return refused;
     }
     let steps: Vec<&Effect> = collect_resolved_abilities(offer)
@@ -903,11 +910,18 @@ fn counts_own_counters(amount: &QuantityExpr, counter: &CounterType) -> bool {
 // ---- The own library ----
 
 /// Refuses what takes so many cards of the own library that fewer than [`CARDS_TO_KEEP`]
-/// stay. `None` if it doesn't, also for what takes none.
-fn empties_the_library(state: &GameState, player: PlayerId, taken: u32) -> Option<PolicyVerdict> {
-    let library = state.players[usize::from(player.0)].library.len();
+/// stay. `None` if it doesn't, also for what takes none, and for a card that wins this turn
+/// by the player's plan: nobody needs a library after that.
+fn empties_the_library(
+    ctx: &PolicyContext<'_>,
+    source: ObjectId,
+    taken: u32,
+) -> Option<PolicyVerdict> {
+    let library = ctx.state.players[usize::from(ctx.ai_player.0)]
+        .library
+        .len();
     let stays = library.saturating_sub(taken as usize);
-    (taken > 0 && stays < CARDS_TO_KEEP).then(|| {
+    (taken > 0 && stays < CARDS_TO_KEEP && !wins_by_the_plan(ctx, source)).then(|| {
         PolicyVerdict::reject(
             PolicyReason::new("win_fast_empties_the_library")
                 .with_fact("library", library as i64)

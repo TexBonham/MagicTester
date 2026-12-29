@@ -466,6 +466,7 @@ impl Default for PolicyRegistry {
             Box::new(super::pile_partition::PilePartitionPolicy),
             Box::new(super::ritual_sink::RitualSinkPolicy),
             Box::new(super::reveal_until_name_choice::RevealUntilNameChoicePolicy),
+            // The plan first: the habits ask what it has found out about the same move.
             Box::new(super::game_plan::GamePlanPolicy),
             Box::new(super::win_fast::WinFastPolicy),
         ];

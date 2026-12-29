@@ -98,6 +98,19 @@ fn a_search_that_throws_the_card_away_does_not_take_a_wanted_one() {
     }
 }
 
+/// Out of exile it can be cast.
+#[test]
+fn a_search_that_exiles_the_card_to_cast_it_takes_a_wanted_one() {
+    let game = after(
+        "Search your library for a card, exile it, then shuffle. \
+         You may play that card this turn.",
+    );
+    assert_eq!(question(&game), "SearchChoice");
+    for name in TOP {
+        assert_eq!(answer(&game, &plan(&[find(&[card(name)])])), [name]);
+    }
+}
+
 #[test]
 fn a_wanted_creature_comes_out_of_the_hand() {
     let mut board = Board::new()

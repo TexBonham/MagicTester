@@ -63,6 +63,34 @@ fn without_a_land_to_play_the_ability_gets_the_mana_that_the_card_cannot_use() {
     assert!(uses(&game, &rules, HALL));
 }
 
+/// A land that lies there to be fetched is a land to come as well.
+#[test]
+fn an_ability_leaves_the_mana_to_a_higher_rule_that_waits_for_a_fetched_land() {
+    const DUNES: &str = "Endless Dunes";
+    let with_a_fetch = |angel: Zone| {
+        let mut board = Board::new().with_lands(3, "Plains").with_the_hall();
+        board.scenario.add_land_from_oracle(
+            P0,
+            DUNES,
+            "{T}, Pay 1 life, Sacrifice this land: Search your library for a Plains card, \
+             put it onto the battlefield, then shuffle.",
+        );
+        board
+            .with(angel, &["Serra Angel"])
+            .with(Zone::Library, &["Forest"; 10])
+            .build()
+    };
+    let rules = plan(&[early("Serra Angel"), each_turn(HALL)]);
+    assert!(uses(&with_a_fetch(Zone::Hand), &rules, DUNES));
+    // Not if there is nothing to pay for, or nothing to find.
+    assert!(uses(&with_a_fetch(Zone::Library), &rules, HALL));
+    let mut game = with_a_fetch(Zone::Hand);
+    let state = game.state_mut();
+    let forests = |id: &ObjectId| state.objects[id].name == "Forest";
+    state.players[0].library.retain(forests);
+    assert!(uses(&game, &rules, HALL));
+}
+
 /// The bot by itself has a low opinion of a legend's abilities.
 #[test]
 fn what_the_bot_thinks_of_a_step_does_not_change_the_order_of_the_steps() {
@@ -124,11 +152,11 @@ fn an_early_spell_is_not_played_as_the_land_on_its_back() {
 #[test]
 fn a_spell_that_the_bot_would_not_cast_keeps_nothing_waiting() {
     let idle = well_after_combat(&[UNWANTED]).build();
-    let passes = choices(&idle, &GamePlan::default())
+    let casts = choices(&idle, &GamePlan::default())
         .iter()
-        .filter(|action| **action == GameAction::PassPriority)
+        .filter(|action| acts_on(&idle, action).as_deref() == Some(UNWANTED))
         .count();
-    assert!(passes * 2 > SEEDS as usize, "it passes {passes} times");
+    assert!(casts * 2 < SEEDS as usize, "it is cast {casts} times");
     assert!(uses(&idle, &plan(&[spare_mana(WELL)]), WELL));
 
     let mut idle = at_forty(

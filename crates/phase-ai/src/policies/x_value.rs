@@ -77,14 +77,23 @@ impl XValuePolicy {
     }
 }
 
-/// For a seat that plays to win fast: the highest X that leaves enough of the library, and
-/// the nearer to it the better.
+/// For a seat that plays to win fast: the nearer to the best X the better.
 fn short_of_the_best_x(
     ctx: &PolicyContext<'_>,
     ability: &ResolvedAbility,
     max: u32,
     x: u32,
 ) -> f64 {
+    let best = greatest_x_that_leaves_a_library(ctx, ability, max);
+    -(PER_X * f64::from(best.abs_diff(x))).min(STRONG_MAX)
+}
+
+/// The highest X up to `max` after which enough of the own library is left.
+pub(super) fn greatest_x_that_leaves_a_library(
+    ctx: &PolicyContext<'_>,
+    ability: &ResolvedAbility,
+    max: u32,
+) -> u32 {
     let library = ctx.state.players[usize::from(ctx.ai_player.0)]
         .library
         .len();
@@ -94,8 +103,7 @@ fn short_of_the_best_x(
         let taken = cards_taken_by(ctx.state, ctx.ai_player, &announced) as usize;
         taken == 0 || library >= taken + CARDS_TO_KEEP
     };
-    let best = (0..=max).rev().find(leaves_enough).unwrap_or(0);
-    -(PER_X * f64::from(best.abs_diff(x))).min(STRONG_MAX)
+    (0..=max).rev().find(leaves_enough).unwrap_or(0)
 }
 
 impl TacticalPolicy for XValuePolicy {
