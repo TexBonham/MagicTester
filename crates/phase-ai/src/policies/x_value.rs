@@ -79,7 +79,7 @@ impl XValuePolicy {
     }
 }
 
-/// The highest X for which no permanent is sacrificed for mana, unless it is a token.
+/// The highest X for which no permanent is sacrificed for mana.
 fn most_without_a_sacrifice(ctx: &PolicyContext<'_>, max: u32) -> u32 {
     let WaitingFor::ChooseXValue { pending_cast, .. } = &ctx.decision.waiting_for else {
         return max;

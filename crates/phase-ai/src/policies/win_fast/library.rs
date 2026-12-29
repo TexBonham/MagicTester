@@ -244,7 +244,7 @@ pub(in crate::policies) fn cards_taken_by(
 }
 
 /// How many cards `effect` takes from the top of the own library, if any.
-fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
+pub(super) fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
     match effect {
         // "Target player draws" as well: the bot aims at itself.
         Effect::Draw {

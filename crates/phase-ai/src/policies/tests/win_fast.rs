@@ -4,6 +4,9 @@
 //! that the chooser samples from, with the settings of the tested deck. The opponent has a
 //! few lands and does nothing, as in those games, unless the test says otherwise.
 
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
+
 use engine::ai_support::candidate_actions;
 use engine::game::engine::apply_as_current;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -17,8 +20,13 @@ use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+use crate::auto_play::run_ai_action;
 use crate::config::{create_config, AiConfig, AiDifficulty, Platform};
 use crate::search::score_candidates;
+use crate::session::AiSession;
 
 /// More than this and the bot does it in practically every game.
 const NEARLY_ALWAYS: f64 = 0.95;
@@ -935,10 +943,11 @@ fn cards_for_the_power_of_a_target_count_before_there_is_one() {
     }
 }
 
-/// What can only be paid for with a creature costs more than it says.
+/// What can only be paid for with a creature costs more than it says. A token is no exception:
+/// once the spell is announced nothing makes sure that it is the token that goes.
 #[test]
 fn no_creature_is_given_up_for_the_mana_of_a_spell() {
-    for (forests, is_token, expected) in [(2, false, false), (2, true, true), (4, false, true)] {
+    for (forests, is_token, expected) in [(2, false, false), (2, true, false), (4, false, true)] {
         let mut scenario = board(Phase::PreCombatMain, forests);
         scenario.add_artifact_from_oracle(P0, "Old Altar", "Sacrifice a creature: Add {G}{G}.");
         let given = scenario.add_creature(P0, "Own Ogre", 3, 3).id();
@@ -960,6 +969,94 @@ fn no_creature_is_given_up_for_the_mana_of_a_spell() {
             "{forests} {is_token}: {chance}"
         );
     }
+}
+
+/// What the bot does until its first main phase is over. The opponent only passes.
+fn play_the_main_phase(runner: &mut GameRunner) -> Vec<GameAction> {
+    let passive = create_config(AiDifficulty::Passive, Platform::Native).into_measurement(1);
+    let configs = HashMap::from([(P0, seat()), (P1, passive)]);
+    let seats = HashSet::from([P0, P1]);
+    let state = runner.state_mut();
+    let session = AiSession::arc_from_game(state);
+    let mut rng = StdRng::seed_from_u64(1);
+    let mut done = Vec::new();
+    while state.phase == Phase::PreCombatMain {
+        let ControlFlow::Continue(result) =
+            run_ai_action(state, &seats, &configs, &mut rng, &session)
+        else {
+            panic!("the bot stops at {:?}", state.waiting_for);
+        };
+        if result.actor == P0 {
+            done.push(result.action);
+        }
+    }
+    done
+}
+
+/// Two creatures and a token beside an altar, played out: whether the spell is paid for with
+/// Forests or not cast at all, all three are still there.
+#[test]
+fn nothing_goes_to_the_altar_when_a_spell_is_cast() {
+    for (forests, is_cast) in [(4, true), (2, false)] {
+        let mut scenario = board(Phase::PreCombatMain, forests);
+        scenario.add_artifact_from_oracle(P0, "Old Altar", "Sacrifice a creature: Add {G}{G}.");
+        let own: Vec<ObjectId> = ["Own Ogre", "Second Ogre", "Saproling"]
+            .into_iter()
+            .map(|name| scenario.add_creature(P0, name, 3, 3).id())
+            .collect();
+        let bear = creature(&mut scenario, "Big Bear", 3);
+        let mut runner = begin(scenario, 6);
+        if let Some(token) = runner.state_mut().objects.get_mut(&own[2]) {
+            token.is_token = true;
+        }
+        assert!(offers(runner.state(), casts(bear)), "reach guard");
+        let done = play_the_main_phase(&mut runner);
+        assert_eq!(done.iter().any(casts(bear)), is_cast, "{forests}: {done:?}");
+        for id in own {
+            let is_there = runner.state().battlefield.contains(&id);
+            assert!(is_there, "{forests} Forests, {id:?} is gone: {done:?}");
+        }
+    }
+}
+
+/// Its loyalty grows, whatever else the ability finds.
+#[test]
+fn a_planeswalker_uses_an_ability_that_finds_nothing() {
+    for ability in [
+        "+1: Return up to one target Cave card from your graveyard to your hand.",
+        "+1: Up to one target creature gets +2/+2 until end of turn.",
+    ] {
+        let mut scenario = board(Phase::PreCombatMain, 2);
+        // It came this turn and can't attack.
+        scenario
+            .add_creature(P0, "Own Ogre", 3, 3)
+            .with_summoning_sickness();
+        let walker = scenario
+            .add_planeswalker_from_oracle(P0, "Made-up Walker", "Jace", 4, ability)
+            .id();
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(walker)), "reach guard");
+        let chance = chance(runner.state(), activates(walker));
+        assert!(chance > NEARLY_NEVER, "{ability}: {chance}");
+    }
+}
+
+/// "Mill three cards, then return a Cave card from your graveyard": it brings its own.
+#[test]
+fn an_ability_that_fills_the_graveyard_first_can_find_something_there() {
+    let mut scenario = board(Phase::PreCombatMain, 3);
+    let digger = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Old Shovel",
+            "{2}, {T}: Mill three cards, then return a Cave card from your graveyard to the \
+             battlefield.",
+        )
+        .id();
+    let runner = begin(scenario, 6);
+    assert!(offers(runner.state(), activates(digger)), "reach guard");
+    let chance = chance(runner.state(), activates(digger));
+    assert!(chance > NEARLY_NEVER, "{chance}");
 }
 
 /// Nor for a greater X: ten Forests pay for nine.
