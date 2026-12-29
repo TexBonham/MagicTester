@@ -82,14 +82,14 @@ interface CostTileProps {
 
 /**
  * How much later or sooner the second run wins, game by game. That is what its events cost, or what its game plan
- * brings, if nothing else changed.
+ * brings, if nothing else changed, not even the program.
  */
 export function CostTile({ runs: [first, second], names, comparison }: CostTileProps) {
   const { t } = useTranslation("game");
   const { oneOrLess } = useNumberFormats();
   const { games, turns: { value, margin }, turns_difference: difference } = comparison;
   const clear = difference === "Clear";
-  const cost = onlyEventsChanged(comparison, "Added") && !(clear && value < 0);
+  const cost = onlyEventsChanged(comparison, "Added", first.header, second.header) && !(clear && value < 0);
   const gain = onlyPlanAdded(comparison, first.header, second.header) && !(clear && value > 0);
   // The form of the word goes by the number itself.
   const size = { turns: oneOrLess(Math.abs(value)), count: Math.abs(value) };

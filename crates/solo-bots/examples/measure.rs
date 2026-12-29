@@ -324,7 +324,7 @@ fn kept(file: &Path) -> Result<Vec<Played>, String> {
 
 fn print_results(settings: &RunSettings, games: &[Played], before: Option<&[Played]>) {
     let records: Vec<GameRecord> = games.iter().map(|game| game.record.clone()).collect();
-    let summary = summarize(&records);
+    let summary = summarize(&records, &settings.plan);
     let seconds: f64 = games.iter().map(|game| game.seconds).sum();
     println!(
         "{} games: {} won, {} no win, {} lost to own cards, stalled {:?}, crashed {:?}, {:.1} s a game",

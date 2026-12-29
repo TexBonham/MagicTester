@@ -74,8 +74,8 @@ export function RunSetup({
   const games = readGames(settings.games, lab);
   const rules = plan?.gamePlan.plan.rules ?? [];
   const usesPlan = lab !== null && knowsPlans(lab) && settings.planUse === "with" && rules.length > 0;
-  // The program refuses a rule that it doesn't know. The box says so already.
-  const canUsePlan = !usesPlan || rules.every(isKnownRule);
+  // The program refuses a rule that it doesn't know, and more than it takes. The box says so already.
+  const canUsePlan = !usesPlan || (rules.every(isKnownRule) && rules.length <= (lab.max_plan_rules ?? Infinity));
 
   const describe = (problem: StartFailure): ReactNode => {
     switch (problem.type) {
@@ -89,6 +89,8 @@ export function RunSetup({
         return t("bots.refused.games", { max: lab?.max_games });
       case "Opponents":
         return t("bots.refused.opponents");
+      case "PlanRules":
+        return t("bots.plan.limit", { max: lab?.max_plan_rules });
       case "AnotherRunIsGoingOn":
         return t("bots.refused.anotherRun");
       case "NoCardData":
@@ -134,6 +136,7 @@ export function RunSetup({
               gamePlan={plan.gamePlan}
               use={settings.planUse}
               turnLimit={lab.turn_limit}
+              maxRules={lab.max_plan_rules}
               answers={status !== "waiting"}
               onChange={plan.onChange}
               onUse={(planUse) => onChange({ ...settings, planUse })}

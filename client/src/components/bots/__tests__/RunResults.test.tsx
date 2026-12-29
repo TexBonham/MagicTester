@@ -169,6 +169,18 @@ describe("RunResults — how it won, and what was left", () => {
     ]) expect(section("Drawn and never played")).toHaveTextContent(note);
   });
 
+  it("doesn't call it a mistake when the game plan kept a card in hand", () => {
+    const [blast] = SUMMARY.cards.filter(({ card }) => card === "Goblin Guide");
+    show([summaryWith({ cards: [{ ...blast, card: "Trumpet Blast", stuck: { SavedByPlan: 9, TooExpensive: 2 } }] })]);
+    const [expensive, saved] = within(section("Drawn and never played")).getAllByRole("list");
+
+    expect(expensive).toHaveAccessibleName("Too expensive");
+    expect(saved).toHaveAccessibleName("Saved by the game plan");
+    expect(rowsOf(saved)).toEqual(["Trumpet Blast9 of 40"]);
+    expect(section("Drawn and never played")).toHaveTextContent("A rule of your plan kept it in hand.");
+    expect(section("Drawn and never played")).not.toHaveTextContent("Could have been played");
+  });
+
   it("leaves out a group without cards, and lands", () => {
     show([summaryWith({ cards: SUMMARY.cards.filter(({ card }) => card === "Mountain" || card === "Goblin Guide") })]);
     const lists = within(section("Drawn and never played")).getAllByRole("list");
@@ -348,8 +360,15 @@ describe("RunResults — two runs", () => {
   });
 
   it("says that a difference may come from the program", () => {
+    show([PLAIN, WIPED], COSTS);
+    expect(screen.queryByText(/different versions of the program/)).toBeNull();
+    cleanup();
+
+    // Then it isn't put down to the event.
     show([PLAIN, runResults({ ...WIPED.header, build: "older" })], COSTS);
     expect(screen.getByText(/different versions of the program/)).toBeInTheDocument();
+    expect(tile("Difference")).toHaveTextContent("1.7 turns later");
+    expect(screen.queryByText(/^What .* costs$/)).toBeNull();
   });
 
   it("shows the details of the run that is chosen", async () => {
@@ -429,6 +448,15 @@ describe("RunResults — a run with a game plan", () => {
 
     show([PLAIN, PLANNED], runComparison({ change: { ...change, cards_in: ["Goblin Guide"] } }));
     expect(tile("Difference")).toBeInTheDocument();
+  });
+
+  // A run from before there were plans has none either, and its bot played worse for other reasons, too.
+  it("doesn't put down to the plan what may come from another version of the program", () => {
+    show([runResults({ ...PLAIN.header, build: "older" }), PLANNED], faster);
+
+    expect(screen.getByText(/different versions of the program/)).toBeInTheDocument();
+    expect(tile("Difference")).toHaveTextContent("1.3 turns soonerWith the game plan against Without the game plangive or take 0.4");
+    expect(screen.queryByText("What the game plan brings")).toBeNull();
   });
 
   it("says so when the plan was changed", () => {

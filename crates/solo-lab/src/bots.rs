@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use solo_bots::plan::PlanChoices;
 use solo_bots::report::{
     DeckCards, Ending, GameRecord, GameRecording, RunComparison, RunSettings, RunSummary,
-    SettingsProblem, MAX_GAMES, TURN_LIMIT,
+    SettingsProblem, MAX_GAMES, MAX_PLAN_RULES, TURN_LIMIT,
 };
 use solo_bots::summary::{compare, summarize, PlayedRun};
 use time::format_description::well_known::Rfc3339;
@@ -120,6 +120,7 @@ pub struct About {
     /// The kind of game plans that it takes. A version from before there were any
     /// says nothing, and would play without the plan.
     pub plans: u32,
+    pub max_plan_rules: usize,
 }
 
 /// A line of the list of runs.
@@ -307,6 +308,7 @@ impl Bots {
             turn_limit: TURN_LIMIT,
             max_games: MAX_GAMES,
             plans: PLANS,
+            max_plan_rules: MAX_PLAN_RULES,
         }
     }
 
@@ -380,9 +382,12 @@ impl Bots {
         if let Some(run) = self.latest().filter(|run| run.id == *id) {
             return run.results();
         }
-        let header = self.store.run(id)?.header;
+        let StoredRun {
+            header, settings, ..
+        } = self.store.run(id)?;
         let games = self.store.games(id)?;
-        Ok(RunResults::new(header, statistics(&games)?, &games))
+        let summary = statistics(&games, &settings.plan)?;
+        Ok(RunResults::new(header, summary, &games))
     }
 
     /// Ends the run with the games that are finished. One that has ended stays as it is.
@@ -668,7 +673,7 @@ impl Run {
 
     fn results(&self) -> Result<RunResults, Refusal> {
         let progress = locked(&self.progress);
-        let summary = statistics(&progress.games)?;
+        let summary = statistics(&progress.games, &self.settings.plan)?;
         let header = progress.header(summary.typical_win);
         Ok(RunResults::new(header, summary, &progress.games))
     }
@@ -700,14 +705,15 @@ fn tell(message: String) {
 
 /// What `solo_bots` works out of the games. A mistake there may cost the results
 /// of a run, but not its end nor its place in the list.
-fn statistics(games: &[GameRecord]) -> Result<RunSummary, Refusal> {
-    catch_unwind(|| summarize(games)).map_err(|panic| Refusal::Failed {
+fn statistics(games: &[GameRecord], plan: &GamePlan) -> Result<RunSummary, Refusal> {
+    catch_unwind(|| summarize(games, plan)).map_err(|panic| Refusal::Failed {
         reason: words_of(&*panic),
     })
 }
 
+/// Whatever the plan was: it only explains why cards stayed in hand.
 fn typical_win(games: &[GameRecord]) -> Option<u32> {
-    statistics(games).ok()?.typical_win
+    statistics(games, &GamePlan::default()).ok()?.typical_win
 }
 
 /// The games that the statistics are about.

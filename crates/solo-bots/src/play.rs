@@ -34,7 +34,7 @@ use rand::SeedableRng;
 use crate::observe::{has_begun, own_turns, GameObserver};
 use crate::report::{
     DeckCards, Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
-    TURN_LIMIT,
+    MAX_PLAN_RULES, TURN_LIMIT,
 };
 
 pub use phase_ai::harness_game::DEFAULT_ACTION_CAP as ACTION_CAP;
@@ -81,6 +81,9 @@ impl GameTable {
         let decks = &settings.deck_list;
         if !(1..=MAX_GAMES).contains(&settings.games) {
             return Err(SettingsProblem::Games);
+        }
+        if settings.plan.rules.len() > MAX_PLAN_RULES {
+            return Err(SettingsProblem::PlanRules);
         }
         if seats(decks).count() > 1 + MAX_OPPONENTS {
             return Err(SettingsProblem::Opponents);

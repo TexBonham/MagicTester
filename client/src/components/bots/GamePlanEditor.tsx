@@ -20,6 +20,8 @@ export interface GamePlanEditorProps {
   use: PlanUse;
   /** The own turn that ends a game. */
   turnLimit: number;
+  /** The most rules that the program takes; undefined when it doesn't say. */
+  maxRules: number | undefined;
   /** Whether the program can be asked just now. */
   answers: boolean;
   onChange: (plan: GamePlan) => void;
@@ -34,12 +36,13 @@ export interface GamePlanEditorProps {
  * remove them or to have the program suggest some. For another deck it has to be another one (`key`).
  */
 export function GamePlanEditor({
-  gamePlan, use, turnLimit, answers, onChange, onUse, loadChoices, suggest,
+  gamePlan, use, turnLimit, maxRules, answers, onChange, onUse, loadChoices, suggest,
 }: GamePlanEditorProps) {
   const { t } = useTranslation("game");
   const { deckName, plan, keeping } = gamePlan;
   const titleId = useId();
   const useName = useId();
+  const limitId = useId();
   const box = useRef<HTMLElement>(null);
   const [adding, setAdding] = useState(false);
   const [asksToReplace, setAsksToReplace] = useState(false);
@@ -49,6 +52,8 @@ export function GamePlanEditor({
   const [said, setSaid] = useState<{ text: string; count: number } | null>(null);
   const say = (text: string) => setSaid((before) => ({ text, count: (before?.count ?? 0) + 1 }));
   const { rules } = plan;
+  // A plan that comes from elsewhere can have more.
+  const isFull = maxRules !== undefined && rules.length >= maxRules;
   // The program reads all its cards for the first question, so none is asked without need.
   const { choices, missing, readAgain } = useChoices(gamePlan, rules.length > 0 || adding, answers, loadChoices);
 
@@ -153,11 +158,15 @@ export function GamePlanEditor({
             type="button"
             data-add=""
             disabled={suggesting}
+            // Not `disabled`: the keyboard comes here from the last rule that was added.
+            aria-disabled={isFull}
+            aria-describedby={isFull ? limitId : undefined}
             onClick={() => {
+              if (isFull) return;
               setSaid(null);
               setAdding(true);
             }}
-            className={menuButtonClass({ tone: "neutral", size: "xs", disabled: suggesting })}
+            className={menuButtonClass({ tone: "neutral", size: "xs", disabled: suggesting || isFull })}
           >
             <span aria-hidden="true" className="mr-1">+</span>
             {t("bots.plan.add")}
@@ -176,6 +185,12 @@ export function GamePlanEditor({
             {t("bots.plan.suggest")}
           </button>
         </div>
+      )}
+
+      {isFull && (
+        <p id={limitId} className={`text-xs leading-5 ${rules.length > maxRules ? "text-amber-200" : "text-slate-400"}`}>
+          {t("bots.plan.limit", { max: maxRules })}
+        </p>
       )}
 
       {rules.length > 0 && (

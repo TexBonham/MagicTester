@@ -206,6 +206,8 @@ export function PlanRuleForm({ choices, turnLimit, onReadAgain, onAdd, onCancel 
           {until === "XIsAtLeast" && number("x", t("bots.plan.form.x"))}
           {until === "Creatures" && number("count", t("bots.plan.form.creatures"))}
           {until === "Turn" && number("turn", t("bots.plan.form.turn"))}
+          {/* A turn is sure to come. Anything else may never happen, and the bot doesn't wait for it forever. */}
+          {until !== "Turn" && <p className="text-xs leading-5 text-slate-400">{t("bots.plan.form.notForever")}</p>}
         </>
       )}
       {kind === "StopAtLife" && number("life", t("bots.plan.form.life"))}

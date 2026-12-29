@@ -16,7 +16,7 @@ export function kindText(t: TFunction<"game">, rule: PlanRule): string {
   return t(`bots.plan.kinds.${isKnownRule(rule) ? rule.type : "unknown"}`);
 }
 
-/** What the rule says beside its kind: "Trumpet Blast, until it wins the game". */
+/** What the rule says beside its kind: "Trumpet Blast, until it beats an opponent". */
 export function ruleWords(t: TFunction<"game">, rule: PlanRule): string {
   if (!isKnownRule(rule)) return t("bots.plan.words.unknown");
   switch (rule.type) {

@@ -2035,6 +2035,8 @@
         "spentNote": "O bot poderia tê-las jogado, mas gastou o mana em outra coisa.",
         "expensive": "Caras demais",
         "expensiveNote": "Não havia mana suficiente.",
+        "saved": "Guardadas pelo plano de jogo",
+        "savedNote": "Uma regra do seu plano as manteve na mão.",
         "nothing": "Não tinham a que responder",
         "nothingNote": "Não havia nada para anular nem para remover. Isso não torna uma carta ruim.",
         "noUse": "Nada em que usá-las",
@@ -2121,6 +2123,7 @@
       "rules": "Regras do plano de jogo",
       "add": "Adicionar uma regra",
       "suggest": "Sugerir um plano",
+      "limit": "Um plano de jogo pode ter até {{max, number}} regras.",
       "suggesting": "Lendo o deck…",
       "moveUp": "Mover para cima: {{rule}}",
       "remove": "Remover: {{rule}}",
@@ -2141,7 +2144,7 @@
         "UseEveryTurn": "Em cada turno dele, o bot paga a habilidade desta carta antes de conjurar mágicas.",
         "PlayEarly": "O bot conjura esta carta assim que pode pagar por ela.",
         "SaveUntil": "Esta carta fica na mão até lá.",
-        "SpareMana": "A habilidade desta carta recebe o mana que nenhuma carta da mão pode usar.",
+        "SpareMana": "Depois do ataque dele, o bot gasta na habilidade desta carta o mana que nenhuma carta da mão pode usar. Ele não gasta o mana que uma carta em jogo permite guardar.",
         "StopAtLife": "Com esta vida ou menos, o bot não usa mais a habilidade desta carta."
       },
       "words": {
@@ -2149,7 +2152,7 @@
         "newOfType": "{{type}} (que você ainda não tem)",
         "newOfType_an": "{{type}} (que você ainda não tem)",
         "until": {
-          "ItWins": "{{card}}, até ela vencer o jogo",
+          "ItWins": "{{card}}, até ela vencer um oponente",
           "XIsAtLeast": "{{card}}, até X ser pelo menos {{x, number}}",
           "Creatures_one": "{{card}}, até você ter {{count, number}} criatura",
           "Creatures_few": "{{card}}, até você ter {{count, number}} criaturas",
@@ -2180,7 +2183,7 @@
         "tryAgain": "Tentar de novo",
         "until": "Até quando",
         "untils": {
-          "ItWins": "Ela vence o jogo",
+          "ItWins": "Ela vence um oponente",
           "XIsAtLeast": "X é pelo menos",
           "Creatures": "Tenho este número de criaturas",
           "Turn": "Meu turno"
@@ -2189,6 +2192,7 @@
         "creatures": "Criaturas",
         "turn": "Meu turno",
         "life": "Com esta vida ou menos",
+        "notForever": "Se o bot pôde pagar por esta carta em três dos turnos dele e não tinha mais nada para conjurar, ele a conjura mesmo assim.",
         "done": "Adicionar",
         "cancel": "Cancelar"
       },

@@ -19,6 +19,10 @@ pub const TURN_LIMIT: u32 = 20;
 /// The most games one run may have.
 pub const MAX_GAMES: u32 = 5_000;
 
+/// The most rules a game plan may have: one for each card of a deck. The bot reads all of
+/// them at every decision.
+pub const MAX_PLAN_RULES: usize = 100;
+
 /// What a run is about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunSettings {
@@ -42,6 +46,7 @@ pub enum SettingsProblem {
     NotACommanderDeck { reason: String },
     Games,
     Opponents,
+    PlanRules,
 }
 
 /// One game, by its number. The number is also the seed, in every run.
@@ -169,6 +174,9 @@ pub enum StuckReason {
     NotPlayable,
     /// The bot could still have played it when the turn ended, and didn't.
     HeldByBot,
+    /// There was enough mana for it, but a rule of the game plan kept it in hand. Only the
+    /// summary says so, which knows the plan: the record of a game has one of the others.
+    SavedByPlan,
 }
 
 /// A mean with its 95 % margin, which a single game doesn't have.

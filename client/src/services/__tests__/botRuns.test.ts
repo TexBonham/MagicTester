@@ -47,7 +47,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchBotLab", () => {
   it("tells which program serves the app", async () => {
-    expect(await fetchBotLab()).toEqual({ build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1 });
+    expect(await fetchBotLab()).toEqual({ build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1, max_plan_rules: 100 });
   });
 
   // An older solo-lab and the development server answer every address without a file with the app's own page.
@@ -187,6 +187,7 @@ describe("startRun", () => {
     [400, { type: "NotACommanderDeck", reason: "Commander deck must have exactly 100 cards (found 60)" }],
     [400, { type: "Games" }],
     [400, { type: "Opponents" }],
+    [400, { type: "PlanRules" }],
     [409, { type: "AnotherRunIsGoingOn", id: RUN.id }],
     [503, { type: "NoCardData", reason: "card-data.json: not found" }],
   ])("says why the run can't start: %i %o", async (status, reason) => {

@@ -2076,6 +2076,8 @@
         "spentNote": "The bot could have played it, but spent the mana on something else.",
         "expensive": "Too expensive",
         "expensiveNote": "There wasn't enough mana.",
+        "saved": "Saved by the game plan",
+        "savedNote": "A rule of your plan kept it in hand.",
         "nothing": "Had nothing to answer",
         "nothingNote": "Nothing to counter or to remove. That doesn't make a card bad.",
         "noUse": "Nothing to use it on",
@@ -2162,6 +2164,7 @@
       "rules": "Rules of the game plan",
       "add": "Add a rule",
       "suggest": "Suggest a plan",
+      "limit": "A game plan can have up to {{max, number}} rules.",
       "suggesting": "Reading the deck…",
       "moveUp": "Move up: {{rule}}",
       "remove": "Remove: {{rule}}",
@@ -2182,7 +2185,7 @@
         "UseEveryTurn": "On each of its turns, the bot pays for this card's ability before it casts spells.",
         "PlayEarly": "The bot casts this card as soon as it can pay for it.",
         "SaveUntil": "This card stays in hand until then.",
-        "SpareMana": "This card's ability gets the mana that no card in hand can use.",
+        "SpareMana": "After its attack, the bot spends the mana that no card in hand can use on this card's ability. It doesn't spend mana that a card in play lets it keep.",
         "StopAtLife": "At this life or less, the bot doesn't use this card's ability any more."
       },
       "words": {
@@ -2190,7 +2193,7 @@
         "newOfType": "a {{type}} you don't have yet",
         "newOfType_an": "an {{type}} you don't have yet",
         "until": {
-          "ItWins": "{{card}}, until it wins the game",
+          "ItWins": "{{card}}, until it beats an opponent",
           "XIsAtLeast": "{{card}}, until X is at least {{x, number}}",
           "Creatures_one": "{{card}}, until you have {{count, number}} creature",
           "Creatures_few": "{{card}}, until you have {{count, number}} creatures",
@@ -2221,7 +2224,7 @@
         "tryAgain": "Try again",
         "until": "Until when",
         "untils": {
-          "ItWins": "It wins the game",
+          "ItWins": "It beats an opponent",
           "XIsAtLeast": "X is at least",
           "Creatures": "I have this many creatures",
           "Turn": "My turn"
@@ -2230,6 +2233,7 @@
         "creatures": "Creatures",
         "turn": "My turn",
         "life": "At this life or less",
+        "notForever": "If the bot could pay for this card in three of its turns and had nothing else to cast, it casts it anyway.",
         "done": "Add",
         "cancel": "Cancel"
       },

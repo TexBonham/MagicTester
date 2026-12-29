@@ -5,12 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::types::events::LossReason;
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
-use phase_ai::game_plan::PlanRule;
+use phase_ai::game_plan::{GamePlan, PlanRule, Until};
 use solo_bots::report::{
     CardDamage, CardFate, CardKind, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
-    Fate, GameRecord, LandDrop, RunSettings, StuckReason, TurnRecord, TurnSummary, WayToWin,
+    Fate, GameRecord, LandDrop, RunSettings, RunSummary, StuckReason, TurnRecord, TurnSummary,
+    WayToWin,
 };
-use solo_bots::summary::{compare, summarize, PlayedRun};
+use solo_bots::summary::{compare, PlayedRun};
+
+/// Of a run without a game plan.
+fn summarize(games: &[GameRecord]) -> RunSummary {
+    solo_bots::summary::summarize(games, &GamePlan::default())
+}
 
 fn game(number: u32, ending: Ending) -> GameRecord {
     GameRecord {
@@ -275,6 +281,83 @@ fn cards_are_counted_by_copy() {
         angel.stuck,
         BTreeMap::from([(StuckReason::TooExpensive, 2), (StuckReason::HeldByBot, 1)])
     );
+}
+
+type Stuck = BTreeMap<String, BTreeMap<StuckReason, u32>>;
+
+/// The player's own rule isn't a mistake of the bot. What a card lacked otherwise stays.
+#[test]
+fn a_card_that_the_plan_saves_was_not_held_by_the_bot() {
+    let save = |card: &str, until| PlanRule::SaveUntil {
+        card: card.to_string(),
+        until,
+    };
+    let early = |card: &str| PlanRule::PlayEarly {
+        card: card.to_string(),
+    };
+    let plan = GamePlan {
+        rules: vec![
+            save("Overrun", Until::ItWins),
+            save("Exsanguinate", Until::XIsAtLeast { x: 10 }),
+            save("Biovisionary", Until::Turn { turn: 8 }),
+            // Of two rules about one card the first counts.
+            early("Serra Angel"),
+            save("Serra Angel", Until::Creatures { count: 5 }),
+        ],
+    };
+    // The first ends in the eighth own turn, the second goes on after it.
+    let games: Vec<GameRecord> = [(1, 8), (2, 9)]
+        .map(|(number, own_turns)| {
+            let stuck = |card, why| fate(card, Fate::Stuck { why, turns: 3 });
+            GameRecord {
+                own_turns,
+                cards: vec![
+                    stuck("Overrun", StuckReason::HeldByBot),
+                    stuck("Overrun", StuckReason::TooExpensive),
+                    stuck("Exsanguinate", StuckReason::ManaWentElsewhere),
+                    stuck("Biovisionary", StuckReason::HeldByBot),
+                    stuck("Serra Angel", StuckReason::HeldByBot),
+                    stuck("Darksteel Reactor", StuckReason::HeldByBot),
+                ],
+                ..won(number, own_turns)
+            }
+        })
+        .into();
+    let stuck = |plan: &GamePlan| -> Stuck {
+        let summary = solo_bots::summary::summarize(&games, plan);
+        let cards = summary.cards.into_iter();
+        cards.map(|card| (card.card, card.stuck)).collect()
+    };
+    let expected = |cards: [(&str, &[(StuckReason, u32)]); 5]| -> Stuck {
+        cards
+            .into_iter()
+            .map(|(card, why)| (card.to_string(), why.iter().copied().collect()))
+            .collect()
+    };
+    assert_eq!(
+        stuck(&plan),
+        expected([
+            (
+                "Overrun",
+                &[
+                    (StuckReason::SavedByPlan, 2),
+                    (StuckReason::TooExpensive, 2)
+                ]
+            ),
+            ("Exsanguinate", &[(StuckReason::SavedByPlan, 2)]),
+            // Once its turn is over, the bot itself has kept it.
+            (
+                "Biovisionary",
+                &[(StuckReason::SavedByPlan, 1), (StuckReason::HeldByBot, 1)]
+            ),
+            ("Serra Angel", &[(StuckReason::HeldByBot, 2)]),
+            ("Darksteel Reactor", &[(StuckReason::HeldByBot, 2)]),
+        ])
+    );
+    let without = stuck(&GamePlan::default());
+    assert!(without
+        .values()
+        .all(|why| !why.contains_key(&StuckReason::SavedByPlan)));
 }
 
 fn turn(land: LandDrop, mana_unused: u32) -> TurnRecord {

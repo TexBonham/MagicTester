@@ -107,7 +107,7 @@ const json = (body: unknown, status = 200) =>
  * changes `runs` and lets the app ask again. `closed` is the black window closed, so that nothing answers.
  */
 export class FakeBotLab {
-  lab: BotLab = { build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1 };
+  lab: BotLab = { build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1, max_plan_rules: 100 };
   runs: ListedRun[] = [];
   /** Another copy of the program plays the run that goes on. */
   playedElsewhere = false;
