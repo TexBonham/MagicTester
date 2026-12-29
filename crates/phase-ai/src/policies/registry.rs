@@ -572,12 +572,9 @@ impl PolicyRegistry {
                 }
             };
         let mut out = Vec::with_capacity(indices.len());
-        for &idx in indices {
-            let policy = &self.policies[idx];
+        let asked = indices.iter().map(|&idx| &self.policies[idx]);
+        for policy in asked.filter(|policy| is_asked(policy.id())) {
             let policy_id = policy.id();
-            if !is_asked(policy_id) {
-                continue;
-            }
             let Some(activation) = policy.activation(session_features, ctx.state, ctx.ai_player)
             else {
                 continue;
