@@ -6,15 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine::types::events::LossReason;
+use phase_ai::game_plan::{GamePlan, PlanRule, Until};
 
 use crate::report::{
     CardDamage, CardFate, CardSummary, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
-    Fate, GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, TurnSummary,
-    WayToWin, TURN_LIMIT,
+    Fate, GameRecord, LandDrop, RunChange, RunComparison, RunSettings, RunSummary, StuckReason,
+    TurnSummary, WayToWin, TURN_LIMIT,
 };
 
-/// The results of all games, or of those that are finished.
-pub fn summarize(games: &[GameRecord]) -> RunSummary {
+/// The results of all games, or of those that are finished. `plan` is what the bot was told.
+pub fn summarize(games: &[GameRecord], plan: &GamePlan) -> RunSummary {
     let counted: Vec<&GameRecord> = games.iter().filter(|game| counts(game)).collect();
     let numbers = |of: fn(&Ending) -> bool| {
         let mut numbers: Vec<u32> = games
@@ -51,7 +52,7 @@ pub fn summarize(games: &[GameRecord]) -> RunSummary {
         won_by_turn: (1..=TURN_LIMIT).map(won_by).collect(),
         ways: ways(&counted),
         damage: damage(&counted),
-        cards: cards(&counted),
+        cards: cards(&counted, plan),
         turns: turns(&counted),
     }
 }
@@ -221,29 +222,40 @@ fn damage(games: &[&GameRecord]) -> Vec<CardDamage> {
     damage
 }
 
-fn cards(games: &[&GameRecord]) -> Vec<CardSummary> {
-    let mut copies: BTreeMap<&String, Vec<&CardFate>> = BTreeMap::new();
-    for fate in games.iter().flat_map(|game| &game.cards) {
-        copies.entry(&fate.card).or_default().push(fate);
+fn cards(games: &[&GameRecord], plan: &GamePlan) -> Vec<CardSummary> {
+    // Each copy with the own turns of its game.
+    let mut copies: BTreeMap<&String, Vec<(&CardFate, u32)>> = BTreeMap::new();
+    for game in games {
+        for fate in &game.cards {
+            let of_card = copies.entry(&fate.card).or_default();
+            of_card.push((fate, game.own_turns));
+        }
     }
     copies
         .into_iter()
         .map(|(card, fates)| {
             let mut stuck = BTreeMap::new();
             let (mut played, mut turns) = (0, 0);
-            for fate in &fates {
+            for &(fate, own_turns) in &fates {
                 match fate.fate {
                     Fate::Played { turn } => {
                         played += 1;
                         turns += turn;
                     }
-                    Fate::Stuck { why, .. } => *stuck.entry(why).or_default() += 1,
+                    Fate::Stuck { why, .. } => {
+                        let why = if could_be_paid(why) && is_saved(card, plan, own_turns) {
+                            StuckReason::SavedByPlan
+                        } else {
+                            why
+                        };
+                        *stuck.entry(why).or_default() += 1;
+                    }
                     Fate::Other => {}
                 }
             }
             CardSummary {
                 card: card.clone(),
-                kind: fates[0].kind,
+                kind: fates[0].0.kind,
                 seen: fates.len() as u32,
                 played,
                 stuck,
@@ -251,6 +263,36 @@ fn cards(games: &[&GameRecord]) -> Vec<CardSummary> {
             }
         })
         .collect()
+}
+
+/// Whether the bot had the mana for a card that stayed in hand.
+fn could_be_paid(why: StuckReason) -> bool {
+    match why {
+        StuckReason::HeldByBot | StuckReason::ManaWentElsewhere | StuckReason::SavedByPlan => true,
+        StuckReason::TooExpensive | StuckReason::NothingToAnswer | StuckReason::NotPlayable => {
+            false
+        }
+    }
+}
+
+/// Whether the plan kept the card in hand to the end of a game of so many own turns. Of
+/// several rules about when to play it, the first counts. Only a turn is known to have come:
+/// after it, the bot itself kept the card.
+fn is_saved(card: &str, plan: &GamePlan, own_turns: u32) -> bool {
+    let word = plan.rules.iter().find_map(|rule| match rule {
+        PlanRule::PlayEarly { card: named } if named == card => Some(false),
+        PlanRule::SaveUntil { card: named, until } if named == card => Some(match until {
+            Until::Turn { turn } => own_turns <= *turn,
+            Until::ItWins | Until::XIsAtLeast { .. } | Until::Creatures { .. } => true,
+        }),
+        PlanRule::FindFirst { .. }
+        | PlanRule::PlayEarly { .. }
+        | PlanRule::SaveUntil { .. }
+        | PlanRule::UseEveryTurn { .. }
+        | PlanRule::SpareMana { .. }
+        | PlanRule::StopAtLife { .. } => None,
+    });
+    word.unwrap_or(false)
 }
 
 fn turns(games: &[&GameRecord]) -> Vec<TurnSummary> {

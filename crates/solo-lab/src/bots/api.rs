@@ -285,6 +285,7 @@ mod tests {
                 "turn_limit": 20,
                 "max_games": 5000,
                 "plans": 1,
+                "max_plan_rules": 100,
             })
         );
         assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
@@ -399,6 +400,14 @@ mod tests {
         let refused = site.start(0).await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);
         assert_eq!(refused.json(), json!({ "type": "Games" }));
+        let mut long = serde_json::to_value(settings(1)).unwrap();
+        let rule = json!({ "type": "PlayEarly", "card": "Krenko, Mob Boss" });
+        long["plan"] = json!({ "rules": vec![rule; 101] });
+        let refused = site
+            .change(Method::POST, "/solo/bots/runs", long.to_string())
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.json(), json!({ "type": "PlanRules" }));
         for body in ["", "{", r#"{"games":5}"#] {
             let refused = site.change(Method::POST, "/solo/bots/runs", body).await;
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");

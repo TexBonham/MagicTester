@@ -5,10 +5,10 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant, SystemTime};
 
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
-use phase_ai::game_plan::{GamePlan, PlanRule};
-#[cfg(debug_assertions)]
-use solo_bots::report::{CardFate, CardKind, Fate, GameRecord};
-use solo_bots::report::{Change, Ending, RunSettings, SettingsProblem};
+use phase_ai::game_plan::{GamePlan, PlanRule, Until};
+use solo_bots::report::{
+    CardFate, CardKind, Change, Ending, Fate, GameRecord, RunSettings, SettingsProblem, StuckReason,
+};
 use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
@@ -794,6 +794,45 @@ fn a_run_is_kept_with_its_plan() {
     };
     assert_eq!(plan(&without, &with), Change::Different);
     assert_eq!(plan(&with, &with), Change::Same);
+}
+
+/// The games are kept as every version of the program can read them, without a word of the plan.
+#[test]
+fn the_results_say_which_cards_the_plan_has_saved() {
+    let folder = tempdir().unwrap();
+    let held = Fate::Stuck {
+        why: StuckReason::HeldByBot,
+        turns: 3,
+    };
+    let record = move |number| GameRecord {
+        cards: vec![CardFate {
+            card: "Overrun".to_owned(),
+            kind: CardKind::Spell,
+            seen_on: 0,
+            fate: held.clone(),
+        }],
+        ..game(number, won(8))
+    };
+    let fake = Fake::of_records(folder.path(), 1, record);
+    let settings = RunSettings {
+        plan: GamePlan {
+            rules: vec![PlanRule::SaveUntil {
+                card: "Overrun".to_owned(),
+                until: Until::ItWins,
+            }],
+        },
+        ..settings(2)
+    };
+    let id = fake.bots.start(settings).unwrap().id;
+    wait_for_the_end(&fake.bots, &id);
+    let later = Fake::new(folder.path(), 1, won).bots;
+    for bots in [&fake.bots, &later] {
+        let cards = bots.results(&id).unwrap().summary.cards;
+        assert_eq!(cards[0].stuck, [(StuckReason::SavedByPlan, 2)].into());
+    }
+    let kept = fs::read_to_string(folder_of(folder.path(), &id).join("games.jsonl")).unwrap();
+    assert_eq!(kept.matches("HeldByBot").count(), 2);
+    assert!(!kept.contains("SavedByPlan"), "{kept}");
 }
 
 #[test]

@@ -16,6 +16,7 @@ use phase_ai::game_plan::{GamePlan, PlanRule};
 use solo_bots::plan::PlanChoices;
 use solo_bots::report::{
     DeckCards, Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
+    MAX_PLAN_RULES,
 };
 
 use super::{Bots, PlayGames};
@@ -27,6 +28,9 @@ impl<F: Fn(u32, &AtomicBool) -> Option<GameRecord> + Send + Sync> PlayGames for 
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem> {
         if !(1..=MAX_GAMES).contains(&settings.games) {
             return Err(SettingsProblem::Games);
+        }
+        if settings.plan.rules.len() > MAX_PLAN_RULES {
+            return Err(SettingsProblem::PlanRules);
         }
         if settings.deck_list.player.main_deck.is_empty() {
             return Err(SettingsProblem::NotACommanderDeck {
@@ -135,7 +139,6 @@ impl Fake {
     }
 
     /// `play` says everything that is kept of a game.
-    #[cfg(debug_assertions)]
     pub fn of_records(
         folder: &Path,
         threads: usize,

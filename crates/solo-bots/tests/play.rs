@@ -34,7 +34,7 @@ use solo_bots::plan::PlanChoices;
 use solo_bots::play::{GameTable, ACTION_CAP};
 use solo_bots::report::{
     CardFate, DeckCards, Ending, Fate, GameRecord, RunSettings, SettingsProblem, MAX_GAMES,
-    TURN_LIMIT,
+    MAX_PLAN_RULES, TURN_LIMIT,
 };
 
 const HOUND: &str = "Isamaru, Hound of Konda";
@@ -782,10 +782,20 @@ fn a_file_without_cards_is_an_error() {
     assert!(error.contains("card-data.json"), "{error}");
 }
 
+fn long_plan(rules: usize) -> GamePlan {
+    let rule = PlanRule::PlayEarly {
+        card: HOUND.to_string(),
+    };
+    GamePlan {
+        rules: vec![rule; rules],
+    }
+}
+
 #[test]
 fn a_run_with_a_legal_deck_can_start() {
     let mut settings = settings(legal(), [legal(), legal(), legal()]);
     settings.deck_list.scheduled_events = vec![event(3, "Wrath of God")];
+    settings.plan = long_plan(MAX_PLAN_RULES);
     for games in [1, MAX_GAMES] {
         settings.games = games;
         assert_eq!(cards().table.check(&settings), Ok(()));
@@ -806,6 +816,10 @@ fn a_run_that_cannot_start_says_why() {
     assert_eq!(
         problem(|s| s.deck_list.ai_decks = vec![legal(); 3]),
         SettingsProblem::Opponents
+    );
+    assert_eq!(
+        problem(|s| s.plan = long_plan(MAX_PLAN_RULES + 1)),
+        SettingsProblem::PlanRules
     );
     assert_eq!(
         problem(|s| {
