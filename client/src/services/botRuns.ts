@@ -5,6 +5,7 @@
  */
 import type { GameLogEntry, LossReason, ScheduledEventRequest } from "../adapter/types";
 import type { DeckListPayload } from "../providers/GameProvider";
+import type { GamePlan } from "./gamePlan";
 
 const BOTS_URL = "/solo/bots";
 
@@ -20,6 +21,13 @@ export interface BotLab {
   turn_limit: number;
   /** The most games a run may have. */
   max_games: number;
+  /** Which kind of game plan it knows; missing in a program from before there were any. */
+  plans?: number;
+}
+
+/** Whether the program can do something with a game plan. An older one would play without it and say nothing. */
+export function knowsPlans({ plans = 0 }: BotLab): boolean {
+  return plans >= 1;
 }
 
 /** What a run is started with. */
@@ -28,6 +36,8 @@ export interface RunSettings {
   /** Exactly what a solo game with the same choices starts with. */
   deck_list: DeckListPayload;
   games: number;
+  /** Missing for a run without one. */
+  plan?: GamePlan;
 }
 
 export type RunState =
@@ -43,6 +53,8 @@ export interface RunHeader {
   deck_name: string;
   opponents: number;
   events: ScheduledEventRequest[];
+  /** How many rules the bot's game plan had, 0 without a plan; missing from a program that knows no plans. */
+  plan_rules?: number;
   /** How many games were asked for. */
   games: number;
   finished: number;
@@ -183,6 +195,8 @@ export interface RunChange {
   /** `Added`: the second run has the events of the first and more; `Removed`: the other way round. */
   events: "Same" | "Added" | "Removed" | "Other";
   opponents: "Same" | "Different";
+  /** Missing from a program that knows no plans. */
+  plan?: "Same" | "Different";
 }
 
 /** Whether a difference is more than chance. */
@@ -200,10 +214,18 @@ export interface RunComparison {
   change: RunChange;
 }
 
+const sameDecks = (change: RunChange) =>
+  change.opponents === "Same" && change.commanders === "Same" && change.cards_in.length === 0 && change.cards_out.length === 0;
+
 /** Whether the runs differ only in their events, so that the difference in turns comes from these. */
 export function onlyEventsChanged({ change }: RunComparison, events: RunChange["events"]): boolean {
-  return change.events === events && change.opponents === "Same" && change.commanders === "Same"
-    && change.cards_in.length === 0 && change.cards_out.length === 0;
+  return change.events === events && change.plan !== "Different" && sameDecks(change);
+}
+
+/** Whether nothing but a game plan tells the runs apart, which `planned` was played with and `other` without. */
+export function onlyPlanAdded({ change }: RunComparison, other: RunHeader, planned: RunHeader): boolean {
+  return change.plan === "Different" && change.events === "Same" && sameDecks(change)
+    && !other.plan_rules && Boolean(planned.plan_rules);
 }
 
 /** A game to watch. */
@@ -251,7 +273,7 @@ export class RunRefusedError extends Error {
   }
 }
 
-/** How long an answer may take: what the program has at hand, and a start, for which it may have to read the cards. */
+/** How long an answer may take: what the program has at hand, and what it may have to read the cards for, as a start. */
 const AT_HAND_MS = 15_000;
 const START_MS = 120_000;
 
@@ -352,6 +374,38 @@ export async function startRun(settings: RunSettings): Promise<StartOutcome> {
   const reason = readRefusal<RunRefusal>(answer, REFUSALS);
   if (!reason) throw failure(answer);
   return { type: "Refused", reason };
+}
+
+/** What the rules of a plan for a deck can name, as the program finds it in the deck, and what they name in vain. */
+export interface PlanChoices {
+  /** Each card once, by the name that a rule has to use. */
+  cards: string[];
+  subtypes: string[];
+  /** For each rule that was asked about, in their order, what it names and the deck hasn't. The bot skips that. */
+  missing: string[][];
+}
+
+export type PlanSuggestion =
+  | { type: "Suggested"; plan: GamePlan }
+  /** No run could start with the deck either. */
+  | { type: "Refused"; reason: RunRefusal };
+
+/** Has the program write a first draft of a plan for the player's deck in the list. */
+export async function suggestPlan(deckList: DeckListPayload): Promise<PlanSuggestion> {
+  const answer = await ask("/plan", { method: "POST", body: deckList, limitMs: START_MS });
+  if (answer.response.ok) return { type: "Suggested", plan: read(answer) };
+  const reason = readRefusal<RunRefusal>(answer, REFUSALS);
+  if (!reason) throw failure(answer);
+  return { type: "Refused", reason };
+}
+
+export async function loadPlanChoices(deckList: DeckListPayload, plan: GamePlan): Promise<PlanChoices> {
+  return read(await ask("/plan/choices", { method: "POST", body: { deck_list: deckList, plan }, limitMs: START_MS }));
+}
+
+/** Whether the program plays the run without the game plan that it was given, because it doesn't know any. */
+export function isPlanLeftOut({ plan }: RunSettings, run: RunHeader): boolean {
+  return Boolean(plan?.rules.length) && !run.plan_rules;
 }
 
 /** The run with its results so far, also while it goes on; null when there is no such run. */

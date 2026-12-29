@@ -1,5 +1,6 @@
 import {
   clearDeckAutosaveMarker,
+  loadSavedDeckPlan,
   savedDeckUnchanged,
   STORAGE_KEY_PREFIX,
   writeSavedDeckData,
@@ -52,7 +53,11 @@ export function savePreconDeck(
     } else if (onExisting.expected && !savedDeckUnchanged(txn, onExisting.expected)) {
       return "kept-existing";
     }
-    writeSavedDeckData(txn, savedName, JSON.stringify(parsed));
+    // The deck list writes the same deck again without `expected`: the plan for it stays. A deck that the player has
+    // saved over another one has none yet.
+    const isSameDeck = onExisting.type === "replace" && !onExisting.expected;
+    const gamePlan = isSameDeck ? loadSavedDeckPlan(savedName) : null;
+    writeSavedDeckData(txn, savedName, JSON.stringify(gamePlan ? { ...parsed, gamePlan } : parsed));
     clearDeckAutosaveMarker(txn, savedName);
     return "saved";
   });

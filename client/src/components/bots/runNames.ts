@@ -46,6 +46,11 @@ export function namesItsEvents(run: RunHeader, other: RunHeader): boolean {
   return own === run.events.length && own <= NAMED_EVENTS;
 }
 
+/** Whether both runs have a game plan, of different length: that alone names them when nothing else is different. */
+function plansDifferInLength(first: RunHeader, second: RunHeader): boolean {
+  return Boolean(first.plan_rules && second.plan_rules) && first.plan_rules !== second.plan_rules;
+}
+
 /** Names two runs by what differs between them, or by their dates when nothing else does. */
 export function runNames(
   t: TFunction<"game">, dateOf: (run: RunHeader) => string, first: RunHeader, second: RunHeader,
@@ -68,7 +73,13 @@ export function runNames(
         parts.push(t(inList ? "bots.names.withoutInList" : "bots.names.without", { events: missing }));
       }
     }
-    return parts.length > 0 ? parts.join(", ") : dateOf(run);
+    if (Boolean(run.plan_rules) !== Boolean(other.plan_rules)) {
+      const inList = parts.length > 0;
+      if (run.plan_rules) parts.push(t(inList ? "bots.names.withPlanInList" : "bots.names.withPlan"));
+      else parts.push(t(inList ? "bots.names.withoutPlanInList" : "bots.names.withoutPlan"));
+    }
+    if (parts.length > 0) return parts.join(", ");
+    return plansDifferInLength(run, other) ? t("bots.facts.plan", { count: run.plan_rules }) : dateOf(run);
   };
   return [nameOf(first, second), nameOf(second, first)];
 }

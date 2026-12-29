@@ -14,8 +14,10 @@ import {
   removeOneCopy,
   assignOathbreakerSlots,
   expandParsedDeck,
+  exportDeck,
   parsedDeckHasCards,
 } from '../deckParser';
+import type { GamePlan } from '../gamePlan';
 import { resolveCommander } from '../commanderResolution';
 import { inferCommander } from '../engineRuntime';
 
@@ -1396,5 +1398,24 @@ describe('registered supplementary decks', () => {
     const deck = detectAndParseDeck('Deck\n1 Island (M21) 265\n\n1 Forest (M21) 274');
     expect(deck.main[0].name).toBe('Island');
     expect(deck.sideboard[0].name).toBe('Forest');
+  });
+});
+
+describe("the game plan of a deck", () => {
+  const gamePlan: GamePlan = { rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] };
+
+  it("stays with the deck when the deck is repaired", () => {
+    const deck = { main: [{ name: "Mountain", count: 99 }], sideboard: [], commander: ["Krenko, Mob Boss"] };
+
+    expect(repairParsedDeck({ ...deck, gamePlan }).gamePlan).toEqual(gamePlan);
+    expect(repairParsedDeck(deck)).not.toHaveProperty("gamePlan");
+  });
+
+  it("is in none of the lists that a player hands on", () => {
+    const deck = { main: [{ name: "Mountain", count: 99 }], sideboard: [], commander: ["Krenko, Mob Boss"], gamePlan };
+
+    for (const list of [exportDeck(deck, "dck"), exportDeck(deck, "mtga"), JSON.stringify(expandParsedDeck(deck))]) {
+      expect(list).not.toContain("PlayEarly");
+    }
   });
 });

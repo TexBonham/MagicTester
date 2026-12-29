@@ -2,6 +2,7 @@
 //! who do nothing but the scheduled events, many times over.
 
 pub mod observe;
+pub mod plan;
 pub mod play;
 pub mod report;
 pub mod summary;

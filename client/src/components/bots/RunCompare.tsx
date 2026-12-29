@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useNumberFormats } from "../../hooks/useNumberFormats";
-import { onlyEventsChanged, type RunChange, type RunComparison, type RunResults } from "../../services/botRuns";
+import { onlyEventsChanged, onlyPlanAdded, type RunChange, type RunComparison, type RunResults } from "../../services/botRuns";
 import { MoreButton, ResultTile } from "./ResultParts";
 import { RunFactsLine } from "./RunFacts";
 import { RunLineSample } from "./RunLine";
@@ -31,7 +31,10 @@ export function RunKey({ runs, names, change }: RunKeyProps) {
           <span className="min-w-0">
             <span className="text-sm font-medium break-words text-slate-100">{names[index]}</span>
             <RunFactsLine run={header} namesEvents={namesItsEvents(header, runs[1 - index].header)} />
-            {index === 1 && change && <ChangedDeck change={change} />}
+            {index === 1 && change && (
+              // Of a run without a plan and one with it, the names say as much.
+              <ChangedDeck change={change} plans={runs.every((run) => run.header.plan_rules)} />
+            )}
           </span>
         </li>
       ))}
@@ -46,7 +49,8 @@ function withCounts(cards: readonly string[]): string[] {
   return [...counts].map(([card, count]) => (count > 1 ? `${count} ${card}` : card));
 }
 
-function ChangedDeck({ change }: { change: RunChange }) {
+/** `plans`: both runs have a game plan. */
+function ChangedDeck({ change, plans }: { change: RunChange; plans: boolean }) {
   const { t } = useTranslation("game");
   const [showsAll, setShowsAll] = useState(false);
   const [cardsIn, cardsOut] = [withCounts(change.cards_in), withCounts(change.cards_out)];
@@ -57,6 +61,7 @@ function ChangedDeck({ change }: { change: RunChange }) {
   };
   return (
     <span className="flex flex-col text-xs leading-5 break-words text-slate-300">
+      {plans && change.plan === "Different" && <span>{t("bots.results.changed.plan")}</span>}
       {change.commanders === "Different" && <span>{t("bots.results.changed.commander")}</span>}
       {cardsIn.length > 0 && <span>{t("bots.results.changed.in", { cards: list(cardsIn) })}</span>}
       {cardsOut.length > 0 && <span>{t("bots.results.changed.out", { cards: list(cardsOut) })}</span>}
@@ -75,13 +80,17 @@ interface CostTileProps {
   comparison: RunComparison;
 }
 
-/** How much later or sooner the second run wins, game by game. That is what its events cost, if nothing else changed. */
+/**
+ * How much later or sooner the second run wins, game by game. That is what its events cost, or what its game plan
+ * brings, if nothing else changed.
+ */
 export function CostTile({ runs: [first, second], names, comparison }: CostTileProps) {
   const { t } = useTranslation("game");
   const { oneOrLess } = useNumberFormats();
   const { games, turns: { value, margin }, turns_difference: difference } = comparison;
   const clear = difference === "Clear";
   const cost = onlyEventsChanged(comparison, "Added") && !(clear && value < 0);
+  const gain = onlyPlanAdded(comparison, first.header, second.header) && !(clear && value > 0);
   // The form of the word goes by the number itself.
   const size = { turns: oneOrLess(Math.abs(value)), count: Math.abs(value) };
   const inWords = t(value > 0 ? "bots.results.cost.later" : "bots.results.cost.sooner", size);
@@ -90,10 +99,10 @@ export function CostTile({ runs: [first, second], names, comparison }: CostTileP
     <ResultTile
       label={cost
         ? t("bots.results.cost.what", { events: addedEventNames(t, first.header, second.header) })
-        : t("bots.results.cost.difference")}
+        : t(gain ? "bots.results.cost.plan" : "bots.results.cost.difference")}
       value={!clear ? t("bots.results.cost.unclear") : cost ? t("bots.results.cost.turns", size) : inWords}
     >
-      {!cost && <span>{t("bots.results.cost.between", { first: names[0], second: names[1] })}</span>}
+      {!cost && !gain && <span>{t("bots.results.cost.between", { first: names[0], second: names[1] })}</span>}
       {margin === null
         ? games === 1 && <span>{t("bots.results.cost.oneGame")}</span>
         : clear

@@ -1944,7 +1944,11 @@
       "opponents_many": "{{count, number}} opponents",
       "opponents_other": "{{count, number}} opponents",
       "typicalWin": "Typical win: turn {{turn}}",
-      "noTypicalWin": "Typical win: none by turn {{turn}}"
+      "noTypicalWin": "Typical win: none by turn {{turn}}",
+      "plan_one": "Game plan: {{count, number}} rule",
+      "plan_few": "Game plan: {{count, number}} rules",
+      "plan_many": "Game plan: {{count, number}} rules",
+      "plan_other": "Game plan: {{count, number}} rules"
     },
     "names": {
       "event": "{{card}} after turn {{turn}}",
@@ -1959,7 +1963,11 @@
       "noEvents": "No events",
       "noEventsInList": "no events",
       "without": "Without {{events}}",
-      "withoutInList": "without {{events}}"
+      "withoutInList": "without {{events}}",
+      "withPlan": "With the game plan",
+      "withPlanInList": "with the game plan",
+      "withoutPlan": "Without the game plan",
+      "withoutPlanInList": "without a game plan"
     },
     "ways": {
       "damage": "Damage or life loss",
@@ -2032,7 +2040,8 @@
         "shared_few": "From the {{count, number}} games that both runs played",
         "shared_many": "From the {{count, number}} games that both runs played",
         "shared_other": "From the {{count, number}} games that both runs played",
-        "withoutWin": "A game without a win counts as turn {{turn}}."
+        "withoutWin": "A game without a win counts as turn {{turn}}.",
+        "plan": "What the game plan brings"
       },
       "changed": {
         "commander": "The commander changed.",
@@ -2042,7 +2051,8 @@
         "andMore_few": "{{cards}} and {{count, number}} more",
         "andMore_many": "{{cards}} and {{count, number}} more",
         "andMore_other": "{{cards}} and {{count, number}} more",
-        "showAll": "Show all changed cards"
+        "showAll": "Show all changed cards",
+        "plan": "The game plan changed."
       },
       "chart": {
         "title": "Games won by each turn",
@@ -2142,6 +2152,111 @@
       "showAll_many": "Show all {{count, number}} runs",
       "showAll_other": "Show all {{count, number}} runs",
       "unreadable": "The earlier runs couldn't be read."
+    },
+    "plan": {
+      "title": "Game plan",
+      "newerDownload": "Want to tell the bot how this deck wins? A newer download can do that.",
+      "leftOut": "This version doesn't know game plans, so a run leaves the plan of this deck out. A newer download can follow it.",
+      "startedWithout": "This run is played without the game plan: an older version of the program has started it.",
+      "none": "Tell the bot how this deck wins.",
+      "rules": "Rules of the game plan",
+      "add": "Add a rule",
+      "suggest": "Suggest a plan",
+      "suggesting": "Reading the deck…",
+      "moveUp": "Move up: {{rule}}",
+      "remove": "Remove: {{rule}}",
+      "use": "Use the game plan",
+      "with": "With the game plan",
+      "without": "Without it",
+      "kinds": {
+        "FindFirst": "Find first",
+        "UseEveryTurn": "Use every turn",
+        "PlayEarly": "Play early",
+        "SaveUntil": "Save until",
+        "SpareMana": "Spare mana",
+        "StopAtLife": "Stop at life",
+        "unknown": "Unknown rule"
+      },
+      "meaning": {
+        "FindFirst": "In every search, and for the land of the turn, the bot takes the first of these that it doesn't have yet.",
+        "UseEveryTurn": "On each of its turns, the bot pays for this card's ability before it casts spells.",
+        "PlayEarly": "The bot casts this card as soon as it can pay for it.",
+        "SaveUntil": "This card stays in hand until then.",
+        "SpareMana": "This card's ability gets the mana that no card in hand can use.",
+        "StopAtLife": "At this life or less, the bot doesn't use this card's ability any more."
+      },
+      "words": {
+        "then": "{{first}}, then {{next}}",
+        "newOfType": "a {{type}} you don't have yet",
+        "newOfType_an": "an {{type}} you don't have yet",
+        "until": {
+          "ItWins": "{{card}}, until it wins the game",
+          "XIsAtLeast": "{{card}}, until X is at least {{x, number}}",
+          "Creatures_one": "{{card}}, until you have {{count, number}} creature",
+          "Creatures_few": "{{card}}, until you have {{count, number}} creatures",
+          "Creatures_many": "{{card}}, until you have {{count, number}} creatures",
+          "Creatures_other": "{{card}}, until you have {{count, number}} creatures",
+          "Turn": "{{card}}, until your turn {{turn}}"
+        },
+        "atLife": "{{card}}, at {{life, number}} life",
+        "unknown": "This version doesn't know this rule. Remove it, or run without the game plan.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Not in this deck: {{cards}}. The bot skips it.",
+      "form": {
+        "title": "New rule",
+        "kind": "What the bot should do",
+        "chooseKind": "Choose what the bot should do",
+        "card": "Card",
+        "chooseCard": "Choose a card",
+        "search": "Search",
+        "noMatches": "Nothing found",
+        "wanted": "What to find, in this order",
+        "addWanted": "Add a card or a type",
+        "removeWanted": "Remove {{wanted}}",
+        "cards": "Cards",
+        "types": "Types of card",
+        "reading": "Reading the cards of the deck…",
+        "readFailed": "The cards of the deck couldn't be read.",
+        "tryAgain": "Try again",
+        "until": "Until when",
+        "untils": {
+          "ItWins": "It wins the game",
+          "XIsAtLeast": "X is at least",
+          "Creatures": "I have this many creatures",
+          "Turn": "My turn"
+        },
+        "x": "X is at least",
+        "creatures": "Creatures",
+        "turn": "My turn",
+        "life": "At this life or less",
+        "done": "Add",
+        "cancel": "Cancel"
+      },
+      "replace": {
+        "title": "Replace your rules?",
+        "message_one": "The suggestion takes the place of the {{count, number}} rule you have.",
+        "message_few": "The suggestion takes the place of the {{count, number}} rules you have.",
+        "message_many": "The suggestion takes the place of the {{count, number}} rules you have.",
+        "message_other": "The suggestion takes the place of the {{count, number}} rules you have.",
+        "confirm": "Replace"
+      },
+      "said": {
+        "added": "Added: {{rule}}.",
+        "removed": "Removed: {{rule}}.",
+        "moved": "Now rule {{place}}: {{rule}}. A rule higher in the list wins over a lower one.",
+        "suggested_one": "{{count, number}} rule suggested. Check it: you know your deck best.",
+        "suggested_few": "{{count, number}} rules suggested. Check them: you know your deck best.",
+        "suggested_many": "{{count, number}} rules suggested. Check them: you know your deck best.",
+        "suggested_other": "{{count, number}} rules suggested. Check them: you know your deck best.",
+        "nothingSuggested": "The program has no suggestion for this deck."
+      },
+      "kept": {
+        "feedDeck": "This deck is updated by a deck list, so its plan can't be saved with it. It is kept until you close this tab.",
+        "noDeck": "This deck isn't saved any more. Its plan is kept until you close this tab.",
+        "notSaved": "The last change couldn't be saved with the deck. It is kept until you open a run or leave this page."
+      },
+      "suggestFailed": "There is no suggestion. Try again."
     }
   },
   "gameSetup": {

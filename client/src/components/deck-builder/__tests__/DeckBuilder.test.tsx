@@ -3418,6 +3418,50 @@ describe("DeckBuilder", () => {
     });
   });
 
+  it("keeps the deck's game plan when the deck is saved, cloned, renamed and given another list", async () => {
+    const user = userEvent.setup();
+    useRealDeckList = true;
+    const gamePlan = { rules: [{ type: "PlayEarly", card: "Lightning Bolt" }] };
+    const planOf = (name: string) =>
+      (JSON.parse(localStorage.getItem(STORAGE_KEY_PREFIX + name) ?? "{}") as { gamePlan?: unknown }).gamePlan;
+    localStorage.setItem(
+      STORAGE_KEY_PREFIX + "Burn",
+      JSON.stringify({ main: [{ name: "Lightning Bolt", count: 4 }], sideboard: [], format: "Standard", gamePlan }),
+    );
+    render(
+      <DeckBuilder
+        format="Standard"
+        onFormatChange={vi.fn()}
+        initialDeckName="Burn"
+        searchFilters={{ text: "", colors: [], type: "", sets: [], browseFormat: "all" }}
+        onSearchFiltersChange={vi.fn()}
+        onResetSearch={vi.fn()}
+      />,
+    );
+    const nameInput = await screen.findByRole("textbox", { name: "Deck name" });
+    await waitFor(() => expect(nameInput).toHaveValue("Burn"));
+
+    await user.click(screen.getByRole("button", { name: "Clone" }));
+    await waitFor(() => expect(nameInput).toHaveValue("Burn copy"));
+    expect(planOf("Burn copy")).toEqual(gamePlan);
+
+    await user.clear(nameInput);
+    await user.type(nameInput, "Burn 2");
+    await user.click(screen.getByRole("button", { name: /^(Save|Saved ✓)$/ }));
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Burn copy")).toBeNull());
+    expect(planOf("Burn 2")).toEqual(gamePlan);
+    expect(planOf("Burn")).toEqual(gamePlan);
+
+    await user.click(screen.getByRole("button", { name: "List view" }));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    fireEvent.change(screen.getByPlaceholderText(/paste deck list/i), { target: { value: "4 Shock" } });
+    await user.click(screen.getByRole("button", { name: "Parse" }));
+    await waitFor(() => expect(screen.queryByPlaceholderText(/paste deck list/i)).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /^(Save|Saved ✓)$/ }));
+    await waitFor(() => expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Burn 2")).toContain("Shock"));
+    expect(planOf("Burn 2")).toEqual(gamePlan);
+  });
+
   it("a Load that lands while save-time commander inference is pending does not apply the inferred deck", async () => {
     const user = userEvent.setup();
     localStorage.setItem(

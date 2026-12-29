@@ -2316,7 +2316,11 @@
       "opponents_many": "{{count, number}} 名对手",
       "opponents_other": "{{count, number}} 名对手",
       "typicalWin": "通常获胜：第 {{turn}} 个回合",
-      "noTypicalWin": "通常获胜：到第 {{turn}} 个回合仍无"
+      "noTypicalWin": "通常获胜：到第 {{turn}} 个回合仍无",
+      "plan_one": "游戏计划：{{count, number}} 条规则",
+      "plan_few": "游戏计划：{{count, number}} 条规则",
+      "plan_many": "游戏计划：{{count, number}} 条规则",
+      "plan_other": "游戏计划：{{count, number}} 条规则"
     },
     "names": {
       "event": "第 {{turn}} 个回合后的{{card}}",
@@ -2331,7 +2335,11 @@
       "noEvents": "没有事件",
       "noEventsInList": "无事件",
       "without": "没有{{events}}",
-      "withoutInList": "无{{events}}"
+      "withoutInList": "无{{events}}",
+      "withPlan": "使用游戏计划",
+      "withPlanInList": "使用游戏计划",
+      "withoutPlan": "不使用游戏计划",
+      "withoutPlanInList": "无游戏计划"
     },
     "ways": {
       "damage": "伤害或失去生命",
@@ -2404,7 +2412,8 @@
         "shared_few": "来自两个测试都进行过的 {{count, number}} 局",
         "shared_many": "来自两个测试都进行过的 {{count, number}} 局",
         "shared_other": "来自两个测试都进行过的 {{count, number}} 局",
-        "withoutWin": "未获胜的对局按第 {{turn}} 个回合计算。"
+        "withoutWin": "未获胜的对局按第 {{turn}} 个回合计算。",
+        "plan": "游戏计划带来的提升"
       },
       "changed": {
         "commander": "指挥官已更换。",
@@ -2414,7 +2423,8 @@
         "andMore_few": "{{cards}}以及另外 {{count, number}} 张",
         "andMore_many": "{{cards}}以及另外 {{count, number}} 张",
         "andMore_other": "{{cards}}以及另外 {{count, number}} 张",
-        "showAll": "显示所有更换的牌"
+        "showAll": "显示所有更换的牌",
+        "plan": "游戏计划已更改。"
       },
       "chart": {
         "title": "到每个回合为止获胜的局数",
@@ -2514,6 +2524,111 @@
       "showAll_many": "显示全部 {{count, number}} 个测试",
       "showAll_other": "显示全部 {{count, number}} 个测试",
       "unreadable": "无法读取以往的测试。"
+    },
+    "plan": {
+      "title": "游戏计划",
+      "newerDownload": "想告诉机器人这副套牌如何获胜吗？更新的下载版本可以做到。",
+      "leftOut": "此版本不认识游戏计划，因此测试不会使用这副套牌的计划。更新的下载版本可以遵循它。",
+      "startedWithout": "此测试在没有游戏计划的情况下进行：它是由较旧版本的程序启动的。",
+      "none": "告诉机器人这副套牌如何获胜。",
+      "rules": "游戏计划的规则",
+      "add": "添加规则",
+      "suggest": "建议一个计划",
+      "suggesting": "正在读取套牌…",
+      "moveUp": "上移：{{rule}}",
+      "remove": "移除：{{rule}}",
+      "use": "使用游戏计划",
+      "with": "使用游戏计划",
+      "without": "不使用",
+      "kinds": {
+        "FindFirst": "优先寻找",
+        "UseEveryTurn": "每回合使用",
+        "PlayEarly": "尽早使出",
+        "SaveUntil": "保留到",
+        "SpareMana": "剩余法术力",
+        "StopAtLife": "生命过低时停止",
+        "unknown": "未知规则"
+      },
+      "meaning": {
+        "FindFirst": "每次搜寻以及选择本回合的地时，机器人会拿取其中第一个它还没有的。",
+        "UseEveryTurn": "在自己的每个回合，机器人会先支付这张牌的异能，再施放咒语。",
+        "PlayEarly": "机器人一旦付得起费用就施放这张牌。",
+        "SaveUntil": "在那之前，这张牌留在手上。",
+        "SpareMana": "手牌都用不上的法术力，会用于这张牌的异能。",
+        "StopAtLife": "生命等于或低于此数时，机器人不再使用这张牌的异能。"
+      },
+      "words": {
+        "then": "{{first}}，然后{{next}}",
+        "newOfType": "你还没有的{{type}}",
+        "newOfType_an": "你还没有的{{type}}",
+        "until": {
+          "ItWins": "{{card}}，直到它能赢得游戏",
+          "XIsAtLeast": "{{card}}，直到 X 至少为 {{x, number}}",
+          "Creatures_one": "{{card}}，直到你有 {{count, number}} 个生物",
+          "Creatures_few": "{{card}}，直到你有 {{count, number}} 个生物",
+          "Creatures_many": "{{card}}，直到你有 {{count, number}} 个生物",
+          "Creatures_other": "{{card}}，直到你有 {{count, number}} 个生物",
+          "Turn": "{{card}}，直到你的第 {{turn}} 个回合"
+        },
+        "atLife": "{{card}}，生命为 {{life, number}} 时",
+        "unknown": "此版本不认识这条规则。请移除它，或不使用游戏计划开始。",
+        "withKind": "{{kind}}：{{words}}"
+      },
+      "missing": "不在这副套牌中：{{cards}}。机器人会跳过。",
+      "form": {
+        "title": "新规则",
+        "kind": "机器人应该做什么",
+        "chooseKind": "选择机器人应该做什么",
+        "card": "牌",
+        "chooseCard": "选择一张牌",
+        "search": "搜索",
+        "noMatches": "没有找到",
+        "wanted": "按此顺序寻找",
+        "addWanted": "添加牌或类别",
+        "removeWanted": "移除{{wanted}}",
+        "cards": "牌列表",
+        "types": "牌的类别",
+        "reading": "正在读取套牌中的牌…",
+        "readFailed": "无法读取套牌中的牌。",
+        "tryAgain": "重试",
+        "until": "保留到何时",
+        "untils": {
+          "ItWins": "它能赢得游戏",
+          "XIsAtLeast": "X 至少为",
+          "Creatures": "我有这么多生物",
+          "Turn": "我的第几个回合"
+        },
+        "x": "X 至少为",
+        "creatures": "生物数量",
+        "turn": "我的第几个回合",
+        "life": "生命等于或低于",
+        "done": "添加",
+        "cancel": "取消"
+      },
+      "replace": {
+        "title": "替换你的规则？",
+        "message_one": "建议将取代你现有的 {{count, number}} 条规则。",
+        "message_few": "建议将取代你现有的 {{count, number}} 条规则。",
+        "message_many": "建议将取代你现有的 {{count, number}} 条规则。",
+        "message_other": "建议将取代你现有的 {{count, number}} 条规则。",
+        "confirm": "替换"
+      },
+      "said": {
+        "added": "已添加：{{rule}}。",
+        "removed": "已移除：{{rule}}。",
+        "moved": "现在是第 {{place}} 条规则：{{rule}}。列表中靠上的规则优先于靠下的规则。",
+        "suggested_one": "已建议 {{count, number}} 条规则。请检查：你最了解自己的套牌。",
+        "suggested_few": "已建议 {{count, number}} 条规则。请检查：你最了解自己的套牌。",
+        "suggested_many": "已建议 {{count, number}} 条规则。请检查：你最了解自己的套牌。",
+        "suggested_other": "已建议 {{count, number}} 条规则。请检查：你最了解自己的套牌。",
+        "nothingSuggested": "程序对这副套牌没有建议。"
+      },
+      "kept": {
+        "feedDeck": "这副套牌由套牌列表更新，因此无法与它一起保存计划。计划会保留到你关闭此标签页。",
+        "noDeck": "这副套牌已不再保存。它的计划会保留到你关闭此标签页。",
+        "notSaved": "无法将最后的更改与套牌一起保存。它会保留到你打开一个测试或离开此页面。"
+      },
+      "suggestFailed": "没有得到建议。请重试。"
     }
   },
   "gameSetup": {

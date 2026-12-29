@@ -20,7 +20,7 @@ function useGamesPlayed(): (run: RunHeader) => string {
   };
 }
 
-/** When a run was played, how many games and opponents it had, and which events, unless its name tells them. */
+/** When a run was played, how many games and opponents it had, which events, unless its name tells them, and what plan. */
 export function RunFactsLine({ run, namesEvents = false }: { run: RunHeader; namesEvents?: boolean }) {
   const { t } = useTranslation("game");
   const dateOf = useRunDate();
@@ -41,6 +41,7 @@ export function RunFactsLine({ run, namesEvents = false }: { run: RunHeader; nam
           ))}
         </span>
       )}
+      {run.plan_rules ? <span>{t("bots.facts.plan", { count: run.plan_rules })}</span> : null}
     </span>
   );
 }

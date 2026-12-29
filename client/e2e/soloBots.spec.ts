@@ -34,7 +34,7 @@ const WATCH_PATIENCE = 90_000;
 /** Of the program's answers, what is compared with the page. */
 interface Ending { type: string; turn?: number; reasons?: string[] }
 interface Run {
-  header: { id: string; state: string; counted: number; typical_win: number | null };
+  header: { id: string; state: string; counted: number; typical_win: number | null; plan_rules: number };
   summary: { won: number; lost_to_own_cards: number; crashed: number[]; stalled: number[] };
   games: { number: number; ending: Ending }[];
 }
@@ -176,7 +176,7 @@ const timeStep = (button: Locator) => button.evaluate(async (element) => {
   return Math.round(performance.now() - began);
 });
 
-test("a run, one of its games, and a second run with a board wipe", async ({ page }) => {
+test("a run, one of its games, a second run with a board wipe, and a third with a game plan", async ({ page }) => {
   await stage("import a deck on the Bot Testing page", () => openBotTesting(page));
   const plain = await stage(`play ${GAMES} games`, () => playRun(page));
 
@@ -271,6 +271,65 @@ test("a run, one of its games, and a second run with a board wipe", async ({ pag
     await expectNoError(page);
     await picture(page, "4-comparison");
     saw(`the board wipe costs ${turns.value.toFixed(1)} turns (${turns_difference})`);
+  });
+
+  const box = page.getByRole("region", { name: "Game plan", exact: true });
+  const rules = box.getByRole("list", { name: "Rules of the game plan" }).getByRole("listitem");
+
+  await stage("have the program suggest a game plan, and add a rule of a card of the deck", async () => {
+    await page.getByRole("link", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Remove event", exact: true }).click();
+    await box.getByRole("button", { name: "Suggest a plan", exact: true }).click();
+    // Which rules come is up to the program. The commander of this deck is always worth its mana.
+    await expect(rules.filter({ hasText: "Krenko, Mob Boss" }).first()).toBeVisible({ timeout: 60_000 });
+    const suggested = await rules.count();
+    await box.getByRole("button", { name: "Add a rule" }).click();
+    await box.getByRole("button", { name: "What the bot should do" }).click();
+    await page.getByRole("option", { name: "Play early", exact: true }).click();
+    await box.getByRole("button", { name: "Card", exact: true }).click();
+    await page.getByRole("option", { name: "Goblin Warchief", exact: true }).click();
+    await box.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(rules).toHaveCount(suggested + 1);
+    await expect(rules.last()).toContainText("Goblin Warchief");
+    // Every card in it is one of the deck, as the program calls it.
+    await expect(box.getByText(/^Not in this deck/)).toHaveCount(0);
+    await expectNoError(page);
+    await picture(page, "5-game-plan");
+  });
+
+  const planned = await stage(`play ${GAMES} games with the game plan`, async () => {
+    await expect(box.getByRole("radio", { name: "With the game plan" })).toBeChecked();
+    return playRun(page);
+  });
+
+  await stage("the plan is still there after a reload, and so is what the run was told", async () => {
+    expect(planned.header.plan_rules).toBeGreaterThan(1);
+    expect(plain.header.plan_rules).toBe(0);
+    await page.reload();
+    await expect(rules).toHaveCount(planned.header.plan_rules);
+  });
+
+  await stage("compare the run with the plan and the one without it", async () => {
+    const { header: { id: first } } = plain, { header: { id: second } } = planned;
+    const runs = page.getByRole("list", { name: "Earlier runs" }).getByRole("listitem");
+    await expect(runs.nth(0)).toContainText(`Game plan: ${planned.header.plan_rules} rules`);
+    await runs.nth(0).getByRole("checkbox").check();
+    // Between them is the one with the board wipe.
+    await runs.nth(2).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const { turns, turns_difference, change } = await ask<{
+      turns: { value: number }; turns_difference: string; change: { plan: string };
+    }>(page, `/compare?first=${first}&second=${second}`);
+    expect(change.plan).toBe("Different");
+    const names = page.getByRole("list", { name: "The two runs" }).getByRole("listitem");
+    await expect(names.nth(0)).toContainText(/^Without the game plan/);
+    await expect(names.nth(1)).toContainText(/^With the game plan/);
+    // A plan that makes the deck slower brings nothing, and the page doesn't say so.
+    const difference = tile(page, /^(What the game plan brings|Difference)$/);
+    await expect(difference).toContainText(turns_difference === "Clear" ? Math.abs(turns.value).toFixed(1) : "No clear difference");
+    await expectNoError(page);
+    await picture(page, "6-plan-comparison");
+    saw(`the game plan brings ${(-turns.value).toFixed(1)} turns (${turns_difference})`);
   });
 });
 

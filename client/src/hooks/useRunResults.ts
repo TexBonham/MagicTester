@@ -6,6 +6,7 @@ import {
   compareRuns,
   isGoing,
   onlyEventsChanged,
+  onlyPlanAdded,
   loadRun,
   type RunComparison,
   type RunResults,
@@ -31,8 +32,9 @@ export type OpenedResults =
     };
 
 /**
- * One run or two. When the first of two has the events of the second and more, and nothing else is different, they
- * change places: only so the difference is what these events cost.
+ * One run or two. When the first of two has the events of the second and more, or a game plan that the second hasn't,
+ * and nothing else is different, they change places: only so the difference is what these events cost, or what the
+ * plan brings.
  */
 async function readResults(ids: readonly string[]): Promise<OpenedResults> {
   const [runs, comparison] = await Promise.all([
@@ -41,7 +43,7 @@ async function readResults(ids: readonly string[]): Promise<OpenedResults> {
   ]);
   const found = runs.filter((run) => run !== null);
   if (found.length < ids.length) return { status: "gone" };
-  if (comparison && onlyEventsChanged(comparison, "Removed")) {
+  if (comparison && (onlyEventsChanged(comparison, "Removed") || onlyPlanAdded(comparison, found[1].header, found[0].header))) {
     return { status: "read", runs: found.reverse(), comparison: await compareRuns(ids[1], ids[0]) };
   }
   return { status: "read", runs: found, comparison };

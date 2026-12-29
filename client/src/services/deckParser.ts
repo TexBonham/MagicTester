@@ -1,5 +1,6 @@
 import { BASIC_LAND_NAMES } from "../constants/game";
 import type { SourcePrinting } from "../hooks/useCardImage";
+import type { GamePlan } from "./gamePlan";
 
 export type FinishIntent = "foil" | "etched" | "surge";
 
@@ -67,6 +68,8 @@ export interface ParsedDeck {
   /** Oathbreaker RC: the signature spell card name (0 or 1 entries). */
   signature_spell?: string[];
   companion?: string;
+  /** What the player told the bot of Bot Testing about this deck. No card list that is exported or played has it. */
+  gamePlan?: GamePlan;
 }
 
 export interface DeckVisualIdentity {
@@ -531,6 +534,10 @@ function normalizeParsedDeck(
 
   if (deck.companion) {
     normalized.companion = normalizeCardName(deck.companion);
+  }
+
+  if (deck.gamePlan) {
+    normalized.gamePlan = deck.gamePlan;
   }
 
   const canonical = removeCommandersFromMain(normalized);

@@ -7,6 +7,7 @@ import {
   STORAGE_KEY_PREFIX,
   captureSavedDeck,
   loadDeckOrigins,
+  moveVisitPlan,
   loadFeedSubscriptions,
   profileReplacementGeneration,
   removeDeckMeta,
@@ -519,6 +520,9 @@ export function adoptFeedDeck(deckName: string, newName?: string): Promise<strin
       writeSavedDeckData(txn, targetName, source.raw!);
       stampDeckMeta(txn, targetName);
     }
+
+    // Bot Testing kept its game plan apart, as a feed's deck can't have one.
+    moveVisitPlan(txn, deckName, new Set([deckName, targetName]));
 
     // Remove feed origin tracking (deck is now user-owned)
     delete origins[deckName];

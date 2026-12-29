@@ -17,6 +17,7 @@ import {
   loadSavedDeckBracket,
   loadSavedDeckComboDeclaration,
   loadSavedDeckFormat,
+  loadSavedDeckPlan,
   migrateDeckMeta,
   PROFILE_REPLACEMENT_KEY,
   profileReplacementGeneration,
@@ -29,6 +30,7 @@ import {
   saveFeedSubscriptions,
   saveSavedDeckBracket,
   saveSavedDeckComboDeclaration,
+  saveSavedDeckPlan,
   setDeckFolder,
   stampDeckMeta,
   toggleDeckStar,
@@ -40,6 +42,7 @@ import {
 } from "../storage";
 import { serializeSavedDeck } from "../../services/savedDeckProjection";
 import { expandParsedDeck } from "../../services/deckParser";
+import type { GamePlan } from "../../services/gamePlan";
 import {
   installFifoWebLocks,
   resetSavedDeckLibraryForTests,
@@ -737,5 +740,66 @@ describe("deck-inventory change notifications", () => {
       window.removeEventListener(DECKS_CHANGED_EVENT, listener);
     }
     expect(events).toBe(4);
+  });
+});
+
+describe("the game plan of a saved deck", () => {
+  const PLAN: GamePlan = { rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] };
+  const DECK = { main: [{ name: "Mountain", count: 99 }], sideboard: [], commander: ["Krenko, Mob Boss"], bracket: 3 };
+  const stored = (name: string) => JSON.parse(localStorage.getItem(STORAGE_KEY_PREFIX + name)!) as object;
+
+  it("is kept beside everything else that the deck has, and leaves nothing behind when it is empty", () => {
+    localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", JSON.stringify(DECK));
+    expect(loadSavedDeckPlan("Goblins")).toBeNull();
+
+    expect(saveSavedDeckPlan(testSavedDeckTxn, "Goblins", PLAN)).toBe(true);
+    expect(stored("Goblins")).toEqual({ ...DECK, gamePlan: PLAN });
+    expect(loadSavedDeckPlan("Goblins")).toEqual(PLAN);
+    expect(loadSavedDeck("Goblins")?.gamePlan).toEqual(PLAN);
+
+    expect(saveSavedDeckPlan(testSavedDeckTxn, "Goblins", { rules: [] })).toBe(true);
+    expect(stored("Goblins")).toEqual(DECK);
+  });
+
+  // It is changed on the Bot Testing page only, so what a deck builder still has of it is never newer.
+  it("stays as it is stored when a deck builder saves the deck with an older one", async () => {
+    const own = JSON.stringify({ ...DECK, gamePlan: { rules: [{ type: "SpareMana", card: "Krenko, Mob Boss" }] } });
+    localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", JSON.stringify({ ...DECK, gamePlan: PLAN }));
+    const saveMine = () => {
+      const stored = captureSavedDeck("Goblins");
+      return saveBuilderDeck(stored, { current: stored }, () => true, "Goblins", own);
+    };
+    const saved = await saveMine();
+    expect(stored("Goblins")).toEqual({ ...DECK, gamePlan: PLAN });
+    expect(saved).toEqual(captureSavedDeck("Goblins"));
+
+    localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", JSON.stringify(DECK));
+    await saveMine();
+    expect(stored("Goblins")).toEqual(DECK);
+  });
+
+  it("goes along as it is stored when that deck builder renames the deck afterwards", async () => {
+    const own = JSON.stringify({ ...DECK, gamePlan: { rules: [{ type: "SpareMana", card: "Krenko, Mob Boss" }] } });
+    localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", JSON.stringify({ ...DECK, gamePlan: PLAN }));
+    // "Save my version", after which the builder still has the older plan in hand.
+    const builder = { current: captureSavedDeck("Goblins") };
+    await saveBuilderDeck(builder.current, builder, () => true, "Goblins", own);
+    await saveBuilderDeck(builder.current, builder, () => true, "Goblins 2", own);
+
+    expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Goblins")).toBeNull();
+    expect(stored("Goblins 2")).toEqual({ ...DECK, gamePlan: PLAN });
+    expect(builder.current).toEqual(captureSavedDeck("Goblins 2"));
+  });
+
+  it("brings no deck back that is gone, and touches none that can't be read", () => {
+    expect(saveSavedDeckPlan(testSavedDeckTxn, "Goblins", PLAN)).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Goblins")).toBeNull();
+
+    for (const damaged of ["{", "null", "[]", "5"]) {
+      localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", damaged);
+      expect(saveSavedDeckPlan(testSavedDeckTxn, "Goblins", PLAN)).toBe(false);
+      expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Goblins")).toBe(damaged);
+      expect(loadSavedDeckPlan("Goblins")).toBeNull();
+    }
   });
 });

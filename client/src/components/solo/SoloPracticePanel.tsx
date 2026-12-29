@@ -47,6 +47,8 @@ export interface SoloPracticePanelProps {
   onSettingsChange?: (opponents: SoloOpponentCount) => void;
   /** Further settings, between the deck and the opponents. */
   children?: ReactNode;
+  /** Further settings under the events. */
+  afterEvents?: ReactNode;
 }
 
 /**
@@ -69,6 +71,7 @@ export function SoloPracticePanel({
   startOpponents = 1,
   onSettingsChange,
   children,
+  afterEvents,
 }: SoloPracticePanelProps) {
   const { t } = useTranslation("game");
   const [opponents, setOpponents] = useState(startOpponents);
@@ -153,6 +156,8 @@ export function SoloPracticePanel({
       </div>
 
       <SoloEvents events={events} checks={eventChecks} onChange={changeEvents} />
+
+      {afterEvents}
 
       {deckName !== null && cardCheck && (
         <SoloCardCheck check={cardCheck} deckName={deckName} onEditDeck={onEditDeck} />

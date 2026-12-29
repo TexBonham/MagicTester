@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} avversari",
       "opponents_other": "{{count, number}} avversari",
       "typicalWin": "Vittoria tipica: turno {{turn}}",
-      "noTypicalWin": "Vittoria tipica: nessuna entro il turno {{turn}}"
+      "noTypicalWin": "Vittoria tipica: nessuna entro il turno {{turn}}",
+      "plan_one": "Piano di gioco: {{count, number}} regola",
+      "plan_few": "Piano di gioco: {{count, number}} regole",
+      "plan_many": "Piano di gioco: {{count, number}} regole",
+      "plan_other": "Piano di gioco: {{count, number}} regole"
     },
     "names": {
       "event": "{{card}} dopo il turno {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Nessun evento",
       "noEventsInList": "nessun evento",
       "without": "Senza {{events}}",
-      "withoutInList": "senza {{events}}"
+      "withoutInList": "senza {{events}}",
+      "withPlan": "Con il piano di gioco",
+      "withPlanInList": "con il piano di gioco",
+      "withoutPlan": "Senza il piano di gioco",
+      "withoutPlanInList": "senza piano di gioco"
     },
     "ways": {
       "damage": "Danno o perdita di punti vita",
@@ -1991,7 +1999,8 @@
         "shared_few": "Dalle {{count, number}} partite giocate da entrambi i test",
         "shared_many": "Dalle {{count, number}} partite giocate da entrambi i test",
         "shared_other": "Dalle {{count, number}} partite giocate da entrambi i test",
-        "withoutWin": "Una partita senza vittoria conta come turno {{turn}}."
+        "withoutWin": "Una partita senza vittoria conta come turno {{turn}}.",
+        "plan": "Quanto porta il piano di gioco"
       },
       "changed": {
         "commander": "Il comandante è cambiato.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} e altre {{count, number}}",
         "andMore_many": "{{cards}} e altre {{count, number}}",
         "andMore_other": "{{cards}} e altre {{count, number}}",
-        "showAll": "Mostra tutte le carte cambiate"
+        "showAll": "Mostra tutte le carte cambiate",
+        "plan": "Il piano di gioco è cambiato."
       },
       "chart": {
         "title": "Partite vinte entro ogni turno",
@@ -2101,6 +2111,111 @@
       "showAll_many": "Mostra tutti i {{count, number}} test",
       "showAll_other": "Mostra tutti i {{count, number}} test",
       "unreadable": "Non è stato possibile leggere i test precedenti."
+    },
+    "plan": {
+      "title": "Piano di gioco",
+      "newerDownload": "Vuoi dire al bot come vince questo mazzo? Un download più recente può farlo.",
+      "leftOut": "Questa versione non conosce i piani di gioco, quindi un test tralascia il piano di questo mazzo. Un download più recente può seguirlo.",
+      "startedWithout": "Questo test viene giocato senza il piano di gioco: lo ha avviato una versione precedente del programma.",
+      "none": "Di' al bot come vince questo mazzo.",
+      "rules": "Regole del piano di gioco",
+      "add": "Aggiungi una regola",
+      "suggest": "Suggerisci un piano",
+      "suggesting": "Lettura del mazzo…",
+      "moveUp": "Sposta su: {{rule}}",
+      "remove": "Rimuovi: {{rule}}",
+      "use": "Usa il piano di gioco",
+      "with": "Con il piano di gioco",
+      "without": "Senza",
+      "kinds": {
+        "FindFirst": "Trova per prima",
+        "UseEveryTurn": "Usa ogni turno",
+        "PlayEarly": "Gioca presto",
+        "SaveUntil": "Conserva fino a",
+        "SpareMana": "Mana avanzato",
+        "StopAtLife": "Fermati a questi punti vita",
+        "unknown": "Regola sconosciuta"
+      },
+      "meaning": {
+        "FindFirst": "In ogni ricerca, e per la terra del turno, il bot prende la prima di queste che non ha ancora.",
+        "UseEveryTurn": "In ogni suo turno il bot paga l'abilità di questa carta prima di lanciare magie.",
+        "PlayEarly": "Il bot lancia questa carta appena può pagarla.",
+        "SaveUntil": "Fino ad allora questa carta resta in mano.",
+        "SpareMana": "L'abilità di questa carta riceve il mana che nessuna carta in mano può usare.",
+        "StopAtLife": "A questi punti vita o meno, il bot non usa più l'abilità di questa carta."
+      },
+      "words": {
+        "then": "{{first}}, poi {{next}}",
+        "newOfType": "{{type}} (che non hai ancora)",
+        "newOfType_an": "{{type}} (che non hai ancora)",
+        "until": {
+          "ItWins": "{{card}}, finché non vince la partita",
+          "XIsAtLeast": "{{card}}, finché X non è almeno {{x, number}}",
+          "Creatures_one": "{{card}}, finché non hai {{count, number}} creatura",
+          "Creatures_few": "{{card}}, finché non hai {{count, number}} creature",
+          "Creatures_many": "{{card}}, finché non hai {{count, number}} creature",
+          "Creatures_other": "{{card}}, finché non hai {{count, number}} creature",
+          "Turn": "{{card}}, fino al tuo turno {{turn}}"
+        },
+        "atLife": "{{card}}, a {{life, number}} punti vita",
+        "unknown": "Questa versione non conosce questa regola. Rimuovila o avvia senza il piano di gioco.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Non è in questo mazzo: {{cards}}. Il bot lo salta.",
+      "form": {
+        "title": "Nuova regola",
+        "kind": "Che cosa deve fare il bot",
+        "chooseKind": "Scegli che cosa deve fare il bot",
+        "card": "Carta",
+        "chooseCard": "Scegli una carta",
+        "search": "Cerca",
+        "noMatches": "Nessun risultato",
+        "wanted": "Che cosa trovare, in quest'ordine",
+        "addWanted": "Aggiungi una carta o un tipo",
+        "removeWanted": "Rimuovi {{wanted}}",
+        "cards": "Carte",
+        "types": "Tipi di carta",
+        "reading": "Lettura delle carte del mazzo…",
+        "readFailed": "Non è stato possibile leggere le carte del mazzo.",
+        "tryAgain": "Riprova",
+        "until": "Fino a quando",
+        "untils": {
+          "ItWins": "Vince la partita",
+          "XIsAtLeast": "X è almeno",
+          "Creatures": "Ho questo numero di creature",
+          "Turn": "Il mio turno"
+        },
+        "x": "X è almeno",
+        "creatures": "Creature",
+        "turn": "Il mio turno",
+        "life": "A questi punti vita o meno",
+        "done": "Aggiungi",
+        "cancel": "Annulla"
+      },
+      "replace": {
+        "title": "Sostituire le tue regole?",
+        "message_one": "Il suggerimento prende il posto della tua {{count, number}} regola.",
+        "message_few": "Il suggerimento prende il posto delle tue {{count, number}} regole.",
+        "message_many": "Il suggerimento prende il posto delle tue {{count, number}} regole.",
+        "message_other": "Il suggerimento prende il posto delle tue {{count, number}} regole.",
+        "confirm": "Sostituisci"
+      },
+      "said": {
+        "added": "Aggiunta: {{rule}}.",
+        "removed": "Rimossa: {{rule}}.",
+        "moved": "Ora è la regola {{place}}: {{rule}}. Una regola più in alto nella lista prevale su una più in basso.",
+        "suggested_one": "{{count, number}} regola suggerita. Controllala: sei tu a conoscere meglio il tuo mazzo.",
+        "suggested_few": "{{count, number}} regole suggerite. Controllale: sei tu a conoscere meglio il tuo mazzo.",
+        "suggested_many": "{{count, number}} regole suggerite. Controllale: sei tu a conoscere meglio il tuo mazzo.",
+        "suggested_other": "{{count, number}} regole suggerite. Controllale: sei tu a conoscere meglio il tuo mazzo.",
+        "nothingSuggested": "Il programma non ha suggerimenti per questo mazzo."
+      },
+      "kept": {
+        "feedDeck": "Questo mazzo viene aggiornato da una lista di mazzi, quindi il suo piano non può essere salvato con esso. Resta finché non chiudi questa scheda.",
+        "noDeck": "Questo mazzo non è più salvato. Il suo piano resta finché non chiudi questa scheda.",
+        "notSaved": "Non è stato possibile salvare l'ultima modifica con il mazzo. Resta finché non apri un test o lasci questa pagina."
+      },
+      "suggestFailed": "Non c'è nessun suggerimento. Riprova."
     }
   },
   "gameSetup": {

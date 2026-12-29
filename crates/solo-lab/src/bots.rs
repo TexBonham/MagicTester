@@ -26,8 +26,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::types::scheduled_event::ScheduledEventRequest;
+use phase_ai::game_plan::GamePlan;
 use serde::{Deserialize, Serialize};
+use solo_bots::plan::PlanChoices;
 use solo_bots::report::{
     DeckCards, Ending, GameRecord, GameRecording, RunComparison, RunSettings, RunSummary,
     SettingsProblem, MAX_GAMES, TURN_LIMIT,
@@ -39,12 +42,18 @@ use time::OffsetDateTime;
 use self::store::{GamesFile, RunId, Store, StoredRun};
 use crate::serve::BUILD_FILE;
 
+/// Goes up when a version learns rules that the one before refuses.
+const PLANS: u32 = 1;
+
 /// The part of `solo_bots::GameTable` that a run needs, which brings the deep
 /// stack that the engine takes. Tests put a stand-in here, because the real one
 /// needs the whole engine and all cards.
 pub trait PlayGames: Send + Sync {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem>;
     fn deck_cards(&self, settings: &RunSettings) -> DeckCards;
+    /// For a deck that has passed [`Self::check`].
+    fn suggest_plan(&self, deck: &PlayerDeckList) -> GamePlan;
+    fn plan_choices(&self, deck: &PlayerDeckList, plan: &GamePlan) -> PlanChoices;
     /// `None` when it was given up, because `cancel` was set in the meantime.
     fn play(&self, settings: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord>;
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String>;
@@ -60,6 +69,10 @@ pub struct RunHeader {
     pub deck_name: String,
     pub opponents: u8,
     pub events: Vec<ScheduledEventRequest>,
+    /// How many rules the bot was given for the deck, 0 without a plan. A run from
+    /// before there were plans doesn't say.
+    #[serde(default)]
+    pub plan_rules: u32,
     pub games: u32,
     pub finished: u32,
     /// The finished games that neither crashed nor stalled, which are those the
@@ -104,6 +117,9 @@ pub struct About {
     pub threads: usize,
     pub turn_limit: u32,
     pub max_games: u32,
+    /// The kind of game plans that it takes. A version from before there were any
+    /// says nothing, and would play without the plan.
+    pub plans: u32,
 }
 
 /// A line of the list of runs.
@@ -172,6 +188,13 @@ impl RunResults {
             games,
         }
     }
+}
+
+/// A question of the page about a plan that it shows.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeckAndPlan {
+    pub deck_list: DeckList,
+    pub plan: GamePlan,
 }
 
 /// Why a request isn't carried out, as the page gets it.
@@ -283,6 +306,7 @@ impl Bots {
             threads: self.threads,
             turn_limit: TURN_LIMIT,
             max_games: MAX_GAMES,
+            plans: PLANS,
         }
     }
 
@@ -411,6 +435,28 @@ impl Bots {
         Ok(Replay { recording, matches })
     }
 
+    /// A first draft of a plan for the player's deck in `deck_list`, or why a run
+    /// with it couldn't start.
+    pub fn suggest_plan(&self, deck_list: DeckList) -> Result<GamePlan, Refusal> {
+        let settings = RunSettings {
+            deck_name: String::new(),
+            deck_list,
+            games: 1,
+            plan: GamePlan::default(),
+        };
+        let table = self.table()?;
+        table.check(&settings).map_err(Refusal::Settings)?;
+        Ok(table.suggest_plan(&settings.deck_list.player))
+    }
+
+    /// What the rules of a plan for the player's deck can name, and what they name in
+    /// vain. A deck that no run can start with has an answer too, as its plan can be
+    /// changed before the deck is put right.
+    pub fn plan_choices(&self, asked: &DeckAndPlan) -> Result<PlanChoices, Refusal> {
+        let table = self.table()?;
+        Ok(table.plan_choices(&asked.deck_list.player, &asked.plan))
+    }
+
     pub fn compare(&self, first: &RunId, second: &RunId) -> Result<RunComparison, Refusal> {
         let read = |id| Ok((self.store.stored(id)?, self.store.games(id)?));
         let (first, second) = (read(first)?, read(second)?);
@@ -492,6 +538,7 @@ impl Run {
             deck_name: settings.deck_name.clone(),
             opponents: u8::try_from(1 + deck_list.ai_decks.len()).unwrap_or(u8::MAX),
             events: deck_list.scheduled_events.clone(),
+            plan_rules: self::count(settings.plan.rules.len()),
             games: settings.games,
             finished: 0,
             counted: 0,
@@ -672,7 +719,7 @@ fn counted(games: &[GameRecord]) -> u32 {
     count(games.iter().filter(counts).count())
 }
 
-/// A run has at most [`MAX_GAMES`].
+/// Neither the games of a run nor the rules of a plan come near the largest number.
 fn count(games: usize) -> u32 {
     u32::try_from(games).unwrap_or(u32::MAX)
 }

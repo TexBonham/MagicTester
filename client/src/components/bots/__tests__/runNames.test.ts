@@ -28,6 +28,13 @@ describe("runNames", () => {
     ["the deck", { deck_name: "Goblins" }, { deck_name: "Elves" }, ["Goblins", "Elves"]],
     ["the deck and the events", { deck_name: "Goblins" }, { deck_name: "Elves", events: [wipe] }, ["Goblins, no events", "Elves, Wrath of God after turn 6"]],
     ["the opponents", { opponents: 1 }, { opponents: 3 }, ["1 opponent", "3 opponents"]],
+    ["the game plan", { plan_rules: 0 }, { plan_rules: 4 }, ["Without the game plan", "With the game plan"]],
+    // An older program doesn't say that a run has no plan.
+    ["the game plan, first of all", { plan_rules: 1 }, {}, ["With the game plan", "Without the game plan"]],
+    ["the events and the game plan", { events: [wipe], plan_rules: 4 }, {},
+      ["Wrath of God after turn 6, with the game plan", "No events, without a game plan"]],
+    ["the length of the game plan", { plan_rules: 1 }, { plan_rules: 4 }, ["Game plan: 1 rule", "Game plan: 4 rules"]],
+    ["the deck and not the length of its plan", { deck_name: "Goblins", plan_rules: 1 }, { deck_name: "Elves", plan_rules: 4 }, ["Goblins", "Elves"]],
     ["nothing but the date", { started: "2026-12-24T09:00:00Z" }, { started: "2026-12-25T09:00:00Z" }, ["on 2026-12-24", "on 2026-12-25"]],
   ] as [string, Partial<RunHeader>, Partial<RunHeader>, string[]][])("names %s", (_, first, second, expected) => {
     expect(names(first, second)).toEqual(expected);

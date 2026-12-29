@@ -30,6 +30,7 @@ use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, Schedule
 use engine::types::zones::Zone;
 use phase_ai::auto_play::AiActionResult;
 use phase_ai::game_plan::{GamePlan, PlanRule, Until, Wanted};
+use solo_bots::plan::PlanChoices;
 use solo_bots::play::{GameTable, ACTION_CAP};
 use solo_bots::report::{
     CardFate, DeckCards, Ending, Fate, GameRecord, RunSettings, SettingsProblem, MAX_GAMES,
@@ -691,6 +692,80 @@ fn a_deck_is_known_by_the_names_of_its_front_faces() {
                 "Serra Angel",
             ]),
         }
+    );
+}
+
+/// A rule of a game plan names a card as the bot sees it, and a type as the card has it.
+#[test]
+fn a_plan_is_chosen_from_the_cards_of_the_deck() {
+    let names =
+        |cards: &[&str]| -> Vec<String> { cards.iter().map(|name| name.to_string()).collect() };
+    let player = PlayerDeckList {
+        commander: names(&[HOUND]),
+        main_deck: names(&["Plains", "Plains", "Boulderloft Pathway", "Not a card"]),
+        companion: names(&["Serra Angel"]),
+        ..Default::default()
+    };
+    let find = |wanted: Vec<Wanted>| PlanRule::FindFirst { wanted };
+    let card = |name: &str| Wanted::Card {
+        name: name.to_string(),
+    };
+    let new_of_type = |subtype: &str| Wanted::NewOfType {
+        subtype: subtype.to_string(),
+    };
+    let plan = GamePlan {
+        rules: vec![
+            // By the name of its back face no rule would ever meet it.
+            find(vec![card("Boulderloft Pathway"), card(HOUND)]),
+            find(vec![
+                new_of_type("Shrine"),
+                card("Greed"),
+                new_of_type("Dog"),
+            ]),
+            PlanRule::PlayEarly {
+                card: "Serra Angel".to_string(),
+            },
+            PlanRule::StopAtLife {
+                card: "Greed".to_string(),
+                life: 10,
+            },
+        ],
+    };
+    assert_eq!(
+        cards().table.plan_choices(&player, &plan),
+        PlanChoices {
+            cards: names(&[
+                "Branchloft Pathway",
+                HOUND,
+                "Not a card",
+                "Plains",
+                "Serra Angel",
+            ]),
+            subtypes: names(&["Angel", "Dog", "Plains"]),
+            missing: vec![
+                names(&["Boulderloft Pathway"]),
+                names(&["Greed", "Shrine"]),
+                names(&[]),
+                names(&["Greed"]),
+            ],
+        }
+    );
+    let list = names(&[
+        "Boulderloft Pathway",
+        "Not a card",
+        "Plains",
+        "Branchloft Pathway",
+    ]);
+    let entries: Vec<(String, u32)> = cards()
+        .table
+        .front_faces(&list)
+        .into_iter()
+        .map(|entry| (entry.card.name, entry.count))
+        .collect();
+    let expected = [("Branchloft Pathway", 2), ("Plains", 1)];
+    assert_eq!(
+        entries,
+        expected.map(|(name, count)| (name.to_string(), count))
     );
 }
 

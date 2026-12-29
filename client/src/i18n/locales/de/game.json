@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} Gegner",
       "opponents_other": "{{count, number}} Gegner",
       "typicalWin": "Typischer Sieg: Zug {{turn}}",
-      "noTypicalWin": "Typischer Sieg: keiner bis Zug {{turn}}"
+      "noTypicalWin": "Typischer Sieg: keiner bis Zug {{turn}}",
+      "plan_one": "Spielplan: {{count, number}} Regel",
+      "plan_few": "Spielplan: {{count, number}} Regeln",
+      "plan_many": "Spielplan: {{count, number}} Regeln",
+      "plan_other": "Spielplan: {{count, number}} Regeln"
     },
     "names": {
       "event": "{{card}} nach Zug {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Keine Ereignisse",
       "noEventsInList": "keine Ereignisse",
       "without": "Ohne {{events}}",
-      "withoutInList": "ohne {{events}}"
+      "withoutInList": "ohne {{events}}",
+      "withPlan": "Mit dem Spielplan",
+      "withPlanInList": "mit dem Spielplan",
+      "withoutPlan": "Ohne den Spielplan",
+      "withoutPlanInList": "ohne Spielplan"
     },
     "ways": {
       "damage": "Schaden oder Lebenspunktverlust",
@@ -1991,7 +1999,8 @@
         "shared_few": "Aus den {{count, number}} Partien, die beide Testläufe gespielt haben",
         "shared_many": "Aus den {{count, number}} Partien, die beide Testläufe gespielt haben",
         "shared_other": "Aus den {{count, number}} Partien, die beide Testläufe gespielt haben",
-        "withoutWin": "Eine Partie ohne Sieg zählt als Zug {{turn}}."
+        "withoutWin": "Eine Partie ohne Sieg zählt als Zug {{turn}}.",
+        "plan": "Was der Spielplan bringt"
       },
       "changed": {
         "commander": "Der Kommandeur ist ein anderer.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} und {{count, number}} weitere",
         "andMore_many": "{{cards}} und {{count, number}} weitere",
         "andMore_other": "{{cards}} und {{count, number}} weitere",
-        "showAll": "Alle geänderten Karten anzeigen"
+        "showAll": "Alle geänderten Karten anzeigen",
+        "plan": "Der Spielplan ist ein anderer."
       },
       "chart": {
         "title": "Gewonnene Partien bis zu jedem Zug",
@@ -2101,6 +2111,111 @@
       "showAll_many": "Alle {{count, number}} Testläufe anzeigen",
       "showAll_other": "Alle {{count, number}} Testläufe anzeigen",
       "unreadable": "Die früheren Testläufe konnten nicht gelesen werden."
+    },
+    "plan": {
+      "title": "Spielplan",
+      "newerDownload": "Willst du dem Bot sagen, wie dieses Deck gewinnt? Ein neuerer Download kann das.",
+      "leftOut": "Diese Version kennt keine Spielpläne, deshalb lässt ein Testlauf den Plan dieses Decks weg. Ein neuerer Download kann ihn befolgen.",
+      "startedWithout": "Dieser Testlauf wird ohne den Spielplan gespielt: Eine ältere Version des Programms hat ihn gestartet.",
+      "none": "Sag dem Bot, wie dieses Deck gewinnt.",
+      "rules": "Regeln des Spielplans",
+      "add": "Regel hinzufügen",
+      "suggest": "Plan vorschlagen",
+      "suggesting": "Das Deck wird gelesen …",
+      "moveUp": "Nach oben: {{rule}}",
+      "remove": "Entfernen: {{rule}}",
+      "use": "Spielplan verwenden",
+      "with": "Mit dem Spielplan",
+      "without": "Ohne ihn",
+      "kinds": {
+        "FindFirst": "Zuerst finden",
+        "UseEveryTurn": "Jeden Zug nutzen",
+        "PlayEarly": "Früh ausspielen",
+        "SaveUntil": "Aufheben bis",
+        "SpareMana": "Übriges Mana",
+        "StopAtLife": "Bei wenig Leben aufhören",
+        "unknown": "Unbekannte Regel"
+      },
+      "meaning": {
+        "FindFirst": "Bei jeder Suche und beim Land des Zuges nimmt der Bot die erste dieser Karten, die er noch nicht hat.",
+        "UseEveryTurn": "In jedem seiner Züge bezahlt der Bot die Fähigkeit dieser Karte, bevor er Zaubersprüche wirkt.",
+        "PlayEarly": "Der Bot wirkt diese Karte, sobald er sie bezahlen kann.",
+        "SaveUntil": "Diese Karte bleibt bis dahin auf der Hand.",
+        "SpareMana": "Die Fähigkeit dieser Karte bekommt das Mana, das keine Handkarte nutzen kann.",
+        "StopAtLife": "Bei so viel Leben oder weniger nutzt der Bot die Fähigkeit dieser Karte nicht mehr."
+      },
+      "words": {
+        "then": "{{first}}, dann {{next}}",
+        "newOfType": "{{type}} (noch nicht vorhanden)",
+        "newOfType_an": "{{type}} (noch nicht vorhanden)",
+        "until": {
+          "ItWins": "{{card}}, bis sie das Spiel gewinnt",
+          "XIsAtLeast": "{{card}}, bis X mindestens {{x, number}} ist",
+          "Creatures_one": "{{card}}, bis du {{count, number}} Kreatur hast",
+          "Creatures_few": "{{card}}, bis du {{count, number}} Kreaturen hast",
+          "Creatures_many": "{{card}}, bis du {{count, number}} Kreaturen hast",
+          "Creatures_other": "{{card}}, bis du {{count, number}} Kreaturen hast",
+          "Turn": "{{card}}, bis zu deinem Zug {{turn}}"
+        },
+        "atLife": "{{card}}, bei {{life, number}} Leben",
+        "unknown": "Diese Version kennt diese Regel nicht. Entferne sie oder starte ohne den Spielplan.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Nicht in diesem Deck: {{cards}}. Der Bot überspringt das.",
+      "form": {
+        "title": "Neue Regel",
+        "kind": "Was der Bot tun soll",
+        "chooseKind": "Wähle, was der Bot tun soll",
+        "card": "Karte",
+        "chooseCard": "Karte wählen",
+        "search": "Suchen",
+        "noMatches": "Nichts gefunden",
+        "wanted": "Was er finden soll, in dieser Reihenfolge",
+        "addWanted": "Karte oder Typ hinzufügen",
+        "removeWanted": "{{wanted}} entfernen",
+        "cards": "Karten",
+        "types": "Kartentypen",
+        "reading": "Die Karten des Decks werden gelesen …",
+        "readFailed": "Die Karten des Decks konnten nicht gelesen werden.",
+        "tryAgain": "Noch einmal versuchen",
+        "until": "Bis wann",
+        "untils": {
+          "ItWins": "Sie gewinnt das Spiel",
+          "XIsAtLeast": "X ist mindestens",
+          "Creatures": "Ich habe so viele Kreaturen",
+          "Turn": "Mein Zug"
+        },
+        "x": "X ist mindestens",
+        "creatures": "Kreaturen",
+        "turn": "Mein Zug",
+        "life": "Bei so viel Leben oder weniger",
+        "done": "Hinzufügen",
+        "cancel": "Abbrechen"
+      },
+      "replace": {
+        "title": "Deine Regeln ersetzen?",
+        "message_one": "Der Vorschlag tritt an die Stelle deiner {{count, number}} Regel.",
+        "message_few": "Der Vorschlag tritt an die Stelle deiner {{count, number}} Regeln.",
+        "message_many": "Der Vorschlag tritt an die Stelle deiner {{count, number}} Regeln.",
+        "message_other": "Der Vorschlag tritt an die Stelle deiner {{count, number}} Regeln.",
+        "confirm": "Ersetzen"
+      },
+      "said": {
+        "added": "Hinzugefügt: {{rule}}.",
+        "removed": "Entfernt: {{rule}}.",
+        "moved": "Jetzt Regel {{place}}: {{rule}}. Eine Regel weiter oben hat Vorrang vor einer weiter unten.",
+        "suggested_one": "{{count, number}} Regel vorgeschlagen. Prüfe sie: Du kennst dein Deck am besten.",
+        "suggested_few": "{{count, number}} Regeln vorgeschlagen. Prüfe sie: Du kennst dein Deck am besten.",
+        "suggested_many": "{{count, number}} Regeln vorgeschlagen. Prüfe sie: Du kennst dein Deck am besten.",
+        "suggested_other": "{{count, number}} Regeln vorgeschlagen. Prüfe sie: Du kennst dein Deck am besten.",
+        "nothingSuggested": "Das Programm hat für dieses Deck keinen Vorschlag."
+      },
+      "kept": {
+        "feedDeck": "Dieses Deck wird von einer Deckliste aktualisiert, deshalb kann sein Plan nicht mit ihm gespeichert werden. Er bleibt, bis du diesen Tab schließt.",
+        "noDeck": "Dieses Deck ist nicht mehr gespeichert. Sein Plan bleibt, bis du diesen Tab schließt.",
+        "notSaved": "Die letzte Änderung konnte nicht mit dem Deck gespeichert werden. Sie bleibt, bis du einen Testlauf öffnest oder diese Seite verlässt."
+      },
+      "suggestFailed": "Es gibt keinen Vorschlag. Versuche es noch einmal."
     }
   },
   "gameSetup": {
