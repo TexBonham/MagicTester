@@ -278,7 +278,8 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
           aiCatalog={settledCatalog}
         />
       </div>
-      <div className="order-first md:sticky md:top-8 md:order-last md:self-start">
+      {/* With events and a game plan it is higher than a window, so it scrolls by itself beside the decks. */}
+      <div className="thin-scrollbar order-first md:sticky md:top-8 md:order-last md:max-h-[calc(100dvh-4rem)] md:self-start md:overflow-y-auto">
         <MenuPanel className="px-4 py-4">
           <RunSetup
             {...deck}
