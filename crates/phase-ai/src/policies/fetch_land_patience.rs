@@ -58,9 +58,6 @@ const END_STEP_CRACK_NUDGE: f64 = 0.3;
 /// decides the softmax rather than merely tilting it.
 const OWN_TURN_CRACK_PREFERENCE: f64 = 1.0;
 
-/// The same for a seat that plays to win fast, which casts a spell for about two and a half.
-const BEFORE_THE_SPELLS: f64 = 4.0;
-
 /// Which class of self-sacrifice land fetch an ability belongs to.
 ///
 /// Both classes pay the source land itself to search out a replacement; they
@@ -181,22 +178,33 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
                 if !library_holds_search_match(ctx, *source_id, fetch.search_filter) {
                     return PolicyVerdict::neutral(PolicyReason::new("fetch_patience_no_match"));
                 }
-                let reason = PolicyReason::new("fetch_untapped_own_turn");
-                match ctx.config.goal {
-                    Goal::WinFast if super::win_fast::on('2') => {
-                        // TRIAL
-                        // Before the spells, which can use its mana.
-                        PolicyVerdict::strong(BEFORE_THE_SPELLS, reason)
-                    }
-                    _ =>
-                    // TRIAL
-                    {
-                        PolicyVerdict::preference(OWN_TURN_CRACK_PREFERENCE, reason)
-                    }
-                }
+                PolicyVerdict::preference(
+                    OWN_TURN_CRACK_PREFERENCE,
+                    PolicyReason::new("fetch_untapped_own_turn"),
+                )
             }
         }
     }
+}
+
+/// Whether the move turns a fetch land into one that can be tapped this turn.
+pub(super) fn fetches_an_untapped_land(state: &GameState, action: &GameAction) -> bool {
+    let GameAction::ActivateAbility {
+        source_id,
+        ability_index,
+        ..
+    } = action
+    else {
+        return false;
+    };
+    state
+        .objects
+        .get(source_id)
+        .filter(|source| source.card_types.core_types.contains(&CoreType::Land))
+        .and_then(|source| source.abilities.get(*ability_index))
+        .filter(|ability| cost_sacrifices_self(ability.cost.as_ref()))
+        .and_then(classify_land_fetch)
+        .is_some_and(|fetch| fetch.kind == LandFetchKind::EntersUntapped)
 }
 
 /// True if `cost` sacrifices the source permanent itself (CR 701.21) — the

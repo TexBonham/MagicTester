@@ -349,6 +349,49 @@ fn a_land_that_fetches_a_tapped_one_is_used_at_once_but_after_the_spells() {
     }
 }
 
+#[test]
+fn a_fetch_land_and_a_free_draw_come_before_the_spells() {
+    type Helps = fn(&mut GameScenario) -> ObjectId;
+    let helps: [(&str, Helps); 2] = [
+        ("a fetch land", |scenario| {
+            scenario
+                .add_land_from_oracle(P0, "Strand", "{T}, Pay 1 life, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield, then shuffle.")
+                .id()
+        }),
+        ("a draw", |scenario| {
+            scenario
+                .add_artifact_from_oracle(P0, "Machine", "{T}: Draw a card.")
+                .id()
+        }),
+    ];
+    for (what, helper) in helps {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        let helper = helper(&mut scenario);
+        scenario.add_land_to_library_top(P0, "Forest").as_basic();
+        // A mana maker in an early turn: nothing else in hand is wanted more.
+        scenario
+            .add_artifact_to_hand_from_oracle(P0, "Rock", "{T}: Add {G}.")
+            .with_mana_cost(green(1));
+        let runner = begin(scenario, 3);
+        let first = chance(runner.state(), activates(helper));
+        assert!(first > NEARLY_ALWAYS, "{what}: {first}");
+    }
+}
+
+#[test]
+fn a_big_creature_attacks_before_it_is_tapped_for_its_ability() {
+    for (phase, expected) in [(Phase::PreCombatMain, false), (Phase::PostCombatMain, true)] {
+        let mut scenario = board(phase, 3);
+        let giant = scenario
+            .add_creature_from_oracle(P0, "Giant", 5, 5, "{T}: Draw a card.")
+            .id();
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(giant)), "reach guard");
+        let used = chance(runner.state(), activates(giant));
+        assert_eq!(used > 0.5, expected, "{phase:?}: {used}");
+    }
+}
+
 // ---- Answers and protection wait for a reason ----
 
 const SHELTER: (&str, &str) = (

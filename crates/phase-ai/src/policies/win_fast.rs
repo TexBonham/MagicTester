@@ -41,11 +41,14 @@ use engine::types::zones::Zone;
 use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
 use super::context::{collect_resolved_abilities, PolicyContext, PolicySweep};
 use super::effect_classify::{effect_polarity, EffectPolarity};
+use super::fetch_land_patience::fetches_an_untapped_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::strategy_helpers::is_own_main_phase;
 use crate::ability_chain::collect_chain_effects;
 use crate::answers::{answer_targets, AnswerTargets};
-use crate::cast_facts::{cast_facts_for_object, is_cast_family_action};
+use crate::cast_facts::{
+    cast_facts_for_object, effective_activated_ability, is_cast_family_action,
+};
 use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::{chain_has_mana_effect, is_ramp_piece_parts};
@@ -63,10 +66,7 @@ const MANA_MAKER_FIRST: f64 = 3.0;
 /// So many own turns a mana maker comes before everything else. It pays for itself in the
 /// turns after it, and there must be some.
 const MANA_MAKER_TURNS: u32 = 4;
-/// A card, or something like it, for the tap alone. Before everything else: what it draws
-/// can change what the mana is best spent on.
-const FOR_THE_TAP: f64 = 4.0;
-/// The same as an offer that costs nothing.
+/// A card, or something like it, that costs nothing, or only the tap.
 const FOR_NOTHING: f64 = 1.5;
 /// A creature with that much power attacks before it is tapped for an ability.
 const POWER_TO_ATTACK_WITH: i32 = 3;
@@ -245,17 +245,23 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         return refused;
     }
     if on('8') && // TRIAL
-    costs == [CostCategory::TapsSelf]
-        && is_own_main_phase(ctx)
-        && !attacks_first(state, object)
-        && collect_chain_effects(&ability)
+    costs == [CostCategory::TapsSelf] && is_own_main_phase(ctx)
+    {
+        if attacks_first(state, object) {
+            return PolicyVerdict::preference(
+                -FOR_NOTHING,
+                PolicyReason::new("win_fast_attacks_first"),
+            );
+        }
+        if collect_chain_effects(&ability)
             .into_iter()
             .any(|effect| brings_something(ctx, effect))
-    {
-        return PolicyVerdict::strong(
-            FOR_THE_TAP,
-            PolicyReason::new("win_fast_costs_only_the_tap"),
-        );
+        {
+            return PolicyVerdict::preference(
+                FOR_NOTHING,
+                PolicyReason::new("win_fast_costs_only_the_tap"),
+            );
+        }
     }
     na()
 }
@@ -494,10 +500,11 @@ fn makes_mana(object: &GameObject) -> bool {
         .any(|execute| chain_has_mana_effect(execute) || ability_searches_library_for_land(execute))
 }
 
-/// Puts the moves of an own main phase in order: the land of the turn first, because its mana
-/// decides what can be cast, then the spells that the bot wants, and what costs mana besides
-/// only gets what they leave. `scored` are all moves that the bot allows itself, so a spell
-/// that something forbids holds up nothing.
+/// Puts the moves of an own main phase in order. First comes what costs no mana and changes
+/// what the mana can do: the land of the turn, a fetch land, an ability for the tap alone.
+/// Then come the spells that the bot wants, and what else costs mana only gets what they
+/// leave. `scored` are all moves that the bot allows itself, so one that something forbids
+/// holds up nothing.
 pub(crate) fn put_in_order(
     state: &GameState,
     player: PlayerId,
@@ -515,26 +522,40 @@ pub(crate) fn put_in_order(
     let Some(pass) = pass.filter(|_| is_own_main_phase) else {
         return;
     };
-    let is_land = |action: &GameAction| matches!(action, GameAction::PlayLand { .. });
+    let wants = |scored: &[(GameAction, f64)], is_it: &dyn Fn(&GameAction) -> bool| {
+        scored
+            .iter()
+            .any(|(action, score)| *score > pass && is_it(action))
+    };
+    let costs = |action: &GameAction| {
+        effective_activated_ability(state, action)
+            .map(|ability| ability.cost_categories())
+            .unwrap_or_default()
+    };
+    let costs_mana = |action: &GameAction| costs(action).contains(&CostCategory::ManaOnly);
+    let is_free = |action: &GameAction| {
+        matches!(action, GameAction::PlayLand { .. })
+            || fetches_an_untapped_land(state, action)
+            || costs(action) == [CostCategory::TapsSelf]
+    };
     // What a land triggers is better cast before it.
-    let waits_for_the_land = |action: &GameAction| match action {
-        GameAction::CastSpell { object_id, .. } => !state
-            .objects
-            .get(object_id)
-            .is_some_and(|spell| features.landfall.payoff_names.contains(&spell.name)),
-        action => is_cast_family_action(action),
+    let is_a_payoff = |action: &GameAction| {
+        matches!(action, GameAction::CastSpell { object_id, .. }
+        if state.objects.get(object_id).is_some_and(|spell| {
+            features.landfall.payoff_names.contains(&spell.name)
+        }))
     };
     if on('l') // TRIAL
-        && scored.iter().any(|(action, score)| is_land(action) && *score > pass)
+        && wants(scored, &is_free)
     {
         hold_back(scored, pass, |action| {
-            waits_for_the_land(action) || costs_mana(state, action)
+            costs_mana(action) || (is_cast_family_action(action) && !is_a_payoff(action))
         });
     }
     if on('3') // TRIAL
-        && scored.iter().any(|(action, score)| is_cast_family_action(action) && *score > pass)
+        && wants(scored, &is_cast_family_action)
     {
-        hold_back(scored, pass, |action| costs_mana(state, action));
+        hold_back(scored, pass, costs_mana);
     }
 }
 
@@ -545,12 +566,6 @@ fn hold_back(scored: &mut [(GameAction, f64)], pass: f64, is_held: impl Fn(&Game
             *score = score.min(pass - WAITS_ITS_TURN);
         }
     }
-}
-
-fn costs_mana(state: &GameState, action: &GameAction) -> bool {
-    matches!(action, GameAction::ActivateAbility { .. })
-        && crate::cast_facts::effective_activated_ability(state, action)
-            .is_some_and(|ability| ability.cost_categories().contains(&CostCategory::ManaOnly))
 }
 
 // ---- Free abilities ----
