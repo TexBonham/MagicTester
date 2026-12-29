@@ -1944,7 +1944,11 @@
       "opponents_many": "対戦相手{{count, number}}人",
       "opponents_other": "対戦相手{{count, number}}人",
       "typicalWin": "標準的な勝利：{{turn}}ターン目",
-      "noTypicalWin": "標準的な勝利：{{turn}}ターン目まではなし"
+      "noTypicalWin": "標準的な勝利：{{turn}}ターン目まではなし",
+      "plan_one": "ゲームプラン：ルール{{count, number}}個",
+      "plan_few": "ゲームプラン：ルール{{count, number}}個",
+      "plan_many": "ゲームプラン：ルール{{count, number}}個",
+      "plan_other": "ゲームプラン：ルール{{count, number}}個"
     },
     "names": {
       "event": "{{turn}}ターン目後の{{card}}",
@@ -1959,7 +1963,11 @@
       "noEvents": "イベントなし",
       "noEventsInList": "イベント無し",
       "without": "{{events}}がない場合",
-      "withoutInList": "{{events}}なし"
+      "withoutInList": "{{events}}なし",
+      "withPlan": "ゲームプランあり",
+      "withPlanInList": "ゲームプランあり",
+      "withoutPlan": "ゲームプランなし",
+      "withoutPlanInList": "ゲームプランなし"
     },
     "ways": {
       "damage": "ダメージまたはライフの喪失",
@@ -2032,7 +2040,8 @@
         "shared_few": "両方のテストでプレイされた{{count, number}}ゲームから",
         "shared_many": "両方のテストでプレイされた{{count, number}}ゲームから",
         "shared_other": "両方のテストでプレイされた{{count, number}}ゲームから",
-        "withoutWin": "勝てなかったゲームは{{turn}}ターン目として数えます。"
+        "withoutWin": "勝てなかったゲームは{{turn}}ターン目として数えます。",
+        "plan": "ゲームプランの効果"
       },
       "changed": {
         "commander": "統率者が変わりました。",
@@ -2042,7 +2051,8 @@
         "andMore_few": "{{cards}}、ほか{{count, number}}枚",
         "andMore_many": "{{cards}}、ほか{{count, number}}枚",
         "andMore_other": "{{cards}}、ほか{{count, number}}枚",
-        "showAll": "変更したカードをすべて表示"
+        "showAll": "変更したカードをすべて表示",
+        "plan": "ゲームプランが変わりました。"
       },
       "chart": {
         "title": "各ターンまでに勝ったゲーム",
@@ -2142,6 +2152,109 @@
       "showAll_many": "{{count, number}}件のテストをすべて表示",
       "showAll_other": "{{count, number}}件のテストをすべて表示",
       "unreadable": "これまでのテストを読み込めませんでした。"
+    },
+    "plan": {
+      "title": "ゲームプラン",
+      "newerDownload": "このデッキの勝ち方をボットに伝えたいですか？新しいダウンロード版でできます。",
+      "none": "このデッキの勝ち方をボットに伝えましょう。",
+      "rules": "ゲームプランのルール",
+      "add": "ルールを追加",
+      "suggest": "プランを提案",
+      "suggesting": "デッキを読み込み中…",
+      "moveUp": "上へ移動：{{rule}}",
+      "remove": "削除：{{rule}}",
+      "use": "ゲームプランを使う",
+      "with": "ゲームプランあり",
+      "without": "ゲームプランなし",
+      "kinds": {
+        "FindFirst": "最初に探す",
+        "UseEveryTurn": "毎ターン使う",
+        "PlayEarly": "早めに出す",
+        "SaveUntil": "温存する",
+        "SpareMana": "余ったマナ",
+        "StopAtLife": "ライフが減ったら止める",
+        "unknown": "不明なルール"
+      },
+      "meaning": {
+        "FindFirst": "カードを探すときと、そのターンの土地を選ぶときに、まだ持っていない最初のものを取ります。",
+        "UseEveryTurn": "ボットは自分の各ターンに、呪文を唱える前にこのカードの能力のコストを支払います。",
+        "PlayEarly": "ボットは支払えるようになりしだい、このカードを唱えます。",
+        "SaveUntil": "それまでこのカードを手札に残します。",
+        "SpareMana": "手札のどのカードにも使えないマナを、このカードの能力に使います。",
+        "StopAtLife": "ライフがこの値以下になると、ボットはこのカードの能力を使いません。"
+      },
+      "words": {
+        "then": "{{first}}、次に{{next}}",
+        "newOfType": "まだ持っていない{{type}}",
+        "newOfType_an": "まだ持っていない{{type}}",
+        "until": {
+          "ItWins": "{{card}}（ゲームに勝てるまで）",
+          "XIsAtLeast": "{{card}}（Xが{{x, number}}以上になるまで）",
+          "Creatures_one": "{{card}}（クリーチャーが{{count, number}}体になるまで）",
+          "Creatures_few": "{{card}}（クリーチャーが{{count, number}}体になるまで）",
+          "Creatures_many": "{{card}}（クリーチャーが{{count, number}}体になるまで）",
+          "Creatures_other": "{{card}}（クリーチャーが{{count, number}}体になるまで）",
+          "Turn": "{{card}}（自分の{{turn}}ターン目まで）"
+        },
+        "atLife": "{{card}}（ライフ{{life, number}}）",
+        "unknown": "このバージョンはこのルールを知りません。削除するか、ゲームプランなしで開始してください。",
+        "withKind": "{{kind}}：{{words}}"
+      },
+      "missing": "このデッキにありません：{{cards}}。ボットは飛ばします。",
+      "form": {
+        "title": "新しいルール",
+        "kind": "ボットがすること",
+        "chooseKind": "ボットがすることを選択",
+        "card": "カード",
+        "chooseCard": "カードを選択",
+        "search": "検索",
+        "noMatches": "見つかりません",
+        "wanted": "探すもの（この順）",
+        "addWanted": "カードかタイプを追加",
+        "removeWanted": "{{wanted}}を削除",
+        "cards": "カード一覧",
+        "types": "カードのタイプ",
+        "reading": "デッキのカードを読み込み中…",
+        "readFailed": "デッキのカードを読み込めませんでした。",
+        "tryAgain": "もう一度試す",
+        "until": "いつまで",
+        "untils": {
+          "ItWins": "ゲームに勝てる",
+          "XIsAtLeast": "Xの最小値",
+          "Creatures": "クリーチャーの数",
+          "Turn": "自分のターン"
+        },
+        "x": "Xの最小値",
+        "creatures": "クリーチャー数",
+        "turn": "自分のターン",
+        "life": "このライフ以下",
+        "done": "追加",
+        "cancel": "キャンセル"
+      },
+      "replace": {
+        "title": "ルールを置き換えますか？",
+        "message_one": "提案が、今ある{{count, number}}個のルールに置き換わります。",
+        "message_few": "提案が、今ある{{count, number}}個のルールに置き換わります。",
+        "message_many": "提案が、今ある{{count, number}}個のルールに置き換わります。",
+        "message_other": "提案が、今ある{{count, number}}個のルールに置き換わります。",
+        "confirm": "置き換える"
+      },
+      "said": {
+        "added": "追加しました：{{rule}}。",
+        "removed": "削除しました：{{rule}}。",
+        "moved": "{{place}}番目のルールになりました：{{rule}}。上にあるルールが、下のルールより優先されます。",
+        "suggested_one": "{{count, number}}個のルールを提案しました。確認してください。デッキを一番よく知っているのはあなたです。",
+        "suggested_few": "{{count, number}}個のルールを提案しました。確認してください。デッキを一番よく知っているのはあなたです。",
+        "suggested_many": "{{count, number}}個のルールを提案しました。確認してください。デッキを一番よく知っているのはあなたです。",
+        "suggested_other": "{{count, number}}個のルールを提案しました。確認してください。デッキを一番よく知っているのはあなたです。",
+        "nothingSuggested": "このデッキへの提案はありません。"
+      },
+      "kept": {
+        "feedDeck": "このデッキはデッキリストから更新されるため、プランを一緒に保存できません。このタブを閉じるまで残ります。",
+        "noDeck": "このデッキはもう保存されていません。プランはこのタブを閉じるまで残ります。",
+        "notSaved": "最後の変更をデッキと一緒に保存できませんでした。このページを離れるまで残ります。"
+      },
+      "suggestFailed": "提案を取得できませんでした。もう一度お試しください。"
     }
   },
   "gameSetup": {

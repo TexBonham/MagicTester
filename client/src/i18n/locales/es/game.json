@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} oponentes",
       "opponents_other": "{{count, number}} oponentes",
       "typicalWin": "Victoria típica: turno {{turn}}",
-      "noTypicalWin": "Victoria típica: ninguna hasta el turno {{turn}}"
+      "noTypicalWin": "Victoria típica: ninguna hasta el turno {{turn}}",
+      "plan_one": "Plan de juego: {{count, number}} regla",
+      "plan_few": "Plan de juego: {{count, number}} reglas",
+      "plan_many": "Plan de juego: {{count, number}} reglas",
+      "plan_other": "Plan de juego: {{count, number}} reglas"
     },
     "names": {
       "event": "{{card}} después del turno {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Sin eventos",
       "noEventsInList": "sin eventos",
       "without": "Sin {{events}}",
-      "withoutInList": "sin {{events}}"
+      "withoutInList": "sin {{events}}",
+      "withPlan": "Con el plan de juego",
+      "withPlanInList": "con el plan de juego",
+      "withoutPlan": "Sin él",
+      "withoutPlanInList": "sin plan de juego"
     },
     "ways": {
       "damage": "Daño o pérdida de vidas",
@@ -1991,7 +1999,8 @@
         "shared_few": "De las {{count, number}} partidas que jugaron ambas pruebas",
         "shared_many": "De las {{count, number}} partidas que jugaron ambas pruebas",
         "shared_other": "De las {{count, number}} partidas que jugaron ambas pruebas",
-        "withoutWin": "Una partida sin victoria cuenta como turno {{turn}}."
+        "withoutWin": "Una partida sin victoria cuenta como turno {{turn}}.",
+        "plan": "Lo que aporta el plan de juego"
       },
       "changed": {
         "commander": "El comandante es otro.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} y {{count, number}} más",
         "andMore_many": "{{cards}} y {{count, number}} más",
         "andMore_other": "{{cards}} y {{count, number}} más",
-        "showAll": "Mostrar todas las cartas cambiadas"
+        "showAll": "Mostrar todas las cartas cambiadas",
+        "plan": "El plan de juego es otro."
       },
       "chart": {
         "title": "Partidas ganadas hasta cada turno",
@@ -2101,6 +2111,109 @@
       "showAll_many": "Mostrar las {{count, number}} pruebas",
       "showAll_other": "Mostrar las {{count, number}} pruebas",
       "unreadable": "No se han podido leer las pruebas anteriores."
+    },
+    "plan": {
+      "title": "Plan de juego",
+      "newerDownload": "¿Quieres decirle al bot cómo gana este mazo? Una descarga más reciente puede hacerlo.",
+      "none": "Dile al bot cómo gana este mazo.",
+      "rules": "Reglas del plan de juego",
+      "add": "Añadir una regla",
+      "suggest": "Sugerir un plan",
+      "suggesting": "Leyendo el mazo…",
+      "moveUp": "Subir: {{rule}}",
+      "remove": "Quitar: {{rule}}",
+      "use": "Usar el plan de juego",
+      "with": "Con el plan de juego",
+      "without": "Sin él",
+      "kinds": {
+        "FindFirst": "Buscar primero",
+        "UseEveryTurn": "Usar cada turno",
+        "PlayEarly": "Jugar pronto",
+        "SaveUntil": "Guardar hasta",
+        "SpareMana": "Maná sobrante",
+        "StopAtLife": "Parar con pocas vidas",
+        "unknown": "Regla desconocida"
+      },
+      "meaning": {
+        "FindFirst": "En cada búsqueda, y para la tierra del turno, el bot toma la primera de estas que aún no tiene.",
+        "UseEveryTurn": "En cada uno de sus turnos, el bot paga la habilidad de esta carta antes de lanzar hechizos.",
+        "PlayEarly": "El bot lanza esta carta en cuanto puede pagarla.",
+        "SaveUntil": "Esta carta se queda en la mano hasta entonces.",
+        "SpareMana": "La habilidad de esta carta recibe el maná que ninguna carta de la mano puede usar.",
+        "StopAtLife": "Con estas vidas o menos, el bot ya no usa la habilidad de esta carta."
+      },
+      "words": {
+        "then": "{{first}}, luego {{next}}",
+        "newOfType": "{{type}} (que aún no tengas)",
+        "newOfType_an": "{{type}} (que aún no tengas)",
+        "until": {
+          "ItWins": "{{card}}, hasta que gane la partida",
+          "XIsAtLeast": "{{card}}, hasta que X sea al menos {{x, number}}",
+          "Creatures_one": "{{card}}, hasta que tengas {{count, number}} criatura",
+          "Creatures_few": "{{card}}, hasta que tengas {{count, number}} criaturas",
+          "Creatures_many": "{{card}}, hasta que tengas {{count, number}} criaturas",
+          "Creatures_other": "{{card}}, hasta que tengas {{count, number}} criaturas",
+          "Turn": "{{card}}, hasta tu turno {{turn}}"
+        },
+        "atLife": "{{card}}, con {{life, number}} vidas",
+        "unknown": "Esta versión no conoce esta regla. Quítala o empieza sin el plan de juego.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "No está en este mazo: {{cards}}. El bot lo omite.",
+      "form": {
+        "title": "Regla nueva",
+        "kind": "Lo que debe hacer el bot",
+        "chooseKind": "Elige lo que debe hacer el bot",
+        "card": "Carta",
+        "chooseCard": "Elige una carta",
+        "search": "Buscar",
+        "noMatches": "No se ha encontrado nada",
+        "wanted": "Qué buscar, en este orden",
+        "addWanted": "Añadir una carta o un tipo",
+        "removeWanted": "Quitar {{wanted}}",
+        "cards": "Cartas",
+        "types": "Tipos de carta",
+        "reading": "Leyendo las cartas del mazo…",
+        "readFailed": "No se han podido leer las cartas del mazo.",
+        "tryAgain": "Intentarlo de nuevo",
+        "until": "Hasta cuándo",
+        "untils": {
+          "ItWins": "Gana la partida",
+          "XIsAtLeast": "X es al menos",
+          "Creatures": "Tengo tantas criaturas",
+          "Turn": "Mi turno"
+        },
+        "x": "X es al menos",
+        "creatures": "Criaturas",
+        "turn": "Mi turno",
+        "life": "Con estas vidas o menos",
+        "done": "Añadir",
+        "cancel": "Cancelar"
+      },
+      "replace": {
+        "title": "¿Reemplazar tus reglas?",
+        "message_one": "La sugerencia ocupa el lugar de la {{count, number}} regla que tienes.",
+        "message_few": "La sugerencia ocupa el lugar de las {{count, number}} reglas que tienes.",
+        "message_many": "La sugerencia ocupa el lugar de las {{count, number}} reglas que tienes.",
+        "message_other": "La sugerencia ocupa el lugar de las {{count, number}} reglas que tienes.",
+        "confirm": "Reemplazar"
+      },
+      "said": {
+        "added": "Añadida: {{rule}}.",
+        "removed": "Quitada: {{rule}}.",
+        "moved": "Ahora es la regla {{place}}: {{rule}}. Una regla más arriba en la lista prevalece sobre una más abajo.",
+        "suggested_one": "{{count, number}} regla sugerida. Revísala: tú conoces mejor tu mazo.",
+        "suggested_few": "{{count, number}} reglas sugeridas. Revísalas: tú conoces mejor tu mazo.",
+        "suggested_many": "{{count, number}} reglas sugeridas. Revísalas: tú conoces mejor tu mazo.",
+        "suggested_other": "{{count, number}} reglas sugeridas. Revísalas: tú conoces mejor tu mazo.",
+        "nothingSuggested": "El programa no tiene ninguna sugerencia para este mazo."
+      },
+      "kept": {
+        "feedDeck": "Este mazo se actualiza desde una lista de mazos, así que su plan no se puede guardar con él. Se conserva hasta que cierres esta pestaña.",
+        "noDeck": "Este mazo ya no está guardado. Su plan se conserva hasta que cierres esta pestaña.",
+        "notSaved": "El último cambio no se ha podido guardar con el mazo. Se conserva hasta que salgas de esta página."
+      },
+      "suggestFailed": "No hay ninguna sugerencia. Inténtalo de nuevo."
     }
   },
   "gameSetup": {

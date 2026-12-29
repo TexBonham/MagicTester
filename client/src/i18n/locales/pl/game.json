@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} przeciwników",
       "opponents_other": "{{count, number}} przeciwników",
       "typicalWin": "Typowa wygrana: tura {{turn}}",
-      "noTypicalWin": "Typowa wygrana: brak do tury {{turn}}"
+      "noTypicalWin": "Typowa wygrana: brak do tury {{turn}}",
+      "plan_one": "Plan gry: {{count, number}} zasada",
+      "plan_few": "Plan gry: {{count, number}} zasady",
+      "plan_many": "Plan gry: {{count, number}} zasad",
+      "plan_other": "Plan gry: {{count, number}} zasady"
     },
     "names": {
       "event": "{{card}} po turze {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Bez zdarzeń",
       "noEventsInList": "bez zdarzeń",
       "without": "Bez {{events}}",
-      "withoutInList": "bez {{events}}"
+      "withoutInList": "bez {{events}}",
+      "withPlan": "Z planem gry",
+      "withPlanInList": "z planem gry",
+      "withoutPlan": "Bez niego",
+      "withoutPlanInList": "bez planu gry"
     },
     "ways": {
       "damage": "Obrażenia lub utrata życia",
@@ -1991,7 +1999,8 @@
         "shared_few": "Z {{count, number}} gier rozegranych w obu testach",
         "shared_many": "Z {{count, number}} gier rozegranych w obu testach",
         "shared_other": "Z {{count, number}} gier rozegranych w obu testach",
-        "withoutWin": "Gra bez wygranej liczy się jako tura {{turn}}."
+        "withoutWin": "Gra bez wygranej liczy się jako tura {{turn}}.",
+        "plan": "Co daje plan gry"
       },
       "changed": {
         "commander": "Zmienił się dowódca.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} i jeszcze {{count, number}}",
         "andMore_many": "{{cards}} i jeszcze {{count, number}}",
         "andMore_other": "{{cards}} i jeszcze {{count, number}}",
-        "showAll": "Pokaż wszystkie zmienione karty"
+        "showAll": "Pokaż wszystkie zmienione karty",
+        "plan": "Zmienił się plan gry."
       },
       "chart": {
         "title": "Gry wygrane do każdej tury",
@@ -2101,6 +2111,109 @@
       "showAll_many": "Pokaż wszystkie testy ({{count, number}})",
       "showAll_other": "Pokaż wszystkie testy ({{count, number}})",
       "unreadable": "Nie udało się odczytać wcześniejszych testów."
+    },
+    "plan": {
+      "title": "Plan gry",
+      "newerDownload": "Chcesz powiedzieć botowi, jak ta talia wygrywa? Nowsza wersja do pobrania to potrafi.",
+      "none": "Powiedz botowi, jak ta talia wygrywa.",
+      "rules": "Zasady planu gry",
+      "add": "Dodaj zasadę",
+      "suggest": "Zaproponuj plan",
+      "suggesting": "Czytanie talii…",
+      "moveUp": "W górę: {{rule}}",
+      "remove": "Usuń: {{rule}}",
+      "use": "Użyj planu gry",
+      "with": "Z planem gry",
+      "without": "Bez niego",
+      "kinds": {
+        "FindFirst": "Znajdź najpierw",
+        "UseEveryTurn": "Używaj co turę",
+        "PlayEarly": "Zagraj wcześnie",
+        "SaveUntil": "Zachowaj do",
+        "SpareMana": "Wolna mana",
+        "StopAtLife": "Przestań przy małej liczbie żyć",
+        "unknown": "Nieznana zasada"
+      },
+      "meaning": {
+        "FindFirst": "Przy każdym szukaniu i przy wyborze lądu na turę bot bierze pierwszą z tych kart, której jeszcze nie ma.",
+        "UseEveryTurn": "W każdej swojej turze bot opłaca zdolność tej karty, zanim zacznie rzucać czary.",
+        "PlayEarly": "Bot rzuca tę kartę, gdy tylko może ją opłacić.",
+        "SaveUntil": "Do tego czasu karta zostaje na ręce.",
+        "SpareMana": "Zdolność tej karty dostaje manę, której nie może użyć żadna karta z ręki.",
+        "StopAtLife": "Przy tej liczbie żyć lub mniejszej bot nie używa już zdolności tej karty."
+      },
+      "words": {
+        "then": "{{first}}, potem {{next}}",
+        "newOfType": "{{type}} (jeszcze nieposiadany)",
+        "newOfType_an": "{{type}} (jeszcze nieposiadany)",
+        "until": {
+          "ItWins": "{{card}}, aż wygra grę",
+          "XIsAtLeast": "{{card}}, aż X wyniesie co najmniej {{x, number}}",
+          "Creatures_one": "{{card}}, aż będziesz mieć {{count, number}} stwora",
+          "Creatures_few": "{{card}}, aż będziesz mieć {{count, number}} stwory",
+          "Creatures_many": "{{card}}, aż będziesz mieć {{count, number}} stworów",
+          "Creatures_other": "{{card}}, aż będziesz mieć {{count, number}} stwora",
+          "Turn": "{{card}}, do twojej tury {{turn}}"
+        },
+        "atLife": "{{card}}, przy {{life, number}} życia",
+        "unknown": "Ta wersja nie zna tej zasady. Usuń ją albo uruchom test bez planu gry.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Nie ma w tej talii: {{cards}}. Bot to pomija.",
+      "form": {
+        "title": "Nowa zasada",
+        "kind": "Co ma robić bot",
+        "chooseKind": "Wybierz, co ma robić bot",
+        "card": "Karta",
+        "chooseCard": "Wybierz kartę",
+        "search": "Szukaj",
+        "noMatches": "Nic nie znaleziono",
+        "wanted": "Co znaleźć, w tej kolejności",
+        "addWanted": "Dodaj kartę lub typ",
+        "removeWanted": "Usuń: {{wanted}}",
+        "cards": "Karty",
+        "types": "Typy kart",
+        "reading": "Czytanie kart talii…",
+        "readFailed": "Nie udało się odczytać kart talii.",
+        "tryAgain": "Spróbuj ponownie",
+        "until": "Do kiedy",
+        "untils": {
+          "ItWins": "Wygrywa grę",
+          "XIsAtLeast": "X wynosi co najmniej",
+          "Creatures": "Mam tyle stworów",
+          "Turn": "Moja tura"
+        },
+        "x": "X wynosi co najmniej",
+        "creatures": "Stwory",
+        "turn": "Moja tura",
+        "life": "Przy tej liczbie żyć lub mniejszej",
+        "done": "Dodaj",
+        "cancel": "Anuluj"
+      },
+      "replace": {
+        "title": "Zastąpić twoje zasady?",
+        "message_one": "Propozycja zajmie miejsce twojej {{count, number}} zasady.",
+        "message_few": "Propozycja zajmie miejsce twoich {{count, number}} zasad.",
+        "message_many": "Propozycja zajmie miejsce twoich {{count, number}} zasad.",
+        "message_other": "Propozycja zajmie miejsce twoich {{count, number}} zasady.",
+        "confirm": "Zastąp"
+      },
+      "said": {
+        "added": "Dodano: {{rule}}.",
+        "removed": "Usunięto: {{rule}}.",
+        "moved": "Teraz zasada {{place}}: {{rule}}. Zasada wyżej na liście ma pierwszeństwo przed niższą.",
+        "suggested_one": "Zaproponowano {{count, number}} zasadę. Sprawdź ją: najlepiej znasz swoją talię.",
+        "suggested_few": "Zaproponowano {{count, number}} zasady. Sprawdź je: najlepiej znasz swoją talię.",
+        "suggested_many": "Zaproponowano {{count, number}} zasad. Sprawdź je: najlepiej znasz swoją talię.",
+        "suggested_other": "Zaproponowano {{count, number}} zasady. Sprawdź je: najlepiej znasz swoją talię.",
+        "nothingSuggested": "Program nie ma propozycji dla tej talii."
+      },
+      "kept": {
+        "feedDeck": "Tę talię aktualizuje lista talii, więc jej planu nie można z nią zapisać. Zostanie do zamknięcia tej karty przeglądarki.",
+        "noDeck": "Ta talia nie jest już zapisana. Jej plan zostanie do zamknięcia tej karty przeglądarki.",
+        "notSaved": "Nie udało się zapisać ostatniej zmiany z talią. Zostanie, dopóki nie opuścisz tej strony."
+      },
+      "suggestFailed": "Nie ma propozycji. Spróbuj ponownie."
     }
   },
   "gameSetup": {

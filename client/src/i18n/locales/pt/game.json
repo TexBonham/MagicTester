@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} oponentes",
       "opponents_other": "{{count, number}} oponentes",
       "typicalWin": "Vitória típica: turno {{turn}}",
-      "noTypicalWin": "Vitória típica: nenhuma até o turno {{turn}}"
+      "noTypicalWin": "Vitória típica: nenhuma até o turno {{turn}}",
+      "plan_one": "Plano de jogo: {{count, number}} regra",
+      "plan_few": "Plano de jogo: {{count, number}} regras",
+      "plan_many": "Plano de jogo: {{count, number}} regras",
+      "plan_other": "Plano de jogo: {{count, number}} regras"
     },
     "names": {
       "event": "{{card}} depois do turno {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Sem eventos",
       "noEventsInList": "sem eventos",
       "without": "Sem {{events}}",
-      "withoutInList": "sem {{events}}"
+      "withoutInList": "sem {{events}}",
+      "withPlan": "Com o plano de jogo",
+      "withPlanInList": "com o plano de jogo",
+      "withoutPlan": "Sem ele",
+      "withoutPlanInList": "sem plano de jogo"
     },
     "ways": {
       "damage": "Dano ou perda de pontos de vida",
@@ -1991,7 +1999,8 @@
         "shared_few": "Das {{count, number}} partidas que os dois testes jogaram",
         "shared_many": "Das {{count, number}} partidas que os dois testes jogaram",
         "shared_other": "Das {{count, number}} partidas que os dois testes jogaram",
-        "withoutWin": "Uma partida sem vitória conta como turno {{turn}}."
+        "withoutWin": "Uma partida sem vitória conta como turno {{turn}}.",
+        "plan": "O que o plano de jogo traz"
       },
       "changed": {
         "commander": "O comandante mudou.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} e mais {{count, number}}",
         "andMore_many": "{{cards}} e mais {{count, number}}",
         "andMore_other": "{{cards}} e mais {{count, number}}",
-        "showAll": "Mostrar todas as cartas trocadas"
+        "showAll": "Mostrar todas as cartas trocadas",
+        "plan": "O plano de jogo mudou."
       },
       "chart": {
         "title": "Partidas vencidas até cada turno",
@@ -2101,6 +2111,109 @@
       "showAll_many": "Mostrar todos os {{count, number}} testes",
       "showAll_other": "Mostrar todos os {{count, number}} testes",
       "unreadable": "Não foi possível ler os testes anteriores."
+    },
+    "plan": {
+      "title": "Plano de jogo",
+      "newerDownload": "Quer dizer ao bot como este deck vence? Um download mais recente permite isso.",
+      "none": "Diga ao bot como este deck vence.",
+      "rules": "Regras do plano de jogo",
+      "add": "Adicionar uma regra",
+      "suggest": "Sugerir um plano",
+      "suggesting": "Lendo o deck…",
+      "moveUp": "Mover para cima: {{rule}}",
+      "remove": "Remover: {{rule}}",
+      "use": "Usar o plano de jogo",
+      "with": "Com o plano de jogo",
+      "without": "Sem ele",
+      "kinds": {
+        "FindFirst": "Encontrar primeiro",
+        "UseEveryTurn": "Usar em todo turno",
+        "PlayEarly": "Jogar cedo",
+        "SaveUntil": "Guardar até",
+        "SpareMana": "Mana que sobra",
+        "StopAtLife": "Parar com pouca vida",
+        "unknown": "Regra desconhecida"
+      },
+      "meaning": {
+        "FindFirst": "Em cada busca, e para o terreno do turno, o bot pega a primeira destas que ainda não tem.",
+        "UseEveryTurn": "Em cada turno dele, o bot paga a habilidade desta carta antes de conjurar mágicas.",
+        "PlayEarly": "O bot conjura esta carta assim que pode pagar por ela.",
+        "SaveUntil": "Esta carta fica na mão até lá.",
+        "SpareMana": "A habilidade desta carta recebe o mana que nenhuma carta da mão pode usar.",
+        "StopAtLife": "Com esta vida ou menos, o bot não usa mais a habilidade desta carta."
+      },
+      "words": {
+        "then": "{{first}}, depois {{next}}",
+        "newOfType": "{{type}} (que você ainda não tem)",
+        "newOfType_an": "{{type}} (que você ainda não tem)",
+        "until": {
+          "ItWins": "{{card}}, até ela vencer o jogo",
+          "XIsAtLeast": "{{card}}, até X ser pelo menos {{x, number}}",
+          "Creatures_one": "{{card}}, até você ter {{count, number}} criatura",
+          "Creatures_few": "{{card}}, até você ter {{count, number}} criaturas",
+          "Creatures_many": "{{card}}, até você ter {{count, number}} criaturas",
+          "Creatures_other": "{{card}}, até você ter {{count, number}} criaturas",
+          "Turn": "{{card}}, até o seu turno {{turn}}"
+        },
+        "atLife": "{{card}}, com {{life, number}} de vida",
+        "unknown": "Esta versão não conhece esta regra. Remova-a ou inicie sem o plano de jogo.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Não está neste deck: {{cards}}. O bot ignora isso.",
+      "form": {
+        "title": "Nova regra",
+        "kind": "O que o bot deve fazer",
+        "chooseKind": "Escolha o que o bot deve fazer",
+        "card": "Carta",
+        "chooseCard": "Escolha uma carta",
+        "search": "Buscar",
+        "noMatches": "Nada encontrado",
+        "wanted": "O que encontrar, nesta ordem",
+        "addWanted": "Adicionar uma carta ou um tipo",
+        "removeWanted": "Remover {{wanted}}",
+        "cards": "Cartas",
+        "types": "Tipos de carta",
+        "reading": "Lendo as cartas do deck…",
+        "readFailed": "Não foi possível ler as cartas do deck.",
+        "tryAgain": "Tentar de novo",
+        "until": "Até quando",
+        "untils": {
+          "ItWins": "Ela vence o jogo",
+          "XIsAtLeast": "X é pelo menos",
+          "Creatures": "Tenho este número de criaturas",
+          "Turn": "Meu turno"
+        },
+        "x": "X é pelo menos",
+        "creatures": "Criaturas",
+        "turn": "Meu turno",
+        "life": "Com esta vida ou menos",
+        "done": "Adicionar",
+        "cancel": "Cancelar"
+      },
+      "replace": {
+        "title": "Substituir suas regras?",
+        "message_one": "A sugestão toma o lugar da sua {{count, number}} regra.",
+        "message_few": "A sugestão toma o lugar das suas {{count, number}} regras.",
+        "message_many": "A sugestão toma o lugar das suas {{count, number}} regras.",
+        "message_other": "A sugestão toma o lugar das suas {{count, number}} regras.",
+        "confirm": "Substituir"
+      },
+      "said": {
+        "added": "Adicionada: {{rule}}.",
+        "removed": "Removida: {{rule}}.",
+        "moved": "Agora é a regra {{place}}: {{rule}}. Uma regra mais acima na lista prevalece sobre uma mais abaixo.",
+        "suggested_one": "{{count, number}} regra sugerida. Confira: você conhece melhor o seu deck.",
+        "suggested_few": "{{count, number}} regras sugeridas. Confira: você conhece melhor o seu deck.",
+        "suggested_many": "{{count, number}} regras sugeridas. Confira: você conhece melhor o seu deck.",
+        "suggested_other": "{{count, number}} regras sugeridas. Confira: você conhece melhor o seu deck.",
+        "nothingSuggested": "O programa não tem sugestão para este deck."
+      },
+      "kept": {
+        "feedDeck": "Este deck é atualizado por uma lista de decks, por isso o plano não pode ser salvo com ele. Ele fica até você fechar esta aba.",
+        "noDeck": "Este deck não está mais salvo. O plano dele fica até você fechar esta aba.",
+        "notSaved": "Não foi possível salvar a última mudança com o deck. Ela fica até você sair desta página."
+      },
+      "suggestFailed": "Não há sugestão. Tente de novo."
     }
   },
   "gameSetup": {

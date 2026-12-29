@@ -1903,7 +1903,11 @@
       "opponents_many": "{{count, number}} adversaires",
       "opponents_other": "{{count, number}} adversaires",
       "typicalWin": "Victoire typique : tour {{turn}}",
-      "noTypicalWin": "Victoire typique : aucune jusqu'au tour {{turn}}"
+      "noTypicalWin": "Victoire typique : aucune jusqu'au tour {{turn}}",
+      "plan_one": "Plan de jeu : {{count, number}} règle",
+      "plan_few": "Plan de jeu : {{count, number}} règles",
+      "plan_many": "Plan de jeu : {{count, number}} règles",
+      "plan_other": "Plan de jeu : {{count, number}} règles"
     },
     "names": {
       "event": "{{card}} après le tour {{turn}}",
@@ -1918,7 +1922,11 @@
       "noEvents": "Aucun événement",
       "noEventsInList": "aucun événement",
       "without": "Sans {{events}}",
-      "withoutInList": "sans {{events}}"
+      "withoutInList": "sans {{events}}",
+      "withPlan": "Avec le plan de jeu",
+      "withPlanInList": "avec le plan de jeu",
+      "withoutPlan": "Sans lui",
+      "withoutPlanInList": "sans plan de jeu"
     },
     "ways": {
       "damage": "Blessures ou perte de points de vie",
@@ -1991,7 +1999,8 @@
         "shared_few": "D'après les {{count, number}} parties jouées par les deux tests",
         "shared_many": "D'après les {{count, number}} parties jouées par les deux tests",
         "shared_other": "D'après les {{count, number}} parties jouées par les deux tests",
-        "withoutWin": "Une partie sans victoire compte comme le tour {{turn}}."
+        "withoutWin": "Une partie sans victoire compte comme le tour {{turn}}.",
+        "plan": "Ce qu'apporte le plan de jeu"
       },
       "changed": {
         "commander": "Le commandant a changé.",
@@ -2001,7 +2010,8 @@
         "andMore_few": "{{cards}} et {{count, number}} autres",
         "andMore_many": "{{cards}} et {{count, number}} autres",
         "andMore_other": "{{cards}} et {{count, number}} autres",
-        "showAll": "Afficher toutes les cartes changées"
+        "showAll": "Afficher toutes les cartes changées",
+        "plan": "Le plan de jeu a changé."
       },
       "chart": {
         "title": "Parties gagnées jusqu'à chaque tour",
@@ -2101,6 +2111,109 @@
       "showAll_many": "Afficher les {{count, number}} tests",
       "showAll_other": "Afficher les {{count, number}} tests",
       "unreadable": "Les tests précédents n'ont pas pu être lus."
+    },
+    "plan": {
+      "title": "Plan de jeu",
+      "newerDownload": "Vous voulez dire au bot comment ce deck gagne ? Un téléchargement plus récent le permet.",
+      "none": "Dites au bot comment ce deck gagne.",
+      "rules": "Règles du plan de jeu",
+      "add": "Ajouter une règle",
+      "suggest": "Suggérer un plan",
+      "suggesting": "Lecture du deck…",
+      "moveUp": "Monter : {{rule}}",
+      "remove": "Retirer : {{rule}}",
+      "use": "Utiliser le plan de jeu",
+      "with": "Avec le plan de jeu",
+      "without": "Sans lui",
+      "kinds": {
+        "FindFirst": "Trouver en premier",
+        "UseEveryTurn": "Utiliser à chaque tour",
+        "PlayEarly": "Jouer tôt",
+        "SaveUntil": "Garder jusqu'à",
+        "SpareMana": "Mana restant",
+        "StopAtLife": "Arrêter à ce total de points de vie",
+        "unknown": "Règle inconnue"
+      },
+      "meaning": {
+        "FindFirst": "À chaque recherche, et pour le terrain du tour, le bot prend la première de ces cartes qu'il n'a pas encore.",
+        "UseEveryTurn": "À chacun de ses tours, le bot paie la capacité de cette carte avant de lancer des sorts.",
+        "PlayEarly": "Le bot lance cette carte dès qu'il peut la payer.",
+        "SaveUntil": "Cette carte reste en main jusque-là.",
+        "SpareMana": "La capacité de cette carte reçoit le mana qu'aucune carte en main ne peut utiliser.",
+        "StopAtLife": "À ce total de points de vie ou moins, le bot n'utilise plus la capacité de cette carte."
+      },
+      "words": {
+        "then": "{{first}}, puis {{next}}",
+        "newOfType": "{{type}} (que vous n'avez pas encore)",
+        "newOfType_an": "{{type}} (que vous n'avez pas encore)",
+        "until": {
+          "ItWins": "{{card}}, jusqu'à ce qu'elle gagne la partie",
+          "XIsAtLeast": "{{card}}, jusqu'à ce que X soit au moins {{x, number}}",
+          "Creatures_one": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créature",
+          "Creatures_few": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créatures",
+          "Creatures_many": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créatures",
+          "Creatures_other": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créatures",
+          "Turn": "{{card}}, jusqu'à votre tour {{turn}}"
+        },
+        "atLife": "{{card}}, à {{life, number}} points de vie",
+        "unknown": "Cette version ne connaît pas cette règle. Retirez-la ou lancez sans le plan de jeu.",
+        "withKind": "{{kind}}, {{words}}"
+      },
+      "missing": "Absent de ce deck : {{cards}}. Le bot l'ignore.",
+      "form": {
+        "title": "Nouvelle règle",
+        "kind": "Ce que le bot doit faire",
+        "chooseKind": "Choisissez ce que le bot doit faire",
+        "card": "Carte",
+        "chooseCard": "Choisir une carte",
+        "search": "Rechercher",
+        "noMatches": "Rien trouvé",
+        "wanted": "Ce qu'il faut trouver, dans cet ordre",
+        "addWanted": "Ajouter une carte ou un type",
+        "removeWanted": "Retirer {{wanted}}",
+        "cards": "Cartes",
+        "types": "Types de carte",
+        "reading": "Lecture des cartes du deck…",
+        "readFailed": "Les cartes du deck n'ont pas pu être lues.",
+        "tryAgain": "Réessayer",
+        "until": "Jusqu'à quand",
+        "untils": {
+          "ItWins": "Elle gagne la partie",
+          "XIsAtLeast": "X est au moins",
+          "Creatures": "J'ai autant de créatures",
+          "Turn": "Mon tour"
+        },
+        "x": "X est au moins",
+        "creatures": "Créatures",
+        "turn": "Mon tour",
+        "life": "À ce total de points de vie ou moins",
+        "done": "Ajouter",
+        "cancel": "Annuler"
+      },
+      "replace": {
+        "title": "Remplacer vos règles ?",
+        "message_one": "La suggestion prend la place de votre {{count, number}} règle.",
+        "message_few": "La suggestion prend la place de vos {{count, number}} règles.",
+        "message_many": "La suggestion prend la place de vos {{count, number}} règles.",
+        "message_other": "La suggestion prend la place de vos {{count, number}} règles.",
+        "confirm": "Remplacer"
+      },
+      "said": {
+        "added": "Ajoutée : {{rule}}.",
+        "removed": "Retirée : {{rule}}.",
+        "moved": "Maintenant règle {{place}} : {{rule}}. Une règle plus haut dans la liste l'emporte sur une règle plus bas.",
+        "suggested_one": "{{count, number}} règle suggérée. Vérifiez-la : c'est vous qui connaissez le mieux votre deck.",
+        "suggested_few": "{{count, number}} règles suggérées. Vérifiez-les : c'est vous qui connaissez le mieux votre deck.",
+        "suggested_many": "{{count, number}} règles suggérées. Vérifiez-les : c'est vous qui connaissez le mieux votre deck.",
+        "suggested_other": "{{count, number}} règles suggérées. Vérifiez-les : c'est vous qui connaissez le mieux votre deck.",
+        "nothingSuggested": "Le programme n'a pas de suggestion pour ce deck."
+      },
+      "kept": {
+        "feedDeck": "Ce deck est mis à jour par une liste de decks, son plan ne peut donc pas être enregistré avec lui. Il est conservé jusqu'à la fermeture de cet onglet.",
+        "noDeck": "Ce deck n'est plus enregistré. Son plan est conservé jusqu'à la fermeture de cet onglet.",
+        "notSaved": "Le dernier changement n'a pas pu être enregistré avec le deck. Il est conservé jusqu'à ce que vous quittiez cette page."
+      },
+      "suggestFailed": "Il n'y a pas de suggestion. Réessayez."
     }
   },
   "gameSetup": {
