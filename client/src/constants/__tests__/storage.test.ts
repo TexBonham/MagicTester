@@ -778,6 +778,19 @@ describe("the game plan of a saved deck", () => {
     expect(stored("Goblins")).toEqual(DECK);
   });
 
+  it("goes along as it is stored when that deck builder renames the deck afterwards", async () => {
+    const own = JSON.stringify({ ...DECK, gamePlan: { rules: [{ type: "SpareMana", card: "Krenko, Mob Boss" }] } });
+    localStorage.setItem(STORAGE_KEY_PREFIX + "Goblins", JSON.stringify({ ...DECK, gamePlan: PLAN }));
+    // "Save my version", after which the builder still has the older plan in hand.
+    const builder = { current: captureSavedDeck("Goblins") };
+    await saveBuilderDeck(builder.current, builder, () => true, "Goblins", own);
+    await saveBuilderDeck(builder.current, builder, () => true, "Goblins 2", own);
+
+    expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Goblins")).toBeNull();
+    expect(stored("Goblins 2")).toEqual({ ...DECK, gamePlan: PLAN });
+    expect(builder.current).toEqual(captureSavedDeck("Goblins 2"));
+  });
+
   it("brings no deck back that is gone, and touches none that can't be read", () => {
     expect(saveSavedDeckPlan(testSavedDeckTxn, "Goblins", PLAN)).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY_PREFIX + "Goblins")).toBeNull();

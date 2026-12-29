@@ -546,8 +546,8 @@ export function saveBuilderDeck(
       // surviving deck's identity now living under nextName.
       moveSavedDeck(txn, effective.name, nextName);
     }
-    // Of the same deck, what is stored is by now what `effective` has.
-    const kept = effective?.name === nextName ? withStoredPlan(data, effective.raw) : data;
+    // `effective` is this deck as it was last stored, also when it gets another name now.
+    const kept = effective ? withStoredPlan(data, effective.raw) : data;
     const saved = writeSavedDeckData(txn, nextName, kept);
     const pause = savedDeckTxnGate("builder-save-after-data-write");
     if (pause) await pause;
