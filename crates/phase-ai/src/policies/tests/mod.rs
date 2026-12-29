@@ -27,3 +27,4 @@ pub mod sac_outlet_drain_repro;
 pub mod score_contract_lint;
 pub mod self_bounce_target;
 pub mod vehicle_deployment;
+pub mod win_fast;

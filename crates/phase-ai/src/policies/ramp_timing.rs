@@ -17,6 +17,7 @@ use engine::types::player::PlayerId;
 
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use crate::config::Goal;
 use crate::features::mana_ramp::{
     chain_has_mana_effect, is_land_fetch_spell_parts, is_ritual_parts,
 };
@@ -67,6 +68,12 @@ impl TacticalPolicy for RampTimingPolicy {
     }
 
     fn verdict(&self, ctx: &PolicyContext<'_>) -> PolicyVerdict {
+        if ctx.config.goal == Goal::WinFast && super::win_fast::on('r')
+        // TRIAL
+        {
+            // `win_fast` orders the spells of such a seat, for every deck.
+            return PolicyVerdict::neutral(PolicyReason::new("ramp_timing_na"));
+        }
         let action_is_ramp = is_ramp_shaped_action(ctx);
         let turn = ctx.state.turn_number;
 

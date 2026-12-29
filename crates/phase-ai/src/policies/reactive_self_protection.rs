@@ -26,10 +26,14 @@ use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::self_protection_classify::{
     any_immediate_threat, combat_step_allows_protection, is_self_protection_effect,
-    self_protection_activation_payoff,
+    protection_answers_something, protection_only, self_protection_activation_payoff,
 };
 use crate::cast_facts::collect_definition_effects;
+use crate::config::Goal;
 use crate::features::DeckFeatures;
+
+/// For a seat that plays to win fast, which would lose turns with what it saves.
+const ANSWERS_A_THREAT: f64 = 3.0;
 
 pub struct ReactiveSelfProtectionPolicy;
 
@@ -99,6 +103,28 @@ impl TacticalPolicy for ReactiveSelfProtectionPolicy {
         let Some(cast_facts) = ctx.cast_facts() else {
             return PolicyVerdict::neutral(PolicyReason::new("reactive_self_protection_na"));
         };
+        if ctx.config.goal == Goal::WinFast && super::win_fast::on('4')
+        // TRIAL
+        {
+            if let Some(protection) = protection_only(&cast_facts.primary_effects) {
+                // Neither a low life total nor an own attack is a threat of an opponent who
+                // does nothing. What an opponent does in earnest is answered, though.
+                let spell = cast_facts.object.id;
+                return if protection_answers_something(
+                    &mut sweep.stack,
+                    ctx.ai_player,
+                    spell,
+                    &protection,
+                ) {
+                    PolicyVerdict::strong(
+                        ANSWERS_A_THREAT,
+                        PolicyReason::new("reactive_self_protection_exact_payoff"),
+                    )
+                } else {
+                    PolicyVerdict::reject(PolicyReason::new("reactive_self_protection_no_payoff"))
+                };
+            }
+        }
         let spell_effects: Vec<_> = cast_facts
             .primary_effects
             .iter()

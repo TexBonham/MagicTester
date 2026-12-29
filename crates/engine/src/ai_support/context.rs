@@ -5,10 +5,13 @@ use crate::types::game_state::{ActionResult, GameState, WaitingFor};
 
 use crate::game::turn_control;
 use crate::types::actions::GameAction;
+use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 
 use super::{
-    candidates::{candidate_actions_for_semantic_owner_with_probe, CandidateAction},
+    candidates::{
+        candidate_actions_for_semantic_owner_with_probe, mana_to_keep_actions, CandidateAction,
+    },
     FilterPipeline,
 };
 
@@ -125,6 +128,31 @@ impl AiDecisionContract {
                 candidates.sort_by(|left, right| left.action.cmp_stable(&right.action));
                 candidates
             }),
+        }
+    }
+
+    /// The moves with which the player whose main phase it is can save mana for later: taps
+    /// for mana that an effect keeps in the pool. Empty at any other moment, and for a player
+    /// whose mana is lost. No part of [`Self::issue`], so a seat only taps ahead of need if
+    /// its driver asks for these moves.
+    pub fn issue_mana_to_keep(state: &GameState, semantic_owner: PlayerId) -> Self {
+        let is_free_to_tap = matches!(
+            state.waiting_for,
+            WaitingFor::Priority { player } if player == semantic_owner
+        ) && state.active_player == semantic_owner
+            && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
+            && state.stack.is_empty();
+        let mut candidates = if is_free_to_tap {
+            mana_to_keep_actions(state, semantic_owner)
+        } else {
+            Vec::new()
+        };
+        candidates.sort_by(|left, right| left.action.cmp_stable(&right.action));
+        Self {
+            semantic_owner,
+            authorized_actor: turn_control::contract_actor_for_owner(state, semantic_owner),
+            state_revision: state.state_revision,
+            candidates,
         }
     }
 

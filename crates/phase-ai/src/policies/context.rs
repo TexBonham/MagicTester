@@ -43,6 +43,8 @@ pub struct PolicySweep<'a> {
     pub(crate) decision: &'a AiDecisionContext,
     pub(crate) stack: super::stack_awareness::StackForecast<'a>,
     dealers: std::collections::HashMap<ObjectId, DivisionDamage<'a>>,
+    /// For a seat that plays to win fast: what the hand could do with the mana.
+    pub(super) hand: Option<super::win_fast::CastableHand>,
 }
 
 impl<'a> PolicySweep<'a> {
@@ -52,6 +54,7 @@ impl<'a> PolicySweep<'a> {
             decision,
             stack: super::stack_awareness::StackForecast::new(state),
             dealers: Default::default(),
+            hand: None,
         }
     }
 

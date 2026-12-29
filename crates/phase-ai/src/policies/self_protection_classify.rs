@@ -31,6 +31,7 @@ use engine::types::ability::TargetRef;
 use engine::types::keywords::{HexproofFilter, KeywordKind, ProtectionTarget};
 
 use crate::ability_chain::collect_chain_effects;
+use crate::cast_facts::collect_definitions;
 use crate::eval::threat_level;
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::target_filter_references_land;
@@ -73,6 +74,98 @@ pub(crate) fn any_immediate_threat(state: &GameState, ai_player: PlayerId) -> bo
         }
         threat_level(state, ai_player, p.id) >= THREAT_FLOOR
     })
+}
+
+/// Whether an opponent does something right now that protection could answer: a spell or
+/// ability of theirs aims at `player` or their things or hits all of them, or a creature of
+/// theirs attacks or blocks.
+fn opponents_threaten(state: &GameState, player: PlayerId) -> bool {
+    any_stack_targets_ai_or_ai_permanent(state, player)
+        || any_stack_has_untargeted_mass_threat(state, player)
+        || state.combat.as_ref().is_some_and(|combat| {
+            let attackers = combat.attackers.iter().map(|attacker| attacker.object_id);
+            let blockers = combat.blocker_to_attacker.keys().copied();
+            attackers.chain(blockers).any(|creature| {
+                state
+                    .objects
+                    .get(&creature)
+                    .is_some_and(|creature| creature.controller != player)
+            })
+        })
+}
+
+/// What a spell does that only keeps its caster's things safe, or `None` if it has another
+/// use. What it only does under a condition ("draw a card if an opponent has cast a blue
+/// spell") is no use to count on, and a spell that also makes something stronger is a trick.
+pub(crate) fn protection_only<'a>(spell: &[&'a AbilityDefinition]) -> Option<Vec<&'a Effect>> {
+    let certain: Vec<&Effect> = spell
+        .iter()
+        .flat_map(|ability| collect_definitions(ability))
+        .filter(|step| step.condition.is_none())
+        .map(|step| &*step.effect)
+        .filter(|effect| !is_exile_of_the_spell(effect))
+        .collect();
+    let protects = |effect: &&Effect| {
+        (is_self_protection_effect(effect) || keeps_spells_from_being_countered(effect))
+            && !adds_power(effect)
+    };
+    (!certain.is_empty() && certain.iter().all(protects)).then_some(certain)
+}
+
+/// Whether one of the protective `effects` of the spell `source` answers what an opponent
+/// does right now. Where the effect's exact use can't be told, any threat is enough.
+pub(crate) fn protection_answers_something(
+    stack: &mut StackForecast<'_>,
+    player: PlayerId,
+    source: ObjectId,
+    effects: &[&Effect],
+) -> bool {
+    let state = stack.state();
+    effects.iter().any(|effect| {
+        if keeps_spells_from_being_countered(effect) {
+            return any_own_spell_is_a_target(state, player);
+        }
+        self_protection_effect_payoff(stack, player, source, effect)
+            .unwrap_or_else(|| opponents_threaten(state, player))
+    })
+}
+
+fn any_own_spell_is_a_target(state: &GameState, player: PlayerId) -> bool {
+    let is_own_spell = |target: &TargetRef| {
+        matches!(target, TargetRef::Object(spell) if state.stack.iter().any(|entry| {
+            entry.id == *spell && entry.controller == player
+        }))
+    };
+    state
+        .stack
+        .iter()
+        .filter(|entry| entry.controller != player)
+        .filter_map(|entry| entry.ability())
+        .any(|ability| ability.targets.iter().any(is_own_spell))
+}
+
+fn keeps_spells_from_being_countered(effect: &Effect) -> bool {
+    matches!(effect, Effect::GenericEffect { static_abilities, .. }
+        if static_abilities.iter().any(|definition| definition.mode == StaticMode::CantBeCountered))
+}
+
+fn adds_power(effect: &Effect) -> bool {
+    matches!(effect, Effect::GenericEffect { static_abilities, .. }
+    if static_abilities.iter().flat_map(|definition| &definition.modifications).any(
+        |modification| matches!(modification, ContinuousModification::AddPower { value } if *value > 0)
+    ))
+}
+
+/// "Exile this spell" as its last instruction.
+fn is_exile_of_the_spell(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::ChangeZone {
+            destination: engine::types::zones::Zone::Exile,
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    )
 }
 
 /// CR 508/509/510: protective grants have a real payoff during combat steps

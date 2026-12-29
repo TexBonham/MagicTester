@@ -83,8 +83,10 @@ use engine::types::zones::Zone;
 use super::activation::turn_only;
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use super::win_fast::added_to_the_count;
 use crate::ability_chain::AbilityWalk;
 use crate::cast_facts::collect_definition_effects;
+use crate::config::Goal;
 use crate::features::DeckFeatures;
 #[cfg(test)]
 use engine::types::game_state::CastPaymentMode;
@@ -223,7 +225,14 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
         // `Token { enter_with_counters }`.
         let mut total = 0.0;
         let mut last_fact: Option<(i64, i64)> = None;
-        for effect in ctx.effects_without_created_token_placements() {
+        let effects = ctx.effects_without_created_token_placements();
+        for (at, &effect) in effects.iter().enumerate() {
+            if ctx.config.goal == Goal::WinFast
+                && super::win_fast::on('8') // TRIAL
+                && draws_what_it_adds(ctx, source_id, &effects[..at], effect)
+            {
+                continue;
+            }
             if let Some((delta, kind_tag, extra)) = redundancy_delta(
                 ctx.state,
                 effect,
@@ -285,6 +294,18 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
         // and upholds the band contract (no raw Score literal).
         PolicyVerdict::score(total, reason)
     }
+}
+
+/// Whether `effect` draws for each counter that the instructions `before` it put on the
+/// source, so that it isn't empty although there is no counter yet.
+fn draws_what_it_adds(
+    ctx: &PolicyContext<'_>,
+    source: ObjectId,
+    before: &[&Effect],
+    effect: &Effect,
+) -> bool {
+    matches!(effect, Effect::Draw { count, .. }
+        if added_to_the_count(ctx.state, ctx.ai_player, source, before, count) > 0)
 }
 
 /// Dispatch a single `Effect` to its redundancy predicate, returning

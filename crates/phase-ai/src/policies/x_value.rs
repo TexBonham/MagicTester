@@ -29,12 +29,19 @@ use engine::types::actions::GameAction;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::player::PlayerId;
 
+use crate::config::Goal;
 use crate::features::DeckFeatures;
 
 use super::activation::turn_only;
 use super::context::PolicyContext;
-use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use super::registry::{
+    DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, STRONG_MAX,
+};
+use super::win_fast::{cards_taken_by, CARDS_TO_KEEP};
 use super::x_reference::{effect_references_x, spell_object_references_x};
+
+/// What each X short of the best costs a seat that plays to win fast.
+const PER_X: f64 = 0.5;
 
 pub struct XValuePolicy;
 
@@ -58,12 +65,39 @@ impl XValuePolicy {
             return 0.0;
         }
 
+        if ctx.config.goal == Goal::WinFast && super::win_fast::on('6')
+        // TRIAL
+        {
+            return short_of_the_best_x(ctx, ability, max, candidate_x);
+        }
+
         // Linear ramp: 0 at X=0, ~1.0 at X=max. Keeps the contribution well
         // below CopyValuePolicy's +100 anchor so copy spells still pick their
         // target-aware preference, while non-copy X spells finally get a
         // non-zero candidate elevated above the X=0 baseline.
         candidate_x as f64 / max as f64
     }
+}
+
+/// For a seat that plays to win fast: the highest X that leaves enough of the library, and
+/// the nearer to it the better.
+fn short_of_the_best_x(
+    ctx: &PolicyContext<'_>,
+    ability: &ResolvedAbility,
+    max: u32,
+    x: u32,
+) -> f64 {
+    let library = ctx.state.players[usize::from(ctx.ai_player.0)]
+        .library
+        .len();
+    let leaves_enough = |x: &u32| {
+        let mut announced = ability.clone();
+        announced.set_chosen_x_recursive(*x);
+        let taken = cards_taken_by(ctx.state, ctx.ai_player, &announced) as usize;
+        taken == 0 || library >= taken + CARDS_TO_KEEP
+    };
+    let best = (0..=max).rev().find(leaves_enough).unwrap_or(0);
+    -(PER_X * f64::from(best.abs_diff(x))).min(STRONG_MAX)
 }
 
 impl TacticalPolicy for XValuePolicy {

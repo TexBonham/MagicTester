@@ -41,6 +41,7 @@ use engine::types::zones::Zone;
 
 use crate::card_value::intrinsic_value;
 use crate::cast_facts::{collect_definition_effects, is_cast_family_action};
+use crate::config::Goal;
 use crate::damage_reflection::opponent_creature_reflection_penalty;
 use crate::eval::{evaluate_creature, threat_level};
 use engine::game::players;
@@ -403,8 +404,14 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // Sakashima / Sliver Gravemother class).
     // Reuse the engine's own legend-rule predicate (`engine::game::sba::legend_rule_exempt`)
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
+    let is_a_second_one =
+        ctx.config.goal == Goal::BeatOpponents || is_cast_family_action(&ctx.candidate.action);
+    let is_a_second_one = is_a_second_one || !super::win_fast::on('8'); // TRIAL
     let legend_penalty = ctx
         .source_object()
+        // An ability of the one that is there brings no second one. The ordinary bots
+        // still charge it, until their quality check is run again.
+        .filter(|_| is_a_second_one)
         .filter(|source| source.card_types.supertypes.contains(&Supertype::Legendary))
         .and_then(|source| {
             ctx.state

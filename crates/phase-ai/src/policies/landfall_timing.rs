@@ -12,6 +12,7 @@
 //! (the payoffs fetches feed) fire when their event occurs on the stack.
 
 use engine::game::game_object::GameObject;
+use engine::game::hand_card::can_cast_from_hand;
 use engine::types::ability::{AbilityDefinition, CostCategory, Effect, TargetFilter, TypeFilter};
 use engine::types::actions::GameAction;
 use engine::types::game_state::GameState;
@@ -21,6 +22,7 @@ use engine::types::zones::Zone;
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use crate::ability_chain::collect_chain_effects;
+use crate::config::Goal;
 use crate::features::DeckFeatures;
 
 /// Penalty applied when the AI would crack a fetchland with no payoff in play.
@@ -93,6 +95,12 @@ impl TacticalPolicy for LandfallTimingPolicy {
                     reason: PolicyReason::new("landfall_payoff_present")
                         .with_fact("payoff_count_on_board", payoffs_on_board as i64),
                 }
+            } else if ctx.config.goal == Goal::WinFast
+                && super::win_fast::on('2') // TRIAL
+                && !payoff_comes_this_turn(ctx, &features.landfall.payoff_names)
+            {
+                // A land now is worth more than a trigger in some later turn.
+                PolicyVerdict::neutral(PolicyReason::new("landfall_no_payoff_this_turn"))
             } else {
                 PolicyVerdict::Score {
                     delta: DELTA_NO_PAYOFF,
@@ -220,6 +228,18 @@ fn count_untapped_lands(state: &GameState, player: PlayerId) -> usize {
         .count()
 }
 
+/// Whether a payoff is in hand and can be cast now, so that the fetch can wait for it.
+fn payoff_comes_this_turn(ctx: &PolicyContext<'_>, payoff_names: &[String]) -> bool {
+    let hand = &ctx.state.players[usize::from(ctx.ai_player.0)].hand;
+    hand.iter().any(|&card| {
+        ctx.state
+            .objects
+            .get(&card)
+            .is_some_and(|object| payoff_names.contains(&object.name))
+            && can_cast_from_hand(ctx.state, ctx.ai_player, card)
+    })
+}
+
 fn count_payoffs_on_board(state: &GameState, player: PlayerId, payoff_names: &[String]) -> usize {
     if payoff_names.is_empty() {
         return 0;
@@ -236,7 +256,7 @@ fn count_payoffs_on_board(state: &GameState, player: PlayerId, payoff_names: &[S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::AiConfig;
+    use crate::config::{AiConfig, Goal};
     use crate::context::AiContext;
     use crate::features::{DeckFeatures, LandfallFeature};
     use crate::session::AiSession;
@@ -246,8 +266,11 @@ mod tests {
         AbilityCost, AbilityDefinition, AbilityKind, ControllerRef, Effect, ManaContribution,
         ManaProduction, QuantityExpr, SacrificeCost, TargetFilter, TypedFilter,
     };
+    use engine::types::card_type::CoreType;
     use engine::types::game_state::{GameState, WaitingFor};
     use engine::types::identifiers::{CardId, ObjectId};
+    use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+    use engine::types::phase::Phase;
     use engine::types::player::PlayerId;
     use engine::types::zones::Zone;
     use std::sync::Arc;
@@ -431,6 +454,64 @@ mod tests {
                     .any(|(k, _)| *k == "payoff_count_on_board"));
             }
             PolicyVerdict::Reject { .. } => panic!("unexpected Reject"),
+        }
+    }
+
+    /// The score of cracking a fetch in the own main phase, for a landfall deck whose seat
+    /// plays for `goal`. `payoff` is where its payoff is and what it costs; there are three
+    /// mana to spend.
+    fn crack(goal: Goal, payoff: Option<(Zone, u32)>) -> f64 {
+        let mut state = GameState::new_two_player(42);
+        state.phase = Phase::PreCombatMain;
+        state.turn_number = 5;
+        let fetch = add_fetch_to_battlefield(&mut state, "Fetchland", CardId(1));
+        for _ in 0..3 {
+            let mana = ManaUnit::new(ManaType::Green, ObjectId(0), false, Vec::new());
+            state.players[usize::from(AI.0)].mana_pool.add(mana);
+        }
+        if let Some((zone, generic)) = payoff {
+            let name = "Landfall Payoff".to_string();
+            let payoff = create_object(&mut state, CardId(2), AI, name, zone);
+            let payoff = state.objects.get_mut(&payoff).unwrap();
+            payoff.card_types.core_types.push(CoreType::Enchantment);
+            payoff.mana_cost = ManaCost::Cost {
+                shards: Vec::new(),
+                generic,
+            };
+        }
+        let candidate = activate_candidate(fetch, 0);
+        let decision = decision();
+        let (context, mut config) = context_with_features(landfall_features(0.9, true));
+        config.goal = goal;
+        let ctx = PolicyContext {
+            state: &state,
+            decision: &decision,
+            candidate: &candidate,
+            ai_player: AI,
+            config: &config,
+            context: &context,
+            cast_facts: None,
+            search_depth: crate::policies::context::SearchDepth::Root,
+        };
+        match LandfallTimingPolicy.verdict(&ctx) {
+            PolicyVerdict::Score { delta, .. } => delta,
+            PolicyVerdict::Reject { .. } => panic!("unexpected Reject"),
+        }
+    }
+
+    #[test]
+    fn who_wants_to_win_fast_only_holds_a_fetch_for_a_payoff_that_comes_this_turn() {
+        assert_eq!(crack(Goal::WinFast, None), 0.0);
+        assert_eq!(crack(Goal::WinFast, Some((Zone::Hand, 5))), 0.0);
+        assert_eq!(crack(Goal::WinFast, Some((Zone::Library, 3))), 0.0);
+        let held = crack(Goal::WinFast, Some((Zone::Hand, 3)));
+        assert_eq!(held, DELTA_NO_PAYOFF);
+        for payoff in [None, Some((Zone::Hand, 3)), Some((Zone::Hand, 5))] {
+            assert_eq!(crack(Goal::BeatOpponents, payoff), DELTA_NO_PAYOFF);
+        }
+        for goal in [Goal::BeatOpponents, Goal::WinFast] {
+            let with_payoff = crack(goal, Some((Zone::Battlefield, 3)));
+            assert_eq!(with_payoff, DELTA_WITH_PAYOFF);
         }
     }
 
