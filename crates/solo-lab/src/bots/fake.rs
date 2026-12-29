@@ -203,6 +203,7 @@ pub fn settings(games: u32) -> RunSettings {
             ..DeckList::default()
         },
         games,
+        plan: Default::default(),
     }
 }
 

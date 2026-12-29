@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::types::events::LossReason;
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
+use phase_ai::game_plan::PlanRule;
 use solo_bots::report::{
     CardDamage, CardFate, CardKind, Change, Clarity, DeckCards, Ending, Estimate, EventChange,
     Fate, GameRecord, LandDrop, RunSettings, StuckReason, TurnRecord, TurnSummary, WayToWin,
@@ -343,6 +344,7 @@ impl Run {
                 deck_name: "Made up".to_string(),
                 deck_list: DeckList::default(),
                 games: 5,
+                plan: Default::default(),
             },
             cards: DeckCards::default(),
             games,
@@ -502,4 +504,10 @@ fn what_changed_between_two_runs() {
         .ai_decks
         .push(PlayerDeckList::default());
     assert_eq!(change(&first, &second).opponents, Change::Different);
+
+    assert_eq!(change(&first, &second).plan, Change::Same);
+    second.settings.plan.rules.push(PlanRule::PlayEarly {
+        card: "Serra Angel".to_string(),
+    });
+    assert_eq!(change(&first, &second).plan, Change::Different);
 }

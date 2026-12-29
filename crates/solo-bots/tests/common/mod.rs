@@ -78,5 +78,6 @@ pub fn settings<const OPPONENTS: usize>(
             ..Default::default()
         },
         games: 5,
+        plan: Default::default(),
     }
 }

@@ -315,6 +315,7 @@ fn change(first: PlayedRun<'_>, second: PlayedRun<'_>) -> RunChange {
             (true, true) => EventChange::Other,
         },
         opponents: changed(opponents(first) == opponents(second)),
+        plan: changed(first.settings.plan == second.settings.plan),
     }
 }
 

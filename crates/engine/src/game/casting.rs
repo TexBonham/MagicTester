@@ -2386,11 +2386,7 @@ pub(in crate::game) fn priority_play_land_announcements(
 }
 
 /// Whether `player` holds priority and may play `object_id` as a land now.
-pub fn can_play_land_now(
-    state: &GameState,
-    player: PlayerId,
-    object_id: ObjectId,
-) -> bool {
+pub fn can_play_land_now(state: &GameState, player: PlayerId, object_id: ObjectId) -> bool {
     priority_principal_for_preflight(state).is_ok_and(|principal| {
         principal.semantic_holder() == player
             && priority_play_land_announcements(state, &principal)

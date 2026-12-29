@@ -26,6 +26,7 @@ pub mod draft_profile;
 pub mod duel_suite;
 pub mod eval;
 pub mod features;
+pub mod game_plan;
 pub mod harness_combo_table;
 pub mod harness_game;
 pub mod mana_colors;

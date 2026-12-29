@@ -1073,6 +1073,7 @@ fn three_real_games_are_played_kept_replayed_and_compared() {
             ..DeckList::default()
         },
         games,
+        plan: Default::default(),
     };
     // One after the other and side by side, the same games come out.
     let [alone, together] = [1, 3].map(|threads| {

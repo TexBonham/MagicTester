@@ -8,6 +8,7 @@ use engine::game::deck_loading::DeckList;
 use engine::types::events::LossReason;
 use engine::types::log::GameLogEntry;
 use engine::types::replay::ReplayLog;
+use phase_ai::game_plan::GamePlan;
 use serde::{Deserialize, Serialize};
 
 /// A game that isn't won in this turn of the tested deck's own turns counts as "no win".
@@ -26,6 +27,10 @@ pub struct RunSettings {
     /// the do-nothing seats, and the scheduled events.
     pub deck_list: DeckList,
     pub games: u32,
+    /// What the player told the bot about the deck. Runs from before there were plans
+    /// have none.
+    #[serde(default)]
+    pub plan: GamePlan,
 }
 
 /// Why a run can't start.
@@ -282,6 +287,8 @@ pub struct RunChange {
     pub commanders: Change,
     pub events: EventChange,
     pub opponents: Change,
+    #[serde(default)]
+    pub plan: Change,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,8 +301,9 @@ pub enum EventChange {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Change {
+    #[default]
     Same,
     Different,
 }

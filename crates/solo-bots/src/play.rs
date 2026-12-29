@@ -412,6 +412,7 @@ mod tests {
                 deck_name: "Made up".to_string(),
                 deck_list,
                 games: 1,
+                plan: Default::default(),
             };
             let configs = seat_configs(&header(&settings, 7));
             assert_eq!(configs.len(), 1 + opponents);
