@@ -12,12 +12,16 @@
 //!   answer, an X spell until X can be 1.
 //! * **What costs only the tap is used.** Each turn. An offer that brings something for
 //!   nothing is accepted, and a spell is cast for the part of it that does something.
+//! * **Abilities go by what they bring.** One that finds nothing isn't used, one that brings
+//!   a card comes before the others, and a weapon that adds a point of power for each mana
+//!   is picked up before the next spell.
 //! * **A choice counts by what it leaves.** A land that is there to use, a card in hand, a
 //!   target that isn't left out, a color that the lands don't make yet.
 //! * **The deck doesn't kill its own player.** Draws leave a few cards in the library, and
 //!   a permanent that takes more life each turn isn't fed when it takes too much.
 
 use engine::game::casting::effective_spell_cost;
+use engine::game::combat::get_valid_attacker_ids;
 use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
@@ -27,9 +31,9 @@ use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityDefinition, AbilityKind, ActivationRestriction, BasicLandType, ChoiceType,
-    ControllerRef, CostCategory, Effect, ObjectScope, QuantityExpr, QuantityRef, ResolvedAbility,
-    TargetFilter,
+    AbilityCost, AbilityDefinition, AbilityKind, ActivationRestriction, BasicLandType, ChoiceType,
+    ContinuousModification, ControllerRef, CostCategory, Effect, ObjectScope, QuantityExpr,
+    QuantityRef, ResolvedAbility, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -52,7 +56,7 @@ use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, Tacti
 use super::strategy_helpers::is_own_main_phase;
 use super::x_cast_gate::activated_x_manacost;
 use crate::ability_chain::collect_chain_effects;
-use crate::answers::{answer_targets, AnswerTargets};
+use crate::answers::{answer_targets, answer_targets_of_ability, AnswerTargets};
 use crate::cast_facts::{
     cast_facts_for_object, collect_definition_effects, effective_activated_ability,
     is_cast_family_action,
@@ -80,6 +84,8 @@ const FOR_NOTHING: f64 = 1.5;
 const POWER_TO_ATTACK_WITH: i32 = 3;
 /// What draws leave in the library, so that the deck lives through its next turns.
 pub(super) const CARDS_TO_KEEP: usize = 5;
+/// More than what the other policies see in a creature, less than [`MANA_MAKER_FIRST`].
+const HITS_HARDER: f64 = 3.0;
 /// How far above passing a spell stays at least, whatever its place among the others is.
 const STILL_WANTED: f64 = 0.5;
 /// How far below passing a move goes that has to wait for another.
@@ -195,6 +201,11 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
+    if !costs.contains(&CostCategory::PaysLoyalty)
+        && answer_targets_of_ability(state, player, source, &ability) == AnswerTargets::Missing
+    {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
+    }
     if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
         let life = state.players[usize::from(player.0)].life;
         if costs_too_much_life(price, life) {
@@ -225,6 +236,28 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
                 PolicyReason::new("win_fast_costs_only_the_tap"),
             );
         }
+    }
+    if hits_harder(state, player, object, &ability) {
+        return PolicyVerdict::strong(
+            HITS_HARDER,
+            PolicyReason::new("win_fast_hits_harder_this_turn"),
+        );
+    }
+    let gives_up_another = costs.iter().any(|cost| match cost {
+        CostCategory::SacrificesPermanent => !ability
+            .cost
+            .as_ref()
+            .is_some_and(AbilityCost::sacrifices_only_source),
+        CostCategory::Discards | CostCategory::ExilesCards | CostCategory::ReturnsToHand => true,
+        _ => false,
+    });
+    if costs.contains(&CostCategory::ManaOnly)
+        && !gives_up_another
+        && collect_chain_effects(&ability)
+            .into_iter()
+            .any(|effect| brings_a_card(ctx, effect))
+    {
+        return PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_a_card"));
     }
     na()
 }
@@ -593,13 +626,24 @@ pub(crate) fn put_in_order(
             features.landfall.payoff_names.contains(&spell.name)
         }))
     };
+    let arms_an_attacker = |action: &GameAction| {
+        let GameAction::ActivateAbility { source_id, .. } = action else {
+            return false;
+        };
+        state.objects.get(source_id).is_some_and(|source| {
+            effective_activated_ability(state, action)
+                .is_some_and(|ability| hits_harder(state, player, source, &ability))
+        })
+    };
     if wants(scored, &is_free) {
         hold_back(scored, pass, |action| {
             costs_mana(action) || (is_cast_family_action(action) && !is_a_payoff(action))
         });
     }
     if wants(scored, &is_cast_family_action) {
-        hold_back(scored, pass, costs_mana);
+        hold_back(scored, pass, |action| {
+            costs_mana(action) && !arms_an_attacker(action)
+        });
     }
     // What costs X takes all the mana there is.
     let costs_x = |action: &GameAction| {
@@ -701,6 +745,13 @@ pub(super) fn has_a_part_worth_casting(ctx: &PolicyContext<'_>) -> bool {
         .any(|effect| brings_something(ctx, effect))
 }
 
+/// Whether the effect leaves the bot with one more card, in hand or in play. That is worth
+/// more mana than a token or a counter.
+fn brings_a_card(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
+    matches!(effect, Effect::Draw { .. } | Effect::SearchLibrary { .. })
+        && untargeted_effect_confirms_ai_payoff(ctx, effect)
+}
+
 /// Whether the effect asks for a card or a permanent of the bot.
 fn takes_a_card(effect: &Effect) -> bool {
     match effect {
@@ -712,6 +763,57 @@ fn takes_a_card(effect: &Effect) -> bool {
             )
         }),
         _ => false,
+    }
+}
+
+/// Whether the ability puts an Equipment on a creature for the coming combat that nobody
+/// attacks with yet, and adds a point of power for each mana. A creature for that mana
+/// doesn't do more, and attacks a turn later.
+fn hits_harder(
+    state: &GameState,
+    player: PlayerId,
+    source: &GameObject,
+    ability: &AbilityDefinition,
+) -> bool {
+    let is_equip = matches!(*ability.effect, Effect::Attach { .. })
+        && source
+            .card_types
+            .subtypes
+            .iter()
+            .any(|kind| kind == "Equipment");
+    if !is_equip || state.active_player != player || state.phase != Phase::PreCombatMain {
+        return false;
+    }
+    let attackers = get_valid_attacker_ids(state);
+    let host = source
+        .attached_to
+        .as_ref()
+        .and_then(|host| host.as_object());
+    if attackers.is_empty() || host.is_some_and(|host| attackers.contains(&host)) {
+        return false;
+    }
+    let mana = ability.cost.as_ref().map_or(0, mana_in);
+    let power: i32 = source
+        .static_definitions
+        .as_slice()
+        .iter()
+        .flat_map(|gives| &gives.modifications)
+        .map(|modification| match modification {
+            ContinuousModification::AddPower { value } => *value,
+            ContinuousModification::AddDynamicPower { value } => {
+                resolve_quantity(state, value, player, source.id)
+            }
+            _ => 0,
+        })
+        .sum();
+    power > 0 && power >= mana
+}
+
+fn mana_in(cost: &AbilityCost) -> i32 {
+    match cost {
+        AbilityCost::Mana { cost } => cost.mana_value() as i32,
+        AbilityCost::Composite { costs } => costs.iter().map(mana_in).sum(),
+        _ => 0,
     }
 }
 

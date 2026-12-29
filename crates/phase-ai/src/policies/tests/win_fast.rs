@@ -207,6 +207,64 @@ fn mana_waits_for_the_card_that_is_yet_to_be_drawn() {
     assert!(chance < NEARLY_NEVER, "{chance}");
 }
 
+#[test]
+fn an_ability_that_brings_a_card_comes_before_one_that_finds_nothing() {
+    for (useful, expected) in [(true, 1.0), (false, 0.0)] {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        let pointless = scenario
+            .add_artifact_from_oracle(
+                P0,
+                "Ward Breaker",
+                "{2}: Permanents your opponents control lose hexproof until end of turn.",
+            )
+            .id();
+        let useful = useful.then(|| {
+            scenario
+                .add_artifact_from_oracle(
+                    P0,
+                    "Old Atlas",
+                    "{2}, {T}, Sacrifice this artifact: Search your library for a land card, \
+                     put it into your hand, then shuffle.",
+                )
+                .id()
+        });
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(pointless)), "reach guard");
+        let pointless = chance(runner.state(), activates(pointless));
+        assert!(pointless < NEARLY_NEVER, "{pointless}");
+        let useful = useful.map_or(0.0, |useful| chance(runner.state(), activates(useful)));
+        assert!((useful - expected).abs() < NEARLY_NEVER, "{useful}");
+    }
+}
+
+/// Three more power this turn is worth more than a creature that attacks in the next.
+#[test]
+fn a_strong_weapon_is_picked_up_before_the_next_spell() {
+    for (bonus, armed) in [(3, true), (1, false)] {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        scenario.add_creature(P0, "Made-up Recruit", 2, 2);
+        let sword = scenario
+            .add_artifact_from_oracle(
+                P0,
+                "Long Sword",
+                &format!("Equipped creature gets +{bonus}/+{bonus}.\nEquip {{2}}"),
+            )
+            .with_subtypes(vec!["Equipment"])
+            .id();
+        let bear = creature(&mut scenario, "Bear", 2);
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(sword)), "reach guard");
+        let first = chance(runner.state(), |action| {
+            if armed {
+                activates(sword)(action)
+            } else {
+                casts(bear)(action)
+            }
+        });
+        assert!(first > NEARLY_ALWAYS, "+{bonus}: {first}");
+    }
+}
+
 /// Its own spell is on the stack: what the ability brings can wait until that resolves, and
 /// then another spell may need the mana.
 #[test]
