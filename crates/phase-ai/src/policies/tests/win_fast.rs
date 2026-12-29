@@ -1405,6 +1405,47 @@ fn a_move_that_sets_off_the_last_draws_is_not_made() {
     }
 }
 
+/// A fetch land finds its land, and what may be put into play is, so both set off the draw.
+#[test]
+fn a_land_that_comes_by_the_way_sets_off_the_last_draws_as_well() {
+    let reader = "Whenever a land you control enters, draw two cards.";
+    for (library, expected) in [(6, false), (30, true)] {
+        let mut scenario = small_library(library);
+        scenario.add_enchantment_from_oracle(P0, "Old Reader", reader);
+        scenario.add_land_to_library_top(P0, "Forest").as_basic();
+        let fetch = scenario
+            .add_land_from_oracle(
+                P0,
+                "Wilds",
+                "{T}, Sacrifice this land: Search your library for a basic land card, put it \
+                 onto the battlefield, then shuffle.",
+            )
+            .id();
+        let runner = begin(scenario, 10);
+        assert!(offers(runner.state(), activates(fetch)), "reach guard");
+        let fetched = chance(runner.state(), activates(fetch));
+        assert_eq!(fetched > NEARLY_ALWAYS, expected, "{library}: {fetched}");
+
+        let mut scenario = small_library(library);
+        scenario.add_enchantment_from_oracle(P0, "Old Reader", reader);
+        scenario.add_enchantment_from_oracle(
+            P0,
+            "Open Doors",
+            "Whenever you cast a creature spell, you may put a land card from your hand onto \
+             the battlefield.",
+        );
+        scenario.add_land_to_hand(P0, "Forest").as_basic();
+        let guest = creature(&mut scenario, "Made-up Guest", 3);
+        let mut runner = begin(scenario, 10);
+        // The land of the turn is played already.
+        let state = runner.state_mut();
+        state.lands_played_this_turn = state.max_lands_per_turn;
+        assert!(offers(runner.state(), casts(guest)), "reach guard");
+        let cast = chance(runner.state(), casts(guest));
+        assert_eq!(cast > NEARLY_ALWAYS, expected, "{library}: {cast}");
+    }
+}
+
 #[test]
 fn an_optional_draw_is_declined_when_the_library_is_nearly_empty() {
     for (library, expected) in [(30, true), (FIVE, false)] {

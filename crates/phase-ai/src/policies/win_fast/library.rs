@@ -1,5 +1,6 @@
 //! What draws and mills leave in the own library.
 
+use engine::ai_support::legal_actions;
 use engine::game::game_object::GameObject;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
@@ -99,13 +100,45 @@ fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> b
     let is_out = |state: &GameState| state.players[usize::from(player.0)].is_eliminated;
     let runs_dry =
         |after: &GameState| library(after) < CARDS_TO_KEEP && library(after) < library(state);
-    play_out(state, player, action, |after| {
-        is_out(after) || library(after) == 0
-    })
-    .is_some_and(|after| match after.waiting_for {
-        WaitingFor::GameOver { winner } => winner != Some(player),
-        _ => is_out(&after) || runs_dry(&after),
-    })
+    let answer = |now: &GameState| answer_of_the_bot(now, player);
+    let is_enough = |now: &GameState| is_out(now) || library(now) == 0;
+    match play_out(state, player, action, answer, is_enough) {
+        Some(after) => match after.waiting_for {
+            WaitingFor::GameOver { winner } => winner != Some(player),
+            _ => is_out(&after) || runs_dry(&after),
+        },
+        // Nobody knows, and there is little left to lose.
+        None => library(state) <= 2 * CARDS_TO_KEEP,
+    }
+}
+
+/// What the bot will answer when it is asked in earnest: it finds what it searches for, and it
+/// accepts an offer that takes no card from the library by itself.
+fn answer_of_the_bot(state: &GameState, player: PlayerId) -> Option<GameAction> {
+    if state.waiting_for.acting_player() != Some(player) {
+        return None;
+    }
+    match state.waiting_for {
+        WaitingFor::SearchChoice { .. } => {
+            legal_actions(state)
+                .into_iter()
+                .max_by_key(|action| match action {
+                    GameAction::SelectCards { cards } => cards.len(),
+                    _ => 0,
+                })
+        }
+        WaitingFor::OptionalEffectChoice { .. } => {
+            let takes_cards = state
+                .active_optional_effect_frame()
+                .is_some_and(|frame| cards_taken_by(state, player, &frame.ability) > 0);
+            let accepts = GameAction::DecideOptionalEffect { accept: true };
+            let is_accepted = !takes_cards && legal_actions(state).contains(&accepts);
+            Some(GameAction::DecideOptionalEffect {
+                accept: is_accepted,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The kind and number of counters that `effect` puts on the permanent it comes from.
