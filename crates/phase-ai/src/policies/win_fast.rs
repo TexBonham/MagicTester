@@ -9,7 +9,8 @@
 //!   game is young. An ability gets what no spell can use
 //!   ([`put_in_order`]).
 //! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
-//!   answer, an X spell until X can be 1.
+//!   answer, an X spell until X can be 1, a bonus until an attacker gets it. Mana that a
+//!   creature grows with isn't poured into an X, and no creature is sacrificed for mana.
 //! * **What costs only the tap is used.** Each turn. An offer that brings something for
 //!   nothing is accepted, and a spell is cast for the part of it that does something.
 //! * **Abilities go by what they bring.** One that finds nothing isn't used, one that brings
@@ -20,20 +21,25 @@
 //! * **The deck doesn't kill its own player.** Draws leave a few cards in the library, and
 //!   a permanent that takes more life each turn isn't fed when it takes too much.
 
-use engine::game::casting::effective_spell_cost;
+use std::sync::Arc;
+
+use engine::game::casting::{effective_spell_cost, spell_cost_is_payable_from_pool};
 use engine::game::combat::get_valid_attacker_ids;
 use engine::game::engine::apply_as_current_for_simulation;
+use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
-use engine::game::mana_payment::compute_hand_color_demand;
+use engine::game::mana_payment::{can_pay, compute_hand_color_demand};
 use engine::game::mana_sources::unused_mana;
+use engine::game::max_x_value;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityKind, ActivationRestriction, BasicLandType, ChoiceType,
-    ContinuousModification, ControllerRef, CostCategory, Effect, ObjectScope, QuantityExpr,
-    QuantityRef, ResolvedAbility, TargetFilter,
+    quantity_expr_target_slot_filter, AbilityCost, AbilityDefinition, AbilityKind,
+    ActivationRestriction, BasicLandType, ChoiceType, ContinuousModification, ControllerRef,
+    CostCategory, Duration, Effect, FilterProp, ObjectScope, PtValue, QuantityExpr, QuantityRef,
+    ResolvedAbility, TargetFilter, TypedFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -41,7 +47,7 @@ use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaColor, ManaType};
+use engine::types::mana::{ManaColor, ManaCost, ManaType, StepEndManaAction};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::triggers::TriggerMode;
@@ -53,13 +59,14 @@ use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
 use super::land_animation::colors_produced_by_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use super::self_protection_classify::opponents_threaten;
 use super::strategy_helpers::is_own_main_phase;
 use super::x_cast_gate::activated_x_manacost;
 use crate::ability_chain::collect_chain_effects;
-use crate::answers::{answer_targets, answer_targets_of_ability, AnswerTargets};
+use crate::answers::{answer_targets, answer_targets_of_ability, takes_no_target, AnswerTargets};
 use crate::cast_facts::{
-    cast_facts_for_object, collect_definition_effects, effective_activated_ability,
-    is_cast_family_action,
+    cast_facts_for_object, collect_definition_effects, collect_definitions,
+    effective_activated_ability, is_cast_family_action,
 };
 use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
@@ -84,7 +91,8 @@ const FOR_NOTHING: f64 = 1.5;
 const POWER_TO_ATTACK_WITH: i32 = 3;
 /// What draws leave in the library, so that the deck lives through its next turns.
 pub(super) const CARDS_TO_KEEP: usize = 5;
-/// More than what the other policies see in a creature, less than [`MANA_MAKER_FIRST`].
+/// More than what the other policies see in a creature, less than a mana maker in the first
+/// turns gets.
 const HITS_HARDER: f64 = 3.0;
 /// How far above passing a spell stays at least, whatever its place among the others is.
 const STILL_WANTED: f64 = 0.5;
@@ -165,13 +173,29 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     if answer_targets(state, player, spell) == AnswerTargets::Missing {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
-    if object.mana_cost.has_x() && !can_cast_from_hand(state, player, spell) {
+    if object.mana_cost.has_x() && x_would_be_zero(state, player, spell) {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_x_would_be_zero"));
     }
     if would_only_be_evoked(ctx, object) {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_only_to_be_sacrificed"));
     }
-    if waits_for_a_better_moment(state, player)
+    if costs_a_permanent(state, player, spell) {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_costs_a_permanent"));
+    }
+    if object.modal.is_none() {
+        let facts = cast_facts_for_object(object);
+        let steps: Vec<_> = facts
+            .primary_effects
+            .iter()
+            .copied()
+            .flat_map(collect_definitions)
+            .collect();
+        if is_a_bonus_for_nobody(state, player, object, &steps) {
+            return PolicyVerdict::reject(PolicyReason::new("win_fast_bonus_for_nobody"));
+        }
+    }
+    let pool_pays = || spell_cost_is_payable_from_pool(state, player, spell);
+    if waits_for_a_better_moment(state, player, pool_pays)
         && !object.abilities.iter().any(ability_interacts_with_stack)
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
@@ -193,7 +217,9 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     };
     let costs = ability.cost_categories();
     if costs.contains(&CostCategory::ManaOnly)
-        && waits_for_a_better_moment(state, player)
+        && waits_for_a_better_moment(state, player, || {
+            is_paid_by_the_pool(state, player, &ability)
+        })
         && !ability_interacts_with_stack(&ability)
         && !ability
             .activation_restrictions
@@ -206,6 +232,22 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
+    let effects = collect_chain_effects(&ability);
+    if finds_no_card(state, player, source, &effects)
+        && !effects.iter().any(|effect| brings_something(ctx, effect))
+    {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_finds_no_card"));
+    }
+    if is_a_bonus_for_nobody(state, player, object, &collect_definitions(&ability)) {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_bonus_for_nobody"));
+    }
+    let costs_x = ability
+        .cost
+        .as_ref()
+        .is_some_and(|cost| activated_x_manacost(cost).is_some());
+    if costs_x && grows_with_the_mana_that_stays(state, player) {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_keeps_the_mana"));
+    }
     if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
         let life = state.players[usize::from(player.0)].life;
         if costs_too_much_life(price, life) {
@@ -216,7 +258,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
             );
         }
     }
-    let taken = cards_taken(state, player, source, &collect_chain_effects(&ability));
+    let taken = cards_taken(state, player, source, &effects);
     if let Some(refused) = empties_the_library(state, player, taken) {
         return refused;
     }
@@ -227,10 +269,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
                 PolicyReason::new("win_fast_attacks_first"),
             );
         }
-        if collect_chain_effects(&ability)
-            .into_iter()
-            .any(|effect| brings_something(ctx, effect))
-        {
+        if effects.iter().any(|effect| brings_something(ctx, effect)) {
             return PolicyVerdict::preference(
                 FOR_NOTHING,
                 PolicyReason::new("win_fast_costs_only_the_tap"),
@@ -248,14 +287,13 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
             .cost
             .as_ref()
             .is_some_and(AbilityCost::sacrifices_only_source),
-        CostCategory::Discards | CostCategory::ExilesCards | CostCategory::ReturnsToHand => true,
+        CostCategory::ReturnsToHand => !ability.cost.as_ref().is_some_and(returns_only_the_source),
+        CostCategory::Discards | CostCategory::ExilesCards => true,
         _ => false,
     });
     if costs.contains(&CostCategory::ManaOnly)
         && !gives_up_another
-        && collect_chain_effects(&ability)
-            .into_iter()
-            .any(|effect| brings_a_card(ctx, effect))
+        && effects.iter().any(|effect| brings_a_card(ctx, effect))
     {
         return PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_a_card"));
     }
@@ -543,8 +581,13 @@ fn would_only_be_evoked(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
 
 /// A moment of the own turn at which spending mana gains nothing over the main phase with an
 /// empty stack: the bot has not seen its card yet, or what it has done has yet to resolve.
-/// Floating mana can't wait, and neither can an answer to what an opponent does.
-fn waits_for_a_better_moment(state: &GameState, player: PlayerId) -> bool {
+/// Floating mana can't wait, if the pool alone pays, and neither can an answer to what an
+/// opponent does.
+fn waits_for_a_better_moment(
+    state: &GameState,
+    player: PlayerId,
+    pool_pays: impl FnOnce() -> bool,
+) -> bool {
     let only_the_own_things = state.stack.iter().all(|entry| entry.controller == player);
     let is_too_early = match state.phase {
         Phase::Upkeep | Phase::Draw => true,
@@ -554,7 +597,127 @@ fn waits_for_a_better_moment(state: &GameState, player: PlayerId) -> bool {
     state.active_player == player
         && only_the_own_things
         && is_too_early
-        && !loses_floating_mana(state, player)
+        && !(loses_floating_mana(state, player) && pool_pays())
+}
+
+/// Whether the mana that is in the pool is enough for the ability.
+fn is_paid_by_the_pool(state: &GameState, player: PlayerId, ability: &AbilityDefinition) -> bool {
+    fn mana(cost: &AbilityCost) -> Option<&ManaCost> {
+        match cost {
+            AbilityCost::Mana { cost } => Some(cost),
+            AbilityCost::Composite { costs } => costs.iter().find_map(mana),
+            _ => None,
+        }
+    }
+    let pool = &state.players[usize::from(player.0)].mana_pool;
+    ability
+        .cost
+        .as_ref()
+        .and_then(mana)
+        .is_some_and(|cost| !cost.has_x() && can_pay(pool, cost))
+}
+
+/// Whether a creature of the bot grows with mana that stays in the pool as it is. An X takes
+/// it all, turn after turn.
+fn grows_with_the_mana_that_stays(state: &GameState, player: PlayerId) -> bool {
+    let stays =
+        |mana: ManaType| unspent_mana_stays(state, player, mana) == Some(StepEndManaAction::Retain);
+    let counts_it = |quantity: &QuantityRef| match quantity {
+        QuantityRef::UnspentMana { color: Some(color) } => stays(ManaType::from(*color)),
+        QuantityRef::UnspentMana { color: None } => ManaType::ALL.into_iter().any(stays),
+        _ => false,
+    };
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| object.controller == player)
+        .flat_map(|object| object.static_definitions.as_slice())
+        .flat_map(|gives| &gives.modifications)
+        .any(|modification| {
+            matches!(modification, ContinuousModification::AddDynamicPower { value }
+                if value.any_ref(&mut |quantity| counts_it(quantity)))
+        })
+}
+
+/// With an X of 0 a spell does next to nothing. What the spell costs now counts, with a
+/// commander's tax.
+fn x_would_be_zero(state: &GameState, player: PlayerId, spell: ObjectId) -> bool {
+    !can_cast_from_hand(state, player, spell)
+        || effective_spell_cost(state, player, spell)
+            .is_some_and(|cost| cost.has_x() && max_x_value(state, player, &cost, Some(spell)) == 0)
+}
+
+/// Whether the spell can only be paid for by sacrificing another permanent for its mana. A
+/// token may go.
+fn costs_a_permanent(state: &GameState, player: PlayerId, spell: ObjectId) -> bool {
+    without_altars(state, player).is_some_and(|state| !can_cast_from_hand(&state, player, spell))
+}
+
+/// The game with abilities like "Sacrifice a creature: Add {G}{G}" only taking tokens; `None`
+/// if the bot has none.
+pub(super) fn without_altars(state: &GameState, player: PlayerId) -> Option<GameState> {
+    let gives_up_another = |ability: &AbilityDefinition| {
+        matches!(*ability.effect, Effect::Mana { .. })
+            && ability.cost.as_ref().is_some_and(|cost| {
+                cost.categories()
+                    .contains(&CostCategory::SacrificesPermanent)
+                    && !cost.sacrifices_only_source()
+            })
+    };
+    let altars: Vec<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            state.objects.get(id).is_some_and(|object| {
+                object.controller == player && object.abilities.iter().any(gives_up_another)
+            })
+        })
+        .collect();
+    if altars.is_empty() {
+        return None;
+    }
+    let mut without = state.clone();
+    for altar in altars {
+        if let Some(object) = without.objects.get_mut(&altar) {
+            for ability in Arc::make_mut(&mut object.abilities) {
+                if gives_up_another(ability) {
+                    ability.cost.iter_mut().for_each(asks_for_a_token);
+                }
+            }
+        }
+    }
+    Some(without)
+}
+
+fn asks_for_a_token(cost: &mut AbilityCost) {
+    match cost {
+        AbilityCost::Sacrifice(sacrifice) if sacrifice.target != TargetFilter::SelfRef => {
+            let token = TypedFilter {
+                properties: vec![FilterProp::Token],
+                ..TypedFilter::default()
+            };
+            sacrifice.target = TargetFilter::And {
+                filters: vec![sacrifice.target.clone(), TargetFilter::Typed(token)],
+            };
+        }
+        AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
+            costs.iter_mut().for_each(asks_for_a_token);
+        }
+        _ => {}
+    }
+}
+
+/// "Return this land to its owner's hand": it isn't lost, and it can be played again.
+fn returns_only_the_source(cost: &AbilityCost) -> bool {
+    match cost {
+        AbilityCost::ReturnToHand { filter, .. } => *filter == Some(TargetFilter::SelfRef),
+        AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
+            costs.iter().all(returns_only_the_source)
+        }
+        _ => true,
+    }
 }
 
 /// Whether mana in the pool is lost with this step.
@@ -710,16 +873,55 @@ fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
                 destination: Zone::Battlefield,
                 enters_under,
                 ..
-            } => enters_under
-                .as_ref()
-                .is_none_or(|who| *who == ControllerRef::You),
+            } => {
+                let source = ctx.source_object().map_or(ObjectId(0), |object| object.id);
+                enters_under
+                    .as_ref()
+                    .is_none_or(|who| *who == ControllerRef::You)
+                    && !moves_no_card(ctx.state, ctx.ai_player, source, effect)
+            }
             _ => false,
         }
 }
 
+/// Whether one of the effects would move a card from a hand or a graveyard, and there is none
+/// that it means.
+fn finds_no_card(
+    state: &GameState,
+    player: PlayerId,
+    source: ObjectId,
+    effects: &[&Effect],
+) -> bool {
+    effects
+        .iter()
+        .any(|effect| moves_no_card(state, player, source, effect))
+}
+
+fn moves_no_card(state: &GameState, player: PlayerId, source: ObjectId, effect: &Effect) -> bool {
+    let Effect::ChangeZone { origin, target, .. } = effect else {
+        return false;
+    };
+    let context = FilterContext::from_source_with_controller(source, player);
+    let is_meant = |card: &ObjectId| matches_target_filter(state, *card, target, &context);
+    if target.is_context_ref() {
+        return false;
+    }
+    match origin.or_else(|| target.extract_in_zone()) {
+        Some(Zone::Hand) => !state.players[usize::from(player.0)]
+            .hand
+            .iter()
+            .any(is_meant),
+        Some(Zone::Graveyard) => !state
+            .players
+            .iter()
+            .any(|seat| state.graveyard_of(seat.id).iter().any(is_meant)),
+        _ => false,
+    }
+}
+
 /// Whether the spell has a part that brings the bot something, so that it is worth casting
-/// when another part finds nothing: one of the modes to choose from, or an instruction of
-/// what happens when the permanent enters.
+/// when another part finds nothing: one of the modes to choose from, an instruction of what
+/// happens when the permanent enters, or what comes with harm to "up to one target".
 pub(super) fn has_a_part_worth_casting(ctx: &PolicyContext<'_>) -> bool {
     if !is_cast_family_action(&ctx.candidate.action) {
         return false;
@@ -727,6 +929,16 @@ pub(super) fn has_a_part_worth_casting(ctx: &PolicyContext<'_>) -> bool {
     let Some(facts) = ctx.cast_facts() else {
         return false;
     };
+    let can_leave_out_the_harm = facts
+        .primary_effects
+        .iter()
+        .copied()
+        .flat_map(collect_definitions)
+        .any(is_harm_that_can_be_left_out)
+        && answer_targets(ctx.state, ctx.ai_player, facts.object.id) == AnswerTargets::NotAnAnswer;
+    if facts.object.modal.is_none() && can_leave_out_the_harm {
+        return true;
+    }
     let modes = facts
         .object
         .modal
@@ -815,6 +1027,140 @@ fn mana_in(cost: &AbilityCost) -> i32 {
         AbilityCost::Composite { costs } => costs.iter().map(mana_in).sum(),
         _ => 0,
     }
+}
+
+/// Whether all that `steps` do is a bonus until the end of the turn that no attacker of this
+/// turn gets, or that adds nothing. Against a threat it can be of use, so then it isn't.
+fn is_a_bonus_for_nobody(
+    state: &GameState,
+    player: PlayerId,
+    source: &GameObject,
+    steps: &[&AbilityDefinition],
+) -> bool {
+    let bonuses: Option<Vec<_>> = steps
+        .iter()
+        .filter(|step| !is_harm_that_can_be_left_out(step))
+        .map(|step| bonuses_of_the_turn(step))
+        .collect();
+    let Some(bonuses) = bonuses.filter(|bonuses| !bonuses.is_empty()) else {
+        return false;
+    };
+    if opponents_threaten(state, player) {
+        return false;
+    }
+    let attackers = attackers_of_the_turn(state, player);
+    let context = FilterContext::from_source_with_controller(source.id, player);
+    let has_blockers = state.battlefield.iter().any(|id| {
+        state.objects.get(id).is_some_and(|object| {
+            object.controller != player
+                && object.card_types.core_types.contains(&CoreType::Creature)
+        })
+    });
+    let adds = |amount: &QuantityExpr| {
+        amount.contains_x()
+            || quantity_expr_target_slot_filter(amount).is_some()
+            || resolve_quantity(state, amount, player, source.id) > 0
+    };
+    !bonuses.into_iter().flatten().any(|(filter, bonus)| {
+        let is_one = match bonus {
+            Bonus::Power(PtValue::Fixed(power)) => *power > 0,
+            Bonus::Power(PtValue::Variable(_)) => true,
+            Bonus::Power(PtValue::Quantity(power)) => adds(power),
+            Bonus::Modification(ContinuousModification::AddPower { value }) => *value > 0,
+            Bonus::Modification(ContinuousModification::AddDynamicPower { value }) => adds(value),
+            Bonus::Modification(ContinuousModification::AddKeyword { keyword }) => {
+                has_blockers || deals_more_damage(keyword)
+            }
+            Bonus::Modification(_) => false,
+        };
+        is_one
+            && attackers.iter().any(|&attacker| {
+                filter.is_context_ref() || matches_target_filter(state, attacker, filter, &context)
+            })
+    })
+}
+
+/// "Then it fights up to one target creature you don't control."
+fn is_harm_that_can_be_left_out(step: &AbilityDefinition) -> bool {
+    takes_no_target(step) && effect_polarity(&step.effect) == EffectPolarity::Harmful
+}
+
+/// One thing that a creature gets until the end of the turn.
+enum Bonus<'a> {
+    Power(&'a PtValue),
+    Modification(&'a ContinuousModification),
+}
+
+/// What the instruction gives until the end of the turn, and to which creatures. `None` if it
+/// does anything else. Haste is something else: it makes one more attacker.
+fn bonuses_of_the_turn(step: &AbilityDefinition) -> Option<Vec<(&TargetFilter, Bonus<'_>)>> {
+    let ends = |duration: Option<&Duration>| duration == Some(&Duration::UntilEndOfTurn);
+    match &*step.effect {
+        Effect::Pump { power, target, .. } | Effect::PumpAll { power, target, .. } => {
+            ends(step.duration.as_ref()).then(|| vec![(target, Bonus::Power(power))])
+        }
+        Effect::GenericEffect {
+            static_abilities,
+            duration,
+            target,
+            ..
+        } if ends(duration.as_ref().or(step.duration.as_ref())) => static_abilities
+            .iter()
+            .flat_map(|gives| {
+                gives
+                    .modifications
+                    .iter()
+                    .map(|modification| (target.as_ref().or(gives.affected.as_ref()), modification))
+            })
+            .map(|(filter, modification)| {
+                let is_a_bonus = match modification {
+                    ContinuousModification::AddKeyword { keyword } => *keyword != Keyword::Haste,
+                    ContinuousModification::AddPower { .. }
+                    | ContinuousModification::AddToughness { .. }
+                    | ContinuousModification::AddDynamicPower { .. }
+                    | ContinuousModification::AddDynamicToughness { .. } => true,
+                    _ => false,
+                };
+                filter
+                    .filter(|_| is_a_bonus)
+                    .map(|filter| (filter, Bonus::Modification(modification)))
+            })
+            .collect::<Option<Vec<_>>>()
+            .filter(|bonuses| !bonuses.is_empty()),
+        _ => None,
+    }
+}
+
+/// The creatures of the bot that attack this turn, or still can.
+fn attackers_of_the_turn(state: &GameState, player: PlayerId) -> Vec<ObjectId> {
+    let attackers = match state.phase {
+        _ if state.active_player != player => Vec::new(),
+        Phase::Upkeep | Phase::Draw | Phase::PreCombatMain | Phase::BeginCombat => {
+            get_valid_attacker_ids(state)
+        }
+        Phase::DeclareAttackers | Phase::DeclareBlockers => state
+            .combat
+            .iter()
+            .flat_map(|combat| &combat.attackers)
+            .map(|attacker| attacker.object_id)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let is_own = |id: &ObjectId| {
+        state
+            .objects
+            .get(id)
+            .is_some_and(|attacker| attacker.controller == player)
+    };
+    attackers.into_iter().filter(is_own).collect()
+}
+
+/// Also against an opponent who never blocks.
+fn deals_more_damage(keyword: &Keyword) -> bool {
+    matches!(
+        keyword,
+        Keyword::DoubleStrike | Keyword::Infect | Keyword::Toxic(_) | Keyword::Poisonous(_)
+    )
 }
 
 /// Whether the permanent is a creature that is better used in the coming combat.
@@ -943,9 +1289,29 @@ fn cards_taken(state: &GameState, player: PlayerId, source: ObjectId, effects: &
         .filter_map(|(at, effect)| Some((at, own_cards_moved(effect)?)))
         .map(|(at, count)| {
             let added = added_to_the_count(state, player, source, &effects[..at], count);
-            resolve_quantity(state, count, player, source) + added
+            let cards = resolve_quantity(state, count, player, source) + added;
+            if quantity_expr_target_slot_filter(count).is_some() {
+                // The target is yet to be chosen: at most the strongest creature.
+                cards.max(greatest_power(state, player))
+            } else if count.contains_x() {
+                // So is X, and with 0 nobody casts it.
+                cards.max(1)
+            } else {
+                cards
+            }
         })
         .fold(0, |total, cards| total + cards.max(0) as u32)
+}
+
+fn greatest_power(state: &GameState, player: PlayerId) -> i32 {
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|object| object.controller == player)
+        .filter_map(|object| object.power(Reader::Outside))
+        .max()
+        .unwrap_or(0)
 }
 
 /// What the instructions `before` it add to a count: "put a counter on it, then draw a card
@@ -987,9 +1353,10 @@ pub(super) fn cards_taken_by(
 /// How many cards `effect` takes from the top of the own library, if any.
 fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
     match effect {
+        // "Target player draws" as well: the bot aims at itself.
         Effect::Draw {
             count,
-            target: TargetFilter::Controller,
+            target: TargetFilter::Controller | TargetFilter::Player,
         }
         | Effect::Mill {
             count,

@@ -24,6 +24,7 @@
 //! Krasis), and counters-X (Reinforce X, Helix Pinnacle) all share this shape
 //! and all want a non-zero X when affordable.
 
+use engine::game::max_x_value;
 use engine::types::ability::ResolvedAbility;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{GameState, WaitingFor};
@@ -37,7 +38,7 @@ use super::context::PolicyContext;
 use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, STRONG_MAX,
 };
-use super::win_fast::{cards_taken_by, CARDS_TO_KEEP};
+use super::win_fast::{cards_taken_by, without_altars, CARDS_TO_KEEP};
 use super::x_reference::{effect_references_x, spell_object_references_x};
 
 /// What each X short of the best costs a seat that plays to win fast.
@@ -66,6 +67,7 @@ impl XValuePolicy {
         }
 
         if ctx.config.goal == Goal::WinFast {
+            let max = most_without_a_sacrifice(ctx, max);
             return short_of_the_best_x(ctx, ability, max, candidate_x);
         }
 
@@ -75,6 +77,17 @@ impl XValuePolicy {
         // non-zero candidate elevated above the X=0 baseline.
         candidate_x as f64 / max as f64
     }
+}
+
+/// The highest X for which no permanent is sacrificed for mana, unless it is a token.
+fn most_without_a_sacrifice(ctx: &PolicyContext<'_>, max: u32) -> u32 {
+    let WaitingFor::ChooseXValue { pending_cast, .. } = &ctx.decision.waiting_for else {
+        return max;
+    };
+    without_altars(ctx.state, ctx.ai_player).map_or(max, |state| {
+        let (cost, id) = (&pending_cast.cost, pending_cast.object_id);
+        max.min(max_x_value(&state, ctx.ai_player, cost, Some(id)))
+    })
 }
 
 /// For a seat that plays to win fast: the highest X that leaves enough of the library, and

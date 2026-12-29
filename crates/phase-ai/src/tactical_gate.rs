@@ -61,9 +61,10 @@ use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 use std::ops::ControlFlow;
 
+use crate::answers::{answer_targets, AnswerTargets};
 use crate::cast_facts::{collect_definition_effects_with, CastCostMode, ModeWalk};
 use crate::combat_ai::is_lethal_attack_available;
-use crate::config::AiConfig;
+use crate::config::{AiConfig, Goal};
 use crate::context::AiContext;
 use crate::planner::PreparedCandidate;
 use crate::policies::context::{
@@ -323,6 +324,14 @@ fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> G
     }
 }
 
+/// For a seat that plays to win fast: whether the spell is worth casting for what it does
+/// besides the harm, as a bonus is when the fight with "up to one" creature doesn't take place.
+fn can_do_without_a_victim(ctx: &PolicyContext<'_>) -> bool {
+    ctx.config.goal == Goal::WinFast
+        && matches!(&ctx.candidate.action, GameAction::CastSpell { object_id, .. }
+            if answer_targets(ctx.state, ctx.ai_player, *object_id) == AnswerTargets::NotAnAnswer)
+}
+
 fn assess_pre_cast(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> GateDecision {
     if zero_direct_spell_is_safe_to_reject(ctx) {
         return GateDecision::Reject;
@@ -345,6 +354,7 @@ fn assess_pre_cast(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> Ga
             targeted_exchange_verdict(ctx.state, ctx.candidate),
             TargetedExchangeVerdict::Reject
         )
+        && !can_do_without_a_victim(ctx)
     {
         return GateDecision::Reject;
     }
@@ -414,7 +424,7 @@ fn assess_pre_cast(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> Ga
         return GateDecision::Allow;
     }
 
-    if is_redundant_creature_only_removal(stack, ctx, &effects) {
+    if is_redundant_creature_only_removal(stack, ctx, &effects) && !can_do_without_a_victim(ctx) {
         return GateDecision::Reject;
     }
 

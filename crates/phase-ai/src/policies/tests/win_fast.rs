@@ -10,9 +10,10 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
+use engine::types::format::FormatConfig;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -65,6 +66,13 @@ fn green(generic: u32) -> ManaCost {
     ManaCost::Cost {
         generic,
         shards: vec![ManaCostShard::Green],
+    }
+}
+
+fn x_and_green() -> ManaCost {
+    ManaCost::Cost {
+        generic: 0,
+        shards: vec![ManaCostShard::X, ManaCostShard::Green],
     }
 }
 
@@ -265,6 +273,164 @@ fn a_strong_weapon_is_picked_up_before_the_next_spell() {
     }
 }
 
+const TOKEN_ROCK: &str = "{2}, {T}: Create a 1/1 green Saproling creature token.";
+
+/// The bonus is one for each Cave, only the creatures that attack this turn have any use
+/// for it, and only before they do.
+#[test]
+fn a_bonus_that_nobody_gets_is_not_paid_for() {
+    let hymn = "{3}: Other creatures you control get +X/+X until end of turn, where X is the \
+                number of Caves you control.";
+    for (caves, attackers, phase, expected) in [
+        (2, 1, Phase::PreCombatMain, true),
+        (0, 1, Phase::PreCombatMain, false),
+        (2, 0, Phase::PreCombatMain, false),
+        (2, 1, Phase::PostCombatMain, false),
+        (2, 1, Phase::End, false),
+    ] {
+        let mut scenario = board(phase, 4);
+        for _ in 0..caves {
+            scenario
+                .add_land(P0, "Deep Hole")
+                .with_subtypes(vec!["Cave"]);
+        }
+        let bard = scenario
+            .add_creature_from_oracle(P0, "Made-up Bard", 1, 1, hymn)
+            .id();
+        for _ in 0..attackers {
+            scenario.add_creature(P0, "Own Ogre", 3, 3);
+        }
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(bard)), "reach guard");
+        let chance = chance(runner.state(), activates(bard));
+        let case = format!("{caves} caves, {attackers} attackers, {phase:?}: {chance}");
+        assert_eq!(chance > 0.5, expected, "{case}");
+        assert_eq!(chance < NEARLY_NEVER, !expected, "{case}");
+    }
+}
+
+/// One mana in the pool is spent on what costs one, and doesn't open all the lands.
+#[test]
+fn floating_mana_in_the_upkeep_only_pays_for_what_it_covers_alone() {
+    for (cost, expected) in [(1, true), (3, false)] {
+        let mut scenario = board(Phase::Upkeep, 5);
+        let text = format!("{{{cost}}}, {{T}}: Create a 1/1 green Saproling creature token.");
+        let rock = scenario
+            .add_artifact_from_oracle(P0, "Token Rock", &text)
+            .id();
+        let mut runner = begin(scenario, 6);
+        runner.state_mut().players[usize::from(P0.0)]
+            .mana_pool
+            .add(ManaUnit::new(
+                ManaType::Colorless,
+                ObjectId(0),
+                false,
+                Vec::new(),
+            ));
+        assert!(offers(runner.state(), activates(rock)), "reach guard");
+        let chance = chance(runner.state(), activates(rock));
+        assert_eq!(chance > NEARLY_NEVER, expected, "{cost}: {chance}");
+    }
+}
+
+/// It comes back to the hand and can be played again, so nothing is given up.
+#[test]
+fn a_land_that_goes_back_to_the_hand_for_another_brings_a_card() {
+    let mut scenario = board(Phase::PreCombatMain, 3);
+    let gate = scenario
+        .add_land_from_oracle(
+            P0,
+            "Winding Path",
+            "{2}, {T}, Return this land to its owner's hand: Search your library for a Cave card, \
+             put it onto the battlefield, then shuffle.",
+        )
+        .id();
+    let rock = scenario
+        .add_artifact_from_oracle(P0, "Token Rock", TOKEN_ROCK)
+        .id();
+    let runner = begin(scenario, 6);
+    assert!(offers(runner.state(), activates(rock)), "reach guard");
+    let chance = chance(runner.state(), activates(gate));
+    assert!(chance > NEARLY_ALWAYS, "{chance}");
+}
+
+/// "You may put an artifact card from your hand onto the battlefield."
+#[test]
+fn a_free_ability_is_not_used_while_it_finds_nothing() {
+    for artifacts in [0, 1] {
+        let mut scenario = board(Phase::PreCombatMain, 1);
+        let smith = scenario
+            .add_creature_from_oracle(
+                P0,
+                "Made-up Smith",
+                1,
+                1,
+                "{T}: You may put an artifact card from your hand onto the battlefield.",
+            )
+            .id();
+        scenario.add_card_to_hand(P0, "Unknown Card");
+        for _ in 0..artifacts {
+            scenario
+                .add_artifact_to_hand_from_oracle(P0, "Great Engine", "{T}: Draw a card.")
+                .with_mana_cost(green(7));
+        }
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(smith)), "reach guard");
+        let chance = chance(runner.state(), activates(smith));
+        assert_eq!(
+            chance > NEARLY_ALWAYS,
+            artifacts == 1,
+            "{artifacts}: {chance}"
+        );
+        assert_eq!(
+            chance < NEARLY_NEVER,
+            artifacts == 0,
+            "{artifacts}: {chance}"
+        );
+    }
+}
+
+/// Its creature grows with each red mana that stays, so an ability with X must not take it.
+#[test]
+fn an_ability_with_x_does_not_take_the_mana_that_a_creature_grows_with() {
+    let keeps = "You don't lose unspent red mana as steps and phases end.";
+    let grows = "Made-up Hoarder gets +1/+1 for each unspent red mana you have.";
+    for (text, phase, expected) in [
+        (format!("{keeps}\n{grows}"), Phase::PreCombatMain, false),
+        (format!("{keeps}\n{grows}"), Phase::PostCombatMain, false),
+        (format!("{keeps}\n{grows}"), Phase::End, false),
+        // Without a creature that grows the counters are the better use.
+        (keeps.to_string(), Phase::PreCombatMain, true),
+        ("Vigilance".to_string(), Phase::PreCombatMain, true),
+    ] {
+        let mut scenario = board(phase, 0);
+        for _ in 0..5 {
+            scenario.add_basic_land(P0, ManaColor::Red);
+        }
+        scenario.add_creature_from_oracle(P0, "Made-up Hoarder", 1, 1, &text);
+        let engine = scenario
+            .add_enchantment_from_oracle(
+                P0,
+                "Charge Engine",
+                "{X}: Put X charge counters on this enchantment.",
+            )
+            .id();
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(engine)), "reach guard");
+        let chance = chance(runner.state(), activates(engine));
+        assert_eq!(
+            chance > NEARLY_ALWAYS,
+            expected,
+            "{text} {phase:?}: {chance}"
+        );
+        assert_eq!(
+            chance < NEARLY_NEVER,
+            !expected,
+            "{text} {phase:?}: {chance}"
+        );
+    }
+}
+
 /// Its own spell is on the stack: what the ability brings can wait until that resolves, and
 /// then another spell may need the mana.
 #[test]
@@ -297,10 +463,7 @@ fn an_x_spell_takes_what_the_others_leave() {
             0,
             "This creature enters with X +1/+1 counters on it.",
         )
-        .with_mana_cost(ManaCost::Cost {
-            generic: 0,
-            shards: vec![ManaCostShard::X, ManaCostShard::Green],
-        })
+        .with_mana_cost(x_and_green())
         .id();
     let bear = creature(&mut scenario, "Big Bear", 3);
     let runner = begin(scenario, 6);
@@ -438,13 +601,19 @@ fn a_land_that_fetches_a_tapped_one_is_used_at_once_but_after_the_spells() {
         ("for the tap", "{T}, Sacrifice this land: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle."),
         ("for mana", "{2}, {T}, Sacrifice this land: Search your library for up to two basic land cards, put them onto the battlefield tapped, then shuffle."),
     ] {
-        let mut scenario = board(Phase::PreCombatMain, 4);
-        let fetch = scenario.add_land_from_oracle(P0, "Wilds", oracle).id();
-        scenario.add_land_to_library_top(P0, "Forest").as_basic();
-        let runner = begin(scenario, 6);
-        assert!(offers(runner.state(), activates(fetch)), "reach guard: {what}");
-        let at_once = chance(runner.state(), activates(fetch));
-        assert!(at_once > NEARLY_ALWAYS, "{what}: {at_once}");
+        for has_a_spell in [true, false] {
+            let mut scenario = board(Phase::PreCombatMain, 4);
+            let fetch = scenario.add_land_from_oracle(P0, "Wilds", oracle).id();
+            scenario.add_land_to_library_top(P0, "Forest").as_basic();
+            let bear = has_a_spell.then(|| creature(&mut scenario, "Big Bear", 3));
+            let runner = begin(scenario, 6);
+            assert!(offers(runner.state(), activates(fetch)), "reach guard: {what}");
+            let first = match bear {
+                Some(bear) => chance(runner.state(), casts(bear)),
+                None => chance(runner.state(), activates(fetch)),
+            };
+            assert!(first > NEARLY_ALWAYS, "{what}, a spell: {has_a_spell}: {first}");
+        }
     }
 }
 
@@ -549,20 +718,14 @@ fn protection_waits_until_something_threatens_what_it_protects() {
             "Fog",
             "Prevent all combat damage that would be dealt this turn.",
         ),
-        (
-            "Blossoming Defense",
-            "Target creature you control gets +2/+2 and gains hexproof until end of turn.",
-        ),
     ] {
-        if name != "Blossoming Defense" {
-            let (runner, shield) = harmless_attack(name, oracle);
-            assert!(
-                offers(runner.state(), casts(shield)),
-                "reach guard: {name} at {:?}",
-                runner.state().phase
-            );
-            assert_eq!(chance(runner.state(), casts(shield)), 0.0, "{name}, attack");
-        }
+        let (runner, shield) = harmless_attack(name, oracle);
+        assert!(
+            offers(runner.state(), casts(shield)),
+            "reach guard: {name} at {:?}",
+            runner.state().phase
+        );
+        assert_eq!(chance(runner.state(), casts(shield)), 0.0, "{name}, attack");
         let mut scenario = board(Phase::PreCombatMain, 5);
         scenario.add_creature(P0, "Own Ogre", 3, 3);
         let shield = spell(&mut scenario, name, oracle, 1);
@@ -632,6 +795,263 @@ fn a_counterspell_is_answered_with_the_protection_that_waited() {
     let (runner, shield) = under_fire(counter, RESOLVE, Some("Great Bear"));
     let chance = chance(runner.state(), casts(shield));
     assert!(chance > NEARLY_ALWAYS, "{chance}");
+}
+
+/// What the harmful part of a spell doesn't find can be left out, if there is another part.
+#[test]
+fn a_spell_is_cast_although_its_harmful_part_finds_nothing() {
+    let saprolings = "Create X 1/1 green Saproling creature tokens.";
+    let up_to_x = format!("Destroy up to X target artifacts. {saprolings}");
+    let charge = "Target creature you control gets +X/+0 until end of turn. Then it fights up to \
+                  one target creature you don't control.";
+    let fixed_charge = charge.replace("+X/+0", "+3/+1");
+    let feast = "Each opponent sacrifices a creature of their choice. You draw two cards.";
+    let storm = "Destroy all artifacts. Create a 2/2 green Bear creature token.";
+    for (text, cost, own_artifact, expected) in [
+        (up_to_x.as_str(), x_and_green(), false, true),
+        // Its own one is left alone.
+        (up_to_x.as_str(), x_and_green(), true, true),
+        (charge, x_and_green(), false, true),
+        (fixed_charge.as_str(), green(2), false, true),
+        (feast, green(2), false, true),
+        (storm, green(2), false, true),
+        // That would cost its own artifact.
+        (storm, green(2), true, false),
+        // The token is for whoever had the creature, and there is none.
+        (
+            "Destroy up to one target creature. Its controller creates a 3/3 green Beast \
+             creature token.",
+            green(2),
+            false,
+            false,
+        ),
+        // Nothing can be left out here: its own creature would be the target.
+        (
+            "Destroy target creature. You draw a card.",
+            green(2),
+            false,
+            false,
+        ),
+        // One card for each of none.
+        (
+            "Destroy all artifacts. Draw a card for each artifact destroyed this way.",
+            green(2),
+            false,
+            false,
+        ),
+    ] {
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        scenario.add_creature(P0, "Own Ogre", 3, 3);
+        if own_artifact {
+            scenario.add_artifact_from_oracle(P0, "Own Stone", "{T}: Add {C}.");
+        }
+        let card = scenario
+            .add_spell_to_hand_from_oracle(P0, "Two Parts", false, text)
+            .with_mana_cost(cost)
+            .id();
+        let runner = begin(scenario, 6);
+        let chance = chance(runner.state(), casts(card));
+        assert_eq!(chance > NEARLY_ALWAYS, expected, "{text}: {chance}");
+        assert_eq!(chance < NEARLY_NEVER, !expected, "{text}: {chance}");
+    }
+}
+
+/// The spell above with its own artifact as the only target there is.
+#[test]
+fn an_own_artifact_is_not_destroyed_for_want_of_another() {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let stone = scenario
+        .add_artifact_from_oracle(P0, "Own Stone", "{T}: Add {C}.")
+        .id();
+    let card = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Two Parts",
+            false,
+            "Destroy up to one target artifact. Create a 2/2 green Bear creature token.",
+        )
+        .with_mana_cost(green(1))
+        .id();
+    let mut runner = begin(scenario, 6);
+    runner
+        .act(GameAction::CastSpell {
+            object_id: card,
+            card_id: runner.state().objects[&card].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("it can be cast");
+    let its_own = |action: &GameAction| matches!(action, GameAction::ChooseTarget { target: Some(TargetRef::Object(id)) } if *id == stone);
+    assert!(offers(runner.state(), its_own), "reach guard");
+    let chance = chance(runner.state(), its_own);
+    assert!(chance < NEARLY_NEVER, "{chance}");
+}
+
+/// The power of a target isn't known before there is one, so the draw must not read as
+/// empty, neither for its worth nor for the library.
+#[test]
+fn cards_for_the_power_of_a_target_count_before_there_is_one() {
+    for (library, expected) in [(30, true), (8, false)] {
+        let mut scenario = small_library(library);
+        scenario
+            .add_creature(P0, "Own Ogre", 4, 4)
+            .with_subtypes(vec!["Ogre"]);
+        let study = scenario
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Study of Strength",
+                false,
+                "Draw cards equal to the power of target Ogre you control.",
+            )
+            .with_mana_cost(green(3))
+            .id();
+        let runner = begin(scenario, 10);
+        assert!(offers(runner.state(), casts(study)), "reach guard");
+        let chance = chance(runner.state(), casts(study));
+        assert_eq!(chance > NEARLY_ALWAYS, expected, "{library}: {chance}");
+    }
+}
+
+/// What can only be paid for with a creature costs more than it says.
+#[test]
+fn no_creature_is_given_up_for_the_mana_of_a_spell() {
+    for (forests, is_token, expected) in [(2, false, false), (2, true, true), (4, false, true)] {
+        let mut scenario = board(Phase::PreCombatMain, forests);
+        scenario.add_artifact_from_oracle(P0, "Old Altar", "Sacrifice a creature: Add {G}{G}.");
+        let given = scenario.add_creature(P0, "Own Ogre", 3, 3).id();
+        let bear = creature(&mut scenario, "Big Bear", 3);
+        let mut runner = begin(scenario, 6);
+        if let Some(given) = runner.state_mut().objects.get_mut(&given) {
+            given.is_token = is_token;
+        }
+        assert!(offers(runner.state(), casts(bear)), "reach guard");
+        let chance = chance(runner.state(), casts(bear));
+        assert_eq!(
+            chance > NEARLY_ALWAYS,
+            expected,
+            "{forests} {is_token}: {chance}"
+        );
+        assert_eq!(
+            chance < NEARLY_NEVER,
+            !expected,
+            "{forests} {is_token}: {chance}"
+        );
+    }
+}
+
+/// Nor for a greater X: ten Forests pay for nine.
+#[test]
+fn no_creature_is_given_up_for_a_greater_x() {
+    let mut scenario = small_library(30);
+    let text = "Create X 1/1 green Saproling creature tokens.";
+    let spell = x_spell(&mut scenario, text);
+    scenario.add_artifact_from_oracle(P0, "Old Altar", "Sacrifice a creature: Add {G}{G}.");
+    for _ in 0..2 {
+        scenario.add_creature(P0, "Own Ogre", 3, 3);
+    }
+    assert_eq!(chosen_x(scenario, spell), 9);
+}
+
+/// No mana is kept back for it, but when it happens to be there, two mana save the creatures.
+#[test]
+fn protection_that_costs_two_mana_answers_a_wipe_if_the_mana_is_left() {
+    for left in [2, 1] {
+        let mut scenario = board(Phase::PreCombatMain, left);
+        for _ in 0..4 {
+            scenario.add_basic_land(P1, ManaColor::White);
+        }
+        scenario.add_creature(P0, "Own Ogre", 3, 3);
+        let wipe = scenario
+            .add_spell_to_hand_from_oracle(P1, "Rout", true, "Destroy all creatures.")
+            .with_mana_cost(ManaCost::Cost {
+                generic: 3,
+                shards: vec![ManaCostShard::White],
+            })
+            .id();
+        let shelter = spell(&mut scenario, SHELTER.0, SHELTER.1, 1);
+        let mut runner = begin(scenario, 6);
+        runner.act(GameAction::PassPriority).expect("the bot waits");
+        runner.cast(wipe).commit();
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1) {
+            runner
+                .act(GameAction::PassPriority)
+                .expect("the opponent waits");
+        }
+        assert!(!runner.state().stack.is_empty(), "reach guard");
+        assert_eq!(offers(runner.state(), casts(shelter)), left == 2);
+        let chance = chance(runner.state(), casts(shelter));
+        assert_eq!(chance > NEARLY_ALWAYS, left == 2, "{left}: {chance}");
+    }
+}
+
+/// A commander's tax counts before its X does.
+#[test]
+fn an_x_that_the_tax_eats_up_is_no_reason_to_cast_a_commander() {
+    for (forests, expected) in [(3, false), (4, true)] {
+        let mut scenario = GameScenario::new_with_format(FormatConfig::commander(), 2, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..forests {
+            scenario.add_basic_land(P0, ManaColor::Green);
+        }
+        for _ in 0..20 {
+            scenario.add_card_to_library_top(P0, "Unknown Card");
+            scenario.add_card_to_library_top(P1, "Unknown Card");
+        }
+        let hydra = scenario
+            .add_creature_to_hand_from_oracle(
+                P0,
+                "Made-up Hydra",
+                1,
+                1,
+                "This creature enters with X +1/+1 counters on it.",
+            )
+            .with_mana_cost(x_and_green())
+            .id();
+        scenario.with_commander(hydra);
+        let mut runner = begin(scenario, 6);
+        runner.state_mut().commander_cast_count.insert(hydra, 1);
+        assert!(
+            offers(runner.state(), casts(hydra)),
+            "reach guard: {forests}"
+        );
+        let chance = chance(runner.state(), casts(hydra));
+        assert_eq!(chance > NEARLY_ALWAYS, expected, "{forests}: {chance}");
+        assert_eq!(chance < NEARLY_NEVER, !expected, "{forests}: {chance}");
+    }
+}
+
+/// It is for an attack as well, so it need not wait for a threat.
+#[test]
+fn protection_that_makes_an_attack_stronger_is_a_trick() {
+    for (text, is_trick) in [
+        (
+            "Creatures you control gain double strike and indestructible until end of turn.",
+            true,
+        ),
+        (
+            "Target creature you control gets +2/+2 and gains hexproof until end of turn.",
+            true,
+        ),
+        (
+            "Creatures you control gain vigilance and indestructible until end of turn.",
+            false,
+        ),
+    ] {
+        for has_an_attacker in [true, false] {
+            let mut scenario = board(Phase::PreCombatMain, 3);
+            let mut ogre = scenario.add_creature(P0, "Own Ogre", 4, 4);
+            if !has_an_attacker {
+                ogre.with_summoning_sickness();
+            }
+            let trick = spell(&mut scenario, "Made-up Trick", text, 1);
+            let runner = begin(scenario, 6);
+            assert!(offers(runner.state(), casts(trick)), "reach guard");
+            let chance = chance(runner.state(), casts(trick));
+            let expected = is_trick && has_an_attacker;
+            assert_eq!(chance > NEARLY_ALWAYS, expected, "{text}: {chance}");
+            assert_eq!(chance < NEARLY_NEVER, !expected, "{text}: {chance}");
+        }
+    }
 }
 
 /// Opponents who only play lands never have a target for the part that wants one.
@@ -714,10 +1134,7 @@ fn small_library(cards: usize) -> GameScenario {
 fn x_spell(scenario: &mut GameScenario, oracle: &str) -> ObjectId {
     scenario
         .add_spell_to_hand_from_oracle(P0, "Deep Study", false, oracle)
-        .with_mana_cost(ManaCost::Cost {
-            generic: 0,
-            shards: vec![ManaCostShard::X, ManaCostShard::Green],
-        })
+        .with_mana_cost(x_and_green())
         .id()
 }
 
@@ -733,12 +1150,22 @@ fn chosen_x(scenario: GameScenario, spell: ObjectId) -> u32 {
             payment_mode: Default::default(),
         })
         .expect("the spell can be cast");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            })
+            .expect("the bot itself");
+    }
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::ChooseXValue { .. }),
         "reach guard: {:?}",
         runner.state().waiting_for
     );
-    (0..=9)
+    (0..=20)
         .max_by(|&one, &other| {
             let of = |x| {
                 chance(
@@ -756,6 +1183,7 @@ fn an_x_that_draws_leaves_five_cards_in_the_library() {
     for (oracle, library, x) in [
         ("Draw X cards.", 30, 9),
         ("Draw X cards.", 9, 9 - FIVE as u32),
+        ("Target player draws X cards.", 9, 9 - FIVE as u32),
         ("Mill X cards, then draw a card.", 9, 3),
         ("Exile the top X cards of your library.", 9, 4),
         ("Reveal the top X cards of your library. You may put any number of creature cards from among them onto the battlefield. Put the rest into your graveyard.", 9, 4),
@@ -765,6 +1193,30 @@ fn an_x_that_draws_leaves_five_cards_in_the_library() {
         let mut scenario = small_library(library);
         let spell = x_spell(&mut scenario, oracle);
         assert_eq!(chosen_x(scenario, spell), x, "{oracle} with {library}");
+    }
+}
+
+/// Nor is an X spell cast that could only draw nothing, and "target player" is the bot.
+#[test]
+fn an_x_draw_waits_while_the_library_has_no_card_to_spare() {
+    for text in ["Draw X cards.", "Target player draws X cards."] {
+        for (library, expected) in [(5, false), (30, true)] {
+            let mut scenario = small_library(library);
+            let study = x_spell(&mut scenario, text);
+            let runner = begin(scenario, 10);
+            assert!(offers(runner.state(), casts(study)), "reach guard");
+            let chance = chance(runner.state(), casts(study));
+            assert_eq!(
+                chance > NEARLY_ALWAYS,
+                expected,
+                "{text} {library}: {chance}"
+            );
+            assert_eq!(
+                chance < NEARLY_NEVER,
+                !expected,
+                "{text} {library}: {chance}"
+            );
+        }
     }
 }
 
@@ -851,12 +1303,14 @@ fn of_two_tokens_the_one_that_is_mana_is_taken() {
 fn up_to_three_cards_are_taken_back_and_not_none() {
     let mut scenario = board(Phase::PreCombatMain, 5);
     for name in ["Far Field", "Far Marsh", "Far Hill"] {
-        scenario.add_land_to_graveyard(P0, name);
+        scenario
+            .add_land_to_graveyard(P0, name)
+            .with_subtypes(vec!["Forest"]);
     }
     let recall = spell(
         &mut scenario,
         "Land Recall",
-        "Return up to three target land cards from your graveyard to your hand.",
+        "Return up to three target Forest cards from your graveyard to your hand.",
         1,
     );
     let mut runner = begin(scenario, 6);
@@ -1026,7 +1480,7 @@ fn a_spell_for_nothing_is_cast() {
     let gift = spell(
         &mut scenario,
         "Made-up Gift",
-        "Draw a card.\nYou may cast a spell with mana value 5 or less from your hand without \
+        "Draw a card.\nYou may cast a spell with mana value 4 or less from your hand without \
          paying its mana cost.",
         2,
     );
