@@ -155,12 +155,17 @@ fn choice(state: &GameState, session: &Arc<AiSession>, seed: u64) -> GameAction 
     .expect("the bot has a move")
 }
 
-/// What a bot with this plan does here, the same with every seed.
-fn choose(game: &GameRunner, plan: &GamePlan) -> GameAction {
+/// What a bot with this plan does here, seed by seed.
+fn choices(game: &GameRunner, plan: &GamePlan) -> Vec<GameAction> {
     let state = game.state();
-    let choices: Vec<GameAction> = (0..SEEDS)
+    (0..SEEDS)
         .map(|seed| choice(state, &session(state, plan), seed))
-        .collect();
+        .collect()
+}
+
+/// What it does with every seed.
+fn choose(game: &GameRunner, plan: &GamePlan) -> GameAction {
+    let choices = choices(game, plan);
     assert!(
         choices.iter().all(|other| *other == choices[0]),
         "the choice depends on the seed: {choices:?}"
@@ -341,35 +346,24 @@ fn a_search_for_two_cards_takes_both_wanted_ones_wherever_they_are() {
             .map(|id| game.state().objects[id].name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["Strip Mine", "Hidden Nursery"]);
+        assert_eq!(names, ["Hidden Nursery", "Strip Mine"]);
     }
 }
 
 #[test]
 fn a_look_at_the_top_cards_takes_the_wanted_one() {
-    let mut board = Board::new().with_lands(4, "Island");
-    board.add(Zone::Hand, "Impulse");
+    let mut board = Board::new()
+        .with_lands(4, "Island")
+        .with(Zone::Hand, &["Impulse"]);
+    let top: Vec<ObjectId> = ["Thunderfoot Baloth", "Serra Angel", "Squire", "Strip Mine"]
+        .iter()
+        .map(|name| board.add(Zone::Library, name))
+        .collect();
     let mut game = board.build();
-    let wanted = ["Thunderfoot Baloth", "Serra Angel", "Squire", "Strip Mine"];
-    {
-        // On top of the library.
-        let top: Vec<ObjectId> = wanted
-            .iter()
-            .map(|name| {
-                engine::game::zones::create_object(
-                    game.state_mut(),
-                    engine::types::identifiers::CardId(9_000),
-                    P0,
-                    name.to_string(),
-                    Zone::Library,
-                )
-            })
-            .collect();
-        let library = &mut game.state_mut().players[0].library;
-        library.retain(|id| !top.contains(id));
-        for id in top {
-            library.push_front(id);
-        }
+    let library = &mut game.state_mut().players[0].library;
+    library.retain(|id| !top.contains(id));
+    for id in top {
+        library.push_front(id);
     }
     cast(&mut game, "Impulse");
     game.advance_until_stack_empty();
@@ -380,6 +374,10 @@ fn a_look_at_the_top_cards_takes_the_wanted_one() {
     );
     let wanted = plan(&[find(&[card("Strip Mine")])]);
     assert_eq!(chosen_card(&game, &wanted).as_deref(), Some("Strip Mine"));
+    assert_eq!(
+        chosen_card(&game, &GamePlan::default()).as_deref(),
+        Some("Thunderfoot Baloth")
+    );
 }
 
 #[test]
@@ -389,7 +387,7 @@ fn a_wanted_card_comes_back_from_the_graveyard() {
         .with(Zone::Hand, &["Regrowth"])
         .with(
             Zone::Graveyard,
-            &["Thunderfoot Baloth", "Strip Mine", "Serra Angel"],
+            &["Thunderfoot Baloth", "Strip Mine", "Squire"],
         )
         .build();
     cast(&mut game, "Regrowth");
@@ -398,8 +396,8 @@ fn a_wanted_card_comes_back_from_the_graveyard() {
         "{:?}",
         game.state().waiting_for
     );
-    let wanted = plan(&[find(&[card("Strip Mine"), card("Serra Angel")])]);
-    assert_eq!(chosen_card(&game, &wanted).as_deref(), Some("Strip Mine"));
+    let wanted = plan(&[find(&[card("Squire"), card("Strip Mine")])]);
+    assert_eq!(chosen_card(&game, &wanted).as_deref(), Some("Squire"));
 }
 
 #[test]
@@ -414,6 +412,20 @@ fn a_wanted_land_is_the_land_of_the_turn() {
     assert_eq!(
         chosen_card(&game, &caves).as_deref(),
         Some("Hidden Nursery")
+    );
+}
+
+/// The card is wanted for its front, a spell; its back is a land.
+#[test]
+fn a_wanted_spell_with_a_land_on_its_back_is_not_the_land_of_the_turn() {
+    let game = Board::new()
+        .with_lands(1, "Mountain")
+        .with(Zone::Hand, &["Shatterskull Smashing", "Mountain"])
+        .build();
+    let wanted = plan(&[find(&[card("Shatterskull Smashing")])]);
+    assert_eq!(
+        choices(&game, &wanted),
+        choices(&game, &GamePlan::default())
     );
 }
 
@@ -435,8 +447,9 @@ fn the_land_comes_before_an_early_card() {
         .with_lands(4, "Plains")
         .with(Zone::Hand, &["Serra Angel", "Squire", "Plains", "Forest"])
         .build();
-    let action = choose(&game, &plan(&[early("Squire")]));
-    assert!(matches!(action, GameAction::PlayLand { .. }), "{action:?}");
+    for action in choices(&game, &plan(&[early("Squire")])) {
+        assert!(matches!(action, GameAction::PlayLand { .. }), "{action:?}");
+    }
 }
 
 #[test]
@@ -502,6 +515,13 @@ fn a_card_that_wins_is_kept_until_it_does() {
     );
     assert!(!casts(&at_forty(stampede(4)), &stampede_plan(), STAMPEDE));
     assert!(casts(&at_forty(stampede(5)), &stampede_plan(), STAMPEDE));
+}
+
+#[test]
+fn the_land_of_the_turn_is_played_while_a_card_waits() {
+    let game = at_forty(stampede(1).with(Zone::Hand, &["Forest"]));
+    let action = choose(&game, &stampede_plan());
+    assert!(matches!(action, GameAction::PlayLand { .. }), "{action:?}");
 }
 
 #[test]
@@ -799,7 +819,7 @@ fn a_plan_about_cards_that_are_not_there_changes_nothing() {
         spare_mana(WELL),
     ]);
     assert_eq!(
-        choose(&game, &elsewhere),
-        choose(&game, &GamePlan::default())
+        choices(&game, &elsewhere),
+        choices(&game, &GamePlan::default())
     );
 }

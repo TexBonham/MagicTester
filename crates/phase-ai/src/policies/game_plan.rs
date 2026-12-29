@@ -447,18 +447,32 @@ impl<'a> Position<'a> {
     }
 
     /// The lands that can be played, the wanted ones first. The others only count when a
-    /// card waits to be cast after the land.
+    /// card waits to be cast after the land, or when there is but one: without a plan the
+    /// bot would play that one before it looks at anything else. A spell with a land on its
+    /// back is wanted for the spell.
     fn lands_in_order(&self, lands: Vec<Move>, a_card_waits: bool) -> Vec<Vec<Move>> {
-        let ids: Vec<ObjectId> = lands.iter().map(|mv| mv.object()).collect();
-        let places = self.wanted_places(&ids);
-        let mut wanted: Vec<(usize, Move)> = places
+        let ids: Vec<ObjectId> = lands
             .iter()
-            .zip(&lands)
-            .filter_map(|(place, mv)| place.map(|place| (place, *mv)))
+            .map(|mv| mv.object())
+            .filter(|id| {
+                self.state
+                    .objects
+                    .get(id)
+                    .is_some_and(|card| card.card_types.core_types.contains(&CoreType::Land))
+            })
+            .collect();
+        let mut wanted: Vec<(usize, ObjectId)> = self
+            .wanted_places(&ids)
+            .into_iter()
+            .zip(ids)
+            .filter_map(|(place, land)| Some((place?, land)))
             .collect();
         wanted.sort_by_key(|(place, _)| *place);
-        let mut order: Vec<Vec<Move>> = wanted.into_iter().map(|(_, mv)| vec![mv]).collect();
-        if a_card_waits {
+        let mut order: Vec<Vec<Move>> = wanted
+            .into_iter()
+            .map(|(_, land)| vec![Move::Play(land)])
+            .collect();
+        if a_card_waits || lands.len() == 1 {
             order.push(lands);
         }
         order
