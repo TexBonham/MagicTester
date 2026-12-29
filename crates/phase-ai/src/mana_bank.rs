@@ -2,7 +2,7 @@
 //!
 //! Mana that nobody spends is lost with the step, so the bot never taps a land ahead of
 //! need, and the engine doesn't offer it. With an effect that keeps it ("you don't lose
-//! unspent green mana", "that mana becomes black instead") every source that stays untapped
+//! unspent green mana", "that mana becomes another color instead") every source that stays untapped
 //! at the end of the main phase is a mana less for the next turn.
 
 use engine::ai_support::AiDecisionContract;
@@ -146,8 +146,8 @@ mod tests {
     use crate::config::{create_config, AiDifficulty, Platform};
     use crate::session::AiSession;
 
-    const KEEPS_GREEN: &str = "You don't lose unspent green mana as steps and phases end.";
-    const TURNS_BLACK: &str = "If you would lose unspent mana, that mana becomes black instead.";
+    const KEEPS_GREEN: &str = "Players don't lose unspent green mana as steps and phases end.";
+    const TURNS_BLUE: &str = "If you would lose unspent mana, that mana becomes blue instead.";
 
     /// Three Forests, an Island and what `things` adds, in the bot's first main phase.
     fn board(keeper: Option<&str>, things: impl FnOnce(&mut GameScenario)) -> GameRunner {
@@ -319,7 +319,7 @@ mod tests {
     #[test]
     fn mana_that_becomes_another_color_waits_for_the_last_main_phase() {
         for (phase, expected) in [(Phase::PreCombatMain, 0), (Phase::PostCombatMain, 4)] {
-            let mut runner = board(Some(TURNS_BLACK), |_| {});
+            let mut runner = board(Some(TURNS_BLUE), |_| {});
             let done = main_phase(&mut runner, phase, easy().winning_fast());
             assert_eq!(taps(&done), expected, "{phase:?}: {done:?}");
         }

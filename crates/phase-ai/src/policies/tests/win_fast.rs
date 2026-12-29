@@ -856,7 +856,7 @@ fn up_to_three_cards_are_taken_back_and_not_none() {
     let recall = spell(
         &mut scenario,
         "Land Recall",
-        "Return up to three target land cards from your graveyard to your hand.",
+        "Return up to four target land cards from your graveyard to your hand.",
         1,
     );
     let mut runner = begin(scenario, 6);
@@ -1026,7 +1026,7 @@ fn a_spell_for_nothing_is_cast() {
     let gift = spell(
         &mut scenario,
         "Made-up Gift",
-        "Draw a card.\nYou may cast a spell with mana value 5 or less from your hand without \
+        "Draw a card.\nYou may cast a spell with mana value 6 or less from your hand without \
          paying its mana cost.",
         2,
     );
