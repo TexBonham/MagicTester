@@ -273,6 +273,29 @@ fn a_strong_weapon_is_picked_up_before_the_next_spell() {
     }
 }
 
+/// The only creature that attacks can't be aimed at, so the wall would get the sword.
+#[test]
+fn a_weapon_that_no_attacker_can_get_does_not_come_before_a_spell() {
+    for (keyword, armed) in [("Shroud", false), ("Vigilance", true)] {
+        let mut scenario = board(Phase::PreCombatMain, 3);
+        scenario.add_creature_from_oracle(P0, "Made-up Recruit", 2, 2, keyword);
+        scenario.add_creature_from_oracle(P0, "Great Wall", 0, 20, "Defender");
+        let sword = scenario
+            .add_artifact_from_oracle(P0, "Long Sword", "Equipped creature gets +3/+3.\nEquip {2}")
+            .with_subtypes(vec!["Equipment"])
+            .id();
+        let bear = creature(&mut scenario, "Bear", 2);
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), activates(sword)), "reach guard");
+        let first = if armed {
+            chance(runner.state(), activates(sword))
+        } else {
+            chance(runner.state(), casts(bear))
+        };
+        assert!(first > NEARLY_ALWAYS, "{keyword}: {first}");
+    }
+}
+
 const TOKEN_ROCK: &str = "{2}, {T}: Create a 1/1 green Saproling creature token.";
 
 /// The bonus is one for each Cave, only the creatures that attack this turn have any use
@@ -1237,6 +1260,51 @@ fn a_draw_for_each_thing_is_not_cast_into_an_empty_library() {
         assert!(offers(runner.state(), casts(shout)), "reach guard");
         let chance = chance(runner.state(), casts(shout));
         assert_eq!(chance > 0.5, expected, "{library} cards: {chance}");
+    }
+}
+
+/// What a land or a spell sets off counts as well, if the bot can't decline it. Without a
+/// move that is safe it passes, and lives on for a few turns.
+#[test]
+fn a_move_that_sets_off_the_last_draws_is_not_made() {
+    let reader = "Whenever a land you control enters, draw two cards.";
+    let choosy = "Whenever a land you control enters, you may draw two cards.";
+    let scholar = "Whenever you cast a creature spell, draw two cards.";
+    let last_word = "When this creature enters, each opponent loses 40 life.";
+    let quiet = "Vigilance";
+    for (watcher, spell, library, expected) in [
+        (reader, None, 6, false),
+        (reader, None, 30, true),
+        (choosy, None, 6, true),
+        (scholar, Some(quiet), 6, false),
+        (scholar, Some(quiet), 30, true),
+        // It takes nothing, so it doesn't matter that the library is short.
+        (reader, Some(quiet), 3, true),
+        // Two cards of three are drawn, and then the game is won.
+        (scholar, Some(last_word), 3, true),
+    ] {
+        let mut scenario = small_library(library);
+        scenario.add_enchantment_from_oracle(P0, "Old Reader", watcher);
+        let creature = spell.map(|text| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, "Made-up Guest", 3, 3, text)
+                .with_mana_cost(green(3))
+                .id()
+        });
+        let land = spell
+            .is_none()
+            .then(|| scenario.add_land_to_hand(P0, "Forest").as_basic().id());
+        let runner = begin(scenario, 10);
+        let is_it = |action: &GameAction| match action {
+            GameAction::PlayLand { object_id, .. } => Some(*object_id) == land,
+            GameAction::CastSpell { object_id, .. } => Some(*object_id) == creature,
+            _ => false,
+        };
+        assert!(offers(runner.state(), is_it), "reach guard: {watcher}");
+        let chance = chance(runner.state(), is_it);
+        let case = format!("{watcher} {spell:?}, {library} cards: {chance}");
+        assert_eq!(chance > NEARLY_ALWAYS, expected, "{case}");
+        assert_eq!(chance < NEARLY_NEVER, !expected, "{case}");
     }
 }
 

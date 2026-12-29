@@ -46,7 +46,7 @@ use crate::context::AiContext;
 use crate::features::DeckFeatures;
 use crate::game_plan::{GamePlan, PlanRule, Until, Wanted};
 use crate::projection::settle_after;
-use crate::search::prefer_land_drop;
+use crate::search::land_to_play_at_once;
 use crate::session::{AiSession, PolicyState};
 
 use super::context::{collect_ability_effects, PolicyContext, PolicySweep};
@@ -415,7 +415,7 @@ fn plays_the_land_anyway(ctx: &PolicyContext<'_>) -> bool {
         .filter(|action| matches!(action, GameAction::PlayLand { .. }))
         .cloned()
         .collect();
-    prefer_land_drop(ctx.state, ctx.ai_player, &lands).is_some()
+    land_to_play_at_once(ctx.state, ctx.ai_player, ctx.config.goal, &lands).is_some()
 }
 
 /// One step for each card, in the order of the rules. Which of several abilities of a card

@@ -4,23 +4,110 @@ use engine::game::game_object::GameObject;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::types::ability::{
-    quantity_expr_target_slot_filter, Effect, ObjectScope, QuantityExpr, QuantityRef,
-    ResolvedAbility, TargetFilter,
+    quantity_expr_target_slot_filter, AbilityDefinition, Effect, ObjectScope, QuantityExpr,
+    QuantityRef, ResolvedAbility, TargetFilter,
 };
+use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::GameState;
+use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::player::PlayerId;
+use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use crate::ability_chain::collect_chain_effects;
-use crate::cast_facts::cast_facts_for_object;
+use crate::cast_facts::{cast_facts_for_object, is_cast_family_action};
 use crate::policies::context::{collect_resolved_abilities, PolicyContext};
 use crate::policies::game_plan::wins_by_the_plan;
 use crate::policies::registry::{PolicyReason, PolicyVerdict};
+use crate::projection::play_out;
 
 /// What draws leave in the library, so that the deck lives through its next turns.
 pub(in crate::policies) const CARDS_TO_KEEP: usize = 5;
+
+/// With more cards than that no single move empties the library, whatever it sets off.
+const SHORT_LIBRARY: usize = 40;
+/// A move so far behind the best one is practically never made.
+const NO_RIVAL: f64 = 1.0;
+
+/// Whether the library is short and a permanent of the bot takes cards from it whenever the
+/// bot does something ("whenever a land you control enters, draw a card"). Then each move
+/// has to be looked at with all that it sets off.
+pub(crate) fn is_drawn_empty_by_triggers(state: &GameState, player: PlayerId) -> bool {
+    let takes_cards = |object: &GameObject| {
+        object.trigger_definitions.iter_unchecked().any(|entry| {
+            let trigger = &entry.definition;
+            let is_by_the_way =
+                !matches!(trigger.mode, TriggerMode::Phase | TriggerMode::DamageDone);
+            let must_happen = |execute: &&AbilityDefinition| !trigger.optional && !execute.optional;
+            is_by_the_way
+                && trigger
+                    .execute
+                    .as_deref()
+                    .filter(must_happen)
+                    .is_some_and(|execute| {
+                        collect_chain_effects(execute).into_iter().any(|effect| {
+                            own_cards_moved(effect).is_some()
+                                || matches!(effect, Effect::Dig { .. })
+                        })
+                    })
+        })
+    };
+    state.players[usize::from(player.0)].library.len() <= SHORT_LIBRARY
+        && state
+            .battlefield
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .any(|object| object.controller == player && takes_cards(object))
+}
+
+/// Refuses the moves whose triggers would leave fewer than [`CARDS_TO_KEEP`] cards in the
+/// library, or none to draw. Only the moves that the bot could choose are played out.
+pub(super) fn spare_the_library(
+    state: &GameState,
+    player: PlayerId,
+    scored: &mut [(GameAction, f64)],
+) {
+    if !state.stack.is_empty() || !is_drawn_empty_by_triggers(state, player) {
+        return;
+    }
+    let mut looked_at = vec![false; scored.len()];
+    loop {
+        let best = scored
+            .iter()
+            .map(|(_, score)| *score)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let next = (0..scored.len()).find(|&at| !looked_at[at] && scored[at].1 > best - NO_RIVAL);
+        let Some(at) = next else {
+            return;
+        };
+        looked_at[at] = true;
+        if draws_too_much(state, player, &scored[at].0) {
+            scored[at].1 = f64::NEG_INFINITY;
+        }
+    }
+}
+
+fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> bool {
+    let sets_something_off = matches!(
+        action,
+        GameAction::PlayLand { .. } | GameAction::ActivateAbility { .. }
+    ) || is_cast_family_action(action);
+    if !sets_something_off {
+        return false;
+    }
+    let library = |state: &GameState| state.players[usize::from(player.0)].library.len();
+    let is_out = |state: &GameState| state.players[usize::from(player.0)].is_eliminated;
+    let runs_dry =
+        |after: &GameState| library(after) < CARDS_TO_KEEP && library(after) < library(state);
+    play_out(state, player, action, |after| {
+        is_out(after) || library(after) == 0
+    })
+    .is_some_and(|after| match after.waiting_for {
+        WaitingFor::GameOver { winner } => winner != Some(player),
+        _ => is_out(&after) || runs_dry(&after),
+    })
+}
 
 /// The kind and number of counters that `effect` puts on the permanent it comes from.
 pub(super) fn counters_put_on_itself<'a>(

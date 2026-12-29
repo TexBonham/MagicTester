@@ -56,10 +56,10 @@ use crate::policies::effect_classify::{
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
 use crate::policies::game_plan::{
-    is_saved_by_the_plan, keep_to_the_plan, put_wanted_first, PlanSays,
+    has_a_word_before_the_land, is_saved_by_the_plan, keep_to_the_plan, put_wanted_first, PlanSays,
 };
 use crate::policies::tutor::score_search_choice_selection;
-use crate::policies::win_fast::put_in_order;
+use crate::policies::win_fast::{is_drawn_empty_by_triggers, put_in_order};
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
@@ -4936,9 +4936,9 @@ pub(crate) fn deterministic_choice_with_deadline(
         return Some(actions[0].clone());
     }
 
-    if let Some(action) = prefer_land_drop(state, ai_player, actions).filter(|_| {
-        !crate::policies::game_plan::has_a_word_before_the_land(context, state, ai_player, actions)
-    }) {
+    if let Some(action) = land_to_play_at_once(state, ai_player, config.goal, actions)
+        .filter(|_| !has_a_word_before_the_land(context, state, ai_player, actions))
+    {
         return Some(action);
     }
 
@@ -5935,7 +5935,22 @@ fn most_lethal_distribution(state: &GameState, actions: &[GameAction]) -> Option
     }
 }
 
-pub(crate) fn prefer_land_drop(
+/// The only land of the turn, if the bot plays it without a look at its other moves. When its
+/// own triggers draw the library empty, each move counts, the land too.
+pub(crate) fn land_to_play_at_once(
+    state: &GameState,
+    ai_player: PlayerId,
+    goal: Goal,
+    actions: &[GameAction],
+) -> Option<GameAction> {
+    let looks_at_each_move = goal == Goal::WinFast && is_drawn_empty_by_triggers(state, ai_player);
+    if looks_at_each_move {
+        return None;
+    }
+    prefer_land_drop(state, ai_player, actions)
+}
+
+fn prefer_land_drop(
     state: &GameState,
     ai_player: PlayerId,
     actions: &[GameAction],
