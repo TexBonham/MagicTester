@@ -7,7 +7,7 @@
 //! * **Cards before abilities.** Mana goes into the hand first. Among the spells the ones
 //!   that use the turn's mana best come first, and mana makers before the rest while the
 //!   game is young. An ability gets what no spell can use
-//!   ([`spells_before_abilities`]).
+//!   ([`put_in_order`]).
 //! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
 //!   answer, an X spell until X can be 1.
 //! * **What costs only the tap is used.** Each turn.
@@ -21,6 +21,7 @@ use engine::game::hand_card::can_cast_from_hand;
 use engine::game::mana_sources::unused_mana;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
+use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
     AbilityDefinition, AbilityKind, ControllerRef, CostCategory, Effect, ObjectScope, QuantityExpr,
     QuantityRef, ResolvedAbility, TargetFilter,
@@ -31,6 +32,7 @@ use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
+use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::triggers::TriggerMode;
@@ -58,14 +60,17 @@ const MANA_MAKER_FIRST: f64 = 3.0;
 /// So many own turns a mana maker comes before everything else. It pays for itself in the
 /// turns after it, and there must be some.
 const MANA_MAKER_TURNS: u32 = 4;
-/// A card, or something like it, that costs nothing, or only the tap.
+/// A card, or something like it, for the tap alone. Before everything else: what it draws
+/// can change what the mana is best spent on.
+const FOR_THE_TAP: f64 = 4.0;
+/// The same as an offer that costs nothing.
 const FOR_NOTHING: f64 = 1.5;
 /// A creature with that much power attacks before it is tapped for an ability.
 const POWER_TO_ATTACK_WITH: i32 = 3;
 /// What draws leave in the library, so that the deck lives through its next turns.
 pub(super) const CARDS_TO_KEEP: usize = 5;
-/// How far below passing an ability goes that has to wait for the spells.
-const WAITS_FOR_SPELLS: f64 = 5.0;
+/// How far below passing a move goes that has to wait for another.
+const WAITS_ITS_TURN: f64 = 5.0;
 
 pub(crate) fn on(habit: char) -> bool {
     // TRIAL
@@ -231,8 +236,8 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
             .into_iter()
             .any(|effect| brings_something(ctx, effect))
     {
-        return PolicyVerdict::preference(
-            FOR_NOTHING,
+        return PolicyVerdict::strong(
+            FOR_THE_TAP,
             PolicyReason::new("win_fast_costs_only_the_tap"),
         );
     }
@@ -375,7 +380,15 @@ fn waits_for_the_main_phase(state: &GameState, player: PlayerId) -> bool {
     state.active_player == player
         && matches!(state.phase, Phase::Upkeep | Phase::Draw)
         && state.stack.is_empty()
-        && state.players[usize::from(player.0)].mana_pool.total() == 0
+        && !loses_floating_mana(state, player)
+}
+
+/// Whether mana in the pool is lost with this step.
+fn loses_floating_mana(state: &GameState, player: PlayerId) -> bool {
+    let pool = &state.players[usize::from(player.0)].mana_pool;
+    ManaType::ALL
+        .into_iter()
+        .any(|mana| pool.count_color(mana) > 0 && unspent_mana_stays(state, player, mana).is_none())
 }
 
 /// Whether the mana of the turn could pay for a card in hand or for the commander.
@@ -413,12 +426,14 @@ fn makes_mana(object: &GameObject) -> bool {
         .any(|execute| chain_has_mana_effect(execute) || ability_searches_library_for_land(execute))
 }
 
-/// The spells that the bot wants get the mana before its abilities do: once it would rather
-/// cast one than pass, every ability that costs mana waits. `scored` are all moves that the
-/// bot allows itself at this moment, so a spell that something else forbids blocks nothing.
-pub(crate) fn spells_before_abilities(
+/// Puts the moves of an own main phase in order: the land of the turn first, because its mana
+/// decides what can be cast, then the spells that the bot wants, and what costs mana besides
+/// only gets what they leave. `scored` are all moves that the bot allows itself, so a spell
+/// that something forbids holds up nothing.
+pub(crate) fn put_in_order(
     state: &GameState,
     player: PlayerId,
+    features: &DeckFeatures,
     scored: &mut [(GameAction, f64)],
 ) {
     let is_own_main_phase = matches!(state.waiting_for, WaitingFor::Priority { .. })
@@ -432,17 +447,34 @@ pub(crate) fn spells_before_abilities(
     let Some(pass) = pass.filter(|_| is_own_main_phase) else {
         return;
     };
-    let wants_a_spell = scored
-        .iter()
-        .any(|(action, score)| is_cast_family_action(action) && *score > pass);
-    if !on('3') || // TRIAL
-    !wants_a_spell
+    let is_land = |action: &GameAction| matches!(action, GameAction::PlayLand { .. });
+    // What a land triggers is better cast before it.
+    let waits_for_the_land = |action: &GameAction| match action {
+        GameAction::CastSpell { object_id, .. } => !state
+            .objects
+            .get(object_id)
+            .is_some_and(|spell| features.landfall.payoff_names.contains(&spell.name)),
+        action => is_cast_family_action(action),
+    };
+    if on('l') // TRIAL
+        && scored.iter().any(|(action, score)| is_land(action) && *score > pass)
     {
-        return;
+        hold_back(scored, pass, |action| {
+            waits_for_the_land(action) || costs_mana(state, action)
+        });
     }
+    if on('3') // TRIAL
+        && scored.iter().any(|(action, score)| is_cast_family_action(action) && *score > pass)
+    {
+        hold_back(scored, pass, |action| costs_mana(state, action));
+    }
+}
+
+/// Makes the bot rather pass than take one of these moves.
+fn hold_back(scored: &mut [(GameAction, f64)], pass: f64, is_held: impl Fn(&GameAction) -> bool) {
     for (action, score) in scored {
-        if costs_mana(state, action) {
-            *score = score.min(pass - WAITS_FOR_SPELLS);
+        if is_held(action) {
+            *score = score.min(pass - WAITS_ITS_TURN);
         }
     }
 }
@@ -666,6 +698,13 @@ fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
         | Effect::ExileTop {
             count,
             player: TargetFilter::Controller,
+            ..
+        }
+        // "Reveal the top X cards ... put the rest into your graveyard."
+        | Effect::Dig {
+            count,
+            player: TargetFilter::Controller,
+            rest_destination: Some(Zone::Graveyard | Zone::Exile | Zone::Hand),
             ..
         } => Some(count),
         _ => None,

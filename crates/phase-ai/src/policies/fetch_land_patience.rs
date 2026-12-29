@@ -58,6 +58,9 @@ const END_STEP_CRACK_NUDGE: f64 = 0.3;
 /// decides the softmax rather than merely tilting it.
 const OWN_TURN_CRACK_PREFERENCE: f64 = 1.0;
 
+/// The same for a seat that plays to win fast, which casts a spell for about two and a half.
+const BEFORE_THE_SPELLS: f64 = 4.0;
+
 /// Which class of self-sacrifice land fetch an ability belongs to.
 ///
 /// Both classes pay the source land itself to search out a replacement; they
@@ -178,10 +181,19 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
                 if !library_holds_search_match(ctx, *source_id, fetch.search_filter) {
                     return PolicyVerdict::neutral(PolicyReason::new("fetch_patience_no_match"));
                 }
-                PolicyVerdict::preference(
-                    OWN_TURN_CRACK_PREFERENCE,
-                    PolicyReason::new("fetch_untapped_own_turn"),
-                )
+                let reason = PolicyReason::new("fetch_untapped_own_turn");
+                match ctx.config.goal {
+                    Goal::WinFast if super::win_fast::on('2') => {
+                        // TRIAL
+                        // Before the spells, which can use its mana.
+                        PolicyVerdict::strong(BEFORE_THE_SPELLS, reason)
+                    }
+                    _ =>
+                    // TRIAL
+                    {
+                        PolicyVerdict::preference(OWN_TURN_CRACK_PREFERENCE, reason)
+                    }
+                }
             }
         }
     }

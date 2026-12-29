@@ -56,7 +56,7 @@ use crate::policies::effect_classify::{
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
 use crate::policies::tutor::score_search_choice_selection;
-use crate::policies::win_fast::spells_before_abilities;
+use crate::policies::win_fast::put_in_order;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
@@ -1495,7 +1495,12 @@ fn large_board_main_phase_fast_action_from_actions(
         })
         .collect();
     if config.goal == Goal::WinFast {
-        spells_before_abilities(state, ai_player, &mut scored);
+        let features = session
+            .features
+            .get(&ai_player)
+            .cloned()
+            .unwrap_or_default();
+        put_in_order(state, ai_player, &features, &mut scored);
     }
     scored
         .into_iter()
@@ -4353,7 +4358,12 @@ fn score_candidates_core_for_root(
             })
             .collect();
         if config.goal == Goal::WinFast {
-            spells_before_abilities(state, ai_player, &mut out);
+            let features = session
+                .features
+                .get(&ai_player)
+                .cloned()
+                .unwrap_or_default();
+            put_in_order(state, ai_player, &features, &mut out);
         }
         out.sort_by(|a, b| a.0.cmp_stable(&b.0));
         out

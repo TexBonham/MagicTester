@@ -271,6 +271,22 @@ fn nothing_is_held_back_for_an_opponent_who_does_nothing() {
     assert!(score(None, 4) >= alone, "a wide board is no reason to wait");
 }
 
+#[test]
+fn the_land_comes_before_the_spells_that_its_mana_could_pay() {
+    let mut scenario = board(Phase::PreCombatMain, 3);
+    // Two lands, so that the choice between them is open.
+    scenario.add_land_to_hand(P0, "Forest").as_basic();
+    scenario.add_land_to_hand(P0, "Plains").as_basic();
+    creature(&mut scenario, "Bear", 2);
+    let four = creature(&mut scenario, "Big Bear", 3);
+    let runner = begin(scenario, 4);
+    assert!(!offers(runner.state(), casts(four)), "reach guard");
+    let land = chance(runner.state(), |action| {
+        matches!(action, GameAction::PlayLand { .. })
+    });
+    assert!(land > NEARLY_ALWAYS, "{land}");
+}
+
 // ---- Fetch lands ----
 
 #[test]
@@ -529,6 +545,7 @@ fn an_x_that_draws_leaves_five_cards_in_the_library() {
         ("Draw X cards.", 9, 9 - FIVE as u32),
         ("Mill X cards, then draw a card.", 9, 3),
         ("Exile the top X cards of your library.", 9, 4),
+        ("Reveal the top X cards of your library. You may put any number of creature cards from among them onto the battlefield. Put the rest into your graveyard.", 9, 4),
         // It draws nothing.
         ("Create X 1/1 green Saproling creature tokens.", 9, 9),
     ] {
