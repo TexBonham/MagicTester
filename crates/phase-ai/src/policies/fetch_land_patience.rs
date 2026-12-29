@@ -40,6 +40,7 @@ use engine::types::zones::{EtbTapState, Zone};
 
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use crate::config::Goal;
 use crate::features::mana_ramp::target_filter_references_land;
 use crate::features::DeckFeatures;
 
@@ -135,8 +136,12 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
 
         let own_turn = ctx.state.active_player == ctx.ai_player;
 
+        // Who only races against the turns gains nothing by keeping the choice of the land
+        // open, and a fetch that costs mana as well would find none left in the end step.
+        let holds_for_information = ctx.config.goal == Goal::BeatOpponents;
+
         match fetch.kind {
-            LandFetchKind::EntersTapped => {
+            LandFetchKind::EntersTapped if holds_for_information => {
                 // CR 513 / CR 514: the AI's own end step is the patient window.
                 // The land enters tapped, so cracking now vs. at end step is
                 // identical for this turn's mana — but end step preserves
@@ -152,7 +157,7 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
                 // eventually, so the land is never stranded.
                 PolicyVerdict::reject(PolicyReason::new("fetch_patience_hold"))
             }
-            LandFetchKind::EntersUntapped => {
+            LandFetchKind::EntersTapped | LandFetchKind::EntersUntapped => {
                 // On an opponent's turn holding is defensible (the fetch can still
                 // be cracked later at no cost), so stay neutral rather than
                 // pushing either way. The own-turn score below means a fetch
