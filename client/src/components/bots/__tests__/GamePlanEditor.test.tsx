@@ -1,0 +1,319 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { PlanKeeping } from "../../../hooks/useGamePlan";
+import type { PlanChoices } from "../../../services/botRuns";
+import type { GamePlan, PlanRule } from "../../../services/gamePlan";
+import { GamePlanEditor, type PlanUse, type SuggestionOutcome } from "../GamePlanEditor";
+
+afterEach(cleanup);
+
+const CHOICES: PlanChoices = {
+  cards: ["Fireball", "Goblin Guide", "Greed", "Krenko, Mob Boss", "Trumpet Blast"],
+  subtypes: ["Elf", "Goblin"],
+};
+const FIND: PlanRule = { type: "FindFirst", wanted: [{ type: "Card", name: "Krenko, Mob Boss" }, { type: "NewOfType", subtype: "Goblin" }] };
+const BLAST: PlanRule = { type: "SaveUntil", card: "Trumpet Blast", until: { type: "ItWins" } };
+const GREED: PlanRule = { type: "StopAtLife", card: "Greed", life: 10 };
+
+interface Shown {
+  rules?: PlanRule[];
+  keeping?: PlanKeeping;
+  loadChoices?: () => Promise<PlanChoices>;
+  suggest?: () => Promise<SuggestionOutcome>;
+}
+
+/** The box as the page has it: what the player changes comes back to it. */
+function show({ rules = [], keeping = "withDeck", loadChoices = async () => CHOICES, suggest }: Shown = {}) {
+  const changes: GamePlan[] = [];
+  const uses: PlanUse[] = [];
+  function Page() {
+    const [plan, setPlan] = useState<GamePlan>({ rules });
+    const [use, setUse] = useState<PlanUse>("with");
+    return (
+      <GamePlanEditor
+        gamePlan={{ deckName: "Red deck", plan, keeping }}
+        use={use}
+        turnLimit={20}
+        answers
+        onChange={(changed) => {
+          changes.push(changed);
+          setPlan(changed);
+        }}
+        onUse={(chosen) => {
+          uses.push(chosen);
+          setUse(chosen);
+        }}
+        loadChoices={loadChoices}
+        suggest={suggest ?? (async () => ({ type: "Suggested", plan: { rules: [] } }))}
+      />
+    );
+  }
+  render(<Page />);
+  return { changes, uses };
+}
+
+const box = () => screen.getByRole("region", { name: "Game plan" });
+const rows = () => within(screen.getByRole("list", { name: "Rules of the game plan" })).getAllByRole("listitem").map((row) => row.textContent?.replace("↑×", ""));
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const status = () => within(box()).getAllByRole("status")[0];
+
+async function choose(select: string, option: string) {
+  await userEvent.click(await screen.findByRole("button", { name: select }));
+  await userEvent.click(screen.getByRole("option", { name: option }));
+}
+
+describe("GamePlanEditor — the rules in words", () => {
+  it.each<[PlanRule, string]>([
+    [FIND, "Find firstKrenko, Mob Boss, then a Goblin you don't have yet"],
+    [{ type: "FindFirst", wanted: [{ type: "NewOfType", subtype: "Elf" }] }, "Find firstan Elf you don't have yet"],
+    [{ type: "UseEveryTurn", card: "Krenko, Mob Boss" }, "Use every turnKrenko, Mob Boss"],
+    [{ type: "PlayEarly", card: "Goblin Guide" }, "Play earlyGoblin Guide"],
+    [BLAST, "Save untilTrumpet Blast, until it wins the game"],
+    [{ type: "SaveUntil", card: "Fireball", until: { type: "XIsAtLeast", x: 10 } }, "Save untilFireball, until X is at least 10"],
+    [{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Creatures", count: 1 } }, "Save untilTrumpet Blast, until you have 1 creature"],
+    [{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Creatures", count: 5 } }, "Save untilTrumpet Blast, until you have 5 creatures"],
+    [{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Turn", turn: 8 } }, "Save untilTrumpet Blast, until your turn 8"],
+    [{ type: "SpareMana", card: "Fireball" }, "Spare manaFireball"],
+    [GREED, "Stop at lifeGreed, at 10 life"],
+    [{ type: "PlayLate", card: "Goblin Guide" } as unknown as PlanRule,
+      "Unknown ruleThis version doesn't know this rule. Remove it, or run without the game plan."],
+  ])("says %j", (rule, words) => {
+    show({ rules: [rule] });
+    expect(rows()).toEqual([words]);
+  });
+
+  it("names the deck, and offers no choice about a plan that isn't there", () => {
+    show();
+    expect(box()).toHaveTextContent("Red deck");
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("names what isn't in the deck, once the program has said what is", async () => {
+    show({ rules: [GREED, { type: "FindFirst", wanted: [{ type: "Card", name: "Shivan Dragon" }, { type: "Card", name: "Krenko, Mob Boss" }, { type: "NewOfType", subtype: "Zombie" }] }] });
+
+    expect(await screen.findByText("Not in this deck: Shivan Dragon, Zombie. The bot skips it.")).toBeInTheDocument();
+    expect(rows()[0]).toBe("Stop at lifeGreed, at 10 life");
+  });
+
+  it("asks the program nothing for a deck without a plan", async () => {
+    const loadChoices = vi.fn(async () => CHOICES);
+    show({ loadChoices });
+    await act(async () => {});
+    expect(loadChoices).not.toHaveBeenCalled();
+    await userEvent.click(button("Add a rule"));
+    expect(loadChoices).toHaveBeenCalledOnce();
+  });
+});
+
+describe("GamePlanEditor — changing the rules", () => {
+  it("moves a rule up, keeps the keyboard with it, and says once that the higher one wins", async () => {
+    const { changes } = show({ rules: [FIND, BLAST, GREED] });
+    button(/^Move up: Stop at life, Greed/).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(changes.at(-1)?.rules).toEqual([FIND, GREED, BLAST]);
+    expect(status()).toHaveTextContent(/^Now rule 2: Stop at life, Greed, at 10 life\. A rule higher in the list wins over a lower one\.$/);
+    expect(button(/^Move up: Stop at life/)).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(changes.at(-1)?.rules).toEqual([GREED, FIND, BLAST]);
+    expect(button(/^Move up: Stop at life/)).toHaveFocus();
+    expect(button(/^Move up: Stop at life/)).toHaveAttribute("aria-disabled", "true");
+
+    await userEvent.keyboard("{Enter}");
+    expect(changes).toHaveLength(2);
+    expect(screen.getAllByText(/^Now rule 1/)).toHaveLength(1);
+  });
+
+  it("removes a rule and goes on with the next one", async () => {
+    const { changes } = show({ rules: [FIND, BLAST, GREED] });
+    await userEvent.click(button(/^Remove: Save until/));
+    expect(changes.at(-1)?.rules).toEqual([FIND, GREED]);
+    expect(status()).toHaveTextContent("Removed: Save until, Trumpet Blast, until it wins the game.");
+    expect(button(/^Remove: Stop at life/)).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(button(/^Remove: Find first/)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(changes.at(-1)?.rules).toEqual([]);
+    expect(button("Add a rule")).toHaveFocus();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("says whether the next run uses the plan", async () => {
+    const { uses } = show({ rules: [GREED] });
+    expect(screen.getByRole("radio", { name: "With the game plan" })).toBeChecked();
+    await userEvent.click(screen.getByRole("radio", { name: "Without it" }));
+    expect(uses).toEqual(["without"]);
+    expect(screen.getByRole("radio", { name: "Without it" })).toBeChecked();
+  });
+
+  it.each<[PlanKeeping, RegExp]>([
+    ["feedDeck", /updated by a deck list.*until you close this tab/],
+    ["noDeck", /isn't saved any more/],
+    ["notSaved", /couldn't be saved with the deck/],
+  ])("says where the plan of a deck is kept: %s", (keeping, words) => {
+    show({ rules: [GREED], keeping });
+    expect(status()).toHaveTextContent(words);
+    cleanup();
+    // There is nothing to keep yet.
+    show({ keeping });
+    expect(status()).toBeEmptyDOMElement();
+  });
+});
+
+describe("GamePlanEditor — a new rule", () => {
+  const add = async (kind: string) => {
+    await userEvent.click(button("Add a rule"));
+    expect(button("What the bot should do")).toHaveFocus();
+    await choose("What the bot should do", kind);
+  };
+  const done = () => userEvent.click(button("Add"));
+
+  it.each(["Use every turn", "Play early", "Spare mana"])("takes a card of the deck for “%s”", async (kind) => {
+    const { changes } = show({ rules: [GREED] });
+    await add(kind);
+    expect(button("Add")).toBeDisabled();
+    await userEvent.click(button("Card"));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(CHOICES.cards);
+    await userEvent.type(screen.getByRole("textbox", { name: "Search" }), "krenko");
+    await userEvent.click(screen.getByRole("option", { name: "Krenko, Mob Boss" }));
+    await done();
+
+    expect(changes.at(-1)?.rules).toEqual([GREED, { type: kind.replace(/ (.)/g, (_, letter: string) => letter.toUpperCase()), card: "Krenko, Mob Boss" }]);
+    expect(status()).toHaveTextContent(`Added: ${kind}, Krenko, Mob Boss.`);
+    expect(button("Add a rule")).toHaveFocus();
+  });
+
+  it("finds several cards and types in the order in which they were chosen", async () => {
+    const { changes } = show();
+    await add("Find first");
+    await choose("Add a card or a type", "Elf");
+    await choose("Add a card or a type", "Krenko, Mob Boss");
+    await choose("Add a card or a type", "Goblin");
+    await userEvent.click(button("Remove an Elf you don't have yet"));
+    expect(button("Add a card or a type")).toHaveFocus();
+    await done();
+
+    expect(changes.at(-1)?.rules).toEqual([FIND]);
+  });
+
+  it("saves a card until its condition holds", async () => {
+    const { changes } = show();
+    await add("Save until");
+    await choose("Card", "Fireball");
+    expect(button("Until when")).toHaveTextContent("It wins the game");
+    await choose("Until when", "X is at least");
+    const x = screen.getByRole("spinbutton", { name: "X is at least" });
+    expect(x).toHaveValue(10);
+    await userEvent.clear(x);
+    await userEvent.type(x, "12{Enter}");
+
+    expect(changes.at(-1)?.rules).toEqual([{ type: "SaveUntil", card: "Fireball", until: { type: "XIsAtLeast", x: 12 } }]);
+  });
+
+  it("waits for no turn that a game doesn't have", async () => {
+    show();
+    await add("Save until");
+    await choose("Until when", "My turn");
+    expect(screen.getByRole("spinbutton", { name: "My turn" })).toHaveAttribute("max", "20");
+  });
+
+  it("stops at a life total", async () => {
+    const { changes } = show();
+    await add("Stop at life");
+    await choose("Card", "Greed");
+    await done();
+    expect(changes.at(-1)?.rules).toEqual([GREED]);
+  });
+
+  it("is given up without a trace", async () => {
+    const { changes } = show();
+    await add("Play early");
+    await userEvent.click(button("Cancel"));
+    expect(changes).toEqual([]);
+    expect(button("Add a rule")).toHaveFocus();
+  });
+
+  it("says that the program reads the cards, and offers to try again when no answer comes", async () => {
+    let answer = (_: PlanChoices | null) => {};
+    const loadChoices = vi.fn(() => new Promise<PlanChoices>((resolve, reject) => {
+      answer = (choices) => (choices ? resolve(choices) : reject(new Error("no answer")));
+    }));
+    show({ loadChoices });
+    await add("Play early");
+    expect(screen.getByText("Reading the cards of the deck…")).toBeInTheDocument();
+
+    await act(async () => answer(null));
+    expect(screen.getByRole("alert")).toHaveTextContent("The cards of the deck couldn't be read.");
+    await userEvent.click(button("Try again"));
+    await act(async () => answer(CHOICES));
+    expect(button("Card")).toBeEnabled();
+    expect(loadChoices).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("GamePlanEditor — a suggestion", () => {
+  const suggested = async (): Promise<SuggestionOutcome> => ({ type: "Suggested", plan: { rules: [FIND, GREED] } });
+
+  it("fills an empty box, and says how much came", async () => {
+    const { changes } = show({ suggest: suggested });
+    await userEvent.click(button("Suggest a plan"));
+
+    await waitFor(() => expect(changes).toEqual([{ rules: [FIND, GREED] }]));
+    expect(status()).toHaveTextContent("2 rules suggested. Check them: you know your deck best.");
+    expect(button("Suggest a plan")).toHaveFocus();
+  });
+
+  it("asks before it takes the place of the player's rules", async () => {
+    const suggest = vi.fn(suggested);
+    const { changes } = show({ rules: [BLAST], suggest });
+    await userEvent.click(button("Suggest a plan"));
+    const question = await screen.findByRole("alertdialog", { name: "Replace your rules?" });
+    expect(question).toHaveTextContent("The suggestion takes the place of the 1 rule you have.");
+    await userEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(suggest).not.toHaveBeenCalled();
+
+    await userEvent.click(button("Suggest a plan"));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(changes).toEqual([{ rules: [FIND, GREED] }]));
+  });
+
+  it("leaves the player's rules alone when there is nothing to suggest", async () => {
+    const { changes } = show({ rules: [BLAST] });
+    await userEvent.click(button("Suggest a plan"));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(status()).toHaveTextContent("The program has no suggestion for this deck."));
+    expect(changes).toEqual([]);
+  });
+
+  it("locks the rules while the program thinks, and says why nothing came", async () => {
+    let answer = (_: SuggestionOutcome) => {};
+    const { changes } = show({ rules: [BLAST, GREED], suggest: () => new Promise((resolve) => { answer = resolve; }) });
+    await userEvent.click(button("Suggest a plan"));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Replace" }));
+    expect(status()).toHaveTextContent("Reading the deck…");
+    expect(button(/^Remove: Save until/)).toBeDisabled();
+    expect(button("Add a rule")).toBeDisabled();
+    await userEvent.click(button(/^Move up: Stop at life/));
+    expect(changes).toEqual([]);
+
+    await act(async () => answer({ type: "Failed", reason: "This deck can't be played: 60 cards" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("This deck can't be played: 60 cards");
+    expect(status()).toBeEmptyDOMElement();
+    expect(button(/^Remove: Save until/)).toBeEnabled();
+  });
+
+  it("isn't put into another deck that was chosen meanwhile", async () => {
+    let answer = (_: SuggestionOutcome) => {};
+    const { changes } = show({ suggest: () => new Promise((resolve) => { answer = resolve; }) });
+    await userEvent.click(button("Suggest a plan"));
+    cleanup();
+    await act(async () => answer({ type: "Suggested", plan: { rules: [GREED] } }));
+    expect(changes).toEqual([]);
+  });
+});

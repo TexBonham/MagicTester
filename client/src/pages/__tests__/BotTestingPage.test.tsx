@@ -4,10 +4,13 @@ import type { TFunction } from "i18next";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ACTIVE_DECK_KEY, BOT_EVENTS_KEY, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX } from "../../constants/storage";
+import {
+  ACTIVE_DECK_KEY, BOT_EVENTS_KEY, RANDOM_DECK_SELECTION, SOLO_EVENTS_KEY, STORAGE_KEY_PREFIX, loadSavedDeckPlan, saveDeckOrigins,
+} from "../../constants/storage";
 import { buildSoloDeckList } from "../../providers/GameProvider";
 import type { RunChange } from "../../services/botRuns";
 import type { ParsedDeck } from "../../services/deckParser";
+import type { GamePlan, PlanRule } from "../../services/gamePlan";
 import type { SoloEvent } from "../../services/soloEvents";
 import { FakeBotLab, SUMMARY, UNREADABLE, runComparison, runGames, runHeader } from "../../test/helpers/fakeBotLab";
 import { BotTestingPage } from "../BotTestingPage";
@@ -58,10 +61,10 @@ const CLOSED = "The black window is closed. Start start.bat again to see your ru
 let lab: FakeBotLab;
 let user: ReturnType<typeof userEvent.setup>;
 
-function saveDeck(name: string, main: ParsedDeck["main"]) {
+function saveDeck(name: string, main: ParsedDeck["main"], gamePlan?: GamePlan) {
   localStorage.setItem(
     STORAGE_KEY_PREFIX + name,
-    JSON.stringify({ main, sideboard: [], commander: ["Krenko, Mob Boss"] }),
+    JSON.stringify({ main, sideboard: [], commander: ["Krenko, Mob Boss"], gamePlan }),
   );
 }
 
@@ -87,6 +90,8 @@ async function openPage(address = "/bots", state?: object) {
   await pass(0.5);
 }
 
+/** Where the page says how a run has ended. The box of the game plan has a region of its own. */
+const ending = () => screen.getAllByRole("status")[0];
 const runButton = () => screen.getByRole("button", { name: /^(Run|Run anyway|Starting…|Checking cards…)$/ });
 
 async function startRun() {
@@ -104,6 +109,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTimeAsync(ms) });
   localStorage.clear();
+  sessionStorage.clear();
   saveDeck("Goblins", [{ name: "Mountain", count: 99 }]);
   localStorage.setItem(ACTIVE_DECK_KEY, "Goblins");
   lab = new FakeBotLab();
@@ -121,7 +127,7 @@ describe("BotTestingPage — set up", () => {
   it("starts 500 games against one opponent with the deck list of a solo game", async () => {
     await openPage();
     expect(screen.getByRole("heading", { name: "Bot Testing" })).toBeInTheDocument();
-    expect(screen.getByText("Goblins")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Goblins" })).toBeInTheDocument();
     await startRun();
 
     expect(lab.starts).toEqual([{
@@ -248,6 +254,162 @@ describe("BotTestingPage — set up", () => {
   });
 });
 
+describe("BotTestingPage — the game plan", () => {
+  const EARLY: PlanRule = { type: "PlayEarly", card: "Krenko, Mob Boss" };
+  const PLAN: GamePlan = { rules: [EARLY, { type: "FindFirst", wanted: [{ type: "NewOfType", subtype: "Goblin" }] }] };
+  const planned = (plan: GamePlan = PLAN) => saveDeck("Goblins", [{ name: "Mountain", count: 99 }], plan);
+  const box = () => screen.getByRole("region", { name: "Game plan" });
+  const press = (name: string | RegExp) => user.click(within(box()).getByRole("button", { name }));
+
+  it("is played with, when the deck has one", async () => {
+    planned();
+    await openPage();
+    expect(box()).toHaveTextContent("Krenko, Mob Boss");
+    await startRun();
+
+    expect(lab.starts[0].plan).toEqual(PLAN);
+    lab.change(lab.runs[0].id, { state: "Done", finished: 500 });
+    await pass(1.1);
+    expect(within(screen.getByRole("list", { name: "Earlier runs" })).getByText("Game plan: 2 rules")).toBeInTheDocument();
+  });
+
+  it("stays out of a run without it, and that choice stays while a run is looked at", async () => {
+    planned();
+    lab.runs = [runHeader()];
+    await openPage();
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    await user.click(screen.getByRole("link", { name: /^Open/ }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    expect(screen.getByRole("radio", { name: "Without it" })).toBeChecked();
+    await startRun();
+
+    expect(lab.starts[0]).not.toHaveProperty("plan");
+  });
+
+  it("is saved with the deck at each change, and is gone with its last rule", async () => {
+    planned();
+    await openPage();
+    await press("Move up: Find first, a Goblin you don't have yet");
+    await waitFor(() => expect(loadSavedDeckPlan("Goblins")).toEqual({ rules: [...PLAN.rules].reverse() }));
+    await press("Remove: Find first, a Goblin you don't have yet");
+    await press("Remove: Play early, Krenko, Mob Boss");
+    await waitFor(() => expect(loadSavedDeckPlan("Goblins")).toBeNull());
+    await startRun();
+
+    // A run with an empty plan is one without.
+    expect(lab.starts[0]).not.toHaveProperty("plan");
+  });
+
+  it("belongs to the deck that is chosen", async () => {
+    planned();
+    saveDeck("Elves", [{ name: "Forest", count: 99 }]);
+    await openPage();
+    await press("Add a rule");
+    act(() => deckPicker.props?.onSelectDeck?.("Elves"));
+    expect(box()).toHaveTextContent("Elves");
+    expect(box()).toHaveTextContent("Tell the bot how this deck wins.");
+    expect(within(box()).queryByRole("form")).toBeNull();
+    act(() => deckPicker.props?.onSelectDeck?.("Goblins"));
+    expect(box()).toHaveTextContent("Krenko, Mob Boss");
+
+    // Nobody knows yet which deck that will be.
+    act(() => deckPicker.props?.onSelectDeck?.(RANDOM_DECK_SELECTION));
+    expect(screen.queryByRole("region", { name: "Game plan" })).toBeNull();
+  });
+
+  it("is suggested for the cards of the deck, whatever else is set", async () => {
+    localStorage.setItem(BOT_EVENTS_KEY, JSON.stringify([WIPE]));
+    lab.suggestion = PLAN;
+    await openPage();
+    await user.click(screen.getByRole("radio", { name: "3" }));
+    await press("Suggest a plan");
+
+    await waitFor(() => expect(loadSavedDeckPlan("Goblins")).toEqual(PLAN));
+    expect(lab.asked[0]).toEqual((await buildSoloDeckList(t, "Goblins", 1, [])).deckList);
+    expect(box()).toHaveTextContent("2 rules suggested.");
+  });
+
+  it("says in the box why there is no suggestion", async () => {
+    lab.planRefusal = { status: 400, body: { type: "NotACommanderDeck", reason: "60 cards" } };
+    await openPage();
+    await press("Suggest a plan");
+    expect(await within(box()).findByRole("alert")).toHaveTextContent("This deck can't be played: 60 cards");
+
+    lab.planRefusal = { status: 500, body: { type: "Failed", reason: "a hole" } };
+    await press("Suggest a plan");
+    await waitFor(() => expect(within(box()).getByRole("alert")).toHaveTextContent("There is no suggestion. Try again."));
+  });
+
+  it("notices a closed window at the suggestion, too", async () => {
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    lab.closed = true;
+    await press("Suggest a plan");
+    expect(await screen.findByText(CLOSED)).toBeInTheDocument();
+    expect(within(box()).getByRole("button", { name: "Suggest a plan" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("isn't dropped without a word by a program from before there were plans", async () => {
+    planned();
+    lab.lab = { ...lab.lab, plans: undefined };
+    await openPage();
+    expect(screen.queryByRole("region", { name: "Game plan" })).toBeNull();
+    expect(screen.getByText("Want to tell the bot how this deck wins? A newer download can do that.")).toBeInTheDocument();
+    await startRun();
+
+    expect(lab.starts[0]).not.toHaveProperty("plan");
+    expect(lab.asked).toEqual([]);
+    expect(loadSavedDeckPlan("Goblins")).toEqual(PLAN);
+  });
+
+  it("isn't sent with a rule that this version can't read", async () => {
+    planned({ rules: [EARLY, { type: "PlayLate", card: "Mountain" } as unknown as PlanRule] });
+    await openPage();
+    await waitFor(() => expect(within(box()).getByText("Unknown rule")).toBeInTheDocument());
+    expect(runButton()).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(screen.getByRole("radio", { name: "With the game plan" }));
+    await press("Remove: Unknown rule");
+    await startRun();
+    expect(lab.starts[0].plan).toEqual({ rules: [EARLY] });
+  });
+
+  it("is kept for this visit when the deck comes from a feed", async () => {
+    saveDeckOrigins({ Goblins: "daily" });
+    lab.suggestion = PLAN;
+    await openPage();
+    await press("Suggest a plan");
+    await waitFor(() => expect(box()).toHaveTextContent("until you close this tab"));
+    expect(loadSavedDeckPlan("Goblins")).toBeNull();
+    await startRun();
+    expect(lab.starts[0].plan).toEqual(PLAN);
+  });
+
+  it("drops the reason of a refused start, as every other setting does", async () => {
+    planned();
+    lab.refusal = { status: 400, body: { type: "Opponents" } };
+    await openPage();
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(runButton());
+    await screen.findByText("Choose one, two or three opponents.");
+    await press(/^Remove: Find first/);
+    expect(screen.queryByText("Choose one, two or three opponents.")).toBeNull();
+  });
+
+  it("is measured against the run without it, also when the run with it is the older one", async () => {
+    const change = { events: "Same", plan: "Different" } as const;
+    lab.runs = [runHeader({ id: "1-2" }), runHeader({ id: "1-1", plan_rules: 2 })];
+    lab.comparisons.set("1-1 1-2", runComparison({ turns: { value: 1.27, margin: 0.41 }, change }));
+    lab.comparisons.set("1-2 1-1", runComparison({ turns: { value: -1.27, margin: 0.41 }, change }));
+    await openPage("/bots?run=1-1&run=1-2");
+
+    expect(await screen.findByRole("group", { name: "What the game plan brings" })).toHaveTextContent("1.3 turns sooner");
+    const key = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
+    expect(key.map((run) => run.textContent)).toEqual([expect.stringMatching(/^Without it/), expect.stringMatching(/^With the game plan/)]);
+  });
+});
+
 describe("BotTestingPage — a refused start", () => {
   async function refusedWith(body: unknown, status = 400) {
     lab.refusal = { status, body };
@@ -282,7 +444,7 @@ describe("BotTestingPage — a refused start", () => {
 
     act(() => deckPicker.props?.onSelectDeck?.("Elves"));
 
-    expect(await screen.findByText("Elves")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Elves" })).toBeInTheDocument();
     expect(screen.queryByText(/60 cards/)).toBeNull();
   });
 
@@ -311,7 +473,7 @@ describe("BotTestingPage — a refused start", () => {
     // It is no reason any more once that run is over.
     lab.change(lab.runs[0].id, { finished: 500, state: "Done" });
     await pass(1.1);
-    expect(screen.getByRole("status")).toHaveTextContent("all 500 games are played");
+    expect(ending()).toHaveTextContent("all 500 games are played");
     expect(screen.queryByText(/^Another run is going on/)).toBeNull();
     expect(runButton()).toBeEnabled();
 
@@ -383,7 +545,7 @@ describe("BotTestingPage — a run that goes on", () => {
     await pass(0.1);
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("This deck can't be played: 60 cards");
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(ending()).toBeEmptyDOMElement();
     expect(runButton()).toBeEnabled();
   });
 
@@ -399,7 +561,7 @@ describe("BotTestingPage — a run that goes on", () => {
     lab.cardsRead();
     await pass(1.1);
     expect(screen.queryByRole("progressbar")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Goblins: stopped after 0 of 500 games.");
+    expect(ending()).toHaveTextContent("Goblins: stopped after 0 of 500 games.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(runButton()).toBeEnabled();
   });
@@ -482,7 +644,7 @@ describe("BotTestingPage — a run that goes on", () => {
     await openPage();
     await startRun();
     const { id } = lab.runs[0];
-    const announced = screen.getByRole("status");
+    const announced = ending();
     lab.change(id, { finished: 250 });
     await pass(1.1);
     expect(announced).toBeEmptyDOMElement();
@@ -539,7 +701,7 @@ describe("BotTestingPage — the black window", () => {
     lab.change(lab.runs[0].id, { state: "Stopped" });
     await pass(1.1);
     expect(screen.queryByText(CLOSED)).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("Goblins: stopped after 137 of 500 games.");
+    expect(ending()).toHaveTextContent("Goblins: stopped after 137 of 500 games.");
     expect(runButton()).toBeEnabled();
   });
 

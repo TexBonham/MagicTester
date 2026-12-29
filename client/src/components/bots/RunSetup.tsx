@@ -2,11 +2,14 @@ import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BOT_EVENTS_KEY } from "../../constants/storage";
-import type { BotLab, RunRefusal } from "../../services/botRuns";
+import type { DeckPlan } from "../../hooks/useGamePlan";
+import { knowsPlans, type BotLab, type PlanChoices, type RunRefusal } from "../../services/botRuns";
+import { isKnownRule, type GamePlan } from "../../services/gamePlan";
 import type { SoloEvent } from "../../services/soloEvents";
 import type { SoloOpponentCount } from "../../services/soloPractice";
 import { UnknownCards } from "../solo/SoloCardCheck";
 import { SoloPracticePanel, type SoloPracticePanelProps } from "../solo/SoloPracticePanel";
+import { GamePlanEditor, type PlanUse, type SuggestionOutcome } from "./GamePlanEditor";
 
 /** Why a run did not start. */
 export type StartFailure =
@@ -20,12 +23,24 @@ export interface KeptSettings {
   /** The number of games as the player typed it, which may be none that is allowed. */
   games: string;
   opponents: SoloOpponentCount;
+  /** Counts for a deck that has a game plan. */
+  planUse: PlanUse;
 }
 
 export interface RunChoices {
   games: number;
   opponents: SoloOpponentCount;
   events: SoloEvent[];
+  /** Null for a run without one. */
+  plan: GamePlan | null;
+}
+
+/** The game plan of the chosen deck, and what the program can say about it. */
+export interface PlanSettings {
+  gamePlan: DeckPlan;
+  onChange: (plan: GamePlan) => void;
+  loadChoices: () => Promise<PlanChoices>;
+  suggest: () => Promise<{ type: "Suggested"; plan: GamePlan } | { type: "Refused"; reason: StartFailure }>;
 }
 
 /** The number in the box, or null when no run can have it. */
@@ -41,18 +56,24 @@ interface RunSetupProps extends Pick<SoloPracticePanelProps, "deckName" | "deckP
   status: "ready" | "waiting" | "starting" | "runGoesOn";
   failure: StartFailure | null;
   settings: KeptSettings;
-  /** Told of every change, also of the events, with what the page keeps. */
+  /** Null without a deck, and for one that is only drawn at the start. */
+  plan: PlanSettings | null;
+  /** Told of every change, also of the events and the game plan, with what the page keeps. */
   onChange: (settings: KeptSettings) => void;
   onRun: (choices: RunChoices) => void;
 }
 
 /** The settings of a run: Solo Practice's panel, with the number of games. */
 export function RunSetup({
-  deckName, deckProblem, cardCheck, startingLife, lab, status, failure, settings, onChange, onEditDeck, onRun,
+  deckName, deckProblem, cardCheck, startingLife, lab, status, failure, settings, plan, onChange, onEditDeck, onRun,
 }: RunSetupProps) {
   const { t } = useTranslation("game");
   const rangeId = useId();
   const games = readGames(settings.games, lab);
+  const rules = plan?.gamePlan.plan.rules ?? [];
+  const usesPlan = lab !== null && knowsPlans(lab) && settings.planUse === "with" && rules.length > 0;
+  // The program refuses a rule that it doesn't know. The box says so already.
+  const canUsePlan = !usesPlan || rules.every(isKnownRule);
 
   const describe = (problem: StartFailure): ReactNode => {
     switch (problem.type) {
@@ -77,6 +98,13 @@ export function RunSetup({
     }
   };
 
+  const suggestionOf = async ({ suggest }: PlanSettings): Promise<SuggestionOutcome> => {
+    const outcome = await suggest();
+    if (outcome.type === "Suggested") return outcome;
+    const { reason } = outcome;
+    return { type: "Failed", reason: reason.type === "Unexplained" ? t("bots.plan.suggestFailed") : describe(reason) };
+  };
+
   return (
     <>
       <SoloPracticePanel
@@ -85,9 +113,9 @@ export function RunSetup({
         cardCheck={cardCheck}
         setupError={failure && describe(failure)}
         startingLife={startingLife}
-        loading={status !== "ready" || games === null}
+        loading={status !== "ready" || games === null || !canUsePlan}
         onEditDeck={onEditDeck}
-        onStart={(opponents, events) => games !== null && onRun({ games, opponents, events })}
+        onStart={(opponents, events) => games !== null && onRun({ games, opponents, events, plan: usesPlan ? { rules } : null })}
         startLabels={{
           start: status === "starting" ? t("bots.setup.starting") : t("bots.setup.run"),
           startAnyway: t("bots.setup.runAnyway"),
@@ -95,6 +123,24 @@ export function RunSetup({
         eventsKey={BOT_EVENTS_KEY}
         startOpponents={settings.opponents}
         onSettingsChange={(opponents) => onChange({ ...settings, opponents })}
+        afterEvents={plan && lab && (knowsPlans(lab)
+          ? (
+            <GamePlanEditor
+              key={plan.gamePlan.deckName}
+              gamePlan={plan.gamePlan}
+              use={settings.planUse}
+              turnLimit={lab.turn_limit}
+              answers={status !== "waiting"}
+              onChange={(changed) => {
+                plan.onChange(changed);
+                onChange(settings);
+              }}
+              onUse={(planUse) => onChange({ ...settings, planUse })}
+              loadChoices={plan.loadChoices}
+              suggest={() => suggestionOf(plan)}
+            />
+          )
+          : <p className="text-xs leading-5 text-slate-400">{t("bots.plan.newerDownload")}</p>)}
       >
         <div className="flex flex-col gap-1">
           <label className="flex flex-col gap-1 text-xs text-slate-400">

@@ -1,6 +1,7 @@
 import {
-  isGoing, isUnreadable, type BotLab, type ListedRun, type UnreadableRun, type RunChange, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
+  isGoing, isUnreadable, type BotLab, type ListedRun, type PlanChoices, type UnreadableRun, type RunChange, type RunComparison, type RunGame, type RunHeader, type RunResults, type RunSettings, type RunSummary,
 } from "../../services/botRuns";
+import type { GamePlan } from "../../services/gamePlan";
 
 /** A run as `solo-lab` lists it: finished, unless `changes` say otherwise. */
 export function runHeader(changes: Partial<RunHeader> = {}): RunHeader {
@@ -106,7 +107,7 @@ const json = (body: unknown, status = 200) =>
  * changes `runs` and lets the app ask again. `closed` is the black window closed, so that nothing answers.
  */
 export class FakeBotLab {
-  lab: BotLab = { build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000 };
+  lab: BotLab = { build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1 };
   runs: ListedRun[] = [];
   /** Another copy of the program plays the run that goes on. */
   playedElsewhere = false;
@@ -124,6 +125,13 @@ export class FakeBotLab {
   private cards: { read: Promise<void>; done: () => void } | null = null;
   /** Answers the next start in place of a new run. */
   refusal: { status: number; body: unknown } | null = null;
+  /** What the program suggests for every deck, and finds in it. */
+  suggestion: GamePlan = { rules: [] };
+  choices: PlanChoices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin", "Warrior"] };
+  /** Answers every question about a plan in place of these. */
+  planRefusal: { status: number; body: unknown } | null = null;
+  /** The deck list of every question about a plan. */
+  readonly asked: RunSettings["deck_list"][] = [];
   /** Every request as "GET /solo/bots/runs". */
   readonly requests: string[] = [];
   /** The settings of every start that was asked for. */
@@ -170,6 +178,11 @@ export class FakeBotLab {
   private async answer(method: string, path: string, init: RequestInit): Promise<Response> {
     if (path === "") return json(this.lab);
     if (path === "/runs") return method === "POST" ? this.start(String(init.body)) : json(this.runs);
+    if (path === "/plan" || path === "/plan/choices") {
+      this.asked.push(JSON.parse(String(init.body)) as RunSettings["deck_list"]);
+      if (this.planRefusal) return json(this.planRefusal.body, this.planRefusal.status);
+      return json(path === "/plan" ? this.suggestion : this.choices);
+    }
     if (path.startsWith("/compare?")) {
       const asked = new URLSearchParams(path.slice(path.indexOf("?")));
       if (this.runs.some((run) => isUnreadable(run) && [...asked.values()].includes(run.id))) return CANT_READ();
@@ -222,6 +235,7 @@ export class FakeBotLab {
       deck_name: settings.deck_name,
       opponents: 1 + settings.deck_list.ai_decks.length,
       events: settings.deck_list.scheduled_events ?? [],
+      plan_rules: settings.plan?.rules.length ?? 0,
       games: settings.games,
       finished: 0,
       state: "LoadingCards",

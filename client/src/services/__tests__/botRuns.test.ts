@@ -8,10 +8,13 @@ import {
   deleteRun,
   fetchBotLab,
   listRuns,
+  knowsPlans,
+  loadPlanChoices,
   loadReplay,
   loadRun,
   startRun,
   stopRun,
+  suggestPlan,
   type RunSettings,
 } from "../botRuns";
 
@@ -43,7 +46,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchBotLab", () => {
   it("tells which program serves the app", async () => {
-    expect(await fetchBotLab()).toEqual({ build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000 });
+    expect(await fetchBotLab()).toEqual({ build: "ee2b9ef6-0123456789abcdef", threads: 7, turn_limit: 20, max_games: 5000, plans: 1 });
   });
 
   // An older solo-lab and the development server answer every address without a file with the app's own page.
@@ -266,5 +269,44 @@ describe("compareRuns", () => {
   it("is null for two runs that share no game", async () => {
     answering(null, 404);
     expect(await compareRuns("1-1", "1-2")).toBeNull();
+  });
+});
+
+describe("a game plan for a deck", () => {
+  const deck = SETTINGS.deck_list;
+
+  it("is only for a program that knows plans", () => {
+    expect(knowsPlans(lab.lab)).toBe(true);
+    expect(knowsPlans({ ...lab.lab, plans: undefined })).toBe(false);
+  });
+
+  it("is suggested by the program", async () => {
+    lab.suggestion = { rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] };
+    expect(await suggestPlan(deck)).toEqual({ type: "Suggested", plan: lab.suggestion });
+    expect(lab.asked).toEqual([deck]);
+  });
+
+  it("is refused for what a run is refused for", async () => {
+    lab.planRefusal = { status: 400, body: { type: "UnknownCards", cards: ["Sol Rign"] } };
+    expect(await suggestPlan(deck)).toEqual({ type: "Refused", reason: { type: "UnknownCards", cards: ["Sol Rign"] } });
+    lab.planRefusal = { status: 500, body: { type: "Failed", reason: "a hole" } };
+    await expect(suggestPlan(deck)).rejects.toThrow("500");
+  });
+
+  it("names what the program finds in the deck", async () => {
+    lab.choices = { cards: ["Krenko, Mob Boss", "Mountain"], subtypes: ["Goblin"] };
+    expect(await loadPlanChoices(deck)).toEqual(lab.choices);
+    lab.planRefusal = { status: 503, body: { type: "NoCardData", reason: "no file" } };
+    await expect(loadPlanChoices(deck)).rejects.toThrow("503");
+  });
+
+  // An address is kept in the browser's history, and a request's address in many a log.
+  it("is never in an address", async () => {
+    lab.suggestion = { rules: [{ type: "PlayEarly", card: "Krenko, Mob Boss" }] };
+    await suggestPlan(deck);
+    await loadPlanChoices(deck);
+    await startRun({ ...SETTINGS, plan: lab.suggestion });
+    expect(lab.requests).toEqual(["POST /solo/bots/plan", "POST /solo/bots/plan/choices", "POST /solo/bots/runs"]);
+    expect(lab.starts[0].plan).toEqual(lab.suggestion);
   });
 });

@@ -6,20 +6,23 @@ import { useAudioContext } from "../audio/useAudioContext";
 import { RunList } from "../components/bots/RunList";
 import { RunProgress } from "../components/bots/RunProgress";
 import { RunResults } from "../components/bots/RunResults";
-import { RunSetup, type KeptSettings, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
+import { RunSetup, type KeptSettings, type PlanSettings, type RunChoices, type StartFailure } from "../components/bots/RunSetup";
 import type { ResultsState } from "../components/bots/gamePlace";
 import { runAddress } from "../components/bots/runAddress";
 import { MenuPanel, MenuShell } from "../components/menu/MenuShell";
 import { MyDecks } from "../components/menu/MyDecks";
 import { menuButtonClass } from "../components/menu/buttonStyles";
 import { SoloNotice } from "../components/solo/SoloCardCheck";
-import { ACTIVE_DECK_KEY } from "../constants/storage";
+import { ACTIVE_DECK_KEY, isRandomDeckSelection } from "../constants/storage";
 import { goingRun, isLost, useBotRuns, type BotRuns } from "../hooks/useBotRuns";
+import { useGamePlan } from "../hooks/useGamePlan";
 import { useRunResults } from "../hooks/useRunResults";
 import { useSoloDeck } from "../hooks/useSoloDeck";
-import { buildSoloDeckList } from "../providers/GameProvider";
+import { buildSoloDeckList, type DeckListPayload } from "../providers/GameProvider";
 import { catalogRequestKey, useAiDeckCatalog, useSettledAiCatalog } from "../services/aiDeckCatalog";
-import { DEFAULT_GAMES, NoAnswerError, isGoing, type RunHeader } from "../services/botRuns";
+import {
+  DEFAULT_GAMES, NoAnswerError, isGoing, loadPlanChoices, suggestPlan, type RunHeader,
+} from "../services/botRuns";
 import type { DeckCompatibilityResult } from "../services/deckCompatibility";
 import { useCardDataStore } from "../stores/cardDataStore";
 import { FORMAT_DEFAULTS } from "../stores/multiplayerStore";
@@ -41,7 +44,9 @@ export function BotTestingPage() {
 
   const [startedId, setStartedId] = useState<string | null>(null);
   const forgetStarted = useCallback(() => setStartedId(null), []);
-  const [settings, setSettings] = useState<KeptSettings>({ games: String(DEFAULT_GAMES), opponents: 1 });
+  const [settings, setSettings] = useState<KeptSettings>({
+    games: String(DEFAULT_GAMES), opponents: 1, planUse: "with",
+  });
   const endRef = useRef<HTMLDivElement>(null);
   const going = isLost(bots.connection) ? undefined : goingRun(bots.runs);
   // Two at most, and not the same one twice.
@@ -184,6 +189,7 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
   const settledCatalog = useSettledAiCatalog(catalog, catalogRequestKey("Commander", "Bo1"));
   const deck = useSoloDeck(activeDeck, compat, catalog);
   const cardDataLoading = useCardDataStore((s) => s.status) === "loading";
+  const { gamePlan, changePlan } = useGamePlan(isRandomDeckSelection(activeDeck) ? null : activeDeck);
 
   // Stable, as every deck tile gets them.
   const selectDeck = useCallback((name: string) => {
@@ -196,7 +202,9 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
     void navigate(`/deck-builder?${new URLSearchParams({ deck: name, format: "commander", returnTo: "/bots" })}`);
   }, [navigate]);
 
-  const startWith = async (deckName: string, { games, opponents, events }: RunChoices): Promise<StartFailure | null> => {
+  const startWith = async (
+    deckName: string, { games, opponents, events, plan }: RunChoices,
+  ): Promise<StartFailure | null> => {
     let list;
     try {
       list = await buildSoloDeckList(t, deckName, opponents, events);
@@ -204,7 +212,7 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
       return { type: "NoDeckList", reason: error instanceof Error ? error.message : String(error) };
     }
     try {
-      const outcome = await bots.start({ deck_name: list.deckName, deck_list: list.deckList, games });
+      const outcome = await bots.start({ deck_name: list.deckName, deck_list: list.deckList, games, ...(plan && { plan }) });
       if (outcome.type === "Refused") return outcome.reason;
       onStarted(outcome.run.id);
       return null;
@@ -212,6 +220,21 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
       // The page says by itself that the window is closed.
       return error instanceof NoAnswerError ? null : { type: "Unexplained" };
     }
+  };
+  /** Asks the program about the deck's plan. Its opponents and events have nothing to do with it. */
+  const askAboutPlan = async <T,>(question: (deckList: DeckListPayload) => Promise<T>, deckName: string): Promise<T> => {
+    const { deckList } = await buildSoloDeckList(t, deckName, 1, []);
+    return question(deckList).catch((error: unknown) => {
+      // Then the page finds out that the window is closed, and says so.
+      if (error instanceof NoAnswerError) void bots.refresh();
+      throw error;
+    });
+  };
+  const plan: PlanSettings | null = gamePlan && {
+    gamePlan,
+    onChange: changePlan,
+    loadChoices: () => askAboutPlan(loadPlanChoices, gamePlan.deckName),
+    suggest: () => askAboutPlan(suggestPlan, gamePlan.deckName).catch(() => ({ type: "Refused", reason: { type: "Unexplained" } })),
   };
   const run = async (choices: RunChoices) => {
     // The deck that the page names, also when another tab has made another one active.
@@ -264,6 +287,7 @@ function SetUpAndList({ bots, going, settings, headingRef, onSettings, onStarted
             status={status}
             failure={isOver ? null : failure}
             settings={settings}
+            plan={plan}
             onChange={(changed) => {
               onSettings(changed);
               // The reason was about the settings before it.

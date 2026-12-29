@@ -383,3 +383,63 @@ describe("RunResults — while a run goes on", () => {
     expect(within(section("Games")).getAllByRole("listitem")).toHaveLength(100);
   });
 });
+
+describe("RunResults — a run with a game plan", () => {
+  const PLANNED = runResults(runHeader({ ...HUNDRED, id: "1-2", typical_win: 9, plan_rules: 4 }));
+  const change = { events: "Same", plan: "Different" } as const;
+  const faster = runComparison({ turns: { value: -1.27, margin: 0.41 }, change });
+
+  it("says how many rules the bot followed", () => {
+    show([PLANNED]);
+    expect(screen.getByText("Game plan: 4 rules")).toBeInTheDocument();
+    cleanup();
+
+    show([PLAIN]);
+    expect(screen.queryByText(/^Game plan/)).toBeNull();
+  });
+
+  it("says how many turns the plan brings, with the margin", () => {
+    show([PLAIN, PLANNED], faster);
+
+    const key = screen.getByRole("list", { name: "The two runs" });
+    expect(rowsOf(key)).toEqual([expect.stringMatching(/^Without it/), expect.stringMatching(/^With the game plan.*Game plan: 4 rules$/)]);
+    expect(tile("What the game plan brings")).toHaveTextContent(
+      "1.3 turns soonergive or take 0.4A game without a win counts as turn 21.",
+    );
+  });
+
+  it("claims nothing that chance could have done", () => {
+    show([PLAIN, PLANNED], runComparison({ turns: { value: -0.3, margin: 0.5 }, turns_difference: "NotClear", change }));
+
+    expect(tile("What the game plan brings")).toHaveTextContent(
+      "No clear difference0.3 turns sooner, give or take 0.5",
+    );
+  });
+
+  it("doesn't say that a plan brings something when the deck wins later with it", () => {
+    show([PLAIN, PLANNED], runComparison({ turns: { value: 1.27, margin: 0.41 }, change }));
+
+    expect(tile("Difference")).toHaveTextContent("1.3 turns laterWith the game plan against Without itgive or take 0.4");
+  });
+
+  it("doesn't put down to the plan, or to an event, what may come from the other", () => {
+    show([PLAIN, runResults({ ...PLANNED.header, events: [WIPE] })], runComparison({ change: { events: "Added", plan: "Different" } }));
+    expect(tile("Difference")).toHaveTextContent("Wrath of God after turn 6, with the game plan against No events, without a game plan");
+    cleanup();
+
+    show([PLAIN, PLANNED], runComparison({ change: { ...change, cards_in: ["Goblin Guide"] } }));
+    expect(tile("Difference")).toBeInTheDocument();
+  });
+
+  it("says so when the plan was changed", () => {
+    show([PLANNED, { ...PLANNED, header: { ...PLANNED.header, id: "1-3" } }], faster);
+
+    expect(screen.getByText("The game plan changed.")).toBeInTheDocument();
+    expect(tile("Difference")).toBeInTheDocument();
+    cleanup();
+
+    // That much the names say already.
+    show([PLAIN, PLANNED], faster);
+    expect(screen.queryByText("The game plan changed.")).toBeNull();
+  });
+});
