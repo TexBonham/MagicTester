@@ -1,9 +1,10 @@
 //! Follows the plan that the player gave for the deck ([`GamePlan`]).
 //!
-//! At priority [`Agenda`] reads the whole plan once for the decision: what comes next
-//! and in which order, and what has to wait. What comes next outscores whatever the bot
-//! would do without a plan; what has to wait is rejected, which always leaves the pass.
-//! A rejection by another policy stands, so the plan never makes the bot harm itself.
+//! At priority [`Agenda`] reads the whole plan once for the decision: what comes next and
+//! in which order, and what has to wait. [`keep_to_the_plan`] applies it when all moves are
+//! scored: the next step of the plan is taken whatever the bot thinks of it, as long as no
+//! policy rejects it, so the plan never makes the bot harm itself. Without a step the bot
+//! goes its own way with the moves that don't have to wait, and the pass always stays.
 //!
 //! The prompts that a plan has a word on are answered here too: the X of a card that
 //! waits for a number, a card to return from the graveyard, an ability that costs life,
@@ -28,16 +29,13 @@ use engine::types::ability::{
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{GameState, PayCostKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
-use crate::card_hints::should_play_now;
-use crate::cast_facts::{
-    cast_facts_for_action, effective_activated_ability, is_cast_family_action,
-};
+use crate::cast_facts::{effective_activated_ability, is_cast_family_action};
 use crate::combat_ai::unblocked_attack_beats;
 use crate::context::AiContext;
 use crate::features::DeckFeatures;
@@ -45,23 +43,22 @@ use crate::game_plan::{GamePlan, PlanRule, Until, Wanted};
 use crate::projection::settle_after;
 use crate::session::{AiSession, PolicyState};
 
-use super::context::{PolicyContext, PolicySweep};
+use super::context::{collect_ability_effects, PolicyContext, PolicySweep};
 use super::registry::{
-    DecisionKind, PolicyId, PolicyReason, PolicyRegistry, PolicyVerdict, TacticalPolicy,
-    CRITICAL_MAX, STRONG_MAX,
+    DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX, STRONG_MAX,
 };
 use super::tutor::score_search_choice_selection;
 
-/// What the plan does first gets the most that a policy can give, and each later step
-/// so much less that the order holds against anything else the bot sees in them.
+/// What a step is worth to a bot that searches, where the plan is one opinion among others:
+/// the first one the most that a policy can give, each later one less.
 const FIRST_STEP: f64 = CRITICAL_MAX;
 const STEP_DOWN: f64 = 3.0;
 const LAST_STEP: f64 = STRONG_MAX + 0.5;
 /// What the plan is against where rejecting it could leave no answer at all.
 const ONLY_IF_THERE_IS_NOTHING_ELSE: f64 = -CRITICAL_MAX;
 
-/// In so many own turns a saved card was all that was left to do with the mana: then it
-/// is cast although its moment hasn't come.
+/// In so many own turns a saved card could be paid and nothing else in hand was worth
+/// casting: then it is cast although its moment hasn't come.
 const TURNS_OF_WAITING: usize = 3;
 
 fn step_score(place: usize) -> f64 {
@@ -69,11 +66,16 @@ fn step_score(place: usize) -> f64 {
 }
 
 /// What a candidate at priority does with one object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Move {
     Play(ObjectId),
     Cast(ObjectId),
-    Use { source: ObjectId, ability: usize },
+    Use {
+        source: ObjectId,
+        ability: usize,
+    },
+    /// It leaves the hand without being what it is: foretold, or face down.
+    PutAway(ObjectId),
 }
 
 impl Move {
@@ -88,6 +90,9 @@ impl Move {
                 source: *source_id,
                 ability: *ability_index,
             }),
+            GameAction::Foretell { object_id, .. } | GameAction::PlayFaceDown { object_id, .. } => {
+                Some(Self::PutAway(*object_id))
+            }
             action if is_cast_family_action(action) => action.source_object().map(Self::Cast),
             _ => None,
         }
@@ -95,7 +100,10 @@ impl Move {
 
     fn object(self) -> ObjectId {
         match self {
-            Self::Play(object) | Self::Cast(object) | Self::Use { source: object, .. } => object,
+            Self::Play(object)
+            | Self::Cast(object)
+            | Self::Use { source: object, .. }
+            | Self::PutAway(object) => object,
         }
     }
 }
@@ -107,133 +115,252 @@ enum Word {
     Now(usize),
     /// It wins the game, so nothing comes before it.
     Wins,
-    /// Its moment hasn't come. The rule's place says when it is its turn if nothing else
-    /// is left to do.
+    /// Its moment hasn't come and may never come.
     Saved(usize),
+    /// Not before a turn that is sure to come.
+    Later,
     /// Never now, for this reason.
     No(&'static str),
     /// With the mana that is left at the end.
     Spare(usize),
 }
 
+/// How far the turn has come, for what the plan does with the mana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moment {
+    MainPhaseBeforeCombat,
+    MainPhaseAfterCombat,
+    /// Any other, also a main phase in which something waits to resolve.
+    Other,
+}
+
 /// What the plan says about one decision at priority.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Agenda {
-    steps: Vec<(Move, f64)>,
-    held_back: Vec<(Move, &'static str)>,
+    moment: Moment,
+    /// What comes next, with its place.
+    steps: Vec<(Move, usize)>,
+    /// The saved cards that can be given up on, in the order of the rules.
+    saved: Vec<(usize, Move)>,
+    /// The abilities for the spare mana, in the order of the rules.
+    spare: Vec<(usize, Move)>,
+    /// Everything that has to wait, those two among it.
+    waiting: Vec<(Move, &'static str)>,
 }
 
 impl Agenda {
     fn of(ctx: &PolicyContext<'_>, plan: &GamePlan) -> Self {
         let position = Position::of(ctx, plan);
-        let mut moves: Vec<(Move, &CandidateAction)> = Vec::new();
+        let mut agenda = Self {
+            moment: position.moment(),
+            steps: Vec::new(),
+            saved: Vec::new(),
+            spare: Vec::new(),
+            waiting: Vec::new(),
+        };
+        let (mut wins, mut now, mut lands) = (Vec::new(), Vec::new(), Vec::new());
+        let mut seen: Vec<Move> = Vec::new();
         for candidate in &ctx.decision.candidates {
-            if let Some(mv) = Move::of(&candidate.action) {
-                if !moves.iter().any(|(known, _)| *known == mv) {
-                    moves.push((mv, candidate));
-                }
-            }
-        }
-
-        let mut agenda = Self::default();
-        let (mut wins, mut now, mut saved, mut spare, mut lands) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for &(mv, candidate) in &moves {
-            let word = position.word_on(ctx, mv, candidate);
-            if matches!(mv, Move::Play(_)) && !matches!(word, Some(Word::Saved(_) | Word::No(_))) {
-                lands.push(mv);
-            }
-            match word {
+            let Some(mv) = Move::of(&candidate.action).filter(|mv| !seen.contains(mv)) else {
+                continue;
+            };
+            seen.push(mv);
+            let is_a_land = matches!(mv, Move::Play(_));
+            match position.word_on(ctx, mv, candidate) {
                 Some(Word::Wins) => wins.push(mv),
-                Some(Word::Now(rule)) => now.push((rule, mv)),
-                Some(Word::Saved(rule)) => saved.push((rule, mv)),
-                Some(Word::Spare(rule)) => spare.push((rule, mv)),
-                Some(Word::No(reason)) => agenda.held_back.push((mv, reason)),
-                None => {}
+                Some(Word::Now(rule)) => {
+                    now.push((rule, mv));
+                    lands.extend(is_a_land.then_some(mv));
+                }
+                Some(Word::Saved(rule)) => {
+                    agenda.saved.push((rule, mv));
+                    agenda.waiting.push((mv, "game_plan_saved_for_later"));
+                }
+                Some(Word::Later) => agenda.waiting.push((mv, "game_plan_saved_for_later")),
+                Some(Word::Spare(rule)) => {
+                    agenda.spare.push((rule, mv));
+                    agenda.waiting.push((mv, "game_plan_spare_mana_comes_last"));
+                }
+                Some(Word::No(reason)) => agenda.waiting.push((mv, reason)),
+                None => lands.extend(is_a_land.then_some(mv)),
             }
         }
-        for rules in [&mut now, &mut saved, &mut spare] {
+        for rules in [&mut now, &mut agenda.saved, &mut agenda.spare] {
             rules.sort_by_key(|(rule, mv)| (*rule, mv.object()));
         }
 
-        // Whether anything is left to do with the mana besides the saved cards and the spare
-        // mana. Only asked for these, because it weighs the spells in hand once more.
-        let has_time = position.is_own_main_phase();
-        let is_busy = has_time
-            && !(saved.is_empty() && spare.is_empty())
-            && (!wins.is_empty()
-                || !lands.is_empty()
-                || now.iter().any(|(_, mv)| matches!(mv, Move::Use { .. }))
-                || moves.iter().any(|&(mv, candidate)| {
-                    matches!(mv, Move::Cast(_))
-                        && !saved.iter().any(|(_, kept)| *kept == mv)
-                        && the_bot_would_cast(ctx, candidate)
-                }));
-
-        let is_given_up = has_time && !is_busy && spare.is_empty();
-        let mut released = Vec::new();
-        for (rule, mv) in saved {
-            if is_given_up && position.has_waited_in_vain(ctx, rule, mv) {
-                released.push((rule, mv));
-            } else {
-                agenda.held_back.push((mv, "game_plan_saved_for_later"));
-            }
-        }
-        if !has_time || is_busy {
-            for (_, mv) in spare.drain(..) {
-                agenda
-                    .held_back
-                    .push((mv, "game_plan_mana_for_the_hand_first"));
-            }
-        }
-
         // The abilities that head the list come before the land: a land that returns to
-        // the hand for its ability can then be the land of the turn.
+        // the hand for its ability can then be the land of the turn. But the mana for a
+        // card of a higher rule may only be there with the land.
         let (early_lands, mut now): (Vec<_>, Vec<_>) = now
             .into_iter()
             .partition(|(_, mv)| matches!(mv, Move::Play(_)));
-        let first_cast = now
+        let after_the_land = now
             .iter()
-            .position(|(_, mv)| matches!(mv, Move::Cast(_)))
-            .unwrap_or(now.len());
-        let after_the_land = now.split_off(first_cast);
+            .position(|(rule, mv)| {
+                matches!(mv, Move::Cast(_)) || position.a_card_is_due_before(*rule)
+            })
+            .map_or_else(Vec::new, |first| now.split_off(first));
         let mut order: Vec<Vec<Move>> = vec![wins];
         order.extend(card_by_card(now));
         order.extend(card_by_card(early_lands));
         order.extend(position.lands_in_order(lands, !after_the_land.is_empty()));
-        order.extend(card_by_card(
-            after_the_land.into_iter().chain(released).chain(spare),
-        ));
+        order.extend(card_by_card(after_the_land));
         for (place, step) in order.iter().filter(|step| !step.is_empty()).enumerate() {
             for mv in step {
-                if !agenda.steps.iter().any(|(known, _)| known == mv) {
-                    agenda.steps.push((*mv, step_score(place)));
+                if agenda.place_of(*mv).is_none() {
+                    agenda.steps.push((*mv, place));
                 }
             }
         }
         agenda
     }
 
-    /// The score of what comes next, for a caller that ranks candidates by itself.
-    pub(crate) fn step(&self, action: &GameAction) -> Option<f64> {
-        let mv = Move::of(action)?;
+    fn place_of(&self, mv: Move) -> Option<usize> {
         self.steps
             .iter()
-            .find_map(|(step, score)| (*step == mv).then_some(*score))
+            .find_map(|(step, place)| (*step == mv).then_some(*place))
     }
 
-    fn verdict(&self, action: &GameAction) -> Option<PolicyVerdict> {
-        if let Some(score) = self.step(action) {
+    /// The place of a move among the steps that come next, 0 for the first.
+    pub(crate) fn place(&self, action: &GameAction) -> Option<usize> {
+        self.place_of(Move::of(action)?)
+    }
+
+    fn why_it_waits(&self, action: &GameAction) -> Option<&'static str> {
+        let mv = Move::of(action)?;
+        self.waiting
+            .iter()
+            .find_map(|(held, reason)| (*held == mv).then_some(*reason))
+    }
+
+    /// What a bot that weighs its moves against each other makes of the agenda. For one that
+    /// takes the best at once [`keep_to_the_plan`] settles what waits, and only there it can
+    /// be told whether anything else is left to do.
+    fn verdict(&self, ctx: &PolicyContext<'_>) -> Option<PolicyVerdict> {
+        let action = &ctx.candidate.action;
+        if let Some(place) = self.place(action) {
             return Some(PolicyVerdict::critical(
-                score,
+                step_score(place),
                 PolicyReason::new("game_plan_next_step"),
             ));
         }
-        let mv = Move::of(action)?;
-        self.held_back
+        let reason = PolicyReason::new(self.why_it_waits(action)?);
+        Some(if ctx.config.search.enabled {
+            PolicyVerdict::reject(reason)
+        } else {
+            PolicyVerdict::neutral(reason)
+        })
+    }
+
+    /// The saved cards to give up on in this turn, in the order of the rules. To be asked when
+    /// nothing else in hand is worth casting: the turn then counts for each saved card.
+    fn given_up(&self, position: &Position<'_>, session: &AiSession) -> Vec<(usize, Move)> {
+        let turn = position.own_turns();
+        let waited = |mv: Move| {
+            with_notes(session, |notes| {
+                notes.waited(position.player, mv.object(), turn)
+            })
+        };
+        self.saved
             .iter()
-            .find_map(|(held, reason)| (*held == mv).then_some(*reason))
-            .map(|reason| PolicyVerdict::reject(PolicyReason::new(reason)))
+            .copied()
+            .filter(|(_, mv)| waited(*mv).is_some_and(|turns| turns >= TURNS_OF_WAITING))
+            .collect()
+    }
+}
+
+/// Whether the plan has settled what comes next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlanSays {
+    ThisNext,
+    /// Everything that is left can be ranked as if there were no plan.
+    NothingNow,
+}
+
+/// Leaves of all `scored` moves only what the plan wants next. If that is nothing, leaves all
+/// but what has to wait. `scored` is what the bot may do and thinks of it, so a move that
+/// another policy or a guard takes out holds nothing up, and "worth it" means what it means
+/// for the bot: better than passing.
+pub(crate) fn keep_to_the_plan(
+    state: &GameState,
+    player: PlayerId,
+    session: &AiSession,
+    agenda: Option<&Agenda>,
+    scored: &mut Vec<(GameAction, f64)>,
+) -> PlanSays {
+    let (Some(plan), Some(agenda)) = (session.game_plan(player), agenda) else {
+        return PlanSays::NothingNow;
+    };
+    if !scored.iter().any(|(_, score)| score.is_finite()) {
+        return PlanSays::NothingNow;
+    }
+    scored.retain(|(_, score)| score.is_finite());
+    let next = scored
+        .iter()
+        .filter_map(|(action, _)| agenda.place(action))
+        .min();
+    if let Some(next) = next {
+        scored.retain(|(action, _)| agenda.place(action) == Some(next));
+        return PlanSays::ThisNext;
+    }
+
+    let pass = scored
+        .iter()
+        .find(|(action, _)| *action == GameAction::PassPriority)
+        .map_or(f64::NEG_INFINITY, |(_, score)| *score);
+    let something_is_worth_it = scored.iter().any(|(action, score)| {
+        *score > pass
+            && matches!(Move::of(action), Some(Move::Play(_) | Move::Cast(_)))
+            && agenda.why_it_waits(action).is_none()
+    });
+    let is_possible = |(_, mv): &(usize, Move)| {
+        scored
+            .iter()
+            .any(|(action, _)| Move::of(action) == Some(*mv))
+    };
+    let position = Position {
+        state,
+        player,
+        plan,
+    };
+    let is_quiet = agenda.moment != Moment::Other && !something_is_worth_it;
+    let given_up = if is_quiet {
+        agenda.given_up(&position, session)
+    } else {
+        Vec::new()
+    };
+    // Before combat, creatures that make mana may still want to attack.
+    let spare = if is_quiet && agenda.moment == Moment::MainPhaseAfterCombat {
+        agenda.spare.as_slice()
+    } else {
+        &[]
+    };
+    let last_resort = given_up.iter().chain(spare).copied().find(is_possible);
+    match last_resort {
+        Some((_, chosen)) => {
+            // Which of several abilities of the card to use is left to the other policies.
+            let is_the_card = |action: &GameAction| {
+                Move::of(action).is_some_and(|mv| {
+                    mv.object() == chosen.object()
+                        && agenda
+                            .saved
+                            .iter()
+                            .chain(&agenda.spare)
+                            .any(|(_, held)| *held == mv)
+                })
+            };
+            scored.retain(|(action, _)| is_the_card(action));
+            PlanSays::ThisNext
+        }
+        None => {
+            // The pass goes on too. Should it be missing, the bot still needs a move.
+            let goes_on = |(action, _): &(GameAction, f64)| agenda.why_it_waits(action).is_none();
+            if scored.iter().any(goes_on) {
+                scored.retain(goes_on);
+            }
+            PlanSays::NothingNow
+        }
     }
 }
 
@@ -277,13 +404,43 @@ impl<'a> Position<'a> {
         self.state.active_player == self.player
     }
 
+    fn moment(&self) -> Moment {
+        match self.state.phase {
+            _ if !self.is_own_turn() || !self.state.stack.is_empty() => Moment::Other,
+            Phase::PreCombatMain => Moment::MainPhaseBeforeCombat,
+            Phase::PostCombatMain => Moment::MainPhaseAfterCombat,
+            _ => Moment::Other,
+        }
+    }
+
     fn is_own_main_phase(&self) -> bool {
-        self.is_own_turn()
-            && self.state.stack.is_empty()
-            && matches!(
-                self.state.phase,
-                Phase::PreCombatMain | Phase::PostCombatMain
-            )
+        self.moment() != Moment::Other
+    }
+
+    /// The bot's turns so far, this one included if it is one.
+    fn own_turns(&self) -> u32 {
+        self.state.players[usize::from(self.player.0)].turns_taken
+    }
+
+    /// Whether a rule above the one at this place names a card to cast that the bot has in
+    /// hand or in the command zone, castable or not.
+    fn a_card_is_due_before(&self, rule: usize) -> bool {
+        let hand = self.state.players[usize::from(self.player.0)].hand.iter();
+        let mut at_hand = hand
+            .chain(self.state.command_zone.iter())
+            .filter_map(|id| self.state.objects.get(id))
+            .filter(|object| object.owner == self.player && !is_a_land(object));
+        at_hand.any(|object| {
+            self.plan.rules[..rule].iter().any(|rule| match rule {
+                PlanRule::PlayEarly { card } | PlanRule::SaveUntil { card, .. } => {
+                    card == goes_by(object)
+                }
+                PlanRule::FindFirst { .. }
+                | PlanRule::UseEveryTurn { .. }
+                | PlanRule::SpareMana { .. }
+                | PlanRule::StopAtLife { .. } => false,
+            })
+        })
     }
 
     /// What the first rule with a word on `mv` says.
@@ -298,15 +455,32 @@ impl<'a> Position<'a> {
         self.rules()
             .filter(|(_, rule)| names_the_card(rule, name))
             .find_map(|(place, rule)| match (rule, mv) {
+                // The rule means the spell, not the land on its back.
+                (PlanRule::PlayEarly { .. } | PlanRule::SaveUntil { .. }, Move::Play(_))
+                    if !is_a_land(object) =>
+                {
+                    Some(Word::No("game_plan_wanted_for_its_front"))
+                }
                 (PlanRule::PlayEarly { .. }, Move::Play(_) | Move::Cast(_)) => {
                     self.is_own_main_phase().then_some(Word::Now(place))
                 }
                 (PlanRule::SaveUntil { until, .. }, Move::Play(_) | Move::Cast(_)) => {
-                    match (until, self.has_come(ctx, until, object, candidate)) {
+                    match (until, self.has_come(ctx, until, object, mv, candidate)) {
                         (Until::ItWins, true) => Some(Word::Wins),
                         (_, true) => self.is_own_main_phase().then_some(Word::Now(place)),
-                        (_, false) => Some(Word::Saved(place)),
+                        (Until::Turn { .. }, false) => Some(Word::Later),
+                        (
+                            Until::ItWins | Until::XIsAtLeast { .. } | Until::Creatures { .. },
+                            false,
+                        ) => Some(Word::Saved(place)),
                     }
+                }
+                // Neither cycled nor put away.
+                (PlanRule::SaveUntil { .. }, Move::Use { .. }) if object.zone == Zone::Hand => {
+                    Some(Word::No("game_plan_stays_in_hand"))
+                }
+                (PlanRule::SaveUntil { .. }, Move::PutAway(_)) => {
+                    Some(Word::No("game_plan_stays_in_hand"))
                 }
                 (PlanRule::UseEveryTurn { .. }, Move::Use { source, ability }) => {
                     let definition = self.definition(&candidate.action)?;
@@ -369,11 +543,12 @@ impl<'a> Position<'a> {
         ctx: &PolicyContext<'_>,
         until: &Until,
         card: &GameObject,
+        mv: Move,
         candidate: &CandidateAction,
     ) -> bool {
         match until {
             // Only the decision that is really taken is worth playing the card out.
-            Until::ItWins => ctx.at_root() && self.wins_with(ctx, card.id, &candidate.action),
+            Until::ItWins => ctx.at_root() && self.wins_with(ctx, mv, &candidate.action),
             Until::XIsAtLeast { x } => self.greatest_x(card) >= *x,
             Until::Creatures { count } => {
                 let creatures = self
@@ -389,9 +564,7 @@ impl<'a> Position<'a> {
                     .count();
                 creatures as u64 >= u64::from(*count)
             }
-            Until::Turn { turn } => {
-                self.state.players[usize::from(self.player.0)].turns_taken >= *turn
-            }
+            Until::Turn { turn } => self.own_turns() >= *turn,
         }
     }
 
@@ -403,10 +576,10 @@ impl<'a> Position<'a> {
 
     /// Whether an opponent loses this turn if the card is played now. Asked once in a
     /// position, because it plays the card out on a copy of the game.
-    fn wins_with(&self, ctx: &PolicyContext<'_>, card: ObjectId, action: &GameAction) -> bool {
+    fn wins_with(&self, ctx: &PolicyContext<'_>, mv: Move, action: &GameAction) -> bool {
         let asked_at = crate::planner::cached_position_hash(self.state);
         let session = &ctx.context.session;
-        if let Some(answer) = with_notes(session, |notes| notes.answer(asked_at, card)).flatten() {
+        if let Some(answer) = with_notes(session, |notes| notes.answer(asked_at, mv)).flatten() {
             return answer;
         }
         let answer = players::opponents(self.state, self.player)
@@ -415,7 +588,7 @@ impl<'a> Position<'a> {
                 settle_after(self.state, self.player, opponent, action)
                     .is_some_and(|after| self.has_beaten(opponent, &after))
             });
-        with_notes(session, |notes| notes.keep(asked_at, card, answer));
+        with_notes(session, |notes| notes.keep(asked_at, mv, answer));
         answer
     }
 
@@ -437,26 +610,6 @@ impl<'a> Position<'a> {
                 && unblocked_attack_beats(after, self.player, opponent))
     }
 
-    /// Notes that a saved card was all that was left to do in this turn, and says whether
-    /// that has been so often enough. A turn that is still to come isn't waited for in vain.
-    fn has_waited_in_vain(&self, ctx: &PolicyContext<'_>, rule: usize, mv: Move) -> bool {
-        let is_hopeful = matches!(
-            self.plan.rules.get(rule),
-            Some(PlanRule::SaveUntil {
-                until: Until::Turn { .. },
-                ..
-            })
-        );
-        if is_hopeful || !ctx.at_root() {
-            return false;
-        }
-        let turn = self.state.players[usize::from(self.player.0)].turns_taken;
-        with_notes(&ctx.context.session, |notes| {
-            notes.waited(self.player, mv.object(), turn)
-        })
-        .is_some_and(|turns| turns >= TURNS_OF_WAITING)
-    }
-
     /// The lands that can be played, the wanted ones first. The others only count when a
     /// card waits to be cast after the land, or when there is but one: without a plan the
     /// bot would play that one before it looks at anything else. A spell with a land on its
@@ -465,12 +618,7 @@ impl<'a> Position<'a> {
         let ids: Vec<ObjectId> = lands
             .iter()
             .map(|mv| mv.object())
-            .filter(|id| {
-                self.state
-                    .objects
-                    .get(id)
-                    .is_some_and(|card| card.card_types.core_types.contains(&CoreType::Land))
-            })
+            .filter(|id| self.state.objects.get(id).is_some_and(is_a_land))
             .collect();
         let mut wanted: Vec<(usize, ObjectId)> = self
             .wanted_places(&ids)
@@ -576,6 +724,11 @@ fn goes_by(object: &GameObject) -> &str {
     }
 }
 
+/// Of a card in hand: whether its front is a land.
+fn is_a_land(card: &GameObject) -> bool {
+    card.card_types.core_types.contains(&CoreType::Land)
+}
+
 fn names_the_card(rule: &PlanRule, name: &str) -> bool {
     match rule {
         PlanRule::FindFirst { .. } => false,
@@ -605,48 +758,29 @@ fn is_meant_by_use(object: &GameObject, ability: &AbilityDefinition) -> bool {
                 .any(|other| counts(other) && costs_mana(other)))
 }
 
-/// Whether the bot, by all it knows but the plan, would rather cast this than pass. A
-/// counterspell without a spell to counter doesn't keep the mana from anything else.
-fn the_bot_would_cast(ctx: &PolicyContext<'_>, candidate: &CandidateAction) -> bool {
-    let score = PolicyRegistry::shared().score_without(
-        PolicyId::GamePlan,
-        &PolicyContext {
-            state: ctx.state,
-            decision: ctx.decision,
-            candidate,
-            ai_player: ctx.ai_player,
-            config: ctx.config,
-            context: ctx.context,
-            cast_facts: cast_facts_for_action(ctx.state, &candidate.action, ctx.ai_player),
-            search_depth: ctx.search_depth,
-        },
-    );
-    score + should_play_now(ctx.state, &candidate.action, ctx.ai_player) > 0.0
-}
-
 /// What the bot remembers from one decision to the next while it follows a plan.
 #[derive(Debug, Clone, Default)]
 pub struct PlanNotes {
-    /// The own turns in which a saved card was all that was left to do with the mana.
+    /// The own turns in which a saved card could be paid and nothing else was worth casting.
     waiting: HashMap<(PlayerId, ObjectId), Vec<u32>>,
     /// The position in which it was last asked what wins, and the answers there.
     asked_at: Option<u64>,
-    answers: HashMap<ObjectId, bool>,
+    answers: HashMap<Move, bool>,
 }
 
 impl PlanNotes {
-    fn answer(&self, position: u64, card: ObjectId) -> Option<bool> {
+    fn answer(&self, position: u64, mv: Move) -> Option<bool> {
         (self.asked_at == Some(position))
-            .then(|| self.answers.get(&card).copied())
+            .then(|| self.answers.get(&mv).copied())
             .flatten()
     }
 
-    fn keep(&mut self, position: u64, card: ObjectId, answer: bool) {
+    fn keep(&mut self, position: u64, mv: Move, answer: bool) {
         if self.asked_at != Some(position) {
             self.asked_at = Some(position);
             self.answers.clear();
         }
-        self.answers.insert(card, answer);
+        self.answers.insert(mv, answer);
     }
 
     /// In how many own turns the card has waited, this one included.
@@ -726,7 +860,7 @@ fn verdict_by(
         WaitingFor::Priority { player } if *player == ctx.ai_player => sweep
             .agenda
             .get_or_insert_with(|| Agenda::of(ctx, plan))
-            .verdict(&ctx.candidate.action),
+            .verdict(ctx),
         WaitingFor::ChooseXValue {
             max, pending_cast, ..
         } => {
@@ -779,7 +913,12 @@ fn verdict_by(
             (accepts && stops)
                 .then(|| PolicyVerdict::reject(PolicyReason::new("game_plan_life_is_low")))
         }
-        WaitingFor::DiscardChoice { player, .. } if *player == ctx.ai_player => {
+        WaitingFor::DiscardChoice { player, .. }
+        | WaitingFor::PayCost {
+            player,
+            kind: PayCostKind::Discard,
+            ..
+        } if *player == ctx.ai_player => {
             let GameAction::SelectCards { cards } = &ctx.candidate.action else {
                 return None;
             };
@@ -937,6 +1076,22 @@ pub(crate) fn choose_wanted_cards(
         })
 }
 
+/// Where the next instruction puts the cards that are being chosen.
+fn next_destination(state: &GameState) -> Option<Zone> {
+    let next = state.active_ability_continuation()?;
+    collect_ability_effects(&next.chain)
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::ChangeZone { destination, .. } => Some(*destination),
+            _ => None,
+        })
+}
+
+/// What goes to the graveyard or into exile isn't found.
+fn is_lost(destination: Option<Zone>) -> bool {
+    matches!(destination, Some(Zone::Graveyard | Zone::Exile))
+}
+
 /// The cards on offer, where the prompt is a choice of own cards that can be used after it:
 /// a search, a look at the top cards, one of some cards for the hand or the battlefield.
 fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
@@ -947,9 +1102,17 @@ fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
             player: chooser,
             library_owner,
             unopened_library: None,
+            split,
             cards,
             ..
-        } => (is_own(chooser) && library_owner.as_ref().is_none_or(is_own)).then_some(cards),
+        } => {
+            let destination = split
+                .as_ref()
+                .map(|split| split.primary_destination)
+                .or_else(|| next_destination(state));
+            (is_own(chooser) && library_owner.as_ref().is_none_or(is_own) && !is_lost(destination))
+                .then_some(cards)
+        }
         WaitingFor::DigChoice {
             player: chooser,
             library_owner,
@@ -957,7 +1120,9 @@ fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
             selectable_cards,
             ..
         } => {
-            (is_own(chooser) && is_own(library_owner) && *kept_destination != Some(Zone::Graveyard))
+            // Without a destination of its own the choice only names the cards for what follows.
+            let destination = kept_destination.or_else(|| next_destination(state));
+            (is_own(chooser) && is_own(library_owner) && !is_lost(destination))
                 .then_some(selectable_cards)
         }
         WaitingFor::EffectZoneChoice {
@@ -1036,8 +1201,8 @@ pub(crate) fn is_saved_by_the_plan(
         })
 }
 
-/// Whether the plan may have something to do before the land of the turn, or keeps that land:
-/// then the land isn't played without looking at the rest.
+/// Whether the plan may have something to do before the land of the turn, or keeps that land
+/// or the spell on its front: then the land isn't played without looking at the rest.
 pub(crate) fn has_a_word_before_the_land(
     context: Option<&AiContext>,
     state: &GameState,
@@ -1058,6 +1223,7 @@ pub(crate) fn has_a_word_before_the_land(
                 matches!(
                     (rule, mv),
                     (PlanRule::UseEveryTurn { .. }, Move::Use { .. })
+                        | (PlanRule::PlayEarly { .. }, Move::Play(_))
                         | (PlanRule::SaveUntil { .. }, Move::Play(_) | Move::Cast(_))
                 )
             })

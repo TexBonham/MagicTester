@@ -43,27 +43,6 @@ pub fn suggest(commanders: &[DeckEntry], deck: &[DeckEntry]) -> GamePlan {
     cards.extend(&commanders);
     cards.sort_by_key(|card| cost_and_name(card));
 
-    let mut rules = Vec::new();
-    let wanted: Vec<Wanted> = cards
-        .iter()
-        .filter(|card| wins_the_game(card))
-        .flat_map(|card| {
-            let itself = Wanted::Card {
-                name: card.name.clone(),
-            };
-            std::iter::once(itself).chain(
-                types_it_counts(card)
-                    .into_iter()
-                    .map(|subtype| Wanted::NewOfType { subtype }),
-            )
-        })
-        .collect();
-    if !wanted.is_empty() {
-        rules.push(PlanRule::FindFirst { wanted });
-    }
-    rules.extend(cards.iter().filter_map(|card| stops_at_life(card)));
-    rules.extend(cards.iter().filter_map(|card| ability_that_wins(card)));
-
     let saved: Vec<PlanRule> = cards.iter().filter_map(|card| saves(card)).collect();
     let is_saved = |card: &CardFace| {
         saved.iter().any(
@@ -87,7 +66,28 @@ pub fn suggest(commanders: &[DeckEntry], deck: &[DeckEntry]) -> GamePlan {
     );
     early.sort_by_key(|card| cost_and_name(card));
 
-    rules.extend(saved);
+    // The saved cards stand first: when the moment of one has come it gets the mana, and
+    // until then it costs the others nothing.
+    let mut rules = saved;
+    let wanted: Vec<Wanted> = cards
+        .iter()
+        .filter(|card| wins_the_game(card))
+        .flat_map(|card| {
+            let itself = Wanted::Card {
+                name: card.name.clone(),
+            };
+            std::iter::once(itself).chain(
+                types_it_counts(card)
+                    .into_iter()
+                    .map(|subtype| Wanted::NewOfType { subtype }),
+            )
+        })
+        .collect();
+    if !wanted.is_empty() {
+        rules.push(PlanRule::FindFirst { wanted });
+    }
+    rules.extend(cards.iter().filter_map(|card| stops_at_life(card)));
+    rules.extend(cards.iter().filter_map(|card| ability_that_wins(card)));
     rules.extend(early.into_iter().map(|card| PlanRule::PlayEarly {
         card: card.name.clone(),
     }));

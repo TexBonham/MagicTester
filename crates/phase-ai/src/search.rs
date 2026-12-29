@@ -55,7 +55,7 @@ use crate::policies::effect_classify::{
 };
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
-use crate::policies::game_plan::{is_saved_by_the_plan, put_wanted_first};
+use crate::policies::game_plan::{is_saved_by_the_plan, keep_to_the_plan, put_wanted_first};
 use crate::policies::tutor::score_search_choice_selection;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
@@ -1471,7 +1471,7 @@ fn large_board_main_phase_fast_action_from_actions(
     let mut sweep = PolicySweep::new(state, &decision);
     let candidates = gate_candidates_in_sweep(&mut sweep, candidates, ai_player, config, &context);
 
-    candidates
+    let mut scored: Vec<_> = candidates
         .into_iter()
         .filter(|candidate| {
             priority_action_is_allowed_by_loop_guards(state, ai_player, &candidate.candidate.action)
@@ -1499,28 +1499,26 @@ fn large_board_main_phase_fast_action_from_actions(
                     &mut sweep,
                 )
                 .rest;
-            // What the player's plan does next, no matter what a dear spell is worth here.
-            let step = sweep
-                .agenda
-                .as_ref()
-                .and_then(|agenda| agenda.step(&candidate.action))
-                .unwrap_or(0.0);
-            (candidate.action, step, baseline + tactical + penalty)
+            (candidate.action, baseline + tactical + penalty)
         })
-        .filter(|(_, _, score)| score.is_finite())
-        .max_by(
-            |(left_action, left_step, left_score), (right_action, right_step, right_score)| {
-                left_step
-                    .total_cmp(right_step)
-                    .then_with(|| {
-                        left_score
-                            .partial_cmp(right_score)
-                            .unwrap_or(Ordering::Equal)
-                    })
-                    .then_with(|| right_action.cmp_stable(left_action))
-            },
-        )
-        .map(|(action, _, _)| action)
+        .collect();
+    keep_to_the_plan(
+        state,
+        ai_player,
+        session,
+        sweep.agenda.as_ref(),
+        &mut scored,
+    );
+    scored
+        .into_iter()
+        .filter(|(_, score)| score.is_finite())
+        .max_by(|(left_action, left_score), (right_action, right_score)| {
+            left_score
+                .partial_cmp(right_score)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| right_action.cmp_stable(left_action))
+        })
+        .map(|(action, _)| action)
 }
 
 /// Emit a structured decision-trace event for the chosen tactical action.
@@ -4366,6 +4364,7 @@ fn score_candidates_core_for_root(
                 (candidate.candidate.action, score)
             })
             .collect();
+        keep_to_the_plan(state, ai_player, session, sweep.agenda.as_ref(), &mut out);
         out.sort_by(|a, b| a.0.cmp_stable(&b.0));
         out
     }

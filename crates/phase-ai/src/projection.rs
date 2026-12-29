@@ -21,16 +21,21 @@ use engine::game::engine::{apply_interaction_for_simulation, EngineError};
 use engine::game::priority;
 use engine::game::turn_control;
 use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostOrigin, TargetRef};
-use engine::types::game_state::{CostResume, ManaChoice, ManaChoicePrompt};
+use engine::types::game_state::{CostResume, GameRng, ManaChoice, ManaChoicePrompt};
 use engine::types::zones::Zone;
 use engine::types::{
     CoreType, GameAction, GameState, ObjectId, PayCostKind, Phase, PlayerId, WaitingFor,
 };
 use engine::util::Deadline;
 
+use rand::seq::SliceRandom;
+use rand::SeedableRng;
+use rand_chacha::ChaCha20Rng;
 use web_time::{Duration, Instant};
 
 use crate::config::ExecutionMode;
+use crate::determinize::splitmix64;
+use crate::planner::cached_position_hash;
 
 /// How far into the opponent's upcoming turn to project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -242,8 +247,30 @@ pub fn project_to(
     Err(BailReason::StepCapExceeded { steps: STEP_CAP })
 }
 
+/// A copy of the game that knows no more than its players: the libraries lie in another order
+/// and the dice fall otherwise. Which ones follows from the position alone, so that the same
+/// question always gets the same answer.
+fn without_foresight(base: &GameState) -> GameState {
+    let mut state = base.clone();
+    let seed = cached_position_hash(base);
+    state.rng_seed = seed;
+    state.rng = GameRng::seed_from_u64(seed);
+    let mut order = ChaCha20Rng::seed_from_u64(splitmix64(seed));
+    let seats: Vec<PlayerId> = state.players.iter().map(|player| player.id).collect();
+    for seat in seats {
+        let library = state.library_of_mut(seat);
+        let mut cards: Vec<ObjectId> = library.iter().copied().collect();
+        // Shuffling the real order would still tell it.
+        cards.sort_unstable();
+        cards.shuffle(&mut order);
+        *library = cards.into_iter().collect();
+    }
+    state
+}
+
 /// Where the game stands once the AI has done `action` and all that this puts on the stack
-/// has resolved, while nobody answers it. The AI aims at `opponent` where it may, otherwise
+/// has resolved, while nobody answers it. The copy knows neither the order of the libraries
+/// nor how the dice will fall. The AI aims at `opponent` where it may, otherwise
 /// at its own strongest creature, and takes the greatest X; every other choice is the
 /// projection's own. `None` where that can't be told. `base` is never changed, and no clock
 /// is asked.
@@ -253,7 +280,7 @@ pub(crate) fn settle_after(
     opponent: PlayerId,
     action: &GameAction,
 ) -> Option<GameState> {
-    let mut state = base.clone();
+    let mut state = without_foresight(base);
     let submitter = turn_control::authorized_submitter_for_player(&state, ai_player);
     apply_interaction_for_simulation(&mut state, submitter, ai_player, action.clone()).ok()?;
     for _ in 0..STEP_CAP {
