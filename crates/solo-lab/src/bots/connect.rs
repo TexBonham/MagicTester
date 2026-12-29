@@ -4,6 +4,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use engine::game::deck_loading::{DeckEntry, PlayerDeckList};
+use phase_ai::game_plan::{GamePlan, PlanRule};
+use solo_bots::plan::PlanChoices;
 use solo_bots::play::GameTable;
 use solo_bots::report::{DeckCards, GameRecord, GameRecording, RunSettings, SettingsProblem};
 
@@ -18,12 +21,36 @@ impl PlayGames for GameTable {
         GameTable::deck_cards(self, settings)
     }
 
+    fn suggest_plan(&self, deck: &PlayerDeckList) -> GamePlan {
+        let others = deck.main_deck.iter().chain(&deck.companion);
+        suggest(
+            &self.front_faces(&deck.commander),
+            &self.front_faces(others),
+        )
+    }
+
+    fn plan_choices(&self, deck: &PlayerDeckList) -> PlanChoices {
+        GameTable::plan_choices(self, deck)
+    }
+
     fn play(&self, settings: &RunSettings, number: u32, cancel: &AtomicBool) -> Option<GameRecord> {
         GameTable::play(self, settings, number, cancel)
     }
 
     fn record(&self, settings: &RunSettings, number: u32) -> Result<GameRecording, String> {
         GameTable::record(self, settings, number)
+    }
+}
+
+/// STUB: `phase_ai::game_plan::suggest::suggest`, which reads what the cards do, takes
+/// its place when it is merged. Until then the commanders are all that is suggested.
+/// `deck` is the rest of the deck, without them.
+fn suggest(commanders: &[DeckEntry], _deck: &[DeckEntry]) -> GamePlan {
+    let early = |entry: &DeckEntry| PlanRule::PlayEarly {
+        card: entry.card.name.clone(),
+    };
+    GamePlan {
+        rules: commanders.iter().map(early).collect(),
     }
 }
 

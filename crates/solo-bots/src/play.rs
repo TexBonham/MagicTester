@@ -18,6 +18,7 @@ use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use engine::game::deck_validation::validate_player_deck_for_format;
 use engine::game::replay::reconstruct_initial_state;
 use engine::game::scheduled_events::{unplayable_event_cards, PLAYER};
+use engine::types::card::CardFace;
 use engine::types::card_printing::validate_deck_printings_bounds;
 use engine::types::format::FormatConfig;
 use engine::types::match_config::MatchConfig;
@@ -49,7 +50,7 @@ pub type Observer<'a> = dyn FnMut(&AiActionResult) + Send + 'a;
 
 /// The cards, ready for any number of games on any number of threads.
 pub struct GameTable {
-    cards: Arc<CardDatabase>,
+    pub(crate) cards: Arc<CardDatabase>,
     /// Empty, as in the app's download, which has no combo table. The table only
     /// feeds the bot's idea of how strong a deck is (its estimated bracket), so it
     /// can change what the bot chooses. A recording holds the choices themselves,
@@ -132,12 +133,9 @@ impl GameTable {
                 .iter()
                 .copied()
                 .flatten()
-                .map(|name| {
-                    let face = self.cards.get_face_by_name(name);
-                    face.and_then(|face| face.scryfall_oracle_id.as_deref())
-                        .and_then(|card| self.cards.get_face_by_oracle_id(card))
-                        .or(face)
-                        .map_or_else(|| name.clone(), |front| front.name.clone())
+                .map(|name| match self.front_face(name) {
+                    Some(front) => front.name.clone(),
+                    None => name.clone(),
                 })
                 .collect();
             cards.sort();
@@ -147,6 +145,14 @@ impl GameTable {
             commanders: named(&[&deck.commander]),
             cards: named(&[&deck.commander, &deck.main_deck, &deck.companion]),
         }
+    }
+
+    /// The front face of the card that a list calls `name`.
+    pub(crate) fn front_face(&self, name: &str) -> Option<&CardFace> {
+        let face = self.cards.get_face_by_name(name)?;
+        let card = face.scryfall_oracle_id.as_deref();
+        card.and_then(|card| self.cards.get_face_by_oracle_id(card))
+            .or(Some(face))
     }
 
     /// Plays one game of settings that passed [`Self::check`]. Crashes and games

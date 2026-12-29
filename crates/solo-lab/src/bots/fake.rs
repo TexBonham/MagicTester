@@ -12,6 +12,8 @@ use engine::types::format::FormatConfig;
 use engine::types::match_config::MatchConfig;
 use engine::types::replay::{ReplayHeader, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventTiming, ScheduledEventRequest};
+use phase_ai::game_plan::{GamePlan, PlanRule};
+use solo_bots::plan::PlanChoices;
 use solo_bots::report::{
     DeckCards, Ending, GameRecord, GameRecording, RunSettings, SettingsProblem, MAX_GAMES,
 };
@@ -23,10 +25,29 @@ struct FakeGames<F>(F);
 
 impl<F: Fn(u32, &AtomicBool) -> Option<GameRecord> + Send + Sync> PlayGames for FakeGames<F> {
     fn check(&self, settings: &RunSettings) -> Result<(), SettingsProblem> {
-        if (1..=MAX_GAMES).contains(&settings.games) {
-            Ok(())
-        } else {
-            Err(SettingsProblem::Games)
+        if !(1..=MAX_GAMES).contains(&settings.games) {
+            return Err(SettingsProblem::Games);
+        }
+        if settings.deck_list.player.main_deck.is_empty() {
+            return Err(SettingsProblem::NotACommanderDeck {
+                reason: "no cards".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn suggest_plan(&self, deck: &PlayerDeckList) -> GamePlan {
+        let early = |card: &String| PlanRule::PlayEarly { card: card.clone() };
+        GamePlan {
+            rules: deck.commander.iter().map(early).collect(),
+        }
+    }
+
+    fn plan_choices(&self, deck: &PlayerDeckList) -> PlanChoices {
+        let cards: BTreeSet<&String> = deck.commander.iter().chain(&deck.main_deck).collect();
+        PlanChoices {
+            cards: cards.into_iter().cloned().collect(),
+            subtypes: vec!["Goblin".to_owned()],
         }
     }
 

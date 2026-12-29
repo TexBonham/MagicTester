@@ -8,6 +8,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{middleware, Json, Router};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use super::guard::only_the_app;
@@ -28,6 +29,8 @@ pub fn with_bots(app: Router, bots: Arc<Bots>, port: u16) -> Router {
         .route("/runs/{id}/stop", post(stop))
         .route("/runs/{id}/games/{number}/replay", get(replay))
         .route("/compare", get(compare))
+        .route("/plan", post(suggest_plan))
+        .route("/plan/choices", post(plan_choices))
         .fallback(|| async { Refusal::NotFound })
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         // The last layer is the first to see a request.
@@ -75,12 +78,29 @@ async fn runs(State(bots): State<Arc<Bots>>) -> Response {
     aside(bots, |bots| bots.runs().map(Json)).await
 }
 
+fn understood<T: DeserializeOwned>(body: &Bytes) -> Result<T, Refusal> {
+    serde_json::from_slice(body).map_err(|error| Refusal::NotUnderstood {
+        reason: error.to_string(),
+    })
+}
+
+async fn suggest_plan(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
+    aside(bots, move |bots| {
+        bots.suggest_plan(understood(&body)?).map(Json)
+    })
+    .await
+}
+
+async fn plan_choices(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
+    aside(bots, move |bots| {
+        bots.plan_choices(understood(&body)?).map(Json)
+    })
+    .await
+}
+
 async fn start(State(bots): State<Arc<Bots>>, body: Bytes) -> Response {
     aside(bots, move |bots| {
-        let settings = serde_json::from_slice(&body).map_err(|error| Refusal::NotUnderstood {
-            reason: error.to_string(),
-        })?;
-        let run = bots.start(settings)?;
+        let run = bots.start(understood(&body)?)?;
         Ok((StatusCode::CREATED, Json(run)))
     })
     .await
@@ -259,7 +279,13 @@ mod tests {
         assert_eq!(answer.status, StatusCode::OK);
         assert_eq!(
             answer.json(),
-            json!({ "build": "aaa", "threads": 1, "turn_limit": 20, "max_games": 5000 })
+            json!({
+                "build": "aaa",
+                "threads": 1,
+                "turn_limit": 20,
+                "max_games": 5000,
+                "plans": 1,
+            })
         );
         assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
     }
@@ -281,6 +307,7 @@ mod tests {
                 "deck_name": "Goblins",
                 "opponents": 2,
                 "events": [{ "after_turn": 6, "card": "Wrath of God", "aim": "BestTarget" }],
+                "plan_rules": 0,
                 "games": 3,
                 "finished": 0,
                 "counted": 0,
@@ -383,6 +410,100 @@ mod tests {
         assert_eq!(site.get("/solo/bots/runs").await.json(), json!([]));
     }
 
+    /// Goblins, as `settings` has them.
+    fn deck() -> Value {
+        serde_json::to_value(settings(1).deck_list).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_plan_is_suggested_and_chosen_from_the_deck() {
+        let site = Site::new(|_| never_ends());
+        // Also while a run goes on.
+        site.start(3).await;
+        let suggested = site
+            .change(Method::POST, "/solo/bots/plan", deck().to_string())
+            .await;
+        assert_eq!(suggested.status, StatusCode::OK);
+        assert_eq!(
+            suggested.json(),
+            json!({ "rules": [{ "type": "PlayEarly", "card": "Krenko, Mob Boss" }] })
+        );
+        let choices = site
+            .change(Method::POST, "/solo/bots/plan/choices", deck().to_string())
+            .await;
+        assert_eq!(choices.status, StatusCode::OK);
+        assert_eq!(
+            choices.json(),
+            json!({ "cards": ["Krenko, Mob Boss", "Mountain"], "subtypes": ["Goblin"] })
+        );
+        assert_eq!(site.fake.loaded(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_plan_is_refused_for_what_a_run_is_refused_for() {
+        let site = Site::new(won);
+        let mut empty = deck();
+        empty["player"]["main_deck"] = json!([]);
+        let refused = site
+            .change(Method::POST, "/solo/bots/plan", empty.to_string())
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            refused.json(),
+            json!({ "type": "NotACommanderDeck", "reason": "no cards" })
+        );
+        for path in ["/solo/bots/plan", "/solo/bots/plan/choices"] {
+            for body in ["", "{", "[]", "5"] {
+                let refused = site.change(Method::POST, path, body).await;
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path} {body}");
+                assert_eq!(refused.json()["type"], "NotUnderstood", "{path} {body}");
+            }
+        }
+        assert_eq!(site.get("/solo/bots/runs").await.json(), json!([]));
+    }
+
+    /// Without this rule the run would say something about another plan than the
+    /// one that the player sees.
+    #[tokio::test]
+    async fn a_plan_with_a_rule_that_this_version_does_not_know_is_refused() {
+        let site = Site::new(won);
+        let with = |rules: Value| {
+            let mut body = serde_json::to_value(settings(1)).unwrap();
+            body["plan"] = json!({ "rules": rules });
+            body.to_string()
+        };
+        let known = json!({ "type": "PlayEarly", "card": "Krenko, Mob Boss" });
+        for unknown in [
+            json!({ "type": "PlayLate", "card": "Mountain" }),
+            json!({ "type": "PlayEarly" }),
+            json!({ "type": "SaveUntil", "card": "Mountain", "until": { "type": "Never" } }),
+        ] {
+            let body = with(json!([known, unknown]));
+            let refused = site.change(Method::POST, "/solo/bots/runs", body).await;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{unknown}");
+            assert_eq!(refused.json()["type"], "NotUnderstood", "{unknown}");
+        }
+        assert_eq!(site.get("/solo/bots/runs").await.json(), json!([]));
+
+        let body = with(json!([known]));
+        let started = site.change(Method::POST, "/solo/bots/runs", body).await;
+        assert_eq!(started.status, StatusCode::CREATED);
+        assert_eq!(started.json()["plan_rules"], 1);
+    }
+
+    /// The page of a version from before there were plans sends none.
+    #[tokio::test]
+    async fn a_start_without_a_word_about_a_plan_has_none() {
+        let site = Site::new(won);
+        let mut body = serde_json::to_value(settings(1)).unwrap();
+        body.as_object_mut().unwrap().remove("plan").unwrap();
+        let started = site
+            .change(Method::POST, "/solo/bots/runs", body.to_string())
+            .await;
+        assert_eq!(started.status, StatusCode::CREATED);
+        assert_eq!(started.json()["plan_rules"], 0);
+    }
+
     /// Every website in the player's browser can send these.
     #[tokio::test]
     async fn a_change_is_only_taken_from_the_app() {
@@ -420,9 +541,15 @@ mod tests {
         let body = serde_json::to_string(&settings(5)).unwrap();
         for headers in foreign {
             for body in [body.clone(), " ".repeat(2 << 20)] {
-                let start = request(Method::POST, "/solo/bots/runs", headers, body);
-                let answer = site.send(start).await;
-                assert_eq!(answer.status, StatusCode::FORBIDDEN, "{headers:?}");
+                for path in [
+                    "/solo/bots/runs",
+                    "/solo/bots/plan",
+                    "/solo/bots/plan/choices",
+                ] {
+                    let start = request(Method::POST, path, headers, body.clone());
+                    let answer = site.send(start).await;
+                    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path} {headers:?}");
+                }
             }
         }
         assert_eq!(site.fake.loaded(), 0);

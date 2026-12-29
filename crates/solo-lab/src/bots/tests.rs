@@ -5,9 +5,10 @@ use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant, SystemTime};
 
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use phase_ai::game_plan::{GamePlan, PlanRule};
 #[cfg(debug_assertions)]
 use solo_bots::report::{CardFate, CardKind, Fate, GameRecord};
-use solo_bots::report::{Ending, RunSettings, SettingsProblem};
+use solo_bots::report::{Change, Ending, RunSettings, SettingsProblem};
 use tempfile::{tempdir, TempDir};
 
 use super::fake::{game, never_ends, settings, until, won, Fake};
@@ -516,6 +517,8 @@ fn runs_of_format_1_can_be_read() {
     let [header] = headers(&bots).try_into().unwrap();
     assert_eq!((header.state, header.finished), (RunState::Done, 6));
     assert_eq!((header.opponents, header.events.len()), (3, 2));
+    // There were no plans when this was played.
+    assert_eq!(header.plan_rules, 0);
     let results = bots.results(&header.id).unwrap();
     assert_eq!((results.summary.games, results.summary.won), (6, 2));
     assert_eq!(results.summary.lost_to_own_cards, 1);
@@ -526,6 +529,7 @@ fn runs_of_format_1_can_be_read() {
     assert_eq!(results.games.len(), 6);
     let compared = bots.compare(&header.id, &header.id).unwrap();
     assert_eq!(compared.games, 4);
+    assert_eq!(compared.change.plan, Change::Same);
     // What is written today is the same format.
     let id = bots.start(settings(1)).unwrap().id;
     wait_for_the_end(&bots, &id);
@@ -745,6 +749,45 @@ fn a_run_that_was_never_written_can_be_deleted() {
         loaded.store(true, Ordering::SeqCst);
     });
     assert_eq!(headers(&fake.bots), []);
+}
+
+/// So that it can be said later what the bot was told, and the games come out
+/// the same when they are played again.
+#[test]
+fn a_run_is_kept_with_its_plan() {
+    let folder = tempdir().unwrap();
+    let fake = Fake::new(folder.path(), 1, won);
+    let plan = GamePlan {
+        rules: vec![
+            PlanRule::PlayEarly {
+                card: "Krenko, Mob Boss".to_owned(),
+            },
+            PlanRule::StopAtLife {
+                card: "Mountain".to_owned(),
+                life: 10,
+            },
+        ],
+    };
+    let [without, with] = [GamePlan::default(), plan.clone()].map(|plan| {
+        let settings = RunSettings {
+            plan,
+            ..settings(2)
+        };
+        let id = fake.bots.start(settings).unwrap().id;
+        wait_for_the_end(&fake.bots, &id)
+    });
+    assert_eq!((without.plan_rules, with.plan_rules), (0, 2));
+
+    let kept = Store::new(folder.path().into()).stored(&with.id).unwrap();
+    assert_eq!(kept.settings.plan, plan);
+    let later = Fake::new(folder.path(), 1, won).bots;
+    assert_eq!(headers(&later), [with.clone(), without.clone()]);
+    let plan = |first: &RunHeader, second: &RunHeader| {
+        let compared = later.compare(&first.id, &second.id).unwrap();
+        compared.change.plan
+    };
+    assert_eq!(plan(&without, &with), Change::Different);
+    assert_eq!(plan(&with, &with), Change::Same);
 }
 
 #[test]
@@ -1102,6 +1145,18 @@ fn three_real_games_are_played_kept_replayed_and_compared() {
     assert_eq!(replay.matches, Matches::Same);
     let actions = replay.recording.replay.actions.len();
     assert!(actions > 0 && actions == replay.recording.log.len());
+
+    let deck_list = || settings(1).deck_list;
+    let choices = alone.0.plan_choices(deck_list()).unwrap();
+    assert_eq!(choices.cards, ["Isamaru, Hound of Konda", "Plains"]);
+    assert_eq!(choices.subtypes, ["Dog", "Plains"]);
+    let suggested = alone.0.suggest_plan(deck_list()).unwrap();
+    assert_eq!(suggested.cards()[0], "Isamaru, Hound of Konda");
+    let refused = alone.0.suggest_plan(DeckList {
+        ai_decks: vec![deck.clone(); 3],
+        ..deck_list()
+    });
+    assert_eq!(refused, Err(Refusal::Settings(SettingsProblem::Opponents)));
 
     let compared = alone.0.compare(&alone.1, &together.1).unwrap();
     assert_eq!((compared.games, compared.turns.value), (3, 0.0));
