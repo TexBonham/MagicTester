@@ -389,12 +389,24 @@ fn assess_pre_cast(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> Ga
     // When a lethal attack is available (opponent has no untapped blockers and AI has
     // enough power to kill them), reject pre-combat main spells. Attacking first is
     // almost always correct — spending mana dorks or convoke creatures before attacking
-    // removes them from the attack and misses the lethal window.
-    if matches!(
-        TacticalFacts::derive(ctx.state, ctx.ai_player).window,
-        TacticalWindow::OwnPreCombatMain
-    ) && is_lethal_attack_available(ctx.state, ctx.ai_player)
-    {
+    // removes them from the attack and misses the lethal window. Who plays to win fast
+    // doesn't tap them in the beginning of combat either.
+    let is_before_the_attack = match TacticalFacts::derive(ctx.state, ctx.ai_player).window {
+        TacticalWindow::OwnPreCombatMain => true,
+        TacticalWindow::CombatBeforeBlocks => {
+            ctx.config.goal == Goal::WinFast
+                && ctx.state.phase == Phase::BeginCombat
+                && engine::game::turn_control::turn_decision_maker(ctx.state) == ctx.ai_player
+        }
+        TacticalWindow::OwnPostCombatMain
+        | TacticalWindow::OpponentMain
+        | TacticalWindow::CombatAfterBlocks
+        | TacticalWindow::CombatDamage
+        | TacticalWindow::StackResponse
+        | TacticalWindow::EndStep
+        | TacticalWindow::Other => false,
+    };
+    if is_before_the_attack && is_lethal_attack_available(ctx.state, ctx.ai_player) {
         // Carve-out: direct-damage spells that can target players may themselves be
         // lethal or supplement the attack — allow with a mild penalty.
         let effects = ctx.effects();

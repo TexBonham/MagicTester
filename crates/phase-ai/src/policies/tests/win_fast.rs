@@ -1727,3 +1727,33 @@ fn a_counter_goes_on_an_own_creature() {
     );
     assert!(chance > NEARLY_ALWAYS, "{chance}");
 }
+
+// ---- The attack ----
+
+/// The creatures could pay for it, and then nobody attacks.
+#[test]
+fn nothing_is_cast_between_the_bot_and_an_attack_that_wins() {
+    for phase in [Phase::PreCombatMain, Phase::BeginCombat] {
+        for (life, waits) in [(40, false), (6, true)] {
+            let mut scenario = board(phase, 4);
+            for name in ["First Bear", "Second Bear"] {
+                scenario.add_creature(P0, name, 3, 3);
+            }
+            scenario.with_life(P1, life);
+            let gathering = spell(
+                &mut scenario,
+                "Sudden Gathering",
+                "Convoke\nCreate three 1/1 green Saproling creature tokens.",
+                3,
+            );
+            let runner = begin(scenario, 6);
+            assert!(offers(runner.state(), casts(gathering)), "reach guard");
+            let chance = chance(runner.state(), casts(gathering));
+            if waits {
+                assert_eq!(chance, 0.0, "{phase:?}");
+            } else {
+                assert!(chance > NEARLY_NEVER, "{phase:?} at {life} life: {chance}");
+            }
+        }
+    }
+}
