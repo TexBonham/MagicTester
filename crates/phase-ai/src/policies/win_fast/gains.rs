@@ -8,6 +8,7 @@ use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use super::attack::is_harm_that_can_be_left_out;
+use super::library::own_cards_moved;
 use crate::answers::{answer_targets, AnswerTargets};
 use crate::cast_facts::{collect_definition_effects, collect_definitions, is_cast_family_action};
 use crate::policies::anti_self_harm::untargeted_effect_confirms_ai_payoff;
@@ -56,7 +57,7 @@ pub(super) fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool
 }
 
 /// Whether one of the effects would move a card from a hand or a graveyard, and there is none
-/// that it means.
+/// that it means. After a draw or a mill there can be one.
 pub(super) fn finds_no_card(
     state: &GameState,
     player: PlayerId,
@@ -65,6 +66,7 @@ pub(super) fn finds_no_card(
 ) -> bool {
     effects
         .iter()
+        .take_while(|effect| own_cards_moved(effect).is_none())
         .any(|effect| moves_no_card(state, player, source, effect))
 }
 

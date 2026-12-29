@@ -202,19 +202,20 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
-    if !costs.contains(&CostCategory::PaysLoyalty)
-        && answer_targets_of_ability(state, player, source, &ability) == AnswerTargets::Missing
-    {
-        return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
-    }
     let effects = collect_chain_effects(&ability);
-    if finds_no_card(state, player, source, &effects)
-        && !effects.iter().any(|effect| brings_something(ctx, effect))
-    {
-        return PolicyVerdict::reject(PolicyReason::new("win_fast_finds_no_card"));
-    }
-    if is_a_bonus_for_nobody(state, player, object, &collect_definitions(&ability)) {
-        return PolicyVerdict::reject(PolicyReason::new("win_fast_bonus_for_nobody"));
+    // A planeswalker's loyalty grows, whatever else its ability finds.
+    if !costs.contains(&CostCategory::PaysLoyalty) {
+        if answer_targets_of_ability(state, player, source, &ability) == AnswerTargets::Missing {
+            return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
+        }
+        if finds_no_card(state, player, source, &effects)
+            && !effects.iter().any(|effect| brings_something(ctx, effect))
+        {
+            return PolicyVerdict::reject(PolicyReason::new("win_fast_finds_no_card"));
+        }
+        if is_a_bonus_for_nobody(state, player, object, &collect_definitions(&ability)) {
+            return PolicyVerdict::reject(PolicyReason::new("win_fast_bonus_for_nobody"));
+        }
     }
     let costs_x = ability
         .cost

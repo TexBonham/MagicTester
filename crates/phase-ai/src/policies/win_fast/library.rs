@@ -1,5 +1,6 @@
 //! What draws and mills leave in the own library.
 
+use engine::ai_support::legal_actions;
 use engine::game::game_object::GameObject;
 use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
@@ -29,6 +30,9 @@ pub(in crate::policies) const CARDS_TO_KEEP: usize = 5;
 const SHORT_LIBRARY: usize = 40;
 /// A move so far behind the best one is practically never made.
 const NO_RIVAL: f64 = 1.0;
+/// So many moves are played out for one decision. If all of them draw too much, the others
+/// most likely do as well, and each takes its time on a board that sets off so much.
+const MOST_PLAYED_OUT: usize = 8;
 
 /// Whether the library is short and a permanent of the bot takes cards from it whenever the
 /// bot does something ("whenever a land you control enters, draw a card"). Then each move
@@ -72,6 +76,7 @@ pub(super) fn spare_the_library(
         return;
     }
     let mut looked_at = vec![false; scored.len()];
+    let mut played_out = 0;
     loop {
         let best = scored
             .iter()
@@ -82,31 +87,79 @@ pub(super) fn spare_the_library(
             return;
         };
         looked_at[at] = true;
-        if draws_too_much(state, player, &scored[at].0) {
+        if !can_set_something_off(&scored[at].0) {
+            continue;
+        }
+        if played_out == MOST_PLAYED_OUT || draws_too_much(state, player, &scored[at].0) {
             scored[at].1 = f64::NEG_INFINITY;
         }
+        played_out = (played_out + 1).min(MOST_PLAYED_OUT);
     }
 }
 
-fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> bool {
-    let sets_something_off = matches!(
+fn can_set_something_off(action: &GameAction) -> bool {
+    matches!(
         action,
         GameAction::PlayLand { .. } | GameAction::ActivateAbility { .. }
-    ) || is_cast_family_action(action);
-    if !sets_something_off {
-        return false;
-    }
+    ) || is_cast_family_action(action)
+}
+
+fn draws_too_much(state: &GameState, player: PlayerId, action: &GameAction) -> bool {
     let library = |state: &GameState| state.players[usize::from(player.0)].library.len();
     let is_out = |state: &GameState| state.players[usize::from(player.0)].is_eliminated;
-    let runs_dry =
-        |after: &GameState| library(after) < CARDS_TO_KEEP && library(after) < library(state);
-    play_out(state, player, action, |after| {
-        is_out(after) || library(after) == 0
-    })
-    .is_some_and(|after| match after.waiting_for {
-        WaitingFor::GameOver { winner } => winner != Some(player),
-        _ => is_out(&after) || runs_dry(&after),
-    })
+    // The more a move sets off, the less certain it is how many cards it takes in the end.
+    let runs_dry = |after: &GameState| {
+        let taken = library(state).saturating_sub(library(after));
+        taken > 0 && library(after) < CARDS_TO_KEEP + taken / 2
+    };
+    let answer = |now: &GameState| answer_of_the_bot(now, player);
+    // With an empty library the next draw is what matters.
+    let is_enough = |now: &GameState| is_out(now) || library(now) == 0 && library(state) > 0;
+    let after = play_out(state, player, action, answer, is_enough);
+    tracing::debug!(
+        target: "phase_ai::decision_trace",
+        ?action,
+        library = library(state),
+        after = ?after.as_ref().map(library),
+        "a move is played out"
+    );
+    match after {
+        Ok(after) => match after.waiting_for {
+            WaitingFor::GameOver { winner } => winner != Some(player),
+            _ => is_out(&after) || runs_dry(&after),
+        },
+        // Nobody knows, and there is little left to lose.
+        Err(_) => library(state) <= 2 * CARDS_TO_KEEP,
+    }
+}
+
+/// What the bot will answer when it is asked in earnest: it finds what it searches for, and it
+/// accepts an offer that takes no card from the library by itself.
+fn answer_of_the_bot(state: &GameState, player: PlayerId) -> Option<GameAction> {
+    if state.waiting_for.acting_player() != Some(player) {
+        return None;
+    }
+    match state.waiting_for {
+        WaitingFor::SearchChoice { .. } => {
+            legal_actions(state)
+                .into_iter()
+                .max_by_key(|action| match action {
+                    GameAction::SelectCards { cards } => cards.len(),
+                    _ => 0,
+                })
+        }
+        WaitingFor::OptionalEffectChoice { .. } => {
+            let takes_cards = state
+                .active_optional_effect_frame()
+                .is_some_and(|frame| cards_taken_by(state, player, &frame.ability) > 0);
+            let accepts = GameAction::DecideOptionalEffect { accept: true };
+            let is_accepted = !takes_cards && legal_actions(state).contains(&accepts);
+            Some(GameAction::DecideOptionalEffect {
+                accept: is_accepted,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The kind and number of counters that `effect` puts on the permanent it comes from.
@@ -248,7 +301,7 @@ pub(in crate::policies) fn cards_taken_by(
 }
 
 /// How many cards `effect` takes from the top of the own library, if any.
-fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
+pub(super) fn own_cards_moved(effect: &Effect) -> Option<&QuantityExpr> {
     match effect {
         // "Target player draws" as well: the bot aims at itself.
         Effect::Draw {

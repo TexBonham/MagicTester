@@ -452,14 +452,16 @@ fn capture_snapshots(
 const PLAY_OUT_CAP: u32 = 2_000;
 
 /// The game after `action` of `player`, with all that it sets off resolved: everybody passes,
-/// `player` declines what is optional, and other choices are the projection's. It stops
-/// earlier when `is_enough` says so or the game ends. `None` if it can't be played out.
+/// `answer` makes the choices that it knows, and the others are the projection's. It stops
+/// earlier when `is_enough` says so or the game ends, and at the latest after
+/// [`PLAY_OUT_CAP`] steps.
 pub(crate) fn play_out(
     state: &GameState,
     player: PlayerId,
     action: &GameAction,
+    answer: impl Fn(&GameState) -> Option<GameAction>,
     is_enough: impl Fn(&GameState) -> bool,
-) -> Option<GameState> {
+) -> Result<GameState, BailReason> {
     let mut state = state.clone();
     let mut next = Some((player, action.clone(), None));
     for _ in 0..PLAY_OUT_CAP {
@@ -472,17 +474,12 @@ pub(crate) fn play_out(
                     || matches!(state.waiting_for, WaitingFor::GameOver { .. })
                     || is_enough(&state)
                 {
-                    return Some(state);
+                    return Ok(state);
                 }
-                match state.waiting_for {
-                    WaitingFor::OptionalEffectChoice { player: asked, .. } if asked == player => (
-                        player,
-                        GameAction::DecideOptionalEffect { accept: false },
-                        None,
-                    ),
+                match (answer(&state), state.waiting_for.acting_player()) {
+                    (Some(action), Some(seat)) => (seat, action, None),
                     _ => {
-                        let (seat, action, _, successor) =
-                            resolve_choice(&state, player, player).ok()?;
+                        let (seat, action, _, successor) = resolve_choice(&state, player, player)?;
                         (seat, action, successor)
                     }
                 }
@@ -492,10 +489,11 @@ pub(crate) fn play_out(
             state = successor;
         } else {
             let submitter = turn_control::authorized_submitter_for_player(&state, seat);
-            apply_interaction_for_simulation(&mut state, submitter, seat, action).ok()?;
+            apply_interaction_for_simulation(&mut state, submitter, seat, action)
+                .map_err(BailReason::EngineRejected)?;
         }
     }
-    Some(state)
+    Ok(state)
 }
 
 /// Pick a legal action for the currently-waiting player based on projection

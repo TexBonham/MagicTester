@@ -9,8 +9,7 @@ use engine::game::mana_payment::can_pay;
 use engine::game::max_x_value;
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Effect, FilterProp,
-    QuantityRef, TargetFilter, TypedFilter,
+    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Effect, QuantityRef,
 };
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
@@ -129,14 +128,14 @@ pub(super) fn x_would_be_zero(state: &GameState, player: PlayerId, spell: Object
             .is_some_and(|cost| cost.has_x() && max_x_value(state, player, &cost, Some(spell)) == 0)
 }
 
-/// Whether the spell can only be paid for by sacrificing another permanent for its mana. A
-/// token may go.
+/// Whether the spell can only be paid for by sacrificing another permanent for its mana.
 pub(super) fn costs_a_permanent(state: &GameState, player: PlayerId, spell: ObjectId) -> bool {
     without_altars(state, player).is_some_and(|state| !can_cast_from_hand(&state, player, spell))
 }
 
-/// The game with abilities like "Sacrifice a creature: Add {G}{G}" only taking tokens; `None`
-/// if the bot has none.
+/// The game without abilities like "Sacrifice a creature: Add {G}{G}"; `None` if the bot has
+/// none. Tokens are no exception: which creature goes is only chosen when the spell is
+/// announced, and there all of them are worth the same.
 pub(in crate::policies) fn without_altars(
     state: &GameState,
     player: PlayerId,
@@ -165,32 +164,10 @@ pub(in crate::policies) fn without_altars(
     let mut without = state.clone();
     for altar in altars {
         if let Some(object) = without.objects.get_mut(&altar) {
-            for ability in Arc::make_mut(&mut object.abilities) {
-                if gives_up_another(ability) {
-                    ability.cost.iter_mut().for_each(asks_for_a_token);
-                }
-            }
+            Arc::make_mut(&mut object.abilities).retain(|ability| !gives_up_another(ability));
         }
     }
     Some(without)
-}
-
-fn asks_for_a_token(cost: &mut AbilityCost) {
-    match cost {
-        AbilityCost::Sacrifice(sacrifice) if sacrifice.target != TargetFilter::SelfRef => {
-            let token = TypedFilter {
-                properties: vec![FilterProp::Token],
-                ..TypedFilter::default()
-            };
-            sacrifice.target = TargetFilter::And {
-                filters: vec![sacrifice.target.clone(), TargetFilter::Typed(token)],
-            };
-        }
-        AbilityCost::Composite { costs } | AbilityCost::OneOf { costs } => {
-            costs.iter_mut().for_each(asks_for_a_token);
-        }
-        _ => {}
-    }
 }
 
 /// Whether mana in the pool is lost with this step.
