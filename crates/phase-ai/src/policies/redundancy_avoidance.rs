@@ -83,8 +83,10 @@ use engine::types::zones::Zone;
 use super::activation::turn_only;
 use super::context::PolicyContext;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
+use super::win_fast::{added_to_the_count, has_a_part_worth_casting};
 use crate::ability_chain::AbilityWalk;
 use crate::cast_facts::collect_definition_effects;
+use crate::config::Goal;
 use crate::features::DeckFeatures;
 #[cfg(test)]
 use engine::types::game_state::CastPaymentMode;
@@ -223,7 +225,16 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
         // `Token { enter_with_counters }`.
         let mut total = 0.0;
         let mut last_fact: Option<(i64, i64)> = None;
-        for effect in ctx.effects_without_created_token_placements() {
+        let effects = ctx.effects_without_created_token_placements();
+        let is_one_part_of_many = ctx.config.goal == Goal::WinFast && has_a_part_worth_casting(ctx);
+        for (at, &effect) in effects.iter().enumerate() {
+            if ctx.config.goal == Goal::WinFast
+                && (draws_what_it_adds(ctx, source_id, &effects[..at], effect)
+                    || is_one_part_of_many
+                    || counts_the_chosen_x(effect))
+            {
+                continue;
+            }
             if let Some((delta, kind_tag, extra)) = redundancy_delta(
                 ctx.state,
                 effect,
@@ -284,6 +295,28 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
         // is preserved. PolicyVerdict::score is therefore identity in practice
         // and upholds the band contract (no raw Score literal).
         PolicyVerdict::score(total, reason)
+    }
+}
+
+/// Whether `effect` draws for each counter that the instructions `before` it put on the
+/// source, so that it isn't empty although there is no counter yet.
+fn draws_what_it_adds(
+    ctx: &PolicyContext<'_>,
+    source: ObjectId,
+    before: &[&Effect],
+    effect: &Effect,
+) -> bool {
+    matches!(effect, Effect::Draw { count, .. }
+        if added_to_the_count(ctx.state, ctx.ai_player, source, before, count) > 0)
+}
+
+/// Whether the effect is as large as the X that is only chosen when the cost is paid, so
+/// that it reads as nothing until then. `XCastGatePolicy` looks after an X that can only be 0.
+fn counts_the_chosen_x(effect: &Effect) -> bool {
+    match effect {
+        Effect::PutCounter { count, .. } | Effect::Draw { count, .. } => count.contains_x(),
+        Effect::DealDamage { amount, .. } => amount.contains_x(),
+        _ => false,
     }
 }
 

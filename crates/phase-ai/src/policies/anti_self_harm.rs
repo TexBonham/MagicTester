@@ -6,6 +6,7 @@ use engine::ai_support::{
 use engine::game::combat;
 use engine::game::cost_payability::AbilityCostPayability;
 use engine::game::effects::draw::can_draw_at_least_one;
+use engine::game::game_object::GameObject;
 use engine::game::keywords;
 use engine::game::life_safety::{preview_candidate_life_safety, CandidateLifeSafety};
 use engine::game::mana_abilities;
@@ -41,6 +42,7 @@ use engine::types::zones::Zone;
 
 use crate::card_value::intrinsic_value;
 use crate::cast_facts::{collect_definition_effects, is_cast_family_action};
+use crate::config::Goal;
 use crate::damage_reflection::opponent_creature_reflection_penalty;
 use crate::eval::{evaluate_creature, threat_level};
 use engine::game::players;
@@ -403,8 +405,13 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // Sakashima / Sliver Gravemother class).
     // Reuse the engine's own legend-rule predicate (`engine::game::sba::legend_rule_exempt`)
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
+    let is_a_second_one =
+        ctx.config.goal == Goal::BeatOpponents || is_cast_family_action(&ctx.candidate.action);
     let legend_penalty = ctx
         .source_object()
+        // An ability of the one that is there brings no second one. The ordinary bots
+        // still charge it, until their quality check is run again.
+        .filter(|_| is_a_second_one)
         .filter(|source| source.card_types.supertypes.contains(&Supertype::Legendary))
         .and_then(|source| {
             ctx.state
@@ -453,6 +460,7 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         Some(facts) => {
             let etb_whiff = if facts.requires_targets_in_immediate_etb
                 && !facts.requires_targets_in_spell_text
+                && !is_worth_its_body(ctx, facts.object)
                 && !etb_trigger_has_valid_targets(ctx, &facts)
             {
                 ctx.penalties().wasted_cast_penalty
@@ -463,6 +471,10 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         }
         None => (0.0, 0.0),
     };
+
+    if ctx.config.goal == Goal::WinFast && super::win_fast::has_a_part_worth_casting(ctx) {
+        return legend_penalty + copy_whiff_penalty;
+    }
 
     if !has_beneficial_creature_target && !has_harmful_creature_only_target && !has_harmful_bounce {
         return legend_penalty + etb_whiff_penalty + copy_whiff_penalty;
@@ -563,6 +575,14 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     }
 
     penalty
+}
+
+/// Whether a seat that plays to win fast casts the creature to attack with it, whatever its
+/// trigger finds when it enters. Opponents who only play lands never have a target for it.
+fn is_worth_its_body(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
+    ctx.config.goal == Goal::WinFast
+        && spell.card_types.core_types.contains(&CoreType::Creature)
+        && spell.power(Reader::Outside).unwrap_or(0) > 0
 }
 
 /// Penalise accepting an optional effect when the life cost would be lethal or near-lethal.
@@ -1229,11 +1249,32 @@ fn score_target_ref(ctx: &PolicyContext<'_>, target: &TargetRef) -> f64 {
             4.0 + threat_level(ctx.state, ctx.ai_player, *player_id) * 8.0
         }
         TargetRef::Object(object_id) => {
-            let object_beneficial = !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
-                && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
+            let object_beneficial = returns_a_card(ctx, *object_id)
+                || !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
+                    && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
             score_target_object(ctx, *object_id, object_beneficial)
         }
     }
+}
+
+/// Whether a seat that plays to win fast aims at a card in a graveyard that goes to its
+/// owner's hand, which the ordinary reading takes for a permanent sent back.
+fn returns_a_card(ctx: &PolicyContext<'_>, object_id: ObjectId) -> bool {
+    ctx.config.goal == Goal::WinFast
+        && ctx
+            .state
+            .objects
+            .get(&object_id)
+            .is_some_and(|object| object.zone == Zone::Graveyard)
+        && ctx.effects().into_iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::ChangeZone {
+                    destination: Zone::Hand,
+                    ..
+                } | Effect::Bounce { .. }
+            ) && effect_targets_object(ctx, effect, object_id)
+        })
 }
 
 fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial: bool) -> f64 {

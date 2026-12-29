@@ -82,6 +82,24 @@ pub fn answer_targets(state: &GameState, player: PlayerId, spell: ObjectId) -> A
         .unwrap_or(AnswerTargets::NotAnAnswer)
 }
 
+/// The same for an ability of `source` that `player` could activate now.
+pub(crate) fn answer_targets_of_ability(
+    state: &GameState,
+    player: PlayerId,
+    source: ObjectId,
+    ability: &AbilityDefinition,
+) -> AnswerTargets {
+    let Some(object) = state.objects.get(&source) else {
+        return AnswerTargets::NotAnAnswer;
+    };
+    let caster = Caster {
+        state,
+        player,
+        object,
+    };
+    caster.instructions(&collect_definitions(ability))
+}
+
 struct Caster<'a> {
     state: &'a GameState,
     player: PlayerId,
@@ -173,6 +191,25 @@ impl Caster<'_> {
                 destination: Zone::Library,
                 ..
             } => is_in_play(target).then(|| targets(target)).flatten(),
+            // "Permanents your opponents control lose hexproof": no use without any.
+            Effect::GenericEffect {
+                static_abilities,
+                target: None,
+                ..
+            } => static_abilities
+                .iter()
+                .map(|gets| {
+                    gets.affected
+                        .as_ref()
+                        .filter(|affected| whose(affected) == Whose::Opponents)
+                        .and_then(all)
+                })
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .reduce(|one, other| match one {
+                    AnswerTargets::Present => one,
+                    AnswerTargets::Missing | AnswerTargets::NotAnAnswer => other,
+                }),
             // What "it" gets until the end of the turn can be a trick for an own creature.
             Effect::GenericEffect {
                 target: Some(TargetFilter::ParentTarget),

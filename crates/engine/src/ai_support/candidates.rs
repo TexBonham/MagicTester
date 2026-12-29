@@ -12,9 +12,11 @@ use crate::game::keywords;
 use crate::game::mana_sources;
 use crate::game::mulligan;
 use crate::game::play_trace::AnswerOptionality;
+use crate::game::turns;
 use crate::types::ability::{
-    ChoiceType, ChooseFromZoneConstraint, CounterCostSelection, ObjectSelectionCardinality,
-    SharedQuality, SharedQualityRelation, TapCreaturesSelectionMode, TargetRef,
+    AbilityCost, ChoiceType, ChooseFromZoneConstraint, CounterCostSelection,
+    ObjectSelectionCardinality, SharedQuality, SharedQualityRelation, TapCreaturesSelectionMode,
+    TargetRef,
 };
 use crate::types::actions::{
     CastChoice, GameAction, LearnOption, MulliganChoice, OutsideGameSelection,
@@ -31,7 +33,7 @@ use crate::types::game_state::{
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::interaction::MAX_INTERACTION_LIST_LEN;
-use crate::types::mana::ManaType;
+use crate::types::mana::{ManaSourceOutput, ManaSourceSelection, ManaType};
 use crate::types::match_config::DeckCardCount;
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
@@ -5460,7 +5462,8 @@ fn priority_actions_with_probe_inner(
     // pollutes the search tree — shallow evaluations see "hand unchanged" for tapping
     // vs "hand shrinks" for casting, causing the AI to prefer tapping over casting.
     // Mana tap candidates are still generated for ManaPayment/UnlessPayment contexts
-    // via mana_payment_actions().
+    // via mana_payment_actions(). Mana that would stay in the pool is the exception, and
+    // only for a caller that asks for it: see mana_to_keep_actions().
 
     // CR 702.139a: Companion special action — pay {3} to put companion into hand.
     if crate::game::companion::can_activate_companion(state, player) {
@@ -6539,6 +6542,87 @@ fn mana_tap_actions(state: &GameState, player: PlayerId) -> Vec<CandidateAction>
         .into_iter()
         .map(|action| candidate(action, TacticalClass::Mana, Some(player)))
         .collect()
+}
+
+/// Taps that put mana into the pool which stays there when the step ends, because an effect
+/// keeps mana of that type for `player` (`StaticMode::StepEndUnspentMana`).
+///
+/// Never among the candidates of a priority window, which leave out taps on purpose (see the
+/// note in `priority_actions`): a caller that wants to save mana asks for these moves with
+/// [`AiDecisionContract::issue_mana_to_keep`](super::AiDecisionContract::issue_mana_to_keep).
+/// Only sources whose whole cost is the tap: nothing is sacrificed or paid for mana that
+/// nobody needs yet.
+pub(crate) fn mana_to_keep_actions(state: &GameState, player: PlayerId) -> Vec<CandidateAction> {
+    let kept: Vec<ManaType> = ManaType::ALL
+        .into_iter()
+        .filter(|&mana| turns::unspent_mana_stays(state, player, mana).is_some())
+        .collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let makes_kept_mana = |selection: &ManaSourceSelection| {
+        selection
+            .atomic_combination
+            .as_deref()
+            .unwrap_or(std::slice::from_ref(&selection.mana_type))
+            .iter()
+            .any(|mana| kept.contains(mana))
+    };
+    // A land offers one tap for each of its colors.
+    let land_taps: Vec<GameAction> =
+        mana_sources::activatable_mana_actions_for_player(state, player)
+            .into_iter()
+            .filter(|action| {
+                matches!(action, GameAction::TapLandForMana { selection, .. }
+                    if makes_kept_mana(selection) && costs_only_the_tap(state, selection))
+            })
+            .collect();
+    let is_a_land_tap = |source: ObjectId| {
+        land_taps
+            .iter()
+            .any(|action| action.source_object() == Some(source))
+    };
+    // Anything else asks for the color after the tap.
+    let other_taps: Vec<GameAction> =
+        mana_sources::activatable_mana_source_selections(state, player)
+            .into_iter()
+            .filter(|selection| {
+                mana_sources::priority_mana_route(state, selection)
+                    == Some(mana_sources::PriorityManaRoute::NonlandActivation)
+                    && !is_a_land_tap(selection.source.object_id)
+                    && costs_only_the_tap(state, selection)
+            })
+            .filter(|selection| match &selection.output {
+                ManaSourceOutput::Concrete(_) => makes_kept_mana(selection),
+                ManaSourceOutput::DeferredColorChoice { .. } => {
+                    let source = selection.source.object_id;
+                    mana_sources::activatable_mana_options(state, source, player)
+                        .iter()
+                        .any(|option| {
+                            option.ability_index == selection.ability_index
+                                && kept.contains(&option.mana_type)
+                        })
+                }
+            })
+            .map(|selection| GameAction::ActivateManaSource { selection })
+            .collect();
+    land_taps
+        .into_iter()
+        .chain(other_taps)
+        .map(|action| candidate(action, TacticalClass::Mana, Some(player)))
+        .collect()
+}
+
+/// A basic land type's own mana ability (CR 305.6) has no index and costs only the tap.
+fn costs_only_the_tap(state: &GameState, selection: &ManaSourceSelection) -> bool {
+    selection.penalty.is_free()
+        && selection.ability_index.is_none_or(|index| {
+            state
+                .objects
+                .get(&selection.source.object_id)
+                .and_then(|source| source.abilities.get(index))
+                .is_some_and(|ability| ability.cost == Some(AbilityCost::Tap))
+        })
 }
 
 fn mana_payment_actions(

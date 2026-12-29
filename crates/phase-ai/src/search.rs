@@ -37,7 +37,7 @@ use crate::combat_ai::{
     choose_attackers_with_targets_with_profile_and_deadline_and_threat, choose_blocker_declaration,
     AttackTargetingContext, CombatLookahead,
 };
-use crate::config::{AiConfig, AiDifficulty, PlannerMode, ThreatAwareness};
+use crate::config::{AiConfig, AiDifficulty, Goal, PlannerMode, ThreatAwareness};
 use crate::context::AiContext;
 use crate::eval;
 use crate::features::DeckFeatures;
@@ -55,8 +55,11 @@ use crate::policies::effect_classify::{
 };
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
-use crate::policies::game_plan::{is_saved_by_the_plan, keep_to_the_plan, put_wanted_first};
+use crate::policies::game_plan::{
+    is_saved_by_the_plan, keep_to_the_plan, put_wanted_first, PlanSays,
+};
 use crate::policies::tutor::score_search_choice_selection;
+use crate::policies::win_fast::put_in_order;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
 use crate::session::AiSession;
@@ -1331,7 +1334,7 @@ fn activated_ability_definition(
         .and_then(|object| object.abilities.get(ability_index))
 }
 
-fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
+pub(crate) fn ability_interacts_with_stack(ability: &AbilityDefinition) -> bool {
     effect_interacts_with_stack(&ability.effect)
         || ability
             .sub_ability
@@ -1502,13 +1505,21 @@ fn large_board_main_phase_fast_action_from_actions(
             (candidate.action, baseline + tactical + penalty)
         })
         .collect();
-    keep_to_the_plan(
+    let says = keep_to_the_plan(
         state,
         ai_player,
         session,
         sweep.agenda.as_ref(),
         &mut scored,
     );
+    if says == PlanSays::NothingNow && config.goal == Goal::WinFast {
+        let features = session
+            .features
+            .get(&ai_player)
+            .cloned()
+            .unwrap_or_default();
+        put_in_order(state, ai_player, &features, &mut scored);
+    }
     scored
         .into_iter()
         .filter(|(_, score)| score.is_finite())
@@ -3582,7 +3593,7 @@ fn demand_saturating_mana_combination(
     })
 }
 
-fn deck_color_demand(state: &GameState, player: PlayerId) -> [u32; 5] {
+pub(crate) fn deck_color_demand(state: &GameState, player: PlayerId) -> [u32; 5] {
     let mut demand = [0; 5];
     let Some(pool) = state.deck_pool_of(player) else {
         return demand;
@@ -4364,7 +4375,15 @@ fn score_candidates_core_for_root(
                 (candidate.candidate.action, score)
             })
             .collect();
-        keep_to_the_plan(state, ai_player, session, sweep.agenda.as_ref(), &mut out);
+        let says = keep_to_the_plan(state, ai_player, session, sweep.agenda.as_ref(), &mut out);
+        if says == PlanSays::NothingNow && config.goal == Goal::WinFast {
+            let features = session
+                .features
+                .get(&ai_player)
+                .cloned()
+                .unwrap_or_default();
+            put_in_order(state, ai_player, &features, &mut out);
+        }
         out.sort_by(|a, b| a.0.cmp_stable(&b.0));
         out
     }

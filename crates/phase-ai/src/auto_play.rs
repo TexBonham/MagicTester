@@ -16,6 +16,7 @@ use rand::Rng;
 use std::sync::Arc;
 
 use crate::config::AiConfig;
+use crate::mana_bank::save_mana_before_passing;
 use crate::search::choose_action_with_issued_contract;
 use crate::session::AiSession;
 
@@ -316,13 +317,16 @@ pub fn run_ai_action(
         }
     };
     let contract = AiDecisionContract::issue(state, semantic_owner);
-    let action = match choose_action_with_issued_contract(state, config, rng, session, &contract) {
-        Some(action) => action,
-        None => {
-            tracing::warn!(player = ?actor, "choose_action returned None — stopping AI loop");
-            return std::ops::ControlFlow::Break(AiActionsStop::ChooseActionNone { player: actor });
-        }
-    };
+    let (contract, action) =
+        match choose_action_with_issued_contract(state, config, rng, session, &contract) {
+            Some(action) => save_mana_before_passing(state, config, contract, action),
+            None => {
+                tracing::warn!(player = ?actor, "choose_action returned None — stopping AI loop");
+                return std::ops::ControlFlow::Break(AiActionsStop::ChooseActionNone {
+                    player: actor,
+                });
+            }
+        };
     let kind = recorded_kind(state, semantic_owner, &action);
     let is_stack_recheck_pass = matches!(kind, RecordedActionKind::VerifiedAiPriorityPass { .. });
     if !is_stack_recheck_pass && !contract.permits(state, actor, &action) {
