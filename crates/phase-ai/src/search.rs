@@ -55,6 +55,7 @@ use crate::policies::effect_classify::{
 };
 use crate::policies::strategy_helpers::{cmp_sacrifice, sacrifice_key};
 
+use crate::policies::game_plan::{is_saved_by_the_plan, put_wanted_first};
 use crate::policies::tutor::score_search_choice_selection;
 use crate::policies::{PolicyId, PolicyRegistry, PolicyVerdict};
 use crate::scheduled::{choose_scheduled, medium_settings, ScheduledChoice};
@@ -512,6 +513,14 @@ fn choose_action_with_session_inner(
         if let Some(action) = bind_specialist(GameAction::PayUnlessCost { pay: true }) {
             return direct(Some(action));
         }
+    }
+
+    // What the player's plan wants comes before every ranking of our own.
+    if let Some(action) =
+        crate::policies::game_plan::choose_wanted_cards(state, ai_player, contract, session)
+            .and_then(bind_specialist)
+    {
+        return direct(Some(action));
     }
 
     // CR 608.2c + CR 701.23: SearchChoice picks have their own dedicated
@@ -1490,16 +1499,28 @@ fn large_board_main_phase_fast_action_from_actions(
                     &mut sweep,
                 )
                 .rest;
-            (candidate.action, baseline + tactical + penalty)
+            // What the player's plan does next, no matter what a dear spell is worth here.
+            let step = sweep
+                .agenda
+                .as_ref()
+                .and_then(|agenda| agenda.step(&candidate.action))
+                .unwrap_or(0.0);
+            (candidate.action, step, baseline + tactical + penalty)
         })
-        .filter(|(_, score)| score.is_finite())
-        .max_by(|(left_action, left_score), (right_action, right_score)| {
-            left_score
-                .partial_cmp(right_score)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| right_action.cmp_stable(left_action))
-        })
-        .map(|(action, _)| action)
+        .filter(|(_, _, score)| score.is_finite())
+        .max_by(
+            |(left_action, left_step, left_score), (right_action, right_step, right_score)| {
+                left_step
+                    .total_cmp(right_step)
+                    .then_with(|| {
+                        left_score
+                            .partial_cmp(right_score)
+                            .unwrap_or(Ordering::Equal)
+                    })
+                    .then_with(|| right_action.cmp_stable(left_action))
+            },
+        )
+        .map(|(action, _, _)| action)
 }
 
 /// Emit a structured decision-trace event for the chosen tactical action.
@@ -4896,7 +4917,9 @@ pub(crate) fn deterministic_choice_with_deadline(
         return Some(actions[0].clone());
     }
 
-    if let Some(action) = prefer_land_drop(state, ai_player, actions) {
+    if let Some(action) = prefer_land_drop(state, ai_player, actions).filter(|_| {
+        !crate::policies::game_plan::has_a_word_before_the_land(context, state, ai_player, actions)
+    }) {
         return Some(action);
     }
 
@@ -5049,6 +5072,7 @@ pub(crate) fn deterministic_choice_with_deadline(
             .map(|&id| (id, intrinsic_value(state, id)))
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        put_wanted_first(context, state, ai_player, &mut scored, |(id, _)| *id);
         let top_cards: Vec<_> = scored.iter().map(|(id, _)| *id).collect();
         return Some(GameAction::SelectCards { cards: top_cards });
     }
@@ -5189,6 +5213,7 @@ pub(crate) fn deterministic_choice_with_deadline(
         // are milled. Aim to keep the higher-value half on top (best drawn
         // first) and let the worse half fall into the graveyard.
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        put_wanted_first(context, state, ai_player, &mut scored, |(id, _)| *id);
         let keep_count = scored.len() / 2;
         let ideal: Vec<_> = scored.iter().take(keep_count).map(|(id, _)| *id).collect();
         // The engine issues a sample of the "any number" domain (none, each
@@ -5576,6 +5601,8 @@ pub(crate) fn deterministic_choice_with_deadline(
             scored.sort_by(|a, b| cmp_keep(&b.1, &a.1));
         } else {
             scored.sort_by(|a, b| cmp_keep(&a.1, &b.1));
+            // What the player's plan saves is the last to go.
+            scored.sort_by_key(|(id, _)| is_saved_by_the_plan(context, state, *player, *id));
         }
 
         // #6942: rank the engine's OWN issued selections rather than

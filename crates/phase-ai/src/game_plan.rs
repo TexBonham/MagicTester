@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod suggest;
+
 /// The rules for one deck. Where two contradict each other, the earlier one wins.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GamePlan {

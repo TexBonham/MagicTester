@@ -211,7 +211,7 @@ pub(crate) fn target_filter_references_land(filter: &TargetFilter) -> bool {
     }
 }
 
-fn has_extra_land_drop_static(face: &CardFace) -> bool {
+pub(crate) fn has_extra_land_drop_static(face: &CardFace) -> bool {
     face.static_abilities.iter().any(|s| {
         matches!(
             s.mode,

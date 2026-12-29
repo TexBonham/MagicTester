@@ -29,6 +29,7 @@ use engine::types::replay::{RecordedActionKind, ReplayLog};
 use engine::types::scheduled_event::{EventAim, EventStage, EventTiming, ScheduledEventRequest};
 use engine::types::zones::Zone;
 use phase_ai::auto_play::AiActionResult;
+use phase_ai::game_plan::{GamePlan, PlanRule, Until, Wanted};
 use solo_bots::play::{GameTable, ACTION_CAP};
 use solo_bots::report::{
     CardFate, DeckCards, Ending, Fate, GameRecord, RunSettings, SettingsProblem, MAX_GAMES,
@@ -229,6 +230,66 @@ fn a_recording_plays_back_to_the_same_end() {
         assert!(found, "the recording has no {kind}");
     }
     assert_same_end(&watched_end(&settings, 3), &played);
+}
+
+/// How many Serra Angels a game played.
+fn angels_played(record: &GameRecord) -> usize {
+    let is_played =
+        |fate: &CardFate| fate.card == "Serra Angel" && matches!(fate.fate, Fate::Played { .. });
+    record.cards.iter().filter(|card| is_played(card)).count()
+}
+
+#[test]
+fn the_tested_deck_follows_the_plan_of_the_settings_also_in_a_recording() {
+    let without = settings(hounds(), [lands(99)]);
+    let with = RunSettings {
+        plan: GamePlan {
+            rules: vec![PlanRule::SaveUntil {
+                card: "Serra Angel".into(),
+                until: Until::Turn { turn: TURN_LIMIT },
+            }],
+        },
+        ..without.clone()
+    };
+    let numbers = 1..=4;
+    let played = |settings: &RunSettings| -> usize {
+        numbers
+            .clone()
+            .map(|number| angels_played(&play(settings, number)))
+            .sum()
+    };
+    assert!(played(&without) > 0, "the deck plays them by itself");
+    assert_eq!(played(&with), 0);
+
+    let recording = cards().table.record(&with, 3).expect("a recording");
+    assert_eq!(recording.record, play(&with, 3));
+}
+
+#[test]
+fn a_plan_about_cards_that_the_deck_does_not_have_changes_no_game() {
+    let without = settings(hounds(), [lands(99)]);
+    let with = RunSettings {
+        plan: GamePlan {
+            rules: vec![
+                PlanRule::FindFirst {
+                    wanted: vec![Wanted::NewOfType {
+                        subtype: "Shrine".into(),
+                    }],
+                },
+                PlanRule::SaveUntil {
+                    card: "Overwhelming Stampede".into(),
+                    until: Until::ItWins,
+                },
+                PlanRule::UseEveryTurn {
+                    card: "Door to Nothingness".into(),
+                },
+            ],
+        },
+        ..without.clone()
+    };
+    for number in 1..=3 {
+        assert_eq!(play(&with, number), play(&without, number));
+    }
 }
 
 /// Where the viewer jumps to for each turn of the game, the opponents' among them.

@@ -208,7 +208,7 @@ impl GameTable {
         let mut own_turns = 0;
         on_deep_stack(|| {
             self.play_out(
-                &header(settings, number),
+                settings,
                 number,
                 action_cap,
                 cancel,
@@ -231,24 +231,26 @@ impl GameTable {
     /// for the case that it panics.
     fn play_out(
         &self,
-        header: &ReplayHeader,
+        settings: &RunSettings,
         number: u32,
         action_cap: usize,
         cancel: &AtomicBool,
         reached: &mut u32,
         on_action: &mut Observer<'_>,
     ) -> Option<GameRecord> {
-        let mut state = match reconstruct_initial_state(header, Some(&self.cards), &self.combos) {
+        let header = header(settings, number);
+        let mut state = match reconstruct_initial_state(&header, Some(&self.cards), &self.combos) {
             Ok(state) => state,
             Err(error) => {
                 let message = format!("the game could not start: {error}");
                 return Some(without_details(number, 0, Ending::Crashed { message }));
             }
         };
-        let configs = seat_configs(header);
+        let configs = seat_configs(&header);
         let bots: HashSet<PlayerId> = configs.keys().copied().collect();
         let mut rng = StdRng::seed_from_u64(header.seed);
-        let session = AiSession::arc_from_game(&state);
+        let session =
+            AiSession::arc_from_game(&state).with_game_plan(PLAYER, settings.plan.clone());
         let mut observer = GameObserver::new(&state);
         let mut actions = 0;
         let ending = 'game: loop {

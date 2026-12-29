@@ -39,7 +39,7 @@ jobs:
           - name: AI tests
             command: >-
               cargo test --locked -p phase-ai -p solo-bots --lib --bin ai-commander
-              --test ai_commander_batch_equivalence --test play --test observe --test summary
+              --test ai_commander_batch_equivalence --test game_plan --test play --test observe --test summary
           # Apart from the others: each of the six links the whole engine.
           - name: AI game tests
             command: >-

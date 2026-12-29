@@ -186,6 +186,7 @@ pub enum PolicyId {
     /// when nothing in reach can spend it in this window.
     RitualSink,
     RevealUntilNameChoice,
+    GamePlan,
 }
 
 /// Coarse routing kind for a candidate decision. Each policy declares which
@@ -463,6 +464,7 @@ impl Default for PolicyRegistry {
             Box::new(super::pile_partition::PilePartitionPolicy),
             Box::new(super::ritual_sink::RitualSinkPolicy),
             Box::new(super::reveal_until_name_choice::RevealUntilNameChoicePolicy),
+            Box::new(super::game_plan::GamePlanPolicy),
         ];
         Self::from_policies(policies)
     }
@@ -541,6 +543,15 @@ impl PolicyRegistry {
         ctx: &PolicyContext<'_>,
         sweep: &mut PolicySweep<'_>,
     ) -> Vec<(PolicyId, PolicyVerdict)> {
+        self.verdicts_of(ctx, sweep, |_| true)
+    }
+
+    fn verdicts_of(
+        &self,
+        ctx: &PolicyContext<'_>,
+        sweep: &mut PolicySweep<'_>,
+        is_asked: impl Fn(PolicyId) -> bool,
+    ) -> Vec<(PolicyId, PolicyVerdict)> {
         let kind = classify_decision(&ctx.decision.waiting_for, &ctx.candidate.action);
         let Some(indices) = self.by_kind.get(&kind) else {
             return Vec::new();
@@ -564,6 +575,9 @@ impl PolicyRegistry {
         for &idx in indices {
             let policy = &self.policies[idx];
             let policy_id = policy.id();
+            if !is_asked(policy_id) {
+                continue;
+            }
             let Some(activation) = policy.activation(session_features, ctx.state, ctx.ai_player)
             else {
                 continue;
@@ -662,6 +676,19 @@ impl PolicyRegistry {
             }
         }
         score
+    }
+
+    /// [`Self::score`] as if policy `without` weren't there. That policy isn't asked, so it
+    /// can call this itself.
+    pub(crate) fn score_without(&self, without: PolicyId, ctx: &PolicyContext<'_>) -> f64 {
+        let mut sweep = PolicySweep::new(ctx.state, ctx.decision);
+        self.verdicts_of(ctx, &mut sweep, |id| id != without)
+            .into_iter()
+            .map(|(_, verdict)| match verdict {
+                PolicyVerdict::Reject { .. } => f64::NEG_INFINITY,
+                PolicyVerdict::Score { delta, .. } => delta,
+            })
+            .sum()
     }
 
     /// Returns `true` if any registered policy has the given `PolicyId`.

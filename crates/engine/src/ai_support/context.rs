@@ -177,6 +177,10 @@ impl AiDecisionContract {
     /// (DeclareBlockers prompts name one defender at a time, so its owner
     /// set is always the singleton holder and the widened guard is
     /// equivalent there.)
+    ///
+    /// A library search for several cards is combinatorial too, and only the
+    /// combinations of the first few cards are issued. Any other that the
+    /// submission guard admits is in the domain as well.
     pub fn contains_action(&self, state: &GameState, action: &GameAction) -> bool {
         match (&state.waiting_for, action) {
             (
@@ -195,6 +199,12 @@ impl AiDecisionContract {
                     assignments,
                 )
                 .is_ok()
+            }
+            (WaitingFor::SearchChoice { .. }, GameAction::SelectCards { .. })
+                if turn_control::decision_owners(state).contains(&self.semantic_owner)
+                    && super::structurally_valid_search_selection(state, action) =>
+            {
+                true
             }
             _ => self
                 .candidates

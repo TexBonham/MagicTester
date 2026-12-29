@@ -3707,6 +3707,35 @@ pub fn is_lethal_attack_available(state: &GameState, ai_player: PlayerId) -> boo
     attack_power >= min_opp_life
 }
 
+/// Whether `player`'s creatures that can attack now take the last life of `opponent`, who has
+/// nothing to block them with.
+pub(crate) fn unblocked_attack_beats(
+    state: &GameState,
+    player: PlayerId,
+    opponent: PlayerId,
+) -> bool {
+    let creatures_of = |owner: PlayerId| {
+        state
+            .battlefield
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .filter(move |object| {
+                object.controller == owner
+                    && object.is_phased_in_permanent()
+                    && object.card_types.core_types.contains(&CoreType::Creature)
+            })
+    };
+    if creatures_of(opponent).any(|blocker| !blocker.tapped) {
+        return false;
+    }
+    let damage: i32 = creatures_of(player)
+        .filter(|attacker| can_attack(state, attacker.id))
+        .filter_map(|attacker| attacker.power(Reader::Outside))
+        .map(|power| power.max(0))
+        .sum();
+    damage >= state.players[opponent.0 as usize].life
+}
+
 /// Check if a creature has the absolute "can't be blocked" static ability.
 /// Intentionally excludes CantBeBlockedExceptBy / CantBeBlockedBy — those creatures
 /// can still be blocked by matching creatures and should go through normal evaluation.

@@ -25,8 +25,10 @@ use crate::combo::{ComboLineId, ComboReachability};
 use crate::deck_knowledge::{pool_holder, pool_seats};
 use crate::deck_profile::DeckProfile;
 use crate::features::DeckFeatures;
+use crate::game_plan::GamePlan;
 use crate::plan::{derive_snapshot, PlanSnapshot};
 use crate::planner::cached_position_hash;
+use crate::policies::game_plan::PlanNotes;
 use crate::policies::registry::PolicyId;
 #[cfg(test)]
 use crate::policies::PolicyRegistry;
@@ -68,6 +70,8 @@ pub struct AiSession {
     pub plan: HashMap<PlayerId, PlanSnapshot>,
     pub strategy: HashMap<PlayerId, StrategyProfile>,
     pub synergy: HashMap<PlayerId, SynergyGraph>,
+    /// What the player told a seat about its deck. No seat of an ordinary game has one.
+    game_plan: HashMap<PlayerId, GamePlan>,
     pub memory: Arc<RwLock<PolicyMemory>>,
     /// Turn-scoped cache for opponent-turn projections. Key includes
     /// `turn_number` + `active_player`, so stale entries from prior turns
@@ -119,6 +123,7 @@ impl std::fmt::Debug for AiSession {
             .field("plan", &self.plan)
             .field("strategy", &self.strategy)
             .field("synergy", &self.synergy)
+            .field("game_plan", &self.game_plan)
             .field("memory", &self.memory)
             .field("projection_cache", &self.projection_cache)
             .field("reachable_lines_cache", &self.reachable_lines_cache)
@@ -176,6 +181,7 @@ impl AiSession {
             plan,
             strategy,
             synergy,
+            game_plan: HashMap::new(),
             memory: Arc::default(),
             projection_cache: Arc::default(),
             reachable_lines_cache: Arc::default(),
@@ -212,6 +218,21 @@ impl AiSession {
         session.strategy.insert(player, player_strategy);
         session.synergy.insert(player, graph);
         session
+    }
+
+    /// The same session, in which `seat` follows what the player told it about its deck. A
+    /// plan without rules changes nothing.
+    pub fn with_game_plan(self: Arc<Self>, seat: PlayerId, plan: GamePlan) -> Arc<Self> {
+        if plan.is_empty() {
+            return self;
+        }
+        let mut session = Arc::unwrap_or_clone(self);
+        session.game_plan.insert(seat, plan);
+        Arc::new(session)
+    }
+
+    pub(crate) fn game_plan(&self, seat: PlayerId) -> Option<&GamePlan> {
+        self.game_plan.get(&seat)
     }
 
     /// Convenience constructor returning an `Arc<AiSession>` directly.
@@ -478,6 +499,7 @@ pub enum PolicyState {
         held_fetch_count: u8,
         last_held_turn: u32,
     },
+    GamePlan(PlanNotes),
 }
 
 #[cfg(test)]

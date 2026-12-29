@@ -20,8 +20,9 @@ use engine::game::combat::AttackTarget;
 use engine::game::engine::{apply_interaction_for_simulation, EngineError};
 use engine::game::priority;
 use engine::game::turn_control;
-use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostOrigin};
+use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostOrigin, TargetRef};
 use engine::types::game_state::{CostResume, ManaChoice, ManaChoicePrompt};
+use engine::types::zones::Zone;
 use engine::types::{
     CoreType, GameAction, GameState, ObjectId, PayCostKind, Phase, PlayerId, WaitingFor,
 };
@@ -239,6 +240,84 @@ pub fn project_to(
     }
 
     Err(BailReason::StepCapExceeded { steps: STEP_CAP })
+}
+
+/// Where the game stands once the AI has done `action` and all that this puts on the stack
+/// has resolved, while nobody answers it. The AI aims at `opponent` where it may, otherwise
+/// at its own strongest creature, and takes the greatest X; every other choice is the
+/// projection's own. `None` where that can't be told. `base` is never changed, and no clock
+/// is asked.
+pub(crate) fn settle_after(
+    base: &GameState,
+    ai_player: PlayerId,
+    opponent: PlayerId,
+    action: &GameAction,
+) -> Option<GameState> {
+    let mut state = base.clone();
+    let submitter = turn_control::authorized_submitter_for_player(&state, ai_player);
+    apply_interaction_for_simulation(&mut state, submitter, ai_player, action.clone()).ok()?;
+    for _ in 0..STEP_CAP {
+        match &state.waiting_for {
+            WaitingFor::GameOver { .. } => return Some(state),
+            WaitingFor::Priority { .. } if state.stack.is_empty() => return Some(state),
+            _ => {}
+        }
+        let (seat, action, successor) = match aimed_target(&state, ai_player, opponent) {
+            Some(action) => (ai_player, action, None),
+            None => {
+                let (seat, action, _, successor) =
+                    resolve_choice(&state, ai_player, opponent).ok()?;
+                (seat, action, successor)
+            }
+        };
+        match successor {
+            Some(successor) => state = successor,
+            None => {
+                let submitter = turn_control::authorized_submitter_for_player(&state, seat);
+                apply_interaction_for_simulation(&mut state, submitter, seat, action).ok()?;
+            }
+        }
+    }
+    None
+}
+
+/// The AI's answer to a target prompt in [`settle_after`]: `opponent`, or its own creature
+/// with the most power.
+fn aimed_target(state: &GameState, ai_player: PlayerId, opponent: PlayerId) -> Option<GameAction> {
+    let (WaitingFor::TargetSelection {
+        player, selection, ..
+    }
+    | WaitingFor::TriggerTargetSelection {
+        player, selection, ..
+    }) = &state.waiting_for
+    else {
+        return None;
+    };
+    if *player != ai_player {
+        return None;
+    }
+    let legal = &selection.current_legal_targets;
+    let face = TargetRef::Player(opponent);
+    let target = if legal.contains(&face) {
+        face
+    } else {
+        legal
+            .iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => state.objects.get(id),
+                TargetRef::Player(_) => None,
+            })
+            .filter(|object| {
+                object.controller == ai_player
+                    && object.zone == Zone::Battlefield
+                    && object.card_types.core_types.contains(&CoreType::Creature)
+            })
+            .max_by_key(|object| (object.power(Reader::Outside), std::cmp::Reverse(object.id)))
+            .map(|object| TargetRef::Object(object.id))?
+    };
+    Some(GameAction::ChooseTarget {
+        target: Some(target),
+    })
 }
 
 /// Whether `state` has reached `horizon` on `target_opponent`'s turn.

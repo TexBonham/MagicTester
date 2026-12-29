@@ -42,6 +42,8 @@ pub struct PolicySweep<'a> {
     pub(crate) state: &'a GameState,
     pub(crate) decision: &'a AiDecisionContext,
     pub(crate) stack: super::stack_awareness::StackForecast<'a>,
+    /// What the player's plan says about the decision, once it was asked.
+    pub(crate) agenda: Option<super::game_plan::Agenda>,
     dealers: std::collections::HashMap<ObjectId, DivisionDamage<'a>>,
 }
 
@@ -51,6 +53,7 @@ impl<'a> PolicySweep<'a> {
             state,
             decision,
             stack: super::stack_awareness::StackForecast::new(state),
+            agenda: None,
             dealers: Default::default(),
         }
     }

@@ -319,7 +319,7 @@ jobs:
           - name: Engine integration tests
             command: cargo test --locked -p phase-engine --test integration_3
           - name: AI tests
-            command: cargo test --locked -p phase-ai -p solo-bots --lib --test play --test observe --test summary
+            command: cargo test --locked -p phase-ai -p solo-bots --lib --test game_plan --test play --test observe --test summary
           # The integration targets first, on their own, as in ci.yml: beside the
           # library's tests they need more memory than the runner has.
           - name: Clippy (engine)
