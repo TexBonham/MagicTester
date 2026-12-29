@@ -4257,6 +4257,7 @@ fn score_candidates_core_for_root(
             services.context.opponent_threat.as_ref(),
             Some(services.deadline),
             services.deadline,
+            config.goal,
         ) {
             return vec![(action, 1.0)];
         }
@@ -5703,6 +5704,7 @@ pub(crate) fn deterministic_choice_with_deadline(
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline: context.map(|c| c.deadline),
                 search_deadline,
+                goal: config.goal,
             },
             context.and_then(|c| c.opponent_threat.as_ref()),
         );
@@ -5739,6 +5741,7 @@ pub(crate) fn deterministic_choice_with_deadline(
 /// Handle combat decisions with an archetype-modulated profile.
 /// Separated from `deterministic_choice` so the combat fast-path in `score_candidates`
 /// can pass an effective profile (difficulty x archetype) to the combat AI.
+#[allow(clippy::too_many_arguments)] // as the choice of the attackers, to which it hands them on
 fn deterministic_combat_choice(
     state: &GameState,
     ai_player: PlayerId,
@@ -5747,6 +5750,7 @@ fn deterministic_combat_choice(
     opponent_threat: Option<&ThreatProfile>,
     comparison_deadline: Option<engine::util::Deadline>,
     search_deadline: engine::util::Deadline,
+    goal: Goal,
 ) -> Option<GameAction> {
     // CR 508.1j + CR 509.1f: the tax prompt belongs to the declaration that
     // opened it, and that declaration was completed under
@@ -5780,6 +5784,7 @@ fn deterministic_combat_choice(
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline,
                 search_deadline,
+                goal,
             },
             opponent_threat,
         );

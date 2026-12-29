@@ -27,7 +27,7 @@ use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 use engine::util::Deadline;
 
-use crate::config::{AiConfig, AiProfile, CombatEvModel, ExecutionMode};
+use crate::config::{AiConfig, AiProfile, CombatEvModel, ExecutionMode, Goal};
 use crate::damage_reflection::has_damage_reflection_to_controller;
 use crate::eval::{creature_combat_value, evaluate_creature, threat_level, KeywordBonuses};
 use crate::features::DeckFeatures;
@@ -62,6 +62,8 @@ pub(crate) struct AttackTargetingContext<'a> {
     /// witness's reducer replay, which no caller can interrupt;
     /// `Deadline::none()` when the caller has no budget.
     pub(crate) search_deadline: Deadline,
+    /// What the attacking seat plays for.
+    pub(crate) goal: Goal,
 }
 
 impl<'a> AttackTargetingContext<'a> {
@@ -73,6 +75,7 @@ impl<'a> AttackTargetingContext<'a> {
             valid_attack_targets_by_attacker: None,
             comparison_deadline: Some(Deadline::none()),
             search_deadline: Deadline::none(),
+            goal: Goal::BeatOpponents,
         }
     }
 }
@@ -255,6 +258,7 @@ pub fn choose_attackers_with_targets_with_profile(
             valid_attack_targets_by_attacker: None,
             comparison_deadline: Some(Deadline::none()),
             search_deadline: Deadline::none(),
+            goal: Goal::BeatOpponents,
         },
         None,
     )
@@ -300,6 +304,7 @@ pub(crate) fn choose_attackers_with_targets_with_profile_and_threat(
             valid_attack_targets_by_attacker: None,
             comparison_deadline: Some(Deadline::none()),
             search_deadline: Deadline::none(),
+            goal: Goal::BeatOpponents,
         },
         opponent_threat,
     )
@@ -503,6 +508,7 @@ pub(crate) fn choose_attackers_with_targets_with_profile_and_deadline_and_threat
                     valid_attack_targets_by_attacker: targeting.valid_attack_targets_by_attacker,
                     shared_deadline: deadline,
                     local_deadline: comparison_local_deadline,
+                    goal: targeting.goal,
                 },
             )
         })
@@ -1260,6 +1266,7 @@ struct ExpandedComparisonInput<'a> {
     valid_attack_targets_by_attacker: Option<&'a HashMap<ObjectId, Vec<AttackTarget>>>,
     shared_deadline: Deadline,
     local_deadline: Option<Deadline>,
+    goal: Goal,
 }
 
 #[derive(Clone, Copy)]
@@ -1643,10 +1650,14 @@ fn expanded_multiplayer_choice(
         });
     }
 
-    let Some(best) = proposals
-        .iter()
-        .max_by(|left, right| left.utility.total_cmp(&right.utility))
-    else {
+    // Who plays to win fast rather beats one player than hurts another more.
+    let beats_a_player =
+        |proposal: &CombatProposal| input.goal == Goal::WinFast && proposal.finishes;
+    let Some(best) = proposals.iter().max_by(|left, right| {
+        beats_a_player(left)
+            .cmp(&beats_a_player(right))
+            .then_with(|| left.utility.total_cmp(&right.utility))
+    }) else {
         return fallback_multiplayer_defender(state, player, fallback_defenders).map(|defender| {
             ExpandedMultiplayerChoice {
                 defender,
@@ -1654,7 +1665,7 @@ fn expanded_multiplayer_choice(
             }
         });
     };
-    if best.utility <= 0.0 {
+    if best.utility <= 0.0 && !beats_a_player(best) {
         return Some(ExpandedMultiplayerChoice {
             defender: fallback_defenders[0],
             attackers: Some(Vec::new()),
@@ -4370,7 +4381,7 @@ fn should_attack_ev(input: &AttackEvInputs<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{create_config, AiDifficulty, Platform};
+    use crate::config::{create_config, create_config_for_players, AiDifficulty, Platform};
     use crate::planner::cached_position_hash;
     use crate::projection::ProjectionKey;
     use engine::game::combat::{AttackerInfo, CombatState};
@@ -5597,6 +5608,7 @@ mod tests {
                 valid_attack_targets_by_attacker: Some(&targets_by_attacker),
                 comparison_deadline: Some(Deadline::none()),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
 
@@ -5659,6 +5671,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         );
         let accounting = expanded_proposal_accounting();
@@ -5933,6 +5946,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         )
         .expect("the comparator reaches a completed decline");
@@ -6044,6 +6058,38 @@ mod tests {
         );
     }
 
+    /// Four players at 15, 40 and 40 life, and an attack for 32.
+    #[test]
+    fn who_plays_to_win_fast_beats_a_player_rather_than_hurting_another_more() {
+        let mut state = setup_multiplayer(4);
+        for _ in 0..4 {
+            add_creature(&mut state, PlayerId(0), "Attacker", 8, 8, vec![]);
+        }
+        state.players[1].life = 15;
+        state.players[2].life = 40;
+        state.players[3].life = 40;
+        state.phase = engine::types::phase::Phase::DeclareAttackers;
+        state.waiting_for = engine::game::combat::build_declare_attackers_waiting_for(&state);
+        let ordinary =
+            create_config_for_players(AiDifficulty::Easy, Platform::Native, 4).into_measurement(7);
+        let attacked = |config: &AiConfig| {
+            let mut rng = SmallRng::seed_from_u64(42);
+            let action = crate::search::choose_action(&state, PlayerId(0), config, &mut rng);
+            let Some(engine::types::actions::GameAction::DeclareAttackers { attacks, .. }) = action
+            else {
+                panic!("it attacks: {action:?}");
+            };
+            assert_eq!(attacks.len(), 4);
+            assert!(attacks.iter().all(|(_, target)| *target == attacks[0].1));
+            attacks[0].1
+        };
+        assert_ne!(attacked(&ordinary), AttackTarget::Player(PlayerId(1)));
+        assert_eq!(
+            attacked(&ordinary.winning_fast()),
+            AttackTarget::Player(PlayerId(1))
+        );
+    }
+
     #[test]
     fn proposal_deduplication_flips_the_competing_public_defender() {
         let mut state = setup_multiplayer(3);
@@ -6078,6 +6124,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         )
         .expect("the competing defender proposals complete");
@@ -6155,6 +6202,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         );
 
@@ -6195,6 +6243,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         );
         let proposal = expanded_proposal_accounting()
@@ -6405,6 +6454,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         );
         let protected = expanded_proposal_accounting()
@@ -6447,6 +6497,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         );
         let open = expanded_proposal_accounting()
@@ -6598,6 +6649,7 @@ mod tests {
                 valid_attack_targets_by_attacker: Some(&targets_by_attacker),
                 comparison_deadline: Some(Deadline::after(0)),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
         let (entries, pairs, completed) = expanded_comparison_counters();
@@ -6658,6 +6710,7 @@ mod tests {
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline: Some(Deadline::none()),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
         assert_eq!(
@@ -6683,6 +6736,7 @@ mod tests {
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline: Some(Deadline::after(0)),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
         assert_eq!(
@@ -6759,6 +6813,7 @@ mod tests {
                 valid_attack_targets_by_attacker: Some(&targets),
                 comparison_deadline: Some(Deadline::none()),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
         let restricted_receipt = expanded_comparison_receipt();
@@ -6964,6 +7019,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 comparison_deadline: Some(Deadline::none()),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         );
 
@@ -7012,6 +7068,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         )
         .expect("4096 open-board units are admitted");
@@ -7044,6 +7101,7 @@ mod tests {
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline: None,
+                goal: Goal::BeatOpponents,
             },
         )
         .expect("above-limit comparison supplies an ordinary fallback defender");
@@ -8930,6 +8988,7 @@ mod tests {
                     valid_attack_targets_by_attacker: None,
                     comparison_deadline: Some(Deadline::none()),
                     search_deadline,
+                    goal: Goal::BeatOpponents,
                 },
             )
         };
@@ -11162,6 +11221,7 @@ Planeswalkers you control have \"[+2]: This planeswalker deals 1 damage to each 
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline,
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             },
         )
     }
@@ -11298,6 +11358,7 @@ Planeswalkers you control have \"[+2]: This planeswalker deals 1 damage to each 
                 valid_attack_targets_by_attacker: Some(&targets_by_attacker),
                 comparison_deadline: Some(Deadline::none()),
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             };
             // The legal target stays. The illegal one is dropped, not moved onto
             // P2: that is a different defending player (CR 508.5), whose blocks
@@ -11653,6 +11714,7 @@ Planeswalkers you control have \"[+2]: This planeswalker deals 1 damage to each 
                 valid_attack_targets_by_attacker: valid_attack_targets_by_attacker.as_ref(),
                 comparison_deadline,
                 search_deadline: Deadline::none(),
+                goal: Goal::BeatOpponents,
             };
             assert_eq!(
                 retarget_prevented_player_attacks(
