@@ -5935,7 +5935,7 @@ fn most_lethal_distribution(state: &GameState, actions: &[GameAction]) -> Option
     }
 }
 
-fn prefer_land_drop(
+pub(crate) fn prefer_land_drop(
     state: &GameState,
     ai_player: PlayerId,
     actions: &[GameAction],

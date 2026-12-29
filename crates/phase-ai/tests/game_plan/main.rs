@@ -1215,6 +1215,30 @@ fn a_plan_about_cards_that_are_not_there_changes_nothing() {
     );
 }
 
+/// A second land in one turn is no foregone conclusion for the bot, so the plan doesn't make
+/// it one.
+#[test]
+fn a_plan_about_other_cards_does_not_hurry_an_additional_land() {
+    let mut board = Board::new()
+        .with_lands(2, "Plains")
+        .with(Zone::Hand, &["Plains"]);
+    board.scenario.add_enchantment_from_oracle(
+        P0,
+        "Wide Fields",
+        "You may play an additional land on each of your turns.",
+    );
+    board
+        .scenario
+        .add_artifact_from_oracle(P0, "Old Well", "{T}: Draw a card.");
+    let mut game = board.build();
+    let state = game.state_mut();
+    state.lands_played_this_turn = 1;
+    state.players[0].lands_played_this_turn = 1;
+    let alone = choices(&game, &GamePlan::default());
+    assert!(alone.iter().any(|action| *action != alone[0]), "{alone:?}");
+    assert_eq!(choices(&game, &plan(&[early("Grizzly Bears")])), alone);
+}
+
 /// Otherwise the games of a deck with and without its plan would go apart by chance alone.
 #[test]
 fn a_plan_does_not_change_how_often_the_bot_draws() {

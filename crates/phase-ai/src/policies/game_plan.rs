@@ -46,6 +46,7 @@ use crate::context::AiContext;
 use crate::features::DeckFeatures;
 use crate::game_plan::{GamePlan, PlanRule, Until, Wanted};
 use crate::projection::settle_after;
+use crate::search::prefer_land_drop;
 use crate::session::{AiSession, PolicyState};
 
 use super::context::{collect_ability_effects, PolicyContext, PolicySweep};
@@ -220,7 +221,9 @@ impl Agenda {
         let mut order: Vec<Vec<Move>> = vec![wins];
         order.extend(card_by_card(now));
         order.extend(card_by_card(early_lands));
-        order.extend(position.lands_in_order(lands, !after_the_land.is_empty()));
+        let without_a_plan = !lands.is_empty() && plays_the_land_anyway(ctx);
+        let the_others_count = without_a_plan || !after_the_land.is_empty();
+        order.extend(position.lands_in_order(lands, the_others_count));
         // One that lies there to be fetched is a land too.
         if !after_the_land.is_empty() {
             order.push(fetches);
@@ -402,6 +405,17 @@ fn refuse_all_but(scored: &mut [(GameAction, f64)], stays: impl Fn(&GameAction) 
             *score = f64::NEG_INFINITY;
         }
     }
+}
+
+/// Whether the bot without a plan would play the only land without a look at the rest.
+fn plays_the_land_anyway(ctx: &PolicyContext<'_>) -> bool {
+    let actions = ctx.decision.candidates.iter();
+    let lands: Vec<GameAction> = actions
+        .map(|candidate| &candidate.action)
+        .filter(|action| matches!(action, GameAction::PlayLand { .. }))
+        .cloned()
+        .collect();
+    prefer_land_drop(ctx.state, ctx.ai_player, &lands).is_some()
 }
 
 /// One step for each card, in the order of the rules. Which of several abilities of a card
@@ -689,10 +703,9 @@ impl<'a> Position<'a> {
     }
 
     /// The lands that can be played, the wanted ones first. The others only count when a
-    /// card waits to be cast after the land, or when there is but one: without a plan the
-    /// bot would play that one before it looks at anything else. A spell with a land on its
-    /// back is wanted for the spell.
-    fn lands_in_order(&self, lands: Vec<Move>, a_card_waits: bool) -> Vec<Vec<Move>> {
+    /// card waits to be cast after the land, or when the bot would play the only one before
+    /// it looks at anything else. A spell with a land on its back is wanted for the spell.
+    fn lands_in_order(&self, lands: Vec<Move>, the_others_count: bool) -> Vec<Vec<Move>> {
         let ids: Vec<ObjectId> = lands
             .iter()
             .map(|mv| mv.object())
@@ -709,7 +722,7 @@ impl<'a> Position<'a> {
             .into_iter()
             .map(|(_, land)| vec![Move::Play(land)])
             .collect();
-        if a_card_waits || lands.len() == 1 {
+        if the_others_count {
             order.push(lands);
         }
         order
