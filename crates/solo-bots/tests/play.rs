@@ -22,7 +22,7 @@ use engine::game::replay::ReplayPlayer;
 use engine::types::card_printing::{CardPrinting, DeckPrinting, DeckSection};
 use engine::types::card_type::CoreType;
 use engine::types::events::LossReason;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{GameState, StackEntry, WaitingFor};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayLog};
@@ -36,8 +36,10 @@ use solo_bots::report::{
 };
 
 const HOUND: &str = "Isamaru, Hound of Konda";
-const CARDS: [&str; 8] = [
+const PROTECTION: &str = "Flare of Fortitude";
+const CARDS: [&str; 9] = [
     HOUND,
+    PROTECTION,
     "Savannah Lions",
     "Serra Angel",
     "Wrath of God",
@@ -367,6 +369,43 @@ fn a_counterspell_event_stops_a_spell_of_the_deck() {
     };
     assert!(record.cards.iter().any(played), "{record:?}");
     assert_same_end(&watched_end(&settings, 3), end);
+}
+
+/// The bot plays to win fast, but it still keeps its protection for a day of need: it casts
+/// none of it while the opponent does nothing, and the wipe finds it in hand.
+#[test]
+fn a_board_wipe_event_is_answered_with_the_protection_that_waited() {
+    let mut guarded = hounds();
+    for card in &mut guarded.main_deck {
+        if card == "Serra Angel" {
+            *card = PROTECTION.to_string();
+        }
+    }
+    let mut settings = settings(guarded, [lands(99)]);
+    settings.deck_list.scheduled_events = vec![event(5, "Wrath of God")];
+    let on_the_stack = |state: &GameState, name: &str| {
+        let named = |entry: &StackEntry| {
+            let source = state.objects.get(&entry.source_id);
+            source.is_some_and(|source| source.name == name)
+        };
+        state.stack.iter().any(named)
+    };
+    let mut answered = 0;
+    for number in 1..=8 {
+        let (_, states) = play_through(&settings, number);
+        let casts: Vec<_> = states
+            .iter()
+            .filter(|state| on_the_stack(state, PROTECTION))
+            .collect();
+        assert!(
+            casts
+                .iter()
+                .all(|state| on_the_stack(state, "Wrath of God")),
+            "game {number}: cast for nothing"
+        );
+        answered += u32::from(!casts.is_empty());
+    }
+    assert!(answered >= 4, "answered in {answered} of 8 games");
 }
 
 /// With three opponents an event still comes once, after the deck's own turns.

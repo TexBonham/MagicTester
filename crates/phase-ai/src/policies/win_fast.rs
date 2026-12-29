@@ -8,24 +8,38 @@
 //!   that use the turn's mana best come first, and mana makers before the rest while the
 //!   game is young. An ability gets what no spell can use
 //!   ([`put_in_order`]).
+//! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
+//!   answer, an X spell until X can be 1.
 
 use engine::game::casting::effective_spell_cost;
 use engine::game::game_object::GameObject;
+use engine::game::hand_card::can_cast_from_hand;
 use engine::game::mana_sources::unused_mana;
 use engine::game::turns::unspent_mana_stays;
-use engine::types::ability::{AbilityKind, ActivationRestriction, CostCategory};
+use engine::types::ability::{
+    AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect,
+};
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
+use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
 use super::context::PolicyContext;
+use super::effect_classify::{effect_polarity, EffectPolarity};
 use super::fetch_land_patience::fetches_an_untapped_land;
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::x_cast_gate::activated_x_manacost;
-use crate::cast_facts::{effective_activated_ability, is_cast_family_action};
+use crate::ability_chain::collect_chain_effects;
+use crate::answers::{answer_targets, AnswerTargets};
+use crate::cast_facts::{
+    cast_facts_for_object, effective_activated_ability, is_cast_family_action,
+};
 use crate::config::Goal;
 use crate::features::landfall::ability_searches_library_for_land;
 use crate::features::mana_ramp::{chain_has_mana_effect, is_ramp_piece_parts};
@@ -99,6 +113,15 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     let Some(object) = state.objects.get(&spell) else {
         return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
     };
+    if answer_targets(state, player, spell) == AnswerTargets::Missing {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
+    }
+    if object.mana_cost.has_x() && !can_cast_from_hand(state, player, spell) {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_x_would_be_zero"));
+    }
+    if would_only_be_evoked(ctx, object) {
+        return PolicyVerdict::reject(PolicyReason::new("win_fast_only_to_be_sacrificed"));
+    }
     if waits_for_a_better_moment(state, player)
         && !object.abilities.iter().any(ability_interacts_with_stack)
     {
@@ -213,6 +236,37 @@ impl WantedSpells {
 fn mana_to_spend(state: &GameState, player: PlayerId) -> u32 {
     let floating = state.players[usize::from(player.0)].mana_pool.total() as u32;
     unused_mana(state, player).saturating_add(floating)
+}
+
+/// Whether the creature could only be cast for its evoke cost, which sacrifices it, and it
+/// neither brings the bot anything when it enters nor finds anything of an opponent.
+fn would_only_be_evoked(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
+    let is_evoke = |keyword: &Keyword| matches!(keyword, Keyword::Evoke(_));
+    if !spell.keywords.iter().any(is_evoke) {
+        return false;
+    }
+    let mut without_evoke = ctx.state.clone();
+    if let Some(spell) = without_evoke.objects.get_mut(&spell.id) {
+        spell.keywords.retain(|keyword| !is_evoke(keyword));
+    }
+    let has_a_target = ctx.state.battlefield.iter().any(|id| {
+        ctx.state.objects.get(id).is_some_and(|object| {
+            object.controller != ctx.ai_player
+                && object
+                    .card_types
+                    .core_types
+                    .iter()
+                    .any(|kind| *kind != CoreType::Land)
+        })
+    });
+    !can_cast_from_hand(&without_evoke, ctx.ai_player, spell.id)
+        && !has_a_target
+        && !cast_facts_for_object(spell)
+            .immediate_etb_triggers
+            .iter()
+            .filter_map(|trigger| trigger.execute.as_deref())
+            .flat_map(collect_chain_effects)
+            .any(|effect| brings_something(ctx, effect))
 }
 
 /// A moment of the own turn at which spending mana gains nothing over the main phase with an
@@ -350,4 +404,32 @@ fn hold_back(scored: &mut [(GameAction, f64)], pass: f64, is_held: impl Fn(&Game
             *score = score.min(pass - WAITS_ITS_TURN);
         }
     }
+}
+
+// ---- What things bring ----
+
+/// Whether the effect brings the bot a card, a token, a permanent, a counter or the like.
+fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {
+    untargeted_effect_confirms_ai_payoff(ctx, effect)
+        || match effect {
+            Effect::Proliferate
+            | Effect::Investigate
+            | Effect::Scry { .. }
+            | Effect::CastFromZone {
+                without_paying_mana_cost: true,
+                ..
+            } => true,
+            Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
+                effect_polarity(effect) == EffectPolarity::Beneficial
+            }
+            // From the hand, the library or a graveyard, for the bot itself.
+            Effect::ChangeZone {
+                destination: Zone::Battlefield,
+                enters_under,
+                ..
+            } => enters_under
+                .as_ref()
+                .is_none_or(|who| *who == ControllerRef::You),
+            _ => false,
+        }
 }

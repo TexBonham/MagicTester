@@ -6,6 +6,7 @@ use engine::ai_support::{
 use engine::game::combat;
 use engine::game::cost_payability::AbilityCostPayability;
 use engine::game::effects::draw::can_draw_at_least_one;
+use engine::game::game_object::GameObject;
 use engine::game::keywords;
 use engine::game::life_safety::{preview_candidate_life_safety, CandidateLifeSafety};
 use engine::game::mana_abilities;
@@ -41,6 +42,7 @@ use engine::types::zones::Zone;
 
 use crate::card_value::intrinsic_value;
 use crate::cast_facts::{collect_definition_effects, is_cast_family_action};
+use crate::config::Goal;
 use crate::damage_reflection::opponent_creature_reflection_penalty;
 use crate::eval::{evaluate_creature, threat_level};
 use engine::game::players;
@@ -453,6 +455,7 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         Some(facts) => {
             let etb_whiff = if facts.requires_targets_in_immediate_etb
                 && !facts.requires_targets_in_spell_text
+                && !is_worth_its_body(ctx, facts.object)
                 && !etb_trigger_has_valid_targets(ctx, &facts)
             {
                 ctx.penalties().wasted_cast_penalty
@@ -563,6 +566,14 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     }
 
     penalty
+}
+
+/// Whether a seat that plays to win fast casts the creature to attack with it, whatever its
+/// trigger finds when it enters. Opponents who only play lands never have a target for it.
+fn is_worth_its_body(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
+    ctx.config.goal == Goal::WinFast
+        && spell.card_types.core_types.contains(&CoreType::Creature)
+        && spell.power(Reader::Outside).unwrap_or(0) > 0
 }
 
 /// Penalise accepting an optional effect when the life cost would be lethal or near-lethal.

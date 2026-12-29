@@ -7,7 +7,7 @@
 use engine::ai_support::candidate_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
-use engine::types::game_state::GameState;
+use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
@@ -120,6 +120,29 @@ fn a_spell_in_hand_gets_the_mana_before_an_ability_does() {
     assert!(offers(runner.state(), activates(land)), "reach guard");
     let chance = chance(runner.state(), casts(bear));
     assert!(chance > NEARLY_ALWAYS, "{chance}");
+}
+
+#[test]
+fn an_ability_gets_the_mana_that_no_spell_in_hand_can_use() {
+    // Nothing in hand, a spell that costs too much, and one that finds nothing to do.
+    for hand in [None, Some(("Huge Bear", 8)), Some(("Murder", 0))] {
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        let land = scenario
+            .add_land_from_oracle(P0, "Token Land", TOKEN_LAND)
+            .id();
+        match hand {
+            Some((name, 0)) => {
+                spell(&mut scenario, name, "Destroy target creature.", 1);
+            }
+            Some((name, cost)) => {
+                creature(&mut scenario, name, cost);
+            }
+            None => {}
+        }
+        let runner = begin(scenario, 6);
+        let chance = chance(runner.state(), activates(land));
+        assert!(chance > NEARLY_ALWAYS, "{hand:?}: {chance}");
+    }
 }
 
 #[test]
@@ -343,3 +366,169 @@ const SHELTER: (&str, &str) = (
     "Made-up Shelter",
     "Creatures you control gain hexproof and indestructible until end of turn.",
 );
+const RESOLVE: (&str, &str) = (
+    "Made-up Resolve",
+    "Draw a card if an opponent has cast a blue spell this turn. Spells you control can't be countered this turn. You and creatures you control gain hexproof from blue until end of turn.",
+);
+
+#[test]
+fn an_answer_waits_until_an_opponent_has_something_to_answer() {
+    for (name, oracle) in [
+        (
+            "Made-up Uprooting",
+            "Destroy target permanent. Its controller creates a 2/2 green Bear creature token.",
+        ),
+        (
+            "Made-up Tide",
+            "Return target nonland permanent you don't control to its owner's hand.",
+        ),
+        ("Naturalize", "Destroy target artifact or enchantment."),
+        ("Bolt", "Bolt deals 3 damage to target creature."),
+    ] {
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        // Something of its own that the spell could hit.
+        scenario.add_creature(P0, "Own Ogre", 3, 3);
+        scenario.add_artifact_from_oracle(P0, "Own Rock", "{T}: Add {C}.");
+        let answer = spell(&mut scenario, name, oracle, 1);
+        let state = begin(scenario, 6);
+        let chance = chance(state.state(), casts(answer));
+        assert_eq!(chance, 0.0, "{name}");
+    }
+}
+
+/// The attack of a bot whose opponent has no creature: nothing threatens the attackers.
+fn harmless_attack(name: &str, oracle: &str) -> (GameRunner, ObjectId) {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    let ogre = scenario.add_creature(P0, "Own Ogre", 3, 3).id();
+    let shield = spell(&mut scenario, name, oracle, 1);
+    let mut runner = begin(scenario, 6);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(ogre, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("the ogre attacks");
+    (runner, shield)
+}
+
+#[test]
+fn protection_waits_until_something_threatens_what_it_protects() {
+    for (name, oracle) in [
+        SHELTER,
+        RESOLVE,
+        (
+            "Fog",
+            "Prevent all combat damage that would be dealt this turn.",
+        ),
+        (
+            "Blossoming Defense",
+            "Target creature you control gets +2/+2 and gains hexproof until end of turn.",
+        ),
+    ] {
+        if name != "Blossoming Defense" {
+            let (runner, shield) = harmless_attack(name, oracle);
+            assert!(
+                offers(runner.state(), casts(shield)),
+                "reach guard: {name} at {:?}",
+                runner.state().phase
+            );
+            assert_eq!(chance(runner.state(), casts(shield)), 0.0, "{name}, attack");
+        }
+        let mut scenario = board(Phase::PreCombatMain, 5);
+        scenario.add_creature(P0, "Own Ogre", 3, 3);
+        let shield = spell(&mut scenario, name, oracle, 1);
+        let runner = begin(scenario, 6);
+        assert!(offers(runner.state(), casts(shield)), "reach guard: {name}");
+        let chance = chance(runner.state(), casts(shield));
+        assert!(chance < NEARLY_NEVER, "{name}, main phase: {chance}");
+    }
+}
+
+/// The opponent casts `theirs` with the bot's `shield` in hand; the bot has priority over it.
+fn under_fire(
+    theirs: (&str, &str),
+    shield: (&str, &str),
+    own_spell: Option<&str>,
+) -> (GameRunner, ObjectId) {
+    let mut scenario = board(Phase::PreCombatMain, 8);
+    for _ in 0..4 {
+        scenario.add_basic_land(P1, ManaColor::Blue);
+    }
+    scenario.add_creature(P0, "Own Ogre", 3, 3);
+    scenario.add_creature(P0, "Second Ogre", 3, 3);
+    let theirs = scenario
+        .add_spell_to_hand_from_oracle(P1, theirs.0, true, theirs.1)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![ManaCostShard::Blue],
+        })
+        .id();
+    let shield = spell(&mut scenario, shield.0, shield.1, 1);
+    let own = own_spell.map(|name| creature(&mut scenario, name, 4));
+    let mut runner = begin(scenario, 6);
+    if let Some(own) = own {
+        runner.cast(own).commit();
+    }
+    runner.act(GameAction::PassPriority).expect("the bot waits");
+    let mut answer = runner.cast(theirs);
+    if let Some(own) = own {
+        answer = answer.target_object(own);
+    }
+    answer.commit();
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1) {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("the opponent waits");
+    }
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0)
+            && offers(runner.state(), casts(shield)),
+        "reach guard: {:?}",
+        runner.state().waiting_for
+    );
+    (runner, shield)
+}
+
+#[test]
+fn a_board_wipe_is_answered_with_the_protection_that_waited() {
+    let wipe = ("Rout", "Destroy all creatures. They can't be regenerated.");
+    let (runner, shield) = under_fire(wipe, SHELTER, None);
+    let chance = chance(runner.state(), casts(shield));
+    assert!(chance > NEARLY_ALWAYS, "{chance}");
+}
+
+#[test]
+fn a_counterspell_is_answered_with_the_protection_that_waited() {
+    let counter = ("Cancel", "Counter target spell.");
+    let (runner, shield) = under_fire(counter, RESOLVE, Some("Great Bear"));
+    let chance = chance(runner.state(), casts(shield));
+    assert!(chance > NEARLY_ALWAYS, "{chance}");
+}
+
+#[test]
+fn a_creature_is_not_cast_only_to_be_sacrificed() {
+    for (what, entering, expected) in [
+        (
+            "an answer",
+            "When this creature enters, exile up to one target nonland permanent an opponent controls.",
+            false,
+        ),
+        ("a draw", "When this creature enters, draw two cards.", true),
+    ] {
+        for (forests, normal) in [(3, false), (6, true)] {
+            let mut scenario = board(Phase::PreCombatMain, forests);
+            let spirit = scenario
+                .add_creature_to_hand_from_oracle(
+                    P0,
+                    "Made-up Spirit",
+                    4,
+                    4,
+                    &format!("{entering}\nEvoke {{1}}{{G}}"),
+                )
+                .with_mana_cost(green(4))
+                .id();
+            let runner = begin(scenario, 6);
+            assert!(offers(runner.state(), casts(spirit)), "reach guard: {what}");
+            let cast = chance(runner.state(), casts(spirit));
+            assert_eq!(cast > 0.5, normal || expected, "{what}, {forests} lands: {cast}");
+        }
+    }
+}
