@@ -12,7 +12,8 @@
 //!   answer, an X spell until X can be 1.
 //! * **What costs only the tap is used.** Each turn. An offer that brings something for
 //!   nothing is accepted, and a spell is cast for the part of it that does something.
-//! * **The deck doesn't kill its own player.** Draws leave a few cards in the library.
+//! * **The deck doesn't kill its own player.** Draws leave a few cards in the library, and
+//!   a permanent that takes more life each turn isn't fed when it takes too much.
 
 use engine::game::casting::effective_spell_cost;
 use engine::game::game_object::GameObject;
@@ -22,8 +23,8 @@ use engine::game::object_reads::Reader;
 use engine::game::quantity::{resolve_quantity, resolve_quantity_with_targets};
 use engine::game::turns::unspent_mana_stays;
 use engine::types::ability::{
-    AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect, ObjectScope,
-    QuantityExpr, QuantityRef, ResolvedAbility, TargetFilter,
+    AbilityDefinition, AbilityKind, ActivationRestriction, ControllerRef, CostCategory, Effect,
+    ObjectScope, QuantityExpr, QuantityRef, ResolvedAbility, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -34,6 +35,7 @@ use engine::types::keywords::Keyword;
 use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use super::anti_self_harm::untargeted_effect_confirms_ai_payoff;
@@ -168,6 +170,16 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
             .contains(&ActivationRestriction::DuringYourUpkeep)
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
+    }
+    if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
+        let life = state.players[usize::from(player.0)].life;
+        if costs_too_much_life(price, life) {
+            return PolicyVerdict::reject(
+                PolicyReason::new("win_fast_costs_too_much_life")
+                    .with_fact("next_two_payments", i64::from(price))
+                    .with_fact("life", i64::from(life)),
+            );
+        }
     }
     let taken = cards_taken(state, player, source, &collect_chain_effects(&ability));
     if let Some(refused) = empties_the_library(state, player, taken) {
@@ -585,6 +597,56 @@ fn attacks_first(state: &GameState, object: &GameObject) -> bool {
 }
 
 // ---- Life as a price ----
+
+/// Whether two more such payments would take half of the life that is left.
+fn costs_too_much_life(next_two_payments: i32, life: i32) -> bool {
+    2 * next_two_payments >= life
+}
+
+/// What the permanent's next two upkeeps would cost if it gets a counter now and another
+/// one in the next turn, for a permanent that takes life for each of them. `None` for
+/// anything else.
+fn life_price_of_feeding(
+    state: &GameState,
+    player: PlayerId,
+    object: &GameObject,
+    ability: &AbilityDefinition,
+) -> Option<i32> {
+    let (counter, added) = collect_chain_effects(ability)
+        .into_iter()
+        .find_map(|effect| counters_put_on_itself(state, player, object.id, effect))?;
+    let paid_now: i32 = object
+        .trigger_definitions
+        .iter_unchecked()
+        .map(|entry| &entry.definition)
+        .filter(|trigger| {
+            trigger.mode == TriggerMode::Phase && trigger.phase == Some(Phase::Upkeep)
+        })
+        .filter_map(|trigger| trigger.execute.as_deref())
+        .flat_map(collect_chain_effects)
+        .filter_map(|effect| match effect {
+            Effect::LoseLife { amount, target }
+                if target
+                    .as_ref()
+                    .is_none_or(|who| *who == TargetFilter::Controller) =>
+            {
+                Some(amount)
+            }
+            Effect::DealDamage {
+                amount,
+                target: TargetFilter::Controller,
+                ..
+            } => Some(amount),
+            _ => None,
+        })
+        .filter(|amount| counts_own_counters(amount, counter))
+        .map(|amount| resolve_quantity(state, amount, player, object.id))
+        // So that one with no counter yet has a price as well.
+        .fold(None, |total: Option<i32>, amount| {
+            Some(total.unwrap_or(0) + amount)
+        })?;
+    Some((paid_now + added) + (paid_now + 2 * added))
+}
 
 /// The kind and number of counters that `effect` puts on the permanent it comes from.
 fn counters_put_on_itself<'a>(

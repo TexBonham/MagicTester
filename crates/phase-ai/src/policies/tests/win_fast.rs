@@ -8,6 +8,7 @@ use engine::ai_support::candidate_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
@@ -815,6 +816,38 @@ fn a_spell_for_nothing_is_cast() {
 }
 
 // ---- Life as a price, and free abilities ----
+
+const ENGINE: &str = "At the beginning of your upkeep, you lose 1 life for each debt counter on Made-up Engine.\n{T}: Put a debt counter on Made-up Engine, then draw a card for each debt counter on Made-up Engine.";
+
+fn engine_with(debt: u32, life: i32) -> (GameRunner, ObjectId) {
+    let mut scenario = board(Phase::PreCombatMain, 5);
+    scenario.with_life(P0, life);
+    let engine = scenario
+        .add_artifact_from_oracle(P0, "Made-up Engine", ENGINE)
+        .id();
+    if debt > 0 {
+        scenario.with_counter(engine, CounterType::Generic("debt".to_string()), debt);
+    }
+    let runner = begin(scenario, 6);
+    assert!(offers(runner.state(), activates(engine)), "reach guard");
+    (runner, engine)
+}
+
+#[test]
+fn a_permanent_that_costs_more_life_each_turn_is_fed_until_it_costs_too_much() {
+    for (debt, life, expected) in [
+        (0, 40, true),
+        (4, 30, true),
+        // Six and seven are more than half of 25.
+        (5, 25, false),
+        (0, 5, false),
+        (0, 7, true),
+    ] {
+        let (runner, engine) = engine_with(debt, life);
+        let chance = chance(runner.state(), activates(engine));
+        assert_eq!(chance > 0.5, expected, "{debt} at {life} life: {chance}");
+    }
+}
 
 #[test]
 fn an_ability_that_only_costs_the_tap_is_used_each_turn() {
