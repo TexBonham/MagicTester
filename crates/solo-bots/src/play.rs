@@ -334,11 +334,7 @@ fn seat_configs(header: &ReplayHeader) -> HashMap<PlayerId, AiConfig> {
                 create_config_for_players(difficulty, Platform::Native, header.player_count)
                     .into_measurement(header.seed)
             };
-            let config = if seat == PLAYER && std::env::var("HABITS").is_ok_and(|on| on == "base") {
-                // TRIAL
-                level(TESTED_DECK) // TRIAL
-            } else if seat == PLAYER {
-                // TRIAL
+            let config = if seat == PLAYER {
                 level(TESTED_DECK).winning_fast()
             } else {
                 level(OPPONENT)

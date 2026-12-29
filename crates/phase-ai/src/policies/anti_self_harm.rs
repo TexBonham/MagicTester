@@ -407,7 +407,6 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
     // rather than re-deriving the exemption logic in the AI — the engine owns the rule.
     let is_a_second_one =
         ctx.config.goal == Goal::BeatOpponents || is_cast_family_action(&ctx.candidate.action);
-    let is_a_second_one = is_a_second_one || !super::win_fast::on('8'); // TRIAL
     let legend_penalty = ctx
         .source_object()
         // An ability of the one that is there brings no second one. The ordinary bots
@@ -473,10 +472,7 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         None => (0.0, 0.0),
     };
 
-    if ctx.config.goal == Goal::WinFast
-        && super::win_fast::on('w') // TRIAL
-        && super::win_fast::has_a_part_worth_casting(ctx)
-    {
+    if ctx.config.goal == Goal::WinFast && super::win_fast::has_a_part_worth_casting(ctx) {
         return legend_penalty + copy_whiff_penalty;
     }
 
@@ -585,7 +581,6 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
 /// trigger finds when it enters. Opponents who only play lands never have a target for it.
 fn is_worth_its_body(ctx: &PolicyContext<'_>, spell: &GameObject) -> bool {
     ctx.config.goal == Goal::WinFast
-        && super::win_fast::on('b') // TRIAL
         && spell.card_types.core_types.contains(&CoreType::Creature)
         && spell.power(Reader::Outside).unwrap_or(0) > 0
 }
@@ -1266,7 +1261,6 @@ fn score_target_ref(ctx: &PolicyContext<'_>, target: &TargetRef) -> f64 {
 /// owner's hand, which the ordinary reading takes for a permanent sent back.
 fn returns_a_card(ctx: &PolicyContext<'_>, object_id: ObjectId) -> bool {
     ctx.config.goal == Goal::WinFast
-        && super::win_fast::on('t') // TRIAL
         && ctx
             .state
             .objects

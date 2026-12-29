@@ -35,9 +35,6 @@ pub(crate) fn save_mana_before_passing(
     if config.goal != Goal::WinFast {
         return (contract, choice);
     }
-    if !crate::policies::win_fast::on('5') {
-        return (contract, choice);
-    } // TRIAL
     if let WaitingFor::ChooseManaColor {
         context: ManaChoiceContext::ManaAbility(ability),
         ..

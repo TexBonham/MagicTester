@@ -65,9 +65,7 @@ impl XValuePolicy {
             return 0.0;
         }
 
-        if ctx.config.goal == Goal::WinFast && super::win_fast::on('6')
-        // TRIAL
-        {
+        if ctx.config.goal == Goal::WinFast {
             return short_of_the_best_x(ctx, ability, max, candidate_x);
         }
 

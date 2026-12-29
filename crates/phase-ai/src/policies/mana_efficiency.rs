@@ -40,11 +40,6 @@ impl ManaEfficiencyPolicy {
                 Goal::BeatOpponents => instant_speed_mana_needed(ctx.state, ctx.ai_player),
                 Goal::WinFast => 0,
             };
-            let holdback = if super::win_fast::on('3') {
-                holdback
-            } else {
-                instant_speed_mana_needed(ctx.state, ctx.ai_player)
-            }; // TRIAL
             let available = zone_eval::available_mana(ctx.state, ctx.ai_player) as usize;
             let wasteable = available.saturating_sub(holdback);
             let total = total_mana_sources(ctx.state, ctx.ai_player);

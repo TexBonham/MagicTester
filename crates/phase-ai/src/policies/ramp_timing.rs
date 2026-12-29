@@ -68,9 +68,7 @@ impl TacticalPolicy for RampTimingPolicy {
     }
 
     fn verdict(&self, ctx: &PolicyContext<'_>) -> PolicyVerdict {
-        if ctx.config.goal == Goal::WinFast && super::win_fast::on('r')
-        // TRIAL
-        {
+        if ctx.config.goal == Goal::WinFast {
             // `win_fast` orders the spells of such a seat, for every deck.
             return PolicyVerdict::neutral(PolicyReason::new("ramp_timing_na"));
         }

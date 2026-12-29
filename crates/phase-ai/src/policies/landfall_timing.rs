@@ -96,7 +96,6 @@ impl TacticalPolicy for LandfallTimingPolicy {
                         .with_fact("payoff_count_on_board", payoffs_on_board as i64),
                 }
             } else if ctx.config.goal == Goal::WinFast
-                && super::win_fast::on('2') // TRIAL
                 && !payoff_comes_this_turn(ctx, &features.landfall.payoff_names)
             {
                 // A land now is worth more than a trigger in some later turn.

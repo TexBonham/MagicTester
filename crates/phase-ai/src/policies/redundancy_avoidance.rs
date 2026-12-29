@@ -229,7 +229,6 @@ impl TacticalPolicy for RedundancyAvoidancePolicy {
         let is_one_part_of_many = ctx.config.goal == Goal::WinFast && has_a_part_worth_casting(ctx);
         for (at, &effect) in effects.iter().enumerate() {
             if ctx.config.goal == Goal::WinFast
-                && super::win_fast::on('8') // TRIAL
                 && (draws_what_it_adds(ctx, source_id, &effects[..at], effect)
                     || is_one_part_of_many
                     || counts_the_chosen_x(effect))

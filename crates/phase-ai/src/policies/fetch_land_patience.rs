@@ -139,7 +139,6 @@ impl TacticalPolicy for FetchLandPatiencePolicy {
         // Who only races against the turns gains nothing by keeping the choice of the land
         // open, and a fetch that costs mana as well would find none left in the end step.
         let holds_for_information = ctx.config.goal == Goal::BeatOpponents;
-        let holds_for_information = holds_for_information || !super::win_fast::on('2'); // TRIAL
 
         match fetch.kind {
             LandFetchKind::EntersTapped if holds_for_information => {

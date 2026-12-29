@@ -10,13 +10,18 @@
 //!   ([`put_in_order`]).
 //! * **Nothing is spent on nothing.** An answer waits until an opponent has something to
 //!   answer, an X spell until X can be 1.
-//! * **What costs only the tap is used.** Each turn.
+//! * **What costs only the tap is used.** Each turn. An offer that brings something for
+//!   nothing is accepted, and a spell is cast for the part of it that does something.
+//! * **Abilities go by what they bring.** One that finds nothing isn't used, one that brings
+//!   a card comes before the others, and a weapon that adds a point of power for each mana
+//!   is picked up before the next spell.
+//! * **A choice counts by what it leaves.** A land that is there to use, a card in hand, a
+//!   target that isn't left out, a color that the lands don't make yet.
 //! * **The deck doesn't kill its own player.** Draws leave a few cards in the library, and
 //!   a permanent that takes more life each turn isn't fed when it takes too much.
 
 use engine::game::casting::effective_spell_cost;
 use engine::game::combat::get_valid_attacker_ids;
-use engine::game::commander::commander_tax;
 use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::game_object::GameObject;
 use engine::game::hand_card::can_cast_from_hand;
@@ -86,14 +91,6 @@ const STILL_WANTED: f64 = 0.5;
 /// How far below passing a move goes that has to wait for another.
 const WAITS_ITS_TURN: f64 = 5.0;
 
-pub(crate) fn on(habit: char) -> bool {
-    // TRIAL
-    static HABITS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new(); // TRIAL
-    HABITS
-        .get_or_init(|| std::env::var("HABITS").ok())
-        .as_ref()
-        .is_none_or(|on| on.contains(habit)) // TRIAL
-} // TRIAL
 pub struct WinFastPolicy;
 
 impl TacticalPolicy for WinFastPolicy {
@@ -152,7 +149,6 @@ impl TacticalPolicy for WinFastPolicy {
 /// `ReactiveSelfProtection` that answers.
 pub(super) fn has_no_say(goal: Goal, policy: PolicyId) -> bool {
     goal == Goal::WinFast
-        && on('h') // TRIAL
         && matches!(
             policy,
             PolicyId::HoldManaUpForInteraction
@@ -166,34 +162,23 @@ fn cast_verdict(ctx: &PolicyContext<'_>, spell: ObjectId) -> PolicyVerdict {
     let Some(object) = state.objects.get(&spell) else {
         return PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
     };
-    if on('4') && // TRIAL
-    answer_targets(state, player, spell) == AnswerTargets::Missing
-    {
+    if answer_targets(state, player, spell) == AnswerTargets::Missing {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
-    if on('x') && // TRIAL
-    object.mana_cost.has_x() && !can_cast_from_hand(state, player, spell)
-    {
+    if object.mana_cost.has_x() && !can_cast_from_hand(state, player, spell) {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_x_would_be_zero"));
     }
-    if on('4') && // TRIAL
-    would_only_be_evoked(ctx, object)
-    {
+    if would_only_be_evoked(ctx, object) {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_only_to_be_sacrificed"));
     }
-    if on('3') && // TRIAL
-    waits_for_a_better_moment(state, player)
+    if waits_for_a_better_moment(state, player)
         && !object.abilities.iter().any(ability_interacts_with_stack)
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
-    if on('6') {
-        // TRIAL
-        if let Some(refused) = empties_the_library(state, player, cards_taken_by_spell(ctx, object))
-        {
-            return refused;
-        }
-    } // TRIAL
+    if let Some(refused) = empties_the_library(state, player, cards_taken_by_spell(ctx, object)) {
+        return refused;
+    }
     PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
 }
 
@@ -207,10 +192,8 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         return na();
     };
     let costs = ability.cost_categories();
-    if on('3') && // TRIAL
-    costs.contains(&CostCategory::ManaOnly)
+    if costs.contains(&CostCategory::ManaOnly)
         && waits_for_a_better_moment(state, player)
-        && (on('a') || has_a_card_for_the_mana(state, player)) // TRIAL
         && !ability_interacts_with_stack(&ability)
         && !ability
             .activation_restrictions
@@ -218,17 +201,14 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_wait_for_the_main_phase"));
     }
-    if on('a') // TRIAL
-        && !costs.contains(&CostCategory::PaysLoyalty)
+    if !costs.contains(&CostCategory::PaysLoyalty)
         && answer_targets_of_ability(state, player, source, &ability) == AnswerTargets::Missing
     {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_nothing_to_answer"));
     }
     if let Some(price) = life_price_of_feeding(state, player, object, &ability) {
         let life = state.players[usize::from(player.0)].life;
-        if on('7') && // TRIAL
-        costs_too_much_life(price, life)
-        {
+        if costs_too_much_life(price, life) {
             return PolicyVerdict::reject(
                 PolicyReason::new("win_fast_costs_too_much_life")
                     .with_fact("next_two_payments", i64::from(price))
@@ -237,13 +217,10 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         }
     }
     let taken = cards_taken(state, player, source, &collect_chain_effects(&ability));
-    let taken = if on('6') { taken } else { 0 }; // TRIAL
     if let Some(refused) = empties_the_library(state, player, taken) {
         return refused;
     }
-    if on('8') && // TRIAL
-    costs == [CostCategory::TapsSelf] && is_own_main_phase(ctx)
-    {
+    if costs == [CostCategory::TapsSelf] && is_own_main_phase(ctx) {
         if attacks_first(state, object) {
             return PolicyVerdict::preference(
                 -FOR_NOTHING,
@@ -260,9 +237,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
             );
         }
     }
-    if on('e') // TRIAL
-        && hits_harder(state, player, object, &ability)
-    {
+    if hits_harder(state, player, object, &ability) {
         return PolicyVerdict::strong(
             HITS_HARDER,
             PolicyReason::new("win_fast_hits_harder_this_turn"),
@@ -276,8 +251,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         CostCategory::Discards | CostCategory::ExilesCards | CostCategory::ReturnsToHand => true,
         _ => false,
     });
-    if on('a') // TRIAL
-        && costs.contains(&CostCategory::ManaOnly)
+    if costs.contains(&CostCategory::ManaOnly)
         && !gives_up_another
         && collect_chain_effects(&ability)
             .into_iter()
@@ -300,7 +274,6 @@ fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
         return na();
     };
     let taken = cards_taken_by(state, player, offer);
-    let taken = if on('6') { taken } else { 0 }; // TRIAL
     if let Some(refused) = empties_the_library(state, player, taken) {
         return refused;
     }
@@ -308,8 +281,7 @@ fn offer_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
         .into_iter()
         .map(|step| &step.effect)
         .collect();
-    if on('m') && // TRIAL
-    steps.iter().any(|effect| brings_something(ctx, effect))
+    if steps.iter().any(|effect| brings_something(ctx, effect))
         && !steps.iter().any(|effect| takes_a_card(effect))
     {
         return PolicyVerdict::preference(
@@ -334,8 +306,7 @@ fn branch_verdict(ctx: &PolicyContext<'_>, index: usize) -> PolicyVerdict {
         matches!(effect, Effect::Token { types, owner: TargetFilter::Controller, .. }
             if types.iter().any(|kind| kind == "Treasure"))
     };
-    let is_mana = on('m') && // TRIAL
-        *controller == ctx.ai_player
+    let is_mana = *controller == ctx.ai_player
         && branches.get(index).is_some_and(|branch| {
             collect_chain_effects(branch)
                 .into_iter()
@@ -351,10 +322,6 @@ fn branch_verdict(ctx: &PolicyContext<'_>, index: usize) -> PolicyVerdict {
 /// "Up to three": a target that is left out brings nothing. One that would only do harm is
 /// refused, or costs more than this, so the bot still leaves it out.
 fn left_out_verdict() -> PolicyVerdict {
-    if !on('t') {
-        // TRIAL
-        return PolicyVerdict::neutral(PolicyReason::new("win_fast_na")); // TRIAL
-    } // TRIAL
     PolicyVerdict::preference(
         -FOR_NOTHING,
         PolicyReason::new("win_fast_leaves_a_target_out"),
@@ -368,9 +335,6 @@ fn left_out_verdict() -> PolicyVerdict {
 fn outcome_verdict(ctx: &PolicyContext<'_>) -> PolicyVerdict {
     let (state, player) = (ctx.state, ctx.ai_player);
     let na = || PolicyVerdict::neutral(PolicyReason::new("win_fast_na"));
-    if !on('t') {
-        return na(); // TRIAL
-    } // TRIAL
     let mut after = state.clone();
     if apply_as_current_for_simulation(&mut after, ctx.candidate.action.clone()).is_err() {
         return na();
@@ -450,9 +414,7 @@ fn named_choice_verdict(ctx: &PolicyContext<'_>, choice: &str) -> PolicyVerdict 
         Some((lacking, of_the_deck[at] / (1 + sources)))
     };
     let best = options.iter().filter_map(|option| wanted(option)).max();
-    if on('t') && // TRIAL
-        *player == bot && best.is_some() && wanted(choice) == best
-    {
+    if *player == bot && best.is_some() && wanted(choice) == best {
         PolicyVerdict::preference(FOR_NOTHING, PolicyReason::new("win_fast_color_that_lacks"))
     } else {
         PolicyVerdict::neutral(PolicyReason::new("win_fast_na"))
@@ -501,7 +463,6 @@ impl WantedSpells {
     fn place_of(&self, state: &GameState, player: PlayerId, spell: ObjectId) -> f64 {
         let wasted = self.most_mana_used(None) - self.most_mana_used(Some(spell));
         let is_early = state.players[usize::from(player.0)].turns_taken <= MANA_MAKER_TURNS;
-        let is_early = is_early && on('r'); // TRIAL
         let first = if is_early && state.objects.get(&spell).is_some_and(makes_mana) {
             MANA_MAKER_FIRST
         } else {
@@ -604,26 +565,6 @@ fn loses_floating_mana(state: &GameState, player: PlayerId) -> bool {
         .any(|mana| pool.count_color(mana) > 0 && unspent_mana_stays(state, player, mana).is_none())
 }
 
-/// Whether the mana of the turn could pay for a card in hand or for the commander.
-fn has_a_card_for_the_mana(state: &GameState, player: PlayerId) -> bool {
-    let mana = mana_to_spend(state, player);
-    let hand = state.players[usize::from(player.0)].hand.iter();
-    let commanders = state.command_zone.iter();
-    hand.chain(commanders).any(|&card| {
-        state.objects.get(&card).is_some_and(|object| {
-            let tax = if object.is_commander {
-                commander_tax(state, card)
-            } else {
-                0
-            };
-            object.owner == player
-                && !object.card_types.core_types.contains(&CoreType::Land)
-                && (1..=mana).contains(&(object.mana_cost.mana_value() + tax))
-                && answer_targets(state, player, card) != AnswerTargets::Missing
-        })
-    })
-}
-
 /// A permanent or spell that leaves its player with more mana in the turns after it.
 fn makes_mana(object: &GameObject) -> bool {
     is_ramp_piece_parts(
@@ -661,10 +602,7 @@ pub(crate) fn put_in_order(
     let Some(pass) = pass.filter(|_| is_own_main_phase) else {
         return;
     };
-    if on('o') {
-        // TRIAL
-        order_the_spells(state, player, pass, scored);
-    } // TRIAL
+    order_the_spells(state, player, pass, scored);
     let wants = |scored: &[(GameAction, f64)], is_it: &dyn Fn(&GameAction) -> bool| {
         scored
             .iter()
@@ -692,22 +630,17 @@ pub(crate) fn put_in_order(
         let GameAction::ActivateAbility { source_id, .. } = action else {
             return false;
         };
-        on('e') // TRIAL
-            && state.objects.get(source_id).is_some_and(|source| {
-                effective_activated_ability(state, action)
-                    .is_some_and(|ability| hits_harder(state, player, source, &ability))
-            })
+        state.objects.get(source_id).is_some_and(|source| {
+            effective_activated_ability(state, action)
+                .is_some_and(|ability| hits_harder(state, player, source, &ability))
+        })
     };
-    if on('l') // TRIAL
-        && wants(scored, &is_free)
-    {
+    if wants(scored, &is_free) {
         hold_back(scored, pass, |action| {
             costs_mana(action) || (is_cast_family_action(action) && !is_a_payoff(action))
         });
     }
-    if on('3') // TRIAL
-        && wants(scored, &is_cast_family_action)
-    {
+    if wants(scored, &is_cast_family_action) {
         hold_back(scored, pass, |action| {
             costs_mana(action) && !arms_an_attacker(action)
         });
@@ -723,9 +656,7 @@ pub(crate) fn put_in_order(
             })
             .unwrap_or(false)
     };
-    if on('w') // TRIAL
-        && wants(scored, &|action| costs_mana(action) && !costs_x(action))
-    {
+    if wants(scored, &|action| costs_mana(action) && !costs_x(action)) {
         hold_back(scored, pass, costs_x);
     }
 }
@@ -758,7 +689,7 @@ fn hold_back(scored: &mut [(GameAction, f64)], pass: f64, is_held: impl Fn(&Game
     }
 }
 
-// ---- Free abilities ----
+// ---- What things bring ----
 
 /// Whether the effect brings the bot a card, a token, a permanent, a counter or the like.
 fn brings_something(ctx: &PolicyContext<'_>, effect: &Effect) -> bool {

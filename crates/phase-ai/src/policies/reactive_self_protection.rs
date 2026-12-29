@@ -103,9 +103,7 @@ impl TacticalPolicy for ReactiveSelfProtectionPolicy {
         let Some(cast_facts) = ctx.cast_facts() else {
             return PolicyVerdict::neutral(PolicyReason::new("reactive_self_protection_na"));
         };
-        if ctx.config.goal == Goal::WinFast && super::win_fast::on('4')
-        // TRIAL
-        {
+        if ctx.config.goal == Goal::WinFast {
             if let Some(protection) = protection_only(&cast_facts.primary_effects) {
                 // Neither a low life total nor an own attack is a threat of an opponent who
                 // does nothing. What an opponent does in earnest is answered, though.
