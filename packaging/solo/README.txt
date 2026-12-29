@@ -131,6 +131,8 @@ the "Bot Testing" page, choose your deck and go down to "Game plan".
    - "Find first": what it takes when it searches your library.
    - "Use every turn": it pays for this card's ability on each of its turns.
    - "Play early": it casts the card as soon as it can.
+     A card that only answers something, such as removal or protection, still
+     waits until there is something to answer.
    - "Save until": the card stays in hand until it beats an opponent, until X
      is big enough, until you have enough creatures, or until a turn you pick.
      The first three may never happen. So if the bot could pay for the card in
