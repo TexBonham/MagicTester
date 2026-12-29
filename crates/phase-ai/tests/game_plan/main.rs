@@ -877,19 +877,34 @@ fn a_card_saved_in_vain_does_not_wait_for_the_spare_mana_as_well() {
     assert_eq!(acts_on(&game, &action).as_deref(), Some(STAMPEDE));
 }
 
+/// Also when the bot has cast the other card and only the saved one is left.
 #[test]
 fn a_turn_with_something_else_to_do_is_no_turn_of_waiting() {
-    let mut busy = at_forty(stampede(1).with(Zone::Hand, &["Grizzly Bears"]));
-    let mut idle = at_forty(stampede(1));
+    let hand =
+        |others: &[&str]| at_forty(stampede(1).with_lands(2, "Forest").with(Zone::Hand, others));
+    let mut idle = hand(&[]);
     let session = session(idle.state(), &stampede_plan());
-    for turn in 6..12 {
+    let turn_with_a_bear = |turn| {
+        let mut busy = hand(&["Grizzly Bears"]);
         let action = choice_in_turn(&mut busy, &session, turn);
         assert_eq!(acts_on(&busy, &action).as_deref(), Some("Grizzly Bears"));
+        busy.act(action).expect("it can be cast");
+        busy.advance_until_stack_empty();
+        choice(busy.state(), &session, 1)
+    };
+    for turn in 6..12 {
+        assert_eq!(turn_with_a_bear(turn), GameAction::PassPriority, "{turn}");
     }
-    assert_eq!(
-        choice_in_turn(&mut idle, &session, 12),
-        GameAction::PassPriority
-    );
+    // In turn 13 the bear only comes after the first look, so that turn doesn't count either.
+    for turn in [12, 13] {
+        let action = choice_in_turn(&mut idle, &session, turn);
+        assert_eq!(action, GameAction::PassPriority, "turn {turn}");
+    }
+    assert_eq!(turn_with_a_bear(13), GameAction::PassPriority);
+    let action = choice_in_turn(&mut idle, &session, 14);
+    assert_eq!(action, GameAction::PassPriority);
+    let action = choice_in_turn(&mut idle, &session, 15);
+    assert_eq!(acts_on(&idle, &action).as_deref(), Some(STAMPEDE));
 }
 
 #[test]
@@ -936,6 +951,20 @@ fn an_x_spell_waits_for_its_number_and_then_reaches_it() {
         GameAction::ChooseX { value: 8 },
         "all there is"
     );
+}
+
+/// The bot sacrifices no creature for mana when it chooses X, so that mana doesn't count.
+#[test]
+fn an_x_spell_waits_for_mana_that_the_bot_will_really_use() {
+    let until = plan(&[save("Blaze", Until::XIsAtLeast { x: 5 })]);
+    let mut board = Board::new()
+        .with_lands(4, "Mountain")
+        .with(Zone::Hand, &["Blaze"])
+        .with(Zone::Battlefield, &["Squire", "Squire"]);
+    board
+        .scenario
+        .add_artifact_from_oracle(P0, "Old Altar", "Sacrifice a creature: Add {R}{R}.");
+    assert!(!casts(&board.build(), &until, "Blaze"));
 }
 
 #[test]
@@ -1107,6 +1136,34 @@ fn spare_mana_is_what_would_go_away() {
     let action = choose(&game, &spare);
     game.act(action).expect("it can be used");
     assert_eq!(choose(&game, &spare), GameAction::ChooseX { value: 2 });
+}
+
+/// Without a plan nothing takes X while a creature grows with the mana that stays. A plan for
+/// the ability goes before that, and what stays still isn't spare.
+#[test]
+fn a_plan_for_an_ability_goes_before_the_mana_that_a_creature_grows_with() {
+    let at = |phase, islands, mountains| {
+        let mut board = Board::new()
+            .with_lands(islands, "Island")
+            .with_lands(mountains, "Mountain")
+            .with_the_well()
+            .at(phase);
+        board.scenario.add_creature_from_oracle(
+            P0,
+            "Made-up Hoarder",
+            1,
+            1,
+            "Players don't lose unspent red mana as steps and phases end.\n\
+             Made-up Hoarder gets +1/+1 for each unspent red mana you have.",
+        );
+        board.build()
+    };
+    let (before, after) = (Phase::PreCombatMain, Phase::PostCombatMain);
+    let spare = plan(&[spare_mana(WELL)]);
+    assert!(!uses(&at(after, 2, 4), &GamePlan::default(), WELL));
+    assert!(uses(&at(after, 2, 4), &spare, WELL));
+    assert!(!uses(&at(after, 0, 4), &spare, WELL));
+    assert!(uses(&at(before, 0, 4), &plan(&[each_turn(WELL)]), WELL));
 }
 
 #[test]

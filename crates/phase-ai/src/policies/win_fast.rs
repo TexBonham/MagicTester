@@ -48,7 +48,7 @@ use self::mana::{
     waits_for_a_better_moment, would_only_be_evoked, x_would_be_zero,
 };
 use super::context::PolicyContext;
-use super::game_plan::{has_a_life_limit, wins_by_the_plan};
+use super::game_plan::{has_a_life_limit, has_mana_by_the_plan, wins_by_the_plan};
 use super::registry::{DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy};
 use super::strategy_helpers::is_own_main_phase;
 use super::x_cast_gate::activated_x_manacost;
@@ -220,7 +220,7 @@ fn activation_verdict(ctx: &PolicyContext<'_>, source: ObjectId) -> PolicyVerdic
         .cost
         .as_ref()
         .is_some_and(|cost| activated_x_manacost(cost).is_some());
-    if costs_x && grows_with_the_mana_that_stays(state, player) {
+    if costs_x && grows_with_the_mana_that_stays(state, player) && !has_mana_by_the_plan(ctx) {
         return PolicyVerdict::reject(PolicyReason::new("win_fast_keeps_the_mana"));
     }
     // Where the player has said how far to go, that counts.

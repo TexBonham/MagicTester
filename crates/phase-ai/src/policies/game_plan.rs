@@ -56,6 +56,7 @@ use super::registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyVerdict, TacticalPolicy, CRITICAL_MAX, STRONG_MAX,
 };
 use super::tutor::score_search_choice_selection;
+use super::win_fast::without_altars;
 use super::x_value::best_x_to_win_fast;
 
 /// What a step is worth to a bot that searches, where the plan is one opinion among others:
@@ -70,8 +71,8 @@ const ONLY_IF_THERE_IS_NOTHING_ELSE: f64 = -CRITICAL_MAX;
 /// winning. Otherwise a card that wins now and then would be cast after a few turns.
 const ATTEMPTS_THAT_AGREE: u64 = 3;
 
-/// In so many own turns a saved card could be paid and nothing else in hand was worth
-/// casting: then it is cast although its moment hasn't come.
+/// In so many own turns a saved card could be paid and the bot had nothing else to cast: then
+/// it is cast although its moment hasn't come.
 const TURNS_OF_WAITING: usize = 3;
 
 fn step_score(place: usize) -> f64 {
@@ -277,9 +278,20 @@ impl Agenda {
     }
 
     /// The saved cards to give up on in this turn, in the order of the rules. To be asked when
-    /// nothing else in hand is worth casting: the turn then counts for each saved card.
+    /// nothing else in hand is worth casting: the turn then counts for each saved card, unless
+    /// the bot has cast a spell in it.
     fn given_up(&self, position: &Position<'_>, session: &AiSession) -> Vec<(usize, Move)> {
         let turn = position.own_turns();
+        let has_cast = position
+            .state
+            .spells_cast_this_turn_by_player
+            .get(&position.player)
+            .is_some_and(|spells| !spells.is_empty());
+        if has_cast {
+            // It may have counted before the spell could be cast.
+            with_notes(session, |notes| notes.did_not_wait(position.player, turn));
+            return Vec::new();
+        }
         let waited = |mv: Move| {
             with_notes(session, |notes| {
                 notes.waited(position.player, mv.object(), turn)
@@ -634,7 +646,7 @@ impl<'a> Position<'a> {
         match until {
             // Only the decision that is really taken is worth playing the card out.
             Until::ItWins => ctx.at_root() && self.wins_with(ctx, mv, &candidate.action),
-            Until::XIsAtLeast { x } => self.greatest_x(card) >= *x,
+            Until::XIsAtLeast { x } => self.greatest_x(card, ctx.config.goal) >= *x,
             Until::Creatures { count } => {
                 let creatures = self
                     .state
@@ -653,10 +665,16 @@ impl<'a> Position<'a> {
         }
     }
 
-    fn greatest_x(&self, card: &GameObject) -> u32 {
+    /// Without the mana that the bot will not pay with when it chooses X.
+    fn greatest_x(&self, card: &GameObject, goal: Goal) -> u32 {
         let cost = effective_spell_cost(self.state, self.player, card.id)
             .unwrap_or_else(|| card.mana_cost.clone());
-        max_x_value(self.state, self.player, &cost, Some(card.id))
+        let without_altars = match goal {
+            Goal::WinFast => without_altars(self.state, self.player),
+            Goal::BeatOpponents => None,
+        };
+        let state = without_altars.as_ref().unwrap_or(self.state);
+        max_x_value(state, self.player, &cost, Some(card.id))
     }
 
     /// Whether an opponent loses this turn if the card is played now. Asked once in a
@@ -895,6 +913,15 @@ impl PlanNotes {
         self.answers.insert(mv, answer);
     }
 
+    /// The player had something else to cast in this turn.
+    fn did_not_wait(&mut self, player: PlayerId, turn: u32) {
+        for ((waiting, _), turns) in &mut self.waiting {
+            if *waiting == player {
+                turns.retain(|waited| *waited != turn);
+            }
+        }
+    }
+
     /// In how many own turns the card has waited, this one included.
     fn waited(&mut self, player: PlayerId, card: ObjectId, turn: u32) -> usize {
         let turns = self.waiting.entry((player, card)).or_default();
@@ -924,6 +951,19 @@ pub(super) fn wins_by_the_plan(ctx: &PolicyContext<'_>, card: ObjectId) -> bool 
         && with_notes(session, |notes| {
             notes.winner == Some((ctx.state.turn_number, card))
         }) == Some(true)
+}
+
+/// Whether the plan has the mana for this move of the bot: as a step of its own, or as what is
+/// left at the end.
+pub(super) fn has_mana_by_the_plan(ctx: &PolicyContext<'_>) -> bool {
+    let (Some(plan), Some(mv)) = (
+        ctx.context.session.game_plan(ctx.ai_player),
+        Move::of(&ctx.candidate.action),
+    ) else {
+        return false;
+    };
+    let word = Position::of(ctx, plan).word_on(ctx, mv, ctx.candidate);
+    matches!(word, Some(Word::Now(_) | Word::Spare(_)))
 }
 
 /// Whether the plan says at what life the bot stops using `card`.
