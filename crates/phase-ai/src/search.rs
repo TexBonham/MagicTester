@@ -3575,7 +3575,7 @@ fn demand_saturating_mana_combination(
     })
 }
 
-fn deck_color_demand(state: &GameState, player: PlayerId) -> [u32; 5] {
+pub(crate) fn deck_color_demand(state: &GameState, player: PlayerId) -> [u32; 5] {
     let mut demand = [0; 5];
     let Some(pool) = state.deck_pool_of(player) else {
         return demand;

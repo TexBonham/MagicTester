@@ -473,6 +473,13 @@ fn score_pre_cast(ctx: &PolicyContext<'_>) -> f64 {
         None => (0.0, 0.0),
     };
 
+    if ctx.config.goal == Goal::WinFast
+        && super::win_fast::on('w') // TRIAL
+        && super::win_fast::has_a_part_worth_casting(ctx)
+    {
+        return legend_penalty + copy_whiff_penalty;
+    }
+
     if !has_beneficial_creature_target && !has_harmful_creature_only_target && !has_harmful_bounce {
         return legend_penalty + etb_whiff_penalty + copy_whiff_penalty;
     }
@@ -1247,11 +1254,33 @@ fn score_target_ref(ctx: &PolicyContext<'_>, target: &TargetRef) -> f64 {
             4.0 + threat_level(ctx.state, ctx.ai_player, *player_id) * 8.0
         }
         TargetRef::Object(object_id) => {
-            let object_beneficial = !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
-                && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
+            let object_beneficial = returns_a_card(ctx, *object_id)
+                || !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
+                    && slot_is_beneficial(ctx, targeted_object_impact(ctx, *object_id), beneficial);
             score_target_object(ctx, *object_id, object_beneficial)
         }
     }
+}
+
+/// Whether a seat that plays to win fast aims at a card in a graveyard that goes to its
+/// owner's hand, which the ordinary reading takes for a permanent sent back.
+fn returns_a_card(ctx: &PolicyContext<'_>, object_id: ObjectId) -> bool {
+    ctx.config.goal == Goal::WinFast
+        && super::win_fast::on('t') // TRIAL
+        && ctx
+            .state
+            .objects
+            .get(&object_id)
+            .is_some_and(|object| object.zone == Zone::Graveyard)
+        && ctx.effects().into_iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::ChangeZone {
+                    destination: Zone::Hand,
+                    ..
+                } | Effect::Bounce { .. }
+            ) && effect_targets_object(ctx, effect, object_id)
+        })
 }
 
 fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial: bool) -> f64 {
