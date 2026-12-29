@@ -29,7 +29,7 @@ use phase_ai::config::{create_config_for_players, AiConfig, AiDifficulty, Platfo
 use phase_ai::game_plan::{GamePlan, PlanRule, Until, Wanted};
 use phase_ai::{choose_action_with_session, AiSession};
 use rand::rngs::StdRng;
-use rand::SeedableRng;
+use rand::{Rng, SeedableRng};
 
 const SEEDS: u64 = 12;
 const THIS_TURN: u32 = 9;
@@ -1213,4 +1213,32 @@ fn a_plan_about_cards_that_are_not_there_changes_nothing() {
         choices(&game, &elsewhere),
         choices(&game, &GamePlan::default())
     );
+}
+
+/// Otherwise the games of a deck with and without its plan would go apart by chance alone.
+#[test]
+fn a_plan_does_not_change_how_often_the_bot_draws() {
+    // An answer to nothing: the habits refuse it, and only the pass is left.
+    let mut board = Board::new().with_lands(4, "Plains");
+    board
+        .scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Storm over the Plains",
+            false,
+            "Destroy all creatures your opponents control.",
+        )
+        .with_mana_cost(ManaCost::generic(4));
+    let game = board.build();
+    let state = game.state();
+    let next_draw = |rules: &GamePlan| {
+        let mut dice = StdRng::seed_from_u64(1);
+        choose_action_with_session(state, P0, &config(2, 1), &mut dice, &session(state, rules))
+            .expect("the bot has a move");
+        dice.random::<u64>()
+    };
+    let alone = next_draw(&GamePlan::default());
+    assert_eq!(next_draw(&plan(&[early("Grizzly Bears")])), alone);
+    let later = save("Storm over the Plains", Until::Turn { turn: 20 });
+    assert_eq!(next_draw(&plan(&[later])), alone);
 }

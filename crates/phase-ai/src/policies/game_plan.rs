@@ -298,44 +298,48 @@ pub(crate) enum PlanSays {
     NothingNow,
 }
 
-/// Leaves of all `scored` moves only what the plan wants next. If that is nothing, leaves all
-/// but what has to wait. `scored` is what the bot may do and thinks of it, so a move that
-/// another policy or a guard takes out holds nothing up, and "worth it" means what it means
-/// for the bot: better than passing.
+/// Refuses all `scored` moves but what the plan wants next. If that is nothing, refuses only
+/// what has to wait. `scored` is what the bot thinks of its moves, so a move that another
+/// policy or a guard refuses holds nothing up, and "worth it" means what it means for the bot:
+/// better than passing.
+///
+/// A refused move stays in the list. So the bot draws once for each decision with a plan as
+/// without one, and two runs of a deck with and without its plan differ by the plan alone.
 pub(crate) fn keep_to_the_plan(
     state: &GameState,
     player: PlayerId,
     session: &AiSession,
     agenda: Option<&Agenda>,
-    scored: &mut Vec<(GameAction, f64)>,
+    scored: &mut [(GameAction, f64)],
 ) -> PlanSays {
     let (Some(plan), Some(agenda)) = (session.game_plan(player), agenda) else {
         return PlanSays::NothingNow;
     };
-    if !scored.iter().any(|(_, score)| score.is_finite()) {
-        return PlanSays::NothingNow;
-    }
-    scored.retain(|(_, score)| score.is_finite());
-    let next = scored
+    let possible: Vec<(&GameAction, f64)> = scored
+        .iter()
+        .filter(|(_, score)| score.is_finite())
+        .map(|(action, score)| (action, *score))
+        .collect();
+    let next = possible
         .iter()
         .filter_map(|(action, _)| agenda.place(action))
         .min();
     if let Some(next) = next {
-        scored.retain(|(action, _)| agenda.place(action) == Some(next));
+        refuse_all_but(scored, |action| agenda.place(action) == Some(next));
         return PlanSays::ThisNext;
     }
 
-    let pass = scored
+    let pass = possible
         .iter()
-        .find(|(action, _)| *action == GameAction::PassPriority)
+        .find(|(action, _)| **action == GameAction::PassPriority)
         .map_or(f64::NEG_INFINITY, |(_, score)| *score);
-    let something_is_worth_it = scored.iter().any(|(action, score)| {
+    let something_is_worth_it = possible.iter().any(|(action, score)| {
         *score > pass
             && matches!(Move::of(action), Some(Move::Play(_) | Move::Cast(_)))
             && agenda.why_it_waits(action).is_none()
     });
-    let possible = |mv: Move| {
-        let mut actions = scored.iter().map(|(action, _)| action);
+    let action_for = |mv: Move| {
+        let mut actions = possible.iter().map(|(action, _)| *action);
         actions.find(|action| Move::of(action) == Some(mv))
     };
     let position = Position {
@@ -358,12 +362,12 @@ pub(crate) fn keep_to_the_plan(
     let last_resort = given_up
         .iter()
         .map(|(_, mv)| *mv)
-        .find(|mv| possible(*mv).is_some())
+        .find(|mv| action_for(*mv).is_some())
         .or_else(|| {
             spare
                 .iter()
                 .map(|(_, mv)| *mv)
-                .find(|mv| possible(*mv).is_some_and(|action| position.spares_what_stays(action)))
+                .find(|mv| action_for(*mv).is_some_and(|action| position.spares_what_stays(action)))
         });
     match last_resort {
         Some(chosen) => {
@@ -378,16 +382,24 @@ pub(crate) fn keep_to_the_plan(
                             .any(|(_, held)| *held == mv)
                 })
             };
-            scored.retain(|(action, _)| is_the_card(action));
+            refuse_all_but(scored, is_the_card);
             PlanSays::ThisNext
         }
         None => {
             // The pass goes on too. Should it be missing, the bot still needs a move.
-            let goes_on = |(action, _): &(GameAction, f64)| agenda.why_it_waits(action).is_none();
-            if scored.iter().any(goes_on) {
-                scored.retain(goes_on);
+            let goes_on = |action: &GameAction| agenda.why_it_waits(action).is_none();
+            if possible.iter().any(|(action, _)| goes_on(action)) {
+                refuse_all_but(scored, goes_on);
             }
             PlanSays::NothingNow
+        }
+    }
+}
+
+fn refuse_all_but(scored: &mut [(GameAction, f64)], stays: impl Fn(&GameAction) -> bool) {
+    for (action, score) in scored {
+        if !stays(action) {
+            *score = f64::NEG_INFINITY;
         }
     }
 }
