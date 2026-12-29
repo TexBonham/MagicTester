@@ -2035,6 +2035,8 @@
         "spentNote": "Il bot avrebbe potuto giocarle, ma ha speso il mana per altro.",
         "expensive": "Troppo costose",
         "expensiveNote": "Il mana non bastava.",
+        "saved": "Conservate dal piano di gioco",
+        "savedNote": "Una regola del tuo piano le ha tenute in mano.",
         "nothing": "Non avevano nulla a cui rispondere",
         "nothingNote": "Non c'era nulla da neutralizzare o da rimuovere. Questo non rende cattiva una carta.",
         "noUse": "Niente su cui usarle",
@@ -2121,6 +2123,7 @@
       "rules": "Regole del piano di gioco",
       "add": "Aggiungi una regola",
       "suggest": "Suggerisci un piano",
+      "limit": "Un piano di gioco può avere fino a {{max, number}} regole.",
       "suggesting": "Lettura del mazzo…",
       "moveUp": "Sposta su: {{rule}}",
       "remove": "Rimuovi: {{rule}}",
@@ -2149,7 +2152,7 @@
         "newOfType": "{{type}} (che non hai ancora)",
         "newOfType_an": "{{type}} (che non hai ancora)",
         "until": {
-          "ItWins": "{{card}}, finché non vince la partita",
+          "ItWins": "{{card}}, finché non batte un avversario",
           "XIsAtLeast": "{{card}}, finché X non è almeno {{x, number}}",
           "Creatures_one": "{{card}}, finché non hai {{count, number}} creatura",
           "Creatures_few": "{{card}}, finché non hai {{count, number}} creature",
@@ -2180,7 +2183,7 @@
         "tryAgain": "Riprova",
         "until": "Fino a quando",
         "untils": {
-          "ItWins": "Vince la partita",
+          "ItWins": "Batte un avversario",
           "XIsAtLeast": "X è almeno",
           "Creatures": "Ho questo numero di creature",
           "Turn": "Il mio turno"
@@ -2189,6 +2192,7 @@
         "creatures": "Creature",
         "turn": "Il mio turno",
         "life": "A questi punti vita o meno",
+        "notForever": "Se il bot poteva pagare questa carta in tre dei suoi turni e non aveva altro da lanciare, la lancia comunque.",
         "done": "Aggiungi",
         "cancel": "Annulla"
       },

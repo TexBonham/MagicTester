@@ -2035,6 +2035,8 @@
         "spentNote": "Der Bot hätte sie spielen können, hat das Mana aber für etwas anderes ausgegeben.",
         "expensive": "Zu teuer",
         "expensiveNote": "Das Mana hat nicht gereicht.",
+        "saved": "Vom Spielplan aufgespart",
+        "savedNote": "Eine Regel deines Plans hat sie auf der Hand gehalten.",
         "nothing": "Hatte nichts zu beantworten",
         "nothingNote": "Es gab nichts zu neutralisieren oder zu entfernen. Das macht eine Karte nicht schlecht.",
         "noUse": "Keine Verwendung",
@@ -2121,6 +2123,7 @@
       "rules": "Regeln des Spielplans",
       "add": "Regel hinzufügen",
       "suggest": "Plan vorschlagen",
+      "limit": "Ein Spielplan kann bis zu {{max, number}} Regeln haben.",
       "suggesting": "Das Deck wird gelesen …",
       "moveUp": "Nach oben: {{rule}}",
       "remove": "Entfernen: {{rule}}",
@@ -2149,7 +2152,7 @@
         "newOfType": "{{type}} (noch nicht vorhanden)",
         "newOfType_an": "{{type}} (noch nicht vorhanden)",
         "until": {
-          "ItWins": "{{card}}, bis sie das Spiel gewinnt",
+          "ItWins": "{{card}}, bis sie einen Gegner besiegt",
           "XIsAtLeast": "{{card}}, bis X mindestens {{x, number}} ist",
           "Creatures_one": "{{card}}, bis du {{count, number}} Kreatur hast",
           "Creatures_few": "{{card}}, bis du {{count, number}} Kreaturen hast",
@@ -2180,7 +2183,7 @@
         "tryAgain": "Noch einmal versuchen",
         "until": "Bis wann",
         "untils": {
-          "ItWins": "Sie gewinnt das Spiel",
+          "ItWins": "Sie besiegt einen Gegner",
           "XIsAtLeast": "X ist mindestens",
           "Creatures": "Ich habe so viele Kreaturen",
           "Turn": "Mein Zug"
@@ -2189,6 +2192,7 @@
         "creatures": "Kreaturen",
         "turn": "Mein Zug",
         "life": "Bei so viel Leben oder weniger",
+        "notForever": "Konnte der Bot diese Karte in drei seiner Züge bezahlen und hatte er nichts anderes zu wirken, dann wirkt er sie trotzdem.",
         "done": "Hinzufügen",
         "cancel": "Abbrechen"
       },

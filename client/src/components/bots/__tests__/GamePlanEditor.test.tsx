@@ -18,16 +18,18 @@ const CHOICES: PlanChoices = {
 const FIND: PlanRule = { type: "FindFirst", wanted: [{ type: "Card", name: "Krenko, Mob Boss" }, { type: "NewOfType", subtype: "Goblin" }] };
 const BLAST: PlanRule = { type: "SaveUntil", card: "Trumpet Blast", until: { type: "ItWins" } };
 const GREED: PlanRule = { type: "StopAtLife", card: "Greed", life: 10 };
+const LIMIT = "A game plan can have up to 2 rules.";
 
 interface Shown {
   rules?: PlanRule[];
   keeping?: PlanKeeping;
   loadChoices?: (rules: PlanRule[]) => Promise<PlanChoices>;
   suggest?: () => Promise<SuggestionOutcome>;
+  maxRules?: number;
 }
 
 /** The box as the page has it: what the player changes comes back to it. */
-function show({ rules = [], keeping = "withDeck", loadChoices = async () => CHOICES, suggest }: Shown = {}) {
+function show({ rules = [], keeping = "withDeck", loadChoices = async () => CHOICES, suggest, maxRules = 100 }: Shown = {}) {
   const changes: GamePlan[] = [];
   const uses: PlanUse[] = [];
   function Page() {
@@ -39,6 +41,7 @@ function show({ rules = [], keeping = "withDeck", loadChoices = async () => CHOI
         gamePlan={gamePlan}
         use={use}
         turnLimit={20}
+        maxRules={maxRules}
         answers
         onChange={(changed) => {
           changes.push(changed);
@@ -73,7 +76,7 @@ describe("GamePlanEditor — the rules in words", () => {
     [{ type: "FindFirst", wanted: [{ type: "NewOfType", subtype: "Elf" }] }, "Find firstan Elf you don't have yet"],
     [{ type: "UseEveryTurn", card: "Krenko, Mob Boss" }, "Use every turnKrenko, Mob Boss"],
     [{ type: "PlayEarly", card: "Goblin Guide" }, "Play earlyGoblin Guide"],
-    [BLAST, "Save untilTrumpet Blast, until it wins the game"],
+    [BLAST, "Save untilTrumpet Blast, until it beats an opponent"],
     [{ type: "SaveUntil", card: "Fireball", until: { type: "XIsAtLeast", x: 10 } }, "Save untilFireball, until X is at least 10"],
     [{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Creatures", count: 1 } }, "Save untilTrumpet Blast, until you have 1 creature"],
     [{ type: "SaveUntil", card: "Trumpet Blast", until: { type: "Creatures", count: 5 } }, "Save untilTrumpet Blast, until you have 5 creatures"],
@@ -147,7 +150,7 @@ describe("GamePlanEditor — changing the rules", () => {
     const { changes } = show({ rules: [FIND, BLAST, GREED] });
     await userEvent.click(button(/^Remove: Save until/));
     expect(changes.at(-1)?.rules).toEqual([FIND, GREED]);
-    expect(status()).toHaveTextContent("Removed: Save until, Trumpet Blast, until it wins the game.");
+    expect(status()).toHaveTextContent("Removed: Save until, Trumpet Blast, until it beats an opponent.");
     expect(button(/^Remove: Stop at life/)).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
@@ -220,7 +223,7 @@ describe("GamePlanEditor — a new rule", () => {
     const { changes } = show();
     await add("Save until");
     await choose("Card", "Fireball");
-    expect(button("Until when")).toHaveTextContent("It wins the game");
+    expect(button("Until when")).toHaveTextContent("It beats an opponent");
     await choose("Until when", "X is at least");
     const x = screen.getByRole("spinbutton", { name: "X is at least" });
     expect(x).toHaveValue(10);
@@ -228,6 +231,21 @@ describe("GamePlanEditor — a new rule", () => {
     await userEvent.type(x, "12{Enter}");
 
     expect(changes.at(-1)?.rules).toEqual([{ type: "SaveUntil", card: "Fireball", until: { type: "XIsAtLeast", x: 12 } }]);
+  });
+
+  // Only a turn is sure to come.
+  it("says that a card isn't saved forever, unless it waits for a turn", async () => {
+    show();
+    const note = /^If the bot could pay for this card in three of its turns and had nothing else to cast/;
+    await add("Play early");
+    expect(screen.queryByText(note)).toBeNull();
+    await choose("What the bot should do", "Save until");
+    for (const until of ["It beats an opponent", "X is at least", "I have this many creatures"]) {
+      await choose("Until when", until);
+      expect(screen.getByText(note)).toHaveTextContent(/, it casts it anyway\.$/);
+    }
+    await choose("Until when", "My turn");
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   it("waits for no turn that a game doesn't have", async () => {
@@ -265,6 +283,26 @@ describe("GamePlanEditor — a new rule", () => {
     await choose("Card", "Greed");
     await done();
     expect(changes.at(-1)?.rules).toEqual([GREED]);
+  });
+
+  it("isn't offered beyond the most that the program takes, and the box says so", async () => {
+    const { changes } = show({ rules: [BLAST], maxRules: 2 });
+    expect(screen.queryByText(LIMIT)).toBeNull();
+    await add("Stop at life");
+    await choose("Card", "Greed");
+    await done();
+
+    // The keyboard can still be on it, and hears why it does nothing.
+    expect(button("Add a rule")).toHaveFocus();
+    expect(button("Add a rule")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Add a rule")).toHaveAccessibleDescription(LIMIT);
+    await userEvent.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: "What the bot should do" })).toBeNull();
+
+    await userEvent.click(button(/^Remove: Stop at life/));
+    expect(screen.queryByText(LIMIT)).toBeNull();
+    await add("Play early");
+    expect(changes.at(-1)?.rules).toEqual([BLAST]);
   });
 
   it("is given up without a trace", async () => {

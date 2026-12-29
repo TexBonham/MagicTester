@@ -2035,6 +2035,8 @@
         "spentNote": "Le bot aurait pu les jouer, mais il a dépensé le mana autrement.",
         "expensive": "Trop chères",
         "expensiveNote": "Il n'y avait pas assez de mana.",
+        "saved": "Gardées par le plan de jeu",
+        "savedNote": "Une règle de votre plan les a gardées en main.",
         "nothing": "N'avaient rien à contrer",
         "nothingNote": "Il n'y avait rien à contrecarrer ni à retirer. Une carte n'en est pas mauvaise pour autant.",
         "noUse": "Rien sur quoi les utiliser",
@@ -2121,6 +2123,7 @@
       "rules": "Règles du plan de jeu",
       "add": "Ajouter une règle",
       "suggest": "Suggérer un plan",
+      "limit": "Un plan de jeu peut avoir jusqu'à {{max, number}} règles.",
       "suggesting": "Lecture du deck…",
       "moveUp": "Monter : {{rule}}",
       "remove": "Retirer : {{rule}}",
@@ -2149,7 +2152,7 @@
         "newOfType": "{{type}} (que vous n'avez pas encore)",
         "newOfType_an": "{{type}} (que vous n'avez pas encore)",
         "until": {
-          "ItWins": "{{card}}, jusqu'à ce qu'elle gagne la partie",
+          "ItWins": "{{card}}, jusqu'à ce qu'elle batte un adversaire",
           "XIsAtLeast": "{{card}}, jusqu'à ce que X soit au moins {{x, number}}",
           "Creatures_one": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créature",
           "Creatures_few": "{{card}}, jusqu'à ce que vous ayez {{count, number}} créatures",
@@ -2180,7 +2183,7 @@
         "tryAgain": "Réessayer",
         "until": "Jusqu'à quand",
         "untils": {
-          "ItWins": "Elle gagne la partie",
+          "ItWins": "Elle bat un adversaire",
           "XIsAtLeast": "X est au moins",
           "Creatures": "J'ai autant de créatures",
           "Turn": "Mon tour"
@@ -2189,6 +2192,7 @@
         "creatures": "Créatures",
         "turn": "Mon tour",
         "life": "À ce total de points de vie ou moins",
+        "notForever": "Si le bot a pu payer cette carte à trois de ses tours sans avoir rien d'autre à lancer, il la lance quand même.",
         "done": "Ajouter",
         "cancel": "Annuler"
       },

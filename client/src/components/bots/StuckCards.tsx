@@ -12,6 +12,7 @@ const GROUPS = [
   { key: "held", reason: "HeldByBot" },
   { key: "spent", reason: "ManaWentElsewhere" },
   { key: "expensive", reason: "TooExpensive" },
+  { key: "saved", reason: "SavedByPlan" },
   { key: "nothing", reason: "NothingToAnswer" },
   { key: "noUse", reason: "NotPlayable" },
 ] as const satisfies readonly { key: string; reason: StuckReason }[];

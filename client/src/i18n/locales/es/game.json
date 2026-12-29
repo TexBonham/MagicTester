@@ -2035,6 +2035,8 @@
         "spentNote": "El bot podía haberlas jugado, pero gastó el maná en otra cosa.",
         "expensive": "Demasiado caras",
         "expensiveNote": "No había maná suficiente.",
+        "saved": "Guardadas por el plan de juego",
+        "savedNote": "Una regla de tu plan las mantuvo en la mano.",
         "nothing": "No tenían nada que responder",
         "nothingNote": "No había nada que contrarrestar ni que quitar. Eso no hace mala a una carta.",
         "noUse": "Nada en que usarlas",
@@ -2121,6 +2123,7 @@
       "rules": "Reglas del plan de juego",
       "add": "Añadir una regla",
       "suggest": "Sugerir un plan",
+      "limit": "Un plan de juego puede tener hasta {{max, number}} reglas.",
       "suggesting": "Leyendo el mazo…",
       "moveUp": "Subir: {{rule}}",
       "remove": "Quitar: {{rule}}",
@@ -2149,7 +2152,7 @@
         "newOfType": "{{type}} (que aún no tengas)",
         "newOfType_an": "{{type}} (que aún no tengas)",
         "until": {
-          "ItWins": "{{card}}, hasta que gane la partida",
+          "ItWins": "{{card}}, hasta que venza a un oponente",
           "XIsAtLeast": "{{card}}, hasta que X sea al menos {{x, number}}",
           "Creatures_one": "{{card}}, hasta que tengas {{count, number}} criatura",
           "Creatures_few": "{{card}}, hasta que tengas {{count, number}} criaturas",
@@ -2180,7 +2183,7 @@
         "tryAgain": "Intentarlo de nuevo",
         "until": "Hasta cuándo",
         "untils": {
-          "ItWins": "Gana la partida",
+          "ItWins": "Vence a un oponente",
           "XIsAtLeast": "X es al menos",
           "Creatures": "Tengo tantas criaturas",
           "Turn": "Mi turno"
@@ -2189,6 +2192,7 @@
         "creatures": "Criaturas",
         "turn": "Mi turno",
         "life": "Con estas vidas o menos",
+        "notForever": "Si el bot pudo pagar esta carta en tres de sus turnos y no tenía nada más que lanzar, la lanza de todos modos.",
         "done": "Añadir",
         "cancel": "Cancelar"
       },

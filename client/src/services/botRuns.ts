@@ -23,6 +23,8 @@ export interface BotLab {
   max_games: number;
   /** Which kind of game plan it knows; missing in a program from before there were any. */
   plans?: number;
+  /** The most rules a game plan may have; missing in a program that doesn't say. */
+  max_plan_rules?: number;
 }
 
 /** Whether the program can do something with a game plan. An older one would play without it and say nothing. */
@@ -94,7 +96,9 @@ export type SettingsProblem =
   | { type: "UnplayableEvents"; cards: string[] }
   | { type: "NotACommanderDeck"; reason: string }
   | { type: "Games" }
-  | { type: "Opponents" };
+  | { type: "Opponents" }
+  /** The game plan has too many. */
+  | { type: "PlanRules" };
 
 export type RunRefusal =
   | SettingsProblem
@@ -136,7 +140,10 @@ export interface CardDamage {
   total: number;
 }
 
-export type StuckReason = "TooExpensive" | "ManaWentElsewhere" | "NothingToAnswer" | "NotPlayable" | "HeldByBot";
+export type StuckReason =
+  | "TooExpensive" | "ManaWentElsewhere" | "NothingToAnswer" | "NotPlayable" | "HeldByBot"
+  /** The bot could have played it, but a rule of its game plan kept it in hand. */
+  | "SavedByPlan";
 
 export type CardKind = "Land" | "Spell";
 
@@ -214,17 +221,25 @@ export interface RunComparison {
   change: RunChange;
 }
 
-const sameDecks = (change: RunChange) =>
-  change.opponents === "Same" && change.commanders === "Same" && change.cards_in.length === 0 && change.cards_out.length === 0;
+/** Whether the same version of the program played both runs. In another one the bot may play the same game otherwise. */
+export function sameProgram(first: RunHeader, second: RunHeader): boolean {
+  return first.build === second.build;
+}
+
+const sameDecksAndProgram = (change: RunChange, first: RunHeader, second: RunHeader) =>
+  sameProgram(first, second) && change.opponents === "Same" && change.commanders === "Same"
+  && change.cards_in.length === 0 && change.cards_out.length === 0;
 
 /** Whether the runs differ only in their events, so that the difference in turns comes from these. */
-export function onlyEventsChanged({ change }: RunComparison, events: RunChange["events"]): boolean {
-  return change.events === events && change.plan !== "Different" && sameDecks(change);
+export function onlyEventsChanged(
+  { change }: RunComparison, events: RunChange["events"], first: RunHeader, second: RunHeader,
+): boolean {
+  return change.events === events && change.plan !== "Different" && sameDecksAndProgram(change, first, second);
 }
 
 /** Whether nothing but a game plan tells the runs apart, which `planned` was played with and `other` without. */
 export function onlyPlanAdded({ change }: RunComparison, other: RunHeader, planned: RunHeader): boolean {
-  return change.plan === "Different" && change.events === "Same" && sameDecks(change)
+  return change.plan === "Different" && change.events === "Same" && sameDecksAndProgram(change, other, planned)
     && !other.plan_rules && Boolean(planned.plan_rules);
 }
 
@@ -364,7 +379,7 @@ export async function listRuns(): Promise<ListedRun[]> {
 }
 
 const REFUSALS = [
-  "UnknownCards", "UnplayableEvents", "NotACommanderDeck", "Games", "Opponents", "AnotherRunIsGoingOn",
+  "UnknownCards", "UnplayableEvents", "NotACommanderDeck", "Games", "Opponents", "PlanRules", "AnotherRunIsGoingOn",
   "NoCardData",
 ] as const satisfies readonly RunRefusal["type"][];
 

@@ -447,6 +447,20 @@ describe("BotTestingPage — the game plan", () => {
     expect(lab.starts[0].plan).toEqual({ rules: [EARLY] });
   });
 
+  it("isn't sent with more rules than the program takes", async () => {
+    lab.lab = { ...lab.lab, max_plan_rules: 2 };
+    planned({ rules: [...PLAN.rules, EARLY] });
+    await openPage();
+    await waitFor(() => expect(within(box()).getByText("A game plan can have up to 2 rules.")).toBeInTheDocument());
+    expect(runButton()).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Without it" }));
+    await waitFor(() => expect(runButton()).toBeEnabled());
+    await user.click(screen.getByRole("radio", { name: "With the game plan" }));
+    await press(/^Remove: Find first/);
+    await startRun();
+    expect(lab.starts[0].plan).toEqual({ rules: [EARLY, EARLY] });
+  });
+
   it("is kept for this visit when the deck comes from a feed", async () => {
     saveDeckOrigins({ Goblins: "daily" });
     lab.suggestion = PLAN;
@@ -480,6 +494,17 @@ describe("BotTestingPage — the game plan", () => {
     const key = within(screen.getByRole("list", { name: "The two runs" })).getAllByRole("listitem");
     expect(key.map((run) => run.textContent)).toEqual([expect.stringMatching(/^Without the game plan/), expect.stringMatching(/^With the game plan/)]);
   });
+
+  it("isn't measured against a run of another version of the program", async () => {
+    const change = { events: "Same", plan: "Different" } as const;
+    lab.runs = [runHeader({ id: "1-2" }), runHeader({ id: "1-1", plan_rules: 2, build: "older" })];
+    lab.comparisons.set("1-1 1-2", runComparison({ turns: { value: 1.27, margin: 0.41 }, change }));
+    await openPage("/bots?run=1-1&run=1-2");
+
+    expect(await screen.findByRole("group", { name: "Difference" })).toHaveTextContent("1.3 turns later");
+    expect(screen.getByText(/different versions of the program/)).toBeInTheDocument();
+    expect(lab.requests).not.toContain("GET /solo/bots/compare?first=1-2&second=1-1");
+  });
 });
 
 describe("BotTestingPage — a refused start", () => {
@@ -504,6 +529,7 @@ describe("BotTestingPage — a refused start", () => {
     [{ type: "NotACommanderDeck", reason: "Krenko can't be a commander" }, "This deck can't be played: Krenko can't be a commander"],
     [{ type: "Games" }, "Choose from 1 to 5,000 games."],
     [{ type: "Opponents" }, "Choose one, two or three opponents."],
+    [{ type: "PlanRules" }, "A game plan can have up to 100 rules."],
     [{ type: "NoCardData", reason: "card-data.json: not found" }, "The program's card data is missing. Unzip the download again."],
     [{ type: "Weather" }, "The run didn't start. Try again."],
   ])("says why: %o", async (body, text) => {

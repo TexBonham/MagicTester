@@ -2448,6 +2448,8 @@
         "spentNote": "机器人本可以使用它，却把法术力花在了别处。",
         "expensive": "费用太高",
         "expensiveNote": "法术力不够。",
+        "saved": "被游戏计划保留",
+        "savedNote": "你计划中的一条规则把它留在了手上。",
         "nothing": "没有可以应对的对象",
         "nothingNote": "没有可反击或可移除的东西。这并不说明牌不好。",
         "noUse": "没有可用之处",
@@ -2534,6 +2536,7 @@
       "rules": "游戏计划的规则",
       "add": "添加规则",
       "suggest": "建议一个计划",
+      "limit": "一个游戏计划最多可以有 {{max, number}} 条规则。",
       "suggesting": "正在读取套牌…",
       "moveUp": "上移：{{rule}}",
       "remove": "移除：{{rule}}",
@@ -2562,7 +2565,7 @@
         "newOfType": "你还没有的{{type}}",
         "newOfType_an": "你还没有的{{type}}",
         "until": {
-          "ItWins": "{{card}}，直到它能赢得游戏",
+          "ItWins": "{{card}}，直到它能击败一名对手",
           "XIsAtLeast": "{{card}}，直到 X 至少为 {{x, number}}",
           "Creatures_one": "{{card}}，直到你有 {{count, number}} 个生物",
           "Creatures_few": "{{card}}，直到你有 {{count, number}} 个生物",
@@ -2593,7 +2596,7 @@
         "tryAgain": "重试",
         "until": "保留到何时",
         "untils": {
-          "ItWins": "它能赢得游戏",
+          "ItWins": "它能击败一名对手",
           "XIsAtLeast": "X 至少为",
           "Creatures": "我有这么多生物",
           "Turn": "我的第几个回合"
@@ -2602,6 +2605,7 @@
         "creatures": "生物数量",
         "turn": "我的第几个回合",
         "life": "生命等于或低于",
+        "notForever": "如果机器人在自己的三个回合里都付得起这张牌的费用，又没有别的牌可施放，它还是会施放这张牌。",
         "done": "添加",
         "cancel": "取消"
       },

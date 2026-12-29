@@ -99,6 +99,10 @@ a smaller part, and you see better what a change does:
 - Is a new version of a deck better? Import it under a name of its own, for
   example "Goblins 2", and run both. The page names the cards that differ.
 
+After you get a newer version, run the deck again before you compare. The bot
+may play the same game differently in another version. The page then shows the
+difference, but can't say that it comes from an event or a game plan.
+
 To watch a game, open a run and go down to "Games". "Watch" shows the game step
 by step or turn by turn. It works only for runs made by the version you have.
 
@@ -127,13 +131,18 @@ the "Bot Testing" page, choose your deck and go down to "Game plan".
    - "Find first": what it takes when it searches your library.
    - "Use every turn": it pays for this card's ability on each of its turns.
    - "Play early": it casts the card as soon as it can.
-   - "Save until": the card stays in hand until it wins the game, until X is
-     big enough, until you have enough creatures, or until a turn you pick.
+   - "Save until": the card stays in hand until it beats an opponent, until X
+     is big enough, until you have enough creatures, or until a turn you pick.
+     The first three may never happen. So if the bot could pay for the card in
+     three of its turns and had nothing else to cast, it casts it anyway.
    - "Spare mana": this card's ability gets the mana that is left over.
    - "Stop at life": it doesn't use the card's ability at that life or less.
 3. The arrow moves a rule up, the cross removes it. When two rules contradict
    each other, the higher one wins.
 4. Choose "With the game plan" and click "Run".
+
+A plan can have up to 100 rules. The bot chooses the moment itself for abilities
+that make mana, and with "Spare mana" for bonuses that last until end of turn.
 
 Does the plan help? Run the deck once with "Without it" and once with "With the
 game plan", then compare the two runs. The page says how many turns the plan

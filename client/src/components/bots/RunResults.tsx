@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useRunDate } from "../../hooks/useRunDate";
-import { isGoing, type RunComparison, type RunResults as Results } from "../../services/botRuns";
+import { isGoing, sameProgram, type RunComparison, type RunResults as Results } from "../../services/botRuns";
 import { CardTable } from "./CardTable";
 import { GameList } from "./GameList";
 import { HowItWon } from "./HowItWon";
@@ -64,7 +64,7 @@ export function RunResults({ runs, comparison, build, headingRef, returnTo = nul
         {second && names
           ? <RunKey runs={[first, second]} names={names} change={comparison?.change ?? null} />
           : <RunFactsLine run={first.header} />}
-        {second && first.header.build !== second.header.build && (
+        {second && !sameProgram(first.header, second.header) && (
           <p className="text-xs leading-5 text-amber-200">{t("bots.results.otherPrograms")}</p>
         )}
       </div>
