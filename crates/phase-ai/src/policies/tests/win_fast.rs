@@ -1371,6 +1371,7 @@ fn a_move_that_sets_off_the_last_draws_is_not_made() {
     let quiet = "Vigilance";
     for (watcher, spell, library, expected) in [
         (reader, None, 6, false),
+        (reader, None, 0, false),
         (reader, None, 30, true),
         (choosy, None, 6, true),
         (scholar, Some(quiet), 6, false),
