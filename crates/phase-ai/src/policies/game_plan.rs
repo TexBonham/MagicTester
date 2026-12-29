@@ -197,18 +197,13 @@ impl Agenda {
             .position(|(_, mv)| matches!(mv, Move::Cast(_)))
             .unwrap_or(now.len());
         let after_the_land = now.split_off(first_cast);
-        let alone = |(_, mv): (usize, Move)| vec![mv];
         let mut order: Vec<Vec<Move>> = vec![wins];
-        order.extend(now.into_iter().map(alone));
-        order.extend(early_lands.into_iter().map(alone));
+        order.extend(card_by_card(now));
+        order.extend(card_by_card(early_lands));
         order.extend(position.lands_in_order(lands, !after_the_land.is_empty()));
-        order.extend(
-            after_the_land
-                .into_iter()
-                .chain(released)
-                .chain(spare)
-                .map(alone),
-        );
+        order.extend(card_by_card(
+            after_the_land.into_iter().chain(released).chain(spare),
+        ));
         for (place, step) in order.iter().filter(|step| !step.is_empty()).enumerate() {
             for mv in step {
                 if !agenda.steps.iter().any(|(known, _)| known == mv) {
@@ -240,6 +235,22 @@ impl Agenda {
             .find_map(|(held, reason)| (*held == mv).then_some(*reason))
             .map(|reason| PolicyVerdict::reject(PolicyReason::new(reason)))
     }
+}
+
+/// One step for each card, in the order of the rules. Which of several abilities of a card
+/// to use, or in which way to cast it, is left to the other policies.
+fn card_by_card(due: impl IntoIterator<Item = (usize, Move)>) -> Vec<Vec<Move>> {
+    let mut steps: Vec<Vec<Move>> = Vec::new();
+    let mut last = None;
+    for (rule, mv) in due {
+        let this = Some((rule, mv.object()));
+        match steps.last_mut() {
+            Some(step) if last == this => step.push(mv),
+            _ => steps.push(vec![mv]),
+        }
+        last = this;
+    }
+    steps
 }
 
 /// The plan and the position it is read against.
