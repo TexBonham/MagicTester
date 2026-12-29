@@ -1647,6 +1647,34 @@ pub(crate) fn resume_deferred_step_triggers(
     })
 }
 
+/// CR 106.4 + CR 703.4q: What becomes of `player`'s unspent `mana` when a step ends, if an
+/// effect keeps it in the pool: it stays as it is, or it becomes other mana. `None` if it is
+/// lost. Of several effects the one that changes nothing counts, because the player chooses.
+pub fn unspent_mana_stays(
+    state: &GameState,
+    player: PlayerId,
+    mana: crate::types::mana::ManaType,
+) -> Option<crate::types::mana::StepEndManaAction> {
+    use crate::types::mana::StepEndManaAction;
+
+    let mut actions = scan_step_end_mana_handlers(state, player)
+        .into_iter()
+        .filter(|handler| {
+            handler
+                .filter
+                .is_none_or(|color| crate::types::mana::ManaType::from(color) == mana)
+        })
+        .map(|handler| handler.action);
+    let first = actions.next()?;
+    let changes_nothing = |action: &StepEndManaAction| *action == StepEndManaAction::Retain;
+    Some(
+        std::iter::once(first)
+            .chain(actions)
+            .find(changes_nothing)
+            .unwrap_or(first),
+    )
+}
+
 /// CR 703.4q + CR 616.1 + CR 611.2b: Scan active step-end mana handlers for
 /// `player_id`. Combines printed statics on battlefield permanents and
 /// spell-installed riders via `transient_continuous_effects` keyed on
