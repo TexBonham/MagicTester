@@ -293,6 +293,7 @@ mod card_db_lazy_loader;
 mod card_identity_replay;
 mod card_left_where_it_was_looked_at;
 mod card_you_didnt_control_redirect;
+mod cards_exiled_from_your_zones;
 mod carmen_cruel_skymarcher_counter_lookback_8160;
 mod carrot_cake_self_sacrifice_trigger;
 mod carry_forward_counter_conjunct;

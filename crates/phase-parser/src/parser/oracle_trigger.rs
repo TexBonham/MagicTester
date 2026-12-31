@@ -23698,26 +23698,40 @@ fn parse_bare_zone_token(input: &str) -> OracleResult<'_, Zone> {
     .parse(input)
 }
 
-/// Parse a single zone token: "your library" → Zone::Library, "your graveyard" → Zone::Graveyard.
-/// Returns the typed zone and the remaining input. Used by the disjunctive
-/// source-zone combinator below.
-fn parse_your_zone_token(input: &str) -> nom::IResult<&str, Zone, OracleError<'_>> {
+/// Parse a single source-zone token with its owner qualifier: "your library" →
+/// (Library, You), "graveyards" → (Graveyard, Unqualified). A bare zone ("[your
+/// library or] hand") has none and inherits the first one's
+/// ([`resolve_origin_union_qualifier`]). Used by the disjunctive source-zone
+/// combinator below.
+fn parse_source_zone_token(input: &str) -> OracleResult<'_, (Zone, Option<OriginOwnerQualifier>)> {
     alt((
-        value(Zone::Library, tag::<_, _, OracleError<'_>>("your library")),
-        value(Zone::Graveyard, tag("your graveyard")),
-        value(Zone::Hand, tag("your hand")),
+        map(
+            preceded(
+                tag("your "),
+                alt((
+                    value(Zone::Library, tag("library")),
+                    value(Zone::Graveyard, tag("graveyard")),
+                    value(Zone::Hand, tag("hand")),
+                )),
+            ),
+            |zone| (zone, Some(OriginOwnerQualifier::You)),
+        ),
         // CR 400.1: source zones expressed player-agnostically — bare plural
         // "graveyards"/"libraries" (any player's), "a graveyard", or "the
         // battlefield" (Ketramose, the New Dawn: "…from graveyards and/or the
-        // battlefield"). The batched trigger keys on the zone TYPE the exile
-        // came from, so these lower to the same `Zone` as the "your" forms.
-        value(Zone::Graveyard, tag("graveyards")),
-        value(Zone::Graveyard, tag("a graveyard")),
-        value(Zone::Library, tag("libraries")),
-        value(Zone::Battlefield, tag("the battlefield")),
+        // battlefield").
+        map(
+            alt((
+                value(Zone::Graveyard, tag("graveyards")),
+                value(Zone::Graveyard, tag("a graveyard")),
+                value(Zone::Library, tag("libraries")),
+                value(Zone::Battlefield, tag("the battlefield")),
+            )),
+            |zone| (zone, Some(OriginOwnerQualifier::Unqualified)),
+        ),
+        map(parse_bare_zone_token, |zone| (zone, None)),
     ))
     .parse(input)
-    .or_else(|_| parse_bare_zone_token(input))
 }
 
 /// Parse a one-or-two zone union ("<zone>" or "<zone> and/or|or|and <zone>")
@@ -23726,9 +23740,9 @@ fn parse_your_zone_token(input: &str) -> nom::IResult<&str, Zone, OracleError<'_
 ///
 /// Composable: one token invocation per alternative, joined by the shared
 /// "and/or" (canonical) / "or" / "and" disjunction combinator.
-fn parse_disjunctive_zone_pair<'a, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<Zone>>
+fn parse_disjunctive_zone_pair<'a, T, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<T>>
 where
-    F: FnMut(&'a str) -> OracleResult<'a, Zone>,
+    F: FnMut(&'a str) -> OracleResult<'a, T>,
 {
     let (input, first) = token(input)?;
     // Optional second zone joined by "and/or" (canonical), "or", or "and".
@@ -23748,12 +23762,14 @@ where
 
 /// Parse a zone-set phrase such as "your library", "your graveyard",
 /// or "your library and/or your graveyard" / "your graveyard and/or your library".
-/// Returns the list of source zones in reading order.
+/// Returns the source zones in reading order, each with its owner qualifier.
 ///
 /// The exile-path instantiation of [`parse_disjunctive_zone_pair`] over
-/// [`parse_your_zone_token`].
-fn parse_disjunctive_zone_set(input: &str) -> nom::IResult<&str, Vec<Zone>, OracleError<'_>> {
-    parse_disjunctive_zone_pair(input, parse_your_zone_token)
+/// [`parse_source_zone_token`].
+fn parse_disjunctive_zone_set(
+    input: &str,
+) -> OracleResult<'_, Vec<(Zone, Option<OriginOwnerQualifier>)>> {
+    parse_disjunctive_zone_pair(input, parse_source_zone_token)
 }
 
 /// Parse "whenever one or more cards are put into exile from <zone-set>" — a batched
@@ -23794,7 +23810,22 @@ fn try_parse_one_or_more_put_into_exile_from(
 
         let mut def = make_base();
         def.mode = TriggerMode::ChangesZoneAll;
-        def.origin_zones = zones;
+        // CR 400.3: "your library and/or your graveyard" (Laelia) hold your cards alone,
+        // whoever exiles them; "graveyards" (Ketramose) are everybody's.
+        let head = zones.first().and_then(|(_, qualifier)| *qualifier);
+        let last = zones.last().and_then(|(_, qualifier)| *qualifier);
+        def.valid_card = match resolve_origin_union_qualifier(head, last) {
+            OriginUnionQualifier::You => Some(with_owner_scope(
+                TargetFilter::Typed(TypedFilter::card()),
+                ControllerRef::You,
+            )),
+            OriginUnionQualifier::Unqualified => None,
+            // No single owner reading: leave the line unread.
+            OriginUnionQualifier::Opponent
+            | OriginUnionQualifier::AnaphorTheir
+            | OriginUnionQualifier::Mixed => continue,
+        };
+        def.origin_zones = zones.into_iter().map(|(zone, _)| zone).collect();
         def.destination = Some(Zone::Exile);
         def.batched = true;
         if only_during_your_turn {
@@ -23805,7 +23836,7 @@ fn try_parse_one_or_more_put_into_exile_from(
         // (e.g. Laelia the Blade Reforged, Rakshasa Vizier) is on the battlefield, and
         // it doesn't state that it functions from any other zone — so it keeps
         // make_base()'s battlefield-only default. There is no self-referential subject
-        // here (valid_card is None), so no graveyard/exile look-back zones are needed.
+        // here, so no graveyard/exile look-back zones are needed.
         return Some((TriggerMode::ChangesZoneAll, def));
     }
 
@@ -28348,28 +28379,11 @@ fn parse_qualified_graveyard_origin_zone_token(
 }
 
 /// CR 603.6c: qualified one-or-two member union over
-/// [`parse_qualified_graveyard_origin_zone_token`]. Mirrors
-/// [`parse_disjunctive_zone_pair`]'s separator grammar ("and/or" / "or" /
-/// "and") in a graveyard-private helper rather than genericizing the shared
-/// combinator, so the exile batched path that instantiates it stays
-/// byte-identical.
+/// [`parse_qualified_graveyard_origin_zone_token`].
 fn parse_qualified_graveyard_origin_pair(
     input: &str,
 ) -> OracleResult<'_, Vec<(Zone, Option<OriginOwnerQualifier>)>> {
-    let (input, first) = parse_qualified_graveyard_origin_zone_token(input)?;
-    // Optional second member joined by "and/or" (canonical), "or", or "and".
-    let second = alt((
-        tag::<_, _, OracleError<'_>>(" and/or "),
-        tag(" or "),
-        tag(" and "),
-    ))
-    .parse(input)
-    .ok()
-    .and_then(|(after_sep, _)| parse_qualified_graveyard_origin_zone_token(after_sep).ok());
-    match second {
-        Some((rest, second)) => Ok((rest, vec![first, second])),
-        None => Ok((input, vec![first])),
-    }
+    parse_disjunctive_zone_pair(input, parse_qualified_graveyard_origin_zone_token)
 }
 
 /// Resolve the two member qualifiers of an origin union to one

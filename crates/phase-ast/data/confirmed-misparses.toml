@@ -1251,7 +1251,6 @@ face = [
   { key = "rain of gore", class = "dropped_qualifier", clauses = ["If a spell or ability would cause its controller to gain life, that player loses that much life instead."] },
   { key = "rain of riches", class = "dropped_qualifier", clauses = ["The first spell you cast each turn that mana from a Treasure was spent to cast has cascade."] },
   { key = "rainbow vale", class = "wrong_player", clauses = ["An opponent gains control of this land at the beginning of the next end step."] },
-  { key = "rakshasa vizier", class = "dropped_qualifier", clauses = ["Whenever one or more cards are put into exile from your graveyard, put that many +1/+1 counters on this creature."] },
   { key = "ral and the implicit maze", class = "missing_effect", clauses = ["III — Create a Spellgorger Weird token."] },
   { key = "rampaging raptor", class = "dropped_qualifier", clauses = ["Whenever this creature deals combat damage to an opponent, it deals that much damage to target planeswalker that player controls or battle that player protects."] },
   { key = "ranger squadron", class = "extra_effect", clauses = ["Flying, double team"] },

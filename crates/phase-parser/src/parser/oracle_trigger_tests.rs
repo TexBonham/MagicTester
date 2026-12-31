@@ -26779,6 +26779,15 @@ fn trigger_one_or_more_cards_put_into_exile_from_library_or_graveyard() {
     assert_eq!(def.mode, TriggerMode::ChangesZoneAll);
     assert_eq!(def.destination, Some(Zone::Exile));
     assert_eq!(def.origin_zones, vec![Zone::Library, Zone::Graveyard]);
+    // CR 400.3: your zones hold your cards alone.
+    assert_eq!(
+        def.valid_card,
+        Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+            FilterProp::Owned {
+                controller: ControllerRef::You
+            }
+        ])))
+    );
     assert!(def.batched);
     // CR 113.6 / CR 113.6b: Laelia is a battlefield permanent whose "cards are put
     // into exile from library/graveyard" trigger has no self-referential subject —
