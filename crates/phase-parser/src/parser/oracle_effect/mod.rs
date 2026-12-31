@@ -34939,41 +34939,6 @@ fn mass_effect_records_its_population(effect: &Effect) -> bool {
     )
 }
 
-/// CR 611.2a + CR 400.7: An `Otherwise, return it ... and it's a <animation>` else
-/// branch (Brilliance Unleashed: "... Otherwise, return it to the battlefield and
-/// it's a 3/3 Robot artifact creature with flying") installs its animation as an
-/// indefinite continuous effect on the RETURNED object. Because `ObjectId` is storage
-/// identity that persists across the return (zones.rs:125), a `Permanent` effect
-/// bound to that id would wrongly re-apply if the object later leaves and re-enters
-/// (a new object per CR 400.7). Rebind such an animation to `UntilHostLeavesPlay` so
-/// it ends with the returned object — matching the non-copy reanimate precedent
-/// `install_aura_continuous_effect` (return_as_aura.rs:247). Scoped to a
-/// return-to-battlefield head so ordinary (non-reanimate) animations keep their
-/// established `Permanent` duration.
-fn rebind_reanimate_animation_until_leaves(def: &mut AbilityDefinition) {
-    if !matches!(
-        def.effect.as_ref(),
-        Effect::ChangeZone {
-            destination: Zone::Battlefield,
-            ..
-        }
-    ) {
-        return;
-    }
-    let mut node = def.sub_ability.as_deref_mut();
-    while let Some(sub) = node {
-        if let Effect::GenericEffect { duration, .. } = sub.effect.as_mut() {
-            if matches!(duration, Some(Duration::Permanent)) {
-                *duration = Some(Duration::UntilHostLeavesPlay);
-            }
-        }
-        if matches!(sub.duration, Some(Duration::Permanent)) {
-            sub.duration = Some(Duration::UntilHostLeavesPlay);
-        }
-        node = sub.sub_ability.as_deref_mut();
-    }
-}
-
 /// CR 608.2c + CR 601.2a: Returns the chain's prior chosen-target FILTER when the
 /// prior referent comes from an explicit target SELECTION (`Effect::TargetOnly`)
 /// rather than an exile/impulse publisher (`ExileTop`, `ExileFromTopUntil`,
@@ -58948,7 +58913,7 @@ fn parse_effect_chain_ir_body(
             let else_inherits_parent = chain_has_prior_typed_referent(builder.clauses(), true);
             let saved_parent_target_available = ctx.parent_target_available;
             ctx.parent_target_available = saved_parent_target_available || else_inherits_parent;
-            let mut else_def = {
+            let else_def = {
                 let ir = parse_effect_chain_ir_with_damage_context(
                     else_text,
                     kind,
@@ -58959,10 +58924,6 @@ fn parse_effect_chain_ir_body(
                 lower_effect_chain_ir(&ir)
             };
             ctx.parent_target_available = saved_parent_target_available;
-            // CR 611.2a + CR 400.7: an else that returns an object then animates it
-            // (Brilliance Unleashed) must bind the animation to the returned object's
-            // lifetime, not `Permanent` (see helper doc).
-            rebind_reanimate_animation_until_leaves(&mut else_def);
             // Check whether a prior clause has a condition — lowering will attach as else_ability
             let has_condition = builder.clauses().iter().any(|c| c.condition.is_some());
             // CR 608.2d + CR 101.4: a standalone "If no one does, X" reward on an

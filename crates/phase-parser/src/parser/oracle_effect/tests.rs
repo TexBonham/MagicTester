@@ -2482,11 +2482,40 @@ fn stated_window_on_characteristic_change_is_kept() {
     }
 }
 
-/// Two shapes this rule leaves alone. Both `None` values are known to be wrong
-/// and are out of scope here: "perpetually" outlasts the game's normal effects,
-/// and Lockjaw's second conjunct prints "this turn".
+/// Behind an instruction that wasn't read, "it" may be something else than the source it is read
+/// as: Daxos doesn't keep his token's power and toughness. Monument to Perfection was about itself
+/// before, so what it gains lasts.
 #[test]
-fn deferred_and_restriction_clauses_keep_no_duration() {
+fn a_grant_behind_an_unread_instruction_lasts_only_for_the_source() {
+    let permanent = serde_json::to_value(crate::types::ability::Duration::Permanent)
+        .expect("duration serializes");
+    for (name, oracle, kind, modification, duration) in [
+        (
+            "Daxos the Returned",
+            "Whenever you cast an enchantment spell, you get an experience counter.\n{1}{W}{B}: Create a white and black Spirit enchantment creature token. It has \"This creature's power and toughness are each equal to the number of experience counters you have.\"",
+            "Creature",
+            "GrantStaticAbility",
+            serde_json::Value::Null,
+        ),
+        (
+            "Monument to Perfection",
+            "{3}, {T}: Search your library for a basic, Sphere, or Locus land card, reveal it, put it into your hand, then shuffle.\n{3}: This artifact becomes a 9/9 Phyrexian Construct artifact creature, loses all abilities, and gains indestructible and toxic 9. Activate only if there are nine or more lands with different names among the basic, Sphere, and Locus lands you control.",
+            "Artifact",
+            "AddKeyword",
+            permanent,
+        ),
+    ] {
+        let parsed = parsed_json(name, oracle, &[], &[kind]);
+        let nodes = duration_nodes_with(&parsed, modification);
+        assert_eq!(nodes.len(), 1, "{name}");
+        assert_eq!(nodes[0].embedded, duration, "{name}");
+    }
+}
+
+/// "Perpetually" states no duration, so the loss lasts (CR 611.2a). Lockjaw's second conjunct
+/// prints "this turn", which isn't read: its `None` is known to be wrong and out of scope here.
+#[test]
+fn perpetual_loss_is_permanent_and_restriction_clause_keeps_no_duration() {
     let patriar = parsed_json(
         "Patriar's Humiliation",
         "Target creature perpetually loses all abilities, then Patriar's Humiliation deals damage to it equal to the number of creatures you control.",
@@ -2495,7 +2524,10 @@ fn deferred_and_restriction_clauses_keep_no_duration() {
     );
     let nodes = duration_nodes_with(&patriar, "RemoveAllAbilities");
     assert_eq!(nodes.len(), 1);
-    assert!(nodes[0].outer.is_null() && nodes[0].embedded.is_null());
+    assert!(nodes[0].outer.is_null());
+    let permanent = serde_json::to_value(crate::types::ability::Duration::Permanent)
+        .expect("duration serializes");
+    assert_eq!(nodes[0].embedded, permanent);
 
     let lockjaw = parsed_json(
         "Lockjaw, Slobbering Teleporter",
@@ -104746,7 +104778,8 @@ fn defender_exception_duration_comes_from_the_segment_not_the_subject() {
          permission — a whole-clause derivation reds here"
     );
 
-    // (4) NO-ADVERBIAL CONTROL: nothing anywhere in the clause.
+    // (4) NO-ADVERBIAL CONTROL: nothing anywhere in the clause, so the
+    // permission lasts until the end of the game (CR 611.2a).
     let no_adverbial = parse_oracle_text(
         "Target creature can attack as though it didn't have defender.",
         "Probe",
@@ -104763,8 +104796,9 @@ fn defender_exception_duration_comes_from_the_segment_not_the_subject() {
         );
     };
     assert_eq!(
-        duration, &None,
-        "with no adverbial anywhere in the clause the production carries no duration"
+        duration,
+        &Some(Duration::Permanent),
+        "with no adverbial anywhere in the clause no end is stated"
     );
 }
 

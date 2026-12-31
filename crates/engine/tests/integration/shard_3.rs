@@ -351,6 +351,7 @@ mod fury_sliver_double_strike_grant;
 mod fuse_runtime;
 mod gaeas_anthem_team_pump;
 mod gain_control_multi_target_6205;
+mod gained_without_a_duration_lasts;
 mod galactus_forced_attack_most_life;
 mod game_end_blocks_exile_returns;
 mod game_log_correctness;

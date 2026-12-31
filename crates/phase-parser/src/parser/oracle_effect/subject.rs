@@ -753,10 +753,9 @@ fn try_parse_contracted_subject_additive_type_clause(
     // object the PRECEDING clause returned (a reanimated card), never the source
     // permanent, so gate on a real prior referent (`ParentTarget`, or the
     // `TriggeringSource` that was returned by a dies-trigger reanimate) and decline
-    // `SelfRef` so a source-permanent misbind honest-defers instead. Installed as an
-    // indefinite continuous effect that ends when the returned object leaves play
-    // (CR 611.2a: no stated duration; CR 400.7: a new object on re-entry is not the
-    // same object — mirrors `install_aura_continuous_effect`).
+    // `SelfRef` so a source-permanent misbind honest-defers instead. CR 611.2a: no
+    // duration is stated, so it lasts as long as the returned object, whatever becomes of
+    // the source (`zones::prune_object_bound_effects_on_exit`, CR 400.7).
     if let Some((_, modifications)) =
         super::become_copy_except::parse_its_a_type_loses_others(&lower)
     {
@@ -780,11 +779,11 @@ fn try_parse_contracted_subject_additive_type_clause(
                             .affected(affected)
                             .modifications(modifications)
                             .description(predicate.clone())],
-                        duration: Some(Duration::UntilHostLeavesPlay),
+                        duration: Some(Duration::Permanent),
                         target: application.target.clone(),
                         end_cost: None,
                     },
-                    duration: Some(Duration::UntilHostLeavesPlay),
+                    duration: Some(Duration::Permanent),
                     sub_ability: None,
                     // CR 611.2e: the contracted copula "it's a …" is an "is" statement.
                     onset: ContinuousEffectOnset::WithEntry,

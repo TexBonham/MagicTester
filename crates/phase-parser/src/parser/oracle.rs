@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::ability::{
     filter_contains, filter_contains_filter_prop, graveyard_destination_rider,
-    is_graveyard_exile_rider_subability, rebind_chosen_parity_to_source,
-    retarget_chosen_card_type_to_creature_type, AbilityCondition, AbilityCost, AbilityDefinition,
-    AbilityKind, AbilityTag, ActivationManaPaymentRestriction, ActivationRestriction,
-    AdditionalCost, CardPlayMode, CastFromZoneDriver, CastManaSpentMetric, CastTimingPermission,
-    CastingPermission, CastingRestriction, ChoiceType, ChosenSubtypeKind, ContinuousModification,
-    ControllerRef, CostReduction, CounterSourceRider, DamageRedirectTarget,
+    is_graveyard_exile_rider_subability, quantity_slot_filter_selects_players,
+    rebind_chosen_parity_to_source, retarget_chosen_card_type_to_creature_type, AbilityCondition,
+    AbilityCost, AbilityDefinition, AbilityKind, AbilityTag, ActivationManaPaymentRestriction,
+    ActivationRestriction, AdditionalCost, CardPlayMode, CastFromZoneDriver, CastManaSpentMetric,
+    CastTimingPermission, CastingPermission, CastingRestriction, ChoiceType, ChosenSubtypeKind,
+    ContinuousModification, ControllerRef, CostReduction, CounterSourceRider, DamageRedirectTarget,
     DelayedTriggerCondition, DelayedTriggerLifetime, Duration, Effect, EffectScope, FilterProp,
     GuardReading, LingeringCastBudget, ModalChoice, ParitySource, ParsedCondition,
     PermissionGrantee, PlayerFilter, QuantityExpr, QuantityRef, ReplacementDefinition,
@@ -12338,6 +12338,7 @@ fn parse_oracle_pipeline(
     // "the exiled card(s)" before the stage clone, so both trees carry the result.
     bind_linked_exile_returns(&mut parsed);
     let mut raw_lowered = capture_stages.then(|| parsed.clone());
+    keep_grants_without_stated_duration(&mut parsed, oracle_text, types);
     render_granting_self_descriptions(&mut parsed, card_name);
     demote_unbound_delayed_sweeps(&mut parsed);
     demote_unenforceable_replacement_lifetimes(&mut parsed);
@@ -12359,6 +12360,148 @@ fn parse_oracle_pipeline(
         .zip(raw_lowered)
         .map(|(document, raw)| (document, raw, normalized));
     (parsed, stages)
+}
+
+/// CR 611.2a: "If no duration is stated, it lasts until the end of the game." Gives
+/// `Duration::Permanent` to what an object gains or loses by an ability that states no duration
+/// ("They gain decayed", Gisa, Glorious Resurrector; "It gains indestructible", Fated Return).
+/// CR 400.7: it ends with the object (`zones::prune_object_bound_effects_on_exit`).
+///
+/// An ability with any duration in its text keeps the resolver's end-of-turn default
+/// (`effects/effect.rs`): there the parser may have lost the duration of just this grant ("target
+/// creature you control gains double strike until end of turn" in Rediscover the Way).
+fn keep_grants_without_stated_duration(
+    parsed: &mut ParsedAbilities,
+    oracle_text: &str,
+    types: &[String],
+) {
+    let card_states_none = !states_a_duration(oracle_text);
+    let states_none = |description: Option<&str>, has_modes: bool| {
+        // The description of a modal ability can be its header alone.
+        card_states_none || (!has_modes && description.is_some_and(|text| !states_a_duration(text)))
+    };
+    let is_spell = types
+        .iter()
+        .any(|card_type| card_type == "Instant" || card_type == "Sorcery");
+    for ability in &mut parsed.abilities {
+        // On a permanent card such a definition is a static ability that wasn't read as one.
+        if ability.kind == AbilityKind::Spell && !is_spell {
+            continue;
+        }
+        if states_none(
+            ability.description.as_deref(),
+            !ability.mode_abilities.is_empty(),
+        ) {
+            keep_grants_in_chain(ability, false);
+        }
+    }
+    for trigger in &mut parsed.triggers {
+        // A chapter's description is its number, not its text.
+        let text = trigger
+            .description
+            .as_deref()
+            .filter(|_| trigger.saga_chapter.is_none());
+        if let Some(execute) = trigger.execute.as_deref_mut() {
+            if states_none(text, !execute.mode_abilities.is_empty()) {
+                keep_grants_in_chain(execute, false);
+            }
+        }
+    }
+}
+
+/// Whether the text, reminder text aside, says how long something lasts.
+fn states_a_duration(text: &str) -> bool {
+    let lower = strip_reminder_text(text).to_lowercase();
+    scan_at_word_boundaries(&lower, |input| {
+        value(
+            (),
+            alt((
+                tag::<_, _, OracleError<'_>>("until "),
+                tag("as long as "),
+                tag("this turn"),
+                tag("this combat"),
+                tag("rest of the "),
+                tag("next turn"),
+                tag("untap step"),
+            )),
+        )
+        .parse(input)
+    })
+    .is_some()
+}
+
+/// `about_source`: an instruction before this one grants something to the source.
+fn keep_grants_in_chain(def: &mut AbilityDefinition, about_source: bool) {
+    let stated_on_node = def.duration.is_some();
+    match &mut *def.effect {
+        Effect::GenericEffect {
+            duration: duration @ None,
+            static_abilities,
+            target,
+            ..
+        } if !stated_on_node
+            && !target
+                .as_ref()
+                .is_some_and(quantity_slot_filter_selects_players)
+            && !static_abilities.is_empty()
+            && static_abilities.iter().all(|granted| {
+                granted
+                    .affected
+                    .as_ref()
+                    .is_some_and(names_objects_of_the_instruction)
+            }) =>
+        {
+            *duration = Some(Duration::Permanent);
+        }
+        Effect::CreateDelayedTrigger { effect, .. } => {
+            keep_grants_in_chain(effect, about_source);
+        }
+        _ => {}
+    }
+    // "It has ..." behind a created token is read as the source; the token's own text has no
+    // duration to give (CR 111.3). The same goes for an instruction that wasn't read (Daxos the
+    // Returned's token), unless the ability was about the source before (Monument to Perfection).
+    let it_is_something_else = match &*def.effect {
+        Effect::Token { .. } | Effect::CopyTokenOf { .. } => true,
+        Effect::Unimplemented { .. } => !about_source,
+        _ => false,
+    };
+    let about_source = about_source || grants_to_source(&def.effect);
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        if !(it_is_something_else && grants_to_source(&sub.effect)) {
+            keep_grants_in_chain(sub, about_source);
+        }
+    }
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        keep_grants_in_chain(otherwise, about_source);
+    }
+    for mode in &mut def.mode_abilities {
+        keep_grants_in_chain(mode, about_source);
+    }
+}
+
+fn grants_to_source(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GenericEffect { static_abilities, .. }
+            if static_abilities
+                .iter()
+                .any(|granted| granted.affected == Some(TargetFilter::SelfRef))
+    )
+}
+
+/// The source, or what this or an earlier instruction or the trigger event names. A described
+/// group ("creatures you control") is not among them.
+fn names_objects_of_the_instruction(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::SelfRef
+            | TargetFilter::ParentTarget
+            | TargetFilter::TriggeringSource
+            | TargetFilter::LastCreated
+            | TargetFilter::TrackedSet { .. }
+            | TargetFilter::TrackedSetFiltered { .. }
+    )
 }
 
 /// Parse once through the production pipeline while retaining report-only stage views.
