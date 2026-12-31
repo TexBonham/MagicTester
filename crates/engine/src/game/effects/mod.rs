@@ -25659,6 +25659,7 @@ fn optional_instruction_is_infeasible(
                 let mut bound_objects: Vec<_> = ability
                     .targets
                     .iter()
+                    .filter(|_| !cast_from_zone::picks_card_from_hand(ability))
                     .filter_map(|target| match target {
                         TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,

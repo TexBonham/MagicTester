@@ -439,6 +439,20 @@ fn compute_hand_pick_eligible(
         .collect()
 }
 
+/// CR 608.2c + CR 608.2d: "you may cast a spell with mana value X or less from your hand" picks its
+/// card while the ability resolves. An object that an earlier instruction of the same spell aimed
+/// at (the creature Electrodominance burns, the permanents Baral's Expertise returned, the spell
+/// Counterlash countered) is never that card, though the words may compare with it.
+pub(crate) fn picks_card_from_hand(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.effect,
+        Effect::CastFromZone { target, driver, .. }
+            if driver.is_during_resolution()
+                && target.extract_in_zone() == Some(Zone::Hand)
+                && !target.is_context_ref()
+    ) && ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
+}
+
 /// CR 608.2d: A player can't choose an impossible option. When an optional
 /// hand-pick `CastFromZone` ("you may cast a permanent spell … from your hand")
 /// has no eligible card, the cast can't happen, so the outer optional must be
@@ -457,10 +471,11 @@ pub(crate) fn hand_pick_eligible_is_empty(
     let Effect::CastFromZone { target, .. } = &ability.effect else {
         return None;
     };
-    if ability
-        .targets
-        .iter()
-        .any(|t| matches!(t, TargetRef::Object(_)))
+    if !picks_card_from_hand(ability)
+        && ability
+            .targets
+            .iter()
+            .any(|t| matches!(t, TargetRef::Object(_)))
     {
         return None;
     }
@@ -1004,6 +1019,7 @@ pub fn resolve(
         TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. } => {
             tracked_set_cast_candidates(state, ability, target_filter, window_bounds)
         }
+        _ if picks_card_from_hand(ability) => Vec::new(),
         // CR 400.7 + CR 603.7c: a delayed cast-from-zone whose pinned referent
         // became a new object casts nothing. This `_` arm is THE single read
         // through which a pinned referent flows into this resolver.
@@ -1044,7 +1060,7 @@ pub fn resolve(
     // including its `EffectKind::CastFromZone` literal, so both no-op paths emit
     // the same event.
     if (discarded.is_some() && target_ids.is_empty())
-        || ability.pinned_object_targets_all_stale(state)
+        || (!picks_card_from_hand(ability) && ability.pinned_object_targets_all_stale(state))
     {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::CastFromZone,
@@ -2684,6 +2700,20 @@ fn freeze_resolution_filter_prop(
         // stashed continuation no longer carries them.
         FilterProp::Owned { controller } => FilterProp::Owned {
             controller: freeze_resolution_controller_ref(state, ability, controller),
+        },
+        // CR 608.2h: "that shares a card type with it" (Counterlash) compares with the object
+        // that an earlier instruction aimed at.
+        FilterProp::SharesQuality {
+            quality,
+            reference: Some(reference),
+            relation,
+        } if matches!(*reference, TargetFilter::ParentTarget) => FilterProp::SharesQuality {
+            quality,
+            reference: Some(match ability.targets.first() {
+                Some(TargetRef::Object(id)) => Box::new(TargetFilter::SpecificObject { id: *id }),
+                Some(TargetRef::Player(_)) | None => reference,
+            }),
+            relation,
         },
         prop => prop,
     }

@@ -16533,6 +16533,21 @@ fn object_shares_quality_with_reference_filter(
             object_shares_quality_values(obj, quality, &values, &state.all_creature_types)
         });
     }
+    // CR 608.2h: one known object is compared with wherever it is now, on the stack too, or as it
+    // last was.
+    if let TargetFilter::SpecificObject { id } = reference_filter {
+        let values = match state.objects.get(id) {
+            Some(reference) => {
+                object_shared_quality_values(reference, quality, &state.all_creature_types)
+            }
+            None => state
+                .lki_cache
+                .get(id)
+                .map(|lki| lki_shared_quality_values(lki, quality, &state.all_creature_types))
+                .unwrap_or_default(),
+        };
+        return object_shares_quality_values(obj, quality, &values, &state.all_creature_types);
+    }
 
     let event_context_references =
         crate::game::targeting::resolve_event_context_targets(state, reference_filter, source.id);

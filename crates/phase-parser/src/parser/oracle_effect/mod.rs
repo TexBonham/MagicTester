@@ -43621,9 +43621,19 @@ fn apply_cast_target_suffixes(filter: &mut TargetFilter, rest: &str) {
         add_target_filter_properties(filter, &[FilterProp::InZone { zone }], None);
     }
 
-    if let Ok((after_take, _)) = take_until::<_, _, E>("with mana value ").parse(rest) {
+    // CR 202.3: "with mana value N or less", or a comparison with the object named before ("an
+    // instant or sorcery spell with equal or lesser mana value", Press the Enemy).
+    let bound = nom_primitives::scan_split_at_phrase(rest, |input| {
+        alt((
+            tag::<_, _, E>("with mana value "),
+            tag("with equal or lesser mana value"),
+            tag("with lesser mana value"),
+        ))
+        .parse(input)
+    });
+    if let Some((_, suffix)) = bound {
         if let Some((prop, _)) =
-            super::oracle_target::parse_mana_value_suffix(after_take, &mut ParseContext::default())
+            super::oracle_target::parse_mana_value_suffix(suffix, &mut ParseContext::default())
         {
             add_target_filter_properties(filter, &[prop], None);
         }
