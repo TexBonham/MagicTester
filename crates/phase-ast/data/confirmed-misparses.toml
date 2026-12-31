@@ -1202,7 +1202,6 @@ face = [
   { key = "outrider en-kor", class = "wrong_duration", clauses = ["{0}: The next 1 damage that would be dealt to this creature this turn is dealt to target creature you control instead."] },
   { key = "overblaze", class = "dropped_qualifier", clauses = ["Each time target permanent would deal damage to a permanent or player this turn, it deals double that damage to that permanent or player instead."] },
   { key = "overgrown pest", class = "dropped_qualifier", clauses = ["You may reveal a land or double-faced card from among them and put that card into your hand."] },
-  { key = "overlord of the hauntwoods", class = "wrong_object", clauses = ["Whenever this permanent enters or attacks, create a tapped colorless land token named Everywhere that is every basic land type."] },
   { key = "pact weapon", class = "dropped_qualifier", clauses = ["Whenever equipped creature attacks, draw a card and reveal it.", "The creature gets +X/+X until end of turn and you lose X life, where X is that card's mana value."] },
   { key = "pain for all", class = "wrong_object", clauses = ["When this Aura enters, enchanted creature deals damage equal to its power to any other target.", "Whenever enchanted creature is dealt damage, it deals that much damage to each opponent."] },
   { key = "paired tactician", class = "dropped_qualifier", clauses = ["Whenever this creature and at least one other Warrior attack, put a +1/+1 counter on this creature."] },
