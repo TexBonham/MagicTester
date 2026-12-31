@@ -19462,7 +19462,7 @@ fn effect_each_merfolk_creature_you_control_explores_uses_explore_all() {
 #[test]
 fn effect_manifest_dread() {
     let e = parse_effect("Manifest dread");
-    assert!(matches!(e, Effect::ManifestDread));
+    assert!(matches!(e, Effect::ManifestDread { .. }));
 }
 
 #[test]
@@ -90015,7 +90015,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }

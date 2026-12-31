@@ -620,7 +620,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::LoseAllPlayerCounters { .. }
         | Effect::MadnessCast { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Meld { .. }
         | Effect::MiracleCast { .. }
         | Effect::Monstrosity { .. }

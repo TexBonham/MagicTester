@@ -1478,7 +1478,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -22209,7 +22209,7 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             profile: None,
             enters_under,
         },
-        ImperativeFamilyAst::ManifestDread => Effect::ManifestDread,
+        ImperativeFamilyAst::ManifestDread => Effect::manifest_dread(),
         // CR 701.58a: Cloak the top card(s) of a library (face-down 2/2 + ward
         // {2}). The from-hand form (`from_zone: Some`) is intercepted upstream in
         // `lower_imperative_family_ast`; only the library-top source reaches here.

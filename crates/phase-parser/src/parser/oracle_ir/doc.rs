@@ -1493,7 +1493,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::ExchangeControl { .. } => {}
         Effect::ChangeTargets { .. } => {}
         Effect::Manifest { .. } => {}
-        Effect::ManifestDread => {}
+        Effect::ManifestDread { .. } => {}
         Effect::Cloak { .. } => {}
         Effect::TurnFaceUp { .. } => {}
         Effect::TurnFaceDown { .. } => {}

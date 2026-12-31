@@ -13290,7 +13290,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -18691,7 +18691,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -19004,7 +19004,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -30204,7 +30204,15 @@ pub enum Effect {
     },
     /// CR 701.62a: Manifest dread — look at top 2 cards of library, manifest one,
     /// put the rest into graveyard. Uses interactive WaitingFor::ManifestDreadChoice.
-    ManifestDread,
+    /// `target` is the player who does it, as in `Manifest`: `Controller`, or
+    /// `ParentTargetController` for "its controller manifests dread" (Unwanted Remake).
+    ManifestDread {
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "is_target_filter_controller"
+        )]
+        target: TargetFilter,
+    },
     /// CR 701.58a: Cloak — put card(s) onto the battlefield face down as a 2/2
     /// creature **with ward {2}**, turnable face up for its mana cost if it's a
     /// creature card. Distinct from `Manifest` (CR 701.40a): cloak grants ward
@@ -36143,6 +36151,13 @@ enum CreatedReferentPublisher {
 }
 
 impl Effect {
+    /// CR 701.62a: "Manifest dread", done by the ability's controller.
+    pub fn manifest_dread() -> Self {
+        Self::ManifestDread {
+            target: TargetFilter::Controller,
+        }
+    }
+
     /// CR 603.7a: an ambiguous object operand may name the creating instruction's set.
     pub fn create_delayed_trigger(
         condition: DelayedTriggerCondition,
@@ -36781,7 +36796,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -37038,7 +37053,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -37676,7 +37691,7 @@ impl Effect {
             // player-declared target.
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -38216,7 +38231,7 @@ impl Effect {
             | Effect::FreeCastFromZones { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -38392,7 +38407,7 @@ impl Effect {
             | Effect::PutOnTopOrBottom { .. }
             // CR 701.62a: manifest dread "Look at the top two cards of your
             // library", then manifests one and bins the other.
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             // CR 701.48a: learn — "If you do, draw a card".
             | Effect::Learn
             // Randomly picks card(s) FROM a library matching a filter; the library
@@ -39012,7 +39027,7 @@ impl Effect {
             // 2/2 permanent onto the battlefield; `ChainReferentIntent::Publishes`
             // makes it the chain's referent.
             Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             // Digital-only (no CR entry): conjure and the spellbook draft (which
             // conjures the drafted card) assign the referent to the card they
@@ -40001,7 +40016,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::Double { .. }
@@ -40357,7 +40372,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -40653,7 +40668,7 @@ impl Effect {
             | Effect::LoseTheGame { .. }
             | Effect::MadnessCast { .. }
             | Effect::Mana { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::MiracleCast { .. }
@@ -40932,7 +40947,7 @@ impl Effect {
             | Effect::LoseTheGame { .. }
             | Effect::MadnessCast { .. }
             | Effect::Mana { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::MiracleCast { .. }
@@ -41206,7 +41221,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Bolster { .. } => "Bolster",
         Effect::Adapt { .. } => "Adapt",
         Effect::Manifest { .. } => "Manifest",
-        Effect::ManifestDread => "ManifestDread",
+        Effect::ManifestDread { .. } => "ManifestDread",
         Effect::Cloak { .. } => "Cloak",
         Effect::TurnFaceUp { .. } => "TurnFaceUp",
         Effect::TurnFaceDown { .. } => "TurnFaceDown",
@@ -41773,7 +41788,7 @@ impl From<&Effect> for EffectKind {
             Effect::Bolster { .. } => EffectKind::Bolster,
             Effect::Adapt { .. } => EffectKind::Adapt,
             Effect::Manifest { .. } => EffectKind::Manifest,
-            Effect::ManifestDread => EffectKind::ManifestDread,
+            Effect::ManifestDread { .. } => EffectKind::ManifestDread,
             Effect::Cloak { .. } => EffectKind::Cloak,
             Effect::TurnFaceUp { .. } => EffectKind::TurnFaceUp,
             Effect::TurnFaceDown { .. } => EffectKind::TurnFaceDown,
@@ -62660,7 +62675,7 @@ mod created_referent_classification_tests {
             effect(
                 json!({ "type": "Manifest", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),
-            Effect::ManifestDread,
+            Effect::manifest_dread(),
             effect(
                 json!({ "type": "Cloak", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),

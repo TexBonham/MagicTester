@@ -11608,7 +11608,7 @@ mod tests {
             let top = scenario.add_spell_to_library_top(P0, "Top", false).id();
             let mut runner = scenario.build();
             if manifest_dread {
-                let ability = ResolvedAbility::new(Effect::ManifestDread, vec![], source, P0);
+                let ability = ResolvedAbility::new(Effect::manifest_dread(), vec![], source, P0);
                 let mut events = Vec::new();
                 crate::game::effects::manifest_dread::resolve(
                     runner.state_mut(),

@@ -199,7 +199,7 @@ fn contextual_classifications_unchanged() {
         Effect::NoOp,
         Effect::Cascade,
         Effect::TimeTravel,
-        Effect::ManifestDread,
+        Effect::manifest_dread(),
         Effect::Forage,
         Effect::Learn,
         Effect::Planeswalk,

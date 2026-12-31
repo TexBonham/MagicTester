@@ -460,7 +460,7 @@ mod tests {
             effect(
                 json!({ "type": "Manifest", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),
-            Effect::ManifestDread,
+            Effect::manifest_dread(),
             effect(
                 json!({ "type": "Cloak", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),

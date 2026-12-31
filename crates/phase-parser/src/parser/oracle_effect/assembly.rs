@@ -3212,7 +3212,7 @@ fn optional_decline_exile_origin(
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }

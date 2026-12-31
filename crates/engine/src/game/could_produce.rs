@@ -3137,7 +3137,7 @@ mod tests {
     /// Resolves the real manifest dread handler for P0, so its two looked-at
     /// cards sit in `revealed_cards` for P0 only while the choice is pending.
     fn pend_manifest_dread(runner: &mut GameRunner, source: ObjectId) {
-        let ability = ResolvedAbility::new(Effect::ManifestDread, vec![], source, P0);
+        let ability = ResolvedAbility::new(Effect::manifest_dread(), vec![], source, P0);
         let mut events = Vec::new();
         crate::game::effects::manifest_dread::resolve(runner.state_mut(), &ability, &mut events)
             .expect("manifest dread resolves");

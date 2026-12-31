@@ -38690,6 +38690,17 @@ fn lower_subject_predicate_ast_body(
                     return lower_subject_exile_objects(objects, &affected, &subject, ctx, &text);
                 }
             }
+            // CR 701.62a + CR 608.2c: "Its controller manifests dread" (Unwanted Remake).
+            if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest"), tag("manifests"))),
+                tag(" dread"),
+                opt(tag(".")),
+            ))
+            .parse(pred_lower.trim())
+            .is_ok()
+            {
+                return parsed_clause(Effect::ManifestDread { target: affected });
+            }
             // CR 701.40a + CR 608.2c: "<player> manifests the top [N] card(s) of
             // their library" — Reality Shift's "its controller manifests the top
             // card of their library" routes through this arm so the acting
@@ -50905,6 +50916,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // same player slot as `RevealTop`'s.
         | Effect::RevealUntil { player: target, .. }
         | Effect::Manifest { target, .. }
+        | Effect::ManifestDread { target }
         // CR 701.60a: Suspect acts on a target permanent; expose its filter so
         // anaphor rewrites (e.g. self-targeting "Otherwise, suspect it") reach it.
         | Effect::Suspect { target, .. }
@@ -52326,7 +52338,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::ExtraTurn { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }

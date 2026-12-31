@@ -1446,7 +1446,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }

@@ -938,7 +938,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -5584,7 +5584,7 @@ impl ResolvedAbility {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }

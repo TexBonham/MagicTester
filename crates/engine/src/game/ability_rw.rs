@@ -3897,6 +3897,7 @@ fn legacy_effect(x: &Effect) -> bool {
             enters_under,
             ..
         } => legacy_target_filter(target) || legacy_quantity_expr(count) || ocr(enters_under),
+        Effect::ManifestDread { target } => legacy_target_filter(target),
         Effect::RevealUntil {
             player,
             filter,
@@ -4160,7 +4161,6 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Ripple { .. }
         | Effect::MiracleCast { .. }
         | Effect::MadnessCast { .. }
-        | Effect::ManifestDread
         | Effect::Choose { .. }
         | Effect::ApplyPostReplacementDamage { .. }
         | Effect::ResumeDamageBatch { .. }
@@ -6352,7 +6352,7 @@ fn rw_effect(
             }
             (p, None)
         }
-        Effect::ManifestDread => {
+        Effect::ManifestDread { .. } => {
             let mut p = ext_write(StateKind::SetMembership);
             p.writes_external.set(StateKind::HandLibrary);
             p.writes_membership_external_census.merge(Census::Any);

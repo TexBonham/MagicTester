@@ -8552,7 +8552,7 @@ fn settle_entries_before_repeat_occurrence(
         Effect::Populate
             | Effect::Investigate
             | Effect::Incubate { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Manifest { .. }
             | Effect::Cloak { .. }
             | Effect::Amass { .. }
@@ -8583,7 +8583,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Incubate { .. }
         | Effect::Populate
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. } => true,
         Effect::ChangeZone { destination, .. }
         | Effect::ChangeZoneAll { destination, .. }
@@ -9464,7 +9464,7 @@ impl MovedObjectsSource {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -9954,7 +9954,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -10358,7 +10358,7 @@ fn node_with_entry_modifications(
         | Effect::MadnessCast { .. }
         | Effect::Mana { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Meld { .. }
         | Effect::Mill { .. }
         | Effect::MiracleCast { .. }
@@ -13031,7 +13031,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -14271,6 +14271,7 @@ fn effect_fields_read_filter_population(
                 || object_source.as_ref().is_some_and(has_filter)
                 || profile.as_ref().is_some_and(has_face_down)
         }
+        Effect::ManifestDread { target } => has_filter(target),
         Effect::Cloak {
             target,
             object_source,
@@ -14360,7 +14361,6 @@ fn effect_fields_read_filter_population(
         | Effect::MiracleCast { .. }
         | Effect::MadnessCast { .. }
         | Effect::GiftDelivery { .. }
-        | Effect::ManifestDread
         | Effect::RuntimeHandled { .. }
         | Effect::Incubate { .. }
         | Effect::EmpowerJace { .. }
@@ -19421,7 +19421,7 @@ fn resolve_legacy_effect(
         Effect::Adapt { .. } => adapt::resolve(state, ability, events),
         Effect::Bolster { .. } => bolster::resolve(state, ability, events),
         Effect::Manifest { .. } => manifest::resolve(state, ability, events),
-        Effect::ManifestDread => manifest_dread::resolve(state, ability, events),
+        Effect::ManifestDread { .. } => manifest_dread::resolve(state, ability, events),
         Effect::Cloak { .. } => cloak::resolve(state, ability, events),
         Effect::TurnFaceUp { .. } => turn_face_up::resolve(state, ability, events),
         Effect::TurnFaceDown { .. } => turn_face_down::resolve(state, ability, events),

@@ -17046,7 +17046,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ExchangeControl { .. }
                 | Effect::ChangeTargets { .. }
                 | Effect::Manifest { .. }
-                | Effect::ManifestDread
+                | Effect::ManifestDread { .. }
                 | Effect::Cloak { .. }
                 | Effect::TurnFaceUp { .. }
                 | Effect::TurnFaceDown { .. }
