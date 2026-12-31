@@ -19780,7 +19780,8 @@ fn trigger_you_surveil() {
 fn trigger_you_investigate() {
     // Erdwal Illuminator (SOI): "Whenever you investigate for the first time
     // each turn, investigate an additional time." The "for the first time
-    // each turn" qualifier becomes OncePerTurn; the trigger itself must be
+    // each turn" qualifier asks the turn's record, and OncePerTurn takes care of two
+    // investigations at once; the trigger itself must be
     // Investigated (not the inert Unknown that never fires).
     let def = parse_trigger_line(
         "Whenever you investigate for the first time each turn, investigate an additional time.",
@@ -19788,6 +19789,7 @@ fn trigger_you_investigate() {
     );
     assert_eq!(def.mode, TriggerMode::Investigated);
     assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(def.event_occurrence, Some(EventOccurrence::FirstEachTurn));
     assert_eq!(
         def.constraint,
         Some(TriggerConstraint::OncePerTurn {

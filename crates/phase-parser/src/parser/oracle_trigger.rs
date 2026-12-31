@@ -6115,6 +6115,12 @@ fn lower_first_time_event(
             attach_event_window(def, Some(TriggerCondition::FirstTimeObjectTappedThisTurn));
         }
         _ if limit != FirstTimeLimit::Turn => return Err(()),
+        // The turn's record of these tells whether it happened before. The firing count that
+        // `lowered_trigger_constraint` adds takes care of two events at once ("investigate
+        // twice"), and is all there is for the other events.
+        _ if first_occurrence_is_on_record(def) => {
+            def.event_occurrence = Some(EventOccurrence::FirstEachTurn);
+        }
         _ => return Ok(()),
     }
     if limit == FirstTimeLimit::OwnTurn {
@@ -6126,6 +6132,19 @@ fn lower_first_time_event(
         }
     }
     Ok(())
+}
+
+/// Events with an own record of the turn, as far as it answers what the trigger asks: counters
+/// put on the source, any cards discarded, surveils, investigations, any tokens created.
+fn first_occurrence_is_on_record(def: &TriggerDefinition) -> bool {
+    match def.mode {
+        TriggerMode::CounterAdded => def.valid_card == Some(TargetFilter::SelfRef),
+        TriggerMode::Discarded | TriggerMode::DiscardedAll | TriggerMode::TokenCreated => {
+            def.valid_card.is_none()
+        }
+        TriggerMode::Surveil | TriggerMode::Investigated => true,
+        _ => false,
+    }
 }
 
 /// CR 603.2: the one constraint a definition can hold, and the turn window that
@@ -6141,7 +6160,8 @@ fn lowered_trigger_constraint(
     def: &TriggerDefinition,
 ) -> Result<(Option<TriggerConstraint>, Option<TriggerCondition>), ()> {
     let first_time_limit = if attack_declaration_ordinal(modifiers, &def.mode).is_some()
-        || def.event_occurrence == Some(EventOccurrence::FirstEachTurn)
+        || (def.event_occurrence == Some(EventOccurrence::FirstEachTurn)
+            && !first_occurrence_is_on_record(def))
     {
         None
     } else {

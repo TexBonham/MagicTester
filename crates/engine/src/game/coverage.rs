@@ -5446,7 +5446,8 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
     if trig.event_occurrence == Some(EventOccurrence::FirstEachTurn) {
         let label = match trig.mode {
             TriggerMode::LifeGained | TriggerMode::LifeLost => "life change occurrence",
-            _ => "zone change occurrence",
+            TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll => "zone change occurrence",
+            _ => "occurrence",
         };
         d.push((label.into(), "first each turn".into()));
     }

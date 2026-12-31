@@ -5410,7 +5410,7 @@ fn collect_matching_triggers_inner(
                 ..
             } in firing_groups
             {
-                if super::trigger_matchers::prior_graveyard_arrival(
+                if super::trigger_matchers::prior_occurrence_this_turn(
                     state,
                     trig_def,
                     &match_context,
@@ -9565,7 +9565,7 @@ fn collect_latched_batched_zone_triggers(
         };
         let trigger_events: Vec<GameEvent> =
             admitted.iter().map(|(_, event)| event.clone()).collect();
-        if super::trigger_matchers::prior_graveyard_arrival(
+        if super::trigger_matchers::prior_occurrence_this_turn(
             state,
             &latched.definition,
             source_context,
