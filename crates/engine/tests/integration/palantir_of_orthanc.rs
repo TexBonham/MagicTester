@@ -1,14 +1,15 @@
 //! Palantir of Orthanc — CR 608.2c tracked mill set, CR 119.3 life loss, and
 //! the opponent-controlled optional draw branch.
 
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::{ObjectId, TrackedSetId};
-use engine::types::mana::ManaCost;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -22,6 +23,7 @@ fn setup(
     scenario.at_phase(Phase::PostCombatMain);
     let palantir = scenario
         .add_artifact_from_oracle(P0, "Palantir of Orthanc", PALANTIR)
+        .with_mana_cost(ManaCost::generic(3))
         .id();
     scenario.with_counter(
         palantir,
@@ -119,6 +121,43 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
     assert_eq!(runner.life(P1), life_before - 8);
     assert_eq!(runner.life(P0), controller_life_before);
     assert_eq!(hand_count(&runner), hand_before);
+}
+
+/// "Put two +1/+1 counters on Molly Hayes. Exile the top card of your library. … you may play that
+/// card": that card, not the creature with the counters.
+#[test]
+fn only_the_exiled_card_may_be_played() {
+    const MOLLY_HAYES: &str = "Power-up — {5}{R}: Put two +1/+1 counters on Molly Hayes. Exile the top card of your library. Until the end of your next turn, you may play that card.";
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let molly = scenario
+        .add_creature_from_oracle(P0, "Molly Hayes, Runaway", 3, 3, MOLLY_HAYES)
+        .id();
+    let top = scenario
+        .add_spell_to_library_top(P0, "Lightning Strike", false)
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]); 6],
+    );
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: molly,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .unwrap();
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    assert_eq!(state.objects[&top].zone, Zone::Exile);
+    assert!(!state.objects[&top].casting_permissions.is_empty());
+    let creature = &state.objects[&molly];
+    assert_eq!(
+        creature.counters(Reader::Outside)[&CounterType::Plus1Plus1],
+        2
+    );
+    assert!(creature.casting_permissions.is_empty());
 }
 
 #[test]

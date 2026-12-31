@@ -403,8 +403,8 @@ fn jett_reno_leaving_after_a_pump_resolves_to_one_outcome() {
 /// announcing modes (CR 707.12 + CR 601.2b). Captain Benjamin Sisko's activated
 /// ability and The Caretaker's resolution cast miss the prototype option
 /// (CR 719.3a + CR 702.160a). Jett Reno, Problem Solver reads trigger-time
-/// power instead of last-known power after she leaves (CR 608.2h). Palantír
-/// of Orthanc (`wrong_object`) is the reach-guard marked face and Grizzly Bears
+/// power instead of last-known power after she leaves (CR 608.2h). Shakedown
+/// Heavy (`wrong_object`) is the reach-guard marked face and Grizzly Bears
 /// the unmarked control.
 #[test]
 fn all_nine_dilemma_class_cards_report_a_gap() {
@@ -417,7 +417,7 @@ fn all_nine_dilemma_class_cards_report_a_gap() {
     };
 
     assert_eq!(
-        gaps_of("Palantír of Orthanc"),
+        gaps_of("Shakedown Heavy"),
         vec!["Misparse:wrong_object".to_string()],
         "reach-guard: a marked face reports its typed gap"
     );

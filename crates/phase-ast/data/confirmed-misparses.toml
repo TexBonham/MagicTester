@@ -1200,7 +1200,6 @@ face = [
   { key = "pact weapon", class = "dropped_qualifier", clauses = ["Whenever equipped creature attacks, draw a card and reveal it.", "The creature gets +X/+X until end of turn and you lose X life, where X is that card's mana value."] },
   { key = "pain for all", class = "wrong_object", clauses = ["When this Aura enters, enchanted creature deals damage equal to its power to any other target.", "Whenever enchanted creature is dealt damage, it deals that much damage to each opponent."] },
   { key = "paired tactician", class = "dropped_qualifier", clauses = ["Whenever this creature and at least one other Warrior attack, put a +1/+1 counter on this creature."] },
-  { key = "palantír of orthanc", class = "wrong_object", clauses = ["that player loses life equal to the total mana value of those cards."] },
   { key = "paliano vanguard", class = "dropped_qualifier", clauses = ["Draft this card face up.", "As you draft a creature card, you may reveal it, note its creature types, then turn this card face down.", "Other creatures you control of a type you noted for cards named Paliano Vanguard get +1/+1."] },
   { key = "panther pounce", class = "target_wrong", clauses = ["Target player investigates."] },
   { key = "paradox surveyor", class = "target_wrong", clauses = ["You may reveal a land card or a card with {X} in its mana cost from among them and put it into your hand."] },

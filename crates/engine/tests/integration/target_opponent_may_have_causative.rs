@@ -702,8 +702,7 @@ fn influence(runner: &GameRunner, palantir: ObjectId) -> u32 {
 /// influence counters on Palantír of Orthanc" is 2 when the mill resolves,
 /// and P0's library top is a mana-value-2 card under a mana-value-5 card.
 /// The decline branch mills exactly those two, so the printed loss is
-/// 2 + 5 = 7; the engine also counts Palantír of Orthanc's own {3} and loses
-/// 10 (the census row's defect, pinned by the rows that use this board).
+/// 2 + 5 = 7: Palantír of Orthanc's own {3} is not among those cards.
 fn palantir_two_counters_board(db: &CardDatabase, leylines: &[PlayerId]) -> (GameRunner, ObjectId) {
     let mut scenario = three_players();
     scenario.at_phase(Phase::PostCombatMain);
@@ -723,10 +722,7 @@ fn palantir_two_counters_board(db: &CardDatabase, leylines: &[PlayerId]) -> (Gam
 /// mills X = 1 (the influence counter the trigger just put) and P2 (only P2)
 /// loses life equal to the total mana value of those cards (CR 202.3): the
 /// milled card is "Palantír Library Top" with mana value 3, so the printed loss
-/// is 3 — Palantír of Orthanc's own {3} is not among the milled cards. The
-/// engine's tracked set also counts the source object and currently loses 6;
-/// the row asserts only the supported floor (>= 3), not that observed amount,
-/// so fixing the aggregate does not break it.
+/// is 3 — Palantír of Orthanc's own {3} is not among the milled cards.
 #[test]
 fn palantir_decline_only_the_target_loses_life() {
     let Some(db) = shared_card_db() else {
@@ -758,17 +754,15 @@ fn palantir_decline_only_the_target_loses_life() {
         "the milled card is the mana-value-3 library top: {record:?}"
     );
     // CR 202.3: the printed loss is the TOTAL MANA VALUE OF THE MILLED CARDS, 3.
-    // The engine also counts Palantír of Orthanc itself ({3}, the recipient of
-    // its own influence counter) in "those cards" and takes 6: the defect the
-    // `palantír of orthanc` census row records. This row asserts only the
-    // supported floor (the opponent loses at least the milled total; nobody
-    // else loses life) so fixing the aggregate does not break it.
+    // Palantír of Orthanc itself ({3}, the recipient of its own influence
+    // counter) is not one of "those cards".
     let after = lives(&runner);
     assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
     assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert!(
-        before[2] - after[2] >= 3,
-        "P2 loses at least the milled card's mana value 3 (printed text: exactly 3): {after:?}"
+    assert_eq!(
+        before[2] - after[2],
+        3,
+        "P2 loses the milled card's mana value: {after:?}"
     );
 }
 
@@ -811,8 +805,7 @@ fn palantir_no_legal_target_removes_the_whole_ability() {
 /// L-Pal paired positive, X = 2: with only P1 hexproof, P2 is the sole legal
 /// target and is chosen without a prompt; P2 declines, P0 mills the
 /// mana-value-2 and mana-value-5 cards, and P2 loses their total mana value
-/// 2 + 5 = 7 (CR 202.3). The engine's tracked set also counts Palantír of
-/// Orthanc's own {3} (the census row's defect), so only the floor is asserted.
+/// 2 + 5 = 7 (CR 202.3).
 #[test]
 fn palantir_sole_legal_target_is_chosen_without_prompt() {
     let Some(db) = shared_card_db() else {
@@ -831,10 +824,7 @@ fn palantir_sole_legal_target_is_chosen_without_prompt() {
     let after = lives(&runner);
     assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
     assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert!(
-        before[2] - after[2] >= 7,
-        "P2 loses at least 2 + 5 (printed text: exactly 7): {after:?}"
-    );
+    assert_eq!(before[2] - after[2], 7, "P2 loses 2 + 5: {after:?}");
 }
 
 // ── Terrapact Intimidator ──────────────────────────────────────────────────
@@ -2384,9 +2374,7 @@ fn minn_illusion_death_puts_only_from_the_controllers_hand() {
 
 /// Registry hygiene — the census rows of this class end as the runtime rows
 /// above leave them. Shakedown Heavy keeps its `wrong_object` row (its accept
-/// branch still binds "untap this creature" to the draw's parent target),
-/// and Palantír of Orthanc is marked `wrong_object` (its "total mana value of
-/// those cards" also counts the card itself, see the Palantír rows). Each
+/// branch still binds "untap this creature" to the draw's parent target). Each
 /// committed row must agree with the regenerated integration fixture's face,
 /// and coverage must report the matching misparse gap, so a row deleted or a
 /// fixture left stale is caught. The unmarked members of the class
@@ -2409,11 +2397,6 @@ fn the_census_rows_of_the_class_agree_with_the_regenerated_fixture() {
         (
             "shakedown heavy",
             "Shakedown Heavy",
-            MisparseClass::WrongObject,
-        ),
-        (
-            "palantír of orthanc",
-            "Palantír of Orthanc",
             MisparseClass::WrongObject,
         ),
         (
@@ -2463,6 +2446,7 @@ fn the_census_rows_of_the_class_agree_with_the_regenerated_fixture() {
         "Bane, Lord of Darkness",
         "Braids's Frightful Return",
         "Combustible Gearhulk",
+        "Palantír of Orthanc",
         "Terrapact Intimidator",
         "Risk Factor",
     ] {

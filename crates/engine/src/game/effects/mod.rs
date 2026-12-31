@@ -20189,6 +20189,33 @@ fn node_or_later_is_publisher_position(node: &ResolvedAbility) -> bool {
             .any(|(_, child)| node_or_later_is_publisher_position(child))
 }
 
+/// CR 608.2c: does a later instruction of this chain take cards from a library before the text
+/// that names a set? "Those cards" are then the cards of that instruction, not the objects that
+/// got counters before it ("put an influence counter on ~ …, you mill X cards, … the total mana
+/// value of those cards"). Counters placed one after another stay one set.
+fn later_node_takes_library_cards(ability: &ResolvedAbility) -> bool {
+    ability.child_links().any(|(edge, child)| {
+        !matches!(edge, crate::types::game_state::ChainStep::ElseAbility)
+            && !crosses_modal_boundary(child)
+            && ((takes_library_cards(&child.effect) && next_sub_needs_tracked_set(child))
+                || later_node_takes_library_cards(child))
+    })
+}
+
+fn takes_library_cards(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Mill { .. }
+            | Effect::ExileTop { .. }
+            | Effect::ExileFromTopUntil { .. }
+            | Effect::Dig { .. }
+            | Effect::RevealTop { .. }
+            | Effect::RevealUntil { .. }
+            | Effect::SearchLibrary { .. }
+            | Effect::Seek { .. }
+    )
+}
+
 /// CR 608.2c + CR 611.2c + CR 701.26a/b: an instruction that only taps, untaps or
 /// changes the power/toughness of the chain's published set moves nothing and
 /// introduces no new population: a later "those creatures"/"they" still names
@@ -21551,7 +21578,11 @@ fn affected_objects_from_events(
         | Effect::PutCounterAll { .. }
         | Effect::MultiplyCounter { .. }
         | Effect::ReproduceEventCounters { .. }
-        | Effect::MoveCounters { .. } => events.iter().filter_map(counter_recipient).collect(),
+        | Effect::MoveCounters { .. }
+            if !later_node_takes_library_cards(ability) =>
+        {
+            events.iter().filter_map(counter_recipient).collect()
+        }
         // CR 701.26a/b + CR 608.2c: tap/untap publishes the affected set for
         // downstream continuations that bind to "those creatures" / "they".
         // Single-target tap/untap feeds "each of those <type>" riders (Urge to
