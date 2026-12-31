@@ -40,6 +40,7 @@ struct Cards<'a> {
     hand: &'a [&'a str],
     their_field: &'a [&'a str],
     their_hand: &'a [&'a str],
+    graveyard: &'a [&'a str],
 }
 
 const NOTHING: Cards<'static> = Cards {
@@ -47,6 +48,7 @@ const NOTHING: Cards<'static> = Cards {
     hand: &[],
     their_field: &[],
     their_hand: &[],
+    graveyard: &[],
 };
 
 fn table(db: &CardDatabase, life: i32, cards: Cards) -> Table {
@@ -70,6 +72,7 @@ fn table_at(phase: Phase, db: &CardDatabase, life: i32, cards: Cards) -> Table {
     let hand = put(P0, cards.hand, Zone::Hand);
     put(P1, cards.their_field, Zone::Battlefield);
     let their_hand = put(P1, cards.their_hand, Zone::Hand);
+    put(P0, cards.graveyard, Zone::Graveyard);
     Table {
         runner: scenario.build(),
         field,
@@ -552,6 +555,55 @@ fn a_question_names_the_answer_that_takes_the_last_life() {
         );
         table.pay(yes, 0);
         assert_eq!(table.life(), 1, "{name}, paid with life to spare");
+    }
+}
+
+/// Underworld Breach: "The escape cost is equal to the card's mana cost plus exile three other
+/// cards from your graveyard." The life for a pip of such a spell is paid after its mana, and
+/// the payment picks sources that leave it.
+#[test]
+fn a_pip_of_an_escaped_spell_counts_what_its_mana_leaves() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    // Phyrexian Metamorph, {3}{U/P}: the life, what makes {3}, whether the answer is named, the
+    // life left.
+    let rows: [(i32, &[&str], bool, i32); 4] = [
+        (2, &["Wastes", "Wastes", "Wastes"], true, 0),
+        (3, &["Wastes", "Wastes", "Wastes"], false, 1),
+        // "{T}: Add {C}{C}. This land deals 2 damage to you."
+        (4, &["Wastes", "Ancient Tomb"], true, 0),
+        (4, &["Wastes", "Ancient Tomb", "Black Lotus"], false, 2),
+    ];
+    for (life, sources, named, left) in rows {
+        let field = [&["Underworld Breach"], sources].concat();
+        let mut table = table(
+            db,
+            life,
+            Cards {
+                field: &field,
+                graveyard: &["Phyrexian Metamorph", "Island", "Island", "Island"],
+                ..NOTHING
+            },
+        );
+        let row = format!("{sources:?} at {life} life");
+        let cast = legal_actions(table.state())
+            .into_iter()
+            .find(|action| matches!(action, GameAction::CastSpell { .. }))
+            .unwrap_or_else(|| panic!("{row}: Phyrexian Metamorph escapes"));
+        table.act(cast);
+        let yes = GameAction::SubmitPhyrexianChoices {
+            choices: vec![ShardChoice::PayLife],
+        };
+        let said: Vec<Value> = named.then(|| wire(&yes)).into_iter().collect();
+        assert_eq!(warned(table.state()), said, "{row}");
+        table.act(yes);
+        let WaitingFor::PayCost { choices, count, .. } = &table.state().waiting_for else {
+            panic!("{row}: {:?}", table.state().waiting_for);
+        };
+        let cards = choices[choices.len() - count..].to_vec();
+        table.act(GameAction::SelectCards { cards });
+        assert_eq!(table.life(), left, "{row}");
     }
 }
 
