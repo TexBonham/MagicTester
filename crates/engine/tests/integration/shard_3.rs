@@ -59,6 +59,7 @@ mod defending_player_graveyard_target;
 mod defending_player_retired_planeswalker_relation;
 mod deferred_spell_tap_cost;
 mod deferred_target_cost_determination;
+mod defined_x_activation_is_offered;
 mod delayed_declare_attackers_return;
 mod delayed_departure_lookback;
 mod delayed_leaves_hidden_zone;

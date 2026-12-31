@@ -40535,7 +40535,7 @@ fn activation_verdict_inner(
         // collection sees `multi_target`, `target_choice_timing`, `player_scope`,
         // and the rest of the ability surface that affects legality. Mirrors the
         // spell-cast path fix from issue #310.
-        let resolved =
+        let mut resolved =
             build_activation_with_defined_x(state, &ability_def, source_id, player, defined_x);
 
         // CR 613.1: an object's characteristics are determined by starting with
@@ -40556,6 +40556,10 @@ fn activation_verdict_inner(
         } else {
             state
         };
+        // CR 601.2b + CR 602.2b: "where X is ... as you activate this ability" is known
+        // before targets are chosen, and their number can depend on it (Lukka, Bound to
+        // Ruin).
+        super::ability_utils::publish_announced_x(simulated, &mut resolved, player, source_id);
 
         if let Some(has_target) = simple_legal_target_assignment_exists_for_ability(
             simulated,
