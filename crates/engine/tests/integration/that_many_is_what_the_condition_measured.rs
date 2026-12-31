@@ -107,7 +107,7 @@ fn imminent_doom(answered: bool) -> GameRunner {
         .unwrap()
         .counters_mut(Reader::Outside)
         .insert(doom_counter.clone(), 3);
-    drop(runner.cast(spells[0]).commit());
+    drop(runner.cast(spells[0]).target_players(&[P1]).commit());
     if answered {
         run_until(&mut runner, |runner| {
             runner.state().stack.len() == 2
@@ -116,7 +116,7 @@ fn imminent_doom(answered: bool) -> GameRunner {
                     WaitingFor::Priority { player: P0 }
                 )
         });
-        drop(runner.cast(spells[1]).commit());
+        drop(runner.cast(spells[1]).target_players(&[P1]).commit());
     }
     run_until(&mut runner, settled);
     let counters = runner.state().objects[&doom].counters(Reader::Outside);

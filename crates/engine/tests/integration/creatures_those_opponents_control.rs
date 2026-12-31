@@ -2,11 +2,14 @@
 //! control": the creatures of all chosen players together.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::card_type::CoreType;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+
+use crate::support::deck_play::{cast, Answers};
 
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
@@ -33,6 +36,14 @@ fn table(name: &str, text: &str, cost: ManaCost, mana: &[ManaType]) -> (GameRunn
         .collect();
     scenario.with_mana_pool(P0, pool);
     (scenario.build(), spell)
+}
+
+fn cast_at(runner: &mut GameRunner, spell: ObjectId, players: &[PlayerId]) {
+    let mut answers = Answers {
+        targets: players.iter().copied().map(TargetRef::Player).collect(),
+        ..Answers::default()
+    };
+    cast(runner, spell, &mut answers);
 }
 
 fn mine(runner: &GameRunner, name: &str) -> usize {
@@ -63,7 +74,7 @@ fn coppercoats_counts_the_creatures_of_both_chosen_opponents() {
             cost(),
             &vec![ManaType::White; mana],
         );
-        runner.cast(spell).target_players(&targets).resolve();
+        cast_at(&mut runner, spell, &targets);
         assert_eq!(
             mine(&runner, "Human Soldier"),
             soldiers,
@@ -89,7 +100,7 @@ fn officious_interrogation_investigates_for_the_creatures_of_all_chosen_players(
             ManaType::Blue,
         ],
     );
-    runner.cast(spell).target_players(&[P0, P2]).resolve();
+    cast_at(&mut runner, spell, &[P0, P2]);
     assert_eq!(mine(&runner, "Clue"), 4);
     let state = runner.state();
     assert!(state

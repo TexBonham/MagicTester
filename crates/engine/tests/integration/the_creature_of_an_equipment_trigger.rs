@@ -14,17 +14,19 @@ use engine::types::zones::Zone;
 const PACT_WEAPON: &str = "As long as this Equipment is attached to a creature, you don't lose the game for having 0 or less life.\nWhenever equipped creature attacks, draw a card and reveal it. The creature gets +X/+X until end of turn and you lose X life, where X is that card's mana value.\nEquip—Discard a card.";
 const SLAB_HAMMER: &str = "Whenever equipped creature attacks, you may return a land you control to its owner's hand. If you do, the creature gets +2/+2 until end of turn.\nEquip {2}";
 
-/// P0's first turn with a 1/1 that carries the Equipment; P0 owns a land, and the top card of
-/// their library has mana value 4.
+/// P0's first turn with a 1/1 that carries the Equipment; P0 owns a land, and the top cards of
+/// their library have mana value 4.
 fn attack(name: &str, text: &str) -> (GameRunner, ObjectId, ObjectId) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     for player in [P0, P1] {
         scenario.with_library_top(player, &["Plains"; 4]);
     }
-    scenario
-        .add_creature_to_library_top(P0, "Hill Giant", 3, 3)
-        .with_mana_cost(ManaCost::generic(4));
+    for _ in 0..2 {
+        scenario
+            .add_creature_to_library_top(P0, "Hill Giant", 3, 3)
+            .with_mana_cost(ManaCost::generic(4));
+    }
     let cadet = scenario.add_creature(P0, "Eager Cadet", 1, 1).id();
     let other = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
     scenario.add_basic_land(P0, ManaColor::Red);

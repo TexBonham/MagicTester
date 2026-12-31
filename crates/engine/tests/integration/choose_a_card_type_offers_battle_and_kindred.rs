@@ -14,6 +14,7 @@ use engine::types::zones::Zone;
 
 const EMISSARY: &str = "Flying\nAs this creature enters, choose a card type.\nYou and creatures you control have protection from the chosen card type.";
 const STENN: &str = "As Stenn enters, choose a card type other than creature or land.\nSpells you cast of the chosen type cost {1} less to cast.\n{1}{W}{U}: Exile Stenn. Return it to the battlefield under its owner's control at the beginning of the next end step.";
+const ARACHNE: &str = "Web-slinging {W} (You may cast this spell for {W} if you also return a tapped creature you control to its owner's hand.)\nAs Arachne enters, look at an opponent's hand, then choose a card type other than creature.\nSpells of the chosen type cost {1} more to cast.";
 const KARSUS: &str = "(As a Siege enters, choose an opponent to protect it. You and others can attack it. When it's defeated, exile it, then cast it transformed.)\nWhen this Siege enters, it deals 3 damage to each creature and each planeswalker.";
 const NAMELESS_INVERSION: &str = "Changeling (This card is every creature type.)\nTarget creature gets +3/-3 and loses all creature types until end of turn.";
 
@@ -152,4 +153,56 @@ fn stenn_makes_kindred_spells_cheaper() {
         }
     );
     assert_eq!(display(murder), cost, "no kindred spell");
+}
+
+/// The opponent's hand is seen before the card type is chosen, and lands are among them.
+#[test]
+fn arachne_looks_at_a_hand_and_makes_battles_dearer() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let arachne = scenario
+        .add_creature_to_hand_from_oracle(P0, "Arachne, Psionic Weaver", 3, 3, ARACHNE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let karsus = scenario
+        .add_siege_to_hand_from_oracle(P1, "Invasion of Karsus", KARSUS)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let bear = scenario
+        .add_creature_to_hand(P1, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = scenario.build();
+    let mut options = offered(&mut runner, arachne);
+    if !options.contains(&"Battle".to_string()) {
+        // The opponent whose hand it is.
+        let opponent = options[0].clone();
+        choose(&mut runner, &opponent);
+        let WaitingFor::NamedChoice { options: types, .. } = &runner.state().waiting_for else {
+            panic!("no card type: {:?}", runner.state().waiting_for);
+        };
+        options = types.clone();
+    }
+    let state = runner.state();
+    assert_eq!(state.private_look_player, Some(P0));
+    for card in [karsus, bear] {
+        assert!(state.private_look_ids.contains(&card));
+    }
+    assert_eq!(
+        options,
+        [
+            "Artifact",
+            "Battle",
+            "Enchantment",
+            "Instant",
+            "Kindred",
+            "Land",
+            "Planeswalker",
+            "Sorcery"
+        ]
+    );
+    choose(&mut runner, "Battle");
+    let display = |id| display_spell_cost(runner.state(), P1, id).unwrap();
+    assert_eq!(display(karsus), ManaCost::generic(5));
+    assert_eq!(display(bear), ManaCost::generic(2), "no battle");
 }

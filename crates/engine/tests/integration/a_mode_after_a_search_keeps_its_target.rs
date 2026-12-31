@@ -162,6 +162,10 @@ fn obscura_confluence_returns_a_card_for_each_player() {
         runner.state().objects[&giant].power(Reader::Outside),
         Some(1)
     );
-    assert_eq!(zone(&runner, mine), Zone::Hand);
-    assert_eq!(zone(&runner, theirs), Zone::Hand);
+    assert_eq!(
+        [mine, theirs].map(|id| zone(&runner, id)),
+        [Zone::Hand; 2],
+        "asked: {:?}",
+        answers.asked
+    );
 }

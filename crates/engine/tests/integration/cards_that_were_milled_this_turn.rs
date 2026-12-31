@@ -31,7 +31,7 @@ fn board(name: &str, text: &str, land: bool) -> Board {
     scenario.at_phase(Phase::PreCombatMain);
     let source = scenario.add_creature_from_oracle(P0, name, 1, 4, text).id();
     scenario.with_library_top(P0, &["Island"; 3]);
-    let mut card = |scenario: &mut GameScenario, zone| {
+    let card = |scenario: &mut GameScenario, zone| {
         let mut card = match zone {
             Zone::Library => scenario.add_creature_to_library_top(P1, "Forest Bear", 2, 2),
             Zone::Hand => scenario.add_creature_to_hand(P1, "Forest Bear", 2, 2),

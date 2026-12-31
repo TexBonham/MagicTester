@@ -28,7 +28,8 @@ fn counters(runner: &GameRunner, id: ObjectId, kind: &CounterType) -> u32 {
 }
 
 /// Answers every question until the stack is empty: each target question with the wanted card that
-/// it offers, or with none. Returns the cards that each question offered.
+/// it offers, or with none. Returns the cards that each question offered. Behind another
+/// instruction ("draw a card") the game names the opponent first, who is the only choice.
 fn answer(runner: &mut GameRunner, wanted: &[ObjectId]) -> Vec<Vec<ObjectId>> {
     let mut offers = Vec::new();
     for _ in 0..40 {
@@ -50,6 +51,16 @@ fn answer(runner: &mut GameRunner, wanted: &[ObjectId]) -> Vec<Vec<ObjectId>> {
                 ..
             } => {
                 assert_eq!(player, P0);
+                if let [opponent @ TargetRef::Player(_)] =
+                    selection.current_legal_targets.as_slice()
+                {
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(opponent.clone()),
+                        })
+                        .expect("the only opponent offered");
+                    continue;
+                }
                 let slot = &target_slots[selection.current_slot];
                 assert!(slot.optional, "up to one");
                 let offer: Vec<ObjectId> = selection
