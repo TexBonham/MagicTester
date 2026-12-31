@@ -65,6 +65,7 @@ mod riftsweeper_owner_binding;
 mod rikku_resourceful_guardian_your_counters;
 mod riku_modal_modes_chosen_cap;
 mod riku_modal_spell_trigger;
+mod ring_bearer_is_legendary_for_the_next_instruction;
 mod ring_entering_blocker;
 mod ring_tempt_count;
 mod riot_control_regression;

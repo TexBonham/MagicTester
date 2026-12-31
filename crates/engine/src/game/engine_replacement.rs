@@ -14294,9 +14294,9 @@ mod tests {
             .draw_scope(DrawReplacementScope::IndividualDraw)
             .execute(outer_draw_replacement);
         replacement.valid_player = Some(ReplacementPlayerScope::Opponent);
-        state.objects[&replacement_host]
-            .replacement_definitions
-            .push(replacement);
+        let host = state.objects.get_mut(&replacement_host).unwrap();
+        std::sync::Arc::make_mut(&mut host.base_replacement_definitions).push(replacement.clone());
+        host.replacement_definitions.push(replacement);
 
         // Only the inner P1 draw sees these two modifiers, so it alone pauses
         // on CR 616.1 ordering while the completed P0 outer draw is unwinding.
@@ -14310,7 +14310,13 @@ mod tests {
             modifier.valid_player = Some(ReplacementPlayerScope::You);
             modifier.quantity_modification = Some(modification);
             modifier.consume_on_apply = true;
-            state.objects[&host].replacement_definitions.push(modifier);
+            // CR 614.3: installed as an effect that lasts, so that a layer pass keeps it.
+            modifier.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
+            state
+                .objects
+                .get_mut(&host)
+                .unwrap()
+                .install_resolution_replacement(modifier);
         }
 
         state.install_ready_continuation(PostReplacementContinuation::Template(Box::new(

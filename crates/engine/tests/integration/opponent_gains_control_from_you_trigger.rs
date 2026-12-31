@@ -2159,8 +2159,8 @@ fn r7_2_conditional_return(scenario: &mut GameScenario, owner: PlayerId) -> Obje
 /// R7-2: DOCUMENTS A FAIL-CLOSED PRODUCER CLASS, not rules-correct counts. The
 /// head's condition is re-checked for each seat on the board an earlier seat
 /// changed. Three players, P0 active; P1 controls Zidane and has stolen A (P0's)
-/// and B (P2's), exactly three creatures. P0's seat takes A back, and P2's seat
-/// then fails the condition, so B stays with P1; the rules (CR 608.2e + CR
+/// and B (P2's), exactly three creatures. P0's seat takes A back, and the seats
+/// after it fail the condition, so B stays with P1; the rules (CR 608.2e + CR
 /// 611.2c) give P1 +2 and B to P2. With a spare P1 creature the condition holds
 /// for every seat (P1 +2 by the rules). Probed at 616fe406b's classifier
 /// (`Head`, capture taken): P1 +1 and +2. A conditional head is unsupported,
@@ -2221,8 +2221,8 @@ fn r7_2_condition_rechecked_per_seat_fails_closed() {
         } else {
             assert_eq!(
                 seats,
-                vec![P0, P1],
-                "REACH: P2's seat failed the re-checked condition"
+                vec![P0],
+                "REACH: the seats after P0's fail the re-checked condition"
             );
             assert_eq!(controller(&runner, b), P1, "REACH: B stayed with P1");
         }

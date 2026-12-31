@@ -2316,6 +2316,11 @@ pub(crate) fn drain_pending_continuation(state: &mut GameState, events: &mut Vec
                 !crate::game::boss::hero_event_owns_damage_batch(state, continuation)
             })
     {
+        // CR 608.2c + CR 613.1: what the answer changed holds for the next
+        // instruction. "The Ring tempts you. Search your library for a card that
+        // shares a color with a legendary creature you control" finds the new
+        // Ring-bearer legendary, as it does when no question interrupted the spell.
+        crate::game::layers::flush_layers(state);
         // Each sidecar channel is extended only when it is live: the linked
         // batch when the detached tail holds a linked-exile consumer, the
         // created-token union when the driver opened it.
