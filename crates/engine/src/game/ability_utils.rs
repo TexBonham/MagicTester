@@ -383,6 +383,26 @@ fn instead_override_reads_parent_targets(sub: &ResolvedAbility) -> bool {
             && crate::game::effects::can_inherit_parent_targets(sub))
 }
 
+/// CR 608.2c + CR 608.2d: "Return target creature to its owner's hand. If that creature is
+/// attacking, you may put it on top of its owner's library instead." (Sweep Away). The "may" is
+/// about the replacement, so a no leaves the instruction as it was ("If you have the city's
+/// blessing and choose not to put the target nonland permanent on top of its owner's library,
+/// it's returned to its owner's hand", Expel from Orazca's ruling), with what follows the
+/// replacement behind it. `None` when the replacement asks for the same "may" with a choice of its
+/// own ("instead you may put a creature or land card from your hand onto the battlefield",
+/// Composer of Spring): it is the whole offer.
+fn instruction_without_optional_instead(
+    parent: &ResolvedAbility,
+    sub: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    let is_the_whole_offer = parent.optional && !instead_override_reads_parent_targets(sub);
+    (sub.optional && !is_the_whole_offer).then(|| {
+        let mut instruction = parent.clone();
+        instruction.sub_ability = sub.sub_ability.clone();
+        instruction
+    })
+}
+
 /// CR 608.2c: Apply an "instead" swap from a sub-ability override
 /// onto a parent `ResolvedAbility`. Produces a new `ResolvedAbility` whose
 /// **identity / runtime context** comes from the parent (controller, source,
@@ -432,9 +452,13 @@ pub(crate) fn apply_instead_swap(
     overridden.reads_return_result = sub.reads_return_result.clone();
     overridden.duration = sub.duration.clone();
     // CR 608.2c: The override sub is consumed; its own sub_ability becomes the
-    // new chain tail. The else_ability mirrors that chain.
+    // new chain tail. The else_ability mirrors that chain, or holds what a no to
+    // an optional override leaves.
     overridden.sub_ability = sub.sub_ability.clone();
-    overridden.else_ability = sub.else_ability.clone();
+    overridden.else_ability = sub
+        .else_ability
+        .clone()
+        .or_else(|| instruction_without_optional_instead(parent, sub).map(Box::new));
     // CR 608.2c: "Instead" semantics replace the entire effect clause. The
     // ConditionInstead inner condition already encodes all resolution checks
     // (e.g., Revolt + MV ≤ 4 via And). The parent's base condition (e.g.,

@@ -19,6 +19,7 @@ mod black_market_first_main_mana;
 
 mod a_girl_and_her_dogs;
 mod a_killer_among_us;
+mod a_no_to_instead_keeps_the_instruction;
 mod a_player_attacks_you_with_creatures;
 mod aang_compound_tail;
 mod aang_journey_partial_fail_to_find_2722;
