@@ -203,6 +203,7 @@ mod erratic_mutation;
 mod ertai_trickery_counter_kicked;
 mod escape_to_wilds_2879;
 mod escape_tunnel_landfall;
+mod escaped_aura_leaves_its_cards_exiled;
 mod esix_fractal_bloom;
 mod esper_origins_flashback_transform;
 mod esper_terra_saga_token_lore;
