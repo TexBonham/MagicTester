@@ -40122,6 +40122,11 @@ fn resolve_chain_body(
                                 current = sibling.sub_ability.as_ref();
                                 continue;
                             }
+                            // CR 608.2c: "If you don't put the card into your hand, you
+                            // may …" held just now, because the gated offer before it
+                            // wasn't made; the answer to its own offer mustn't be read as
+                            // that one's (Sarinth Steelseeker).
+                            strip_consumed_decline_performed_gate(&mut sibling_resolved);
                             progress = resolve_ability_chain_step(
                                 state,
                                 &sibling_resolved,
