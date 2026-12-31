@@ -5865,6 +5865,36 @@ fn kicker_declaration_targets_are_feasible(
     target_declaration_is_feasible(state, player, &base, constraints)
 }
 
+/// CR 601.2c + CR 702.174m: whether the targets that the spell asks for once `pay` has recorded an
+/// optional cost can be chosen (without a creature card in the graveyard, Consumed by Greed's gift
+/// can't be promised). Asked only while targets are still to be chosen and depend on such a cost. A
+/// spell that has no targets without the payment either is left to its other costs.
+fn optional_cost_targets_are_feasible(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    pay: impl FnOnce(&mut SpellContext),
+) -> bool {
+    if !pending.deferred_target_selection
+        || pending.deferred_modal_choice.is_some()
+        || !super::casting::requires_additional_cost_declaration_before_targets(&pending.ability)
+    {
+        return true;
+    }
+    let mut paid = pending.clone();
+    pay(&mut paid.ability.context);
+    stamp_pending_ability_context_recursive(&mut paid);
+    let constraints =
+        super::casting::additional_cost_paid_declaration_target_constraints(&pending.ability);
+    target_declaration_is_feasible(state, player, &paid, constraints)
+        || !target_declaration_is_feasible(
+            state,
+            player,
+            pending,
+            &pending.ability.target_constraints,
+        )
+}
+
 fn target_declaration_is_feasible(
     state: &GameState,
     player: PlayerId,
@@ -6649,7 +6679,7 @@ fn finish_cost_declarations(
     }
     if let Some(instance) = pending.additional_cost_queue.first().cloned() {
         let key = instance.key();
-        match instance.cost {
+        match instance.cost.clone() {
             AdditionalCost::Required(cost) => {
                 pending.additional_cost_queue.remove(0);
                 return stage_spell_cost(
@@ -6666,8 +6696,14 @@ fn finish_cost_declarations(
                 printed_additional_cost_ordinal,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
             } => {
-                if !additional_cost_declaration_is_offerable(state, player, &pending, cost.clone())?
-                {
+                if !optional_cost_targets_are_feasible(state, player, &pending, |context| {
+                    context.record_payment_for_instance(&instance, 1);
+                }) || !additional_cost_declaration_is_offerable(
+                    state,
+                    player,
+                    &pending,
+                    cost.clone(),
+                )? {
                     pending.additional_cost_queue.remove(0);
                     return finish_pending_cost_or_cast(state, player, pending, events);
                 }
@@ -6882,6 +6918,22 @@ fn finish_cost_declarations(
     }) = pending.additional_cost_flow
     {
         if pending.deferred_target_selection {
+            // CR 601.2b + CR 601.2c: a printed cost on which a further target depends is offered
+            // only when it can be paid and that target is there. (Offering checked its own.)
+            if pending.additional_cost_source == SpellCostSource::Other {
+                let feasible =
+                    optional_cost_targets_are_feasible(state, player, &pending, |context| {
+                        context.record_additional_cost_payment(AdditionalCostOrigin::Other, 1);
+                    });
+                let cost = optional_cost.clone();
+                if !feasible
+                    || !additional_cost_declaration_is_offerable(state, player, &pending, cost)?
+                {
+                    pending.additional_cost_flow = None;
+                    pending.additional_cost_decided = true;
+                    return finish_pending_cost_or_cast(state, player, pending, events);
+                }
+            }
             let optional_cost = AdditionalCost::Optional {
                 cost: optional_cost.clone(),
                 printed_additional_cost_ordinal,
@@ -17272,6 +17324,35 @@ pub(super) fn begin_target_dependent_additional_cost_declaration(
         // flow anyway (only Kicker and `Optional{Repeatable}` are handled) —
         // it would be silently dropped. Their `obj.additional_cost` equals the
         // queue instance, so the post-target authority dedupes it too.
+        // CR 601.2b + CR 601.2c: a printed "you may" cost of no keyword (behold a creature) on
+        // which a further target depends. It isn't queued, so it is offered as a flow.
+        Some(
+            optional @ AdditionalCost::Optional {
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
+                ..
+            },
+        ) if build_effective_additional_cost_queue(state, player, object_id).is_empty() => {
+            begin_optional_cost_before_targets(
+                state,
+                player,
+                object_id,
+                card_id,
+                ability,
+                cost,
+                base_cost,
+                optional,
+                SpellCostSource::Other,
+                casting_variant,
+                casting_permission_index,
+                cast_timing_permission,
+                distribute,
+                origin_zone,
+                payment_mode,
+                linked_exile,
+                alternative_cost_keyword,
+                events,
+            )
+        }
         _other => {
             // The cast route only reaches this arm when the effective queue is
             // already non-empty, so no empty-queue fallback is needed here.

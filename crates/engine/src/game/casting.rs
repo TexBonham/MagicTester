@@ -25922,11 +25922,20 @@ pub(super) fn cast_target_route(
         }
     };
     let dependent = requires_additional_cost_declaration_before_targets(ability);
-    let kicker = state
+    let printed_cost = state
         .objects
         .get(&object_id)
-        .is_some_and(|o| matches!(o.additional_cost, Some(AdditionalCost::Kicker { .. })));
-    if (dependent && kicker)
+        .and_then(|object| object.additional_cost.as_ref());
+    let kicker = matches!(printed_cost, Some(AdditionalCost::Kicker { .. }));
+    // A printed "you may" cost that belongs to no keyword (behold a creature) isn't queued.
+    let optional = matches!(
+        printed_cost,
+        Some(AdditionalCost::Optional {
+            repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
+            ..
+        })
+    );
+    if (dependent && (kicker || optional))
         || ((dependent || ability_chain_has_gift_delivery(ability))
             && !casting_costs::build_effective_additional_cost_queue(state, player, object_id)
                 .is_empty())
@@ -26727,11 +26736,16 @@ pub(crate) fn additional_cost_paid_declaration_target_constraints(
 
 /// CR 601.2b + CR 601.2c + CR 702.33d: whether the targets depend on an
 /// additional cost, so that cost is announced first: a paid "instead" override
-/// with its own declaration, or a target count that reads the kick count.
+/// with its own declaration, a further target that only the paid cost adds
+/// ("If this spell was kicked, it deals 2 damage to another target creature"),
+/// or a target count that reads the kick count.
 pub(crate) fn requires_additional_cost_declaration_before_targets(
     ability: &ResolvedAbility,
 ) -> bool {
-    additional_cost_paid_declaration(ability).is_some() || target_count_reads_kicker(ability)
+    additional_cost_paid_declaration(ability).is_some()
+        || std::iter::successors(Some(ability), |node| node.sub_ability.as_deref())
+            .any(super::ability_utils::waits_for_a_cost)
+        || target_count_reads_kicker(ability)
 }
 
 /// CR 601.2c: whether a stack-timed target count reads how often the spell was

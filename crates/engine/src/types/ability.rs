@@ -3139,6 +3139,40 @@ impl SpellContext {
         )
     }
 
+    /// CR 702.33d + CR 702.33f + CR 702.174m: whether `condition`, "if this spell was kicked", "if
+    /// the gift was promised" and the like, holds for the spell or ability that this context belongs
+    /// to. `None` for any other condition, and for one that asks about the payments of another object
+    /// ("counter target spell if it was kicked").
+    pub(crate) fn own_additional_cost_paid(&self, condition: &AbilityCondition) -> Option<bool> {
+        let AbilityCondition::AdditionalCostPaid {
+            subject: ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative,
+            source,
+            origin,
+            origin_ordinal,
+            variant,
+            kicker_cost,
+            min_count,
+        } = condition
+        else {
+            return None;
+        };
+        Some(match origin {
+            Some(origin) => {
+                let count = origin_ordinal.map_or_else(
+                    || self.instance_payment_count(*origin),
+                    |ordinal| self.instance_payment_count_for_ordinal(*origin, ordinal),
+                );
+                count >= (*min_count).max(1)
+            }
+            None => self.additional_cost_paid_matches(
+                *source,
+                *variant,
+                kicker_cost.as_ref(),
+                *min_count,
+            ),
+        })
+    }
+
     pub fn additional_cost_paid_matches(
         &self,
         source: AdditionalCostPaymentSource,

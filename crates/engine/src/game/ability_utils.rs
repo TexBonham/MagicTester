@@ -582,7 +582,9 @@ pub fn find_first_target_filter_in_chain(ability: &ResolvedAbility) -> Option<&T
     if let Some(delegate) = paid_instead_delegate(ability) {
         return find_first_target_filter_in_chain(delegate);
     }
-    if ability.target_choice_timing == TargetChoiceTiming::Stack {
+    if ability.target_choice_timing == TargetChoiceTiming::Stack
+        && !waits_for_an_unpaid_cost(ability)
+    {
         if let Some(filter) = extract_target_filter_from_effect(&ability.effect) {
             return Some(filter);
         }
@@ -6929,7 +6931,7 @@ fn collect_target_slots_inner(
     // binder. Treating that refinement as a fresh slot asks the player to
     // choose an object a second time and can make the whole ability
     // uncastable when the refinement is not independently satisfiable.
-    if ability.reads_chosen_group.is_some() {
+    if announces_no_target_itself(ability) {
         return collect_sub_chain_slots(state, ability, acc);
     }
 
@@ -9398,7 +9400,7 @@ fn collect_target_slot_specs(
     // Keep the slot-spec mirror aligned with `collect_target_slots_inner`:
     // chosen-group readers reuse the declaration's target occurrences and do
     // not introduce another announcement-time slot.
-    if ability.reads_chosen_group.is_some() {
+    if announces_no_target_itself(ability) {
         collect_sub_chain_slot_specs(state, ability, specs, next_instance, pools);
         return;
     }
@@ -11249,7 +11251,8 @@ pub(crate) fn declared_slot_retarget_options(
 /// CR 603.12 + CR 608.2d: Whether a chained sub-ability chooses its targets while
 /// resolving rather than as its parent goes on the stack. Ordinary conditional,
 /// optional, and additional-cost-paid clauses retain their announced targets
-/// (CR 601.2c / CR 603.3d).
+/// (CR 601.2c / CR 603.3d); one whose cost isn't paid announces none
+/// ([`waits_for_an_unpaid_cost`]).
 fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
     sub.condition
         .as_ref()
@@ -11268,6 +11271,34 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
                 sub.effect,
                 Effect::PutSticker { .. } | Effect::TargetOnly { .. }
             ))
+}
+
+/// CR 601.2c + CR 702.33g + CR 702.174m: whether `node` is a part of a spell that only a paid
+/// extra cost adds ("If this spell was kicked, return another target nonland permanent to its owner's
+/// hand") and that cost isn't paid. The part then has no targets, and the instructions after it keep
+/// theirs. The payments are announced first ([`waits_for_a_cost`]). A triggered ability whose "if"
+/// fails never gets here.
+fn waits_for_an_unpaid_cost(node: &ResolvedAbility) -> bool {
+    node.trigger_source.is_none()
+        && node
+            .condition
+            .as_ref()
+            .and_then(|condition| node.context.own_additional_cost_paid(condition))
+            == Some(false)
+}
+
+/// CR 601.2b + CR 601.2c: whether `node` has targets of its own that are chosen only if an extra cost
+/// of the spell is paid, whether or not it is by now.
+pub(crate) fn waits_for_a_cost(node: &ResolvedAbility) -> bool {
+    node.condition.as_ref().is_some_and(|condition| {
+        node.context.own_additional_cost_paid(condition).is_some()
+            && node_has_stack_target_declaration(node)
+    })
+}
+
+/// Whether `node` itself announces no target, while the chain below it is announced as usual.
+fn announces_no_target_itself(node: &ResolvedAbility) -> bool {
+    node.reads_chosen_group.is_some() || waits_for_an_unpaid_cost(node)
 }
 
 fn defers_sub_ability_target_selection(effect: &Effect) -> bool {
@@ -11405,7 +11436,7 @@ pub(crate) fn walk_announced_nodes<'a>(
             path.pop();
             return;
         }
-        if disposition == AnnouncementDisposition::Declare {
+        if disposition == AnnouncementDisposition::Declare && !waits_for_an_unpaid_cost(node) {
             visit(node, path);
         }
         for (edge, child, disposition) in announced_child_links(node) {
@@ -11445,7 +11476,7 @@ pub(crate) fn walk_announced_nodes_mut(
             }
             return;
         }
-        if disposition == AnnouncementDisposition::Declare {
+        if disposition == AnnouncementDisposition::Declare && !waits_for_an_unpaid_cost(node) {
             visit(node);
         }
         for (_, child, disposition) in announced_child_links_mut(node) {
@@ -13342,7 +13373,7 @@ fn assign_targets_recursive(
     // target occurrences. Their refined effect filter is evaluated against
     // that bound group during resolution, so it consumes no new announcement
     // target in either the bulk or slot-wise assignment path.
-    if ability.reads_chosen_group.is_some() {
+    if announces_no_target_itself(ability) {
         assign_sub_chain_targets(state, ability, targets, next_target)?;
         return Ok(());
     }
@@ -13770,7 +13801,7 @@ fn assign_selected_slots_recursive(
     // Keep the slot-wise assignment mirror aligned with the bulk assigner and
     // with `collect_target_slots_inner`: a chosen-group reader has no new
     // announcement-time target slot.
-    if ability.reads_chosen_group.is_some() {
+    if announces_no_target_itself(ability) {
         assign_sub_chain_selected_slots(state, ability, selected_slots, next_slot, announced)?;
         return Ok(());
     }
@@ -14596,6 +14627,9 @@ fn validate_occurrence_constraints(
 }
 
 fn node_has_target_sink(ability: &ResolvedAbility) -> bool {
+    if waits_for_an_unpaid_cost(ability) {
+        return false;
+    }
     // CR 601.2c: a paired-subject node IS a target sink whenever it claims at
     // least one declared slot. This cannot be left to the generic
     // `extract_target_filter_from_effect` test below: that reads
@@ -16993,7 +17027,7 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
     // CR 608.2c + CR 115.10a: a plural chosen-group reader consumes the
     // already-announced group and therefore owns no local target slot. Its
     // descendants may still announce targets and are counted below.
-    if ability.reads_chosen_group.is_some() {
+    if announces_no_target_itself(ability) {
         return minimum_targets_below(state, ability);
     }
 

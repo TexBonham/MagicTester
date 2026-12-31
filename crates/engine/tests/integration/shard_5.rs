@@ -380,6 +380,7 @@ mod targeted_exchange_preview_budget;
 mod targeted_offer_witness;
 mod targeted_player_mass_library_shuffle;
 mod targeted_player_up_to_library_shuffle;
+mod targets_behind_an_unpaid_extra_cost;
 mod targets_on_the_battlefield_and_in_graveyards;
 mod targets_only_counts_different_targets;
 mod tataru_taru;

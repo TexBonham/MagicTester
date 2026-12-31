@@ -43215,26 +43215,10 @@ fn evaluate_condition_for_reader(
             // trigger path (the legacy kicker/Gift/Buyback/Casualty/Replicate class).
             crate::types::ability::ObjectScope::Source
             | crate::types::ability::ObjectScope::Anaphoric
-            | crate::types::ability::ObjectScope::Demonstrative => {
-                if let Some(origin) = origin {
-                    let count = origin_ordinal.map_or_else(
-                        || ability.context.instance_payment_count(*origin),
-                        |ordinal| {
-                            ability
-                                .context
-                                .instance_payment_count_for_ordinal(*origin, ordinal)
-                        },
-                    );
-                    count >= (*min_count).max(1)
-                } else {
-                    ability.context.additional_cost_paid_matches(
-                        *source,
-                        *variant,
-                        kicker_cost.as_ref(),
-                        *min_count,
-                    )
-                }
-            }
+            | crate::types::ability::ObjectScope::Demonstrative => ability
+                .context
+                .own_additional_cost_paid(condition)
+                .unwrap_or(false),
             // CR 115.1 + CR 608.2c + CR 702.33d: Target-relative payments — "counter
             // target spell if it was kicked" (Ertai's Trickery): "it" anaphors to the
             // first object target (the countered spell), so we read that object's
