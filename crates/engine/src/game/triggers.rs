@@ -2723,6 +2723,80 @@ fn matching_damage_dealt_groups(
     groups.into_iter().map(|(_, members)| members).collect()
 }
 
+/// CR 510.2 + CR 120.3a: whether a life loss trigger reads what a player loses in one combat damage
+/// step as one loss. Ruling (Ob Nixilis, Captive Kingpin): "if three 1/1 creatures deal combat
+/// damage to an opponent, that player loses 3 life". A gain stays one event per source.
+fn life_loss_reads_whole_combat_step(trig_def: &TriggerDefinition) -> bool {
+    matches!(
+        trig_def.mode,
+        TriggerMode::LifeLost | TriggerMode::LifeLostAll
+    )
+}
+
+/// CR 510.2 + CR 120.3a: whether the life loss at `index` is the result of combat damage. A loss
+/// that damage causes names its source, and the hit is reported after it (`DamageResultSource`).
+fn is_combat_damage_loss(event_batch: &[GameEvent], index: usize) -> bool {
+    let Some(GameEvent::LifeChanged {
+        player_id: loser,
+        damage_source: crate::types::events::DamageResultSource(Some(source)),
+        ..
+    }) = event_batch.get(index)
+    else {
+        return false;
+    };
+    event_batch[index + 1..]
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DamageDealt {
+                source_id,
+                target: TargetRef::Player(hit),
+                is_combat,
+                ..
+            } if source_id == source && hit == loser => Some(*is_combat),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// CR 510.2 + CR 603.2c: the life losses of the batch, each with the raw indices it came from: what
+/// one player loses in the combat damage step is one loss with the whole amount, every other loss
+/// stands for itself.
+fn life_loss_occurrences(event_batch: &[GameEvent]) -> Vec<(Vec<usize>, GameEvent)> {
+    let mut losses: Vec<(Vec<usize>, GameEvent)> = Vec::new();
+    let mut combat_loss_of: HashMap<PlayerId, usize> = HashMap::new();
+    for (index, event) in event_batch.iter().enumerate() {
+        let GameEvent::LifeChanged {
+            player_id,
+            amount: lost,
+            new_total: total,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if *lost >= 0 {
+            continue;
+        }
+        if is_combat_damage_loss(event_batch, index) {
+            if let Some(at) = combat_loss_of.get(player_id) {
+                let (members, whole) = &mut losses[*at];
+                members.push(index);
+                if let GameEvent::LifeChanged {
+                    amount, new_total, ..
+                } = whole
+                {
+                    *amount = amount.saturating_add(*lost).max(-i32::MAX);
+                    *new_total = *total;
+                }
+                continue;
+            }
+            combat_loss_of.insert(*player_id, losses.len());
+        }
+        losses.push((vec![index], event.clone()));
+    }
+    losses
+}
+
 fn received_damage_total(members: &[(usize, GameEvent)]) -> u32 {
     members
         .iter()
@@ -2791,6 +2865,7 @@ fn fires_once_per_batch(trig_def: &TriggerDefinition) -> bool {
         || damage_received_fires_per_recipient(trig_def)
         || damage_dealt_fires_per_source(trig_def)
         || counter_removal_threshold_fires_once_per_recipient(trig_def)
+        || life_loss_reads_whole_combat_step(trig_def)
 }
 
 /// The engine's bound on what one change of counters triggers, not a rule: a permanent can hold
@@ -3271,7 +3346,9 @@ fn trigger_firing_groups(
     // by construction — each firing's singleton declaration (below) is the
     // context the check needs.
     let grouped = groups_simultaneous_occurrences(trig_def);
-    let conditions_checked_per_member = grouped || damage_conditions_checked_per_member(trig_def);
+    let conditions_checked_per_member = grouped
+        || damage_conditions_checked_per_member(trig_def)
+        || life_loss_reads_whole_combat_step(trig_def);
     if !conditions_checked_per_member
         && !is_player_led_attackers_declared(trig_def)
         && !matches!(
@@ -3402,6 +3479,41 @@ fn trigger_firing_groups(
             FiringGroup::with_damage_total(state, members, total)
         })
         .collect()
+    } else if life_loss_reads_whole_combat_step(trig_def) {
+        // CR 510.2 + CR 603.2c: "that much life" and "exactly 1 life" read the whole loss. A
+        // singular subject triggers once for each loss, "one or more opponents" once for all.
+        let firing = |(raw, loss): (Vec<usize>, GameEvent)| FiringGroup {
+            raw,
+            ..FiringGroup::single(state, None, loss)
+        };
+        let losses = life_loss_occurrences(event_batch)
+            .into_iter()
+            .filter(|(_, loss)| {
+                candidate_passes_batched_filters(
+                    state,
+                    loss,
+                    trig_def,
+                    source_context,
+                    controller,
+                    matcher,
+                    active_suppress_triggers,
+                    conditions,
+                )
+            })
+            .map(firing);
+        if grouped {
+            losses
+                .reduce(|mut all, loss| {
+                    all.raw.extend(loss.raw);
+                    all.events.extend(loss.events);
+                    all.causes.extend(loss.causes);
+                    all
+                })
+                .into_iter()
+                .collect()
+        } else {
+            losses.collect()
+        }
     } else if damage_fires_per_player_recipient(trig_def)
         || damage_fires_per_source_controller(trig_def)
     {
@@ -5280,6 +5392,15 @@ fn collect_matching_triggers_inner(
             // the zone-change latch) are unaffected.
             let admitted = if damage_received_aggregates_whole_event(trig_def) {
                 super::trigger_matchers::damage_received_filters_match(
+                    event,
+                    trig_def,
+                    &match_context,
+                    state,
+                )
+            } else if life_loss_reads_whole_combat_step(trig_def) {
+                // CR 510.2: a loss that isn't "exactly 1" alone can't gate the sum, nor can one
+                // that is; `trigger_firing_groups` asks the whole loss.
+                super::trigger_matchers::life_loss_filters_match(
                     event,
                     trig_def,
                     &match_context,
@@ -24402,6 +24523,8 @@ fn delayed_whenever_event_firings(
                 source_context,
                 state,
             )
+        } else if life_loss_reads_whole_combat_step(trigger) {
+            super::trigger_matchers::life_loss_filters_match(event, trigger, source_context, state)
         } else {
             matcher(event, trigger, source_context, state)
         };

@@ -424,6 +424,7 @@ mod collector_ouphe_mana_ability_prohibition;
 mod colorless_spell_cost_reduction;
 mod combat_batch_apnap_order;
 mod combat_damage_division_ingress;
+mod combat_damage_is_one_life_loss;
 mod combat_damage_stack_object;
 mod combat_damage_suggestion;
 mod combat_damage_to_one_or_more_players;

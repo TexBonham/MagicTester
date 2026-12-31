@@ -4255,24 +4255,28 @@ pub(super) fn match_life_lost(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::LifeChanged {
-        player_id,
-        amount,
-        position,
-        ..
-    } = event
-    {
-        if *amount >= 0 || !life_occurrence_matches(trigger, *position) {
-            return false;
-        }
-        // CR 119.3: optional per-event magnitude constraint ("loses exactly N life").
-        if !life_amount_matches(trigger, *amount) {
-            return false;
-        }
-        valid_player_matches(trigger, state, *player_id, source_context)
-    } else {
-        false
-    }
+    // CR 119.3: optional per-event magnitude constraint ("loses exactly N life").
+    matches!(
+        event,
+        GameEvent::LifeChanged {
+            amount, position, ..
+        } if life_occurrence_matches(trigger, *position) && life_amount_matches(trigger, *amount)
+    ) && life_loss_filters_match(event, trigger, source_context, state)
+}
+
+/// CR 119.3: who loses life, without how much and whether it is the first loss of the turn. Those
+/// two are asked of the whole loss of a combat damage step (`life_loss_occurrences`).
+pub(super) fn life_loss_filters_match(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    matches!(
+        event,
+        GameEvent::LifeChanged { player_id, amount, .. }
+            if *amount < 0 && valid_player_matches(trigger, state, *player_id, source_context)
+    )
 }
 
 /// CR 119.3: Match life changed events (gain or loss). Fires when `amount != 0`.
