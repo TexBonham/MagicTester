@@ -164,6 +164,7 @@ mod attachment_relative_clause;
 mod attack_damage_preview;
 mod attack_owner_riders;
 mod attack_target_latch;
+mod attack_with_total_power;
 mod attacked_or_blocked_this_combat;
 mod attacked_player_referent;
 mod attacked_this_turn_at_the_end_step;

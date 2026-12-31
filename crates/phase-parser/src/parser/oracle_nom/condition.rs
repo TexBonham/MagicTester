@@ -452,7 +452,9 @@ fn parse_you_attacked_with_total_power_this_combat(
 
 /// Parse the shared attacker-total threshold phrase after its grammatical
 /// subject: "creatures with total power N or greater".
-fn parse_creatures_with_total_power_or_greater(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_creatures_with_total_power_or_greater(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("creatures with total power ").parse(input)?;
     let (rest, threshold) = parse_number(rest)?;
     let (rest, comparator) = value(Comparator::GE, tag(" or greater")).parse(rest)?;
