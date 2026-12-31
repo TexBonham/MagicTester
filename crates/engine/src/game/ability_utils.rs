@@ -4145,8 +4145,20 @@ fn announced_partition_mismatch() -> EngineError {
 /// CR 601.2c: chains whose multi-target windows end at the reconstructed
 /// announced group boundaries, and whose bulk declarations are therefore
 /// read positionally (every chain entry point uses this one gate).
+///
+/// A "for each opponent, … up to one target" behind another instruction (Tasha, the
+/// Witch Queen) is one of them: its group holds two slots for each opponent, which the
+/// number of its targets doesn't tell.
 fn chain_needs_announced_group_ends(ability: &ResolvedAbility) -> bool {
-    chain_has_coin_branches(ability) && chain_has_multi_target_node(ability)
+    chain_has_multi_target_node(ability)
+        && (chain_has_coin_branches(ability) || chain_has_nested_fanout(ability))
+}
+
+/// CR 115.1 + CR 601.2c: whether an instruction behind the first one targets for each player.
+fn chain_has_nested_fanout(ability: &ResolvedAbility) -> bool {
+    ability.child_links().any(|(_, child)| {
+        per_player_target_fanout_population(child).is_some() || chain_has_nested_fanout(child)
+    })
 }
 
 pub(super) fn chain_has_multi_target_node(ability: &ResolvedAbility) -> bool {
@@ -4169,9 +4181,9 @@ pub fn assign_selected_slots_in_chain(
         return Ok(());
     }
     clear_chosen_target_slots(ability);
-    // CR 601.2c: built from the unassigned tree the announcement saw. Only coin
-    // chains with a multi-target node need it; every other chain keeps the
-    // established sub-chain recount in the multi-target window.
+    // CR 601.2c: built from the unassigned tree the announcement saw. Only the chains
+    // named there need it; every other chain keeps the established sub-chain recount
+    // in the multi-target window.
     let announced = chain_needs_announced_group_ends(ability)
         .then(|| AnnouncedGroupEnds::build(state, ability))
         .transpose()?;
