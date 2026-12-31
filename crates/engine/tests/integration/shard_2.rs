@@ -369,6 +369,7 @@ mod chicago_loop_pay_speed_x_mana;
 mod chittering_rats;
 mod choco_optional_hand_keep;
 mod choice_presentation;
+mod choose_a_card_type_offers_battle_and_kindred;
 mod choose_another_target_player;
 mod choose_any_number_of_modes;
 mod choose_flip_context_coverage;

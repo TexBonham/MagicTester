@@ -66722,8 +66722,10 @@ fn card_type_other_than_uses_ordered_positive_complement() {
         super::try_parse_named_choice("choose a card type other than creature or land."),
         Some(ChoiceType::card_type_from(vec![
             CoreType::Artifact,
+            CoreType::Battle,
             CoreType::Enchantment,
             CoreType::Instant,
+            CoreType::Kindred,
             CoreType::Planeswalker,
             CoreType::Sorcery,
         ]))
@@ -66731,7 +66733,7 @@ fn card_type_other_than_uses_ordered_positive_complement() {
     for malformed in [
         "choose a card type other than creature or",
         "choose a card type other than creature, creature",
-        "choose a card type other than battle",
+        "choose a card type other than dungeon",
     ] {
         assert_eq!(
             super::try_parse_named_choice(malformed),

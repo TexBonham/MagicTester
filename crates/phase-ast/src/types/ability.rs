@@ -1449,9 +1449,8 @@ pub enum ChoiceType {
     },
     OddOrEven,
     BasicLandType,
-    /// CR 205.2a: A choice among card types. The full rule has more card types
-    /// than the engine's generic policy offers; empty `options` therefore means
-    /// `CoreType::CHOOSABLE_TYPES`, while non-empty options are the exact
+    /// CR 205.2a: A choice among card types. Empty `options` means any card type
+    /// of a normal game, `CoreType::CHOOSABLE_TYPES`; non-empty options are the exact
     /// Oracle-listed legal domain in printed order.
     CardType {
         options: Vec<CoreType>,
@@ -18406,6 +18405,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
     }
 }
+
 /// CR 120.1 + CR 608.2c + CR 608.2h: whether an instruction reads the object an earlier
 /// instruction of its chain acted on ("it", "its controller") some other way than through its
 /// object slots ([`effect_parent_ref_slots`]): as the source of the damage it deals ("It deals
@@ -18470,7 +18470,6 @@ fn object_scope_reads_chain_target(scope: ObjectScope) -> bool {
         | ObjectScope::SpecificObject { .. } => false,
     }
 }
-
 
 /// CR 120.1 + CR 608.2: True when `expr` references `scope` anywhere — including
 /// nested inside any composite wrapper (`Multiply`, `Offset`, `Sum`,
@@ -56583,8 +56582,10 @@ mod tests {
             ChoiceType::CardType {
                 options: vec![
                     CoreType::Artifact,
+                    CoreType::Battle,
                     CoreType::Enchantment,
                     CoreType::Instant,
+                    CoreType::Kindred,
                     CoreType::Planeswalker,
                     CoreType::Sorcery,
                 ],
@@ -56592,7 +56593,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&decoded).unwrap(),
-            r#"{"CardType":{"options":["Artifact","Enchantment","Instant","Planeswalker","Sorcery"]}}"#
+            r#"{"CardType":{"options":["Artifact","Battle","Enchantment","Instant","Kindred","Planeswalker","Sorcery"]}}"#
         );
 
         let explicit = r#"{"CardType":{"options":["Sorcery","Artifact"]}}"#;
@@ -56610,7 +56611,7 @@ mod tests {
         )
         .is_err());
         assert!(serde_json::from_str::<ChoiceType>(
-            r#"{"CardType":{"excluded":["Artifact","Creature","Enchantment","Instant","Land","Planeswalker","Sorcery"]}}"#
+            r#"{"CardType":{"excluded":["Artifact","Battle","Creature","Enchantment","Instant","Kindred","Land","Planeswalker","Sorcery"]}}"#
         )
         .is_err());
     }
@@ -56625,15 +56626,17 @@ mod tests {
             ChoiceType::legal_card_type_options(options),
             CoreType::CHOOSABLE_TYPES.to_vec()
         );
+        for (answer, card_type) in [("Battle", CoreType::Battle), ("Kindred", CoreType::Kindred)] {
+            assert_eq!(
+                ChoiceValue::from_choice(&generic, answer),
+                Some(ChoiceValue::CardType(card_type)),
+                "a card type of a normal game"
+            );
+        }
         assert_eq!(
-            ChoiceValue::from_choice(&generic, "Battle"),
+            ChoiceValue::from_choice(&generic, "Dungeon"),
             None,
-            "generic engine policy must reject Battle"
-        );
-        assert_eq!(
-            ChoiceValue::from_choice(&generic, "Kindred"),
-            None,
-            "generic engine policy must reject Kindred"
+            "not a card type of a normal game"
         );
 
         let explicit = ChoiceType::CardType {

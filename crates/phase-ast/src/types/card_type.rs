@@ -186,16 +186,17 @@ impl CoreType {
         CoreType::Planeswalker,
     ];
 
-    /// Engine policy for generic "choose a card type" prompts
-    /// (`ChoiceType::CardType`). This intentionally differs from CR 205.2a's
-    /// broader card-type universe: Battle, Kindred, Dungeon, and other
-    /// supplemental types are not generic engine choices. Explicit
-    /// Oracle-listed choice domains carry their own ordered options.
-    pub const CHOOSABLE_TYPES: [CoreType; 7] = [
+    /// The answers to a generic "choose a card type" prompt
+    /// (`ChoiceType::CardType`): the card types of a normal game. CR 205.2a
+    /// names more; dungeons, planes and the like never meet such a card.
+    /// Explicit Oracle-listed choice domains carry their own ordered options.
+    pub const CHOOSABLE_TYPES: [CoreType; 9] = [
         CoreType::Artifact,
+        CoreType::Battle,
         CoreType::Creature,
         CoreType::Enchantment,
         CoreType::Instant,
+        CoreType::Kindred,
         CoreType::Land,
         CoreType::Planeswalker,
         CoreType::Sorcery,
@@ -203,9 +204,9 @@ impl CoreType {
 
     /// CR 702.16a: The lowercase singular noun used to express "protection from
     /// [card type]" — e.g. "protection from creatures". Returns `None` for the
-    /// supplemental types (Tribal/Kindred/Dungeon/Battle) which are never offered
-    /// as a generic chosen card type (`CHOOSABLE_TYPES` offers only the seven
-    /// main types); callers `continue`/skip on `None`.
+    /// supplemental types (dungeon, plane, ...), which are never offered
+    /// as a generic chosen card type (`CHOOSABLE_TYPES`); callers
+    /// `continue`/skip on `None`.
     pub const fn protection_quality_str(self) -> Option<&'static str> {
         match self {
             CoreType::Artifact => Some("artifact"),
@@ -215,9 +216,9 @@ impl CoreType {
             CoreType::Sorcery => Some("sorcery"),
             CoreType::Planeswalker => Some("planeswalker"),
             CoreType::Land => Some("land"),
+            CoreType::Battle => Some("battle"),
+            CoreType::Kindred => Some("kindred"),
             CoreType::Tribal
-            | CoreType::Battle
-            | CoreType::Kindred
             | CoreType::Dungeon
             | CoreType::Plane
             | CoreType::Phenomenon
@@ -572,11 +573,12 @@ mod tests {
 
     /// CR 702.16a: `protection_quality_str` returns the lowercase singular
     /// protection noun for each card type the engine can offer as a chosen
-    /// generic card type, and `None` for the four supplemental types that are
-    /// outside `CHOOSABLE_TYPES`.
+    /// generic card type, and `None` for every other one.
     #[test]
     fn protection_quality_str_covers_all_core_types() {
-        // 7 Some — the main card types.
+        for card_type in CoreType::CHOOSABLE_TYPES {
+            assert!(card_type.protection_quality_str().is_some(), "{card_type}");
+        }
         assert_eq!(
             CoreType::Artifact.protection_quality_str(),
             Some("artifact")
@@ -596,10 +598,10 @@ mod tests {
             Some("planeswalker")
         );
         assert_eq!(CoreType::Land.protection_quality_str(), Some("land"));
-        // 10 None — supplemental types never offered as a chosen card type.
+        assert_eq!(CoreType::Battle.protection_quality_str(), Some("battle"));
+        assert_eq!(CoreType::Kindred.protection_quality_str(), Some("kindred"));
+        // None — supplemental types never offered as a chosen card type.
         assert_eq!(CoreType::Tribal.protection_quality_str(), None);
-        assert_eq!(CoreType::Battle.protection_quality_str(), None);
-        assert_eq!(CoreType::Kindred.protection_quality_str(), None);
         assert_eq!(CoreType::Dungeon.protection_quality_str(), None);
         assert_eq!(CoreType::Plane.protection_quality_str(), None);
         assert_eq!(CoreType::Phenomenon.protection_quality_str(), None);

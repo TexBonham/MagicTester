@@ -1776,6 +1776,8 @@ fn match_card_type_quality<'a>(
         (CoreType::Sorcery, "sorcery", "sorceries"),
         (CoreType::Planeswalker, "planeswalker", "planeswalkers"),
         (CoreType::Land, "land", "lands"),
+        (CoreType::Battle, "battle", "battles"),
+        (CoreType::Kindred, "kindred", "kindred"),
     ] {
         if type_name.eq_ignore_ascii_case(singular) || type_name.eq_ignore_ascii_case(plural) {
             return core_types

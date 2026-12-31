@@ -47638,7 +47638,7 @@ fn parse_core_type_list(rest: &str) -> Option<Vec<CoreType>> {
 }
 
 /// CR 205.2a: "a card type other than <list>" is a positive complement of
-/// the engine's generic seven-type policy. This recognizer is all-consuming so
+/// the generic choice (`CoreType::CHOOSABLE_TYPES`). This recognizer is all-consuming so
 /// an incomplete tail cannot fall through to the bare generic card-type arm.
 fn parse_card_type_other_than(rest: &str) -> Option<Vec<CoreType>> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("a card type other than ")
