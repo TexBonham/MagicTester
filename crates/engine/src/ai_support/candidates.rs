@@ -4145,15 +4145,29 @@ pub fn candidate_actions_broad_with_probe(
         // otherwise decline and put the card into its owner's graveyard.
         WaitingFor::CastOffer {
             player,
-            kind: CastOfferKind::Madness { object_id, cost },
+            kind:
+                CastOfferKind::Madness {
+                    object_id,
+                    cost,
+                    other_cost,
+                },
         } => {
             let card_id = state
                 .objects
                 .get(object_id)
                 .map(|o| o.card_id)
                 .unwrap_or(crate::types::identifiers::CardId(0));
+            // CR 119.4: with 7 life nobody pays 8 (Shadowgrange Archfiend).
             let can_pay =
-                crate::game::casting::can_pay_cost_after_auto_tap(state, *player, *object_id, cost);
+                crate::game::casting::can_pay_cost_after_auto_tap(state, *player, *object_id, cost)
+                    && other_cost.as_ref().is_none_or(|other_cost| {
+                        crate::game::cost_payability::AbilityCostPayability::is_payable_for_spell(
+                            other_cost.as_ref(),
+                            state,
+                            *player,
+                            *object_id,
+                        )
+                    });
             let mut v: Vec<CandidateAction> = Vec::new();
             if can_pay {
                 v.push(candidate(

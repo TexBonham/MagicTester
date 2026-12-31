@@ -1,9 +1,15 @@
 import { useTranslation } from "react-i18next";
 
-import type { GameAction, ManaCost, WaitingFor } from "../../adapter/types.ts";
+import type {
+  GameAction,
+  ManaCost,
+  SerializedAbilityCost,
+  WaitingFor,
+} from "../../adapter/types.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { formatAbilityCost } from "../../viewmodel/costLabel.ts";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
 import { DialogShell } from "./DialogShell.tsx";
 
@@ -46,6 +52,7 @@ export function MiracleRevealModal() {
       <MiracleRevealContent
         objectId={kind.object_id}
         cost={kind.cost}
+        otherCost={kind.other_cost}
         dispatch={dispatch}
         phase="madness"
       />
@@ -58,11 +65,13 @@ export function MiracleRevealModal() {
 function MiracleRevealContent({
   objectId,
   cost,
+  otherCost,
   dispatch,
   phase,
 }: {
   objectId: number;
   cost: ManaCost;
+  otherCost?: SerializedAbilityCost;
   dispatch: (action: GameAction) => Promise<unknown>;
   phase: "reveal" | "cast" | "madness";
 }) {
@@ -115,6 +124,9 @@ function MiracleRevealContent({
           <span className="ml-2">
             <ManaCostSymbols cost={cost} />
           </span>
+          {otherCost && (
+            <span className="ml-2 text-white">{formatAbilityCost(otherCost)}</span>
+          )}
         </button>
         <button
           onClick={() =>

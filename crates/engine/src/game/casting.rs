@@ -13285,7 +13285,7 @@ fn prepare_spell_cast_announced_inner(
     };
     let madness_cost = if casting_variant == CastingVariant::Madness {
         obj.keywords.iter().find_map(|k| match k {
-            crate::types::keywords::Keyword::Madness(cost) => Some(cost.clone()),
+            crate::types::keywords::Keyword::Madness(cost) => Some(cost.mana_part()),
             _ => None,
         })
     } else {
@@ -23546,6 +23546,21 @@ pub fn handle_cast_spell_as_madness_with_payment_mode(
         object_id,
         Some(CastingVariant::Madness),
     )?;
+    // CR 118.3 + CR 119.4: what the cost asks for besides mana (Shadowgrange Archfiend's 8 life)
+    // is checked before anything is announced.
+    if casting_costs::alternative_cost_residual(
+        state,
+        player,
+        object_id,
+        CastingVariant::Madness,
+        None,
+    )?
+    .is_some_and(|other_cost| !other_cost.is_payable_for_spell(state, player, object_id))
+    {
+        return Err(EngineError::ActionNotAllowed(
+            "The madness cost can't be paid".to_string(),
+        ));
+    }
     prepared.payment_mode = payment_mode;
     continue_with_prepared(state, player, prepared, events)
 }

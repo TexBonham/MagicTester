@@ -83,7 +83,11 @@ struct Game {
 impl Game {
     /// P0 discards the card to `outlet`, up to the offer to cast it for `cost`.
     fn madness(scenario: GameScenario, outlet: &str, object_id: ObjectId, cost: ManaCost) -> Self {
-        let kind = CastOfferKind::Madness { object_id, cost };
+        let kind = CastOfferKind::Madness {
+            object_id,
+            cost,
+            other_cost: None,
+        };
         let game = Self::start(scenario, outlet, object_id, kind);
         game.assert_offered();
         game

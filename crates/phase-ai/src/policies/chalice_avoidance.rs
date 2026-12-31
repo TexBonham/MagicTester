@@ -587,7 +587,9 @@ mod tests {
             .get_mut(&spell_id)
             .unwrap()
             .keywords
-            .push(Keyword::Madness(madness_cost));
+            .push(Keyword::Madness(
+                engine::types::keywords::MadnessCost::Mana(madness_cost),
+            ));
         let decision = AiDecisionContext {
             waiting_for: WaitingFor::Priority { player: AI },
             candidates: Vec::new(),

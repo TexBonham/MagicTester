@@ -26,8 +26,8 @@ use crate::types::ability::{
 use crate::types::keywords::{
     normalize_bands_with_other_quality, BloodthirstValue, BuybackCost, CompanionCondition,
     CyclingCost, DisguiseCost, EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost,
-    FlashbackCost, Keyword, ProtectionTarget, ReplicateCost, ReplicateEnergy, SuspendCount,
-    WardCost,
+    FlashbackCost, Keyword, MadnessCost, ProtectionTarget, ReplicateCost, ReplicateEnergy,
+    SuspendCount, WardCost,
 };
 use crate::types::mana::{ManaCost, ManaCostShard};
 use crate::types::text_grammar::{
@@ -1999,10 +1999,18 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         }
     }
 
-    // "Madness—Pay six {C}." (Emrakul, the World Anew)
+    // CR 702.35a: "Madness—Pay six {C}." (Emrakul, the World Anew) and "Madness—{2}{B}, Pay 8
+    // life." (Shadowgrange Archfiend)
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("madness\u{2014}").parse(text) {
         if let Some((cost, remainder)) = parse_counted_symbol_cost(rest) {
-            return Some((Keyword::Madness(cost), remainder));
+            return Some((Keyword::Madness(MadnessCost::Mana(cost)), remainder));
+        }
+        if let Some(cost) = parse_flashback_cost(rest) {
+            let cost = match cost {
+                FlashbackCost::Mana(cost) => MadnessCost::Mana(cost),
+                FlashbackCost::NonMana(cost) => MadnessCost::NonMana(cost),
+            };
+            return Some((Keyword::Madness(cost), ""));
         }
     }
 

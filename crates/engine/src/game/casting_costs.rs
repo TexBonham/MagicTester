@@ -19389,6 +19389,7 @@ fn defiler_reduction_alongside(
 ///   evidence 6").
 /// - CR 702.152a: a compound blitz cost (Sabin, Master Monk's "Discard a card",
 ///   Tenacious Underdog's "Pay 2 life").
+/// - CR 702.35a: a compound madness cost (Shadowgrange Archfiend's "{2}{B}, Pay 8 life").
 /// - CR 702.138a: Escape's residual after its mana sub-cost ("Exile three other
 ///   cards from your graveyard"; possibly a Composite, Lunar Hatchling).
 ///
@@ -19405,7 +19406,7 @@ pub(super) fn alternative_cost_residual(
     casting_variant: CastingVariant,
     alternative_cost_keyword: Option<&crate::types::keywords::Keyword>,
 ) -> Result<Option<AbilityCost>, EngineError> {
-    use crate::types::keywords::Keyword;
+    use crate::types::keywords::{Keyword, MadnessCost};
     let keyword_residual = |split: fn(&Keyword) -> Option<Option<AbilityCost>>| {
         super::casting::effective_spell_keywords(state, player, object_id)
             .iter()
@@ -19440,6 +19441,13 @@ pub(super) fn alternative_cost_residual(
         }),
         CastingVariant::Blitz => keyword_residual(|keyword| match keyword {
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
+            _ => None,
+        }),
+        CastingVariant::Madness => keyword_residual(|keyword| match keyword {
+            Keyword::Madness(MadnessCost::NonMana(cost)) => {
+                Some(super::casting::split_alt_cost_components(cost).1)
+            }
+            Keyword::Madness(MadnessCost::Mana(_)) => Some(None),
             _ => None,
         }),
         _ => None,

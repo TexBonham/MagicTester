@@ -489,6 +489,7 @@ fn spell_life_cost(state: &GameState, payer: PlayerId, id: ObjectId) -> Option<i
         CastingVariant::Evoke,
         CastingVariant::Bestow,
         CastingVariant::Blitz,
+        CastingVariant::Madness,
     ]
     .into_iter()
     .map(

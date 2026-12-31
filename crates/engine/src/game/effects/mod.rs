@@ -15543,7 +15543,7 @@ fn keyword_reads_filter_population(
 ) -> bool {
     use crate::types::keywords::{
         BestowCost, BlitzCost, BuybackCost, CyclingCost, DisguiseCost, EchoCost, EmbalmCost,
-        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword,
+        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword, MadnessCost,
     };
     let has_filter = |filter: &TargetFilter| filter::filter_operands_contain(filter, leaf);
     let has_quantity =
@@ -15592,6 +15592,10 @@ fn keyword_reads_filter_population(
         Keyword::Flashback(inner0) => match inner0 {
             FlashbackCost::Mana(_) => false,
             FlashbackCost::NonMana(cost) => has_cost(cost),
+        },
+        Keyword::Madness(inner0) => match inner0 {
+            MadnessCost::Mana(_) => false,
+            MadnessCost::NonMana(cost) => has_cost(cost),
         },
         Keyword::Ward(inner0) => has_ward(inner0),
         Keyword::Crew { once_per_turn, .. } => {
@@ -15709,7 +15713,6 @@ fn keyword_reads_filter_population(
         | Keyword::Morph(..)
         | Keyword::Megamorph(..)
         | Keyword::Mayhem(..)
-        | Keyword::Madness(..)
         | Keyword::Miracle(..)
         | Keyword::Dash(..)
         | Keyword::Harmonize(..)
@@ -19360,6 +19363,16 @@ fn resolve_legacy_effect(
                 kind: CastOfferKind::Madness {
                     object_id: ability.source_id,
                     cost: cost.clone(),
+                    other_cost: crate::game::casting_costs::alternative_cost_residual(
+                        state,
+                        ability.controller,
+                        ability.source_id,
+                        crate::types::game_state::CastingVariant::Madness,
+                        None,
+                    )
+                    .ok()
+                    .flatten()
+                    .map(Box::new),
                 },
             });
             Ok(())

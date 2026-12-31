@@ -3355,7 +3355,13 @@ export type PendingEntersModifications = {
 export type CastOfferKind =
   | { type: "Adventure"; object_id: ObjectId; card_id: CardId; payment_mode?: CastPaymentMode }
   | { type: "Miracle"; object_id: ObjectId; cost: ManaCost }
-  | { type: "Madness"; object_id: ObjectId; cost: ManaCost }
+  | {
+    type: "Madness";
+    object_id: ObjectId;
+    cost: ManaCost;
+    /** What the madness cost asks for besides mana ("Pay 8 life"). */
+    other_cost?: SerializedAbilityCost;
+  }
   | { type: "Paradigm"; offers: ObjectId[] }
   | { type: "Cascade"; hit_card: ObjectId; exiled_misses: ObjectId[]; source_mv: number }
   | { type: "Discover"; hit_card: ObjectId; exiled_misses: ObjectId[]; discover_value: number }
