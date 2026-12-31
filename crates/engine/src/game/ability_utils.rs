@@ -11178,29 +11178,53 @@ fn damage_any_target_legal_targets(
     ability: &ResolvedAbility,
     slot: AbilityTargetSlot<'_>,
 ) -> Option<Vec<TargetRef>> {
-    if !effect_slot_denotes_damage_any_target(&ability.effect, slot) {
+    damage_any_target_domain(&ability.effect, slot, |filter| {
+        targeting::find_legal_targets_for_ability(state, filter, ability)
+    })
+}
+
+/// CR 115.4: "any target" is a creature, player, planeswalker or battle. `enumerate` names the
+/// player and the trigger context the two halves are read for; `None` when `slot` is no damage
+/// "any target" slot of `effect`.
+fn damage_any_target_domain(
+    effect: &Effect,
+    slot: AbilityTargetSlot<'_>,
+    enumerate: impl Fn(&TargetFilter) -> Vec<TargetRef>,
+) -> Option<Vec<TargetRef>> {
+    if !effect_slot_denotes_damage_any_target(effect, slot) {
         return None;
     }
-
-    // CR 115.4: "any target" is a creature, player, planeswalker or battle
-    let player_targets =
-        targeting::find_legal_targets_for_ability(state, &TargetFilter::Player, ability);
     let mut permanent_filter = TypedFilter::any_target_permanent();
     if let TargetFilter::Typed(tf) = slot.filter() {
         permanent_filter.properties = tf.properties.clone();
     }
-    let permanent_targets = targeting::find_legal_targets_for_ability(
-        state,
-        &TargetFilter::Typed(permanent_filter),
-        ability,
-    );
+    let mut targets = enumerate(&TargetFilter::Player);
+    targets.extend(enumerate(&TargetFilter::Typed(permanent_filter)));
+    Some(targets)
+}
 
-    Some(
-        player_targets
-            .into_iter()
-            .chain(permanent_targets)
-            .collect(),
-    )
+/// CR 115.4 + CR 115.7: the targets that `node`'s slot at `index` of its own declaration order
+/// may be changed to, for the player who controls the spell or ability now. Reads "any target"
+/// the way the announcement and the recheck on resolution do.
+pub(crate) fn declared_slot_retarget_options(
+    state: &GameState,
+    node: &ResolvedAbility,
+    index: usize,
+    filter: &TargetFilter,
+    controller: PlayerId,
+    trigger_context: Option<targeting::StackTriggerContext<'_>>,
+) -> Vec<TargetRef> {
+    let enumerate = |filter: &TargetFilter| {
+        targeting::find_legal_targets_for_ability_with_controller_and_trigger_context(
+            state,
+            filter,
+            node,
+            controller,
+            trigger_context,
+        )
+    };
+    let slot = AbilityTargetSlot::Declared { index, filter };
+    damage_any_target_domain(&node.effect, slot, enumerate).unwrap_or_else(|| enumerate(filter))
 }
 
 /// CR 603.12 + CR 608.2d: Whether a chained sub-ability chooses its targets while

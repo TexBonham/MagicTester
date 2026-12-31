@@ -46,6 +46,7 @@ mod restricted_mana_not_from_zone;
 mod restricted_mana_spell_properties;
 mod restricted_mana_x_cost_only;
 mod retained_type_binds_animated_lands;
+mod retarget_any_target_pool;
 mod retarget_group_restriction_kept_illegal_target;
 mod retarget_prompt_softlock;
 mod reveal_chosen_name;

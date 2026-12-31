@@ -611,7 +611,7 @@ pub(crate) fn retarget_pool_controller(
 /// none derives another. For `All` and `ForcedTo`, `retarget_prompt` leaves
 /// out members no legal final set can hold (CR 115.7e).
 ///
-/// `find_legal_targets_for_ability_with_controller` is the one constructor
+/// `ability_utils::declared_slot_retarget_options` is the one constructor
 /// that can serve both roles: it carries the addressed NODE
 /// (so a filter's node-relative predicates resolve against the node that
 /// declares it) AND an explicit controller (CR 109.5 + CR 400.7a). Also CR
@@ -630,6 +630,7 @@ pub(crate) fn retarget_pool_controller(
 fn slot_pool(
     state: &GameState,
     node: &ResolvedAbility,
+    index: usize,
     enforcement: &SlotEnforcement,
     pool_controller: PlayerId,
     base: &[TargetRef],
@@ -642,15 +643,14 @@ fn slot_pool(
         SlotEnforcement::Legacy => base.to_vec(),
         // `f` is the whole authority for this slot, so its own legal set IS
         // the candidate set.
-        SlotEnforcement::Filtered(f) => {
-            targeting::find_legal_targets_for_ability_with_controller_and_trigger_context(
-                state,
-                f,
-                node,
-                pool_controller,
-                trigger_context,
-            )
-        }
+        SlotEnforcement::Filtered(f) => ability_utils::declared_slot_retarget_options(
+            state,
+            node,
+            index,
+            f,
+            pool_controller,
+            trigger_context,
+        ),
     }
 }
 
@@ -689,12 +689,18 @@ pub(crate) fn derive_slot_pools(
     let pool_controller = retarget_pool_controller(state, entry, stack_ability);
     let mut pools: Vec<Vec<TargetRef>> = bindings
         .iter()
-        .map(|b| {
+        .enumerate()
+        .map(|(position, b)| {
             let node =
                 ability_utils::node_at(stack_ability, &b.address.path).unwrap_or(stack_ability);
+            let index = bindings[..position]
+                .iter()
+                .filter(|earlier| earlier.address.path == b.address.path)
+                .count();
             slot_pool(
                 state,
                 node,
+                index,
                 &b.enforcement,
                 pool_controller,
                 &base,
@@ -875,10 +881,11 @@ fn legal_new_targets_for_entry(
         crate::types::ability::extract_target_filter_from_effect(&active_ability.effect).is_some();
     if declares_primary_target {
         if let Some(filter) = extract_target_filter(&active_ability.effect) {
-            return targeting::find_legal_targets_for_ability_with_controller_and_trigger_context(
+            return ability_utils::declared_slot_retarget_options(
                 state,
-                filter,
                 active_ability,
+                0,
+                filter,
                 pool_controller,
                 trigger_context,
             );
@@ -909,10 +916,11 @@ fn legal_new_targets_for_entry(
     if !std::ptr::eq(active_ability, stack_ability) {
         if let Some(filter) = extract_target_filter(&stack_ability.effect) {
             if !filter.is_context_ref() {
-                return targeting::find_legal_targets_for_ability_with_controller_and_trigger_context(
+                return ability_utils::declared_slot_retarget_options(
                     state,
-                    filter,
                     stack_ability,
+                    0,
+                    filter,
                     pool_controller,
                     trigger_context,
                 );
@@ -1227,6 +1235,7 @@ mod tests {
                             controller: None,
                             tag: None,
                             kind: None,
+                            source: None,
                         },
                         single,
                     ],
