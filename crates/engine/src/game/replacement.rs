@@ -1,6 +1,7 @@
 use crate::game::object_reads::Reader;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -13688,14 +13689,16 @@ fn evaluate_replacement_condition_on(
             .objects
             .get(&source_id)
             .is_some_and(|o| o.cast_variant_paid == Some((*variant, state.turn_number))),
-        // CR 603.4: "if you cast it from [zone]" — applies only when the source
-        // permanent was cast from the gated zone (Hand for Myojin, Exile
-        // for foretell-style, etc.).
-        ReplacementCondition::CastFromZone { zone } => state
-            .objects
-            .get(&source_id)
-            // CR 601.2a + CR 707.13: an outside-the-game cast is from no zone.
-            .is_some_and(|o| o.cast_origin_zone() == Some(*zone)),
+        // CR 603.4: "if you cast it [from [zone]]" — applies only when the source
+        // permanent was cast, and from the gated zone if the gate names one (Hand
+        // for Myojin, Exile for foretell-style, etc.).
+        ReplacementCondition::CastFromZone { zone } => {
+            state.objects.get(&source_id).is_some_and(|o| match zone {
+                // CR 601.2a + CR 707.13: an outside-the-game cast is from no zone.
+                Some(zone) => o.cast_origin_zone() == Some(*zone),
+                None => o.cast_from_zone.is_some(),
+            })
+        }
         // CR 614.1d + CR 601: entry-origin gate on the ENTERING object
         // (`affected_object_id`), NOT the replacement source. The physical half
         // delegates to the shared `OriginConstraint::matches_from` predicate.
@@ -15081,20 +15084,13 @@ fn object_replacement_candidate_applies_on_entry_board(
     }
 
     // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
-    // to the named counter type.
+    // to the named counter type. A player's counters have kinds, too: "one or more
+    // {E}" (Izzet Generatorium) is not poison.
     let event_counter_type = match (&repl_def.event, event) {
+        (ReplacementEvent::AddCounter, ProposedEvent::AddCounter { placement, .. }) => Some(
+            super::effects::player_counter::placed_counter_type(placement),
+        ),
         (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::AddCounter {
-                placement:
-                    CounterPlacement::Object {
-                        counter_type: ev_ct,
-                        ..
-                    },
-                ..
-            },
-        )
-        | (
             ReplacementEvent::AddCounter,
             ProposedEvent::MoveCounter {
                 stage: CounterMoveStage::Add,
@@ -15116,11 +15112,11 @@ fn object_replacement_candidate_applies_on_entry_board(
                 counter_type: ev_ct,
                 ..
             },
-        ) => Some(ev_ct),
+        ) => Some(Cow::Borrowed(ev_ct)),
         _ => None,
     };
     if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
-        if !m.matches(ev_ct) {
+        if !m.matches(&ev_ct) {
             return false;
         }
     }

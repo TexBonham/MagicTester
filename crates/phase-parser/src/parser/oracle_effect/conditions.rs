@@ -4206,7 +4206,9 @@ fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferen
         ItsReferent::Target
     } else {
         match ctx.subject {
-            Some(TargetFilter::Controller)
+            // CR 201.5: in "whenever ~ attacks" the pronoun names ~ (Witch-Maw Nephilim).
+            Some(TargetFilter::SelfRef)
+            | Some(TargetFilter::Controller)
             | Some(TargetFilter::Player)
             | Some(TargetFilter::Any) => ItsReferent::Source,
             None
@@ -4215,7 +4217,6 @@ fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferen
                 | TargetFilter::SourceController
                 | TargetFilter::ControllerAndControlledPermanents { .. }
                 | TargetFilter::Opponent
-                | TargetFilter::SelfRef
                 | TargetFilter::GrantingObject { .. }
                 | TargetFilter::SourceOrPaired
                 | TargetFilter::Typed(_)
@@ -4602,6 +4603,21 @@ fn parse_event_object_pt_vs_source_condition_text(
     })
     .parse(lower.as_str())
     .ok()?;
+    static_condition_to_ability_condition(&sc, &mut ParseContext::default())
+}
+
+/// CR 208.1 + CR 608.2h: "if its <stat> is greater|less than each other <type>'s <stat>" behind
+/// a trigger's effect (Selvala, Heart of the Wilds). "Each other" is every object but the one
+/// the trigger event names, so "its" is that object, and the comparison is made as the ability
+/// resolves.
+fn parse_event_object_superlative_condition_text(condition_text: &str) -> Option<AbilityCondition> {
+    let lower = condition_text
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let (_, sc) = all_consuming(nom_condition::parse_subject_property_superlative_comparison)
+        .parse(lower.as_str())
+        .ok()?;
     static_condition_to_ability_condition(&sc, &mut ParseContext::default())
 }
 
@@ -5278,6 +5294,51 @@ pub(super) fn source_counter_kind_counted_by(condition: &AbilityCondition) -> Op
     }
 }
 
+/// CR 608.2c: in "put a +1/+1 counter on it. Then if it has three or more +1/+1 counters on it,
+/// …" both pronouns name one object. When the instruction before counted on the trigger event's
+/// object ("whenever enchanted creature attacks", the Ordeals), the counters are that object's
+/// and not the source's. A gate that names its object otherwise ("if ~ has …") is left alone.
+pub(super) fn bind_counter_gate_to_counted_object(
+    gate: AbilityCondition,
+    clause_text: &str,
+    preceding: Option<&super::ClauseIr>,
+) -> AbilityCondition {
+    let counted_on_event_object = preceding.is_some_and(|clause| {
+        matches!(
+            &clause.parsed.effect,
+            Effect::PutCounter { target, .. } | Effect::RemoveCounter { target, .. }
+                if *target == TargetFilter::TriggeringSource
+        )
+    });
+    let names_it = tag_no_case::<_, _, OracleError<'_>>("if it has ")
+        .parse(clause_text)
+        .is_ok();
+    match gate {
+        AbilityCondition::QuantityCheck {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::CountersOn {
+                            scope: ObjectScope::Source,
+                            counter_type,
+                        },
+                },
+            comparator,
+            rhs,
+        } if counted_on_event_object && names_it => AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::EventSource,
+                    counter_type,
+                },
+            },
+            comparator,
+            rhs,
+        },
+        other => other,
+    }
+}
+
 pub(super) fn strip_counter_conditional(
     text: &str,
     ctx: CounterConditionalContext,
@@ -5570,11 +5631,27 @@ pub(super) fn strip_same_quality_as_conditional(
     let Some(if_pos) = find_trailing_condition_start(&lower) else {
         return (None, text.to_string());
     };
+    let predicate = &lower[if_pos + " if ".len()..];
+    if let Ok((_, quality)) = all_consuming(terminated(
+        |i| parse_two_spells_share_quality(i, &lower[..if_pos], ctx),
+        (opt(tag(".")), multispace0),
+    ))
+    .parse(predicate)
+    {
+        return (
+            Some(AbilityCondition::ObjectsShareQuality {
+                subject: TargetFilter::TriggeringSource,
+                reference: TargetFilter::LastRevealed,
+                quality,
+            }),
+            text[..if_pos].trim().to_string(),
+        );
+    }
     let Ok((_, (quality, reference))) = all_consuming(terminated(
         |i| parse_same_quality_as_predicate(i, ctx),
         (opt(tag(".")), multispace0),
     ))
-    .parse(&lower[if_pos + " if ".len()..]) else {
+    .parse(predicate) else {
         return (None, text.to_string());
     };
     let body = text[..if_pos].trim();
@@ -5654,6 +5731,29 @@ fn parse_same_quality_as_predicate<'a>(
     let (rest, _) = tag(" as ").parse(rest)?;
     let (rest, reference) = parse_same_quality_reference(rest, ctx)?;
     Ok((rest, (quality, reference)))
+}
+
+/// CR 608.2c + CR 202.3: "the two spells have the same <quality>" behind "you may cast that card"
+/// (Powerbalance): the spell that triggered the ability and the revealed card that the
+/// instruction casts.
+fn parse_two_spells_share_quality<'a>(
+    input: &'a str,
+    instruction: &str,
+    ctx: &ParseContext,
+) -> OracleResult<'a, SharedQuality> {
+    let casts_that_card: OracleResult<'_, _> = preceded(
+        opt(tag("you may ")),
+        preceded(tag("cast "), |i| parse_word_bounded(i, "that card")),
+    )
+    .parse(instruction.trim_start());
+    if !ctx.in_trigger || casts_that_card.is_err() {
+        return Err(oracle_err(input));
+    }
+    preceded(
+        tag("the two spells have the same "),
+        verify(parse_shared_quality, quality_reads_as_the_same),
+    )
+    .parse(input)
 }
 
 /// CR 201.2a + CR 202.3 + CR 208.1: qualities Oracle text compares with "has
@@ -5881,11 +5981,13 @@ fn find_trailing_condition_start(text: &str) -> Option<usize> {
     start
 }
 
-/// CR 603.4 + CR 608.2h: Condition-text prefixes that cannot be re-homed onto
-/// a clause-level `AbilityCondition` (`execute.condition`). Source-referential
-/// conditions ("its power is", "it has", ...) and reflexive cost/choice
-/// predicates ("able", "you do", "possible") have no `AbilityCondition` form;
-/// such a post-effect `if` must hoist to `TriggerDefinition.condition` instead.
+/// CR 603.4 + CR 608.2h: Condition-text prefixes that the general reader cannot
+/// re-home onto a clause-level `AbilityCondition` (`execute.condition`).
+/// Source-referential conditions ("its power is", "it has", ...) need a reader
+/// that binds the pronoun, and reflexive cost/choice predicates ("able",
+/// "you do", "possible") have no `AbilityCondition` form. Such a post-effect
+/// `if` of a trigger hoists to `TriggerDefinition.condition` instead, unless
+/// [`trigger_effect_keeps_condition`] knows its own reader.
 const NON_REHOMEABLE_CONDITION_PREFIXES: &[&str] = &[
     "able",
     "you do",
@@ -5902,10 +6004,11 @@ const NON_REHOMEABLE_CONDITION_PREFIXES: &[&str] = &[
     "you cast it from",
 ];
 
-/// Single authority for the hoist-vs-rehome decision (CR 603.4). `true` if the
-/// (lowercased, trimmed) condition fragment after `" if "` can be re-homed by
-/// `strip_suffix_conditional` as a clause-level `AbilityCondition`.
-pub(crate) fn condition_text_is_rehomeable(condition_text: &str) -> bool {
+/// `true` if the (lowercased, trimmed) condition fragment after `" if "` can be
+/// re-homed by the general reader of `strip_suffix_conditional` as a clause-level
+/// `AbilityCondition`. For triggers, [`trigger_effect_keeps_condition`] is the single
+/// authority for the hoist-vs-rehome decision (CR 603.4).
+fn condition_text_is_rehomeable(condition_text: &str) -> bool {
     // structural: not dispatch — membership test against a fixed exclusion
     // list (the verbatim pre-existing `excluded_prefixes` set), not parser
     // dispatch. The actual condition parsing is done downstream by
@@ -5931,6 +6034,26 @@ pub(crate) fn condition_text_is_rehomeable(condition_text: &str) -> bool {
             !prefix_ends_alnum || !rest.chars().next().is_some_and(|c| c.is_alphanumeric())
         })
     })
+}
+
+/// CR 603.4 + CR 608.2h: whether a trigger's post-effect `if` stays with its effect. Beside the
+/// re-homeable texts these are the power and toughness riders that a clause-level reader
+/// owns: a fixed threshold ([`strip_property_conditional`]: Witch-Maw Nephilim) and the
+/// comparison with every other object ([`parse_event_object_superlative_condition_text`]:
+/// Selvala, Heart of the Wilds). Hoisted to the trigger they would be checked as the event
+/// happens, too, where the text asks only as the ability resolves.
+pub(crate) fn trigger_effect_keeps_condition(condition_text: &str) -> bool {
+    // The text runs to the end of the ability; the rider ends with its own sentence.
+    let condition_text = take_until::<_, _, OracleError<'_>>(". ")
+        .parse(condition_text)
+        .map_or(condition_text, |(_, sentence)| sentence);
+    condition_text_is_rehomeable(condition_text)
+        || parse_event_object_superlative_condition_text(condition_text).is_some()
+        || all_consuming(verify(parse_its_stat_threshold, |(_, _, threshold)| {
+            matches!(threshold, QuantityExpr::Fixed { .. })
+        }))
+        .parse(condition_text)
+        .is_ok()
 }
 
 /// CR 707.10c: When a suffix condition is immediately followed by a copy-retarget
@@ -6173,6 +6296,14 @@ pub(super) fn strip_routed_suffix_conditional(
         if let Some(cond) =
             parse_event_object_pt_vs_source_condition_text(&lower[..if_pos], condition_text)
         {
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
+    // CR 208.1 + CR 608.2h: "…may draw a card if its power is greater than each
+    // other creature's power" (Selvala, Heart of the Wilds), gated on trigger
+    // context for the same reason.
+    if ctx.in_trigger {
+        if let Some(cond) = parse_event_object_superlative_condition_text(condition_text) {
             return (general(cond), text[..if_pos].trim().to_string());
         }
     }

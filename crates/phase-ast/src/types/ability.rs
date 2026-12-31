@@ -8152,6 +8152,10 @@ pub enum CrewRelation {
 pub enum CombatRelationSubject {
     /// The source object of the resolving spell or ability.
     Source,
+    /// CR 611.3a: the object a continuous effect is being applied to ("equipped creature has
+    /// first strike as long as it's blocking or blocked by a Goblin or Orc", Sting, the
+    /// Glinting Dagger). Yields nothing where no recipient is bound.
+    Recipient,
     /// The first selected object target of the resolving spell or ability.
     ParentTarget,
     /// CR 608.2c + CR 115.10a: a target an EARLIER instruction of the same spell
@@ -33201,6 +33205,14 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
             to: AttachmentReferent::Recipient,
         }
         | FilterProp::Another => RecipientRead::PopulationIdentity,
+        // CR 611.3a: "a Goblin it's blocking or blocked by" is relative to the same object.
+        FilterProp::CombatRelation { subject, .. } => match subject {
+            CombatRelationSubject::Recipient => RecipientRead::PopulationIdentity,
+            CombatRelationSubject::Source
+            | CombatRelationSubject::ParentTarget
+            | CombatRelationSubject::AnaphoricTarget
+            | CombatRelationSubject::EventParentTarget => RecipientRead::Unread,
+        },
         FilterProp::AnyOf { props } => props
             .iter()
             .map(filter_prop_recipient_read)
@@ -33257,7 +33269,6 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
-        | FilterProp::CombatRelation { .. }
         | FilterProp::BlockStatus { .. }
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone
@@ -47031,11 +47042,16 @@ pub enum ReplacementCondition {
     /// effect-driven (free) turn-up never publishes one. Payment-fact sibling
     /// of `CastVariantPaid` / `CastViaEscape` / `CastViaKicker`.
     TurnUpCostSourcePaid { source: TurnUpCostSource },
-    /// CR 603.4: "if you cast it from [zone]" — replacement applies only when
-    /// the source object was cast from the specified zone (e.g., Myojin's
-    /// "enters with an indestructible counter on it if you cast it from your
-    /// hand"). Evaluated against `GameObject.cast_from_zone`.
-    CastFromZone { zone: Zone },
+    /// CR 603.4: "if you cast it [from [zone]]" — replacement applies only when
+    /// the source object was cast, from the specified zone if there is one
+    /// (Myojin's "enters with an indestructible counter on it if you cast it
+    /// from your hand") and from anywhere without one (Nine-Lives Familiar).
+    /// Evaluated against `GameObject.cast_from_zone`; the zone axis is that of
+    /// `TriggerCondition::WasCast`.
+    CastFromZone {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zone: Option<Zone>,
+    },
     /// CR 614.1d + CR 601: Gates a replacement on how the *entering* object
     /// (the event's `affected_object_id`) arrived — NOT the replacement source.
     /// Both halves reference the entering object, which distinguishes this from
@@ -47937,12 +47953,13 @@ pub struct TriggerDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_result: Option<DieResultFilter>,
     /// CR 603.2 + CR 106.1: Produced-mana filter for `TriggerMode::TapsForMana`
-    /// triggers whose event text specifies "for {C}" / "for {G}" rather than
-    /// the generic "for mana". When `Some`, the `TappedForMana` event must
-    /// include at least one produced unit matching the set; `None` accepts any
-    /// mana type (the "for mana" form). Ignored by other trigger modes.
+    /// triggers whose event text specifies "for {C}" / "for {G}" / "for mana of
+    /// the chosen color" rather than the generic "for mana". When `Some`, the
+    /// `TappedForMana` event must include at least one produced unit matching the
+    /// filter; `None` accepts any mana type (the "for mana" form). Ignored by
+    /// other trigger modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taps_for_mana_produced: Option<Vec<ManaType>>,
+    pub taps_for_mana_produced: Option<TappedManaFilter>,
     /// CR 605.1b: Aggregate mana-ability production predicate for
     /// `TriggerMode::ManaAbilityProduced`. Kept separate from
     /// `taps_for_mana_produced`: the latter describes the distinct CR 106.12a
@@ -47970,6 +47987,18 @@ pub struct TriggerDefinition {
     /// CR 201.5a: granter stamp; `stamp_granter` decides which nodes carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granting_object: Option<ObjectIncarnationRef>,
+}
+
+/// CR 603.2 + CR 106.12a: which mana a "tapped for mana" trigger asks for. Untagged, so a bare
+/// list of types keeps its stored form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TappedManaFilter {
+    /// "for {C}" / "for {G} or {U}": one of these types.
+    Types(Vec<ManaType>),
+    /// "for mana of the chosen color" (Gauntlet of Power): the same question that
+    /// `TriggerDefinition::mana_ability_produced` asks of a mana ability.
+    Produced(ManaAbilityProducedFilter),
 }
 
 /// CR 605.1b: Which aggregate mana output a mana-ability trigger requires.

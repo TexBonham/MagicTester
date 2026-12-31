@@ -4200,6 +4200,7 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 
 pub(crate) fn parse_attached_static_condition(text: &str) -> Option<StaticCondition> {
     parse_static_condition(text)
+        .or_else(|| parse_recipient_state_gate(text))
         .map(|condition| rebind_source_object_quantities_to_recipient(condition, text))
 }
 
@@ -4449,7 +4450,8 @@ pub(crate) fn rebind_source_object_quantity_ref_to_recipient(qty: QuantityRef) -
 /// `it's <state>` is normalized to `~ is <state>` (CR 301.5a "equipped creature";
 /// CR 303.4b "enchanted"). In an attached-subject static ("Enchanted creature has shroud
 /// as long as it's untapped" — Spectral Cloak) "it" names the enchanted/equipped
-/// RECIPIENT and is left for the recipient grammar; binding it to the
+/// RECIPIENT and is read by the recipient grammar
+/// (`nom_condition::parse_recipient_state_condition`); binding it to the
 /// Aura/Equipment would gate on a permanent that is never itself tapped or
 /// attacking.
 ///
@@ -4518,7 +4520,23 @@ pub(crate) fn parse_affected_scoped_static_condition(
         parse_static_condition(&rewrite_self_pronoun_subject(text, subject))
     } else {
         parse_static_condition(text)
+            .or_else(|| affected.and_then(|_| parse_recipient_state_gate(text)))
     }
+}
+
+/// CR 611.3a: the gate of a static that affects another object than its source, when it is about
+/// what that object is doing, alone or with one more condition behind it ("as long as it's
+/// blocking and you control a snow land", Snow Devil).
+fn parse_recipient_state_gate(text: &str) -> Option<StaticCondition> {
+    let lower = text.to_lowercase();
+    let (rest, state) = nom_condition::parse_recipient_state_condition(&lower).ok()?;
+    if rest.is_empty() {
+        return Some(state);
+    }
+    let (other, _) = tag::<_, _, OracleError<'_>>(" and ").parse(rest).ok()?;
+    Some(StaticCondition::And {
+        conditions: vec![state, parse_static_condition(other)?],
+    })
 }
 
 /// CR 611.3a: classify a static's host line by its printed subject — the ONE

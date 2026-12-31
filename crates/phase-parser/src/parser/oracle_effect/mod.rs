@@ -201,8 +201,8 @@ use crate::types::zones::Zone;
 
 use self::conditions::*;
 pub(crate) use self::conditions::{
-    condition_text_is_rehomeable, parse_additional_cost_instead_condition_fragment,
-    parse_phase_name_set, split_leading_conditional,
+    parse_additional_cost_instead_condition_fragment, parse_phase_name_set,
+    split_leading_conditional, trigger_effect_keeps_condition,
 };
 use self::imperative::{
     lower_imperative_family_ast, lower_shuffle_ast, lower_targeted_action_ast,
@@ -236,9 +236,9 @@ pub(crate) use crate::parser::oracle_ir::context::{
 };
 use crate::parser::oracle_ir::effect_chain::{
     AbilityIr, AbilityRootTransform, AbilityShellIr, AbsorbKind, ClauseDisposition, ClauseId,
-    ClauseIr, ClauseIrBuilder, ClausePlacement, DieResultBranchIr, EffectChainIr,
-    InjectedColorChoice, OtherwiseKind, PlayerScopeRewrite, PriorModifier, RepeatCount,
-    ReplaceMeaningKind, ReplicateKind, ResidualConditionPolicy, ShellStage,
+    ClauseIr, ClauseIrBuilder, ClausePlacement, DelayedGateTiming, DieResultBranchIr,
+    EffectChainIr, InjectedColorChoice, OtherwiseKind, PlayerScopeRewrite, PriorModifier,
+    RepeatCount, ReplaceMeaningKind, ReplicateKind, ResidualConditionPolicy, ShellStage,
 };
 use crate::parser::oracle_ir::effect_chain::{
     TokenCreationResultGuard, UNPROVED_TOKEN_CREATION_RESULT,
@@ -60558,7 +60558,14 @@ fn parse_effect_chain_ir_body(
             .or(player_property_cond)
             .or(turn_cond)
             .or(target_has_cond)
-            .or(suffix_cond);
+            .or(suffix_cond)
+            .map(|gate| {
+                conditions::bind_counter_gate_to_counted_object(
+                    gate,
+                    normalized_text,
+                    builder.clauses().last(),
+                )
+            });
         // CR 614.1c + CR 614.12 + CR 608.2c: "it enters with N additional counters on it
         // if it's a <type>" (either voice), after a battlefield move, gates an entry
         // replacement on the moved permanent, not a later instruction.
@@ -60734,9 +60741,24 @@ fn parse_effect_chain_ir_body(
         // replace condition with SourceDidNotEnterThisTurn. The IfYouDo condition
         // is redundant when the parent is optional (optional already gates the sub).
         let (unless_strip, text) = strip_unless_entered_suffix(&text, ctx);
-        let condition = match unless_strip {
-            UnlessSuffixStrip::Parsed(c) => Some(c),
-            _ => condition,
+        // CR 603.7a: a gate behind the instruction belongs to it, wherever the
+        // instruction ends up. `pending_trailing_guard` was set by this chunk, if at all.
+        // CR 608.2c: an "Otherwise" sentence behind it reads the same gate, which then
+        // chooses between the two instructions before anything is delayed.
+        let chooses_a_branch = chunks.get(chunk_idx + 1).is_some_and(|next| {
+            tag_no_case::<_, _, OracleError<'_>>("otherwise")
+                .parse(next.text.trim_start())
+                .is_ok()
+        });
+        let trailing_gate_timing = if chooses_a_branch {
+            DelayedGateTiming::AtCreation
+        } else {
+            DelayedGateTiming::AtResolution
+        };
+        let (condition, delayed_gate_timing) = match unless_strip {
+            UnlessSuffixStrip::Parsed(c) => (Some(c), trailing_gate_timing),
+            _ if pending_trailing_guard.is_some() => (condition, trailing_gate_timing),
+            _ => (condition, DelayedGateTiming::AtCreation),
         };
         // CR 608.2c: Strip leading "instead " when a condition was extracted.
         // The condition already encodes the replacement gate; "instead" is a
@@ -62610,6 +62632,20 @@ fn parse_effect_chain_ir_body(
             if let Some(up) = unless_pay.take() {
                 inner_def.unless_pay = Some(up);
             }
+            // CR 603.7a + CR 608.2h: "destroy that creature if it attacked this turn" —
+            // the gate goes with the delayed instruction and is checked when that resolves.
+            let condition = match delayed_gate_timing {
+                DelayedGateTiming::AtCreation => condition,
+                DelayedGateTiming::AtResolution => {
+                    if let Some(gate) = condition {
+                        inner_def.condition = Some(crate::parser::oracle::merge_ability_condition(
+                            inner_def.condition.take(),
+                            gate,
+                        ));
+                    }
+                    None
+                }
+            };
             // Through `ctx`, the live `&mut chunk_ctx` in this region, rather
             // than `chunk_ctx` directly: `player_antecedents` only needs `&self`.
             let inner_where_x_antecedents = ctx.player_antecedents();
@@ -65537,6 +65573,9 @@ fn parse_effect_chain_ir_body(
             // that instruction.
             if let Some(pushed) = builder.last_mut() {
                 pushed.instruction_join = chunk_instruction_join;
+                if pushed.delayed_condition.is_some() {
+                    pushed.delayed_gate_timing = delayed_gate_timing;
+                }
                 if original_plain && enclosing_damage_context.is_none() {
                     let source = strip_leading_sequence_connector(&chunk.text).trim();
                     if let (

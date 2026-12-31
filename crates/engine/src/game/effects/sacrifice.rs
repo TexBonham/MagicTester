@@ -971,6 +971,17 @@ pub(super) fn resolve_with_occurrence(
     {
         // A pool that player chooses from, not one bound object.
         Vec::new()
+    } else if matches!(object_ref, TargetFilter::SelfRef) {
+        // CR 608.2c: "sacrifice this Aura" names the source alone. An object handed down
+        // from an earlier instruction of the chain is none of its business: the creature
+        // an Ordeal put its counter on, the target of Goblin Cannon.
+        live_targets
+            .iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) if *id == ability.source_id => Some(*id),
+                TargetRef::Object(_) | TargetRef::Player(_) => None,
+            })
+            .collect()
     } else if ability.targets.is_empty()
         && (crate::game::targeting::is_pure_event_context_filter(object_ref)
             || matches!(

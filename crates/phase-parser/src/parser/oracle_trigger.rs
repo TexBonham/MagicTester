@@ -20,10 +20,10 @@ use super::oracle_effect::imperative::parse_counted_group_anaphor;
 #[cfg(test)]
 use super::oracle_effect::parse_effect_chain_ir;
 use super::oracle_effect::{
-    attach_terminal_die_result_branches_before_finalization, condition_text_is_rehomeable,
-    lower_effect_chain_ir, parse_effect_chain_ir_ability_root, parse_player_relative_clause,
-    parse_where_x_is, rebind_event_context_amount_counts_in_ability,
-    subject_binds_it_to_event_object, target_filter_controller_ref,
+    attach_terminal_die_result_branches_before_finalization, lower_effect_chain_ir,
+    parse_effect_chain_ir_ability_root, parse_player_relative_clause, parse_where_x_is,
+    rebind_event_context_amount_counts_in_ability, subject_binds_it_to_event_object,
+    target_filter_controller_ref, trigger_effect_keeps_condition,
     try_parse_reanimator_aura_etb_effect_ir, try_parse_reanimator_aura_grant_etb_effect_ir,
     try_parse_trigger_source_owner_shuffle,
 };
@@ -116,10 +116,10 @@ use crate::types::ability::{
     PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
     QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
     SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TargetChoiceTiming,
-    TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend,
-    TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneChoiceCandidateSource,
-    ZoneRef,
+    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
+    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
+    ZoneChoiceCandidateSource, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -244,6 +244,25 @@ fn parse_target_source_controller_tail(rest: &str) -> (Option<ControllerRef>, &s
     }
 }
 
+/// CR 115.1: A spell as the targeting source, with the controller and the kind of spell the
+/// text asks for. `StackSpell` alone matches every spell; each restriction is a leg of its own.
+fn becomes_target_spell_filter(
+    controller: Option<ControllerRef>,
+    qualifier: Option<TargetFilter>,
+) -> TargetFilter {
+    let restrictions = controller
+        .map(|controller| TargetFilter::Typed(TypedFilter::default().controller(controller)))
+        .into_iter()
+        .chain(qualifier);
+    let mut filters: Vec<_> = std::iter::once(TargetFilter::StackSpell)
+        .chain(restrictions)
+        .collect();
+    match filters.len() {
+        1 => filters.remove(0),
+        _ => TargetFilter::And { filters },
+    }
+}
+
 /// CR 115.1: The targeting source of such a trigger is a stack spell OR a stack
 /// ability controlled by `controller`. Mirrors the spell/ability split the
 /// stack-entry matcher (`stack_entry_matches_filter`) enforces at runtime: the
@@ -252,12 +271,7 @@ fn parse_target_source_controller_tail(rest: &str) -> (Option<ControllerRef>, &s
 fn becomes_target_source_filter(controller: ControllerRef) -> TargetFilter {
     TargetFilter::Or {
         filters: vec![
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::StackSpell,
-                    TargetFilter::Typed(TypedFilter::default().controller(controller.clone())),
-                ],
-            },
+            becomes_target_spell_filter(Some(controller.clone()), None),
             TargetFilter::StackAbility {
                 controller: Some(controller),
                 tag: None,
@@ -1471,7 +1485,7 @@ fn try_parse_attached_player_attack(lower: &str) -> Option<(TriggerMode, Trigger
     ))
     .parse(head)
     .ok()?;
-    parse_you_attack_tail_end(tail).ok()?;
+    parse_condition_tail_end(tail).ok()?;
 
     let mut def = make_base();
     def.mode = TriggerMode::Attacks;
@@ -1505,7 +1519,7 @@ enum YouAttackTail {
 
 /// Optional comma and whitespace, then end of input: nothing else may follow a
 /// recognized tail (the effect is split off upstream).
-fn parse_you_attack_tail_end(input: &str) -> OracleResult<'_, ()> {
+fn parse_condition_tail_end(input: &str) -> OracleResult<'_, ()> {
     value((), (multispace0, opt(tag(",")), multispace0, eof)).parse(input)
 }
 
@@ -1513,7 +1527,7 @@ fn parse_you_attack_tail_end(input: &str) -> OracleResult<'_, ()> {
 /// all-consuming; anything else is [`YouAttackTail::Unrecognized`].
 fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
     alt((
-        value(YouAttackTail::Bare, parse_you_attack_tail_end),
+        value(YouAttackTail::Bare, parse_condition_tail_end),
         map(
             terminated(
                 pair(
@@ -1523,7 +1537,7 @@ fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
                         parse_you_attack_attacker_quantifier,
                     )),
                 ),
-                parse_you_attack_tail_end,
+                parse_condition_tail_end,
             ),
             |(target, attacker_filter)| YouAttackTail::AttackedPlayer {
                 target,
@@ -1532,7 +1546,7 @@ fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
         ),
         value(
             YouAttackTail::EnchantedPlayer,
-            (tag(" enchanted player"), parse_you_attack_tail_end),
+            (tag(" enchanted player"), parse_condition_tail_end),
         ),
     ))
     .parse(rest)
@@ -5063,6 +5077,12 @@ fn rebind_immediate_parent_target_to_event_target(ability: &mut AbilityDefinitio
 }
 
 fn rebind_parent_target_to_event_target_in_effect(effect: &mut Effect) {
+    // CR 701.6a: only a spell or ability is countered. "Counter that spell or ability"
+    // names the one that targeted, never the object that became the target (Frost Titan,
+    // Reality Smasher, Shimmering Glasskite).
+    if matches!(effect, Effect::Counter { .. }) {
+        return;
+    }
     crate::parser::oracle_effect::each_target_filter_mut(effect, &mut |filter| {
         rebind_parent_target_to_event_target_in_filter(filter);
     });
@@ -12540,11 +12560,10 @@ impl PostEffectPolicy {
 ///   post-effect condition is left in the effect text so
 ///   `strip_suffix_conditional` can attach it as a clause-level
 ///   `AbilityCondition` (`execute.condition`, single-checked at resolution per
-///   CR 608.2h) — e.g. Odric, Lunarch Marshal's per-keyword "if". A
-///   non-re-homeable, source-referential condition (e.g. Selvala, Heart of the
-///   Wilds' "if its power is greater than each other creature's power") has no
-///   `AbilityCondition` form, so it is hoisted to the trigger-level condition
-///   instead. Re-homeability is decided by `condition_text_is_rehomeable`.
+///   CR 608.2h) — e.g. Odric, Lunarch Marshal's per-keyword "if", or Selvala,
+///   Heart of the Wilds' "if its power is greater than each other creature's
+///   power". A condition without an `AbilityCondition` form is hoisted to the
+///   trigger-level condition instead. `trigger_effect_keeps_condition` decides.
 /// - `PostEffectPolicy::DeferIfLaterInstruction` keeps a later instruction's
 ///   `unless` on that instruction (CR 608.2c). An opponent poison threshold
 ///   stays on the effect even in the first instruction (CR 603.5).
@@ -12682,7 +12701,7 @@ fn try_extract_intervening(
         match policy {
             PostEffectPolicy::DeferIfRehomeable => {
                 let condition_text = lower[pos + keyword.len()..].trim_end_matches('.').trim();
-                if condition_text_is_rehomeable(condition_text) {
+                if trigger_effect_keeps_condition(condition_text) {
                     // leave it for strip_suffix_conditional to re-home
                     return InterveningExtraction::Absent;
                 }
@@ -14182,7 +14201,7 @@ fn split_reciprocal_attached_player_attacks(lower: &str) -> Option<Vec<String>> 
         .parse(after_second_keyword)
         .ok()?;
     let (tail, _) = parse_attack_on_controller_or_planeswalker(destination).ok()?;
-    parse_you_attack_tail_end(tail).ok()?;
+    parse_condition_tail_end(tail).ok()?;
 
     let first_head = &after_keyword[..after_keyword.len() - after_destination.len()];
     Some(vec![
@@ -18800,11 +18819,20 @@ fn parse_taps_for_mana_braced_symbol(i: &str) -> OracleResult<'_, Vec<ManaType>>
     Ok((rest, types))
 }
 
-/// CR 603.2 + CR 106.1: Parse the trailing "for mana" / "for {C}" /
-/// "for {G} or {U}" clause of a TapsForMana trigger subject.
-fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<ManaType>>> {
+/// CR 603.2 + CR 607.2d: the end of "tapped for mana [of the chosen color]".
+fn parse_tapped_for_mana_color(i: &str) -> OracleResult<'_, Option<TappedManaFilter>> {
+    opt(value(
+        TappedManaFilter::Produced(ManaAbilityProducedFilter::SourceChosenColor),
+        tag(" of the chosen color"),
+    ))
+    .parse(i)
+}
+
+/// CR 603.2 + CR 106.1: Parse the trailing "for mana [of the chosen color]" /
+/// "for {C}" / "for {G} or {U}" clause of a TapsForMana trigger subject.
+fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<TappedManaFilter>> {
     alt((
-        value(None, tag("mana")),
+        preceded(tag("mana"), parse_tapped_for_mana_color),
         map(
             separated_list1(
                 preceded(space1, tag("or ")),
@@ -18815,7 +18843,7 @@ fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<M
                 for types in chunks {
                     produced.extend(types);
                 }
-                Some(produced)
+                Some(TappedManaFilter::Types(produced))
             },
         ),
     ))
@@ -18825,7 +18853,7 @@ fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<M
 /// CR 603.2 + CR 106.1: Split a TapsForMana subject line into the permanent
 /// filter text and an optional produced-mana constraint from the trailing
 /// "for mana" / "for {C}" / "for {G}" clause.
-fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<Vec<ManaType>>)> {
+fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<TappedManaFilter>)> {
     let (_, (subject, for_clause)) = nom_primitives::split_once_on(text, " for ").ok()?;
     let (_, produced) = all_consuming(parse_taps_for_mana_for_clause_body)
         .parse(for_clause.trim())
@@ -18848,7 +18876,7 @@ fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<Vec<Mana
 /// looser match cannot false-positive on mid-sentence text.
 fn parse_taps_for_mana_actor_line(
     i: &str,
-) -> OracleResult<'_, (Option<ControllerRef>, String, Option<Vec<ManaType>>)> {
+) -> OracleResult<'_, (Option<ControllerRef>, String, Option<TappedManaFilter>)> {
     let (rest, actor_controller) = preceded(
         opt(alt((tag("whenever "), tag("when ")))),
         alt((
@@ -20678,15 +20706,16 @@ fn try_parse_event(
             // CR 115.1a + CR 115.1b: "target" spell text defines targeted spells,
             // and Aura spells are always targeted via enchant.
             SimpleEvent::BecomesTargetSpell { qualifier } => {
+                // "a spell you control" / "a spell an opponent controls" (Stormchaser
+                // Drake, Reality Smasher). A tail that isn't read leaves the trigger
+                // unknown: without its restriction it would answer every spell.
+                let (controller, tail) = parse_target_source_controller_tail(remaining);
+                if !tail.trim().is_empty() {
+                    return None;
+                }
                 def.mode = TriggerMode::BecomesTarget;
                 set_trigger_subject(&mut def, subject);
-                def.valid_source = Some(if let Some(extra_filter) = qualifier {
-                    TargetFilter::And {
-                        filters: vec![TargetFilter::StackSpell, extra_filter],
-                    }
-                } else {
-                    TargetFilter::StackSpell
-                });
+                def.valid_source = Some(becomes_target_spell_filter(controller, qualifier));
             }
             // CR 702.165a + CR 115.1: the targeting source must be a Backup
             // keyword ability on the stack — filtered by `AbilityTag::Backup`.
@@ -20840,8 +20869,15 @@ fn try_parse_event(
                 }
             }
             SimpleEvent::TappedForMana => {
+                // A tail that isn't read leaves the trigger unknown: without its
+                // restriction it would answer every tap.
+                let (_, produced) =
+                    terminated(parse_tapped_for_mana_color, parse_condition_tail_end)
+                        .parse(remaining)
+                        .ok()?;
                 def.mode = TriggerMode::TapsForMana;
                 def.valid_card = Some(subject.clone());
+                def.taps_for_mana_produced = produced;
             }
             SimpleEvent::BecomesUntapped => {
                 attach_untap_window(&mut def, remaining.trim_start())?;
@@ -23337,6 +23373,31 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         return None;
     }
 
+    // CR 508.3e: "a player attacks you with one or more creatures" is "a player attacks you"
+    // (Archnemesis, Suppressor Skyguard): one firing per attacking player, whose event holds
+    // every creature that attacks you, so "that many" counts those alone (Struggle for
+    // Project Purity).
+    let attacking_player = match actor {
+        ControllerRef::TriggeringPlayer => Some(TargetFilter::Player),
+        ControllerRef::Opponent => Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent),
+        )),
+        _ => None,
+    };
+    if let Some(attacking_player) = attacking_player.filter(|_| {
+        attacks_you
+            && n == 1
+            && comparator == Comparator::GE
+            && !filter_narrows_beyond_creature(&filter)
+    }) {
+        let mut def = make_base();
+        def.mode = TriggerMode::Attacks;
+        def.valid_source = Some(attacking_player);
+        def.valid_target = Some(TargetFilter::Controller);
+        def.attack_target_filter = Some(AttackTargetFilter::Player);
+        return Some((TriggerMode::Attacks, def));
+    }
+
     let mut def = make_base();
     def.batched = true;
 
@@ -23839,7 +23900,9 @@ fn try_parse_one_or_more_combat_damage_to_player(
             (TargetFilter::Player, DamageReceivedGrouping::PerEvent)
         }
         Recipient::Other(filter, grouping) => (filter, grouping),
-        Recipient::OneOrMorePlayers => return None,
+        // CR 603.2c: "one or more players" is one occurrence for all damaged players
+        // (Contaminant Grafter), "a player" one for each.
+        Recipient::OneOrMorePlayers => (TargetFilter::Player, DamageReceivedGrouping::WholeBatch),
     };
     let mut def = make_base();
     def.mode = TriggerMode::DamageDoneOnceByController;

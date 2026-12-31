@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::life::{self, LifeChangeUnrepresentable};
@@ -106,6 +107,17 @@ impl PlayerCounterSource {
                 cause,
             },
         }
+    }
+}
+
+/// CR 122.1: the kind of the counters a placement puts, on an object or on a player.
+pub(crate) fn placed_counter_type(placement: &CounterPlacement) -> Cow<'_, CounterType> {
+    match placement {
+        CounterPlacement::Object { counter_type, .. } => Cow::Borrowed(counter_type),
+        CounterPlacement::Player { counter_kind, .. } => {
+            Cow::Owned(PlayerCounterSource::Kind(*counter_kind).counter_type())
+        }
+        CounterPlacement::Energy { .. } => Cow::Owned(PlayerCounterSource::Energy.counter_type()),
     }
 }
 

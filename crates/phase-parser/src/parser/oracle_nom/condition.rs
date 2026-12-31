@@ -35,10 +35,11 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentReferent,
-    AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
-    CommanderOwnership, Comparator, ControllerRef, CountScope, DamageChannel, DamageGroupKey,
-    DamageKindFilter, EffectOutcomeSignal, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
-    Parity, PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtStat,
+    AttackedYouScope, BlockPairDirection, CardTypeSetSource, CastManaObjectScope,
+    CastManaSpentMetric, CombatRelation, CombatRelationSubject, CommanderOwnership, Comparator,
+    ControllerRef, CountScope, DamageChannel, DamageGroupKey, DamageKindFilter,
+    EffectOutcomeSignal, FilterProp, NumberQuality, ObjectProperty, ObjectScope, Parity,
+    PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtStat,
     PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, StaticCondition,
     TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
@@ -88,6 +89,11 @@ pub(crate) fn parse_wasnt(input: &str) -> OracleResult<'_, &str> {
 /// Matches `"weren't"` or `"weren’t"`.
 pub(crate) fn parse_werent(input: &str) -> OracleResult<'_, &str> {
     alt((tag("weren't"), tag("weren\u{2019}t"))).parse(input)
+}
+
+/// Matches `"aren't"` or `"aren’t"`.
+pub(crate) fn parse_arent(input: &str) -> OracleResult<'_, &str> {
+    alt((tag("aren't"), tag("aren\u{2019}t"))).parse(input)
 }
 
 /// Matches `"doesn't"` or `"doesn’t"`.
@@ -524,6 +530,10 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
         // greatest toughness" are player-control predicates over an implicit
         // creature aggregate population.
         parse_you_control_superlative_object_condition,
+        // CR 102.1: "that player controls more lands than each other player"
+        // (Rivalry). Before the presence and "you have" arms, which would read a
+        // prefix of it.
+        parse_strict_lead_over_each_other_player,
         // CR 208.1 + CR 603.4 + CR 603.10a: "it had power greater than ~'s power"
         // — triggering object's LKI stat vs the source's stat (Drizzt Do'Urden).
         // Placed before `parse_source_state_conditions` so the "it had <stat>"
@@ -2120,7 +2130,7 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // matched once. Do NOT enumerate (subject × predicate) full-phrase tags.
         map(
             terminated(parse_player_identity_subject, tag("the monarch")),
-            |player| StaticCondition::IsMonarch { player },
+            |(player, negated)| identity_condition(StaticCondition::IsMonarch { player }, negated),
         ),
         // CR 508.5 + CR 109.5: defending-player identity — the SAME subject
         // parser as the monarch's, a different predicate tag. "you're the
@@ -2129,7 +2139,9 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // on attack triggers by `rebind_attack_anaphor_to_defending_player`).
         map(
             terminated(parse_player_identity_subject, tag("the defending player")),
-            |player| StaticCondition::IsDefendingPlayer { player },
+            |(player, negated)| {
+                identity_condition(StaticCondition::IsDefendingPlayer { player }, negated)
+            },
         ),
         // CR 726.1: "if an opponent is the monarch" — a monarch exists and it
         // is not the controller. Distinct from `Not(IsMonarch)` (also true when
@@ -2258,18 +2270,38 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
 /// CR 109.5: the subject axis shared by player-identity predicates
 /// ("you are …" / "that player/opponent is …"). Nothing monarch-specific —
 /// the monarch and defending-player arms supply their own predicate tag.
-fn parse_player_identity_subject(input: &str) -> OracleResult<'_, PlayerScope> {
+///
+/// Returns whether the predicate is denied, too ("you're not the monarch",
+/// Court of Vantress).
+fn parse_player_identity_subject(input: &str) -> OracleResult<'_, (PlayerScope, bool)> {
     alt((
-        value(
-            PlayerScope::Controller,
-            recognize((parse_you_are, tag(" "))),
+        map(
+            preceded((parse_you_are, tag(" ")), opt(tag("not "))),
+            |negation| (PlayerScope::Controller, negation.is_some()),
         ),
         value(
-            PlayerScope::ScopedPlayer,
-            alt((tag("that player is "), tag("that opponent is "))),
+            (PlayerScope::Controller, true),
+            (tag("you "), parse_arent, tag(" ")),
+        ),
+        map(
+            preceded(
+                alt((tag("that player "), tag("that opponent "))),
+                parse_copula_is_or_isnt,
+            ),
+            |negated| (PlayerScope::ScopedPlayer, negated),
         ),
     ))
     .parse(input)
+}
+
+fn identity_condition(condition: StaticCondition, negated: bool) -> StaticCondition {
+    if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    }
 }
 
 fn parse_speed_threshold_condition(input: &str) -> OracleResult<'_, StaticCondition> {
@@ -2428,29 +2460,103 @@ pub(crate) fn parse_attached_subject_target_filter(input: &str) -> OracleResult<
 /// caller must bind it as a `RecipientMatchesFilter` GATE on the recipient (the
 /// attached creature), NOT fold it into the affected filter.
 ///
-/// "blocked" is intentionally NOT a branch: `FilterProp` has no recipient-side
-/// "blocked" prop (only `Attacking`, `Blocking`, `BlockingSource`,
-/// `CombatRelation`, `Unblocked`), and there are no in-class cards. Inventing a
-/// `Blocked` prop is a new-variant decision routed through /add-engine-variant.
+/// "blocked" is intentionally NOT a branch: there are no in-class cards.
 pub(crate) fn parse_attached_subject_combat_state(
     input: &str,
 ) -> OracleResult<'_, (TargetFilter, FilterProp)> {
     let (rest, subject) = parse_attached_condition_subject(input)?;
     let (rest, _) = tag("is ").parse(rest)?;
-    let (rest, prop) = alt((
-        value(FilterProp::AttackingAlone, tag("attacking alone")),
-        value(
-            FilterProp::Attacking {
-                scope: Default::default(),
-                defender: None,
-            },
-            tag("attacking"),
-        ),
-        value(FilterProp::Blocking, tag("blocking")),
-    ))
-    .parse(rest)?;
+    let (rest, prop) = parse_combat_state_prop(rest)?;
     let filter = TargetFilter::Typed(attached_subject_typed_filter(&subject));
     Ok((rest, (filter, prop)))
+}
+
+/// CR 508.1a + CR 509.1a: what a creature is doing in combat right now.
+fn parse_combat_state_prop(input: &str) -> OracleResult<'_, FilterProp> {
+    let attacking = FilterProp::Attacking {
+        scope: Default::default(),
+        defender: None,
+    };
+    alt((
+        value(FilterProp::AttackingAlone, tag("attacking alone")),
+        value(
+            FilterProp::AnyOf {
+                props: vec![attacking.clone(), FilterProp::Blocking],
+            },
+            tag("attacking or blocking"),
+        ),
+        value(attacking, tag("attacking")),
+        value(FilterProp::Blocking, tag("blocking")),
+    ))
+    .parse(input)
+}
+
+/// CR 611.3a: "it's [not] attacking | blocking | tapped | …" and "it's [not] blocking or
+/// blocked by a <filter>" behind a static that affects another object than its source
+/// ("Enchanted creature gets +3/+0 as long as it's attacking", Tahngarth's Rage; Sting, the
+/// Glinting Dagger; Arcades Sabboth; Spectral Cloak). "It" is each affected object in turn.
+///
+/// Only for a caller that knows that the static affects another object: on a static about its own
+/// source the same words read the source (`rewrite_self_pronoun_subject`). Stops behind the state
+/// and leaves the rest to the caller.
+pub(crate) fn parse_recipient_state_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let state = alt((
+        parse_combat_state_prop,
+        value(FilterProp::Tapped, tag("tapped")),
+        value(FilterProp::Untapped, tag("untapped")),
+    ));
+    let (rest, (negated, condition)) = preceded(
+        tag("it"),
+        (
+            parse_it_copula,
+            alt((
+                parse_recipient_block_pairing_condition,
+                map(state, |prop| StaticCondition::RecipientMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+                }),
+            )),
+        ),
+    )
+    .parse(input)?;
+    let condition = if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    };
+    Ok((rest, condition))
+}
+
+/// CR 509.1g + CR 509.1h: "blocking or blocked by a Goblin or Orc" — some object of that kind is
+/// in a block pairing with the affected creature.
+fn parse_recipient_block_pairing_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, partner) =
+        preceded(tag("blocking or blocked by "), parse_bare_predicate_tail).parse(input)?;
+    let paired_with_recipient =
+        TargetFilter::Typed(
+            TypedFilter::default().properties(vec![FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::Either,
+                    scope: None,
+                },
+                subject: CombatRelationSubject::Recipient,
+            }]),
+        );
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::And {
+                        filters: vec![partner, paired_with_recipient],
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
 }
 
 /// Parse a positive attached-subject characteristic predicate
@@ -4376,6 +4482,92 @@ fn parse_unique_property_lead_tail(input: &str) -> OracleResult<'_, StaticCondit
     ))
 }
 
+/// CR 102.1: "<that player | you> <has more cards in hand | controls more lands> than each other
+/// player" (Battle Angels of Tyr, Greener Pastures, Peer Pressure): the named player alone has the
+/// most, a tie is not enough. The existential "a player has more …" is
+/// [`parse_unique_property_lead_tail`].
+fn parse_strict_lead_over_each_other_player(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (player, controller)) = alt((
+        value(
+            (PlayerScope::ScopedPlayer, ControllerRef::ScopedPlayer),
+            tag("that player "),
+        ),
+        value((PlayerScope::Controller, ControllerRef::You), tag("you ")),
+    ))
+    .parse(input)?;
+    alt((
+        |i| parse_property_lead_over_each_other_player(i, &player),
+        |i| parse_control_lead_over_each_other_player(i, &controller),
+    ))
+    .parse(rest)
+}
+
+/// "has more `<property>` than each other player": the player's own value against the highest of
+/// the others.
+fn parse_property_lead_over_each_other_player<'a>(
+    input: &'a str,
+    player: &PlayerScope,
+) -> OracleResult<'a, StaticCondition> {
+    let (rest, property) = delimited(
+        (alt((tag("has "), tag("have "))), tag("more ")),
+        nom_quantity::parse_player_property_keyword,
+        tag(" than each other player"),
+    )
+    .parse(input)?;
+    let others = PlayerScope::AllPlayers {
+        aggregate: AggregateFunction::Max,
+        exclude: Some(Box::new(player.clone())),
+    };
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: nom_quantity::player_property_quantity(property, player.clone()),
+            },
+            comparator: Comparator::GT,
+            rhs: QuantityExpr::Ref {
+                qty: nom_quantity::player_property_quantity(property, others),
+            },
+        },
+    ))
+}
+
+/// "controls more `<type>` than each other player": the player is the only one who controls at
+/// least as many as they do.
+fn parse_control_lead_over_each_other_player<'a>(
+    input: &'a str,
+    controller: &ControllerRef,
+) -> OracleResult<'a, StaticCondition> {
+    let (rest, type_text) = delimited(
+        (alt((tag("controls "), tag("control "))), tag("more ")),
+        take_until(" than each other player"),
+        tag(" than each other player"),
+    )
+    .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(type_text.trim());
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return Err(oracle_err(type_text));
+    }
+    let own_count = QuantityRef::ObjectCount {
+        filter: inject_controller(filter.clone(), controller.clone()),
+    };
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::All,
+                    filter,
+                    comparator: Comparator::GE,
+                    count: Box::new(QuantityExpr::Ref { qty: own_count }),
+                },
+            },
+            Comparator::EQ,
+            1,
+        ),
+    ))
+}
+
 /// CR 208.1 + CR 603.4 + CR 109.3:
 /// Parse superlative-comparison conditions of the form
 /// "its <property> is <comparator> each other <type>'s <property>" and the
@@ -4402,7 +4594,9 @@ fn parse_unique_property_lead_tail(input: &str) -> OracleResult<'_, StaticCondit
 /// "each other" phrase only makes sense relative to a single anchored
 /// subject (the triggering object). This sidesteps the static→ability
 /// condition bridge, which passes filters through unchanged.
-fn parse_subject_property_superlative_comparison(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_subject_property_superlative_comparison(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
     // Two surface forms are accepted:
     //   A. "its <prop> is <comparator phrase> each/every other <type>'s <prop>"
     //   B. "it has the [greatest|lowest] <prop> among <filter>"
@@ -7794,14 +7988,15 @@ fn parse_quantity_quantity_comparison(input: &str) -> OracleResult<'_, StaticCon
 /// Existential aggregate: for "any X satisfies comparator threshold",
 /// LE/LT need Min (min ≤ threshold ⟹ ∃), GE/GT need Max (max ≥ threshold ⟹ ∃).
 /// EQ/NE have no single-aggregate existential encoding — unreachable from
-/// `parse_life_total_comparator` which only produces LT/LE/GT/GE.
+/// `parse_life_total_comparator` and `parse_amount_threshold`, which only
+/// produce LT/LE/GT/GE.
 fn existential_aggregate(comparator: Comparator) -> AggregateFunction {
     match comparator {
         Comparator::LE | Comparator::LT => AggregateFunction::Min,
         Comparator::GE | Comparator::GT => AggregateFunction::Max,
         Comparator::EQ | Comparator::NE => unreachable!(
             "EQ/NE have no single-aggregate existential encoding; \
-             parse_life_total_comparator never produces them"
+             no threshold grammar produces them"
         ),
     }
 }
@@ -12524,42 +12719,10 @@ fn parse_opponent_comparison_conditions(input: &str) -> OracleResult<'_, StaticC
         return Ok((rest2, condition));
     }
 
-    // CR 109.3 + CR 603.4: "an opponent controls N or more [type]" /
-    // "an opponent controls at least N [type]" → ObjectCount(filter w/
-    // ControllerRef::Opponent) >= N. Shares `parse_ge_threshold` with the
-    // `you control` arms so both idioms work uniformly. Defense of the Heart
-    // ("if an opponent controls three or more creatures") is the canonical
-    // card for this pattern.
-    if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("controls ").parse(rest) {
-        if let Ok((rest3, n)) = parse_ge_threshold(rest2) {
-            if tag::<_, _, OracleError<'_>>("more ")
-                .parse(rest3.trim_start())
-                .is_ok()
-            {
-                return Err(oracle_err(rest3));
-            }
-            let type_text = rest3.trim_end_matches('.');
-            let (filter, remainder) = parse_type_phrase_folding(type_text);
-            if !matches!(filter, TargetFilter::Any) {
-                let filter = match filter {
-                    TargetFilter::Typed(tf) => {
-                        TargetFilter::Typed(tf.controller(ControllerRef::Opponent))
-                    }
-                    other => other,
-                };
-                let consumed = remainder.as_ptr() as usize - input.as_ptr() as usize;
-                return Ok((
-                    &input[consumed..],
-                    StaticCondition::QuantityComparison {
-                        lhs: QuantityExpr::Ref {
-                            qty: QuantityRef::ObjectCount { filter },
-                        },
-                        comparator: Comparator::GE,
-                        rhs: QuantityExpr::Fixed { value: n as i32 },
-                    },
-                ));
-            }
-        }
+    // "an opponent controls N or more / at least N / N or fewer [type]"
+    // (Defense of the Heart, Tectonic Edge).
+    if let Ok((rest2, condition)) = parse_opponent_controls_threshold(rest) {
+        return Ok((rest2, condition));
     }
 
     // CR 109.4 + CR 109.5: "an opponent controls more [type] than you" —
@@ -12772,6 +12935,34 @@ fn parse_a_library_size_condition(input: &str) -> OracleResult<'_, StaticConditi
             },
             comparator,
             QuantityExpr::Fixed { value: n as i32 },
+        ),
+    ))
+}
+
+/// CR 109.4 + CR 603.4: "[an opponent] controls <N or more | at least N | N or fewer> [type]" is
+/// existential: one opponent alone must reach the threshold, and the permanents of several
+/// opponents are not added up. Like the "controls no" sibling ([`parse_player_controls_no`]) it
+/// folds the per-player counts, here to the extreme that decides the comparison.
+fn parse_opponent_controls_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) =
+        delimited(tag("controls "), parse_amount_threshold, tag(" ")).parse(input)?;
+    // "at least two more lands than you" compares with you and has its own reader.
+    let (rest, _) = not(tag::<_, _, OracleError<'_>>("more ")).parse(rest)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let consumed = input.len() - remainder.len();
+    Ok((
+        &input[consumed..],
+        make_quantity_comparison(
+            QuantityRef::ControlledByEachPlayer {
+                filter,
+                aggregate: existential_aggregate(comparator),
+                relation: PlayerRelation::Opponent,
+            },
+            comparator,
+            n,
         ),
     ))
 }
@@ -21883,6 +22074,26 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_monarch_identity_is_negated_for_every_subject() {
+        for (text, player) in [
+            ("you're not the monarch", PlayerScope::Controller),
+            ("you are not the monarch", PlayerScope::Controller),
+            ("you aren't the monarch", PlayerScope::Controller),
+            ("that player isn't the monarch", PlayerScope::ScopedPlayer),
+        ] {
+            let (rest, condition) = parse_inner_condition(text).expect(text);
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                condition,
+                StaticCondition::Not {
+                    condition: Box::new(StaticCondition::IsMonarch { player }),
+                },
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn test_you_are_the_monarch() {
         let (rest, c) = parse_inner_condition("you are the monarch").unwrap();
         assert_eq!(rest, "");
@@ -27861,49 +28072,53 @@ mod tests {
         }
     }
 
-    /// CR 109.3 + CR 603.4: Defense of the Heart's "if an opponent controls
-    /// three or more creatures" parses as `ObjectCount(controller=Opponent,
-    /// Creature) >= 3`.
+    /// CR 109.4 + CR 603.4: "an opponent controls N or more / at least N / N or fewer <type>" asks
+    /// for ONE opponent (Defense of the Heart, Tectonic Edge), so the threshold is compared with
+    /// the extreme of the per-opponent counts, never with their sum.
     #[test]
-    fn test_parse_condition_an_opponent_controls_n_or_more_type() {
-        use crate::types::ability::TypedFilter;
-        let (_rest, c) =
-            parse_inner_condition("an opponent controls three or more creatures").unwrap();
-        match c {
-            StaticCondition::QuantityComparison {
-                lhs:
-                    QuantityExpr::Ref {
-                        qty: QuantityRef::ObjectCount { filter },
-                    },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 3 },
-            } => match filter {
-                TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    ..
-                }) => {}
-                other => panic!("expected Typed filter Opponent, got {other:?}"),
-            },
-            other => panic!("expected ObjectCount GE 3, got {other:?}"),
+    fn an_opponent_controls_a_threshold_is_existential_over_opponents() {
+        for (text, type_filter, aggregate, comparator, n) in [
+            (
+                "an opponent controls three or more creatures",
+                TypeFilter::Creature,
+                AggregateFunction::Max,
+                Comparator::GE,
+                3,
+            ),
+            (
+                "an opponent controls at least two artifacts",
+                TypeFilter::Artifact,
+                AggregateFunction::Max,
+                Comparator::GE,
+                2,
+            ),
+            (
+                "an opponent controls two or fewer lands",
+                TypeFilter::Land,
+                AggregateFunction::Min,
+                Comparator::LE,
+                2,
+            ),
+        ] {
+            assert_eq!(
+                parse_inner_condition(text),
+                Ok((
+                    "",
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::ControlledByEachPlayer {
+                                filter: TargetFilter::Typed(TypedFilter::new(type_filter)),
+                                aggregate,
+                                relation: PlayerRelation::Opponent,
+                            },
+                        },
+                        comparator,
+                        rhs: QuantityExpr::Fixed { value: n },
+                    }
+                )),
+                "{text}"
+            );
         }
-    }
-
-    /// CR 109.3: "an opponent controls at least N <filter>" must share the
-    /// threshold idiom with "N or more".
-    #[test]
-    fn test_parse_condition_an_opponent_controls_at_least_n_type() {
-        let (_rest, c) =
-            parse_inner_condition("an opponent controls at least two artifacts").unwrap();
-        assert!(matches!(
-            c,
-            StaticCondition::QuantityComparison {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount { .. }
-                },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 2 },
-            }
-        ));
     }
 
     /// CR 119.3 + CR 603.4: Y'shtola's "a player lost 4 or more life this

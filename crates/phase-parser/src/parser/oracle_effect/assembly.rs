@@ -18,8 +18,9 @@ use nom::Parser;
 
 use crate::parser::oracle_ir::ast::*;
 use crate::parser::oracle_ir::effect_chain::{
-    AbsorbKind, ClauseDisposition, ClauseId, ClauseIr, ClausePlacement, EffectChainIr,
-    OtherwiseKind, PlayerScopeRewrite, PriorModifier, ReplaceMeaningKind, ReplicateKind,
+    AbsorbKind, ClauseDisposition, ClauseId, ClauseIr, ClausePlacement, DelayedGateTiming,
+    EffectChainIr, OtherwiseKind, PlayerScopeRewrite, PriorModifier, ReplaceMeaningKind,
+    ReplicateKind,
 };
 use crate::parser::oracle_ir::effect_chain::{
     TokenCreationResultRead, UNPROVED_TOKEN_CREATION_RESULT,
@@ -5008,17 +5009,21 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 let lifted_repeat_for = std::mem::take(&mut inner.repeat_for);
                 let lifted_repeat_timing = std::mem::take(&mut inner.repeat_timing);
                 let lifted_player_scope = std::mem::take(&mut inner.player_scope);
-                // CR 603.4 + CR 603.7c + CR 603.7e + CR 400.7: a source-zone
-                // intervening-if names the delayed source at fire and resolution
-                // time. Keep only
-                // the exact `SourceMatchesFilter { Typed([InZone]) }` bridge
-                // on the delayed payload; every other condition retains the
-                // established outer-wrapper lift above.
-                let keep_source_zone_condition_on_payload = lifted_condition
-                    .as_ref()
-                    .and_then(ability_condition_to_static_condition)
-                    .is_some_and(|condition| is_delayed_source_zone_condition(&condition));
-                if keep_source_zone_condition_on_payload {
+                // CR 603.7a + CR 608.2h: a gate behind the delayed instruction
+                // ("destroy it at the beginning of the next end step if it didn't
+                // attack this turn", Norritt) is checked as that instruction resolves.
+                // CR 603.4 + CR 603.7c + CR 603.7e + CR 400.7: so is a source-zone
+                // intervening-if (the exact `SourceMatchesFilter { Typed([InZone]) }`
+                // bridge), which names the delayed source at fire and resolution time.
+                // Every other condition retains the established outer-wrapper lift above.
+                let keep_condition_on_payload = match clause_ir.delayed_gate_timing {
+                    DelayedGateTiming::AtResolution => true,
+                    DelayedGateTiming::AtCreation => lifted_condition
+                        .as_ref()
+                        .and_then(ability_condition_to_static_condition)
+                        .is_some_and(|condition| is_delayed_source_zone_condition(&condition)),
+                };
+                if keep_condition_on_payload {
                     inner.condition = lifted_condition.clone();
                 }
                 // CR 608.2c: The `CreateDelayedTrigger` wrapper — not its payload —
@@ -5042,7 +5047,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     Effect::create_delayed_trigger(delayed_cond.clone(), inner, None),
                 );
                 current.reads_return_result = delayed_return_reader;
-                current.condition = (!keep_source_zone_condition_on_payload)
+                current.condition = (!keep_condition_on_payload)
                     .then_some(lifted_condition)
                     .flatten();
                 current.optional = lifted_optional;

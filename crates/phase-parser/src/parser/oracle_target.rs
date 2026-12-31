@@ -8859,9 +8859,9 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
         CurrentPairingForm::BlocksSubject => nom_quantity::blocking_subject_prop(match subject {
             CombatRelationSubject::Source => BlockItSubject::Source,
             CombatRelationSubject::EventParentTarget => BlockItSubject::EventSubject,
-            CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
-                return None
-            }
+            CombatRelationSubject::Recipient
+            | CombatRelationSubject::ParentTarget
+            | CombatRelationSubject::AnaphoricTarget => return None,
         }),
         CurrentPairingForm::Relation(form) => FilterProp::CombatRelation {
             relation: form.relation(),

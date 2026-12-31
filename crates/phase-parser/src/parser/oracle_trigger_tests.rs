@@ -17894,7 +17894,10 @@ fn trigger_you_tap_a_land_for_colorless_mana() {
         ))
     );
     assert_eq!(def.valid_target, Some(TargetFilter::Controller));
-    assert_eq!(def.taps_for_mana_produced, Some(vec![ManaType::Colorless]));
+    assert_eq!(
+        def.taps_for_mana_produced,
+        Some(TappedManaFilter::Types(vec![ManaType::Colorless]))
+    );
     let execute = def.execute.as_deref().expect("trigger should execute");
     assert!(matches!(
         execute.effect.as_ref(),
@@ -17977,6 +17980,38 @@ fn tyvar_the_bellicose_parses_the_granted_mana_trigger() {
             target: TargetFilter::SelfRef,
         }
     );
+}
+
+#[test]
+fn tapped_for_mana_of_the_chosen_color_keeps_the_color_in_both_voices() {
+    for (line, produced) in [
+        (
+            "Whenever a basic land is tapped for mana of the chosen color, its controller adds an additional one mana of that color.",
+            Some(TappedManaFilter::Produced(
+                crate::types::ability::ManaAbilityProducedFilter::SourceChosenColor,
+            )),
+        ),
+        (
+            "Whenever a player taps a land for mana of the chosen color, that player adds an additional one mana of that color.",
+            Some(TappedManaFilter::Produced(
+                crate::types::ability::ManaAbilityProducedFilter::SourceChosenColor,
+            )),
+        ),
+        (
+            "Whenever a basic land is tapped for mana, its controller adds an additional {G}.",
+            None,
+        ),
+    ] {
+        let def = parse_trigger_line(line, "Test Card");
+        assert_eq!(def.mode, TriggerMode::TapsForMana, "{line}");
+        assert_eq!(def.taps_for_mana_produced, produced, "{line}");
+    }
+    // A restriction that isn't read must not widen the trigger to every tap.
+    let unread = parse_trigger_line(
+        "Whenever a basic land is tapped for mana by a wizard, draw a card.",
+        "Test Card",
+    );
+    assert_ne!(unread.mode, TriggerMode::TapsForMana);
 }
 
 #[test]
@@ -39697,22 +39732,26 @@ fn trigger_become_copy_without_this_ability_clause_emits_no_retain() {
 /// trigger fires unconditionally for every other creature, but the "may
 /// draw a card" effect is gated on the triggering creature's power being
 /// strictly greater than the max power of every other creature.
-/// Regression for the silently-dropped intervening-if condition (#333).
+/// Regression for the silently-dropped condition (#333). The "if" stands behind the
+/// effect, so it is no intervening-if (CR 603.4): it stays on the effect and is
+/// checked as the ability resolves.
 #[test]
-fn trigger_intervening_if_selvala_power_greater_than_each_other() {
+fn trigger_effect_condition_selvala_power_greater_than_each_other() {
     let def = parse_trigger_line(
             "Whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power.",
             "Selvala, Heart of the Wilds",
         );
-    let Some(TriggerCondition::QuantityComparison {
+    assert_eq!(def.condition, None, "no condition on the trigger itself");
+    let execute = def.execute.expect("Selvala trigger must have an execute");
+    let Some(AbilityCondition::QuantityCheck {
         lhs,
         comparator,
         rhs,
-    }) = &def.condition
+    }) = &execute.condition
     else {
         panic!(
-            "expected QuantityComparison intervening-if, got {:?}",
-            def.condition
+            "expected a QuantityCheck on the effect, got {:?}",
+            execute.condition
         );
     };
     // LHS: the triggering creature's power.
@@ -39749,16 +39788,6 @@ fn trigger_intervening_if_selvala_power_greater_than_each_other() {
         tf.properties.contains(&FilterProp::OtherThanTriggerObject),
         "expected OtherThanTriggerObject in aggregate filter, got {:?}",
         tf.properties
-    );
-    // CR 603.4: the source-referential condition is non-re-homeable, so it
-    // hoists to the trigger-level condition — it must NOT also re-home onto
-    // the clause-level `execute.condition`.
-    let execute = def.execute.expect("Selvala trigger must have an execute");
-    assert!(
-        execute.condition.is_none(),
-        "a hoisted non-re-homeable `if` must not also re-home onto the \
-             clause-level condition, got {:?}",
-        execute.condition,
     );
 }
 
@@ -52785,10 +52814,20 @@ fn delayed_player_damage_head_preserves_recipient_and_remainder() {
     let (_, parsed) = parse_batched_damage_head(with_flying).unwrap();
     assert_eq!(parsed.recipient, Recipient::APlayer);
     assert_eq!(parsed.source_remainder.trim(), "and an unknown ability");
-    assert!(try_parse_one_or_more_combat_damage_to_player(
-        "whenever one or more creatures you control deal combat damage to one or more players"
-    )
-    .is_none());
+    // CR 603.2c: Contaminant Grafter triggers once however many players were hit, so the
+    // recipients are one batch; "a player" is one occurrence for each.
+    for (recipient, grouping) in [
+        ("one or more players", DamageReceivedGrouping::WholeBatch),
+        ("a player", DamageReceivedGrouping::PerEvent),
+    ] {
+        let (_, printed) = try_parse_one_or_more_combat_damage_to_player(&format!(
+            "whenever one or more creatures you control deal combat damage to {recipient}"
+        ))
+        .expect("printed batched damage trigger");
+        assert_eq!(printed.valid_target, Some(TargetFilter::Player));
+        assert_eq!(printed.damage_received_grouping, grouping, "{recipient}");
+        assert!(printed.batched);
+    }
 }
 #[test]
 fn opponent_attack_destination_keeps_the_union_in_one_trigger() {

@@ -859,7 +859,7 @@ fn parse_replacement_line_inner(
 
     // --- Counter addition replacement: "if one or more ... counters would be put on..." ---
 
-    if let Some(def) = parse_energy_get_replacement(&lower, &text) {
+    if let Some(def) = parse_you_would_get_counters_replacement(&lower, &text) {
         return Some(def);
     }
 
@@ -5702,9 +5702,9 @@ fn enters_with_condition_suffix(
     } else if let Some(cond) = kicker_condition {
         // CR 702.33d
         EntersWithGate::Parsed(cond.clone())
-    } else if let Some(zone) = extract_cast_from_zone_suffix(work_text) {
-        // CR 603.4
-        EntersWithGate::Parsed(ReplacementCondition::CastFromZone { zone })
+    } else if let Some(cond) = extract_cast_gate_suffix(work_text) {
+        // CR 614.1c
+        EntersWithGate::Parsed(cond)
     } else if extract_you_attacked_this_turn_suffix(work_text) {
         // CR 207.2c (Raid)
         EntersWithGate::Parsed(ReplacementCondition::YouAttackedThisTurn)
@@ -8034,36 +8034,41 @@ fn parse_lower_mana_cost(cost_text: &str) -> Option<ManaCost> {
         .map(|(_, cost)| cost)
 }
 
-/// CR 603.4: Detect a trailing "if you cast it from [zone]" gate on a
-/// self-ETB replacement. Used by Myojin of Blooming Dawn / of Cryptic
-/// Dreams / of Grim Betrayal / of Towering Might / of Roaring Blades —
-/// "~ enters with an indestructible counter on it if you cast it from
-/// your hand."
-///
-/// Composable: any zone that the runtime tracks via `cast_from_zone` can
-/// be matched here. We currently parse `your hand`, `your graveyard`,
-/// and `exile` since those are the textually attested forms.
-fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Zone> {
-    use crate::parser::oracle_nom::error::OracleError;
-    use nom::bytes::complete::tag;
-    // Locate the suffix.
-    let (rest, _) = take_until::<_, _, OracleError<'_>>("if you cast it from ")
-        .parse(work_text)
-        .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("if you cast it from ")
-        .parse(rest)
-        .ok()?;
-    // Match the zone tail.
-    let zone = if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("your hand").parse(rest) {
-        Zone::Hand
-    } else if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("your graveyard").parse(rest) {
-        Zone::Graveyard
-    } else if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("exile").parse(rest) {
-        Zone::Exile
-    } else {
-        return None;
+/// CR 614.1c: the trailing "if you cast it [from <zone>]" / "if you didn't cast it [from <zone>]"
+/// gate of a self-ETB replacement (Myojin of Blooming Dawn, Nine-Lives Familiar, Epochrasite).
+fn extract_cast_gate_suffix(work_text: &str) -> Option<ReplacementCondition> {
+    nom_primitives::scan_preceded(work_text, parse_cast_gate).map(|(_, gate, _)| gate)
+}
+
+/// One cast gate, read to its end: a tail that names another origin ("from anywhere other than
+/// your hand") is no gate of this grammar.
+fn parse_cast_gate(input: &str) -> OracleResult<'_, ReplacementCondition> {
+    let (rest, polarity) = preceded(
+        tag("if you "),
+        alt((
+            value(GatePolarity::OnlyIf, tag("cast it")),
+            value(GatePolarity::Unless, tag("didn't cast it")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, zone) = opt(preceded(
+        tag(" from "),
+        alt((
+            value(Zone::Hand, tag("your hand")),
+            value(Zone::Graveyard, tag("your graveyard")),
+            value(Zone::Exile, tag("exile")),
+        )),
+    ))
+    .parse(rest)?;
+    let (rest, _) = peek(alt((tag("."), tag(","), eof))).parse(rest)?;
+    let gate = ReplacementCondition::CastFromZone { zone };
+    let gate = match polarity {
+        GatePolarity::OnlyIf => gate,
+        GatePolarity::Unless => ReplacementCondition::Not {
+            condition: Box::new(gate),
+        },
     };
-    Some(zone)
+    Ok((rest, gate))
 }
 
 /// CR 207.2c (Raid): Detect a trailing "if you attacked this turn" gate
@@ -9245,6 +9250,26 @@ fn graveyard_replacement_subject_filter(subject: &str) -> Option<TargetFilter> {
     Some(filter)
 }
 
+/// CR 109.4: peel the relative clause "you didn't control" off the subject's noun ("a card you
+/// didn't control", Valgavoth, Terror Eater). The noun keeps its own axes (card or token, type),
+/// and the clause becomes a filter: the object as it last existed was not controlled by you. A
+/// card that nobody controls, such as a milled one, fits as well.
+fn split_uncontrolled_subject(subject: &str) -> (&str, Option<TargetFilter>) {
+    const CLAUSE: &str = " you didn't control";
+    all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(CLAUSE),
+        tag(CLAUSE),
+    ))
+    .parse(subject)
+    .map_or((subject, None), |(_, noun)| {
+        let yours = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You));
+        let not_yours = TargetFilter::Not {
+            filter: Box::new(yours),
+        };
+        (noun, Some(not_yours))
+    })
+}
+
 /// CR 108.2b + CR 111.1: does this folded subject filter say anything the
 /// caller's own token axis does not?
 ///
@@ -9426,7 +9451,7 @@ fn parse_graveyard_redirect_replacement(
         TokenOnly,
     }
 
-    let ((scope, token_scope, outcome, subject, window, origin), consequent) =
+    let ((scope, token_scope, outcome, subject, uncontrolled, window, origin), consequent) =
         nom_on_lower(normalized, norm_lower, |i| {
             // Prefix: "if <subject> would be put into <scope> graveyard[ from <zone>][ <window>], "
             // This mandatory tag is the SOLE recognition authority for the
@@ -9437,6 +9462,7 @@ fn parse_graveyard_redirect_replacement(
             // — and classify its token axis (CR 108.2b + CR 111.1) from the captured slice.
             let (i, subject) =
                 take_until::<_, _, OracleError<'_>>(" would be put into ").parse(i)?;
+            let (subject, uncontrolled) = split_uncontrolled_subject(subject);
             // CR 108.2b + CR 111.1: a card-noun subject WITHOUT an "or token" rider
             // is token-excluding (Leyline of the Void: "a card"). The inclusive RIP
             // phrasing ("a card or token") names tokens explicitly and stays
@@ -9551,6 +9577,7 @@ fn parse_graveyard_redirect_replacement(
                     token_scope,
                     outcome,
                     subject.to_string(),
+                    uncontrolled,
                     window,
                     origin,
                 ),
@@ -9605,13 +9632,14 @@ fn parse_graveyard_redirect_replacement(
     let valid_card = if is_self_replacement {
         Some(TargetFilter::SelfRef)
     } else {
-        match (subject_filter, props_filter) {
-            // CR 614.1 + CR 400.3: both axes constrain, and both must hold.
-            (Some(subject), Some(props)) => Some(TargetFilter::And {
-                filters: vec![subject, props],
-            }),
-            (Some(only), None) | (None, Some(only)) => Some(only),
-            (None, None) => None,
+        // CR 614.1 + CR 400.3: every axis that constrains must hold.
+        let mut filters: Vec<_> = [subject_filter, props_filter, uncontrolled]
+            .into_iter()
+            .flatten()
+            .collect();
+        match filters.len() {
+            0 | 1 => filters.pop(),
+            _ => Some(TargetFilter::And { filters }),
         }
     };
     // CR 400.1 + CR 700.4: fold the stated origin in last, so it applies to
@@ -14993,6 +15021,80 @@ fn token_description_to_spec(
     })
 }
 
+/// CR 614.1a + CR 122.1: "If you would get one or more <counters | {E} | poison counters>, you get
+/// <that many plus N | twice that many | an additional> … instead." (Winding Constrictor, Izzet
+/// Generatorium, Aether Refinery).
+///
+/// A player gets these counters, so the recipient is the source's controller alone
+/// (`TargetFilter::Controller`, as in "or on yourself"): counters on that player's permanents
+/// are another sentence's business.
+fn parse_you_would_get_counters_replacement(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (kind, modification)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("if you would get one or more "),
+            parse_player_counter_noun,
+            // Reminder text behind the noun leaves its space: "{e} (energy counters), you".
+            (multispace0, tag(", you get ")),
+        ),
+        terminated(
+            parse_player_counter_modification,
+            (
+                tag(" "),
+                alt((
+                    tag("of each of those kinds of counters"),
+                    tag("of those counters"),
+                    recognize(parse_player_counter_noun),
+                )),
+                tag(" instead"),
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .valid_card(TargetFilter::Controller)
+        .quantity_modification(modification)
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_match = kind;
+    Some(def)
+}
+
+/// CR 122.1 + CR 107.14: how a player's counters are named; `None` is every kind.
+fn parse_player_counter_noun(input: &str) -> OracleResult<'_, Option<CounterMatch>> {
+    let of_kind = |kind: String| Some(CounterMatch::OfType(CounterType::Generic(kind)));
+    alt((
+        map(tag("{e}"), move |_| of_kind("energy".to_string())),
+        value(None, tag("counters")),
+        map(
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counters")),
+            move |kind| of_kind(kind.to_string()),
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 614.1a: how many counters the player gets instead.
+fn parse_player_counter_modification(input: &str) -> OracleResult<'_, QuantityModification> {
+    alt((
+        value(QuantityModification::DOUBLE, tag("twice that many")),
+        map(
+            preceded(tag("that many plus "), nom_primitives::parse_number),
+            |value| QuantityModification::Plus { value },
+        ),
+        value(
+            QuantityModification::Plus { value: 1 },
+            tag("an additional"),
+        ),
+    ))
+    .parse(input)
+}
+
 /// CR 614.1a: Parse counter addition replacement effects.
 /// Handles "twice that many ... counters" (Primal Vigor, Doubling Season),
 /// "that many plus N ... counters" (Hardened Scales, Branching Evolution),
@@ -15000,24 +15102,6 @@ fn token_description_to_spec(
 /// applier saturates at 0 because counters are markers per CR 122.1 — you
 /// can't put a negative number of markers on a permanent — and the
 /// -1/-1-specific P/T semantics live in CR 122.1a / CR 613.4c.
-/// CR 107.14 + CR 614.1a: Izzet Generatorium — additional {E} on would-get events.
-fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
-    all_consuming(value(
-        (),
-        (
-            tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
-            tag("you get an additional {e} instead."),
-        ),
-    ))
-    .parse(lower)
-    .ok()?;
-
-    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
-        .quantity_modification(QuantityModification::Plus { value: 1 })
-        .description(original_text.to_string());
-    def.valid_player = Some(ReplacementPlayerScope::You);
-    Some(def)
-}
 fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::QuantityModification;
 
@@ -35001,19 +35085,44 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         }));
     }
 
+    /// CR 614.1a + CR 122.1: "you would get" scopes to counters put on the source's controller
+    /// (`valid_card` is the player alone), of the named kind.
     #[test]
-    fn parses_energy_get_additional_replacement() {
-        let def = parse_replacement_line(
-            "If you would get one or more {E}, you get an additional {E} instead.",
-            "Izzet Generatorium",
-        )
-        .expect("energy get replacement");
-        assert_eq!(def.event, ReplacementEvent::AddCounter);
-        assert_eq!(
-            def.quantity_modification,
-            Some(QuantityModification::Plus { value: 1 })
-        );
-        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+    fn you_would_get_counters_reads_kind_and_amount() {
+        let energy = || {
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "energy".to_string(),
+            )))
+        };
+        for (text, kind, modification) in [
+            (
+                "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead.",
+                None,
+                QuantityModification::Plus { value: 1 },
+            ),
+            (
+                "If you would get one or more {E} (energy counters), you get that many plus one {E} instead.",
+                energy(),
+                QuantityModification::Plus { value: 1 },
+            ),
+            (
+                "If you would get one or more {E} (energy counters), you get twice that many {E} instead.",
+                energy(),
+                QuantityModification::DOUBLE,
+            ),
+            (
+                "If you would get one or more {E}, you get an additional {E} instead.",
+                energy(),
+                QuantityModification::Plus { value: 1 },
+            ),
+        ] {
+            let def = parse_replacement_line(text, "Test Card").expect(text);
+            assert_eq!(def.event, ReplacementEvent::AddCounter, "{text}");
+            assert_eq!(def.quantity_modification, Some(modification), "{text}");
+            assert_eq!(def.counter_match, kind, "{text}");
+            assert_eq!(def.valid_card, Some(TargetFilter::Controller), "{text}");
+            assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You), "{text}");
+        }
     }
 
     #[test]

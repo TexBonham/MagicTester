@@ -47458,9 +47458,13 @@ fn printed_draw_exclusions_reach_the_intended_optional_node() {
                 assert_eq!(trigger["execute"]["effect"]["destination"], "Exile");
                 assert!(node["condition"].is_object());
             }
-            "Selvala, Heart of the Wilds" | "Sygg, River Cutthroat" => {
-                assert!(trigger["condition"].is_object())
+            // CR 608.2c: "that creature's controller may draw a card if its power is …" is
+            // part of the effect, not an intervening "if".
+            "Selvala, Heart of the Wilds" => {
+                assert!(trigger["condition"].is_null(), "{trigger}");
+                assert!(node["condition"].is_object(), "{node}");
             }
+            "Sygg, River Cutthroat" => assert!(trigger["condition"].is_object()),
             _ => {}
         }
         assert!(!face.to_string().contains("printed_clause"), "{name}");

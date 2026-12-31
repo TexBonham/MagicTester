@@ -3114,16 +3114,9 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
                     tag("a number of additional "),
                     nom_primitives::parse_counter_type_typed,
                     tag(" counters on it equal to "),
-                    tag("the number of times it's been cast from the command zone this game"),
+                    parse_paid_commander_cast_count,
                 ),
-                |(_, counter_type, _, _)| {
-                    (
-                        counter_type,
-                        QuantityExpr::Ref {
-                            qty: QuantityRef::CommanderCastFromCommandZoneCount,
-                        },
-                    )
-                },
+                |(_, counter_type, _, qty)| (counter_type, QuantityExpr::Ref { qty }),
             ),
         )),
         opt(char('.')),
@@ -3135,6 +3128,25 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
         counter_type,
         count,
     })
+}
+
+/// CR 903.8: "the number of times it's been cast from the command zone this game" in a rider on
+/// mana spent to cast your commander, which is "it" (Opal Palace, Study Hall).
+fn parse_paid_commander_cast_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::CommanderCastFromCommandZoneCount,
+        tag("the number of times it's been cast from the command zone this game"),
+    )
+    .parse(input)
+}
+
+/// CR 107.3i: cut "…, where X is <the commander's cast count>" off a spend trigger's effect.
+fn split_where_x_is_cast_count(effect_text: &str) -> Option<(&str, QuantityRef)> {
+    let (_, (effect, tail)) = nom_primitives::split_once_on(effect_text, ", where x is ").ok()?;
+    let (_, count) = all_consuming(parse_paid_commander_cast_count)
+        .parse(tail)
+        .ok()?;
+    Some((effect, count))
 }
 
 /// CR 106.6 + CR 702.10: Parse mana-rider keyword grants:
@@ -3228,16 +3240,28 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     if effect_text.is_empty() {
         return None;
     }
+    let (effect_text, x) = split_where_x_is_cast_count(effect_text)
+        .map_or((effect_text, None), |(effect, count)| (effect, Some(count)));
     // Parse the reflexive effect (scry N, gain N life, draw a card, copy that spell…).
     // CR 603.7 + CR 608.2k: a mana-spend trigger's body has no announced parent
     // target; hand down the event-source binding so the bare "that spell"
     // anaphor keeps it (Primal Wellspring, Pyromancer's Goggles).
     // Standalone mode, matching this builder's pre-existing entry point.
-    let ability = super::lower_ability_ir(&super::parse_ability_ir_standalone_with_spell_anaphor(
-        effect_text,
-        AbilityKind::Activated,
-        super::SpellAnaphorBinding::EventSource,
-    ));
+    let mut ability =
+        super::lower_ability_ir(&super::parse_ability_ir_standalone_with_spell_anaphor(
+            effect_text,
+            AbilityKind::Activated,
+            super::SpellAnaphorBinding::EventSource,
+        ));
+    if let Some(x) = x {
+        super::each_quantity_expr_mut(&mut ability.effect, &mut |count| {
+            super::each_quantity_ref_mut(count, &mut |qty| {
+                if matches!(qty, QuantityRef::Variable { name } if name == "X") {
+                    *qty = x.clone();
+                }
+            });
+        });
+    }
     // COVERAGE-HONESTY ALLOWLIST — what it is actually for (CR 608.2c):
     // `parse_effect_chain` parses some spell-referencing effects only PARTIALLY and
     // silently swallows the remainder. Jade Orb of Dragonkind's "it enters with an
@@ -5263,6 +5287,34 @@ mod tests {
             }
             other => panic!("expected TriggerOnSpend, got {other:?}"),
         }
+    }
+
+    /// CR 903.8: Study Hall's X is the commander's cast count.
+    #[test]
+    fn parses_study_hall_spend_trigger() {
+        let grant = parse_mana_spend_trigger(
+            "when you spend this mana to cast your commander, scry x, where x is the number of times it's been cast from the command zone this game.",
+        )
+        .expect("Study Hall spend trigger must parse");
+        let ManaSpellGrant::TriggerOnSpend { filter, ability } = grant else {
+            panic!("expected TriggerOnSpend, got {grant:?}");
+        };
+        assert_eq!(
+            filter,
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::IsCommander]))
+        );
+        assert!(
+            matches!(
+                &*ability.effect,
+                Effect::Scry {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::CommanderCastFromCommandZoneCount
+                    },
+                    ..
+                }
+            ),
+            "{ability:?}"
+        );
     }
 
     /// The active-voice subject phrasing parses identically to the passive voice,
