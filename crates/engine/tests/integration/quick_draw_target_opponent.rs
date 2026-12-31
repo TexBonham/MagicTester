@@ -172,6 +172,15 @@ fn cast_quick_draw(
                 .act(GameAction::SelectTargets { targets: answer })
                 .expect("targeting my creature + the opponent must succeed");
         }
+        // One creature of mine and one opponent: both are chosen without a question.
+        WaitingFor::Priority { .. } => {
+            let targets = &runner.state().stack.last().expect("Quick Draw").ability();
+            let chain = targets.expect("a spell").sub_ability.as_deref();
+            assert_eq!(
+                chain.expect("the second sentence").targets,
+                [TargetRef::Player(opponent)]
+            );
+        }
         other => panic!("expected TargetSelection, got {other:?}"),
     }
 

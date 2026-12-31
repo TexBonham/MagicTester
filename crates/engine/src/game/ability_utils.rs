@@ -10905,14 +10905,31 @@ fn legal_targets_for_selected_slot(
     // controls" slot would have no satisfiable combination, hanging the
     // controller in multiplayer. The constraint itself is gated inside the
     // helper, so non-damage-trigger Player slots still offer every player.
-    if matches!(spec.filter, TargetFilter::Player)
-        && ability_needs_companion_target_player_slot(declaring_node)
-    {
+    //
+    // CR 601.2c: the slot belongs to the instruction that names the player, which may stand
+    // further down the chain ("… creatures target opponent controls" as the second sentence):
+    // the slot build asks that instruction, and so does this. Where the first instruction already
+    // names a target opponent, a later "that player" is one of those ("target opponent chooses
+    // self or others. If that player chooses self, the player sacrifices …", Feed the Machine).
+    let names_opponent = |node: &ResolvedAbility| {
+        ability_needs_companion_target_player_slot(node)
+            && effect_references_target_opponent(&node.effect)
+    };
+    let player_naming_node = node_at(ability, &spec.path)
+        .filter(|node| ability_needs_companion_target_player_slot(node))
+        .map(|node| {
+            if names_opponent(declaring_node) && !names_opponent(node) {
+                declaring_node
+            } else {
+                node
+            }
+        });
+    if let (TargetFilter::Player, Some(node)) = (&spec.filter, player_naming_node) {
         return companion_target_player_legal_targets(
             state,
-            declaring_node,
+            node,
             &state.pending_trigger_event_batch,
-            declaring_node.controller,
+            node.controller,
         );
     }
     // Each branch computes the raw legal set into `legal`; the per-instance
