@@ -425,6 +425,13 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             Effect::Goad {
                 target: TargetFilter::ParentTarget,
             } => *effect = Effect::GoadAll { target: population },
+            Effect::PhaseOut {
+                target: target @ TargetFilter::ParentTarget,
+                scope,
+            } => {
+                *target = population;
+                *scope = EffectScope::All;
+            }
             _ => {}
         }
     }
