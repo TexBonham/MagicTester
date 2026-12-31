@@ -28704,7 +28704,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
 
     /// C5 (D3): Check coverage at both the top-level quantity and nested
     /// candidate attr positions. The candidate reader supports both life-loss
-    /// windows, but only the unfiltered last-turn spell count. The unmodified
+    /// windows, but only the unfiltered spell counts. The unmodified
     /// Howler face is the positive control for the substituted conditions.
     #[test]
     fn windowed_history_coverage_distinguishes_supported_payloads() {
@@ -28720,8 +28720,8 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 window,
             })
         };
-        assert!(supported_with(spell_attr(None, TurnWindow::LastTurn)));
         for window in [TurnWindow::ThisTurn, TurnWindow::LastTurn] {
+            assert!(supported_with(spell_attr(None, window)));
             assert!(supported_with(existential_over_attr(
                 QuantityRef::LifeLost {
                     player: PlayerScope::ScopedPlayer,
@@ -28744,7 +28744,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             Some(TargetFilter::Typed(TypedFilter::creature())),
             TurnWindow::LastTurn
         )));
-        assert!(!supported_with(spell_attr(None, TurnWindow::ThisTurn)));
         // Top-level filtered last-turn spell count: no per-spell data survives.
         assert!(!supported_with(TriggerCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {

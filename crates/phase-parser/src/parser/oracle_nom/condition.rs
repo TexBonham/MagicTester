@@ -10699,32 +10699,37 @@ fn parse_spell_count_this_turn(input: &str) -> OracleResult<'_, StaticCondition>
 /// CR 603.4: "an opponent has/cast … this turn" plus the "they cast N or more
 /// spells this turn" timing-phrase anaphor (Because I Have Willed It: "At the
 /// beginning of your opponents' end step, if they cast four or more spells
-/// this turn" — "they" is the "your opponents" group, counted collectively
-/// across opponents like the sibling subject). The only printed card with the
-/// "they cast" shape (pool-verified); deliberately NOT the `PlayerScope::Target`
-/// anaphor convention ("choose target opponent. If they lost life…" reads a
-/// chosen target) — this card names no target, and the timing phrase is the
-/// only available antecedent.
+/// this turn" — "they" is the "your opponents" group, counted collectively).
+/// "An opponent cast N or more" asks for ONE opponent who cast that many
+/// (ruling on Mindbreak Trap), so it is an existential over the opponents. The
+/// only printed card with the "they cast" shape (pool-verified); deliberately
+/// NOT the `PlayerScope::Target` anaphor convention ("choose target opponent.
+/// If they lost life…" reads a chosen target) — this card names no target, and
+/// the timing phrase is the only available antecedent.
 fn parse_opponent_cast_spell_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = alt((
-        tag("an opponent has cast "),
-        tag("an opponent cast "),
-        tag("they cast "),
+    let (rest, single_caster) = alt((
+        value(
+            Some(PlayerRelation::Opponent),
+            alt((tag("an opponent has cast "), tag("an opponent cast "))),
+        ),
+        value(None, tag("they cast ")),
     ))
     .parse(input)?;
     if let Ok((rest, n)) = parse_ge_threshold(rest) {
         let (rest, _) = tag("spells this turn").parse(rest)?;
-        return Ok((
-            rest,
-            make_quantity_ge(
-                QuantityRef::SpellsCast {
-                    scope: CountScope::Opponents,
-                    filter: None,
-                    window: TurnWindow::ThisTurn,
-                },
+        let condition = match single_caster {
+            Some(relation) => existential_player_predicate(
+                relation,
+                spells_cast_in_window(CountScope::ScopedPlayer, None, TurnWindow::ThisTurn),
+                Comparator::GE,
+                QuantityExpr::Fixed { value: n as i32 },
+            ),
+            None => make_quantity_ge(
+                spells_cast_in_window(CountScope::Opponents, None, TurnWindow::ThisTurn),
                 n,
             ),
-        ));
+        };
+        return Ok((rest, condition));
     }
     let (rest, _) = parse_article(rest)?;
     let (rest, type_text) = take_until(" this turn").parse(rest)?;
@@ -24131,8 +24136,7 @@ mod tests {
 
     /// CR 601.2i + CR 603.4: the composed cast window — "no opponent cast a
     /// spell this turn" reads `SpellsCast` over the `Opponents` scope
-    /// (EQ-0, so the sum and the existential coincide), mirroring the
-    /// pre-existing "an opponent cast N or more spells this turn" mapping.
+    /// (EQ-0, so the sum and the existential coincide).
     #[test]
     fn no_opponent_cast_a_spell_this_turn_counts_no_opponent_casts() {
         let (rest, c) = parse_inner_condition("no opponent cast a spell this turn").unwrap();
@@ -24153,25 +24157,37 @@ mod tests {
         );
     }
 
+    /// One opponent has to have cast them (ruling on Mindbreak Trap).
     #[test]
-    fn opponent_cast_two_or_more_spells_this_turn_counts_opponents() {
-        let (rest, c) =
-            parse_inner_condition("an opponent cast two or more spells this turn").unwrap();
-        assert_eq!(rest, "");
-        assert_eq!(
-            c,
-            StaticCondition::QuantityComparison {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::SpellsCast {
-                        scope: CountScope::Opponents,
-                        filter: None,
-                        window: TurnWindow::ThisTurn,
+    fn opponent_cast_two_or_more_spells_this_turn_asks_for_one_opponent() {
+        for text in [
+            "an opponent cast two or more spells this turn",
+            "an opponent has cast two or more spells this turn",
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "");
+            assert_eq!(
+                c,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::PlayerCount {
+                            filter: PlayerFilter::PlayerAttribute {
+                                relation: PlayerRelation::Opponent,
+                                attr: Box::new(QuantityRef::SpellsCast {
+                                    scope: CountScope::ScopedPlayer,
+                                    filter: None,
+                                    window: TurnWindow::ThisTurn,
+                                }),
+                                comparator: Comparator::GE,
+                                value: Box::new(QuantityExpr::Fixed { value: 2 }),
+                            },
+                        },
                     },
-                },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 2 },
-            }
-        );
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                }
+            );
+        }
     }
 
     /// CR 607.2d + CR 608.2c: the self-or-others class (The Fate of the
@@ -24200,8 +24216,8 @@ mod tests {
 
     /// CR 603.4: Because I Have Willed It — "they cast four or more spells this
     /// turn". "They" is the timing-phrase group antecedent ("your opponents'
-    /// end step"), so the count sums across opponents, like the "an opponent
-    /// cast" sibling. The only printed card with this shape (pool-verified).
+    /// end step"), so the count sums across opponents. The only printed card with
+    /// this shape (pool-verified).
     #[test]
     fn they_cast_n_or_more_spells_this_turn_counts_opponents() {
         let (rest, c) = parse_inner_condition("they cast four or more spells this turn").unwrap();
