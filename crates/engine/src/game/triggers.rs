@@ -22442,7 +22442,11 @@ fn player_scope_unbound(scope: &PlayerScope, reader: BindingReader) -> bool {
         // `Target` is the first PLAYER target, which no earlier instruction of a
         // hypothetical resolution hands over (the walker binds only revealed or
         // looked-at objects), so it stays unbound for both readers.
-        PlayerScope::ScopedPlayer | PlayerScope::Target | PlayerScope::RecipientController => true,
+        // The same holds for a player chosen earlier in the resolution.
+        PlayerScope::ScopedPlayer
+        | PlayerScope::Target
+        | PlayerScope::ChosenPlayer { .. }
+        | PlayerScope::RecipientController => true,
         // CR 109.4 + CR 108.3: the controller or owner of the node's first object
         // target (`ability_utils::parent_target_controller` / `parent_target_owner`).
         PlayerScope::ParentObjectTarget { .. } => match reader {

@@ -25,7 +25,7 @@ use engine::types::actions::GameAction;
 use engine::types::card::LayoutKind;
 use engine::types::card_type::{CardType, CoreType, Supertype};
 use engine::types::events::GameEvent;
-use engine::types::game_state::{StackEntry, StackEntryKind};
+use engine::types::game_state::{StackEntry, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -826,6 +826,47 @@ fn nezumi_graverobber_does_not_flip_when_cards_remain_in_targeted_graveyard() {
         ),
         (Some(2), Some(1))
     );
+}
+
+/// "Then if that player has no cards in hand" reads the hand of the target, not mine.
+#[test]
+fn nezumi_shortfang_flips_when_the_target_has_no_cards_left_in_hand() {
+    const NEZUMI_SHORTFANG: &str = "{1}{B}, {T}: Target opponent discards a card. Then if that player has no cards in hand, flip this creature.";
+    for (mine, theirs) in [(2, 1), (0, 2)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let nezumi = scenario
+            .add_creature_from_oracle(P0, "Nezumi Shortfang", 1, 1, NEZUMI_SHORTFANG)
+            .id();
+        for (player, cards) in [(P0, mine), (P1, theirs)] {
+            for _ in 0..cards {
+                scenario.add_card_to_hand(player, "Plains");
+            }
+        }
+        scenario.add_basic_land(P0, ManaColor::Black);
+        scenario.add_basic_land(P0, ManaColor::Black);
+        let mut runner = scenario.build();
+        let object = runner.state_mut().objects.get_mut(&nezumi).unwrap();
+        object.back_face = Some(BackFaceData {
+            name: "Stabwhisker the Odious".to_string(),
+            ..nighteyes_alternative_face()
+        });
+        runner.activate(nezumi, 0).target_player(P1).resolve();
+        if let WaitingFor::DiscardChoice { cards, .. } = runner.state().waiting_for.clone() {
+            runner
+                .act(GameAction::SelectCards {
+                    cards: vec![cards[0]],
+                })
+                .unwrap();
+        }
+        runner.advance_until_stack_empty();
+        assert_eq!(runner.state().players[1].hand.len(), theirs - 1);
+        assert_eq!(
+            runner.state().objects[&nezumi].flipped,
+            theirs == 1,
+            "my hand has {mine} cards"
+        );
+    }
 }
 
 /// CR 108.3 + CR 404.1 + CR 710.4: "If no cards are in that graveyard" refers specifically to

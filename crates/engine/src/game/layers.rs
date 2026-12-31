@@ -783,6 +783,7 @@ fn permission_scope_is_keyable(scope: &PlayerScope) -> bool {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer => false,
     }
 }
@@ -817,6 +818,7 @@ fn permission_scope_selects(
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer => false,
     }
 }
@@ -1253,6 +1255,7 @@ pub fn prune_controller_untap_step_effects(state: &mut GameState, active_player:
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer => false,
         }
     });
@@ -1818,6 +1821,7 @@ impl<'a> ConditionContext<'a> {
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
@@ -1925,6 +1929,7 @@ fn designation_player(
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => None,

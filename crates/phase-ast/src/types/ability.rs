@@ -13915,6 +13915,11 @@ pub enum PlayerScope {
     /// `chosen_attributes` so a CDA P/T can track e.g. the chosen player's hand
     /// or graveyard size (Entropic Specter, Sewer Nemesis).
     SourceChosenPlayer,
+    /// CR 109.4 + CR 608.2c: the player chosen by the `index`-th `Effect::Choose` over players
+    /// earlier in the same resolution ("choose an opponent. If that player has more cards in hand
+    /// than you, …", Sandstone Oracle). The player-scalar-axis analogue of
+    /// `ControllerRef::ChosenPlayer`, read from `ResolvedAbility::chosen_players`.
+    ChosenPlayer { index: u8 },
     /// CR 513.1 + CR 611.2a + CR 603.7b: turn-AGNOSTIC deadline — the referenced
     /// step's NEXT occurrence regardless of whose turn ("the next end step", e.g.
     /// Niko, Light of Hope), as opposed to `Controller` ("your next end step",
@@ -14755,6 +14760,7 @@ fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -19734,6 +19740,7 @@ impl StaticMode {
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
@@ -33140,6 +33147,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::Opponent { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
@@ -33157,6 +33165,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::Target
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,

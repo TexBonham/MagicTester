@@ -2203,6 +2203,7 @@ pub(crate) fn player_scope_is_source_context_previewable(scope: &PlayerScope) ->
             .is_none_or(player_scope_is_source_context_previewable),
         PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SpecificPlayer { .. }
@@ -11369,6 +11370,7 @@ pub(crate) fn resolve_single_player_scope(
         // CR 613.1: the player persisted on the source via an "as ~ enters,
         // choose a player" replacement (Entropic Specter, Sewer Nemesis).
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx),
+        PlayerScope::ChosenPlayer { index } => chosen_player_of(ability, *index),
         // Aggregate scopes have no single-player reading.
         PlayerScope::Opponent { .. } | PlayerScope::AllPlayers { .. } => None,
         PlayerScope::AnyTurn => {
@@ -11382,6 +11384,11 @@ pub(crate) fn resolve_single_player_scope(
             )
         }
     }
+}
+
+/// CR 109.4 + CR 608.2c: the player an earlier "choose an opponent" of this resolution chose.
+fn chosen_player_of(ability: Option<&ResolvedAbility>, index: u8) -> Option<PlayerId> {
+    ability?.chosen_players.get(usize::from(index)).copied()
 }
 
 /// CR 102 + CR 119 + CR 402: Resolve a per-player scalar through a `PlayerScope`.
@@ -11495,6 +11502,9 @@ where
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx)
             .and_then(|pid| state.players.iter().find(|p| p.id == pid))
             .map_or(0, &mut extract),
+        PlayerScope::ChosenPlayer { index } => chosen_player_of(ability, *index)
+            .and_then(|pid| state.players.iter().find(|p| p.id == pid))
+            .map_or(0, &mut extract),
         // CR 104.3 + CR 104.5 + CR 800.4: a player who has left the game is
         // excluded from the aggregate population, same as
         // `resolve_player_count`'s candidate loop (outside its life-history
@@ -11597,6 +11607,7 @@ where
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => {

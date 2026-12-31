@@ -11272,6 +11272,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -12600,6 +12601,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { id: _ } => false,
@@ -44766,6 +44768,9 @@ fn resolve_grant_next_spell_ability(
     // future variant forces a maintainer to re-confirm its next-spell semantics.
     let player = match player_scope {
         PlayerScope::Target => Some(ability.target_player()),
+        PlayerScope::ChosenPlayer { index } => {
+            ability.chosen_players.get(usize::from(index)).copied()
+        }
         // CR 513.1: `AnyTurn` is a duration-timing referent that never reaches a
         // next-spell player-selection position; default to the controller.
         PlayerScope::Controller

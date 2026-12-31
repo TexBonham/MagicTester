@@ -1731,7 +1731,9 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
         PlayerScope::DefendingPlayer {
             reading: AttackRelationReading::AsDeclared,
         } => "the attacked player".to_string(),
-        PlayerScope::SourceChosenPlayer => "the chosen player".to_string(),
+        PlayerScope::SourceChosenPlayer | PlayerScope::ChosenPlayer { .. } => {
+            "the chosen player".to_string()
+        }
         PlayerScope::AnyTurn => "any turn".to_string(),
         // CR 109.4 + CR 611.2: display label for a snapshotted duration scope.
         PlayerScope::SpecificPlayer { .. } => "that player".to_string(),
@@ -1770,6 +1772,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         }
         PlayerScope::Target
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. }

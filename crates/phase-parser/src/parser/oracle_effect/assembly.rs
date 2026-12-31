@@ -2101,6 +2101,58 @@ fn same_kind_of_target(earlier: &Option<Vec<CoreType>>, other: &Option<Vec<CoreT
     }
 }
 
+/// CR 608.2c + CR 109.4: behind "choose an opponent" (Sandstone Oracle) and behind a target player
+/// ("target opponent discards a card", Nezumi Shortfang), "that player" in a number or a
+/// comparison is the player just named. The number reads as the scoped player, which only an
+/// instruction to each of several players has.
+fn bind_numbers_of_that_player(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let mut chosen_players = 0u8;
+    let mut named = None;
+    for link in prior.iter().flat_map(|instruction| {
+        std::iter::successors(Some(instruction), |link| link.sub_ability.as_deref())
+    }) {
+        match link.effect.as_ref() {
+            Effect::Choose { choice_type, .. } if choice_type.chooses_player() => {
+                named = Some(PlayerScope::ChosenPlayer {
+                    index: chosen_players,
+                });
+                chosen_players = chosen_players.saturating_add(1);
+            }
+            _ if link.player_scope.is_some() => named = None,
+            effect => {
+                if link.target_choice_timing == TargetChoiceTiming::Stack
+                    && effect.target_filter().is_some_and(|filter| {
+                        !filter.is_context_ref() && filter.denotes_player_target()
+                    })
+                {
+                    named = Some(PlayerScope::Target);
+                }
+            }
+        }
+    }
+    let Some(named) = named else { return };
+    let mut bind = |quantity: &mut QuantityExpr| {
+        quantity.each_ref_mut(&mut |qty| {
+            if let Some(player) = qty.player_scope_mut() {
+                if *player == PlayerScope::ScopedPlayer {
+                    *player = named.clone();
+                }
+            }
+        });
+    };
+    let mut link = Some(def);
+    while let Some(current) = link {
+        if current.player_scope.is_some() {
+            return;
+        }
+        if let Some(condition) = current.condition.as_mut() {
+            super::each_condition_quantity_mut(condition, &mut bind);
+        }
+        current.effect.for_each_quantity_expr_mut(&mut bind);
+        link = current.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2d + CR 603.7b/d/e: WHEN a stamped announcer anaphor will be resolved.
 ///
 /// CR 608.2c binds the clause's anaphor by the rules of English; CR 608.2d then
@@ -5630,6 +5682,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_that_spell_to_targeted_spell(&mut current, &defs);
             // CR 115.3: "target Dinosaur … to another target creature" (Itzquinth).
             bind_another_target_to_earlier_targets(&mut current, &defs);
+            // CR 608.2c: "choose an opponent. If that player has more cards in hand than you …"
+            bind_numbers_of_that_player(&mut current, &defs);
             defs.push(current);
         }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);

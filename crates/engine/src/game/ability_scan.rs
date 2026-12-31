@@ -7736,7 +7736,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
-        PlayerScope::SourceChosenPlayer => Axes::NONE,
+        PlayerScope::SourceChosenPlayer | PlayerScope::ChosenPlayer { .. } => Axes::NONE,
         // CR 513.1: turn-agnostic end-step deadline reached via the
         // `UntilNextStepOf` duration walk — a pure timing referent, no axes.
         PlayerScope::AnyTurn => Axes::NONE,
@@ -12133,6 +12133,7 @@ fn poisoned(out: &mut Vec<ComparatorRead>, player: &PlayerScope) {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => return out.push(ComparatorRead::Unstated),

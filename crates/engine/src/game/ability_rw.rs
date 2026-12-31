@@ -8722,6 +8722,8 @@ fn rw_player_scope(x: &PlayerScope) -> RwProfile {
         PlayerScope::Controller
         | PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        // Resolution-local, like `ControllerRef::ChosenPlayer`.
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::Opponent { .. }
         | PlayerScope::RecipientController
         | PlayerScope::AnyTurn

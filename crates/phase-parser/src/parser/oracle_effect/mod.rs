@@ -51142,28 +51142,36 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     }
 }
 
+/// The numbers a condition compares ("if that player has more cards in hand than you").
+pub(super) fn each_condition_quantity_mut(
+    condition: &mut AbilityCondition,
+    f: &mut dyn FnMut(&mut QuantityExpr),
+) {
+    match condition {
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+            f(lhs);
+            f(rhs);
+        }
+        AbilityCondition::QuantityQuality {
+            quantity,
+            quality: _,
+        } => f(quantity),
+        AbilityCondition::Not { condition }
+        | AbilityCondition::ConditionInstead { inner: condition } => {
+            each_condition_quantity_mut(condition, f)
+        }
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            for condition in conditions {
+                each_condition_quantity_mut(condition, f);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
     fn rewrite_condition(condition: &mut AbilityCondition) {
-        match condition {
-            AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
-                rewrite_condition_quantity_expr(lhs);
-                rewrite_condition_quantity_expr(rhs);
-            }
-            AbilityCondition::QuantityQuality {
-                quantity,
-                quality: _,
-            } => rewrite_condition_quantity_expr(quantity),
-            AbilityCondition::Not { condition }
-            | AbilityCondition::ConditionInstead { inner: condition } => {
-                rewrite_condition(condition)
-            }
-            AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
-                for condition in conditions {
-                    rewrite_condition(condition);
-                }
-            }
-            _ => {}
-        }
+        each_condition_quantity_mut(condition, &mut rewrite_condition_quantity_expr);
     }
 
     fn rewrite_quantity_ref(qty: &mut QuantityRef) {
