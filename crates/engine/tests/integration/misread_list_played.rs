@@ -7,7 +7,7 @@
 //! parsed from their verbatim text. Helper spells are short invented texts.
 
 use engine::game::combat::AttackTarget;
-use engine::game::game_object::AttachTarget;
+use engine::game::game_object::{AttachTarget, BackFaceData};
 use engine::game::merge::MergeSide;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -15,6 +15,7 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::TargetRef;
 use engine::types::actions::{AlternativeCastDecision, GameAction};
+use engine::types::card::LayoutKind;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
@@ -1951,5 +1952,560 @@ fn hades_exiles_what_would_go_to_your_graveyard() {
     assert_eq!(
         [their_top, stolen].map(|id| zone(&runner, id)),
         [Zone::Graveyard; 2]
+    );
+}
+
+const MYSTIFYING_MAZE: &str = "{T}: Add {C}.\n{4}, {T}: Exile target attacking creature an opponent controls. At the beginning of the next end step, return it to the battlefield tapped under its owner's control.";
+const NAKTAMUN_LORESPINNER: &str = "At the beginning of your upkeep, if a player has one or fewer cards in hand, this creature becomes prepared. (While it's prepared, you may cast a copy of its spell. Doing so unprepares it.)";
+const KAMAHLS_WILL: &str = "Choose one. If you control a commander as you cast this spell, you may choose both instead.\n• Until end of turn, any number of target lands you control become 1/1 Elemental creatures with vigilance, indestructible, and haste. They're still lands.\n• Choose target creature you don't control. Each creature you control deals damage equal to its power to that creature.";
+const JESKAI_BARRICADE: &str = "Flash (You may cast this spell any time you could cast an instant.)\nDefender\nWhen this creature enters, you may return another target creature you control to its owner's hand.";
+const STICKYTONGUE_SENTINEL: &str = "Reach\nWhen this creature enters, return up to one other target permanent you control to its owner's hand.";
+const MAWLOC: &str = "Ravenous (This creature enters with X +1/+1 counters on it. If X is 5 or more, draw a card when it enters.)\nTerror from the Deep — When this creature enters, it fights up to one target creature an opponent controls. If that creature would die this turn, exile it instead.";
+const TITANIC_BRAWL: &str = "This spell costs {1} less to cast if it targets a creature you control with a +1/+1 counter on it.\nTarget creature you control fights target creature you don't control. (Each deals damage equal to its power to the other.)";
+const BREATHKEEPER_SERAPH: &str = "Flying, soulbond (You may pair this creature with another unpaired creature when either enters. They remain paired for as long as you control both of them.)\nAs long as Breathkeeper Seraph is paired with another creature, each of those creatures has \"When this creature dies, you may return it to the battlefield under its owner's control at the beginning of your next upkeep.\"";
+const FINEST_HOUR: &str = "Exalted (Whenever a creature you control attacks alone, that creature gets +1/+1 until end of turn.)\nWhenever a creature you control attacks alone, if it's the first combat phase of the turn, untap that creature. After this phase, there is an additional combat phase.";
+const JESKAI_CHARM: &str = "Choose one —\n• Put target creature on top of its owner's library.\n• Jeskai Charm deals 4 damage to target opponent or planeswalker.\n• Creatures you control get +1/+1 and gain lifelink until end of turn.";
+const RESOLUTE_ARCHANGEL: &str = "Flying\nWhen this creature enters, if your life total is less than your starting life total, it becomes equal to your starting life total.";
+
+/// Passes to the next turn of `player` and to `phase` in it.
+fn to_next(runner: &mut GameRunner, player: PlayerId, phase: Phase) {
+    let turn = runner.state().turn_number;
+    pass_until(runner, |r| {
+        r.state().turn_number > turn
+            && r.state().active_player == player
+            && r.state().phase == phase
+    });
+}
+
+/// Mystifying Maze: "At the beginning of the next end step, return it to the battlefield
+/// tapped under its owner's control." P1 attacks with P2's creature.
+#[test]
+fn mystifying_maze_returns_the_attacker_tapped_to_its_owner() {
+    let mut scenario = main_phase(3);
+    let maze = scenario
+        .add_land_from_oracle(P0, "Mystifying Maze", MYSTIFYING_MAZE)
+        .id();
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let borrowed = scenario
+        .add_creature(P2, "Grizzly Bears", 2, 2)
+        .controlled_by(P1)
+        .id();
+    let mut runner = scenario.build();
+    pass_until(&mut runner, |r| {
+        r.state().active_player == P1
+            && matches!(r.state().waiting_for, WaitingFor::DeclareAttackers { .. })
+    });
+    runner
+        .declare_attackers(&[(borrowed, AttackTarget::Player(P2))])
+        .expect("P1 attacks P2");
+    while runner.state().priority_player != P0 {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("priority passes");
+    }
+    runner.activate(maze, 1).target_object(borrowed).resolve();
+    assert_eq!(zone(&runner, borrowed), Zone::Exile);
+    pass_until(&mut runner, |r| zone(r, borrowed) == Zone::Battlefield);
+    assert_eq!(runner.state().phase, Phase::End);
+    let returned = &runner.state().objects[&borrowed];
+    assert_eq!((returned.controller, returned.tapped), (P2, true));
+}
+
+/// Lobelia Sackville-Baggins: "exile target creature card from an opponent's graveyard that
+/// was put there from the battlefield this turn, then create X Treasure tokens, where X is
+/// the exiled card's power."
+#[test]
+fn lobelia_makes_treasures_for_the_power_of_the_freshly_dead() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    let lobelia = printed(&mut scenario, P0, "Lobelia Sackville-Baggins", Zone::Hand);
+    scenario.add_creature_to_graveyard(P1, "Long Dead", 9, 9);
+    let mine = scenario.add_creature(P0, "Mine", 4, 4).id();
+    let giant = scenario
+        .add_creature(P1, "Hill Giant", 3, 3)
+        .with_plus_counters(2)
+        .id();
+    let small = scenario.add_creature(P1, "Small", 1, 1).id();
+    let victims = [mine, giant, small];
+    let murders = victims.map(|_| instant(&mut scenario, P0, "Murder", MURDER));
+    let mut runner = scenario.build();
+    for (murder, victim) in murders.into_iter().zip(victims) {
+        runner.cast(murder).target_object(victim).resolve();
+    }
+    runner.cast(lobelia).commit();
+    let offered = settle_picking(&mut runner, &[Some(giant)]);
+    assert_eq!(
+        offered,
+        [vec![giant, small]],
+        "neither P0's nor the long dead"
+    );
+    assert_eq!(zone(&runner, giant), Zone::Exile);
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name == "Treasure")
+        .count();
+    assert_eq!(treasures, 3, "the card's power, without the counters");
+}
+
+/// Naktamun Lorespinner: "if a player has one or fewer cards in hand, this creature becomes
+/// prepared." Any player's hand counts.
+#[test]
+fn naktamun_lorespinner_is_prepared_by_anybodys_small_hand() {
+    // P1 draws one more card before P0's upkeep.
+    for (p1_hand, prepared) in [(&[][..], true), (&["One"][..], false)] {
+        let mut scenario = main_phase(2);
+        let lorespinner = scenario
+            .add_creature_from_oracle(P0, "Naktamun Lorespinner", 3, 3, NAKTAMUN_LORESPINNER)
+            .id();
+        scenario.with_cards_in_hand(P0, &["Mine", "Mine Too"]);
+        scenario.with_cards_in_hand(P1, p1_hand);
+        let mut runner = scenario.build();
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&lorespinner)
+            .unwrap()
+            .back_face = Some(BackFaceData {
+            layout_kind: Some(LayoutKind::Prepare),
+            ..BackFaceData::default()
+        });
+        to_next(&mut runner, P0, Phase::Upkeep);
+        settle(&mut runner, no_prompt);
+        assert_eq!(runner.state().phase, Phase::Upkeep);
+        assert_eq!(
+            runner.state().objects[&lorespinner].prepared.is_some(),
+            prepared
+        );
+    }
+}
+
+/// Kamahl's Will with both modes: "any number of target lands you control become 1/1
+/// Elemental creatures ..." and "Each creature you control deals damage equal to its power
+/// to that creature." The land joins in, and the creature alone takes the damage.
+#[test]
+fn kamahls_will_lets_the_new_elementals_strike_the_chosen_creature() {
+    let mut scenario = main_phase(2);
+    let commander = scenario
+        .add_creature(P0, "Commander", 2, 2)
+        .commander()
+        .id();
+    let forest = scenario.add_basic_land(P0, ManaColor::Green);
+    let giant = scenario.add_creature(P1, "Giant", 9, 9).id();
+    let bystander = scenario.add_creature(P1, "Bystander", 9, 9).id();
+    let will = instant(&mut scenario, P0, "Kamahl's Will", KAMAHLS_WILL);
+    let mut runner = scenario.build();
+    runner
+        .cast(will)
+        .modes(&[0, 1])
+        .target_objects(&[forest, giant])
+        .resolve();
+    let damage = |id: ObjectId| runner.state().objects[&id].damage_marked(Reader::Outside);
+    assert_eq!(
+        [giant, bystander, forest, commander].map(damage),
+        [3, 0, 0, 0]
+    );
+    for keyword in [Keyword::Vigilance, Keyword::Indestructible, Keyword::Haste] {
+        assert!(runner.state().objects[&forest].has_keyword(&keyword));
+    }
+}
+
+/// Jeskai Barricade ("you may return another target creature you control") and Stickytongue
+/// Sentinel ("return up to one other target permanent you control").
+#[test]
+fn another_permanent_you_control_may_go_back_to_your_hand() {
+    for (name, text, lands) in [
+        ("Jeskai Barricade", JESKAI_BARRICADE, false),
+        ("Stickytongue Sentinel", STICKYTONGUE_SENTINEL, true),
+    ] {
+        for accept in [true, false] {
+            let mut scenario = main_phase(2);
+            let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+            let forest = scenario.add_basic_land(P0, ManaColor::Green);
+            scenario.add_creature(P1, "Theirs", 2, 2);
+            let creature = scenario
+                .add_creature_to_hand_from_oracle(P0, name, 0, 4, text)
+                .with_mana_cost(ManaCost::generic(0))
+                .id();
+            let mut runner = scenario.build();
+            runner.cast(creature).commit();
+            settle(&mut runner, |prompt| match prompt {
+                WaitingFor::TriggerTargetSelection { selection, .. } => {
+                    let mut own = vec![TargetRef::Object(bear)];
+                    if lands {
+                        own.push(TargetRef::Object(forest));
+                    }
+                    assert_eq!(selection.current_legal_targets, own, "{name}");
+                    GameAction::ChooseTarget {
+                        target: (accept || !lands).then_some(TargetRef::Object(bear)),
+                    }
+                }
+                WaitingFor::OptionalEffectChoice { player: P0, .. } if !lands => {
+                    GameAction::DecideOptionalEffect { accept }
+                }
+                other => panic!("{name}: unexpected prompt {other:?}"),
+            });
+            let expected = if accept {
+                Zone::Hand
+            } else {
+                Zone::Battlefield
+            };
+            assert_eq!(zone(&runner, bear), expected, "{name}, {accept}");
+        }
+    }
+}
+
+/// Mawloc: ravenous, and "it fights up to one target creature an opponent controls. If that
+/// creature would die this turn, exile it instead", also when something else kills it.
+#[test]
+fn mawlocs_prey_is_exiled_whatever_kills_it_this_turn() {
+    for (x, drawn) in [(2, 0), (5, 1)] {
+        let mut scenario = main_phase(2);
+        let mawloc = scenario
+            .add_creature_to_hand(P0, "Mawloc", 2, 2)
+            .from_oracle_text_with_keywords(&["Ravenous"], MAWLOC)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::X],
+                generic: 0,
+            })
+            .id();
+        fund(&mut scenario, P0);
+        let giant = scenario.add_creature(P1, "Giant", 3, 9).id();
+        let murder = instant(&mut scenario, P0, "Murder", MURDER);
+        let mut runner = scenario.build();
+        let before = library(&runner, P0).len();
+        runner.cast(mawloc).x(x).commit();
+        settle(&mut runner, target(giant));
+        let size = 2 + x as i32;
+        assert_eq!(power_toughness(&runner, mawloc), (size, size));
+        assert_eq!(before - library(&runner, P0).len(), drawn, "X = {x}");
+        assert_eq!(
+            runner.state().objects[&giant].damage_marked(Reader::Outside),
+            size as u32
+        );
+        runner.cast(murder).target_object(giant).resolve();
+        assert_eq!(zone(&runner, giant), Zone::Exile);
+    }
+}
+
+/// Dalek Drone: "destroy target creature an opponent controls. That player loses 3 life."
+/// The creature's controller, not its owner.
+#[test]
+fn dalek_drone_costs_the_creatures_controller_three_life() {
+    let mut scenario = main_phase(3);
+    fund(&mut scenario, P0);
+    let drone = printed(&mut scenario, P0, "Dalek Drone", Zone::Hand);
+    let borrowed = scenario
+        .add_creature(P2, "Grizzly Bears", 2, 2)
+        .controlled_by(P1)
+        .id();
+    let other = scenario.add_creature(P2, "Other", 2, 2).id();
+    let mut runner = scenario.build();
+    runner.cast(drone).commit();
+    let offered = settle_picking(&mut runner, &[Some(borrowed)]);
+    assert_eq!(offered, [vec![borrowed, other]]);
+    assert_eq!(zone(&runner, borrowed), Zone::Graveyard);
+    assert_eq!([P0, P1, P2].map(|player| runner.life(player)), [20, 17, 20]);
+}
+
+/// Titanic Brawl: "This spell costs {1} less to cast if it targets a creature you control
+/// with a +1/+1 counter on it. Target creature you control fights target creature you don't
+/// control."
+#[test]
+fn titanic_brawl_is_cheaper_for_a_creature_with_a_counter() {
+    for (counters, castable) in [(1, true), (0, false)] {
+        let mut scenario = main_phase(2);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![])],
+        );
+        let bear = scenario
+            .add_creature(P0, "Grizzly Bears", 2, 2)
+            .with_plus_counters(counters)
+            .id();
+        let theirs = scenario.add_creature(P1, "Giant", 1, 5).id();
+        let brawl = scenario
+            .add_spell_to_hand_from_oracle(P0, "Titanic Brawl", true, TITANIC_BRAWL)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 1,
+            })
+            .id();
+        let mut runner = scenario.build();
+        let cast = runner
+            .cast(brawl)
+            .target_objects(&[bear, theirs])
+            .try_resolve();
+        assert_eq!(cast.is_ok(), castable, "{counters} counters");
+        if castable {
+            let damage = |id: ObjectId| runner.state().objects[&id].damage_marked(Reader::Outside);
+            assert_eq!([bear, theirs].map(damage), [1, 3]);
+        }
+    }
+}
+
+/// Breathkeeper Seraph: "each of those creatures has "When this creature dies, you may
+/// return it to the battlefield under its owner's control at the beginning of your next
+/// upkeep."" P0 controls P1's creature.
+#[test]
+fn breathkeepers_partner_comes_back_to_its_owner_in_your_upkeep() {
+    let mut scenario = main_phase(2);
+    let seraph = scenario
+        .add_creature_to_hand(P0, "Breathkeeper Seraph", 4, 4)
+        .from_oracle_text_with_keywords(&["Flying", "Soulbond"], BREATHKEEPER_SERAPH)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let borrowed = scenario
+        .add_creature(P1, "Grizzly Bears", 2, 2)
+        .controlled_by(P0)
+        .id();
+    let murder = instant(&mut scenario, P0, "Murder", MURDER);
+    let mut runner = scenario.build();
+    runner.cast(seraph).commit();
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::OptionalEffectChoice { player: P0, .. } => {
+            GameAction::DecideOptionalEffect { accept: true }
+        }
+        WaitingFor::PairChoice { player: P0, .. } => GameAction::ChoosePair {
+            partner: Some(borrowed),
+        },
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    runner.cast(murder).target_object(borrowed).commit();
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::OptionalEffectChoice { player: P0, .. } => {
+            GameAction::DecideOptionalEffect { accept: true }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(zone(&runner, borrowed), Zone::Graveyard);
+    to_next(&mut runner, P1, Phase::PreCombatMain);
+    assert_eq!(zone(&runner, borrowed), Zone::Graveyard, "not P1's upkeep");
+    to_next(&mut runner, P0, Phase::Upkeep);
+    settle(&mut runner, no_prompt);
+    let returned = &runner.state().objects[&borrowed];
+    assert_eq!(
+        (returned.zone, returned.controller),
+        (Zone::Battlefield, P1)
+    );
+}
+
+/// Finest Hour: "Whenever a creature you control attacks alone, if it's the first combat
+/// phase of the turn, untap that creature. After this phase, there is an additional combat
+/// phase."
+#[test]
+fn finest_hour_gives_a_lone_attacker_one_more_combat() {
+    let mut scenario = main_phase(2);
+    scenario
+        .add_enchantment_from_oracle(P0, "Finest Hour", FINEST_HOUR)
+        .from_oracle_text_with_keywords(&["Exalted"], FINEST_HOUR);
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let mut runner = scenario.build();
+    for (life, untapped) in [(17, true), (13, false)] {
+        to_attackers(&mut runner);
+        runner
+            .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+            .expect("the bear attacks alone");
+        settle(&mut runner, no_prompt);
+        assert_eq!(runner.state().objects[&bear].tapped, !untapped);
+        pass_until(&mut runner, |r| r.life(P1) == life);
+    }
+    pass_until(&mut runner, |r| {
+        matches!(r.state().waiting_for, WaitingFor::DeclareAttackers { .. })
+            || r.state().phase == Phase::PostCombatMain
+    });
+    assert_eq!(runner.state().phase, Phase::PostCombatMain, "no third one");
+}
+
+/// Jeskai Charm: a creature on top of its owner's library; 4 damage to an opponent or a
+/// planeswalker; or +1/+1 and lifelink.
+#[test]
+fn jeskai_charm_does_each_of_its_three_things() {
+    let mut scenario = main_phase(3);
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let borrowed = scenario
+        .add_creature(P2, "Hill Giant", 3, 3)
+        .controlled_by(P1)
+        .id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Walker", "Jace", 5, "[+1]: Draw a card.")
+        .id();
+    let charms = [(); 4].map(|_| instant(&mut scenario, P0, "Jeskai Charm", JESKAI_CHARM));
+    let mut runner = scenario.build();
+    runner
+        .cast(charms[0])
+        .modes(&[0])
+        .target_object(borrowed)
+        .resolve();
+    assert_eq!(library(&runner, P2).first(), Some(&borrowed));
+    runner
+        .cast(charms[1])
+        .modes(&[1])
+        .target_player(P1)
+        .resolve();
+    assert_eq!(runner.life(P1), 16);
+    runner
+        .cast(charms[2])
+        .modes(&[1])
+        .target_object(walker)
+        .resolve();
+    assert_eq!(
+        runner.state().objects[&walker].loyalty(Reader::Outside),
+        Some(1)
+    );
+    runner.cast(charms[3]).modes(&[2]).resolve();
+    assert_eq!(power_toughness(&runner, bear), (3, 3));
+    assert!(runner.state().objects[&bear].has_keyword(&Keyword::Lifelink));
+}
+
+/// Steal the Show: "Target player discards any number of cards, then draws that many cards."
+#[test]
+fn steal_the_show_exchanges_any_part_of_the_casters_hand() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    let show = printed(&mut scenario, P0, "Steal the Show", Zone::Hand);
+    let hand = ["One", "Two", "Three"].map(|name| scenario.add_card_to_hand(P0, name));
+    let mut runner = scenario.build();
+    runner.cast(show).modes(&[0]).target_player(P0).commit();
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::DiscardChoice {
+            player: P0,
+            count: 3,
+            min_count: 0,
+            up_to: true,
+            ..
+        } => GameAction::SelectCards {
+            cards: hand[..2].to_vec(),
+        },
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(
+        hand.map(|id| zone(&runner, id)),
+        [Zone::Graveyard, Zone::Graveyard, Zone::Hand]
+    );
+    assert_eq!(runner.state().players[0].hand.len(), 3);
+}
+
+/// Resolute Archangel: "if your life total is less than your starting life total, it becomes
+/// equal to your starting life total."
+#[test]
+fn resolute_archangel_restores_only_a_lower_life_total() {
+    for (life, after) in [(5, 20), (25, 25)] {
+        let mut scenario = main_phase(2);
+        scenario.with_life(P0, life);
+        let archangel = scenario
+            .add_creature_to_hand_from_oracle(P0, "Resolute Archangel", 4, 4, RESOLUTE_ARCHANGEL)
+            .with_mana_cost(ManaCost::generic(0))
+            .id();
+        let mut runner = scenario.build();
+        runner.state_mut().players[0].life = life;
+        runner.cast(archangel).commit();
+        settle(&mut runner, no_prompt);
+        assert_eq!((runner.life(P0), runner.life(P1)), (after, 20));
+    }
+}
+
+/// The Dalek Emperor: "each opponent faces a villainous choice — That player sacrifices a
+/// creature of their choice, or you create a 3/3 black Dalek artifact creature token with
+/// menace." Other Daleks have haste.
+#[test]
+fn the_dalek_emperor_asks_each_opponent_in_turn() {
+    let mut scenario = main_phase(3);
+    printed(&mut scenario, P0, "The Dalek Emperor", Zone::Battlefield);
+    let [kept, given] = ["Kept", "Given"].map(|name| scenario.add_creature(P1, name, 2, 2).id());
+    let safe = scenario.add_creature(P2, "Safe", 2, 2).id();
+    let mut runner = scenario.build();
+    pass_until(&mut runner, |r| r.state().phase == Phase::BeginCombat);
+    let mut asked = Vec::new();
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::ChooseOneOfBranch { player, .. } => {
+            asked.push(*player);
+            GameAction::ChooseBranch {
+                index: usize::from(*player == P2),
+            }
+        }
+        WaitingFor::EffectZoneChoice {
+            player: P1, cards, ..
+        } => {
+            assert_eq!(cards, &[kept, given]);
+            GameAction::SelectCards { cards: vec![given] }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(asked, [P1, P2]);
+    assert_eq!(
+        [kept, given, safe].map(|id| zone(&runner, id)),
+        [Zone::Battlefield, Zone::Graveyard, Zone::Battlefield]
+    );
+    let daleks: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| runner.state().objects[id].is_token)
+        .collect();
+    let [dalek] = daleks[..] else {
+        panic!("one Dalek token, but {daleks:?}");
+    };
+    assert_eq!(runner.state().objects[&dalek].controller, P0);
+    assert_eq!(power_toughness(&runner, dalek), (3, 3));
+    for keyword in [Keyword::Menace, Keyword::Haste] {
+        assert!(runner.state().objects[&dalek].has_keyword(&keyword));
+    }
+}
+
+/// Pox: a third of the life, then of the hand, then of the creatures, then of the lands,
+/// rounded up each time and counted anew for each player.
+#[test]
+fn pox_takes_a_third_of_everything_from_every_player() {
+    let mut scenario = main_phase(3);
+    fund(&mut scenario, P0);
+    let pox = printed(&mut scenario, P0, "Pox", Zone::Hand);
+    for (player, cards, creatures, lands) in [(P0, 1, 3, 4), (P1, 4, 1, 3), (P2, 0, 4, 0)] {
+        for _ in 0..cards {
+            scenario.add_card_to_hand(player, "Card");
+        }
+        for _ in 0..creatures {
+            scenario.add_creature(player, "Grizzly Bears", 2, 2);
+        }
+        for _ in 0..lands {
+            scenario.add_basic_land(player, ManaColor::Black);
+        }
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().players[1].life = 10;
+    runner.cast(pox).commit();
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::DiscardChoice { cards, count, .. }
+        | WaitingFor::EffectZoneChoice { cards, count, .. } => GameAction::SelectCards {
+            cards: cards.iter().copied().take(*count).collect(),
+        },
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    let left = |player: PlayerId| {
+        let state = runner.state();
+        let permanents = |kind: CoreType| {
+            state
+                .battlefield
+                .iter()
+                .map(|id| &state.objects[id])
+                .filter(|object| {
+                    object.controller == player && object.card_types.core_types.contains(&kind)
+                })
+                .count()
+        };
+        (
+            runner.life(player),
+            state.players[player.0 as usize].hand.len(),
+            permanents(CoreType::Creature),
+            permanents(CoreType::Land),
+        )
+    };
+    assert_eq!(
+        [P0, P1, P2].map(left),
+        [(13, 0, 2, 2), (6, 2, 0, 2), (13, 0, 2, 0)]
     );
 }
