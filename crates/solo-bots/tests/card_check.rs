@@ -1,0 +1,428 @@
+//! Single cards at the prepared tables, and two runs compared.
+//!
+//! Every card is a real one of the engine's committed fixture, tested or helping.
+
+// As in phase-ai: the proof that a `GameState` is `Send` exceeds the default of 128.
+#![recursion_limit = "512"]
+
+// Of the module that all tests of this crate share, only the card file is needed here.
+#[allow(dead_code)]
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use engine::database::CardDatabase;
+use solo_bots::card_check::compare::{compare, records, Findings};
+use solo_bots::card_check::table::helper_cards;
+use solo_bots::card_check::{lanes, CardRecord, Checker, Game, Played, TableKind};
+use tempfile::TempDir;
+
+const TESTED: [&str; 26] = [
+    "Elvish Visionary",
+    "Cancel",
+    "Pithing Needle",
+    "Coat of Arms",
+    "Adaptive Automaton",
+    "Prodigal Pyromancer",
+    "Doomed Traveler",
+    "Delver of Secrets",
+    "Insectile Aberration",
+    "Akki Lavarunner",
+    "Tok-Tok, Volcano Born",
+    "Fire",
+    "Ice",
+    "Commit",
+    "Memory",
+    "Bonecrusher Giant",
+    "Stomp",
+    "Terramorphic Expanse",
+    "Think Twice",
+    "Misthollow Griffin",
+    "Edgar Markov",
+    "Smuggler's Copter",
+    "Loxodon Warhammer",
+    "Healing Salve",
+    "Kozilek's Channeler",
+    // The other side of a helper.
+    "Awakened Skyclave",
+];
+
+struct Cards {
+    _dir: TempDir,
+    file: PathBuf,
+    checker: Checker,
+}
+
+fn cards() -> &'static Cards {
+    static CARDS: OnceLock<Cards> = OnceLock::new();
+    CARDS.get_or_init(|| {
+        let names: Vec<&str> = helper_cards().into_iter().chain(TESTED).collect();
+        let (dir, file) = common::card_file(&names);
+        Cards {
+            checker: Checker::open(&file, &TableKind::ALL).expect("the tables can be set"),
+            file,
+            _dir: dir,
+        }
+    })
+}
+
+fn play(card: &str, kind: TableKind) -> Game {
+    match cards().checker.play(card, kind) {
+        Played::Game(game) => {
+            assert!(
+                game.stop == "end" || game.stop.starts_with("game over"),
+                "{card} at the {kind} table: {}\n{}",
+                game.stop,
+                game.log.join("\n")
+            );
+            *game
+        }
+        Played::Crashed { crashed } => panic!("{card} at the {kind} table: {crashed}"),
+    }
+}
+
+/// The lines of the log that say this.
+fn lines<'a>(game: &'a Game, text: &str) -> Vec<&'a str> {
+    game.log
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.contains(text))
+        .collect()
+}
+
+#[track_caller]
+fn assert_logged(game: &Game, text: &str) {
+    assert!(
+        !lines(game, text).is_empty(),
+        "nothing says {text:?} in\n{}",
+        game.log.join("\n")
+    );
+}
+
+#[test]
+fn an_enters_trigger_fires_at_every_table() {
+    for kind in TableKind::ALL {
+        let game = play("Elvish Visionary", kind);
+        assert!(game.cast);
+        assert_eq!(game.how, "cast from Hand");
+        assert!(
+            game.triggers_fired.values().sum::<u32>() >= 1,
+            "{kind}: {:?}",
+            game.triggers_fired
+        );
+        assert_logged(&game, "*Elvish Visionary* moves from Stack to Battlefield");
+    }
+}
+
+#[test]
+fn a_counterspell_finds_a_spell_at_the_hostile_table() {
+    let game = play("Cancel", TableKind::Hostile);
+    assert!(game.cast);
+    assert_logged(&game, "TargetSelection -> Hill Giant (Foe)");
+    assert_eq!(game.zone_at_end, "Graveyard");
+    assert!(
+        lines(&game, "Hill Giant moves from Stack to Battlefield").is_empty(),
+        "the giant was countered\n{}",
+        game.log.join("\n")
+    );
+}
+
+#[test]
+fn a_card_that_asks_for_a_card_name_gets_one() {
+    for kind in TableKind::ALL {
+        let game = play("Pithing Needle", kind);
+        assert!(game.cast);
+        assert!(game.prompts.iter().any(|prompt| prompt == "NamedChoice"));
+        assert_eq!(
+            lines(&game, "NamedChoice -> ").len(),
+            if kind == TableKind::Hostile { 2 } else { 1 }
+        );
+    }
+}
+
+/// The list of creature types comes from the card file: without it nothing shares a type.
+#[test]
+fn a_tribal_card_sees_the_other_creatures_of_a_type() {
+    let game = play("Coat of Arms", TableKind::Rich);
+    let after = &game.boards[1];
+    assert_eq!(after.when, "after");
+    // Two Warriors, an Elf and a Goblin, and Foe's Goblin is a Warrior too.
+    assert!(
+        after
+            .new
+            .iter()
+            .any(|row| row.starts_with("Me: Elvish Warrior 4/5")),
+        "{:#?}",
+        after.new
+    );
+
+    let game = play("Adaptive Automaton", TableKind::Rich);
+    assert_logged(&game, "NamedChoice -> ");
+    let after = &game.boards[1];
+    assert!(!after.new.is_empty(), "nobody shares the chosen type");
+}
+
+#[test]
+fn foe_kills_the_card_and_blocks_it_at_the_hostile_table() {
+    let game = play("Doomed Traveler", TableKind::Hostile);
+    assert_eq!(
+        lines(
+            &game,
+            "*Doomed Traveler* moves from Battlefield to Graveyard"
+        )
+        .len(),
+        2
+    );
+    assert!(
+        game.triggers_fired.values().sum::<u32>() == 2,
+        "{:?}",
+        game.triggers_fired
+    );
+    let game = play("Kozilek's Channeler", TableKind::Hostile);
+    assert_logged(&game, "blocks *Kozilek's Channeler*");
+}
+
+#[test]
+fn an_ability_is_used_once_a_turn_and_the_creature_still_attacks() {
+    let game = play("Prodigal Pyromancer", TableKind::Willing);
+    let uses: u32 = game.abilities_used.values().sum();
+    assert!((2..=4).contains(&uses), "{:?}", game.abilities_used);
+    assert_logged(&game, "*Prodigal Pyromancer* attacks Foe");
+}
+
+#[test]
+fn equipment_and_vehicles_get_a_creature() {
+    let game = play("Loxodon Warhammer", TableKind::Willing);
+    assert_logged(&game, "*Loxodon Warhammer* becomes attached to");
+    let game = play("Smuggler's Copter", TableKind::Willing);
+    assert_logged(&game, "*Smuggler's Copter* attacks Foe");
+    assert!(game.triggers_fired.values().sum::<u32>() >= 1);
+}
+
+#[test]
+fn a_land_is_played() {
+    let game = play("Terramorphic Expanse", TableKind::Willing);
+    assert_eq!(game.how, "played from Hand");
+    assert_logged(&game, "Me plays *Terramorphic Expanse*");
+}
+
+#[test]
+fn every_face_comes_to_the_table() {
+    for (face, how, line) in [
+        (
+            "Insectile Aberration",
+            "put onto the battlefield",
+            "Insectile Aberration",
+        ),
+        (
+            "Tok-Tok, Volcano Born",
+            "put onto the battlefield",
+            "Tok-Tok, Volcano Born",
+        ),
+        ("Ice", "cast from Hand", "Me casts *Ice*"),
+        ("Fire", "cast from Hand", "Me casts *Fire*"),
+        ("Memory", "cast from Graveyard", "Me casts *Memory*"),
+        ("Stomp", "cast from Hand", "Me casts *Stomp*"),
+        (
+            "Bonecrusher Giant",
+            "cast from Hand",
+            "Me casts *Bonecrusher Giant*",
+        ),
+    ] {
+        let game = play(face, TableKind::Willing);
+        assert_eq!(game.how, how, "{face}");
+        assert_logged(&game, line);
+    }
+    let game = play("Insectile Aberration", TableKind::Willing);
+    let after = &game.boards[1].new;
+    assert!(
+        after
+            .iter()
+            .any(|row| row.starts_with("Me: Insectile Aberration 3/2 [Flying]")),
+        "{after:#?}"
+    );
+    let game = play("Tok-Tok, Volcano Born", TableKind::Willing);
+    let after = &game.boards[1].new;
+    assert!(
+        after
+            .iter()
+            .any(|row| row.starts_with("Me: Tok-Tok, Volcano Born 2/2")),
+        "{after:#?}"
+    );
+}
+
+#[test]
+fn the_rich_table_uses_the_other_zones_that_a_text_allows() {
+    let game = play("Think Twice", TableKind::Rich);
+    assert_logged(&game, "> cast from Graveyard");
+    let game = play("Misthollow Griffin", TableKind::Rich);
+    assert_logged(&game, "> cast from Exile");
+    let game = play("Edgar Markov", TableKind::Rich);
+    assert_eq!(game.how, "cast from Command");
+    // A card whose text says nothing of the kind has no copy lying around.
+    let game = play("Elvish Visionary", TableKind::Rich);
+    assert_eq!(lines(&game, "> cast from").len(), 1);
+}
+
+#[test]
+fn each_table_takes_another_mode() {
+    for (kind, mode) in [
+        (TableKind::Willing, "mode 1"),
+        (TableKind::Hostile, "mode 2"),
+    ] {
+        let game = play("Healing Salve", kind);
+        assert_logged(&game, &format!("ModeChoice -> {mode}"));
+    }
+}
+
+#[test]
+fn an_unknown_card_is_a_result_and_a_missing_helper_an_error() {
+    let played = cards().checker.play("No Such Card", TableKind::Willing);
+    assert!(matches!(played, Played::Crashed { .. }), "{played:?}");
+
+    let (_dir, file) = common::card_file(&["Plains", "Elvish Visionary"]);
+    let problem = Checker::open(&file, &TableKind::ALL)
+        .err()
+        .expect("the tables can't be set");
+    assert!(problem.contains("Hill Giant"), "{problem}");
+    assert!(!problem.contains("Plains,"), "{problem}");
+}
+
+/// Plays the list with the program itself, as somebody at the screen would.
+fn run(dir: &Path, names: &[&str], threads: usize) -> String {
+    let list = dir.join("names.txt");
+    std::fs::write(&list, names.join("\n")).expect("write the names");
+    let out = dir.join(format!("out-{threads}.jsonl"));
+    let status = Command::new(env!("CARGO_BIN_EXE_card_check"))
+        .arg("play")
+        .args([&cards().file, &list, &out])
+        .args(["--threads", &threads.to_string()])
+        .status()
+        .expect("the program starts");
+    assert!(status.success(), "{status}");
+    std::fs::read_to_string(out).expect("the program wrote a file")
+}
+
+fn read(run: &str) -> impl Iterator<Item = Result<CardRecord, String>> + '_ {
+    records(run.as_bytes())
+}
+
+fn compared(old: &str, new: &str) -> (usize, String) {
+    let mut text = String::new();
+    let different = compare(read(old), read(new), |block| {
+        text.push_str(block);
+        text.push('\n');
+    })
+    .expect("both runs can be read");
+    (different, text)
+}
+
+#[test]
+fn the_same_cards_play_the_same_way_whatever_the_threads_do() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let names = [
+        "Smuggler's Copter",
+        "Cancel",
+        "No Such Card",
+        "Pithing Needle",
+        "Prodigal Pyromancer",
+        "Coat of Arms",
+    ];
+    let one = run(dir.path(), &names, 1);
+    let again = run(dir.path(), &names, 1);
+    let two = run(dir.path(), &names, 2);
+    assert!(one == again, "two runs with one thread differ");
+    assert!(one == two, "one and two threads differ");
+    let order: Vec<String> = read(&one).map(|record| record.unwrap().card).collect();
+    assert_eq!(order, names);
+
+    let (different, text) = compared(&one, &two);
+    assert_eq!(different, 0, "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+}
+
+#[test]
+fn the_comparison_names_the_card_the_table_and_the_first_other_line() {
+    let record = |card: &str| CardRecord {
+        card: card.to_string(),
+        tables: [(TableKind::Rich, cards().checker.play(card, TableKind::Rich))].into(),
+    };
+    let same = record("Healing Salve");
+    let old = record("Elvish Visionary");
+    let mut new = old.clone();
+    let Some(Played::Game(game)) = new.tables.get_mut(&TableKind::Rich) else {
+        panic!("a game");
+    };
+    game.log[2] = "something else".to_string();
+    game.log.truncate(4);
+    let write = |records: &[&CardRecord]| {
+        records
+            .iter()
+            .map(|record| serde_json::to_string(record).expect("a line") + "\n")
+            .collect::<String>()
+    };
+    let (different, text) = compared(&write(&[&same, &old]), &write(&[&same, &new]));
+    assert_eq!(different, 1);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Elvish Visionary");
+    assert!(lines[1].starts_with("  rich, old: "), "{text}");
+    assert_eq!(lines[2], "  rich, new: something else");
+    assert!(text.contains("1 of 2 cards play differently"), "{text}");
+    assert!(!text.contains("Healing Salve"), "{text}");
+}
+
+#[test]
+fn the_findings_name_what_never_happened() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let run = run(
+        dir.path(),
+        &["Elvish Visionary", "Cancel", "No Such Card"],
+        2,
+    );
+    let database = CardDatabase::from_export(&cards().file).expect("the cards can be read");
+    let findings = Findings::of(read(&run), &database).expect("the run can be read");
+    assert_eq!(findings.cards, 3);
+    assert_eq!(findings.crashed.len(), 3, "{:?}", findings.crashed);
+    assert_eq!(findings.stuck, Vec::<String>::new());
+    assert_eq!(findings.never_cast, Vec::<String>::new());
+    assert_eq!(findings.trigger_never_fired, Vec::<String>::new());
+}
+
+/// A stand-in for the program, whose process dies at one card.
+#[cfg(unix)]
+#[test]
+fn a_card_that_takes_its_process_down_costs_nothing_but_itself() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("a folder");
+    let program = dir.path().join("lane.sh");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho ready\nwhile IFS='\t' read -r tables card; do\n\
+         [ \"$card\" = Bad ] && exit 3\n\
+         echo \"{\\\"card\\\":\\\"$card\\\",\\\"tables\\\":{}}\"\ndone\n",
+    )
+    .expect("write the program");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let names = ["One", "Bad", "Two"].map(String::from);
+    let mut out = Vec::new();
+    lanes::play(
+        &program,
+        Path::new("cards"),
+        &names,
+        &[TableKind::Willing],
+        1,
+        &mut out,
+    )
+    .expect("the run goes on");
+    let out = String::from_utf8(out).expect("text");
+    let records: Vec<CardRecord> = read(&out).map(|record| record.expect("a line")).collect();
+    let order: Vec<&str> = records.iter().map(|record| record.card.as_str()).collect();
+    assert_eq!(order, ["One", "Bad", "Two"]);
+    let Some(Played::Crashed { crashed }) = records[1].tables.get(&TableKind::Willing) else {
+        panic!("{:?}", records[1]);
+    };
+    assert!(crashed.contains("the process died"), "{crashed}");
+}

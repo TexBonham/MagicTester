@@ -1,5 +1,6 @@
 //! Made-up decks and a small card file for the tests of whole games.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use engine::database::integration_fixture::{self, Shard};
@@ -7,6 +8,7 @@ use engine::database::CardDatabase;
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
 use solo_bots::play::GameTable;
 use solo_bots::report::RunSettings;
+use tempfile::TempDir;
 
 /// A few cards of the engine's fixture, in a file like the app's.
 pub struct Cards {
@@ -15,11 +17,17 @@ pub struct Cards {
     pub database: Arc<CardDatabase>,
 }
 
+/// The cards in a file of a folder that is gone when it's dropped.
+pub fn card_file(names: &[&str]) -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a folder for the cards");
+    let file = dir.path().join("card-data.json");
+    std::fs::write(&file, export(names)).expect("write the cards");
+    (dir, file)
+}
+
 impl Cards {
     pub fn named(names: &[&str]) -> Self {
-        let dir = tempfile::tempdir().expect("a folder for the cards");
-        let file = dir.path().join("card-data.json");
-        std::fs::write(&file, export(names)).expect("write the cards");
+        let (_dir, file) = card_file(names);
         Self {
             table: GameTable::open(&file).expect("the cards can be read"),
             database: Arc::new(CardDatabase::from_export(&file).expect("the cards can be read")),
