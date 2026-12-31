@@ -1,0 +1,183 @@
+name: App parts
+'on':
+  push:
+    branches:
+    - check/wasm-*
+permissions:
+  contents: read
+jobs:
+  engine:
+    name: Compile the ${{ matrix.module }} module
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        module:
+        - engine
+        - draft
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Add swap for the compiler
+      continue-on-error: true
+      run: 'sudo fallocate -l 16G /swapfile-build
+
+        sudo chmod 600 /swapfile-build
+
+        sudo mkswap /swapfile-build
+
+        sudo swapon /swapfile-build
+
+        free -h
+
+        '
+    - name: Keep the runner its share of memory
+      continue-on-error: true
+      run: 'swapon --show | grep -q /swapfile-build
+
+        group=/sys/fs/cgroup/solo-build
+
+        sudo mkdir "$group"
+
+        awk ''/^MemTotal:/ { printf "%d\n", ($2 - 2500000) * 1024 }'' /proc/meminfo | sudo tee "$group/memory.max"
+
+        echo "BUILD_CGROUP=$group" >> "$GITHUB_ENV"
+
+        '
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      with:
+        target: wasm32-unknown-unknown
+        cache-shared-key: rust-wasm
+        rustflags: ''
+    - uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b
+      with:
+        tool: wasm-bindgen-cli@0.2.121
+    - name: Compile it
+      run: '[ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+
+        ./scripts/annotate_failure.py "WASM ${{ matrix.module }}" ./scripts/build-wasm.sh solo ${{ matrix.module }}
+
+        '
+    - name: Say how much memory the build needed
+      if: ${{ !cancelled() }}
+      run: 'swapped=$(awk ''{ printf "%.1f GB", $1 / 1e9 }'' "$BUILD_CGROUP/memory.swap.peak" 2> /dev/null || true)
+
+        killed=$(awk ''$1 == "oom_kill" { print $2 }'' "$BUILD_CGROUP/memory.events" 2> /dev/null || true)
+
+        text="Most swap in use: ${swapped:-unknown}. Processes killed for lack of memory: ${killed:-unknown}.
+
+        Now: $(free -m | awk ''NR > 1 { print $1, $3 " of " $2 " MB used," }'' | tr ''\n'' '' '')disk $(df -h / | awk ''NR == 2 { print $4 " free of " $2 }'')."
+
+        text=${text//%/%25}
+
+        echo "::notice title=Memory of the ${{ matrix.module }} build::${text//$''\n''/%0A}"
+
+        '
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: solo-wasm-${{ matrix.module }}
+        path: client/src/wasm/${{ matrix.module }}_wasm*
+        if-no-files-found: error
+        retention-days: 3
+  cards:
+    name: Card data
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    - name: Derive MTGJSON cache key
+      id: mtgjson-key
+      uses: ./.github/actions/mtgjson-cache-key
+    - name: Name the downloads
+      id: downloads
+      env:
+        MTGJSON: ${{ steps.mtgjson-key.outputs.suffix }}
+      run: 'scripts=$(cat scripts/gen-card-data.sh scripts/fetch-token-sets.sh scripts/lib/mtgjson-fetch.sh | sha256sum | cut -c1-16)
+
+        echo "key=mtgjson-solo-$MTGJSON-$scripts" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: Restore MTGJSON data
+      id: mtgjson-cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: data/mtgjson
+        key: ${{ steps.downloads.outputs.key }}
+    - name: Derive card data cache key
+      id: before
+      if: ${{ steps.mtgjson-cache.outputs.cache-hit == 'true' }}
+      run: 'hash=$(./scripts/solo_card_data_key.sh)
+
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+        '
+    - name: Restore card data made from the same input
+      id: made
+      if: ${{ steps.before.outputs.hash != '' }}
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: client/public/card-data-????????????????.json
+        key: solo-cards-v1-${{ steps.before.outputs.hash }}
+    - name: Add swap for the compiler
+      continue-on-error: true
+      run: 'sudo fallocate -l 16G /swapfile-build
+
+        sudo chmod 600 /swapfile-build
+
+        sudo mkswap /swapfile-build
+
+        sudo swapon /swapfile-build
+
+        free -h
+
+        '
+    - name: Keep the runner its share of memory
+      continue-on-error: true
+      run: 'swapon --show | grep -q /swapfile-build
+
+        group=/sys/fs/cgroup/solo-build
+
+        sudo mkdir "$group"
+
+        awk ''/^MemTotal:/ { printf "%d\n", ($2 - 2500000) * 1024 }'' /proc/meminfo | sudo tee "$group/memory.max"
+
+        echo "BUILD_CGROUP=$group" >> "$GITHUB_ENV"
+
+        '
+    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+      if: ${{ steps.made.outputs.cache-hit != 'true' }}
+      with:
+        cache-shared-key: rust-solo-cards
+        rustflags: ''
+    - name: Generate card data
+      if: ${{ steps.made.outputs.cache-hit != 'true' }}
+      env:
+        MTGJSON_SKIP_REFRESH: ${{ steps.mtgjson-cache.outputs.cache-hit == 'true' && '1' || '0' }}
+        KEEP_TRACKED_CATALOGS: '1'
+      run: '[ -z "$BUILD_CGROUP" ] || echo $$ | sudo tee "$BUILD_CGROUP/cgroup.procs" > /dev/null || true
+
+        ./scripts/annotate_failure.py "Card data" ./scripts/gen-card-data.sh
+
+        '
+    - name: Check the card data
+      id: cards
+      env:
+        REUSED: ${{ steps.made.outputs.cache-hit == 'true' }}
+      run: "cards=(client/public/card-data-????????????????.json)\nif [ \"${#cards[@]}\" -ne 1 ] || [ ! -s \"${cards[0]}\" ]; then\n  echo \"::error title=Card data::Expected one card-data-<hash>.json, found: ${cards[*]}\"\n  exit 1\nfi\nsum=$(sha256sum \"${cards[0]}\" | cut -c1-16)\nif [ \"$(basename \"${cards[0]}\")\" != \"card-data-$sum.json\" ]; then\n  echo \"::error title=Card data::${cards[0]} has the checksum $sum\"\n  exit 1\nfi\nhash=$(./scripts/solo_card_data_key.sh)\necho \"hash=$hash\" >> \"$GITHUB_OUTPUT\"\nif [ \"$REUSED\" = \"true\" ]; then how=\"reused: nothing it depends on has changed\"; else how=\"made anew\"; fi\necho \"::notice title=Card data::$(basename \"${cards[0]}\"), $how\"\n"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: solo-cards
+        path: client/public/card-data-????????????????.json
+        if-no-files-found: error
+        retention-days: 3
+    - name: Save MTGJSON data
+      if: ${{ steps.mtgjson-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: data/mtgjson
+        key: ${{ steps.downloads.outputs.key }}
+    - name: Save card data
+      if: ${{ steps.made.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: client/public/card-data-????????????????.json
+        key: solo-cards-v1-${{ steps.cards.outputs.hash }}
