@@ -8121,7 +8121,9 @@ fn is_population_player_anaphor(phrase: &nom_target::ControllerPhrase) -> bool {
     matches!(
         (&phrase.subject, phrase.tense),
         (
-            ControllerSubject::Anaphoric(PlayerAnaphor::They | PlayerAnaphor::ThatPlayer),
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::They | PlayerAnaphor::ThatPlayer | PlayerAnaphor::ThosePlayers
+            ),
             ControllerTense::Present,
         )
     )
@@ -8209,12 +8211,18 @@ fn legacy_reader_admits(phrase: &nom_target::ControllerPhrase) -> bool {
         ) => true,
         // Present tense only; a past-tense look-back ("its controller
         // controlled") is not admitted.
-        (ControllerSubject::Anaphoric(PlayerAnaphor::ItsController), ControllerTense::Present) => {
-            true
-        }
-        (ControllerSubject::Anaphoric(PlayerAnaphor::ItsController), ControllerTense::Past) => {
-            false
-        }
+        (
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::ItsController | PlayerAnaphor::ThosePlayers,
+            ),
+            ControllerTense::Present,
+        ) => true,
+        (
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::ItsController | PlayerAnaphor::ThosePlayers,
+            ),
+            ControllerTense::Past,
+        ) => false,
     }
 }
 
@@ -8269,7 +8277,9 @@ fn interim_you_anaphor_seed(phrase: &nom_target::ControllerPhrase) -> Option<Con
         | (
             ControllerSubject::Direct(_)
             | ControllerSubject::Anaphoric(
-                PlayerAnaphor::ItsController | PlayerAnaphor::ThatOpponent,
+                PlayerAnaphor::ItsController
+                | PlayerAnaphor::ThatOpponent
+                | PlayerAnaphor::ThosePlayers,
             ),
             ControllerTense::Present | ControllerTense::Past,
         ) => None,
@@ -8297,7 +8307,9 @@ fn look_back_scoped_player_seed(phrase: &nom_target::ControllerPhrase) -> Option
         | (
             ControllerSubject::Direct(_)
             | ControllerSubject::Anaphoric(
-                PlayerAnaphor::ItsController | PlayerAnaphor::ThatOpponent,
+                PlayerAnaphor::ItsController
+                | PlayerAnaphor::ThatOpponent
+                | PlayerAnaphor::ThosePlayers,
             ),
             ControllerTense::Present | ControllerTense::Past,
         ) => None,
@@ -13455,18 +13467,6 @@ fn parse_relative_subtype_leg(input: &str) -> Option<(String, &str)> {
     let (subtype, len) = parse_subtype(body)?;
     Some((subtype, &body[len..]))
 }
-
-/// CR 205.3a + CR 205.3m: the subtype list of a "that is / that isn't" relative
-/// clause — a single leg, a two-leg "X or Y", or an Oxford-comma list
-/// "X, Y, ..., or Z" (each leg may carry its own article). Returns the canonical
-/// subtypes and the bytes consumed.
-pub(crate) fn parse_relative_subtype_list(input: &str) -> Option<(Vec<String>, usize)> {
-    parse_relative_list(input, parse_relative_subtype_leg)
-}
-
-/// The list grammar of a relative clause, shared by every leg kind: a single
-/// leg, a two-leg "X or Y", or an Oxford-comma list "X, Y, ..., or Z". Returns
-/// the legs and the bytes consumed.
 /// CR 115.4 + CR 608.2k: "any target other than that permanent" (Toralf), where the
 /// trigger's condition names the permanent. Any other tail is left to the caller.
 fn exclude_event_object_from_any_target<'a>(
@@ -13505,6 +13505,18 @@ fn exclude_event_object_from_any_target<'a>(
     }
 }
 
+
+/// CR 205.3a + CR 205.3m: the subtype list of a "that is / that isn't" relative
+/// clause — a single leg, a two-leg "X or Y", or an Oxford-comma list
+/// "X, Y, ..., or Z" (each leg may carry its own article). Returns the canonical
+/// subtypes and the bytes consumed.
+pub(crate) fn parse_relative_subtype_list(input: &str) -> Option<(Vec<String>, usize)> {
+    parse_relative_list(input, parse_relative_subtype_leg)
+}
+
+/// The list grammar of a relative clause, shared by every leg kind: a single
+/// leg, a two-leg "X or Y", or an Oxford-comma list "X, Y, ..., or Z". Returns
+/// the legs and the bytes consumed.
 ///
 /// Adapter over the shared [`nom_primitives::parse_or_closed_list`] grammar: a
 /// list is closed only by an "or" / "and/or" leg, so a comma run that never closes ("a

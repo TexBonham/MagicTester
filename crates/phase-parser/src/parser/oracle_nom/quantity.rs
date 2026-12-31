@@ -3298,7 +3298,7 @@ fn bind_where_x_player_population(
     alt((
         |input| parse_object_property_aggregate(input, Some(antecedents)),
         preceded(
-            tag("the number of "),
+            alt((tag("the number of "), tag("the total number of "))),
             alt((
                 |input| parse_qualified_controlled_population(input, Some(antecedents)),
                 |input| {
@@ -7311,6 +7311,8 @@ fn parse_population_player_anaphor(input: &str) -> OracleResult<'_, ()> {
         ))
     };
     alt((
+            tag("those players"),
+            tag("those opponents"),
         value(
             (),
             verify(parse_controller_phrase, |phrase| {

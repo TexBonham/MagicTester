@@ -2904,23 +2904,26 @@ fn declared_player(
     crate::game::targeting::resolve_live_declared_player(state, ability?, group)
 }
 
-/// CR 608.2b + CR 608.2c: a population's direct controller reference names
-/// the same declared group when its quantity resumes from parked targets.
-fn declared_member_player(
+/// CR 608.2b + CR 608.2c: whether a population's direct controller reference names `player`: the
+/// player that the group declared, or any of them where it declared several ("creatures those
+/// opponents control"). The same declared group is read when its quantity resumes from parked
+/// targets.
+fn declared_group_names_player(
     state: &GameState,
     ability: Option<&ResolvedAbility>,
     parked: Option<ParkedTargets<'_>>,
     group: crate::types::ability::ChosenGroupId,
-) -> Option<PlayerId> {
-    if ability.is_some() {
-        return declared_player(state, ability, group);
+    player: PlayerId,
+) -> bool {
+    if let Some(ability) = ability {
+        return crate::game::targeting::live_declared_group_players(state, ability, group)
+            .contains(&player)
+            || declared_player(state, Some(ability), group) == Some(player);
     }
-    parked?
-        .declared_capture?
-        .declared_players
-        .iter()
-        .find_map(|&(declared, player)| (declared == group).then_some(player))
-        .filter(|&player| super::players::is_alive(state, player))
+    parked
+        .and_then(|parked| parked.declared_capture)
+        .is_some_and(|capture| capture.declared_players.contains(&(group, player)))
+        && super::players::is_alive(state, player)
 }
 
 /// CR 115.1 + CR 608.2b: what an ability's first declared player target names
@@ -3924,10 +3927,10 @@ fn quantity_ref_contains_input(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::TargetControllerCounter { .. }
@@ -9486,9 +9489,14 @@ fn filter_inner_for_object(
                     // CR 608.2c + CR 608.2b: "that player controls" after a declared
                     // player; no one when that target is illegal.
                     ControllerRef::DeclaredPlayer { group } => {
-                        match declared_member_player(state, ability, ability_targets, *group) {
-                            Some(pid) if pid == obj_ctrl => {}
-                            _ => return false,
+                        if !declared_group_names_player(
+                            state,
+                            ability,
+                            ability_targets,
+                            *group,
+                            obj_ctrl,
+                        ) {
+                            return false;
                         }
                     }
                     ControllerRef::ParentTargetController => {
@@ -10494,9 +10502,14 @@ fn zone_change_filter_inner(
                     }
                     // CR 608.2c + CR 608.2b: the announced player, or no one once gone.
                     ControllerRef::DeclaredPlayer { group } => {
-                        match declared_member_player(state, ability, ctx.ability_targets, *group) {
-                            Some(pid) if pid == obj_ctrl => {}
-                            _ => return false,
+                        if !declared_group_names_player(
+                            state,
+                            ability,
+                            ctx.ability_targets,
+                            *group,
+                            obj_ctrl,
+                        ) {
+                            return false;
                         }
                     }
                     // CR 109.4 + CR 611.2: a resolution-time snapshot — compare directly.
