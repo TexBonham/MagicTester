@@ -383,6 +383,12 @@ fn instead_override_reads_parent_targets(sub: &ResolvedAbility) -> bool {
             && crate::game::effects::can_inherit_parent_targets(sub))
 }
 
+/// CR 601.2d + CR 608.2c: whether the "instead" override `sub` divides its amount among the targets
+/// of the instruction it replaces ("divided as you choose among them instead").
+pub(super) fn instead_divides_among_the_same_targets(sub: &ResolvedAbility) -> bool {
+    sub.distribute.is_some() && instead_override_reads_parent_targets(sub)
+}
+
 /// CR 608.2c + CR 608.2d: "Return target creature to its owner's hand. If that creature is
 /// attacking, you may put it on top of its owner's library instead." (Sweep Away). The "may" is
 /// about the replacement, so a no leaves the instruction as it was ("If you have the city's
@@ -484,7 +490,13 @@ pub(crate) fn apply_instead_swap(
     overridden.min_x_value = sub.min_x_value;
     overridden.forward_result = sub.forward_result;
     overridden.unless_pay = sub.unless_pay.clone();
-    overridden.distribution = sub.distribution.clone();
+    // CR 601.2d: a replacement that divides among the same targets was divided as the ability was
+    // announced (`casting_targets::announced_division_total`), so that split stands.
+    overridden.distribution = sub.distribution.clone().or_else(|| {
+        instead_divides_among_the_same_targets(sub)
+            .then(|| parent.distribution.clone())
+            .flatten()
+    });
     overridden.distribute = sub.distribute.clone();
     overridden.target_selection_mode = sub.target_selection_mode;
     overridden.target_chooser = sub.target_chooser.clone();
@@ -35504,8 +35516,8 @@ mod tests {
         sub.distribute = Some(DistributionUnit::Damage);
         let swapped = apply_instead_swap(&parent, &sub);
         assert!(
-            swapped.distribute.is_some() && swapped.distribution.is_none(),
-            "premise: the swap keeps `distribute` and drops the announced split"
+            swapped.distribute.is_some() && swapped.distribution == parent.distribution,
+            "premise: the swap keeps `distribute` and the announced split"
         );
         assert_eq!(resolution_time_division(&swapped), None);
 

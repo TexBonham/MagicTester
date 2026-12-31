@@ -366,7 +366,9 @@ fn maybe_pause_for_cast_distribution(
     let Some(unit) = &pending.distribute else {
         return Ok(None);
     };
-    let Some(total) = extract_distribution_total(state, ability, &ability.effect) else {
+    let Some(total) = extract_distribution_total(state, ability, &ability.effect)
+        .map(|total| announced_division_total(state, ability, total))
+    else {
         // X-spell: distribution deferred to after mana payment.
         return Ok(None);
     };
@@ -797,6 +799,24 @@ pub(super) fn extract_distribution_total(
     let (inner, _) = count_expr.peel_up_to();
     let total = super::quantity::resolve_quantity_with_targets(state, inner, ability).max(0) as u32;
     (total > 0).then_some(total)
+}
+
+/// CR 601.2d + CR 608.2c: how much `ability`'s controller divides as it is announced, where its own
+/// effect divides `total`. "If X is 6 or more, [it] deals twice X damage divided as you choose
+/// among them instead" divides the replacing amount from the start: "you divide twice X damage;
+/// you don't assign X damage and then double that damage" (Shatterskull Smashing's ruling).
+pub(super) fn announced_division_total(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    total: u32,
+) -> u32 {
+    ability
+        .sub_ability
+        .as_deref()
+        .filter(|sub| super::ability_utils::instead_divides_among_the_same_targets(sub))
+        .filter(|sub| super::effects::instead_swap_applies(state, ability, sub))
+        .and_then(|sub| extract_distribution_total(state, ability, &sub.effect))
+        .unwrap_or(total)
 }
 
 /// CR 602.2b + CR 601.2i + CR 605.3: the single authority for publishing that an
