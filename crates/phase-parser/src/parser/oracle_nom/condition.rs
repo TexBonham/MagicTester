@@ -12646,18 +12646,6 @@ fn parse_triggering_player_has_unattacked_opponent(
     ))
 }
 
-/// CR 508.6 + CR 506.4: the players being attacked — each player a creature is
-/// attacking right now ("attacking [a player]"); an attacker removed from
-/// combat no longer counts. Population slot for
-/// `parse_existential_player_predicate_condition`.
-fn parse_players_being_attacked(input: &str) -> OracleResult<'_, PlayerFilter> {
-    value(
-        PlayerFilter::BeingAttacked,
-        (alt((tag("players"), tag("player"))), tag(" being attacked")),
-    )
-    .parse(input)
-}
-
 /// "<count threshold> <player population> <player predicate>" →
 /// `PlayerCount(AllOf[population, predicate]) <cmp> N`. The population and the
 /// predicate are independent single-`alt` slots, so further populations or
@@ -12665,7 +12653,7 @@ fn parse_players_being_attacked(input: &str) -> OracleResult<'_, PlayerFilter> {
 fn parse_existential_player_predicate_condition(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, ((n, comparator), population, _, predicate)) = (
         parse_count_threshold,
-        parse_players_being_attacked,
+        nom_quantity::parse_players_being_attacked,
         tag(" "),
         parse_poisoned_predicate,
     )

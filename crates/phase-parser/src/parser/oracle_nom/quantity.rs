@@ -2723,7 +2723,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // generic type-filter arm so the typed player-counter ref wins over a
         // "[typeword] you control" misread (no `TypeFilter` for counter kinds).
         parse_player_counter_ref_tail,
-        alt((parse_lost_game_player_count, parse_live_player_count)),
+        alt((
+            parse_lost_game_player_count,
+            parse_live_player_count,
+            parse_attacked_player_count,
+        )),
         // Past-tense event-subject counters must precede the present-tense
         // parser: its open generic counter-type arm would otherwise consume
         // the leading `counters` token. Keep the pair nested to remain within
@@ -4991,6 +4995,36 @@ fn parse_live_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
         },
         (alt((tag("players"), tag("player"))), tag(" in the game")),
     )
+    .parse(input)
+}
+
+/// CR 508.6 + CR 506.4: "players being attacked" / "opponents being attacked" — each player a
+/// creature is attacking right now; a planeswalker or battle being attacked doesn't make its
+/// controller or protector one of them, and an attacker removed from combat no longer counts.
+pub(super) fn parse_players_being_attacked(input: &str) -> OracleResult<'_, PlayerFilter> {
+    terminated(
+        alt((
+            value(
+                PlayerFilter::BeingAttacked,
+                alt((tag("players"), tag("player"))),
+            ),
+            value(
+                PlayerFilter::AllOf {
+                    filters: vec![PlayerFilter::Opponent, PlayerFilter::BeingAttacked],
+                },
+                alt((tag("opponents"), tag("opponent"))),
+            ),
+        )),
+        tag(" being attacked"),
+    )
+    .parse(input)
+}
+
+/// "[for each] player being attacked" / "[the number of] opponents being attacked".
+fn parse_attacked_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(parse_players_being_attacked, |filter| {
+        QuantityRef::PlayerCount { filter }
+    })
     .parse(input)
 }
 
@@ -7322,6 +7356,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             alt((
                 parse_for_each_life_change_players,
                 parse_lost_game_player_count,
+                parse_attacked_player_count,
             )),
             parse_counter_added_this_turn_for_each,
             parse_color_of_object_for_each,
@@ -10832,6 +10867,33 @@ mod tests {
                 .unwrap_or_else(|_| panic!("lost-game for-each phrase should parse: {phrase}"));
             assert_eq!(rest, "", "lost-game for-each phrase should fully consume");
             assert_lost_game_player_count(qty);
+        }
+    }
+
+    #[test]
+    fn players_being_attacked_are_counted_in_both_phrasings() {
+        let opponents = PlayerFilter::AllOf {
+            filters: vec![PlayerFilter::Opponent, PlayerFilter::BeingAttacked],
+        };
+        for (each, number, filter) in [
+            (
+                "player being attacked",
+                "the number of players being attacked",
+                PlayerFilter::BeingAttacked,
+            ),
+            (
+                "opponent being attacked",
+                "the number of opponents being attacked",
+                opponents,
+            ),
+        ] {
+            let expected = QuantityRef::PlayerCount { filter };
+            assert_eq!(
+                parse_for_each_clause_ref(each),
+                Ok(("", expected.clone())),
+                "{each}"
+            );
+            assert_eq!(parse_quantity_ref(number), Ok(("", expected)), "{number}");
         }
     }
 

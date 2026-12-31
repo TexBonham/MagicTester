@@ -323,6 +323,7 @@ mod flourishing_grapple;
 mod flowstone_surge_mixed_anthem;
 mod foil_alternative_cost;
 mod fold_into_aether_counter_put;
+mod for_each_player_being_attacked;
 mod for_each_player_choose_target_group;
 mod for_each_player_target_fanout;
 mod for_each_put_counter_head;
