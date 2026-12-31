@@ -79445,15 +79445,17 @@ fn compound_subject_each_other_creatures_share_commander_type() {
         other => panic!("expected head with SelfRef recipient, got {other:?}"),
     }
     let tail = clause.sub_ability.as_ref().expect("tail link");
-    let tail_target = match &*tail.effect {
-        Effect::GenericEffect {
-            target: Some(t), ..
-        }
-        | Effect::Pump { target: t, .. } => t.clone(),
-        other => panic!("expected tail GenericEffect/Pump, got {other:?}"),
+    // CR 115.10a: the others are a described group, so the tail announces no target.
+    let Effect::GenericEffect {
+        target: None,
+        static_abilities,
+        ..
+    } = &*tail.effect
+    else {
+        panic!("expected an untargeted tail, got {:?}", tail.effect);
     };
-    let TargetFilter::Typed(tf) = tail_target else {
-        panic!("expected typed tail filter, got {tail_target:?}");
+    let Some(TargetFilter::Typed(tf)) = &static_abilities[0].affected else {
+        panic!("expected a typed group, got {static_abilities:?}");
     };
     assert!(tf.properties.contains(&FilterProp::Another));
     assert!(tf.properties.iter().any(|p| matches!(

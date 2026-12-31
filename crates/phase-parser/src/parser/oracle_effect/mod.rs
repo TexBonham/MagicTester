@@ -31403,6 +31403,9 @@ fn try_parse_compound_subject_each(
     if !rewrite_recipient_chain(&mut half_b, &second_filter) {
         return None;
     }
+    if names_a_described_population(&second_filter) {
+        broadcast_instead_of_targeting(&mut half_b);
+    }
 
     // Compose: Half A is the top-level effect; Half B is its sub_ability.
     // The runtime `resolve_ability_chain` walks parent → sub_ability in
@@ -31798,6 +31801,43 @@ fn rewrite_recipient_chain(def: &mut AbilityDefinition, filter: &TargetFilter) -
         cursor = node.sub_ability.as_deref_mut();
     }
     true
+}
+
+/// CR 115.10a: whether a second subject of [`parse_compound_subject_prefix`] is a described group
+/// ("Drakes you control", "other creatures you control that share a creature type with it") and not
+/// a player or one object. Only the group forms name an object type.
+fn names_a_described_population(second: &TargetFilter) -> bool {
+    match second {
+        TargetFilter::Typed(typed) => !typed.type_filters.is_empty(),
+        TargetFilter::Or { filters } => filters.iter().all(names_a_described_population),
+        _ => false,
+    }
+}
+
+/// CR 115.10a + CR 611.2c: turns each link of the half of a described group into its mass form.
+/// Nothing is announced for "Alandra and Drakes you control each get +X/+X": every Drake gets it,
+/// and with no Drake Alandra still does.
+fn broadcast_instead_of_targeting(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(link) = next {
+        match &mut *link.effect {
+            Effect::Pump {
+                power,
+                toughness,
+                target,
+            } => {
+                *link.effect = Effect::PumpAll {
+                    power: power.clone(),
+                    toughness: toughness.clone(),
+                    target: target.clone(),
+                }
+            }
+            // The statics' own `affected` holds the group (`rewrite_recipient_on_link`).
+            Effect::GenericEffect { target, .. } => *target = None,
+            _ => {}
+        }
+        next = link.sub_ability.as_deref_mut();
+    }
 }
 
 /// CR 109.5 + CR 115.1: Rewrite one link's recipient (`TargetFilter`-typed
