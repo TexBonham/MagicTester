@@ -20079,7 +20079,7 @@ pub(crate) fn resolution_choice_head_publishes_on_resume(head: &ResolvedAbility)
 /// Experiment's non-modal chain puts a live tracked-set consumer two
 /// `SequentialSibling` hops below its producer). See the `SubAbilityLink` doc:
 /// "Do not add a consumer that infers a sentence boundary from this field."
-fn crosses_modal_boundary(node: &ResolvedAbility) -> bool {
+pub(crate) fn crosses_modal_boundary(node: &ResolvedAbility) -> bool {
     node.modal_instruction_ordinal.is_some()
 }
 
@@ -26956,6 +26956,21 @@ fn filter_uses_relative_controller_you(filter: &TargetFilter) -> bool {
 /// ability's controller.
 fn filter_uses_relative_controller_scoped(filter: &TargetFilter) -> bool {
     filter.uses_scoped_player_controller()
+}
+
+/// CR 109.4 + CR 115.10a: binds "a creature they control" / "their graveyard" to the
+/// one player that `ability`'s instruction targets.
+pub(crate) fn bind_scoped_player_to_lone_player_target(ability: &mut ResolvedAbility) {
+    let mut players = ability.targets.iter().filter_map(|target| match target {
+        TargetRef::Player(player) => Some(*player),
+        TargetRef::Object(_) => None,
+    });
+    let (Some(player), None) = (players.next(), players.next()) else {
+        return;
+    };
+    if ability_uses_relative_controller_scoped(ability) {
+        ability.set_scoped_player_recursive(player);
+    }
 }
 
 /// CR 109.4 + CR 115.10a (issue #6505): True when this ability's effect — or any
