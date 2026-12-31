@@ -9683,6 +9683,65 @@ fn validate_deferred_spell_exiles_at_commit(
     Ok(())
 }
 
+/// CR 107.4f: what the automatic payment of a spell taps for once its symbols are elected:
+/// for the `elected` shards alone, so that no source is used for a shard that life pays,
+/// and without the sources that are sacrificed or cost life if the others make that mana.
+///
+/// If they don't, it taps for the whole cost only where that leaves the caster better off
+/// in life: for one more mana, auto-tap prefers Ancient Tomb to Black Lotus, and its
+/// damage can take life that this cast has yet to pay.
+fn auto_tap_for_elected_symbols<'a>(
+    state: &GameState,
+    player: PlayerId,
+    pending: &'a PendingCast,
+    choices: &[crate::types::game_state::ShardChoice],
+    elected: &'a ManaCost,
+) -> (&'a ManaCost, Option<WithheldManaRows>) {
+    // `1` stands for any life total that the caster survives with.
+    let life_left = |tap_cost, withheld_rows| {
+        life_left_after_auto_tap(state, player, pending, choices, tap_cost, withheld_rows)
+            .map(|life| life.clamp(-1, 1))
+    };
+    if life_left(elected, Some(WithheldManaRows::Penalized)).is_some() {
+        (elected, Some(WithheldManaRows::Penalized))
+    } else if life_left(&pending.cost, None) > life_left(elected, None) {
+        (&pending.cost, None)
+    } else {
+        (elected, None)
+    }
+}
+
+/// CR 119.4 + CR 601.2h: whether the automatic payment of `pending` can still pay the life
+/// that `choices` take once its sources have made the mana. `None` for a payment that
+/// doesn't choose its sources with that life in mind: an ability, a manual payment, and a
+/// spell that has nothing else to pay when its mana is paid.
+pub(super) fn auto_payment_keeps_elected_life(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    choices: &[crate::types::game_state::ShardChoice],
+) -> Option<bool> {
+    if !pending.has_commit_time_costs() || !pays_for_a_spell_automatically(pending) {
+        return None;
+    }
+    let elected = mana_payment::mana_cost_for_phyrexian_choices(
+        &pending.cost,
+        choices,
+        super::static_abilities::player_life_payment_colors(state, player),
+    );
+    let (tap_cost, withheld_rows) =
+        auto_tap_for_elected_symbols(state, player, pending, choices, &elected);
+    let life = life_left_after_auto_tap(state, player, pending, choices, tap_cost, withheld_rows);
+    Some(life.is_some_and(|life| life >= 0))
+}
+
+/// Whether the mana for this spell, without an {X}, is made for its caster.
+fn pays_for_a_spell_automatically(pending: &PendingCast) -> bool {
+    pending.activation_ability_index.is_none()
+        && pending.payment_mode == CastPaymentMode::Auto
+        && !cost_has_x(&pending.cost)
+}
+
 fn auto_activate_spell_mana_abilities_before_deferred_sacrifice(
     state: &mut GameState,
     player: PlayerId,
@@ -9691,10 +9750,7 @@ fn auto_activate_spell_mana_abilities_before_deferred_sacrifice(
     resume: Option<&ManaAbilityResume>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EngineError> {
-    if pending.activation_ability_index.is_some()
-        || pending.payment_mode != CastPaymentMode::Auto
-        || cost_has_x(&pending.cost)
-    {
+    if !pays_for_a_spell_automatically(pending) {
         return Ok(());
     }
     // CR 601.2b + CR 107.4f: only the shards elected for mana need sources.
@@ -9708,34 +9764,9 @@ fn auto_activate_spell_mana_abilities_before_deferred_sacrifice(
     let previous_pending = state.pending_cast.clone();
     let mut simulated = state.clone();
     simulated.pending_cast = Some(Box::new(pending.clone()));
-    // CR 107.4f: tap for the elected shards alone, so that no source is used for
-    // a shard that life pays, and withhold the sources that are sacrificed or
-    // cost life if the others make that mana.
-    //
-    // If they don't, tap for the whole cost only where that leaves the caster
-    // better off in life: for one more mana, auto-tap prefers Ancient Tomb to
-    // Black Lotus, and its damage can take life that this cast has yet to pay.
     let (tap_cost, withheld_rows) = match (phyrexian_choices, elected.as_ref()) {
         (Some(choices), Some(elected)) => {
-            // `1` stands for any life total that the caster survives with.
-            let life_left = |tap_cost, withheld_rows| {
-                life_left_after_auto_tap(
-                    &simulated,
-                    player,
-                    pending,
-                    choices,
-                    tap_cost,
-                    withheld_rows,
-                )
-                .map(|life| life.clamp(-1, 1))
-            };
-            if life_left(elected, Some(WithheldManaRows::Penalized)).is_some() {
-                (elected, Some(WithheldManaRows::Penalized))
-            } else if life_left(&pending.cost, None) > life_left(elected, None) {
-                (&pending.cost, None)
-            } else {
-                (elected, None)
-            }
+            auto_tap_for_elected_symbols(&simulated, player, pending, choices, elected)
         }
         _ => (&pending.cost, None),
     };

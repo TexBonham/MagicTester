@@ -1725,6 +1725,7 @@ const KEPT_CLEARED_BY_PROJECTION: &[&str] = &[
     "control_change_captures",
     "control_change_observations",
     "loss_notes", // Saved for loss attribution on resume; viewer projections clear and omit it.
+    "scheduled_events", // The app reads `DerivedViews::scheduled_events`.
 ];
 
 /// Kept: bounded by player count, commander count, type or name.

@@ -1003,6 +1003,7 @@ fn damage_is_counted_by_card_and_only_to_opponents() {
         excess: 0,
         source_incarnation: None,
         target_incarnation: None,
+        damage_batch_id: Default::default(),
     };
     turn.note(
         P0,

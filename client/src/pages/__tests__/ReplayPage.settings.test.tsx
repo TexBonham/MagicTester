@@ -39,6 +39,8 @@ function fullState(opponents: number) {
   const cards: GameObject[] = [];
   const deal = (player: number, factory: typeof gameObjectFactory, names: string[]) => names.map((name) => {
     const card = factory.withId(++id).ownedBy(player).controlledBy(player).named(name).build();
+    // The engine gives a replay as its first player sees it, and marks each card that this player may see.
+    card.display_visible_to_viewer = player === 0 || card.zone !== "Hand";
     cards.push(card);
     return card.id;
   });

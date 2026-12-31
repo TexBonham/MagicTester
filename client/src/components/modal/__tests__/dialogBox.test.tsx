@@ -213,6 +213,8 @@ describe("prompts in a box", () => {
       useUiStore.setState({ attachmentFanHostId: 1 });
     });
     inBox(<AttachmentFan />);
-    expect(document.querySelector("[data-dialog-surface]")).toBeEmptyDOMElement();
+    // Only the empty place of the engine's prompts is there, and that hides the box.
+    expect(document.querySelector("[data-dialog-surface]")).not.toBeNull();
+    expect(document.querySelector("[data-dialog-surface] > * > *")).toBeNull();
   });
 });

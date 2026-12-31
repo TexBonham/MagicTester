@@ -31,32 +31,26 @@ use super::{
 /// A scheduled event still to come is left out: no seat knows about it. Every
 /// other state is returned as is.
 pub fn ai_decision_state(state: &GameState, semantic_owner: PlayerId) -> Cow<'_, GameState> {
-    crate::game::scheduled_events::without_waiting_events(seated_decision_state(
-        state,
-        semantic_owner,
-    ))
-}
-
-/// The staged or reseated state behind [`ai_decision_state`].
-fn seated_decision_state(state: &GameState, semantic_owner: PlayerId) -> Cow<'_, GameState> {
-    if crate::game::payment_transaction::is_block_split_staged(state) {
-        return Cow::Owned(crate::game::payment_transaction::project(state));
-    }
-    match state.waiting_for {
-        WaitingFor::Priority { player }
-            if player != semantic_owner
-                && turn_control::decision_owners(state).contains(&semantic_owner) =>
-        {
-            let mut seated = state.clone();
-            seated.waiting_for = WaitingFor::Priority {
-                player: semantic_owner,
-            };
-            seated.priority_player =
-                turn_control::authorized_submitter_for_player(state, semantic_owner);
-            Cow::Owned(seated)
+    let decided_on = if crate::game::payment_transaction::is_block_split_staged(state) {
+        Cow::Owned(crate::game::payment_transaction::project(state))
+    } else {
+        match state.waiting_for {
+            WaitingFor::Priority { player }
+                if player != semantic_owner
+                    && turn_control::decision_owners(state).contains(&semantic_owner) =>
+            {
+                let mut seated = state.clone();
+                seated.waiting_for = WaitingFor::Priority {
+                    player: semantic_owner,
+                };
+                seated.priority_player =
+                    turn_control::authorized_submitter_for_player(state, semantic_owner);
+                Cow::Owned(seated)
+            }
+            _ => Cow::Borrowed(state),
         }
-        _ => Cow::Borrowed(state),
-    }
+    };
+    crate::game::scheduled_events::without_waiting_events(decided_on)
 }
 
 #[derive(Debug, Clone)]

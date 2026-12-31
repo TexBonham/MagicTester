@@ -4354,6 +4354,12 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
     if choices.len() != phyrexian_count || life_payments > permissions.max_life as usize {
         return false;
     }
+    // CR 119.4: a spell with other costs to pay picks its sources so that this life is left.
+    if let Some(keeps_the_life) =
+        super::casting_costs::auto_payment_keeps_elected_life(state, player, pending, choices)
+    {
+        return keeps_the_life;
+    }
     let life = 2 * life_payments as u32;
 
     // CR 601.2h: Preview only the mana actually required by this route.

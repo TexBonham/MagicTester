@@ -311,6 +311,10 @@
     "actor": 1,
     "after": {
       "derived": {
+        "combat_ready": {
+          "creatures": [],
+          "role": "Block"
+        },
         "life_projections": {
           "0": {
             "bar": {
@@ -1830,6 +1834,10 @@
     },
     "before": {
       "derived": {
+        "combat_ready": {
+          "creatures": [],
+          "role": "Block"
+        },
         "life_projections": {
           "0": {
             "bar": {

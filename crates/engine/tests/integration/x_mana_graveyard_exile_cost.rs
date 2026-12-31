@@ -1179,23 +1179,34 @@ fn necropolis_fiend_exiles_a_crystal_vein() {
 }
 
 /// Dimir Signet ("{1}, {T}: Add {U}{B}.") nets one mana. With two in the pool that makes three of
-/// Winter's four, so Molt Tender must exile the only artifact card; with three, it makes four.
+/// Winter's four, so Molt Tender must exile the only artifact card; with three, it makes four:
+/// the automatic payment uses it, and so can the player.
 #[test]
 fn winter_counts_a_signet_as_one_mana() {
     for (mana, expected) in [
         (&[ManaType::Blue, ManaType::Black][..], (0, 0)),
         (&WINTER_SHORT, (0, 1)),
     ] {
-        let (mut b, extra) = board_with(WINTER, &[PETAL], mana, |s| {
-            permanents(s, &["Dimir Signet", TENDER])
-        });
-        b.activate();
-        assert_eq!(b.x_range(), expected, "{mana:?}");
-        if expected.1 == 1 {
-            b.choose_x(1);
-            b.make_mana(extra[0], "Add {U}{B}", ManaType::Black, None);
-            b.pass();
-            assert_eq!(b.exile_prompt(), (b.graveyard.clone(), 1));
+        for by_hand in [false, true] {
+            let (mut b, extra) = board_with(WINTER, &[PETAL], mana, |s| {
+                permanents(s, &["Dimir Signet", TENDER])
+            });
+            if by_hand {
+                b.activate_manually();
+            } else {
+                b.activate();
+            }
+            assert_eq!(b.x_range(), expected, "{mana:?}");
+            if expected.1 == 1 {
+                b.choose_x(1);
+                if by_hand {
+                    b.make_mana(extra[0], "Add {U}{B}", ManaType::Black, None);
+                    b.pass();
+                }
+                let tapped = [extra[0], extra[1]].map(|id| b.runner.state().objects[&id].tapped);
+                assert_eq!(tapped, [true, false], "by hand: {by_hand}");
+                assert_eq!(b.exile_prompt(), (b.graveyard.clone(), 1));
+            }
         }
     }
 }

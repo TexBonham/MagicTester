@@ -46,6 +46,14 @@ jobs:
               cargo test --locked -p phase-ai --no-fail-fast --test ai_quality --test scenarios
               --test divided_damage_bounded --test staged_block_split_teammate
               --test manapayment_finalize_from_floating_pool --test mana_payment_overpay
+          - name: AI decision tests
+            command: >-
+              cargo test --locked -p phase-ai --no-fail-fast --test bounce_land_decisions
+              --test coin_tally_search_key --test land_drop_decisions --test life_payments
+              --test loop_shortcut_corpus_declare --test projection_turn_control_submitter
+              --test retarget_fallback_action --test target_recipient --test targeted_offer_ai_completion
+              --test token_entry_attack_choice --test unfinished_casts --test wasted_casts
+              --test x_cast_decisions --test x_zero_buys_nothing
           - name: Bridge tests
             command: cargo test --locked -p engine-wasm --lib
           - name: Bridge and server compile

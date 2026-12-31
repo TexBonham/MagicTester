@@ -51,6 +51,18 @@ it.each([0, 1])("reversed answers still dispatch index %i", (index) => {
   }
 });
 
+it("warns on the answer that takes the last life, and on no other", () => {
+  publish(capturedKicker("Burst"));
+  render(<OptionalCostModal />);
+  expect(screen.queryByText("Paying this takes your last life.")).toBeNull();
+  act(() => useGameStore.setState((s) => ({
+    gameState: { ...s.gameState, derived: { ...s.gameState!.derived, last_life_answers: [payload(0)] } } as never,
+  })));
+
+  expect(screen.getAllByText("Paying this takes your last life.")).toHaveLength(1);
+  expect(button(/^Kick/)).toHaveTextContent("Paying this takes your last life.");
+});
+
 it.each(["Enter", " "])("held keys across refresh %j", (key) => {
   for (const frame of [capturedKicker("Burst"), capturedKicker("Kavu"), capturedKicker("ChaliceOnce")]) {
     publish(frame);
