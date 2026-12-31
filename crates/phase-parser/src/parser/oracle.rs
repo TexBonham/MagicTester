@@ -10762,6 +10762,30 @@ fn activation_zone_from_self_effect(def: &AbilityDefinition) -> Option<Zone> {
     activation_zone
 }
 
+/// CR 113.6m: "Put this card from your graveyard on top of your library" (Champion of Stray Souls,
+/// Bookwurm). `Effect::PutAtLibraryPosition` keeps no origin, so the zone is read from the words.
+fn zone_named_for_self_put_into_library(
+    def: &AbilityDefinition,
+    effect_text: &str,
+) -> Option<Zone> {
+    let Effect::PutAtLibraryPosition {
+        target: TargetFilter::SelfRef,
+        ..
+    } = *def.effect
+    else {
+        return None;
+    };
+    let lower = effect_text.to_lowercase();
+    let (_, zone, _) = scan_preceded(&lower, |i| {
+        preceded(
+            (alt((tag("this card"), tag("~"))), tag(" from your ")),
+            super::oracle_nom::filter::parse_zone_word,
+        )
+        .parse(i)
+    })?;
+    (zone != Zone::Battlefield).then_some(zone)
+}
+
 /// CR 608.2k: Source zone of a non-self `AbilityCost::Exile` component
 /// ("Exile a nonland card from your hand"), if present. Effect-side companion
 /// to `activation_zone_from_self_cost`: returns `None` for a self-ref exile
@@ -10871,7 +10895,10 @@ fn parse_activated_ability_ir(
     // unpayable rather than merely suboptimal. Reversing this precedence
     // regresses that card.
     let cost_activation_zone = activation_zone_from_self_cost(&cost);
-    let effect_activation_zone = activation_zone_from_self_effect(&lowered_for_activation_zone);
+    let effect_activation_zone = activation_zone_from_self_effect(&lowered_for_activation_zone)
+        .or_else(|| {
+            zone_named_for_self_put_into_library(&lowered_for_activation_zone, &effect_text)
+        });
     ir.shell.activation_zone = lowered_for_activation_zone.activation_zone.or({
         match (cost_activation_zone, effect_activation_zone) {
             // A self-sacrifice is paid from the battlefield, but Battlefield is

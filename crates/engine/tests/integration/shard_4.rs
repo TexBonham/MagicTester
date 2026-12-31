@@ -791,6 +791,7 @@ mod put_into_library_activation_cost;
 mod put_sticker_class;
 mod put_target_count_entry_counters;
 mod put_there_this_turn_targets;
+mod putting_a_card_into_the_library_from_the_graveyard;
 mod pyromancy_random_discard_cost;
 mod pyromatics_replicate_offered_once;
 mod quantity_named_target;
