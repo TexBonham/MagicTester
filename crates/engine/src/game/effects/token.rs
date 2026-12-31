@@ -2114,6 +2114,48 @@ fn token_event_cursor_completion(
     }
 }
 
+/// CR 614.1c: whether a keyword of this token acts as it enters: vanishing's counters,
+/// devour's sacrifice.
+fn has_entry_replacement(spec: &TokenSpec) -> bool {
+    !crate::database::synthesis::abilities_behind_keywords(&spec.characteristics.keywords)
+        .1
+        .is_empty()
+}
+
+/// CR 111.3 + CR 614.12: the batch that creates this token as a batch of copies of it. A
+/// copy's entry applies the as-enters abilities among its values, with their choices and
+/// pauses (Dragon Broodmother's devour), which the entry of a plain token does not.
+fn copy_of_specified_token(state: &GameState, spec: &TokenSpec) -> CopyTokenSpec {
+    let token_image_ref = crate::game::token_presets::find_exact_token_ref(
+        state,
+        spec.source_id,
+        spec.copied_face.as_ref(),
+        &spec.characteristics,
+    );
+    CopyTokenSpec {
+        required_attack: spec.required_attack.clone(),
+        values: Box::new(token_spec_copiable_values(state, spec)),
+        display: crate::types::object_data::DisplayIdentity {
+            display_source: DisplaySource::Token,
+            printed_ref: None,
+            token_image_ref,
+            token_art: None,
+        },
+        extra_keywords: Vec::new(),
+        additional_modifications: Vec::new(),
+        tapped: spec.tapped,
+        enters_attacking: spec.enters_attacking,
+        attack_request: spec.attack_request.clone(),
+        blocking_attacker: spec.blocking_attacker_ref(),
+        blocking_choice: spec.blocking_choice,
+        sacrifice_at: spec.sacrifice_at.clone(),
+        source_id: spec.source_id,
+        controller: spec.controller,
+        donor: None,
+        double_faced: None,
+    }
+}
+
 /// CR 111.1 + CR 614.1a: create one batch of an accepted CreateToken event.
 /// The outcome's `primary_ids` are the ids this batch itself created, without
 /// `initial_created_ids`.
@@ -2145,6 +2187,9 @@ fn apply_create_token_batch(
         };
     };
 
+    let copy = copy.or_else(|| {
+        has_entry_replacement(&spec).then(|| Box::new(copy_of_specified_token(state, &spec)))
+    });
     if let Some(copy) = copy {
         // CR 608.2c + CR 614.6: a single-batch copy event delivered under its
         // CopyToken owner (the frame a replacement-choice answer left parked)
@@ -2809,6 +2854,18 @@ pub(crate) fn materialize_token_spec_body(
         object.base_color = ch.colors.clone();
         object.keywords = ch.keywords.clone();
         object.base_keywords = ch.keywords.clone();
+        // CR 111.3: a keyword that works through a triggered or an as-enters ability
+        // (training, vanishing, devour) brings it along, as it does on a card.
+        let (triggers, replacements) =
+            crate::database::synthesis::abilities_behind_keywords(&ch.keywords);
+        for trigger in triggers {
+            object.push_printed_trigger(trigger);
+        }
+        Arc::make_mut(&mut object.base_replacement_definitions)
+            .extend(replacements.iter().cloned());
+        for replacement in replacements {
+            object.replacement_definitions.push(replacement);
+        }
     }
     // CR 111.11 + CR 202.3: a named token created as a copy of a card carries
     // that card's mana cost (Gingerbrute's `{1}`, read from its catalog
@@ -4672,6 +4729,7 @@ pub(crate) fn realize_settled_token_battlefield_entry(
 /// emit no creation-time event beyond the ETB pair.
 pub(crate) fn spec_emits_only_etb_pair(spec: &TokenSpec) -> bool {
     spec.enter_with_counters.is_empty() // no CounterAdded event / AddCounter replacement
+        && !has_entry_replacement(spec) // no counters or choice of the token's own
         && !spec.enters_attacking // no combat-state mutation (CR 508.4)
         && spec.required_attack.is_none()
         && spec.sacrifice_at.is_none() // no delayed trigger (CR 603.7)

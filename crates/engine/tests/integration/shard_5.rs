@@ -475,6 +475,7 @@ mod token_equip_replay_released_writer;
 mod token_head_keeps_printed_name;
 mod token_storm_scaling_gate;
 mod token_zone_change_index;
+mod tokens_created_with_a_keyword_ability;
 mod tom_bombadil_lore_counter_gate;
 mod tomb_cradle_atropal_deathtouch_runtime;
 mod tomb_oubliette_discard_sacrifice_runtime;

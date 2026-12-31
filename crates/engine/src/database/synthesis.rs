@@ -10159,6 +10159,24 @@ pub fn synthesize_conspiracy(face: &mut CardFace) {
     }
 }
 
+/// CR 111.3: what the triggered and replacement abilities of these keywords are, for an
+/// object that no card defines: a token created "with training" (Torens, Fist of the
+/// Angels) or "with vanishing 3" (The Girl in the Fireplace) has them as if they were
+/// printed on it, so [`synthesize_all`] is asked with a face that has only the keywords.
+pub(crate) fn abilities_behind_keywords(
+    keywords: &[Keyword],
+) -> (Vec<TriggerDefinition>, Vec<ReplacementDefinition>) {
+    if keywords.is_empty() {
+        return Default::default();
+    }
+    let mut face = CardFace {
+        keywords: keywords.to_vec(),
+        ..CardFace::default()
+    };
+    synthesize_all(&mut face);
+    (face.triggers, face.replacements)
+}
+
 pub fn synthesize_all(face: &mut CardFace) {
     synthesize_basic_land_mana(face);
     synthesize_equip(face);
