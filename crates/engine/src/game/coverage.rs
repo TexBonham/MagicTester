@@ -2575,6 +2575,7 @@ fn fmt_damage_source(source: DamageSource) -> String {
         DamageSource::TriggeringSource => "event source".into(),
         DamageSource::EventTarget => "event target".into(),
         DamageSource::Referent { .. } => "earlier object".into(),
+        DamageSource::GrantingObject { .. } => "granting object".into(),
         DamageSource::EachTarget => "each target".into(),
     }
 }

@@ -16,6 +16,7 @@ use crate::parser::oracle_nom::defender_exception::DefenderExceptionSegment;
 use crate::types::ability::spell_history_filter_is_evaluable;
 use crate::types::ability::PlayerFilter;
 use crate::types::ability::TurnWindow;
+use crate::types::ability::{DamageSource, Effect};
 use nom::bytes::complete::is_not;
 use nom::character::complete::{alphanumeric1, char, digit1, one_of, satisfy};
 use nom::combinator::{all_consuming, map_res, not, opt, peek, recognize, verify};
@@ -1962,6 +1963,55 @@ pub(crate) fn parse_quoted_rule_static_modifications(
     Some(modifications)
 }
 
+/// CR 201.5a + CR 120.1: the effect of a granted ability whose cost names the granter and whose first
+/// sentence has the granter deal damage, by its name or as "it": "{T}, Sacrifice Blazing Torch:
+/// Blazing Torch deals 2 damage to any target", "{T}, Unattach Razor Boomerang: It deals 1 damage to
+/// any target." The source of the damage is the granter, not the creature with the ability (rulings).
+fn parse_damage_dealt_by_granter(
+    effect_text: &str,
+    cost: &AbilityCost,
+    ctx: &ParseContext,
+) -> Option<AbilityDefinition> {
+    if !cost_uses_the_granter(cost) {
+        return None;
+    }
+    let lower = effect_text.to_lowercase();
+    let ((), rest) = nom_on_lower(effect_text, &lower, |i| {
+        value(
+            (),
+            (
+                alt((
+                    value((), tag("it ")),
+                    value((), (nom_target::parse_granting_object_ref, tag(" "))),
+                )),
+                peek(tag("deals ")),
+            ),
+        )
+        .parse(i)
+    })?;
+    let mut def = parse_effect_chain_with_context_ability_root(
+        &format!("~ {rest}"),
+        AbilityKind::Activated,
+        &mut ctx.clone(),
+    );
+    let Effect::DealDamage { damage_source, .. } = &mut *def.effect else {
+        return None;
+    };
+    *damage_source = Some(DamageSource::GrantingObject { bound: None });
+    Some(def)
+}
+
+/// Whether a granted ability's cost sacrifices or unattaches the granter.
+fn cost_uses_the_granter(cost: &AbilityCost) -> bool {
+    let granter = |filter: &TargetFilter| matches!(filter, TargetFilter::GrantingObject { .. });
+    match cost {
+        AbilityCost::Sacrifice(sacrifice) => granter(&sacrifice.target),
+        AbilityCost::Unattach { attachment } => granter(attachment),
+        AbilityCost::Composite { costs } => costs.iter().any(cost_uses_the_granter),
+        _ => false,
+    }
+}
+
 /// Parse a single quoted ability string into a typed AbilityDefinition.
 ///
 /// If the text contains a cost separator (e.g., `{T}: ...`), it's treated as an
@@ -2042,11 +2092,14 @@ pub(crate) fn parse_quoted_ability(text: &str) -> AbilityDefinition {
             ..ParseContext::default()
         };
         // CR 602.1: the cost separator starts this granted ability's own effect body.
-        let mut def = parse_effect_chain_with_context_ability_root(
-            &effect_text,
-            AbilityKind::Activated,
-            &mut ctx,
-        );
+        let mut def =
+            parse_damage_dealt_by_granter(&effect_text, &cost, &ctx).unwrap_or_else(|| {
+                parse_effect_chain_with_context_ability_root(
+                    &effect_text,
+                    AbilityKind::Activated,
+                    &mut ctx,
+                )
+            });
         def.cost = Some(cost);
         def.activation_restrictions.extend(constraints.restrictions);
         // CR 606.2 + CR 606.3: an activated ability with a loyalty symbol in
@@ -2164,6 +2217,7 @@ pub(crate) fn is_text_based_cost_prefix(lower_prefix: &str) -> bool {
         value((), tag("pay ")),
         value((), tag("tap ")),
         value((), tag("untap ")),
+        value((), tag("unattach ")),
         value((), tag("exile ")),
         value((), tag("remove ")),
         value((), tag("reveal ")),

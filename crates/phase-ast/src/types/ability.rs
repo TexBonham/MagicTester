@@ -22580,8 +22580,18 @@ pub enum AbilityCost {
         from_zone: Option<Zone>,
     },
     /// CR 701.3d: Unattach this Equipment from the object it is equipping.
-    /// Used by activated costs such as Sunforger's "Unattach this Equipment".
-    Unattach,
+    /// Used by activated costs such as Sunforger's "Unattach this Equipment"
+    /// ([`Self::unattach_self`]). CR 201.5a: in an ability that an Equipment grants
+    /// ("Equipped creature has "{T}, Unattach Heartseeker: …""), `attachment` is the
+    /// granter, [`TargetFilter::GrantingObject`]; it comes off the creature that has
+    /// the ability.
+    Unattach {
+        #[serde(
+            default = "default_target_filter_self_ref",
+            skip_serializing_if = "target_filter_is_self_ref"
+        )]
+        attachment: TargetFilter,
+    },
     /// CR 701.3d + CR 608.2k: Unattach `count` attachments matching `filter`
     /// from the source host as a cost; the detached object stays on the
     /// battlefield and becomes this ability's cost-referent (Captain America's
@@ -22725,6 +22735,13 @@ fn default_say_repetitions() -> u32 {
 }
 
 impl AbilityCost {
+    /// CR 701.3d: "Unattach this Equipment."
+    pub fn unattach_self() -> Self {
+        Self::Unattach {
+            attachment: TargetFilter::SelfRef,
+        }
+    }
+
     /// Un-card (no CR entry): a spoken payment said once, at the payer's pace.
     pub fn say_phrase(phrase: impl Into<String>) -> Self {
         Self::SayPhrase {
@@ -22787,7 +22804,7 @@ pub fn is_direct_resolution_optional_payment_branch(cost: &AbilityCost) -> bool 
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -22877,7 +22894,7 @@ pub fn supported_at_resolution(cost: &AbilityCost) -> bool {
         | AbilityCost::RemoveCounter { .. }
         | AbilityCost::ReturnToHand { .. }
         | AbilityCost::Mill { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         // CR 701.3d: an unattach-from cost is paid at activation via the
         // interactive `PayCost { UnattachFrom }` detour, never at resolution.
         | AbilityCost::UnattachFrom { .. }
@@ -23004,7 +23021,7 @@ macro_rules! define_ability_cost_quantity_walk {
             | AbilityCost::TapCreatures { .. }
             | AbilityCost::RemoveCounter { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23059,7 +23076,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23244,7 +23261,7 @@ impl AbilityCost {
             | AbilityCost::TapCreatures { .. }
             | AbilityCost::Exert
             // CR 701.3d: unattaching leaves the object on the battlefield.
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             // Battlefield -> graveyard.
             | AbilityCost::Sacrifice(_)
@@ -23314,7 +23331,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23450,7 +23467,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23768,7 +23785,7 @@ impl AbilityCost {
             AbilityCost::PayEnergy { .. } => vec![CostCategory::PaysEnergy],
             AbilityCost::PaySpeed { .. } => vec![CostCategory::PaysSpeed],
             AbilityCost::ReturnToHand { .. } => vec![CostCategory::ReturnsToHand],
-            AbilityCost::Unattach => vec![CostCategory::Unattaches],
+            AbilityCost::Unattach { .. } => vec![CostCategory::Unattaches],
             AbilityCost::UnattachFrom { .. } => vec![CostCategory::Unattaches],
             AbilityCost::Mill { .. } => vec![CostCategory::Mills],
             AbilityCost::Exert => vec![CostCategory::Exerts],
@@ -23862,7 +23879,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23948,7 +23965,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -24001,7 +24018,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -24727,6 +24744,13 @@ pub enum DamageSource {
     /// when the instruction's reflexive trigger is created.
     Referent {
         object: Option<ObjectIncarnationRef>,
+    },
+    /// CR 201.5a + CR 120.1: the object that granted the ability ("Equipped creature has
+    /// "{T}, Sacrifice Blazing Torch: Blazing Torch deals 2 damage to any target""). `bound` is
+    /// stamped as [`TargetFilter::GrantingObject`]'s is.
+    GrantingObject {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bound: Option<ObjectIncarnationRef>,
     },
     /// CR 120.1 + CR 601.2c: Every leading object target is an independent
     /// damage source; each deals damage to the shared recipient (the final
@@ -58083,7 +58107,7 @@ mod tests {
                 TypedFilter::new(TypeFilter::Artifact).into(),
                 1,
             )),
-            AbilityCost::Unattach,
+            AbilityCost::unattach_self(),
         ];
         let json = serde_json::to_string(&costs).unwrap();
         let deserialized: Vec<AbilityCost> = serde_json::from_str(&json).unwrap();
@@ -59994,7 +60018,7 @@ mod tests {
                 ),
                 (
                     "unattach",
-                    AbilityCost::Unattach,
+                    AbilityCost::unattach_self(),
                     vec![CostCategory::Unattaches],
                 ),
                 (

@@ -762,7 +762,7 @@ fn object_cost_node(cost: &AbilityCost) -> ObjectCostNode<'_> {
         | AbilityCost::RemoveCounter { .. }
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -2363,17 +2363,15 @@ impl AbilityCostLegPayability for AbilityCost {
                     >= *count as usize
             }
             // CR 701.3d: An explicit unattach cost is payable only while the
-            // source is an attached battlefield permanent controlled by player.
-            AbilityCost::Unattach => state.objects.get(&source).is_some_and(|obj| {
-                obj.zone == Zone::Battlefield
-                    && obj.controller == player
-                    && obj
-                        .card_types
-                        .subtypes
-                        .iter()
-                        .any(|subtype| subtype == "Equipment")
-                    && obj.attached_to.is_some()
-            }),
+            // Equipment is attached.
+            AbilityCost::Unattach { attachment } => super::costs::equipment_to_unattach(
+                state,
+                player,
+                source,
+                granting_object,
+                attachment,
+            )
+            .is_some(),
             // CR 701.3d + CR 601.2b: An unattach-from cost is payable iff the
             // source controls >= `count` battlefield attachments matching `filter`
             // currently attached to it. The generic eligibility count uses `n = 0`

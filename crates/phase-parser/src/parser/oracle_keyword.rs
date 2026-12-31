@@ -919,7 +919,7 @@ fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert

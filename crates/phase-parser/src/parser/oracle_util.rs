@@ -2944,6 +2944,7 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
     "destroy ",       // Destroy target
     "fight ",         // Fight target
     "attach ",        // Attach object ("attach <name> to …")
+    "unattach ",      // Unattach cost ("unattach <name>")
     "tap ",           // Tap cost ("tap <name>")
     "other than ",    // DistinctFrom exclusion ("an artifact other than <name>")
     "who cast ",      // Caster reference ("the player who cast <name>")
@@ -2951,7 +2952,6 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
 // Refused positions, which stay `~`:
 // - `by `: a damage source ("dealt … by <name>").
 // - `named `: a name filter ("permanents named <name>").
-// - `unattach `: a nullary host cost; the word boundary keeps `attach ` off it.
 // - `control of `: a control change carrying an unless-rider.
 // - `exiled with `: a linked-exile reference.
 // - `'s controller`: a possessive player reference, not an object position.
@@ -3097,10 +3097,15 @@ fn mask_name_occurrences_in_segment(
         let prefix_lower = segment[..abs_start].to_ascii_lowercase();
         // CR 201.5a: mask only in an allowlisted position; the text before the
         // matched entry must end on a non-alphanumeric so `unattach ` never reads
-        // as `attach `.
+        // as `attach `. A cost that names the granter is followed by an effect that may
+        // name it as the source of its damage ("Sacrifice <name>: <name> deals 2 damage").
+        let deals_the_damage = out.contains(GRANTING_SELF_PLACEHOLDER)
+            && prefix_lower.ends_with(": ")
+            && rest[after..].starts_with(" deals ");
         let is_self_ref_object = before_ok
             && after_ok
-            && ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES);
+            && (deals_the_damage
+                || ends_in_position(&prefix_lower, GRANTER_SELF_REF_VERB_PREFIXES));
         if is_self_ref_object {
             out.push_str(&rest[..idx]);
             out.push_str(GRANTING_SELF_PLACEHOLDER);
@@ -4806,13 +4811,13 @@ mod tests {
     #[test]
     fn granter_lookbehind_is_word_bounded() {
         let normalized = normalize_card_name_refs(
-            "Equipped creature has \"{T}, Unattach Foo Bar: Attach Foo Bar to target creature.\"",
+            "Equipped creature has \"{T}, Unattach Foo Bar: Untap Foo Bar.\"",
             "Foo Bar",
         );
         assert_eq!(
             normalized,
             format!(
-                "Equipped creature has \"{{T}}, Unattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
+                "Equipped creature has \"{{T}}, Unattach {GRANTING_SELF_PLACEHOLDER}: Untap ~.\""
             )
         );
     }

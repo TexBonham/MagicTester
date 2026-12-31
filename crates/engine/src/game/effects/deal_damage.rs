@@ -1577,7 +1577,8 @@ pub(super) fn bound_stack_damage_source(
         | Some(
             DamageSource::TriggeringSource
             | DamageSource::EventTarget
-            | DamageSource::Referent { .. },
+            | DamageSource::Referent { .. }
+            | DamageSource::GrantingObject { .. },
         ) => single_damage_source(state, ability, *damage_source),
     }?;
     Some(DamageContextSnapshot::from(&context))
@@ -8320,7 +8321,10 @@ fn single_damage_source(
                 })
                 .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
         ),
-        Some(DamageSource::Referent { object }) => object.and_then(|pin| {
+        // CR 201.5a: the granter may have been sacrificed to pay for the ability (Blazing Torch).
+        Some(
+            DamageSource::Referent { object } | DamageSource::GrantingObject { bound: object },
+        ) => object.and_then(|pin| {
             filter::read_pinned_permanent(
                 state,
                 pin,

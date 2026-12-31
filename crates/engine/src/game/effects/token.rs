@@ -13496,19 +13496,21 @@ mod tests {
 
     /// CR 201.5a: a catalog body naming the token where the masker refuses the name would
     /// read the equipped creature, so that line is unparsed while the rest still parses.
+    /// No token says so; the sentence is Shuriken's.
     #[test]
     fn catalog_rules_text_refuses_a_granter_name_left_as_the_host() {
         let (static_definitions, modifications, unparsed_lines) = catalog_rules_text_abilities(
-            "Equipped creature has \"{T}, Unattach Rock: This creature deals 2 damage to any target.\"\nEquip {1}",
-            "Rock",
+            "Equipped creature has \"{T}, Unattach Shuriken: Shuriken deals 2 damage to target creature. That creature's controller gains control of Shuriken unless it was unattached from a Ninja.\"\nEquip {2}",
+            "Shuriken",
         );
         assert!(
             !static_definitions.is_empty() || !modifications.is_empty(),
             "reach-guard: the Equip line still parses"
         );
-        assert_eq!(
-            unparsed_lines,
-            vec!["Equipped creature has \"{T}, Unattach ~: ~ deals 2 damage to any target.\""]
+        assert!(
+            matches!(unparsed_lines.as_slice(), [line] if line.contains("Unattach Shuriken")
+                && line.contains("gains control of ~")),
+            "{unparsed_lines:?}"
         );
     }
 

@@ -408,6 +408,7 @@ mod grab_the_prize_discarded_nonland;
 mod gran_gran_integration;
 mod grant_list_bare_type;
 mod granted_ability_self_binding;
+mod granted_ability_uses_its_equipment;
 mod granted_alt_cost_hand_keyword;
 mod granted_bloodthirst_5802;
 mod granted_casualty_first_spell_copy;

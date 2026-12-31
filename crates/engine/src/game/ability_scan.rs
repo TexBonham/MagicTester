@@ -8772,7 +8772,7 @@ fn scan_ability_cost(cost: &AbilityCost, mode: ScanMode) -> Axes<'_> {
         | AbilityCost::Untap
         | AbilityCost::Loyalty { amount: _ }
         | AbilityCost::CollectEvidence { amount: _ }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::Mill { count: _ }
         | AbilityCost::Exert
         | AbilityCost::Blight {

@@ -135,7 +135,10 @@ fn effect_damage_source(
             // guessing (first-slot / empty-selection case).
             None => EffectDamageSource::Unresolved,
         },
-        Some(DamageSource::Referent { object }) => object
+        // CR 201.5a: Blazing Torch, as the creature's ability names it.
+        Some(
+            DamageSource::Referent { object } | DamageSource::GrantingObject { bound: object },
+        ) => object
             .and_then(|pin| {
                 ctx.state
                     .objects

@@ -6262,7 +6262,7 @@ fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool 
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -10640,7 +10640,7 @@ fn find_mandatory_cost<'a, T>(
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -12779,9 +12779,11 @@ fn latched_caster_count(node: &DefinitionNode<'_>) -> usize {
 fn granter_reference_count(tree: &serde_json::Value) -> usize {
     match tree {
         serde_json::Value::Object(map) => {
+            // `DamageSource::GrantingObject` is a key, not a tag.
             usize::from(
                 map.get("type")
-                    .is_some_and(|tag| tag == "GrantingObject" || tag == "GrantingObjectCaster"),
+                    .is_some_and(|tag| tag == "GrantingObject" || tag == "GrantingObjectCaster")
+                    || map.contains_key("GrantingObject"),
             ) + map.values().map(granter_reference_count).sum::<usize>()
         }
         serde_json::Value::Array(items) => items.iter().map(granter_reference_count).sum(),
@@ -12882,7 +12884,7 @@ fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert

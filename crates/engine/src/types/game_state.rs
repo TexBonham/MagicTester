@@ -24684,7 +24684,9 @@ pub(crate) fn validate_or_recover_legacy_damage_each_player_source(
                     None => false,
                 },
                 DamageSource::Target => has_object_target,
-                DamageSource::EachTarget | DamageSource::Referent { .. } => {
+                DamageSource::EachTarget
+                | DamageSource::Referent { .. }
+                | DamageSource::GrantingObject { .. } => {
                     return Err(format!(
                         "RESTORE_INCOMPATIBLE_TRIGGER_AUTHORITY: legacy persisted damage trigger cannot carry DamageSource::{expected:?}"
                     ));

@@ -1849,13 +1849,19 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     }
 
     // CR 701.3d: "Unattach this Equipment" / "Unattach ~" — explicit
-    // activation costs on Equipment such as Sunforger.
-    if nom_on_lower(text, &lower, |i| {
-        value((), alt((tag("unattach this equipment"), tag("unattach ~")))).parse(i)
-    })
-    .is_some()
-    {
-        return AbilityCost::Unattach;
+    // activation costs on Equipment such as Sunforger. CR 201.5a: in an ability
+    // that the Equipment grants, its name stands for the granter (Heartseeker).
+    if let Some((attachment, _)) = nom_on_lower(text, &lower, |i| {
+        preceded(
+            tag("unattach "),
+            alt((
+                value(TargetFilter::SelfRef, tag("this equipment")),
+                parse_cost_self_reference,
+            )),
+        )
+        .parse(i)
+    }) {
+        return AbilityCost::Unattach { attachment };
     }
 
     // CR 701.3d + CR 608.2k: "Unattach a[n] <type> from ~" — unattach a matching
@@ -4666,9 +4672,12 @@ mod tests {
     fn cost_unattach_this_equipment() {
         assert_eq!(
             parse_oracle_cost("Unattach this Equipment"),
-            AbilityCost::Unattach
+            AbilityCost::unattach_self()
         );
-        assert_eq!(parse_oracle_cost("Unattach ~"), AbilityCost::Unattach);
+        assert_eq!(
+            parse_oracle_cost("Unattach ~"),
+            AbilityCost::unattach_self()
+        );
     }
 
     #[test]
@@ -4693,7 +4702,7 @@ mod tests {
         // be captured by the new "unattach a[n] <type> from ~" branch.
         assert_eq!(
             parse_oracle_cost("Unattach this Equipment"),
-            AbilityCost::Unattach
+            AbilityCost::unattach_self()
         );
         assert!(!matches!(
             parse_oracle_cost("Unattach this Equipment"),
