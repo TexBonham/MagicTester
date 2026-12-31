@@ -348,6 +348,7 @@ mod free_cast_from_hand_after_a_target;
 mod free_dragons_from_any_zone;
 mod freeform_deck_rules;
 mod frodo_ringbearer_must_be_blocked_gate;
+mod from_anywhere_is_seen_from_the_battlefield;
 mod frontline_heroism;
 mod fumiko_the_lowblood_5952;
 mod furious_spinesplitter_any_damage;

@@ -5910,8 +5910,14 @@ fn observes_from_immediately_after(trigger: &TriggerDefinition, event: &GameEven
 /// only in the graveyard (CR 113.6m) and is an enters half, checked after the event, when the card
 /// is on the battlefield. Being complementary, the two views never collect one definition twice.
 ///
-/// Every other event-subject visit (a battlefield departure, a sacrifice) is the CR 603.10a
-/// look-back view itself and is unchanged.
+/// CR 603.6c + CR 603.10 + CR 113.6: a permanent that leaves the battlefield observes its own
+/// departure through the halves that look back, and through a "put into a graveyard from anywhere"
+/// half only when that half functions where the card went (Worldspine Wurm). A half that watches
+/// from the battlefield is checked after the event, when its source is no longer there: Sefris of
+/// the Hidden Ways doesn't see its own card arrive in the graveyard.
+///
+/// Every other event-subject visit (a sacrifice, another look-back mode of a departure) is the CR
+/// 603.10a look-back view itself.
 fn event_subject_observes(trigger: &TriggerDefinition, event: &GameEvent) -> bool {
     match event {
         GameEvent::ZoneChanged {
@@ -5921,6 +5927,18 @@ fn event_subject_observes(trigger: &TriggerDefinition, event: &GameEvent) -> boo
         } => {
             from.is_some_and(|origin| trigger_definition_functions_in_zone(trigger, origin))
                 && !observes_from_immediately_after(trigger, event)
+        }
+        GameEvent::ZoneChanged {
+            from: Some(Zone::Battlefield),
+            to,
+            ..
+        } if matches!(
+            trigger.mode,
+            TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll
+        ) =>
+        {
+            trigger_observation_time(trigger, event) == TriggerObservationTime::ImmediatelyBefore
+                || trigger_definition_functions_in_zone(trigger, *to)
         }
         _ => true,
     }
