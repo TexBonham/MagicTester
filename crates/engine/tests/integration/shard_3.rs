@@ -244,6 +244,7 @@ mod exocrine_compound_damage_subject;
 mod exotic_orchard_colorless_excluded;
 mod expensive_taste_look_and_play;
 mod exploit_ceased_exploiter_lki;
+mod exploit_chooses_on_resolution;
 mod exploit_object_filter;
 mod explore_all_doubler_ordering;
 mod explore_all_sub_runs_once;

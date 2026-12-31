@@ -25460,6 +25460,8 @@ fn optional_instruction_is_infeasible(
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
         // CR 608.2d: "you may <A> or <B>" offers nothing when neither can be done.
         Effect::ChooseOneOf { .. } => choose_one_of::every_option_is_impossible(state, ability),
+        // CR 702.110a + CR 608.2d: with nothing to sacrifice, exploiting isn't offered.
+        Effect::Exploit { .. } => exploit::is_infeasible(state, ability),
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the
@@ -30610,6 +30612,80 @@ fn should_collect_player_scope_sacrifice_choices(ability: &ResolvedAbility) -> b
         && ability.repeat_for.is_none()
         && ability.repeat_until.is_none()
         && ability.declares_return_result.is_none()
+}
+
+/// "Sacrifice a <filter>" for `ability`'s controller, read on `ability`'s own source and context.
+fn one_sacrifice_template(ability: &ResolvedAbility, filter: &TargetFilter) -> ResolvedAbility {
+    let mut template = ability.clone();
+    template.effect = Effect::Sacrifice {
+        target: filter.clone(),
+        count: QuantityExpr::Fixed { value: 1 }.into(),
+        min_count: 0,
+    };
+    template.sub_ability = None;
+    template.optional = false;
+    template
+}
+
+/// CR 608.2d + CR 701.21a: whether `ability`'s controller has a permanent of `filter` that they
+/// can sacrifice.
+pub(super) fn has_one_to_sacrifice(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+) -> bool {
+    !matches!(
+        player_scope_sacrifice_step(
+            state,
+            &one_sacrifice_template(ability, filter),
+            ability.controller,
+            ability.controller,
+            &HashSet::new(),
+        ),
+        PlayerScopeSacrificeStep::Noop
+    )
+}
+
+/// CR 608.2d + CR 701.21a: `ability`'s controller chooses one permanent of `filter` as the ability
+/// resolves and sacrifices it. `completion` is what follows the sacrifice, also behind the
+/// choice and behind a replacement choice.
+pub(super) fn choose_one_to_sacrifice(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    completion: PendingPlayerScopeSacrificeCompletion,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let template = one_sacrifice_template(ability, filter);
+    let player = ability.controller;
+    let selections =
+        match player_scope_sacrifice_step(state, &template, player, player, &HashSet::new()) {
+            PlayerScopeSacrificeStep::Noop => Vec::new(),
+            PlayerScopeSacrificeStep::Auto { player, cards } => vec![(player, cards)],
+            PlayerScopeSacrificeStep::Prompt(prompt) => {
+                let source_id = template.source_id;
+                state.pending_player_scope_sacrifice_choice =
+                    Some(PendingPlayerScopeSacrificeChoice {
+                        ability: Box::new(template),
+                        remaining_players: Vec::new(),
+                        selections: Vec::new(),
+                        completion,
+                        // CR 608.2c: bind the carrier to the resolution that wrote it.
+                        resolving_entry: state.resolving_stack_entry.as_ref().map(|entry| entry.id),
+                    });
+                set_player_scope_sacrifice_waiting_for(state, prompt, source_id);
+                return Ok(());
+            }
+        };
+    perform_collected_player_scope_sacrifices_with_completion(
+        state,
+        ability.source_id,
+        player,
+        selections,
+        completion,
+        events,
+    )?;
+    Ok(())
 }
 
 /// CR 608.2c: publish the members of a completed player-scope sacrifice

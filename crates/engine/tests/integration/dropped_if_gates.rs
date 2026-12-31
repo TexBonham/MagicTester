@@ -672,7 +672,6 @@ fn add_vanguard(scenario: &mut GameScenario) -> ObjectId {
 fn exploit(runner: &mut GameRunner, exploiter: ObjectId, victim: ObjectId) -> i64 {
     let outcome = runner
         .cast(exploiter)
-        .target_object(victim)
         .accept_optional()
         .effect_zone(&[victim])
         .resolve();
@@ -711,31 +710,6 @@ fn henry_wu_makes_no_treasure_for_a_two_power_creature() {
     let hand = hand_size(&runner, P0);
 
     pass_to_prompt(&mut runner);
-    let WaitingFor::TriggerTargetSelection {
-        player,
-        target_slots,
-        ..
-    } = &runner.state().waiting_for
-    else {
-        panic!(
-            "exploit must offer the creatures to sacrifice, got {:?}",
-            runner.state().waiting_for
-        );
-    };
-    assert_eq!(*player, P0);
-    assert_eq!(target_slots.len(), 1);
-    for creature in [bears, vanguard] {
-        assert!(target_slots[0]
-            .legal_targets
-            .contains(&TargetRef::Object(creature)));
-    }
-    runner
-        .act(GameAction::ChooseTarget {
-            target: Some(TargetRef::Object(bears)),
-        })
-        .expect("Grizzly Bears can be chosen");
-
-    pass_to_prompt(&mut runner);
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::OptionalEffectChoice { player, .. } if player == P0),
         "exploit is optional, got {:?}",
@@ -744,6 +718,20 @@ fn henry_wu_makes_no_treasure_for_a_two_power_creature() {
     runner
         .act(GameAction::DecideOptionalEffect { accept: true })
         .expect("P0 may sacrifice");
+
+    let WaitingFor::EffectZoneChoice { player, cards, .. } = &runner.state().waiting_for else {
+        panic!(
+            "exploit must offer the creatures to sacrifice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P0);
+    for creature in [bears, vanguard] {
+        assert!(cards.contains(&creature));
+    }
+    runner
+        .act(GameAction::SelectCards { cards: vec![bears] })
+        .expect("Grizzly Bears can be chosen");
 
     resolve_without_prompts(&mut runner);
     assert_eq!(zone(&runner, bears), Zone::Graveyard);

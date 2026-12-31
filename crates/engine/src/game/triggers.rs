@@ -10216,6 +10216,10 @@ fn collect_pending_triggers_with_collection(
                             controller,
                         );
                         exploit_ability.optional = true;
+                        // CR 702.110a + CR 115.10a: the creature isn't a target. It is
+                        // chosen as the ability resolves.
+                        exploit_ability.target_choice_timing =
+                            crate::types::ability::TargetChoiceTiming::Resolution;
                         if let Some(source) = state.objects.get(object_id) {
                             exploit_ability.set_trigger_source_recursive(
                                 trigger_source_context_for_latch(state, source),
