@@ -2988,7 +2988,7 @@ fn parse_color_word(input: &str) -> OracleResult<'_, ()> {
 ///
 /// Used when comma-splitting separates the grant from the restriction text,
 /// producing a standalone clause like "that spell can't be countered".
-pub(super) fn parse_mana_spell_grant(lower: &str) -> Option<Vec<ManaSpellGrant>> {
+pub(crate) fn parse_mana_spell_grant(lower: &str) -> Option<Vec<ManaSpellGrant>> {
     let trimmed = lower.trim().trim_end_matches('.');
     if let Some(grant) = parse_conditional_keyword_grant(trimmed) {
         return Some(vec![grant]);

@@ -1981,70 +1981,27 @@ Destroy target planeswalker that was activated this turn or tapped creature.";
 // clause (or unhandled feature) that makes the card unsupported.
 // ---------------------------------------------------------------------------
 
-const ZUR_KEY: &str = "zur the enchanter";
-/// Verbatim Dominaria Remastered Oracle text (Scryfall, oracle id
-/// `d7950018-d744-48a8-81aa-0d8384703f48`).
-const ZUR_ORACLE: &str = "Flying\nWhenever Zur attacks, you may search your library for an enchantment card with mana value 3 or less, put it onto the battlefield, then shuffle.";
-/// The clause the census cites for Zur the Enchanter, verbatim from
-/// `crates/phase-ast/data/confirmed-misparses.toml`. It is also the trigger's
-/// printed Oracle line, because the card names itself by a shortened form.
-const ZUR_CENSUS_CLAUSE: &str = "Whenever Zur attacks, you may search your library for an enchantment card with mana value 3 or less, put it onto the battlefield, then shuffle.";
+/// A printed instant whose only gap is its census row.
+const RICOCHET: &str = "Wild Ricochet";
+const RICOCHET_KEY: &str = "wild ricochet";
+/// The clause the census cites for Wild Ricochet, verbatim from
+/// `crates/phase-ast/data/confirmed-misparses.toml`.
+const RICOCHET_CENSUS_CLAUSE: &str = "Then copy that spell.";
 
-/// Zur the Enchanter is not in the committed fixture, so build its face through
-/// the production MTGJSON -> Oracle path. Every printed field is verbatim from
-/// the Dominaria Remastered printing: {1}{W}{U}{B}, 1/4, Legendary Creature —
-/// Human Wizard, Flying. Only the oracle id is verified against MTGJSON; the
-/// printing id is left `None` rather than asserted unverified. Parsing through
-/// `build_oracle_face` keeps the trigger shaped exactly as card data ships it,
-/// so the coverage verdict is the shipping one.
-fn zur_the_enchanter_face() -> CardFace {
-    use engine::database::mtgjson::{AtomicCard, AtomicIdentifiers, SetRelatedCards};
-    let card = AtomicCard {
-        name: "Zur the Enchanter".to_string(),
-        mana_cost: Some("{1}{W}{U}{B}".to_string()),
-        colors: vec!["B".to_string(), "U".to_string(), "W".to_string()],
-        color_identity: vec!["B".to_string(), "U".to_string(), "W".to_string()],
-        power: Some("1".to_string()),
-        toughness: Some("4".to_string()),
-        loyalty: None,
-        defense: None,
-        text: Some(ZUR_ORACLE.to_string()),
-        layout: "normal".to_string(),
-        type_line: Some("Legendary Creature — Human Wizard".to_string()),
-        types: vec!["Creature".to_string()],
-        subtypes: vec!["Human".to_string(), "Wizard".to_string()],
-        supertypes: vec!["Legendary".to_string()],
-        keywords: Some(vec!["Flying".to_string()]),
-        side: None,
-        face_name: None,
-        mana_value: 4.0,
-        legalities: Default::default(),
-        leadership_skills: None,
-        printings: Vec::new(),
-        rulings: Vec::new(),
-        is_game_changer: false,
-        identifiers: AtomicIdentifiers {
-            scryfall_oracle_id: Some("d7950018-d744-48a8-81aa-0d8384703f48".to_string()),
-            scryfall_id: None,
-        },
-        foreign_data: Vec::new(),
-        related_cards: SetRelatedCards::default(),
-    };
-    engine::database::synthesis::build_oracle_face(&card, None)
-}
-
-/// Zur's export face stamped by the committed census list, keyed by the exact
-/// export key the census lookup uses. The `marked` count is the reach guard: a
+/// Wild Ricochet's export face stamped by the committed census list, keyed by the
+/// exact export key the census lookup uses. The `marked` count is the reach guard: a
 /// census key/spelling drift would stamp nothing, and this test would otherwise
 /// degrade into "the unmarked card is supported".
-fn stamped_zur_export() -> Value {
-    let mut face = zur_the_enchanter_face();
-    let stamp = ConfirmedMisparses::committed().stamp_all(std::iter::once((ZUR_KEY, &mut face)));
+fn stamped_ricochet_export() -> Value {
+    let mut face: CardFace =
+        serde_json::from_value(fixture()[RICOCHET_KEY].clone()).expect("printed face");
+    let stamp =
+        ConfirmedMisparses::committed().stamp_all(std::iter::once((RICOCHET_KEY, &mut face)));
     assert_eq!(
         stamp.marked, 1,
-        "the committed census must key Zur the Enchanter by the exact export key {ZUR_KEY}"
+        "the committed census must key {RICOCHET} by the exact export key {RICOCHET_KEY}"
     );
-    serde_json::to_value(&face).expect("stamped Zur the Enchanter face serializes")
+    serde_json::to_value(&face).expect("stamped face serializes")
 }
 
 fn deck_database(entries: impl IntoIterator<Item = (String, Value)>) -> CardDatabase {
@@ -2059,18 +2016,18 @@ fn deck_database(entries: impl IntoIterator<Item = (String, Value)>) -> CardData
 #[test]
 fn deck_compatibility_confirmed_misparse_publishes_census_clause() {
     let entry = ConfirmedMisparses::committed()
-        .get(ZUR_KEY)
-        .expect("the committed list carries Zur the Enchanter");
+        .get(RICOCHET_KEY)
+        .expect("the committed list carries Wild Ricochet");
     assert_eq!(entry.class, MisparseClass::WrongObject);
     assert_eq!(
         entry.clauses,
-        [ZUR_CENSUS_CLAUSE],
+        [RICOCHET_CENSUS_CLAUSE],
         "the pinned clause must match the committed census row"
     );
 
-    let db = deck_database([(ZUR_KEY.to_string(), stamped_zur_export())]);
+    let db = deck_database([(RICOCHET_KEY.to_string(), stamped_ricochet_export())]);
     let request = DeckCompatibilityRequest {
-        main_deck: vec!["Zur the Enchanter".to_string()],
+        main_deck: vec![RICOCHET.to_string()],
         ..Default::default()
     };
     let coverage = evaluate_deck_compatibility(&db, &request)
@@ -2079,7 +2036,7 @@ fn deck_compatibility_confirmed_misparse_publishes_census_clause() {
     assert_eq!((coverage.total_unique, coverage.supported_unique), (1, 0));
     assert_eq!(coverage.unsupported_cards.len(), 1);
     let unsupported = &coverage.unsupported_cards[0];
-    assert_eq!(unsupported.name, "Zur the Enchanter");
+    assert_eq!(unsupported.name, RICOCHET);
     assert_eq!(unsupported.gaps, ["Misparse:wrong_object"]);
     assert_eq!(
         unsupported.gap_details.len(),
@@ -2095,7 +2052,7 @@ fn deck_compatibility_confirmed_misparse_publishes_census_clause() {
         detail.diagnoses,
         [GapDiagnosis::Misparse {
             class: MisparseClass::WrongObject,
-            clause: ZUR_CENSUS_CLAUSE.to_string(),
+            clause: RICOCHET_CENSUS_CLAUSE.to_string(),
         }],
         "the published gap carries the typed census diagnosis"
     );
@@ -2200,11 +2157,11 @@ fn deck_gap_details_match_report_and_face_handlers() {
             "back for seconds".to_string(),
             fixture()["back for seconds"].clone(),
         ),
-        (ZUR_KEY.to_string(), stamped_zur_export()),
+        (RICOCHET_KEY.to_string(), stamped_ricochet_export()),
     ]);
     let request = DeckCompatibilityRequest {
         main_deck: vec![
-            "Zur the Enchanter".to_string(),
+            RICOCHET.to_string(),
             "Back for Seconds".to_string(),
             "Druid of the Emerald Grove".to_string(),
         ],
@@ -2413,7 +2370,7 @@ fn assert_census_gap(
 
 /// Multi-clause census gaps reach the deck verdict: the census clauses, joined
 /// with " / ", and one typed diagnosis per clause. Zurgo and Ojutai and Abandon
-/// Hope each cite two clauses, Aang's Journey one. Reach guards: Plains and
+/// Hope each cite two clauses, Wild Ricochet one. Reach guards: Plains and
 /// Lightning Bolt (supported) are counted but not listed, so the three
 /// unsupported rows are not an upstream short circuit.
 #[test]
@@ -2423,7 +2380,7 @@ fn deck_compatibility_publishes_multi_clause_census_gaps_for_printed_cards() {
         "lightning bolt",
         "zurgo and ojutai",
         "abandon hope",
-        "aang's journey",
+        "wild ricochet",
     ]);
     let coverage = verdict_coverage(
         &db,
@@ -2432,7 +2389,7 @@ fn deck_compatibility_publishes_multi_clause_census_gaps_for_printed_cards() {
             "Lightning Bolt",
             "Zurgo and Ojutai",
             "Abandon Hope",
-            "Aang's Journey",
+            "Wild Ricochet",
         ],
     );
     assert_eq!((coverage.total_unique, coverage.supported_unique), (5, 2));
@@ -2468,10 +2425,10 @@ fn deck_compatibility_publishes_multi_clause_census_gaps_for_printed_cards() {
     );
     assert_census_gap(
         &db,
-        unsupported_named(&coverage, "Aang's Journey"),
-        "aang's journey",
-        MisparseClass::ExtraEffect,
-        &["Search your library for a basic land card. If this spell was kicked, instead search your library for a basic land card and a Shrine card."],
+        unsupported_named(&coverage, RICOCHET),
+        RICOCHET_KEY,
+        MisparseClass::WrongObject,
+        &[RICOCHET_CENSUS_CLAUSE],
     );
     for card in &coverage.unsupported_cards {
         assert_eq!(
@@ -2737,7 +2694,7 @@ fn deck_gap_details_equal_report_for_every_unsupported_face_in_a_printed_pool() 
         "metallic mimic",
         "zurgo and ojutai",
         "abandon hope",
-        "aang's journey",
+        "wild ricochet",
         "back for seconds",
         "druid of the emerald grove",
         "transcendent dragon",
