@@ -65,13 +65,15 @@ export function pressTime(event: { timeStamp: number }): number {
 
 /**
  * One press, one pass, by click, tap or key. A press counts only if it began after the window it answers was drawn, while
- * no pass of the player's is on its way, and not as the second half of a double click.
+ * no pass of the player's is on its way, and not as the second half of a double click. The last rule belongs to the main
+ * button of the classic board. Where none has reported itself, in the table view, windows are passed as fast as the keys
+ * come, as they are with the mouse there.
  */
 export function passOnce(began: number): void {
   const store = useGameStore.getState(), { shown, last } = passPresses, game = store.gameSessionGeneration, line = passBoardLine(store);
   if (usePassPress.getState().sending === line) return;
   if (shown !== undefined && !pressAnswersWindow(shown, passWindowKey(store), began)) return;
-  if (last.game === game && began - last.at < DOUBLE_PRESS_MS) return;
+  if (shown !== undefined && last.game === game && began - last.at < DOUBLE_PRESS_MS) return;
   passPresses.last = { at: began, game };
   const send = ++passPresses.sends;
   usePassPress.setState({ sending: line, unanswered: line });

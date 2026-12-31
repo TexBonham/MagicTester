@@ -1,18 +1,21 @@
 /**
- * Quick clicks on lands, on the path that a click really takes: the rows, the dispatch pipeline and an engine that is
+ * Quick clicks on lands and quick presses of Space, on the path that a click really takes: the rows, the dispatch pipeline and an engine that is
  * still at work on the first click when the next ones come.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameState, ObjectAction, ObjectId } from "../../../adapter/types";
-import { abandonPendingDispatches, dispatchAction, isDispatchIdle, undoLastAction } from "../../../game/dispatch";
+import { abandonPendingDispatches, dispatchAction, dispatchActionRun, isDispatchIdle, undoLastAction } from "../../../game/dispatch";
+import { DOUBLE_PRESS_MS } from "../../../game/passPress";
+import { forgetPassPresses } from "../../../game/passPressState";
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts";
 import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { useUiStore } from "../../../stores/uiStore";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
-import { gameStateFactory } from "../../../test/factories/gameStateFactory";
+import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory";
 import { goldfishEngine, HUMAN } from "../../../test/helpers/goldfishEngine";
 import { TableBoard } from "../TableBoard";
 import { YourRows } from "../YourRows";
@@ -25,7 +28,8 @@ vi.mock("../../../services/gamePersistence", async (importOriginal) => ({
 vi.mock("../../../hooks/useCardImage.ts", () => ({ useCardImage: () => ({ src: null, isLoading: false }) }));
 
 const FORESTS = [1, 2, 3, 4, 5, 6], ISLANDS = [11, 12], CLUES = [21, 22, 23];
-const PAY: GameAction = { type: "PassPriority" };
+const PASS: GameAction = { type: "PassPriority" };
+const PAY = PASS;
 const investigate = (source_id: ObjectId): GameAction => ({ type: "ActivateAbility", data: { source_id, ability_index: 0 } });
 const tap = (object_id: ObjectId): GameAction => ({ type: "TapLandForMana", data: { selection: {
   source: { object_id, incarnation: 1 }, ability_index: null, mana_type: "Green", output: { type: "Concrete", data: "Green" },
@@ -161,6 +165,62 @@ describe("quick clicks before Undo", () => {
     });
 
     expect(tapped()).toEqual([]);
+  });
+});
+
+describe("Undo during a run of taps, as T begins one", () => {
+  it("comes right after the tap that the engine had, takes it back, and ends the run", async () => {
+    await start();
+    const taps = [tap(1), tap(2), tap(3)];
+    let run: Promise<void> | undefined;
+    await atOnce(async () => {
+      run = dispatchActionRun(() => taps.shift());
+      await act(async () => {});
+      void undoLastAction();
+    });
+
+    await expect(run).resolves.toBeUndefined();
+    expect(sent()).toEqual([tap(1)]);
+    expect(tapped()).toEqual([]);
+  });
+});
+
+/** The player's own triggers, clicked through with Space: in the table view as fast as with the mouse. */
+describe("quick presses of Space", () => {
+  const TRIGGERS = [31, 32, 33, 34];
+  function Shortcuts() {
+    useKeyboardShortcuts();
+    return null;
+  }
+  const space = async () => {
+    fireEvent.keyDown(document.body, { key: " ", code: "Space" });
+    fireEvent.keyUp(document.body, { key: " ", code: "Space" });
+    await act(async () => vi.waitFor(() => expect(isDispatchIdle()).toBe(true)));
+  };
+  beforeEach(async () => {
+    forgetPassPresses();
+    await start((state) => ({ ...state, stack: TRIGGERS.map((id) => buildStackEntry({ id, source_id: CLUES[0], controller: HUMAN })) }));
+    render(<Shortcuts />);
+    for (const _ of TRIGGERS) engine.scriptNext((state) => ({ state: { ...state, stack: state.stack.slice(0, -1) } }));
+  });
+
+  it("resolve one trigger each, however close together they come", async () => {
+    const began = performance.now();
+    for (const _ of TRIGGERS) await space();
+
+    expect(performance.now() - began, "all of them within what counts as one double press").toBeLessThan(DOUBLE_PRESS_MS);
+    expect(sent()).toEqual(TRIGGERS.map(() => PASS));
+    expect(engine.live().stack).toEqual([]);
+  });
+
+  it("resolve one trigger while the key is held", async () => {
+    await space();
+    for (let repeat = 0; repeat < 5; repeat += 1) {
+      fireEvent.keyDown(document.body, { key: " ", code: "Space", repeat: true });
+      await act(async () => vi.waitFor(() => expect(isDispatchIdle()).toBe(true)));
+    }
+
+    expect(sent()).toEqual([PASS]);
   });
 });
 
