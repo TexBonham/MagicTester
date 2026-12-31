@@ -3072,14 +3072,12 @@ pub fn candidate_actions_broad_with_probe(
                         _ => None,
                     })
             });
-            let filtered_spell_choice = resolution_permission.is_none()
-                && crate::game::casting::spell_face_choice_is_filtered(state, *object_id);
             let mut actions: Vec<_> = [false, true]
                 .into_iter()
                 .filter(|back_face| {
                     legal_faces.is_none_or(|faces| faces.face(*back_face).is_some())
-                        && (!filtered_spell_choice
-                            || crate::game::casting::spell_face_is_castable(
+                        && (resolution_permission.is_some()
+                            || crate::game::casting::spell_face_is_offered(
                                 state,
                                 *player,
                                 *object_id,

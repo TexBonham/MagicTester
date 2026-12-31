@@ -21130,9 +21130,8 @@ fn library_spell_face_is_granted(
 /// CR 709.3a + CR 712.8c: Only the chosen face of a split card or spell//spell
 /// MDFC is evaluated to see whether it can be cast. A library cast must also be
 /// admitted by a top-of-library grant for that face. The single authority for
-/// the face election's gate in every zone, and for the offered faces and
-/// `ChooseModalFace` answer of an election that
-/// [`spell_face_choice_is_filtered`] covers.
+/// the face election's gate in every zone, and, through [`spell_face_is_offered`],
+/// for the offered faces and the `ChooseModalFace` answer.
 pub(crate) fn spell_face_is_castable(
     state: &GameState,
     player: PlayerId,
@@ -21144,14 +21143,27 @@ pub(crate) fn spell_face_is_castable(
     }) && can_cast_modal_face_now(state, player, object_id, face == ModalCardFace::Back)
 }
 
-/// CR 709.3a: whether the face prompt for `object_id` lists, and accepts, only the
-/// faces castable now. From a library or a graveyard the permission can cover one
-/// face and not the other: a top-of-library grant's filter, or an aftermath half's
-/// own graveyard permission (CR 702.127a).
-pub(crate) fn spell_face_choice_is_filtered(state: &GameState, object_id: ObjectId) -> bool {
-    state.objects.get(&object_id).is_some_and(|obj| {
-        matches!(obj.zone, Zone::Library | Zone::Graveyard) && cast_spell_face_choice_available(obj)
-    })
+/// CR 709.3a: whether the face prompt for `object_id` lists, and accepts, `face`. A card with
+/// two spell faces lists only the faces castable now. From a library or a graveyard the
+/// permission can cover one face and not the other: a top-of-library grant's filter, or an
+/// aftermath half's own graveyard permission (CR 702.127a). From the hand the mana can cover one
+/// face and not the other (Explosion beside Expansion); there a face that mana abilities used by
+/// hand might still pay is listed too (CR 605.3a: Treasonous Ogre's, again and again).
+pub(crate) fn spell_face_is_offered(
+    state: &GameState,
+    player: PlayerId,
+    object_id: ObjectId,
+    face: ModalCardFace,
+) -> bool {
+    let Some(object) = state.objects.get(&object_id) else {
+        return true;
+    };
+    !cast_spell_face_choice_available(object)
+        || spell_face_is_castable(state, player, object_id, face)
+        || (!matches!(object.zone, Zone::Library | Zone::Graveyard)
+            && with_modal_face_chosen(state, object_id, face).is_some_and(|chosen| {
+                printed_cost_may_be_payable_by_hand(&chosen, player, object_id)
+            }))
 }
 
 fn casting_variant_for_alternative_spell(layout: LayoutKind) -> CastingVariant {
@@ -27672,25 +27684,34 @@ pub fn can_cast_modal_face_now(
     object_id: ObjectId,
     back_face: bool,
 ) -> bool {
-    let mut sim = state.clone();
-    let Some(obj) = sim.objects.get_mut(&object_id) else {
+    let Some(chosen) =
+        with_modal_face_chosen(state, object_id, ModalCardFace::from_back_face(back_face))
+    else {
         return false;
     };
-    if back_face {
-        simulate_chosen_split_spell_back_face(obj);
-    } else {
-        // #7565: mirror the front-face choice on the simulation clone the same
-        // way the real handler records it.
-        obj.cast_face_committed = true;
-    }
-    if obj
+    chosen.objects[&object_id]
         .card_types
         .core_types
         .contains(&crate::types::card_type::CoreType::Land)
-    {
-        return true;
+        || can_cast_object_now(&chosen, player, object_id)
+}
+
+/// `state` with `face` of the split card or MDFC `object_id` chosen, as the answer to the face
+/// prompt records it.
+fn with_modal_face_chosen(
+    state: &GameState,
+    object_id: ObjectId,
+    face: ModalCardFace,
+) -> Option<GameState> {
+    let mut chosen = state.clone();
+    let object = chosen.objects.get_mut(&object_id)?;
+    match face {
+        ModalCardFace::Back => simulate_chosen_split_spell_back_face(object),
+        // #7565: mirror the front-face choice on the simulation clone the same
+        // way the real handler records it.
+        ModalCardFace::Front => object.cast_face_committed = true,
     }
-    can_cast_object_now(&sim, player, object_id)
+    Some(chosen)
 }
 
 /// `state` with the other face of `object_id` chosen, for a card whose caster
@@ -40923,10 +40944,44 @@ fn ensure_manual_suspend_is_payable(
         scratch.waiting_for,
         WaitingFor::ManaPayment { player: payer, .. } if player == payer
     );
-    if pays && TargetedCastVerdict::for_suspend(&scratch) == TargetedCastVerdict::NotFound {
+    // CR 118.3: the search gives up on a board with many sources, so the count goes first. With
+    // one Island, {1}{U}{U} can't be paid however many other lands there are.
+    if pays
+        && (suspend_color_is_out_of_reach(&scratch, player)
+            || TargetedCastVerdict::for_suspend(&scratch) == TargetedCastVerdict::NotFound)
+    {
         return Err(unpayable());
     }
     Ok(())
+}
+
+/// Whether some colored symbol of the suspend cost being paid is certain to go unpaid
+/// ([`UntapWitnessGoal::colored_mana_is_short`]), unless an ability used meanwhile could change what
+/// the sources are.
+fn suspend_color_is_out_of_reach(state: &GameState, player: PlayerId) -> bool {
+    let Some(pending) = state.pending_cast.as_deref() else {
+        return false;
+    };
+    let cost = AbilityCost::Mana {
+        cost: pending.cost.clone(),
+    };
+    let goal = UntapWitnessGoal {
+        player,
+        source_id: pending.object_id,
+        ability_index: pending.activation_ability_index,
+        cost: &cost,
+        mana_cost: &pending.cost,
+        untap_leg: None,
+    };
+    let mut abilities = witness_mana_ability_candidates(state, player);
+    abilities.retain(|(source, _, def)| {
+        !def.cost.as_ref().is_some_and(witness_cost_taps_source)
+            || witness_source_can_tap(state, *source)
+    });
+    !abilities
+        .iter()
+        .any(|(_, _, def)| witness_resolution_can_change_permanents(def))
+        && goal.colored_mana_is_short(state, &abilities)
 }
 
 /// CR 602.2b + CR 605.3b + CR 616.1: Establish a serialized activation root

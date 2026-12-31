@@ -16848,8 +16848,7 @@ fn dispatch_remaining_action(
                 state, *player, *object_id, *card_id,
             );
             if resolution_permission.is_none()
-                && casting::spell_face_choice_is_filtered(state, *object_id)
-                && !casting::spell_face_is_castable(
+                && !casting::spell_face_is_offered(
                     state,
                     *player,
                     *object_id,
