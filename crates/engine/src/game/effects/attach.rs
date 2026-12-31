@@ -815,13 +815,18 @@ pub fn resolve_unattach_all(
     // returns false for positive parent-refs (filter.rs: "resolve at resolution
     // time"). Resolve it here against the ability's target snapshot, mirroring how
     // the sibling `resolve_attach` routes `ParentTarget` through resolution rather
-    // than object matching. Typed host filters and `SelfRef` stay on the
-    // `matches_target_filter` path.
+    // than object matching. Typed host filters stay on the `matches_target_filter` path.
+    // CR 702.151a: "unattach this permanent" (reconfigure) names the source of the ability and
+    // no host either, so it is resolved the same way.
     let explicit_attachment_ids: Option<Vec<ObjectId>> = matches!(
         attachment_filter,
-        TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
+        TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. } | TargetFilter::SelfRef
     )
     .then(|| {
+        if matches!(attachment_filter, TargetFilter::SelfRef) {
+            // CR 400.7: a source that left and came back is a new object.
+            return ability.self_ref_binding(state).into_iter().collect();
+        }
         // CR 400.7 + CR 603.7c: a pinned referent that has changed zones is a
         // new object and is dropped here. Unexpected Request's delayed "unattach
         // it" pins the Equipment its Attach attached, so an Equipment that left
