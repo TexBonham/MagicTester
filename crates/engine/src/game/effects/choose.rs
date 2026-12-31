@@ -606,6 +606,22 @@ pub(crate) fn resolution_chosen_card_type(
     }
 }
 
+/// CR 608.2d then CR 607.2d, in that order: the keywords that a grant created by THIS
+/// resolution gives ("creatures you control gain that ability").
+pub(crate) fn resolution_chosen_keywords(
+    state: &GameState,
+    source_id: crate::types::identifiers::ObjectId,
+) -> Vec<crate::types::keywords::Keyword> {
+    match &state.last_named_choice {
+        Some(ChoiceValue::Keyword(keyword)) => vec![keyword.clone()],
+        _ => state
+            .objects
+            .get(&source_id)
+            .map(|source| source.chosen_keywords().into_iter().cloned().collect())
+            .unwrap_or_default(),
+    }
+}
+
 /// CR 608.2d then CR 607.2d, in that order: the subtype (creature type or basic
 /// land type, per `kind`) a type change created by THIS resolution must use.
 ///
@@ -3133,10 +3149,11 @@ mod tests {
             has_kw(&mut runner, ally, &Keyword::Lifelink),
             "after choosing Lifelink, the ally must have it"
         );
+        // "Creatures you control gain that ability until end of turn": the first grant lasts
+        // until end of turn whatever is chosen later.
         assert!(
-            !has_kw(&mut runner, ally, &Keyword::FirstStrike),
-            "the FIRST choice (First Strike) must NO LONGER be granted — a keyword \
-             choice represents the current answer set, not an accumulation"
+            has_kw(&mut runner, ally, &Keyword::FirstStrike),
+            "the first grant (First Strike) lasts until end of turn"
         );
     }
 

@@ -377,6 +377,7 @@ mod choose_any_number_of_modes;
 mod choose_flip_context_coverage;
 mod choose_from_zone_exiled_this_way_anaphor;
 mod chord_of_calling;
+mod chosen_ability_is_fixed_when_given;
 mod chosen_color_latched_grants;
 mod chosen_color_object_filter;
 mod chosen_color_rechoose_same_source;

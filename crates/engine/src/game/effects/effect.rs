@@ -1889,6 +1889,28 @@ fn latch_chosen_color_static_mode(
     ))
 }
 
+/// CR 608.2d + CR 608.2h: "Choose first strike, vigilance, or lifelink. Creatures you control gain
+/// that ability until end of turn." The answer is fixed as the effect is applied, so the ability
+/// stays when the source (Linvala is the cost) or a later choice doesn't. A static ability with the
+/// same modification (Greymond) never comes here and reads its source.
+fn fix_chosen_keywords(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    modification: ContinuousModification,
+) -> Vec<ContinuousModification> {
+    if !matches!(modification, ContinuousModification::AddChosenKeyword) {
+        return vec![modification];
+    }
+    let chosen = crate::game::effects::choose::resolution_chosen_keywords(state, ability.source_id);
+    if chosen.is_empty() {
+        return vec![modification];
+    }
+    chosen
+        .into_iter()
+        .map(|keyword| ContinuousModification::AddKeyword { keyword })
+        .collect()
+}
+
 /// CR 608.2h + CR 611.2d: the modifications a resolution-created transient effect
 /// installs, with resolution-time values fixed. The single authority shared by
 /// `register_transient_effect` and the CR 611.2e with-entry carrier
@@ -1913,6 +1935,7 @@ pub(crate) fn snapshot_transient_modifications(
     modifications
         .iter()
         .flat_map(|modification| latch_referent_color_protection(state, ability, modification))
+        .flat_map(|modification| fix_chosen_keywords(state, ability, modification))
         .map(|modification| match &modification {
             ContinuousModification::AddDynamicPower { value }
                 if !quantity_expr_uses_recipient(value) =>
