@@ -55,9 +55,10 @@ use super::oracle_util::{
     SELF_REF_PARSE_ONLY_PHRASES, SELF_REF_TYPE_PHRASES,
 };
 use crate::types::text_grammar::{
-    parse_color_prefix, parse_color_quality_prefix, parse_core_type, parse_exile_visibility_prefix,
-    parse_leading_keyword_match, parse_leading_pt_designation, parse_supertype_word,
-    parse_token_suffix, separator_stops_keyword_list, starts_with_type_phrase_lead, KeywordMatch,
+    outlaw_type_filter, parse_color_prefix, parse_color_quality_prefix, parse_core_type,
+    parse_exile_visibility_prefix, parse_leading_keyword_match, parse_leading_pt_designation,
+    parse_supertype_word, parse_token_suffix, separator_stops_keyword_list,
+    starts_with_type_phrase_lead, KeywordMatch,
 };
 pub(crate) use crate::types::text_grammar::{
     parse_combat_status_prefix, parse_property_filter, parse_without_keyword_suffix,
@@ -6326,6 +6327,9 @@ fn classify_negation(negated: &str) -> NegationResult {
                 "instant" => TypeFilter::Instant,
                 "sorcery" => TypeFilter::Sorcery,
                 "planeswalker" => TypeFilter::Planeswalker,
+                // CR 700.12: "non-outlaw" (Shoot the Sheriff) — five creature types, none of
+                // them "Outlaw".
+                "outlaw" => outlaw_type_filter(),
                 other => TypeFilter::Subtype(capitalize_first(other)),
             };
             NegationResult::Type(TypeFilter::Non(Box::new(inner)))

@@ -572,6 +572,7 @@ mod no_mana_cost_graveyard_cast;
 mod no_top_level_test_binaries;
 mod no_witnesses_most_creatures_investigate;
 mod noble_heritage;
+mod non_outlaw_is_none_of_five_types;
 mod non_owner_cast_cost_payer;
 mod noncreature_loses_creature_types;
 mod noncreature_or_subtype_spell;

@@ -33,7 +33,7 @@ use super::super::oracle_quantity::{
 };
 use super::super::oracle_target::{parse_cost_paid_object_reference, parse_type_phrase_folding};
 use super::super::oracle_util::{
-    parse_count_multiplier, parse_mana_production, parse_number, TextPair,
+    parse_count_multiplier, parse_mana_production, parse_number, TextPair, OUTLAW_SUBTYPES,
 };
 use crate::parser::oracle_ir::context::ParseContext;
 use crate::types::ability::TargetFilter;
@@ -2371,11 +2371,18 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         .map(|(_, rest)| rest)
         .unwrap_or(spell_part);
 
-    let type_phrase = parse_restricted_spell_type_phrase(spell_part)?;
+    let printed_type = parse_restricted_spell_type_phrase(spell_part)?;
+    // CR 700.12: "outlaw spells" (Discreet Retreat) names five creature types, none of them "Outlaw".
+    let type_phrase = if printed_type.eq_ignore_ascii_case("outlaw") {
+        let [listed @ .., last] = &OUTLAW_SUBTYPES;
+        format!("{}, or {last}", listed.join(", "))
+    } else {
+        printed_type.clone()
+    };
 
     let restriction = match activation_tail {
         ActivationTail::OfType(source_quality)
-            if source_quality.eq_ignore_ascii_case(&type_phrase) =>
+            if source_quality.eq_ignore_ascii_case(&printed_type) =>
         {
             ManaSpendRestriction::SpellTypeOrAbilityActivation {
                 spell_type: type_phrase,
