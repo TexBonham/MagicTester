@@ -12,8 +12,9 @@ use crate::types::ability::{
     give_control_recipient_slot_filter, is_any_target_filter, is_declared_opponent_recipient_shape,
     mass_all_target_filter, move_counter_stack_target_filters,
     one_sided_fight_source_supplies_quantity_creature, paired_subject_filters,
-    paired_subject_slot_filters, parent_target_combat_relation_slot_filter,
-    payer_is_declared_target, quantity_slot_filter_selects_players, relative_controller_kind,
+    paired_subject_slot_filters, paired_targets_named_together,
+    parent_target_combat_relation_slot_filter, payer_is_declared_target,
+    quantity_slot_filter_selects_players, relative_controller_kind,
     target_filter_binds_prior_target, AbilityCondition, AbilityDefinition, AbilityKind,
     AdditionalCost, AttachSelection, AttachmentReferent, ChosenTargetSlots, Comparator,
     ControllerRef, DamageReplacementTargetRole, DeclaredPlayerTargetSlot, EachDamageRecipient,
@@ -9442,9 +9443,14 @@ fn collect_target_slot_specs(
     // `collect_target_slots_inner` or the slot-count invariant fires).
     // CR 608.2k: the `None` superset admission is documented at that mirror.
     if paired_subject_filters(&ability.effect).is_some() {
-        for filter in paired_subject_slot_filters(&ability.effect) {
-            let id = TargetInstanceId::Ordinary(*next_instance);
-            *next_instance += 1;
+        // CR 115.3: "two target creatures" is one instance of "target", so its two
+        // slots can't take the same one.
+        let named_together = paired_targets_named_together(&ability.effect);
+        for (index, filter) in paired_subject_slot_filters(&ability.effect).enumerate() {
+            if index == 0 || !named_together {
+                *next_instance += 1;
+            }
+            let id = TargetInstanceId::Ordinary(*next_instance - 1);
             specs.push(TargetSlotSpec {
                 shared_qualities: Vec::new(),
                 filter: filter.clone(),
@@ -15258,8 +15264,10 @@ fn emit_node(
     };
     match node_slot_filters(node) {
         NodeSlotFilters::PerSlot(filters) if filters.len() == positions.len() => {
+            let run = paired_targets_named_together(&node.effect).then_some(*next_run);
+            *next_run += usize::from(run.is_some());
             for (filter, &slot) in filters.into_iter().zip(&positions) {
-                bindings.push(binding(slot, SlotEnforcement::Filtered(filter), None));
+                bindings.push(binding(slot, SlotEnforcement::Filtered(filter), run));
             }
         }
         NodeSlotFilters::UniformRun(filter) => {
@@ -32816,7 +32824,8 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::ExchangeControl {
                 target_a: TargetFilter::Typed(TypedFilter::creature()),
-                target_b: TargetFilter::Typed(TypedFilter::creature()),
+                // Two nouns, so two places; "two target creatures" would be one.
+                target_b: TargetFilter::Typed(TypedFilter::permanent()),
             },
             vec![],
             ObjectId(900),

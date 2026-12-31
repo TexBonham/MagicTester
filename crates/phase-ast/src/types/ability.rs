@@ -32786,6 +32786,14 @@ pub fn paired_subject_slot_filters(effect: &Effect) -> impl Iterator<Item = &Tar
         .filter(|filter| !filter.is_context_ref())
 }
 
+/// CR 115.3: whether a paired effect's two targets come from one "two target …", which
+/// says the same of both and can't name one twice. "Target artifact and target creature"
+/// are two instances of the word and may name the same object.
+pub fn paired_targets_named_together(effect: &Effect) -> bool {
+    paired_subject_filters(effect)
+        .is_some_and(|[first, second]| first == second && !first.is_context_ref())
+}
+
 /// CR 608.2c: How a quantity reads the per-object recipient binding
 /// (`QuantityContext::recipient`). Declared in rank order: a composite quantity
 /// or filter reads at the strongest grade among its parts.

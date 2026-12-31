@@ -9742,12 +9742,13 @@ fn try_split_damage_compound_cone_of_flame_three_targets() {
         .expect("expected sub_ability for third damage event");
     assert!(
         matches!(
-            *sub_sub.effect,
+            &*sub_sub.effect,
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 3 },
-                target: TargetFilter::Any,
+                target: TargetFilter::Typed(typed),
                 ..
-            }
+            } if typed.type_filters.is_empty()
+                && typed.properties == [FilterProp::OtherThanEarlierTargets]
         ),
         "third damage event should be DealDamage(3, Any), got: {:?}",
         sub_sub.effect

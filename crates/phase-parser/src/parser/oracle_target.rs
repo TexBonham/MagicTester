@@ -1204,6 +1204,28 @@ pub fn parse_fight_target<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
     parse_target_with_ctx(text, ctx)
 }
 
+/// What stands before "target" in "a target creature", "a second target creature".
+#[derive(Clone, Copy)]
+enum TargetArticle {
+    Indefinite,
+    Ordinal,
+}
+
+impl TargetArticle {
+    fn apply(self, filter: TargetFilter) -> TargetFilter {
+        match (self, filter) {
+            (TargetArticle::Indefinite, filter) => filter,
+            (TargetArticle::Ordinal, TargetFilter::Any) => TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
+            ),
+            (TargetArticle::Ordinal, filter) => super::oracle_trigger::conjoin_filter_property(
+                filter,
+                FilterProp::OtherThanEarlierTargets,
+            ),
+        }
+    }
+}
+
 /// Context-aware target parser that additionally reports whether the phrase
 /// used the "target" keyword (`TargetKeyword`) or a descriptor scope
 /// (`Descriptor`). CR 115.1 + Whitemane Lion ruling distinguishes these for
@@ -1315,18 +1337,19 @@ fn parse_target_with_referent<'a>(
     // "random target " (random-selection, CR 115.1 + CR 701.9b) to avoid
     // over-stripping. The recursion re-enters parse_target_with_ctx where the
     // bare-"random " arm below sets the selection mode on `ctx`.
-    if let Ok((after_article, _)) = alt((
-        // CR 115.1: Ordinal targets — "a second", "a third", etc. — surface
-        // distinctness over multi-target effects (Cone of Flame, Serpentine
-        // Spike). The article is structural; the ordinal is enforced by the
-        // multi-target machinery rather than the filter, so they collapse to
-        // the same bare-"target" arm as "a "/"an ".
-        tag::<_, _, OracleError<'_>>("a second "),
-        tag("a third "),
-        tag("a fourth "),
-        tag("a fifth "),
-        tag("a "),
-        tag("an "),
+    if let Ok((after_article, article)) = alt((
+        // CR 115.3: ordinal targets ("a second target creature", "a third target",
+        // Cone of Flame, Leech Bonder) are other than the targets before them.
+        value(
+            TargetArticle::Ordinal,
+            alt((
+                tag::<_, _, OracleError<'_>>("a second "),
+                tag("a third "),
+                tag("a fourth "),
+                tag("a fifth "),
+            )),
+        ),
+        value(TargetArticle::Indefinite, alt((tag("a "), tag("an ")))),
     ))
     .parse(lower.as_str())
     {
@@ -1338,7 +1361,8 @@ fn parse_target_with_referent<'a>(
         .is_ok()
         {
             let original_rest = &text[lower.len() - after_article.len()..];
-            return parse_target_with_referent(original_rest, ctx, referent);
+            let (filter, rest, syntax) = parse_target_with_referent(original_rest, ctx, referent);
+            return (article.apply(filter), rest, syntax);
         }
         // CR 115.1: Bare-trailing "target" with no following type word — the
         // recipient is the multi-target chain's terminal slot ("a third
@@ -1349,7 +1373,9 @@ fn parse_target_with_referent<'a>(
         {
             if rest_after_target.is_empty() || rest_after_target.starts_with([',', '.']) {
                 let original_rest = &text[lower.len() - after_article.len()..];
-                return parse_target_with_referent(original_rest, ctx, referent);
+                let (filter, rest, syntax) =
+                    parse_target_with_referent(original_rest, ctx, referent);
+                return (article.apply(filter), rest, syntax);
             }
         }
     }

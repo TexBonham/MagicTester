@@ -153,6 +153,7 @@ mod season_pawprint_modes;
 mod season_points_budget_modal;
 mod seasoned_cryomancer;
 mod seasoned_dungeoneer_initiative_room_trigger;
+mod second_target_is_another_one;
 mod secret_of_bloodbending_control_window;
 mod security_bypass_attacking_alone;
 mod see_the_truth_cast_origin;
