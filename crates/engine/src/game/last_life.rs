@@ -29,9 +29,9 @@ use crate::types::resolution::{OptionalEffectFrame, OptionalEffectPromptOwner};
 use crate::types::ResolutionOptionalPaymentChoice;
 
 use super::casting_costs::{
-    holding_back_the_last_life, last_life_is_held_back, life_in_cost, life_in_mana_cost,
-    life_is_short_for, life_to_spare, only_with_the_last_life, optional_cost_options,
-    OptionalCostOption,
+    auto_payment_keeps_elected_life, holding_back_the_last_life, last_life_is_held_back,
+    life_in_cost, life_in_mana_cost, life_is_short_for, life_to_spare, only_with_the_last_life,
+    optional_cost_options, OptionalCostOption,
 };
 use super::cost_payability::AbilityCostPayability;
 use super::engine_payment_choices::{optional_prompt_owner, OptionalPromptOwner};
@@ -477,12 +477,20 @@ fn can_be_paid(state: &GameState, player: PlayerId, answer: &GameAction) -> bool
                         player,
                         life_of_pips(paid_with_life(choices)),
                     ),
-                    None => casting::pending_phyrexian_route_is_payable(
-                        state,
-                        player,
-                        *spell_object,
-                        choices,
-                    ),
+                    None => state
+                        .pending_cast
+                        .as_deref()
+                        .and_then(|pending| {
+                            auto_payment_keeps_elected_life(state, player, pending, choices)
+                        })
+                        .unwrap_or_else(|| {
+                            casting::pending_phyrexian_route_is_payable(
+                                state,
+                                player,
+                                *spell_object,
+                                choices,
+                            )
+                        }),
                 }
         }
         (

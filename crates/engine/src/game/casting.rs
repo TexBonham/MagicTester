@@ -4354,11 +4354,16 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
     if choices.len() != phyrexian_count || life_payments > permissions.max_life as usize {
         return false;
     }
-    // CR 119.4: a spell with other costs to pay picks its sources so that this life is left.
-    if let Some(keeps_the_life) =
-        super::casting_costs::auto_payment_keeps_elected_life(state, player, pending, choices)
-    {
-        return keeps_the_life;
+    // CR 119.4: the life is paid after the mana, whose lands may have cost some of it.
+    // `max_life` has said whether life may be paid at all. Where the caster can still pay by
+    // hand, the answer is taken whatever the automatic payment comes to.
+    let asks_for_the_life = !super::casting_costs::falls_back_to_payment_by_hand(pending);
+    if asks_for_the_life {
+        if let Some(keeps_the_life) =
+            super::casting_costs::auto_payment_keeps_elected_life(state, player, pending, choices)
+        {
+            return keeps_the_life;
+        }
     }
     let life = 2 * life_payments as u32;
 
@@ -4394,9 +4399,7 @@ pub(crate) fn pending_phyrexian_route_is_payable_for(
     // settles before the spend, as the affordability preview does;
     // choice-owing bonuses are not counted here.
     super::triggers::settle_echo_bonuses_for_preview(&mut preview, &preview_events);
-    // CR 119.4: the life is paid after the mana, whose lands may have cost some of it.
-    // `max_life` has said whether life may be paid at all.
-    if !super::life_costs::can_pay_life_cost(&preview, player, life) {
+    if asks_for_the_life && !super::life_costs::can_pay_life_cost(&preview, player, life) {
         return false;
     }
     let hand_demand = mana_payment::compute_hand_color_demand(&preview, player, spell_object);

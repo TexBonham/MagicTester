@@ -9731,8 +9731,9 @@ pub(super) fn auto_payment_keeps_elected_life(
     );
     let (tap_cost, withheld_rows) =
         auto_tap_for_elected_symbols(state, player, pending, choices, &elected);
+    let kept = i64::from(last_life_is_held_back());
     let life = life_left_after_auto_tap(state, player, pending, choices, tap_cost, withheld_rows);
-    Some(life.is_some_and(|life| life >= 0))
+    Some(life.is_some_and(|life| life >= kept))
 }
 
 /// Whether the mana for this spell, without an {X}, is made for its caster.
@@ -30592,7 +30593,8 @@ fn counted_max_x_value(
     // than for `{C}` (Forsaken Monument), or a color costs life that {X} would need, the
     // colored part of the cost decides as well. Then the payment itself is asked, for a
     // spell that nothing but mana helps to pay.
-    let colors_decide = funding.mana_can_take_all_life() || mana_from_taps.depends_on_the_type();
+    let colors_decide =
+        mana_sources::life_is_short_for_mana(state, player) || mana_from_taps.depends_on_the_type();
     let only_mana_pays = tap_mode.is_none()
         && delve_capacity == 0
         && exile_reduction_capacity == 0
@@ -31358,6 +31360,14 @@ fn try_automatic_spell_payment(
     }))
 }
 
+/// CR 601.2g: whether the caster of `pending` is asked to pay by hand where the automatic
+/// payment fails.
+pub(super) fn falls_back_to_payment_by_hand(pending: &PendingCast) -> bool {
+    !pending.unpaid_spell_costs.is_empty()
+        && pending.payment_mode != CastPaymentMode::Manual
+        && pending.cost.mana_value() > 0
+}
+
 /// CR 601.2g–h + CR 734.1: `None` when an automatic payer's attempt would
 /// reverse the spell. The position is then untouched, except that the payer
 /// is Manual. Any other outcome, and every Manual payment, is published.
@@ -31366,11 +31376,11 @@ fn trial_automatic_spell_payment(
     events: &mut Vec<GameEvent>,
     pay: &impl Fn(&mut GameState, &mut Vec<GameEvent>) -> Result<WaitingFor, EngineError>,
 ) -> Option<Result<WaitingFor, EngineError>> {
-    if !state.pending_cast.as_deref().is_some_and(|pending| {
-        !pending.unpaid_spell_costs.is_empty()
-            && pending.payment_mode != CastPaymentMode::Manual
-            && pending.cost.mana_value() > 0
-    }) {
+    if !state
+        .pending_cast
+        .as_deref()
+        .is_some_and(falls_back_to_payment_by_hand)
+    {
         return Some(pay(state, events));
     }
     let mut trial = state.clone();

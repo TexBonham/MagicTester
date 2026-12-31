@@ -78,7 +78,6 @@ struct SourceUse {
 /// Every combination of life and mana the player can reach that no other one beats.
 pub(super) struct XFunding {
     funds: Vec<Funds>,
-    mana_can_take_all_life: bool,
 }
 
 impl XFunding {
@@ -93,12 +92,12 @@ impl XFunding {
         life_use: LifeUse,
     ) -> Self {
         let starting_life = super::players::team_life_sum(state, player);
-        let mana_can_take_all_life = sources
-            .iter()
-            .map(|source| most_life_paid(state, player, source))
-            .sum::<i64>()
-            > starting_life;
-        let life_can_run_out = life_use == LifeUse::PaysCost || mana_can_take_all_life;
+        let life_can_run_out = life_use == LifeUse::PaysCost
+            || sources
+                .iter()
+                .map(|source| most_life_paid(state, player, source))
+                .sum::<i64>()
+                > starting_life;
         let mut start = Funds {
             life: starting_life,
             mana: other_mana,
@@ -154,16 +153,7 @@ impl XFunding {
             }));
             funds = unbeaten(next);
         }
-        Self {
-            funds,
-            mana_can_take_all_life,
-        }
-    }
-
-    /// CR 119.4: whether the player hasn't the life to use every source for its dearest
-    /// ability, so that a color that costs life can take away from {X}.
-    pub(super) fn mana_can_take_all_life(&self) -> bool {
-        self.mana_can_take_all_life
+        Self { funds }
     }
 
     /// CR 119.4 + CR 601.2h: whether one choice of sources pays `other_life` and the mana that
