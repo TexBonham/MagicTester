@@ -972,7 +972,6 @@ face = [
   { key = "march of the canonized", class = "condition_wrong", clauses = ["At the beginning of your upkeep, if your devotion to white and black is seven or greater, create a 4/3 white and black Vampire Demon creature token with flying."] },
   { key = "margle, cousin of yargle", class = "missing_effect", clauses = ["can't gain abilities,"] },
   { key = "marina vendrell's grimoire", class = "extra_effect", clauses = ["Whenever you lose life, discard that many cards."] },
-  { key = "mark for death", class = "wrong_player", clauses = ["Other creatures that player controls can't block this turn."] },
   { key = "market gnome", class = "dropped_qualifier", clauses = ["When this creature is exiled from the battlefield while you're activating a craft ability, you gain 1 life and draw a card."] },
   { key = "marooned", class = "missing_effect", clauses = ["and can't be beamed up."] },
   { key = "martyr's cry", class = "wrong_player", clauses = ["For each creature exiled this way, its controller draws a card."] },
