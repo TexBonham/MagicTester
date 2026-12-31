@@ -20,6 +20,8 @@ mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
 
 mod a_counted_player_is_targeted_once;
+mod a_countered_ability_is_no_countered_spell;
+mod a_false_if_does_not_trigger;
 mod a_girl_and_her_dogs;
 mod a_killer_among_us;
 mod a_player_attacks_you_with_creatures;

@@ -2708,7 +2708,7 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // body shape the override sentence is printed on; every other body keeps the
     // sentence in its text (strict failure).
     let mut illegal_targets_disposition = IllegalTargetsDisposition::default();
-    let body = if !effect_for_parse.is_empty() {
+    let mut body = if !effect_for_parse.is_empty() {
         if let Some((cost, connector, reflexive_effect_text)) =
             split_reflexive_optional_payment(&effect_for_parse)
         {
@@ -2985,6 +2985,20 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         }
     } else {
         None
+    };
+    let if_condition = match &mut body {
+        Some(TriggerBody::EffectChain(ir)) if if_condition.is_none() && !leading_guard_refused => {
+            lift_intervening_if(
+                ir,
+                &effect_for_parse,
+                &InterveningIfReferent {
+                    subject: &trigger_subject,
+                    mode: &condition,
+                    zone_change: trigger_head_dies_zone_change(&cond_lower),
+                },
+            )
+        }
+        _ => if_condition,
     };
     // Transfer diagnostics from the per-trigger effect context to the outer ctx.
     ctx.diagnostics.append(&mut effect_ctx.diagnostics);
@@ -10048,6 +10062,159 @@ fn fail_closed_on_dropped_intervening_if(
         ctx.actor.clone(),
         ctx.in_trigger,
     )
+}
+
+/// What a trigger's event says about "it" / "that creature" in the "if" behind it.
+struct InterveningIfReferent<'a> {
+    subject: &'a TargetFilter,
+    mode: &'a TriggerMode,
+    /// The move of a dies head.
+    zone_change: Option<(Zone, Zone)>,
+}
+
+/// CR 603.4: the "if" right behind the trigger's event that only the effect parser reads (March of
+/// the Canonized, Impending Disaster, Kyoshi Warrior Exemplars). It stands on the chain's first
+/// clause; here it moves to the trigger, so that the ability doesn't trigger while it is false, and
+/// is asked again as the ability resolves. It stays where it is when it has no fire-time reading,
+/// or when an "otherwise" follows it (CR 608.2c).
+fn lift_intervening_if(
+    ir: &mut EffectChainIr,
+    effect_text: &str,
+    referent: &InterveningIfReferent<'_>,
+) -> Option<TriggerCondition> {
+    let effect_text = effect_text.trim_start();
+    let lower = effect_text.to_lowercase();
+    parse_if_keyword(&lower).ok()?;
+    split_leading_conditional(effect_text)?;
+    if scan_preceded(&lower, parse_otherwise_branch_connector).is_some() {
+        return None;
+    }
+    let printed = ir
+        .clauses
+        .first()?
+        .condition
+        .clone()
+        .filter(|condition| !condition_reads_prior_instruction(condition))?;
+    let lifted = intervening_if_of_effect_condition(&printed, referent)?;
+    // The other instructions of the sentence carry a copy of it. Asked there it would see what
+    // the first one did ("put a soul counter on this enchantment, then create ...").
+    for clause in ir
+        .clauses
+        .iter_mut()
+        .take_while(|clause| clause.condition.as_ref() == Some(&printed))
+    {
+        clause.condition = None;
+    }
+    Some(lifted)
+}
+
+/// CR 603.4 + CR 608.2k: the fire-time reading of a condition that the effect parser read behind a
+/// trigger's event; `None` for one that only a resolution can answer.
+fn intervening_if_of_effect_condition(
+    condition: &AbilityCondition,
+    referent: &InterveningIfReferent<'_>,
+) -> Option<TriggerCondition> {
+    let all = |conditions: &[AbilityCondition]| {
+        conditions
+            .iter()
+            .map(|condition| intervening_if_of_effect_condition(condition, referent))
+            .collect::<Option<Vec<_>>>()
+    };
+    let is_self = *referent.subject == TargetFilter::SelfRef;
+    match condition {
+        AbilityCondition::And { conditions } => Some(TriggerCondition::And {
+            conditions: all(conditions)?,
+        }),
+        AbilityCondition::Or { conditions } => Some(TriggerCondition::Or {
+            conditions: all(conditions)?,
+        }),
+        AbilityCondition::Not { condition } => Some(TriggerCondition::Not {
+            condition: Box::new(intervening_if_of_effect_condition(condition, referent)?),
+        }),
+        AbilityCondition::SourceMatchesFilter { filter } => {
+            Some(TriggerCondition::SourceMatchesFilter {
+                filter: filter.clone(),
+            })
+        }
+        // "it" / "that creature": the source of a self trigger, or the creature that died.
+        AbilityCondition::TargetMatchesFilter {
+            filter,
+            subject_slot: None,
+            subject: ObjectScope::Target | ObjectScope::EventSource,
+            ..
+        } => {
+            if let Some((origin, destination)) = referent.zone_change {
+                Some(TriggerCondition::ZoneChangeObjectMatchesFilter {
+                    origin: Some(origin),
+                    destination,
+                    filter: filter.clone(),
+                })
+            } else {
+                is_self.then(|| TriggerCondition::SourceMatchesFilter {
+                    filter: filter.clone(),
+                })
+            }
+        }
+        AbilityCondition::AdditionalCostPaid {
+            subject: ObjectScope::Source,
+            source,
+            origin,
+            origin_ordinal,
+            variant,
+            kicker_cost: None,
+            min_count,
+        } => Some(TriggerCondition::AdditionalCostPaid {
+            source: *source,
+            origin: *origin,
+            origin_ordinal: *origin_ordinal,
+            variant: *variant,
+            kicker_cost: None,
+            min_count: *min_count,
+        }),
+        AbilityCondition::QuantityCheck { lhs, rhs, .. }
+            if [lhs, rhs].into_iter().any(reads_a_referenced_object) =>
+        {
+            // "Whenever you cast a spell, if its mana value is ...": the spell.
+            if *referent.mode != TriggerMode::SpellCast || is_self {
+                return None;
+            }
+            let mut condition = condition.clone();
+            if let AbilityCondition::QuantityCheck { lhs, rhs, .. } = &mut condition {
+                for side in [lhs, rhs] {
+                    for scope in REFERENCED_OBJECT_SCOPES {
+                        crate::parser::oracle_effect::rebind_object_scope(
+                            side,
+                            scope,
+                            ObjectScope::EventSource,
+                        );
+                    }
+                }
+            }
+            fire_time_reading(&condition)
+        }
+        other => fire_time_reading(other),
+    }
+}
+
+/// The scopes in which the effect parser leaves "its" / "that creature's" behind a trigger's event.
+const REFERENCED_OBJECT_SCOPES: [ObjectScope; 4] = [
+    ObjectScope::Recipient,
+    ObjectScope::Target,
+    ObjectScope::Anaphoric,
+    ObjectScope::Demonstrative,
+];
+
+fn reads_a_referenced_object(quantity: &QuantityExpr) -> bool {
+    REFERENCED_OBJECT_SCOPES
+        .into_iter()
+        .any(|scope| crate::types::ability::quantity_expr_contains_scope(quantity, scope))
+}
+
+/// A condition on the game's state, which reads the same at both times.
+fn fire_time_reading(condition: &AbilityCondition) -> Option<TriggerCondition> {
+    crate::parser::oracle_effect::conditions::ability_condition_to_static_condition(condition)
+        .as_ref()
+        .and_then(static_condition_to_trigger_condition)
 }
 
 /// CR 603.4: a triggered modal's header split leaves a trailing intervening-if
