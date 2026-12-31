@@ -8957,18 +8957,19 @@ fn damage_kind_matches(
 /// CR 120.9: Partition the matching damage records by `key_of`, sum each
 /// partition, then apply `aggregate` across the per-partition sums. Single
 /// authority for every `DamageGroupKey` axis so a third axis is a key
-/// function, not a third copy of this fold.
+/// function, not a third copy of this fold. `amount_of` is what a record counts.
 fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
     matching: impl Iterator<Item = &'a DamageRecord>,
     key_of: impl Fn(&DamageRecord) -> K,
+    amount_of: impl Fn(&DamageRecord) -> u32,
     aggregate: AggregateFunction,
 ) -> i32 {
     let mut totals: HashMap<K, u32> = HashMap::new();
     for record in matching {
         totals
             .entry(key_of(record))
-            .and_modify(|total| *total = total.saturating_add(record.amount))
-            .or_insert(record.amount);
+            .and_modify(|total| *total = total.saturating_add(amount_of(record)))
+            .or_insert_with(|| amount_of(record));
     }
     let aggregated: Option<u32> = match aggregate {
         AggregateFunction::Max => greatest(totals.values().copied()),
@@ -9053,27 +9054,36 @@ fn resolve_damage_dealt_this_turn(
             )
     });
 
+    // CR 120.10: "that excess damage" is what was too much, not the whole amount.
+    let amount_of = |record: &DamageRecord| match channel {
+        DamageChannel::Total => record.amount,
+        DamageChannel::Excess => record.excess,
+    };
+
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
         // collapses to a sum (Max/Min/Sum over a one-element set all coincide
         // with the total sum).
         // Saturate at the engine's u32 limit instead of overflowing.
-        None => u32_to_i32_saturating(
-            matching.fold(0u32, |total, record| total.saturating_add(record.amount)),
-        ),
+        None => u32_to_i32_saturating(matching.fold(0u32, |total, record| {
+            total.saturating_add(amount_of(record))
+        })),
         // CR 120.9: per-source partitioning — "the most damage dealt by any
         // single source".
         Some(DamageGroupKey::SourceId) => {
-            aggregate_per_group(matching, |record| record.source_id, aggregate)
+            aggregate_per_group(matching, |record| record.source_id, amount_of, aggregate)
         }
         // CR 603.4: per-recipient partitioning — the existential reading of
         // "a player / an opponent was dealt N or more damage this turn". The
         // intervening-if is satisfied when SOME ONE recipient was dealt that
         // much; summing across recipients (the ungrouped arm above) would let
         // two recipients' separate hits satisfy a threshold neither met alone.
-        Some(DamageGroupKey::Target) => {
-            aggregate_per_group(matching, |record| record.target.clone(), aggregate)
-        }
+        Some(DamageGroupKey::Target) => aggregate_per_group(
+            matching,
+            |record| record.target.clone(),
+            amount_of,
+            aggregate,
+        ),
     }
 }
 
