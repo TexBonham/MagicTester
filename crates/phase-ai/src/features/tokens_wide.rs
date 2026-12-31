@@ -563,6 +563,46 @@ mod tests {
         assert!(!feature.anthem_names.is_empty());
     }
 
+    /// Read from the printed text: "Goblins you control" names no card type, and "Equipment you
+    /// control" no creature.
+    #[test]
+    fn an_anthem_for_one_creature_type_counts() {
+        for (name, text, anthems) in [
+            (
+                "Goblin Chieftain",
+                "Haste (This creature can attack and {T} as soon as it comes under your control.)\nOther Goblin creatures you control get +1/+1 and have haste.",
+                1,
+            ),
+            (
+                "Goblin King",
+                "Other Goblins get +1/+1 and have mountainwalk.",
+                1,
+            ),
+            (
+                "Death Baron",
+                "Skeletons you control and other Zombies you control get +1/+1 and have deathtouch. (Any amount of damage they deal to a creature is enough to destroy it.)",
+                1,
+            ),
+            (
+                "Equipment Anthem",
+                "Equipment you control get +1/+1.",
+                0,
+            ),
+        ] {
+            let mut face = empty_face(name);
+            face.static_abilities = engine::parser::oracle::parse_oracle_text(
+                text,
+                name,
+                &["Haste".to_string()],
+                &["Creature".to_string()],
+                &[],
+            )
+            .statics;
+            let feature = detect(&[deck_entry(face)]);
+            assert_eq!(feature.anthem_count, anthems, "{name}");
+        }
+    }
+
     #[test]
     fn anthem_must_scope_to_you_not_opponent() {
         let mut face = empty_face("Opponents Anthem");
