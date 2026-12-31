@@ -305,7 +305,7 @@ expression: parsed
               "type_filters": [
                 "Creature"
               ],
-              "controller": null,
+              "controller": "TargetPlayer",
               "properties": []
             }
           },
@@ -337,20 +337,15 @@ expression: parsed
           "multi_target": {
             "min": 0,
             "max": {
-              "type": "Fixed",
-              "value": 1
-            }
-          },
-          "repeat_for": {
-            "type": "Ref",
-            "qty": {
-              "type": "PlayerCount",
-              "filter": {
-                "type": "Opponent"
+              "type": "Ref",
+              "qty": {
+                "type": "PlayerCount",
+                "filter": {
+                  "type": "Opponent"
+                }
               }
             }
           },
-          "repeat_timing": "SimultaneousInstances",
           "forward_result": false
         },
         "valid_card": {
@@ -365,7 +360,9 @@ expression: parsed
         "optional": false,
         "damage_kind": "Any",
         "secondary": false,
-        "valid_target": null,
+        "valid_target": {
+          "type": "Player"
+        },
         "valid_source": null,
         "description": "When ~ enters, for each opponent, goad up to one target creature that opponent controls. Put X +1/+1 counters on ~, where X is the total power of creatures goaded this way.",
         "constraint": null,
@@ -540,7 +537,7 @@ expression: parsed
                   "Non": "Land"
                 }
               ],
-              "controller": null,
+              "controller": "TargetPlayer",
               "properties": []
             },
             "scope": {
@@ -633,20 +630,15 @@ expression: parsed
           "multi_target": {
             "min": 0,
             "max": {
-              "type": "Fixed",
-              "value": 1
-            }
-          },
-          "repeat_for": {
-            "type": "Ref",
-            "qty": {
-              "type": "PlayerCount",
-              "filter": {
-                "type": "Opponent"
+              "type": "Ref",
+              "qty": {
+                "type": "PlayerCount",
+                "filter": {
+                  "type": "Opponent"
+                }
               }
             }
           },
-          "repeat_timing": "SimultaneousInstances",
           "forward_result": false
         },
         "valid_card": {
@@ -661,7 +653,9 @@ expression: parsed
         "optional": false,
         "damage_kind": "Any",
         "secondary": false,
-        "valid_target": null,
+        "valid_target": {
+          "type": "Player"
+        },
         "valid_source": null,
         "description": "When ~ enters, for each opponent, tap up to one target nonland permanent that opponent controls. Put X stun counters on each of those permanents and you gain X life, where X is the number of nonbasic lands you control.",
         "constraint": null,
@@ -687,7 +681,7 @@ expression: parsed
               "type_filters": [
                 "Creature"
               ],
-              "controller": null,
+              "controller": "TargetPlayer",
               "properties": []
             }
           },
@@ -766,20 +760,15 @@ expression: parsed
           "multi_target": {
             "min": 0,
             "max": {
-              "type": "Fixed",
-              "value": 1
-            }
-          },
-          "repeat_for": {
-            "type": "Ref",
-            "qty": {
-              "type": "PlayerCount",
-              "filter": {
-                "type": "Opponent"
+              "type": "Ref",
+              "qty": {
+                "type": "PlayerCount",
+                "filter": {
+                  "type": "Opponent"
+                }
               }
             }
           },
-          "repeat_timing": "SimultaneousInstances",
           "forward_result": false
         },
         "valid_card": {
@@ -794,7 +783,9 @@ expression: parsed
         "optional": false,
         "damage_kind": "Any",
         "secondary": false,
-        "valid_target": null,
+        "valid_target": {
+          "type": "Player"
+        },
         "valid_source": null,
         "description": "Whenever chaos ensues, for each opponent, goad up to one target creature that opponent controls. Until your next turn, those creatures can't become tapped unless they're being declared as attackers.",
         "constraint": null,

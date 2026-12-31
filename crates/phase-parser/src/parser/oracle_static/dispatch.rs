@@ -4700,13 +4700,14 @@ mod structural_marker_tests {
 
     /// Synthetic line: no printed permanent joins a targeting restriction to a
     /// grant under this condition. The nearest printed cards are The Aetherspark
-    /// (the conditional shape) and Karplusan Strider ("This creature can't be the
-    /// target of blue or black spells."). It pins that an unparsed restriction
-    /// declines the whole line instead of keeping only the grants after it.
+    /// (the conditional shape) and Wall of Shadows ("This creature can't be the
+    /// target of spells that can target only Walls …"). It pins that an unparsed
+    /// restriction declines the whole line instead of keeping only the grants
+    /// after it.
     #[test]
     fn inverted_self_restriction_declines_unsupported_prefix_before_quoted_grant() {
         let continuation = r#"has "{T}: Draw a card." and is goaded."#;
-        let prefix = "can't be the target of blue spells";
+        let prefix = "can't be the target of spells that can target only Walls";
         assert!(parse_restriction_modes(prefix).is_none());
         assert!(parse_continuous_modifications(continuation)
             .iter()

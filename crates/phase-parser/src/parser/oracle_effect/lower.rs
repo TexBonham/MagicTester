@@ -21151,10 +21151,17 @@ mod where_x_tests {
     fn where_x_damage_dealt_explicit_grammar_requires_printed_subject() {
         use crate::parser::oracle_nom::quantity::parse_quantity_ref_complete;
 
-        for subject in ["they", "it", "this creature"] {
+        for (subject, is_the_dealer) in [
+            ("they", false),
+            ("you", false),
+            // The one source of the damage that triggered (Desmond Miles).
+            ("it", true),
+            ("this creature", true),
+        ] {
             let expression = format!("the amount of damage {subject} dealt to that player");
-            assert!(
-                parse_quantity_ref_complete(&expression).is_err(),
+            assert_eq!(
+                parse_quantity_ref_complete(&expression).is_ok(),
+                is_the_dealer,
                 "{expression}"
             );
         }

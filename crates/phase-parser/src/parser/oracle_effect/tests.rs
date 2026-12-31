@@ -123788,8 +123788,9 @@ fn counter_prohibition_rejects_unrepresented_restrictions() {
     )));
     for text in [
         "Creature spells you cast this turn yesterday can't be countered.",
-        "Spells you control can't be countered by blue or black spells this turn.",
-        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+        // What the prohibited spells and abilities are is read by color and type alone.
+        "Spells you control can't be countered by spells that share a color with them this turn.",
+        "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of spells that share a color with them this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(ability_chain_has_unimplemented(&def), "{text}: {def:#?}");

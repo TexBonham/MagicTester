@@ -1482,7 +1482,7 @@ fn parse_craft_material_count(input: &str) -> Option<(&str, CostObjectCount)> {
 /// How a "can't be the target[ed]" prohibition reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CantBeTargetedShape {
-    Read(StaticMode),
+    Read(Box<StaticMode>),
     /// The prohibition names its spells or abilities in a way that isn't read ("spells that can
     /// target only Walls", "activated abilities"). The caller must decline instead of
     /// prohibiting all of them.
@@ -1639,14 +1639,14 @@ fn parse_cant_be_targeted_shape(input: &str) -> OracleResult<'_, CantBeTargetedS
                 ),
                 prohibition_clause_end,
             ),
-            |(who, by)| CantBeTargetedShape::Read(StaticMode::CantBeTargeted { who, by }),
+            |(who, by)| CantBeTargetedShape::Read(Box::new(StaticMode::CantBeTargeted { who, by })),
         ),
         // Bare form: "~ can't be targeted" / "~ can't be the target".
         value(
-            CantBeTargetedShape::Read(StaticMode::CantBeTargeted {
+            CantBeTargetedShape::Read(Box::new(StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
                 by: SpellOrAbilityScope::default(),
-            }),
+            })),
             prohibition_clause_end,
         ),
         value(CantBeTargetedShape::Unread, nom::combinator::rest),
@@ -1684,7 +1684,7 @@ fn analyze_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedShape
 /// [`is_unread_cant_be_targeted`] to fail closed instead.
 pub(crate) fn classify_cant_be_targeted(predicate_lower: &str) -> Option<StaticMode> {
     match analyze_cant_be_targeted(predicate_lower)? {
-        CantBeTargetedShape::Read(mode) => Some(mode),
+        CantBeTargetedShape::Read(mode) => Some(*mode),
         CantBeTargetedShape::Unread => None,
     }
 }

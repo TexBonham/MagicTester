@@ -9870,9 +9870,10 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // `Duration_NextTurn` was removed because its last corpus witness (Teferi's
         // Reproach) now carries its window in the AST (see its note below).
         //
-        // The `Duration_UntilEndOfTurn` fixture is Savage Punch, not the former Dragon Egg
-        // fixture: Dragon Egg's token grant now carries its duration in the AST (CR 602.1a
-        // + CR 611.2a), so it no longer fires this detector and cannot reach it. The set
+        // The `Duration_UntilEndOfTurn` fixture is Mark of Sakiko, not the former
+        // Dragon Egg and Savage Punch fixtures: Dragon Egg's token grant now carries its
+        // duration in the AST (CR 602.1a + CR 611.2a), and Savage Punch's pump, whose subject
+        // isn't read, is a gap of its own. The set
         // below stays at eight — a detector that stops firing while another corpus card
         // still witnesses it needs that card's fixture, never a shrunken set (the
         // `DamageSubjectConjunction` removal above is the branch's guard stance, not a
@@ -9888,7 +9889,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
             ("Jandor's Ring", "{2}, {T}, Discard the last card you drew this turn: Draw a card.", &["Artifact"]),
-            ("Savage Punch", "Target creature you control fights target creature you don't control.\nFerocious — The creature you control gets +2/+2 until end of turn before it fights if you control a creature with power 4 or greater.", &["Sorcery"]),
+            ("Mark of Sakiko", "Enchant creature\nEnchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this mana as steps and phases end.\"", &["Enchantment"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Vortex Elemental", "{U}: Put this creature and each creature blocking or blocked by it on top of their owners' libraries, then those players shuffle.\n{3}{U}{U}: Target creature blocks this creature this turn if able.", &["Creature"]),
@@ -12228,8 +12229,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     /// CR 611.2a + CR 514.2: Kaya, Geist Hunter's −2 installs a token replacement whose
     /// "until end of turn" window is stamped on `ReplacementDefinition.expiry`
     /// (`RestrictionExpiry::EndOfTurn`), not on the ability's `duration`. Detector D must
-    /// read that carrier. Savage Punch is the negative control: a real dropped "until end
-    /// of turn" with no `RestrictionExpiry` must still fire.
+    /// read that carrier. Mark of Sakiko is the negative control: a real dropped "until
+    /// end of turn" with no `RestrictionExpiry` must still fire.
     #[test]
     fn duration_until_eot_accepts_replacement_expiry_window() {
         let kaya = parse_named(
@@ -12263,16 +12264,15 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             kaya.parse_warnings
         );
 
-        let savage_punch = parse_named(
-            "Target creature you control fights target creature you don't control.\n\
-             Ferocious \u{2014} The creature you control gets +2/+2 until end of turn before it fights if you control a creature with power 4 or greater.",
-            "Savage Punch",
-            &["Sorcery"],
+        let mark_of_sakiko = parse_named(
+            "Enchant creature\nEnchanted creature has \"Whenever this creature deals combat damage to a player, add that much {G}. Until end of turn, you don't lose this mana as steps and phases end.\"",
+            "Mark of Sakiko",
+            &["Enchantment"],
         );
         assert!(
-            has_swallowed_detector(&savage_punch, "Duration_UntilEndOfTurn"),
+            has_swallowed_detector(&mark_of_sakiko, "Duration_UntilEndOfTurn"),
             "{:#?}",
-            savage_punch.parse_warnings
+            mark_of_sakiko.parse_warnings
         );
     }
 
