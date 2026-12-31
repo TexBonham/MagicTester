@@ -295,12 +295,12 @@ fn targets_come_from_a_single_graveyard(route: Route, text: &str) {
 }
 
 /// "X target cards from a single graveyard" with one card in each of two
-/// graveyards: X = 2 has no legal target assignment and is refused before it
-/// is locked in; X = 1 is accepted.
+/// graveyards: X = 2 has no legal target assignment, so it is neither offered
+/// nor accepted; X = 1 is.
 fn x_without_a_single_graveyard_assignment_is_refused(route: Route, text: &str) {
     let mut board = board(route, text, 1);
     let (_, max) = begin(&mut board, route);
-    assert!(max >= 2, "X = 2 is offered (max {max})");
+    assert_eq!(max, 1, "X = 2 has no legal target assignment, so it isn't offered");
     assert!(
         board.runner.act(GameAction::ChooseX { value: 2 }).is_err(),
         "no single graveyard holds two cards"

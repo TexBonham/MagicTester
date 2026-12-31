@@ -4055,6 +4055,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         min,
         max,
         x_cost_previews,
+        refused,
         ..
     } = &mut filtered.waiting_for
     {
@@ -4063,6 +4064,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         if bound_hidden {
             *max = *min;
             x_cost_previews.clear();
+            refused.clear();
         }
     }
 
@@ -10774,6 +10776,7 @@ mod tests {
                     pending_cast: cast(),
                     convoke_mode: None,
                     x_cost_previews: Vec::new(),
+                    refused: Vec::new(),
                 }),
             ),
             (
@@ -15360,6 +15363,7 @@ mod tests {
             pending_cast: pending.clone(),
             convoke_mode: None,
             x_cost_previews: vec![],
+            refused: vec![],
         };
         state.pending_cast = Some(pending);
 

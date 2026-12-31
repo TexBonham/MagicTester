@@ -102,8 +102,8 @@ fn chthonian_nightmare_activates_pays_x_energy_and_reanimates_by_mana_value() {
             WaitingFor::ChooseXValue { min, max, .. } => {
                 assert_eq!(min, 0, "X may legally be 0");
                 assert_eq!(
-                    max, 3,
-                    "max X must be bounded by the player's 3 energy counters (pre-fix: no announcement ever fired)"
+                    max, 2,
+                    "3 energy could pay for X = 3, but no creature card in the graveyard has that mana value"
                 );
                 runner
                     .act(GameAction::ChooseX { value: 2 })

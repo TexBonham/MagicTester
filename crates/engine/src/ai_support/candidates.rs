@@ -4009,8 +4009,13 @@ pub fn candidate_actions_broad_with_probe(
             }
         }
         WaitingFor::ChooseXValue {
-            player, min, max, ..
+            player,
+            min,
+            max,
+            refused,
+            ..
         } => (*min..=*max)
+            .filter(|value| !refused.contains(value))
             .map(|value| {
                 candidate(
                     GameAction::ChooseX { value },

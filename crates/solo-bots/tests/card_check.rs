@@ -237,13 +237,14 @@ fn a_card_that_only_used_an_ability_in_the_hand_was_not_cast() {
     }
 }
 
-/// The engine offers it while there is no spell to counter, and then finds no target.
+/// "Counter target spell with mana value X": without a spell to counter the engine offers nothing.
 #[test]
-fn an_ability_that_the_engine_takes_back_is_not_used() {
+fn an_ability_without_a_target_is_not_tried() {
     let game = play("Kozilek, the Great Distortion", TableKind::Willing);
     assert!(game.cast);
-    assert_logged(&game, "CancelCast");
+    assert_eq!(lines(&game, "CancelCast"), Vec::<&str>::new());
     assert!(game.abilities_used.is_empty(), "{:?}", game.abilities_used);
+    assert_eq!(game.refused, Vec::<String>::new());
 }
 
 #[test]
@@ -654,16 +655,16 @@ fn findings_of(card: &str, game: Game) -> Findings {
 #[test]
 fn the_findings_name_what_was_offered_and_then_refused() {
     let card = "Kozilek, the Great Distortion";
-    let findings = findings_of(card, play(card, TableKind::Willing));
+    let mut game = play(card, TableKind::Willing);
+    // As the log of a game calls an ability that the engine took back.
+    let refused = "Discard a card with mana value X: no legal target";
+    game.refused.push(refused.to_string());
+    let findings = findings_of(card, game);
     assert_eq!(findings.never_cast, Vec::<String>::new());
     assert_eq!(findings.ability_never_used.len(), 1);
-    let refused = &findings.offered_then_refused;
-    assert_eq!(refused.len(), 1, "{refused:?}");
-    assert!(
-        refused[0].starts_with(&format!(
-            "{card} (willing): Discard a card with mana value X"
-        )),
-        "{refused:?}"
+    assert_eq!(
+        findings.offered_then_refused,
+        [format!("{card} (willing): {refused}")]
     );
     // Used from the hand is not cast, and the list says so.
     let card = "Ancestral Vision";

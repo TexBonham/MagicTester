@@ -9000,7 +9000,7 @@ mod tests {
             announced.act(root.action).unwrap();
             assert!(matches!(
                 announced.state().waiting_for,
-                WaitingFor::ChooseXValue { min: 0, max: 2, .. }
+                WaitingFor::ChooseXValue { min: 1, max: 2, .. }
             ));
             // CR 601.2a + CR 601.2i: the exact announcement is finalized in place.
             let announcement = announced
@@ -9081,26 +9081,18 @@ mod tests {
         assert_counter_never_chosen(&state, &root.action);
         let mut reference = GameRunner::from_state(state.clone());
         reference.act(root.action.clone()).unwrap();
+        // CR 601.2c: no spell on the stack has mana value 0, so that X isn't offered.
         assert!(matches!(
             reference.state().waiting_for,
-            WaitingFor::ChooseXValue { min: 0, max: 1, .. }
+            WaitingFor::ChooseXValue { min: 1, max: 1, .. }
         ));
-        let issued = candidate_actions(reference.state());
         assert_eq!(
-            issued
+            candidate_actions(reference.state())
                 .iter()
                 .filter(|candidate| matches!(candidate.action, GameAction::ChooseX { .. }))
                 .count(),
-            2
+            1
         );
-        let zero = issued
-            .iter()
-            .find(|candidate| candidate.action == GameAction::ChooseX { value: 0 })
-            .unwrap();
-        assert!(replay_counter_announcement(reference.state(), zero, P0).is_none());
-        assert!(!issued
-            .iter()
-            .any(|candidate| candidate.action == GameAction::ChooseX { value: 2 }));
         // Imported/stale commitments retain their only legal ordinary response;
         // normal play must reject the root, so max-X fallback never enters it.
         let one = assert_counter_response_in_pools(
@@ -9128,21 +9120,20 @@ mod tests {
         no_assignment.players[P0.0 as usize]
             .mana_pool
             .add(ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]));
-        let impossible_root =
-            assert_counter_in_pools(&no_assignment, blast, None, GateDecision::Allow);
-        let impossible_prompt =
-            replay_counter_announcement(&no_assignment, &impossible_root, P0).unwrap();
-        assert!(matches!(
-            impossible_prompt.waiting_for,
-            WaitingFor::ChooseXValue { min: 0, max: 0, .. }
-        ));
-        let only = candidate_actions(&impossible_prompt)
+        // CR 601.2c: one mana pays for X = 0 alone, and no spell has mana value 0. The engine
+        // takes the cast back, so scoring leaves it out.
+        let impossible = candidate_actions(&no_assignment)
             .into_iter()
-            .find(|candidate| matches!(candidate.action, GameAction::ChooseX { value: 0 }))
+            .find(|candidate| {
+                matches!(candidate.action, GameAction::CastSpell { object_id, .. } if object_id == blast)
+            })
             .unwrap();
+        assert!(replay_counter_announcement(&no_assignment, &impossible, P0).is_none());
+        let config = create_config(AiDifficulty::VeryHard, Platform::Wasm);
         assert!(
-            replay_counter_announcement(&impossible_prompt, &only, P0).is_none(),
-            "zero legal completions must not become an empty-all strategic proof"
+            !crate::search::score_candidates(&no_assignment, P0, &config)
+                .iter()
+                .any(|(action, _)| *action == impossible.action)
         );
         let mut affordable = state;
         affordable.players[P0.0 as usize]
@@ -9419,12 +9410,11 @@ mod tests {
             );
             let one = candidate_actions(&next)
                 .into_iter()
-                .find(|candidate| candidate.action == GameAction::ChooseX { value: 1 })
-                .unwrap();
+                .find(|candidate| candidate.action == GameAction::ChooseX { value: 1 });
             assert_eq!(
-                replay_counter_announcement(&next, &one, P0).is_some(),
+                one.is_some_and(|one| replay_counter_announcement(&next, &one, P0).is_some()),
                 payable_one,
-                "discard eligibility is validated by the reducer, not inferred from the max X"
+                "X = 1 is offered only with a card to discard for it"
             );
             if let Some(discard_one) = discard_one {
                 assert_counter_response_in_pools(&next, GameAction::ChooseX { value: 1 }, true);

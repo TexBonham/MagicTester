@@ -3580,6 +3580,8 @@ export type WaitingFor =
         max: number;
         pending_cast: PendingCast;
         x_cost_previews?: [number, ManaCost][];
+        /** Values between min and max that can't be announced: no legal target for them. */
+        refused?: number[];
       };
     }
   | { type: "PayAmountChoice"; data: { player: PlayerId; resource: PayableResource; min: number; max: number; accumulated?: number; source_id: ObjectId; pending_mana_ability?: unknown } }

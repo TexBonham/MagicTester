@@ -391,8 +391,11 @@ fn rolling_thunder_odd_x_is_castable_under_void_winnower() {
         let err = runner
             .act(GameAction::ChooseX { value: even_x })
             .expect_err("an X that makes Rolling Thunder's mana value even must be refused");
+        // X = 0 isn't offered (the least X is 1), X = 2 lies between two that are.
+        let refusal = format!("{err:?}");
         assert!(
-            format!("{err:?}").contains("prevents you from casting"),
+            refusal.contains("prevents you from casting")
+                || refusal.contains("below the minimum legal value of 1"),
             "X={even_x} must be refused by the prohibition, not by payability: {err:?}"
         );
         assert_choose_x(&runner);
