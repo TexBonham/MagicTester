@@ -8683,7 +8683,16 @@ pub enum FilterProp {
     /// choice made earlier in the same resolving instruction sequence. Used by
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
-    HasSingleTarget,
+    /// CR 115.9a: how many times an object or player was chosen as a target of the spell or
+    /// ability on the stack: "with a single target" ([`Self::SINGLE_TARGET`], the reading of a
+    /// payload without fields), "with one or more targets" (at least 1).
+    #[serde(alias = "HasSingleTarget")]
+    TargetCount {
+        #[serde(default = "default_comparator_eq")]
+        comparator: Comparator,
+        #[serde(default = "default_one")]
+        count: u32,
+    },
     /// CR 700.2: Matches a spell/ability on the stack that is modal (its printed
     /// text offers two or more options in a bulleted list). Evaluated against the
     /// stack object's static printed modality (`obj.modal.is_some()`), a printed
@@ -9074,6 +9083,12 @@ impl FilterProp {
     pub const CHOSEN_COLOR: Self = Self::IsChosenColor {
         chosen_by: ChosenColorBy::Source,
     };
+    /// CR 115.9a: "with a single target".
+    pub const SINGLE_TARGET: Self = Self::TargetCount {
+        comparator: Comparator::EQ,
+        count: 1,
+    };
+
     pub const CHOSEN_CREATURE_TYPE: Self = Self::IsChosenCreatureType {
         chosen_by: ChosenCreatureTypeBy::Source,
     };
@@ -9174,7 +9189,7 @@ impl FilterProp {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -10481,7 +10496,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -10751,7 +10766,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11064,7 +11079,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11754,7 +11769,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -14592,7 +14607,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -33341,7 +33356,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -33594,7 +33609,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -33802,6 +33817,10 @@ fn is_default_quantity_one(quantity: &QuantityExpr) -> bool {
 
 fn default_duration_until_end_of_turn() -> Duration {
     Duration::UntilEndOfTurn
+}
+
+fn default_comparator_eq() -> Comparator {
+    Comparator::EQ
 }
 
 fn default_comparator_ge() -> Comparator {

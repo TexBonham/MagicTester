@@ -5122,12 +5122,13 @@ fn stack_ability_matches_filter(
                 return false;
             }
             tf.properties.iter().all(|property| match property {
-                // CR 115.9a / CR 115.9c: "with a single target" counts what was
+                // CR 115.9a / CR 115.9c: "with a single target" and "with one or
+                // more targets" count what was
                 // chosen as a target when the entry was put on the stack, as the
                 // requirement says, not what it holds (CR 115.10a). Shared with
-                // the spell arm (`single_target_count`).
-                FilterProp::HasSingleTarget => entry.ability().is_some_and(|ability| {
-                    super::filter::single_target_count(filter).is_some_and(|count| {
+                // the spell arm (`target_count_requirement`).
+                FilterProp::TargetCount { .. } => entry.ability().is_some_and(|ability| {
+                    super::filter::target_count_requirement(filter).is_some_and(|count| {
                         count.admits(&super::ability_utils::declared_targets_in_chain(ability))
                     })
                 }),
@@ -5479,14 +5480,14 @@ fn stack_spell_entry_matches_filter(
         return false;
     }
 
-    let single_target = super::filter::single_target_count(filter);
+    let target_count = super::filter::target_count_requirement(filter);
     let targets = entry
         .ability()
         .map(super::ability_utils::declared_targets_in_chain)
         .unwrap_or_default();
 
-    // CR 115.9a / CR 115.9c: a single target, counted as the requirement says.
-    if single_target.is_some_and(|count| !count.admits(&targets)) {
+    // CR 115.9a / CR 115.9c: as many targets as required, counted as the requirement says.
+    if target_count.is_some_and(|count| !count.admits(&targets)) {
         return false;
     }
 

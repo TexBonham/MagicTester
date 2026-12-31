@@ -68760,7 +68760,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     // spell mentioned earlier in the same sequence; a triggered one keeps the
     // event-source binding.
     target = crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
-    // Add HasSingleTarget property if "with a single target" was specified
+    // Add TargetCount property if "with a single target" was specified
     if has_single_target {
         target = add_single_target_constraint(target);
     }
@@ -68772,12 +68772,12 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     })
 }
 
-/// Add a `HasSingleTarget` property to a stack-entry filter.
+/// Add a `TargetCount` property to a stack-entry filter.
 /// CR 115.7: "with a single target" constrains which stack entries can be retargeted.
 fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut tf) => {
-            tf.properties.push(FilterProp::HasSingleTarget);
+            tf.properties.push(FilterProp::SINGLE_TARGET);
             TargetFilter::Typed(tf)
         }
         TargetFilter::Or { filters } => TargetFilter::Or {
@@ -68791,7 +68791,7 @@ fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
             filters: vec![
                 other,
                 TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasSingleTarget],
+                    properties: vec![FilterProp::SINGLE_TARGET],
                     ..TypedFilter::default()
                 }),
             ],
@@ -70177,7 +70177,7 @@ mod change_targets_stack_object_tests {
             "change the target of target activated ability with a single target",
         );
         let TargetFilter::And { filters } = &filter else {
-            panic!("expected And[StackAbility, Typed HasSingleTarget], got {filter:?}");
+            panic!("expected And[StackAbility, Typed TargetCount], got {filter:?}");
         };
         assert_eq!(filters.len(), 2, "both legs must survive: {filter:?}");
         assert_eq!(
@@ -70194,11 +70194,11 @@ mod change_targets_stack_object_tests {
         // not passing merely because the whole branch changed shape.
         let TargetFilter::Typed(tf) = &filters[1] else {
             panic!(
-                "second leg must be the HasSingleTarget Typed leg, got {:?}",
+                "second leg must be the TargetCount Typed leg, got {:?}",
                 filters[1]
             );
         };
-        assert_eq!(tf.properties, vec![FilterProp::HasSingleTarget]);
+        assert_eq!(tf.properties, vec![FilterProp::SINGLE_TARGET]);
     }
 
     /// CR 608.2c + CR 608.2k + CR 115.7: a bare "that spell" retarget binds through

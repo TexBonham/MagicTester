@@ -1417,7 +1417,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -17718,7 +17718,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsChosenColor { .. }
                 | FilterProp::IsChosenCardType
                 | FilterProp::MatchesLastChosenCardPredicate
-                | FilterProp::HasSingleTarget
+                | FilterProp::TargetCount { .. }
                 | FilterProp::Modal
                 | FilterProp::PrepareSpell
                 | FilterProp::NotColor { .. }
@@ -45857,7 +45857,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }

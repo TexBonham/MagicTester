@@ -6313,7 +6313,7 @@ fn filter_prop_reads_player_state(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -12281,7 +12281,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }

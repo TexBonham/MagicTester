@@ -26682,7 +26682,7 @@ fn migrate_legacy_change_a_target_effect(effect: &mut serde_json::Value) {
             serde_json::Value::Object(object) => {
                 matches!(
                     object.get("type").and_then(serde_json::Value::as_str),
-                    Some("HasSingleTarget" | "TargetsOnly")
+                    Some("HasSingleTarget" | "TargetCount" | "TargetsOnly")
                 ) || object.values().any(restricts_targets)
             }
             _ => false,

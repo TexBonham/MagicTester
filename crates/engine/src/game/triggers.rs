@@ -122,6 +122,8 @@ pub struct PendingTrigger {
     /// of subjects in the firing event batch that satisfied the filter; for an
     /// unfiltered firing of discard reports, the number of cards discarded in
     /// that occurrence (CR 701.9a, one instruction's discards — CR 608.2c).
+    /// For "whenever you cast a spell with one or more targets", the number of
+    /// those targets (`trigger_matchers::count_targets_of_cast_spell`).
     /// When `Some`, it overrides the scalar event amount for "that many".
     /// Flows from `collect_matching_triggers` →
     /// `push_pending_trigger_to_stack_with_event_batch` →
@@ -5320,7 +5322,12 @@ fn collect_matching_triggers_inner(
                         &trigger_events,
                     )
                 } else {
-                    None
+                    super::trigger_matchers::count_targets_of_cast_spell(
+                        state,
+                        trig_def,
+                        &trigger_event,
+                        &match_context,
+                    )
                 };
                 let mut pending_ability = ability.clone();
                 pending_ability.context.triggering_spell_target =
@@ -20660,7 +20667,7 @@ fn latched_property_kind(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -23352,7 +23359,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 115.9c: a permissive per-object predicate that reads no binding at
         // all — its reader is a bare `true`, and the real check runs against the
         // stack entry's own targets.
-        FilterProp::HasSingleTarget
+        FilterProp::TargetCount { .. }
         // CR 613.1 + CR 607.2d: choices PERSISTED on the source or on a player,
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
@@ -41879,7 +41886,7 @@ pub mod tests {
             },
             FilterProp::SameName,
             FilterProp::CHOSEN_CREATURE_TYPE,
-            FilterProp::HasSingleTarget,
+            FilterProp::SINGLE_TARGET,
             FilterProp::OtherThanTriggerObject,
             FilterProp::InZone {
                 zone: Zone::Graveyard,

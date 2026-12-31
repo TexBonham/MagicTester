@@ -32452,31 +32452,40 @@ mod tests {
         );
         assert!(
             filter_contains_filter_prop(&target, &|property| {
-                matches!(property, FilterProp::HasSingleTarget)
+                matches!(property, FilterProp::TargetCount { .. })
             }),
-            "the HasSingleTarget property must survive: {target:?}"
+            "the TargetCount property must survive: {target:?}"
         );
     }
 
-    /// The exact Wyll's Reversal clause has an unsupported trailing target
-    /// cardinality rider. It must not be claimed by the all-consuming stack
-    /// target arm; the positive `Some` guard proves the ordinary choose path
-    /// still reaches a real AST instead of failing before the boundary check.
+    /// CR 115.9a: Wyll's Reversal takes a spell or an ability, each with a target.
     #[test]
-    fn choose_target_stack_grammar_respects_wyll_reversal_boundary() {
+    fn choose_target_with_one_or_more_targets_counts_them_on_both_kinds() {
         let text = "Choose target spell or ability with one or more targets.";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default())
             .expect("Wyll's Reversal target clause must reach a choose AST");
-        assert!(
-            !matches!(
-                result,
-                ChooseImperativeAst::TargetOnly {
-                    target: TargetFilter::Or { .. }
-                }
-            ),
-            "the unsupported Wyll's Reversal rider must not be swallowed as a complete Or target"
-        );
+        let ChooseImperativeAst::TargetOnly {
+            target: TargetFilter::Or { filters },
+        } = result
+        else {
+            panic!("a spell or an ability, got {result:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in &filters {
+            assert!(
+                filter_contains_filter_prop(leg, &|property| {
+                    matches!(
+                        property,
+                        FilterProp::TargetCount {
+                            comparator: crate::types::ability::Comparator::GE,
+                            count: 1
+                        }
+                    )
+                }),
+                "at least one target: {leg:?}"
+            );
+        }
 
         let ordinary = "Choose target creature.";
         let ordinary_lower = ordinary.to_lowercase();

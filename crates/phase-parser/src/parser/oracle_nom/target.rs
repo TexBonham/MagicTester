@@ -1023,8 +1023,9 @@ pub fn parse_the_player_recipient(input: &str) -> OracleResult<'_, TargetFilter>
 /// the cases bare `parse_target` cannot — an "activated/triggered ability"
 /// disjunct. It returns a nom `Err` otherwise so callers fall back cleanly.
 ///
-/// A trailing controller phrase ("an opponent controls") and/or "that targets
-/// [only] …" clause is consumed and conjoined onto every leg.
+/// A trailing controller phrase ("an opponent controls"), "with one or more
+/// targets" and/or "that targets [only] …" clause is consumed and conjoined onto
+/// every leg.
 pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, mut legs) = parse_stack_object_legs(input)?;
     let (rest, controller) = opt(preceded(tag(" "), parse_controller_suffix)).parse(rest)?;
@@ -1037,11 +1038,13 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
         }
         _ => rest,
     };
-    let (rest, properties) =
+    let (rest, target_count) = opt(preceded(tag(" "), parse_target_count_property)).parse(rest)?;
+    let (rest, mut properties) =
         match crate::parser::oracle_target::parse_that_clause_suffix(rest, None) {
             Some((properties, consumed)) => (&rest[consumed..], properties),
             None => (rest, Vec::new()),
         };
+    properties.extend(target_count);
     if controller.is_some() || !properties.is_empty() {
         // CR 115.1 + CR 115.9b + CR 113.8 / CR 405.4: a trailing controller phrase and/or
         // "that targets …" clause restricts every leg; each leg stays a top-level
@@ -1063,6 +1066,22 @@ pub fn parse_stack_object_target(input: &str) -> OracleResult<'_, TargetFilter> 
         Err(filters) => TargetFilter::Or { filters },
     };
     Ok((rest, filter))
+}
+
+/// CR 115.9a: how many targets a spell or ability has: "with a single target" (Spinerock Tyrant),
+/// "with one or more targets" (Wyll's Reversal, Voracious Bibliophile).
+pub(crate) fn parse_target_count_property(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        value(FilterProp::SINGLE_TARGET, tag("with a single target")),
+        value(
+            FilterProp::TargetCount {
+                comparator: Comparator::GE,
+                count: 1,
+            },
+            tag("with one or more targets"),
+        ),
+    ))
+    .parse(input)
 }
 
 /// CR 113.7a: " from a[n] [quality] source" behind an ability phrase: what the object whose

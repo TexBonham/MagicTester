@@ -29807,7 +29807,7 @@ fn pin_resolution_exile_batch(ability: &mut ResolvedAbility, batch: &[ObjectInca
     }
 }
 
-fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
+pub(crate) fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
     let mut consumes = false;
     effect.for_each_quantity_expr(&mut |quantity| {
         consumes |= quantity_expr_references_event_context_amount(quantity);

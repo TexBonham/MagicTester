@@ -7323,7 +7323,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -13681,7 +13681,7 @@ pub(crate) fn parse_that_is_subtype_suffix(text: &str) -> Option<(TypeFilter, us
 /// Handles:
 /// - "~" / "it" → `TargetsOnly { SelfRef }`
 /// - "you" → `TargetsOnly { Typed { controller: You } }` (matches the player)
-/// - "a single [type phrase]" → `TargetsOnly { filter }` + `HasSingleTarget`
+/// - "a single [type phrase]" → `TargetsOnly { filter }` + `TargetCount`
 /// - "a/an [type phrase]" → `TargetsOnly { filter }`
 fn parse_targets_only_constraint(
     text: &str,
@@ -13712,7 +13712,7 @@ fn parse_targets_only_constraint(
         return Some((props, prefix_len + 3));
     }
 
-    // "a single [type phrase or player]" — TargetsOnly + HasSingleTarget
+    // "a single [type phrase or player]" — TargetsOnly + TargetCount
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("a single ").parse(text) {
         let single_len = "a single ".len();
         let (inner_filter, consumed) = parse_targets_only_type_or_player(rest);
@@ -13720,7 +13720,7 @@ fn parse_targets_only_constraint(
             FilterProp::TargetsOnly {
                 filter: Box::new(inner_filter),
             },
-            FilterProp::HasSingleTarget,
+            FilterProp::SINGLE_TARGET,
         ];
         return Some((props, prefix_len + single_len + consumed));
     }
@@ -28641,10 +28641,10 @@ mod tests {
         let result =
             parse_that_clause_suffix(" that targets only a single creature you control,", None);
         let (props, consumed) = result.expect("should parse");
-        // Should produce TargetsOnly + HasSingleTarget
+        // Should produce TargetsOnly + TargetCount
         assert_eq!(props.len(), 2);
         assert!(matches!(&props[0], FilterProp::TargetsOnly { .. }));
-        assert!(matches!(&props[1], FilterProp::HasSingleTarget));
+        assert!(matches!(&props[1], FilterProp::TargetCount { .. }));
         if let FilterProp::TargetsOnly { filter } = &props[0] {
             if let TargetFilter::Typed(tf) = &**filter {
                 assert!(tf.type_filters.contains(&TypeFilter::Creature));
@@ -28666,7 +28666,7 @@ mod tests {
         let (props, _consumed) = result.expect("should parse");
         assert_eq!(props.len(), 2);
         assert!(matches!(&props[0], FilterProp::TargetsOnly { .. }));
-        assert!(matches!(&props[1], FilterProp::HasSingleTarget));
+        assert!(matches!(&props[1], FilterProp::TargetCount { .. }));
         if let FilterProp::TargetsOnly { filter } = &props[0] {
             assert!(
                 matches!(&**filter, TargetFilter::Or { .. }),

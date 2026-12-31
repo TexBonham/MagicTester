@@ -1218,11 +1218,11 @@ mod tests {
         });
 
         // Bolt Bend on top of the stack, targeting the Aura spell, with its real
-        // filter: (StackSpell & HasSingleTarget) | (StackAbility & HasSingleTarget).
+        // filter: (StackSpell & TargetCount) | (StackAbility & TargetCount).
         let single = TargetFilter::Typed(TypedFilter {
             type_filters: vec![],
             controller: None,
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::SINGLE_TARGET],
         });
         let bb_filter = TargetFilter::Or {
             filters: vec![

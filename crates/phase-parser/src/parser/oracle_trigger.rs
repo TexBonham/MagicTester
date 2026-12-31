@@ -70,7 +70,8 @@ use super::oracle_nom::target::parse_type_phrase as parse_type_phrase_nom;
 use super::oracle_nom::target::CostChannel;
 use super::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use super::oracle_nom::target::{
-    parse_chosen_object_reference, parse_self_reference, parse_type_filter_word,
+    parse_chosen_object_reference, parse_self_reference, parse_target_count_property,
+    parse_type_filter_word,
 };
 use super::oracle_nom::target::{
     parse_owner_hand_possessive, split_counted_return_to_hand_object, CountedReturnObject,
@@ -26329,17 +26330,16 @@ fn restrict_to_cast_noun(phrase: &str, filter: TargetFilter) -> Option<TargetFil
 /// CR 115.9a + CR 115.9c: whether the sides of an "or" in `filter` count targets
 /// differently ("an Equipment spell or a spell with a single target").
 ///
-/// The engine's `single_target_count` finds one count in a filter and applies it to
+/// The engine's `target_count_requirement` finds one count in a filter and applies it to
 /// all of it, so it can't answer such a filter.
 fn target_count_differs_across_or(filter: &TargetFilter) -> bool {
     let count = |side: &TargetFilter| {
-        filter_contains_filter_prop(side, &|prop| matches!(prop, FilterProp::HasSingleTarget)).then(
-            || {
+        filter_contains_filter_prop(side, &|prop| matches!(prop, FilterProp::TargetCount { .. }))
+            .then(|| {
                 filter_contains_filter_prop(side, &|prop| {
                     matches!(prop, FilterProp::TargetsOnly { .. })
                 })
-            },
-        )
+            })
     };
     match filter {
         TargetFilter::Or { filters } => {
@@ -26743,8 +26743,9 @@ fn x_in_cost_modifier(modifier: &str, slot: CostSlot) -> Option<TargetFilter> {
 /// which reads "a card exiled with ~" as a card on the battlefield.
 fn parse_source_linked_spell_property(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
-        // CR 115.9a: the number of times a target was chosen (Spinerock Tyrant).
-        value(FilterProp::HasSingleTarget, tag("with a single target")),
+        // CR 115.9a: the number of times a target was chosen (Spinerock Tyrant,
+        // Voracious Bibliophile).
+        parse_target_count_property,
         // CR 202.3 + CR 208.1 + CR 607.2d: any of the three equals the number
         // chosen for the source (Talion, the Kindly Lord).
         map(
