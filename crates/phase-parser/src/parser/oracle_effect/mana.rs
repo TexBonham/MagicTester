@@ -5332,7 +5332,7 @@ mod tests {
                 &*ability.effect,
                 Effect::Scry {
                     count: QuantityExpr::Ref {
-                        qty: QuantityRef::CommanderCastFromCommandZoneCount
+                        qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None }
                     },
                     ..
                 }
