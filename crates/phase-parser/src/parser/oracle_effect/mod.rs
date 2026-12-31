@@ -11738,7 +11738,11 @@ fn try_parse_no_max_hand_size_effect(tp: TextPair<'_>) -> Option<Effect> {
         return None;
     }
 
+    // CR 402.2 + CR 109.5: "you" is the player the effect belongs to, nobody else.
     let mut statics = vec![StaticDefinition::new(StaticMode::NoMaximumHandSize)
+        .affected(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ))
         .description("You have no maximum hand size.".to_string())];
     // CR 611.2 + CR 402.2: the engine carries this effect on an emblem object; like every
     // emblem static it functions from the command zone (CR 114.4).
