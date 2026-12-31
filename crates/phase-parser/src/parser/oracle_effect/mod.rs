@@ -30192,17 +30192,29 @@ fn parse_target_sweep_population(sub_text: &str, ctx: &ParseContext) -> Option<T
     // "each <bare> that player or that <type>'s controller controls[.]". The
     // middle term is ONE type word ("planeswalker"): a nested disjunction or
     // anaphor in it leaves text before "'s controller", so the closing tag
-    // fails and the grammar declines.
+    // fails and the grammar declines. A target that can only be a player is
+    // named alone: "each <bare> that player controls", "each <bare> they control"
+    // (Chandra's Flame Wave, The Great Work).
     let tail_lower = sub_text.trim().to_lowercase();
-    let (_, bare) = all_consuming(|input| {
-        let (input, _) = tag("each ").parse(input)?;
-        let (input, bare) = take_until(" that player or that ").parse(input)?;
-        let (input, _) = tag(" that player or that ").parse(input)?;
-        let (input, _) = crate::parser::oracle_nom::target::parse_type_filter_word(input)?;
-        let (input, _) = tag("'s controller controls").parse(input)?;
-        let (input, _) = opt(tag(".")).parse(input)?;
-        Ok((input, bare))
-    })
+    let (_, bare) = all_consuming(delimited(
+        tag::<_, _, OracleError<'_>>("each "),
+        alt((
+            terminated(
+                take_until(" that player or that "),
+                (
+                    tag(" that player or that "),
+                    crate::parser::oracle_nom::target::parse_type_filter_word,
+                    tag("'s controller controls"),
+                ),
+            ),
+            terminated(
+                take_until(" that player controls"),
+                tag(" that player controls"),
+            ),
+            terminated(take_until(" they control"), tag(" they control")),
+        )),
+        opt(tag(".")),
+    ))
     .parse(tail_lower.as_str())
     .ok()?;
     let bare = bare.trim();
