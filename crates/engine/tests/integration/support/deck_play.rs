@@ -260,6 +260,10 @@ impl Answers {
                 offered = cards.to_vec();
                 self.cards(&offered, *count)
             }
+            WaitingFor::DiscardChoice { cards, count, .. } => {
+                offered = cards.to_vec();
+                self.cards(&offered, *count)
+            }
             WaitingFor::PayCost { choices, count, .. } => {
                 offered = choices.to_vec();
                 self.cards(&offered, *count)

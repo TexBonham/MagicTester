@@ -32720,7 +32720,17 @@ fn target_filter_has_explicit_object_constraints(target: &TargetFilter) -> bool 
 /// delayed trigger fires (CR 603.7c) — DEFERRED(phase 7); until then the
 /// honest outcome is refusal, not an over-broad resolution.
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
-    scan_contains_phrase(text_lower, "this way")
+    // `replace_target_with_parent` leaves the set of a counter instruction alone ("double the
+    // number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way").
+    let is_kept = matches!(
+        effect,
+        Effect::MultiplyCounter {
+            target: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        }
+    );
+    !is_kept
+        && scan_contains_phrase(text_lower, "this way")
         && effect
             .target_filter()
             .is_some_and(TargetFilter::references_tracked_set)
@@ -33353,7 +33363,12 @@ fn replace_target_with_parent(effect: &mut Effect) {
             ..
         }
         | Effect::MultiplyCounter { target, .. }
-            if !matches!(target, TargetFilter::LastCreated) =>
+            // "each creature that had a +1/+1 counter put on it this way" (Fangs of Kalonia)
+            // names its own set; its "it" is no reference to the target.
+            if !matches!(
+                target,
+                TargetFilter::LastCreated | TargetFilter::TrackedSetFiltered { .. }
+            ) =>
         {
             *target = TargetFilter::ParentTarget;
         }

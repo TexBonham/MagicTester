@@ -27,6 +27,12 @@
 //!   dropped — `ChangeZoneAll` does not carry them and the overload corpus
 //!   exiles to a hidden zone where they have no semantics.)
 //!
+//! - `GenericEffect` with statics for the chosen object → the same statics for the population
+//!   (Eldritch Immunity, Scale Up, Mizzium Skin; also as a rider of a pump: Teleportal)
+//! - `PutCounter { target }` → `PutCounterAll { target }` (Fangs of Kalonia)
+//! - `Discard` by a target player → by each player (Mind Rake)
+//! - `TargetOnly` + a copy of the target → a copy of each (March of Progress)
+//!
 //! Effects with no all-matching counterpart (e.g. `Counter` — Counterflux)
 //! are preserved unchanged; the overloaded cast simply has no useful effect
 //! for those. CR 702.96a's clarification that the transformation applies
@@ -34,85 +40,131 @@
 
 #[cfg(test)]
 use crate::types::ability::TapStateChange;
-use crate::types::ability::{AbilityDefinition, Effect, EffectScope, TargetFilter};
-use crate::types::statics::StaticMode;
+use crate::types::ability::{AbilityDefinition, Effect, EffectScope, PlayerFilter, TargetFilter};
 
 /// Transform an ability definition tree in place: rewrite every target-bearing
 /// effect into its all-matching counterpart and recurse into `sub_ability`,
 /// `else_ability`, and `mode_abilities`.
 pub fn transform_ability_def(def: &mut AbilityDefinition) {
-    // CR 702.96b + CR 611.2c: capture the pump's population BEFORE promotion
-    // so an inherited evasion rider can be re-homed onto it below.
-    let pump_population = match def.effect.as_ref() {
-        Effect::Pump { target, .. } => Some(target.clone()),
-        _ => None,
-    };
-    transform_effect_in_place(def.effect.as_mut());
-    if let (Some(population), Some(sub)) = (pump_population, def.sub_ability.as_mut()) {
-        carry_overload_population_to_inherited_restriction(&population, sub);
+    transform_node(def, None);
+}
+
+/// `population` is what an earlier "target ..." of the same spell stands for now: "each ...".
+fn transform_node(def: &mut AbilityDefinition, population: Option<&TargetFilter>) {
+    copy_each_chosen_object(def);
+    // CR 702.96b + CR 611.2c: what the head's "target" named is captured BEFORE the promotion, so
+    // that the riders below ("and can't be blocked this turn") reach the same objects.
+    let declared = declared_population(&def.effect);
+    let population = declared.as_ref().or(population);
+    if let Some(population) = population {
+        broadcast_grant(&mut def.effect, population);
     }
+    if discards_from_target_player(&def.effect) {
+        each_player_discards(def);
+    }
+    transform_effect_in_place(def.effect.as_mut());
     if let Some(sub) = def.sub_ability.as_mut() {
-        transform_ability_def(sub);
+        transform_node(sub, population);
     }
     if let Some(els) = def.else_ability.as_mut() {
-        transform_ability_def(els);
+        transform_node(els, population);
     }
     for mode in def.mode_abilities.iter_mut() {
-        transform_ability_def(mode);
+        transform_node(mode, None);
     }
 }
 
-/// CR 702.96b + CR 702.96c + CR 611.2c: re-home a pump-compound
-/// inherited-restriction rider onto the overload population.
-///
-/// Teleportal — "Target creature you control gets +1/+0 until end of turn
-/// and can't be blocked this turn" — parses (like Distortion Strike) as a
-/// `Pump` head with an evasion sub whose statics carry
-/// `affected: ParentTarget` and whose `target` inherits the head's declared
-/// slot. Overload promotes the head to `PumpAll` but the spell has no
-/// targets (CR 702.96b), so the rider's anaphor binds nothing and the
-/// runtime installs nothing. The overload text change ("target" → "each")
-/// gives the rider the pump's own population instead, so each re-homed
-/// static carries the pump's broadcast filter with no target slot.
-///
-/// Scoped to the restriction-rider shape only: a bare `CantBeBlocked`
-/// static with `affected: ParentTarget`, under a `Pump` whose target is a
-/// broadcast `Typed` filter (the whole printed overload pump corpus:
-/// Teleportal, Dynacharge, Stirring Address, Mizzium Skin, Downsize,
-/// Chemister's Trick). Keyword-grant riders (Mizzium Skin's hexproof) and
-/// force-attack riders (Chemister's Trick's "attacks this turn if able")
-/// route through different remainder builders and install paths, so they
-/// keep today's behavior; treating them is a separate behavior change with
-/// its own analysis, not part of this seam. A non-`Typed` pump target has
-/// no broadcast population to give and likewise keeps today's behavior.
-fn carry_overload_population_to_inherited_restriction(
-    population: &TargetFilter,
-    sub: &mut AbilityDefinition,
-) {
-    if !matches!(population, TargetFilter::Typed(_)) {
-        return;
-    }
-    if let Effect::GenericEffect {
+/// The objects that an effect's own "target ..." describes.
+fn declared_population(effect: &Effect) -> Option<TargetFilter> {
+    let target = match effect {
+        Effect::Pump { target, .. }
+        | Effect::GenericEffect {
+            target: Some(target),
+            ..
+        }
+        | Effect::PutCounter { target, .. } => target,
+        _ => return None,
+    };
+    target.names_enumerable_population().then(|| target.clone())
+}
+
+/// CR 702.96b + CR 702.96c + CR 611.2c: "target creature you control gains protection from each
+/// color" (Eldritch Immunity) is held as statics for the chosen object (`ParentTarget`) with a
+/// target slot beside them; the same shape follows a pump as its rider ("and can't be blocked
+/// this turn", Teleportal; "and attacks this turn if able", Chemister's Trick). With "each" in
+/// place of "target" the statics name the population itself, and the slot is gone: the spell
+/// has no targets, so it reaches creatures that couldn't be targeted.
+fn broadcast_grant(effect: &mut Effect, population: &TargetFilter) {
+    let Effect::GenericEffect {
         static_abilities,
         target,
         ..
-    } = sub.effect.as_mut()
-    {
-        let mut carried = false;
-        for static_def in static_abilities.iter_mut() {
-            if static_def.affected == Some(TargetFilter::ParentTarget)
-                && matches!(static_def.mode, StaticMode::CantBeBlocked)
-            {
-                static_def.affected = Some(population.clone());
-                carried = true;
-            }
-        }
-        if carried {
-            // CR 702.96b: the overloaded spell has no targets; the rider
-            // keeps no inherited slot once it carries its own population.
-            *target = None;
+    } = effect
+    else {
+        return;
+    };
+    let mut carried = false;
+    for definition in static_abilities.iter_mut() {
+        if definition.affected == Some(TargetFilter::ParentTarget) {
+            definition.affected = Some(population.clone());
+            carried = true;
         }
     }
+    if carried {
+        *target = None;
+    }
+}
+
+/// "Target player discards two cards" (Mind Rake).
+fn discards_from_target_player(effect: &Effect) -> bool {
+    matches!(effect, Effect::Discard { target, .. } if target.denotes_player_target())
+}
+
+/// CR 702.96b: "each player discards two cards", as the printed sentence is held.
+fn each_player_discards(def: &mut AbilityDefinition) {
+    if let Effect::Discard { target, .. } = def.effect.as_mut() {
+        *target = TargetFilter::Controller;
+        def.player_scope = Some(PlayerFilter::All);
+        def.declares_chosen_group = None;
+    }
+}
+
+/// CR 702.96b: "Choose each artifact creature you control. For each creature chosen this way,
+/// create a token that's a copy of it" (March of Progress) makes one copy of each of them, as
+/// "for each token you control, create a token that's a copy of that permanent" does.
+fn copy_each_chosen_object(def: &mut AbilityDefinition) {
+    let Effect::TargetOnly { target: chosen } = def.effect.as_ref() else {
+        return;
+    };
+    let chosen = chosen.clone();
+    let copies_the_target = def.sub_ability.as_deref().is_some_and(|sub| {
+        matches!(
+            sub.effect.as_ref(),
+            Effect::CopyTokenOf {
+                target: TargetFilter::ParentTarget,
+                source_filter: None,
+                ..
+            }
+        )
+    });
+    if !copies_the_target || !chosen.names_enumerable_population() {
+        return;
+    }
+    let Some(mut copy) = def.sub_ability.take() else {
+        return;
+    };
+    if let Effect::CopyTokenOf {
+        target,
+        source_filter,
+        ..
+    } = copy.effect.as_mut()
+    {
+        *target = TargetFilter::None;
+        *source_filter = Some(chosen);
+    }
+    copy.repeat_for = None;
+    copy.sub_link = def.sub_link;
+    *def = *copy;
 }
 
 /// CR 115.10a: Whether a `ChangeZone` filter stands for a printed "target" (and
@@ -248,6 +300,17 @@ fn transform_effect_in_place(effect: &mut Effect) {
             library_shuffle,
             random_order: false,
             host_restriction: None,
+        },
+        // CR 702.96b + CR 122.1: "put a +1/+1 counter on each creature you control" (Fangs of
+        // Kalonia). What follows reads the creatures that got one ("this way").
+        Effect::PutCounter {
+            counter_type,
+            count,
+            target,
+        } if target.names_enumerable_population() => Effect::PutCounterAll {
+            counter_type,
+            count,
+            target,
         },
         // Effects without an all-matching counterpart (e.g. `Counter` for
         // Counterflux) are preserved as-is. No overload corpus card has a
@@ -715,24 +778,10 @@ mod tests {
         assert!(saw_evasion, "the CantBeBlocked grant must survive");
     }
 
-    /// CR 702.96b + CR 702.96c: the printed non-restriction rider path for
-    /// Chemister's Trick — verbatim Oracle text (Scryfall): "Target
-    /// creature you don't control gets -2/-0 until end of turn and attacks
-    /// this turn if able." It exports as a `Pump` head with a `MustAttack`
-    /// force-attack sub whose statics carry `affected: ParentTarget` and
-    /// whose `target` inherits the head's declared slot — the exact
-    /// Pump-plus-inherited-rider shape that ENTERS the overload carry
-    /// guard — but the carry rewrites only the bare-`CantBeBlocked`
-    /// restriction rider, so this rider keeps its inherited binding
-    /// untouched. (Mizzium Skin's hexproof grant is NOT this shape: it
-    /// exports as one `GenericEffect` with AddToughness + AddKeyword and
-    /// never reaches the Pump-child guard, so a hand-built Pump→Hexproof
-    /// fixture would prove nothing about the guard.)
-    /// REVERT-FAIL: broadening the carry to rewrite this rider (e.g.
-    /// dropping the `CantBeBlocked`-only gate) flips `affected`/`target`
-    /// off `ParentTarget` and fails the untouched assertions below.
+    /// CR 702.96b: Chemister's Trick's rider ("and attacks this turn if able") is about the same
+    /// creatures as the head: with "each" both reach the whole population.
     #[test]
-    fn non_restriction_rider_not_rehomed() {
+    fn force_attack_rider_reaches_the_population() {
         use crate::types::statics::StaticMode;
         let parsed = crate::parser::oracle::parse_oracle_text(
             "Target creature you don't control gets -2/-0 until end of turn and attacks this turn if able.\nOverload {3}{U}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
@@ -743,9 +792,7 @@ mod tests {
         );
         assert_eq!(parsed.abilities.len(), 1, "one spell ability");
         let mut def = parsed.abilities.into_iter().next().unwrap();
-        // Guard-entry shape: a Pump head with an inherited non-evasion
-        // rider. Without this shape the untouched assertions below would
-        // pass vacuously (a rider the guard never sees).
+        // The shape of the parse: a Pump head with an inherited rider.
         assert!(
             matches!(*def.effect, Effect::Pump { .. }),
             "head must be Pump, got {:?}",
@@ -779,7 +826,7 @@ mod tests {
                     !static_abilities
                         .iter()
                         .any(|sd| matches!(sd.mode, StaticMode::CantBeBlocked)),
-                    "no evasion grant: this is the non-restriction leg"
+                    "no evasion grant beside it"
                 );
             }
             other => panic!("rider must be a GenericEffect, got {other:?}"),
@@ -798,11 +845,7 @@ mod tests {
         else {
             panic!("rider shape changed");
         };
-        assert_eq!(
-            *target,
-            Some(TargetFilter::ParentTarget),
-            "the carry must not rewrite the force-attack slot, got {target:?}"
-        );
+        assert_eq!(*target, None, "nothing is targeted any more");
         assert_eq!(
             static_abilities.len(),
             1,
@@ -813,12 +856,13 @@ mod tests {
             "the grant stays MustAttack, got {:?}",
             static_abilities[0].mode
         );
-        assert_eq!(
-            static_abilities[0].affected,
-            Some(TargetFilter::ParentTarget),
-            "the carry must not re-home the force-attack population, got {:?}",
-            static_abilities[0].affected
-        );
+        let Effect::PumpAll {
+            target: population, ..
+        } = def.effect.as_ref()
+        else {
+            unreachable!("checked above");
+        };
+        assert_eq!(static_abilities[0].affected.as_ref(), Some(population));
     }
 
     #[test]
