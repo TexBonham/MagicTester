@@ -3430,9 +3430,9 @@ pub fn parse_type_phrase_folding(text: &str) -> (TargetFilter, &str) {
 /// phrase uses. Declines (returns `None`, so the quality stays `CardType(raw)`
 /// and the coverage fence keeps flagging it) when:
 /// - the matcher already honours the text (a core-type word or a subtype);
-/// - the quality is spell-scoped ("instant spells"): folding drops the word, so
-///   it would otherwise match every permanent of that type (needs a spell
-///   scope, which a source's type line does not carry);
+/// - the quality is spell-scoped ("instant spells") and its other words don't
+///   type: folding drops the word "spells", so what types becomes the quality of
+///   a `ProtectionTarget::Spells`;
 /// - the reader leaves text over, or yields an empty or `Card`-headed filter;
 /// - the lowered filter reads the source's type line through a subtype (positive
 ///   or negated), or a supertype compounded with a type, in a way a hidden-zone
@@ -3440,8 +3440,11 @@ pub fn parse_type_phrase_folding(text: &str) -> (TargetFilter, &str) {
 /// - `TypedFilter::protection_source_read` finds a part the protection check
 ///   cannot read from the source (an unknown or plural subtype, counters, ...).
 pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> {
-    if protection_card_type_is_satisfiable(raw) || names_spell_scope(raw) {
+    if protection_card_type_is_satisfiable(raw) {
         return None;
+    }
+    if names_spell_scope(raw) {
+        return lower_spell_quality(raw).map(ProtectionTarget::Spells);
     }
     // CR 205.4a: a bare supertype ("snow") has no noun for the grammar to head.
     if let Ok((rest, supertype)) = parse_supertype_word(raw) {
@@ -3466,6 +3469,23 @@ pub(crate) fn lower_protection_card_type(raw: &str) -> Option<ProtectionTarget> 
     }
     (typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
         .then_some(ProtectionTarget::Filter(TargetFilter::Typed(typed)))
+}
+
+/// CR 702.16a: "spells", "instant spells", "spells that are one or more colors" as
+/// the qualities that the spell must have. A spell is read on the stack, where its
+/// type line is known, so the hidden-zone fence of the permanent reading is not
+/// needed.
+fn lower_spell_quality(raw: &str) -> Option<TypedFilter> {
+    if raw == "spells" {
+        return Some(TypedFilter::default());
+    }
+    let (TargetFilter::Typed(typed), rest) = parse_type_phrase_folding(raw) else {
+        return None;
+    };
+    (rest.trim().is_empty()
+        && typed != TypedFilter::default()
+        && typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic)
+        .then_some(typed)
 }
 
 /// CR 400.7 + CR 608.2h: whether a lowered quality reads the protection source's
@@ -33037,17 +33057,10 @@ mod protection_quality_tests {
             // read state a protection check does not hold
             "modified creatures",
             "permanents with corruption counters on them",
-            // spell scope: folding drops the word "spells"
-            "instant spells",
-            "sorcery spells",
-            "spells",
-            "noncreature spells",
-            "spells that are one or more colors",
             // a landwalk swallowed into the quality
             "snow-covered plainswalk",
             // text left over / timing words
             "creatures your",
-            "permanents that were cast this turn",
         ] {
             assert_eq!(
                 routed(text),
@@ -33055,6 +33068,28 @@ mod protection_quality_tests {
                 "{text:?} must stay the raw CardType quality"
             );
         }
+    }
+
+    /// CR 702.16a: a quality of spells is the quality of a spell, not of everything
+    /// that has the type.
+    #[test]
+    fn spell_qualities_are_qualities_of_spells() {
+        assert_eq!(
+            routed("spells"),
+            ProtectionTarget::Spells(TypedFilter::default())
+        );
+        assert_eq!(
+            routed("instant spells"),
+            ProtectionTarget::Spells(TypedFilter::new(TypeFilter::Instant))
+        );
+        assert_eq!(
+            granted("sorcery spells"),
+            ProtectionTarget::Spells(TypedFilter::new(TypeFilter::Sorcery))
+        );
+        assert_eq!(
+            routed("permanents that were cast this turn"),
+            ProtectionTarget::PermanentsCastThisTurn
+        );
     }
 
     /// Every quality the typed lookup or the matcher already handles keeps its exact

@@ -564,6 +564,7 @@ function formatHexproofFrom(val: unknown): string | null {
   if (!val || typeof val !== "object") return null;
   const { type, data } = val as { type?: unknown; data?: unknown };
   if (type === "ChosenColor") return "from chosen color";
+  if (type === "Abilities") return "from activated and triggered abilities";
   if (typeof data !== "string" || !data.trim()) return null;
   if (type === "Color" || type === "CardType") return `from ${data.toLowerCase()}`;
   if (type === "Quality") return `from ${data}`;
@@ -576,6 +577,7 @@ function formatProtection(val: unknown): string {
     if (val === "ChosenColor") return "from chosen color";
     if (val === "ChosenPlayer") return "from chosen player";
     if (val === "RingBearers") return "from Ring-bearers";
+    if (val === "PermanentsCastThisTurn") return "from permanents that were cast this turn";
     return `from ${val.toLowerCase()}`;
   }
   if (val && typeof val === "object") {
@@ -587,6 +589,7 @@ function formatProtection(val: unknown): string {
     }
     if ("Quality" in obj) return `from ${obj.Quality}`;
     if ("Filter" in obj) return formatProtectionFilter(obj.Filter);
+    if ("Spells" in obj) return "from spells";
   }
   return "";
 }

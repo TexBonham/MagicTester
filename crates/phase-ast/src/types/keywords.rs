@@ -940,6 +940,10 @@ pub enum HexproofFilter {
     /// chosen color" — resolved at runtime from the source permanent's
     /// `chosen_attributes`. Parallels `ProtectionTarget::ChosenColor`.
     ChosenColor,
+    /// CR 702.11d: "hexproof from activated and triggered abilities" (Volatile
+    /// Stormdrake). The quality is what does the targeting, not a characteristic
+    /// of its source, so the targeting check answers it (`game::targeting`).
+    Abilities,
 }
 
 /// What a Protection keyword protects from (CR 702.16).
@@ -996,6 +1000,14 @@ pub enum ProtectionTarget {
     /// against game state when protection is checked, so it follows the
     /// designation as it moves (CR 701.54a).
     RingBearers,
+    /// CR 702.16a: "protection from [quality] spells" (Emrakul, the World Anew:
+    /// "from spells"; Devoted Caretaker: "from instant spells"). The source is a
+    /// spell with the filter's qualities, never a permanent or a card that has
+    /// them. The filter is held to `TypedFilter::protection_source_read`.
+    Spells(super::ability::TypedFilter),
+    /// CR 702.16a + CR 601.2i: "protection from permanents that were cast this
+    /// turn" (Emrakul, the World Anew), read from the permanent's cast record.
+    PermanentsCastThisTurn,
 }
 
 /// CR 702.16i: a set of colors that "protection from each [set]" expands over.
@@ -1079,6 +1091,11 @@ pub enum MatchedProtectionQuality {
     ChosenName(u64),
     /// CR 702.16a + CR 701.54b: "protection from Ring-bearers".
     RingBearers,
+    /// CR 702.16a: "protection from [quality] spells", with the fingerprint of
+    /// the quality.
+    Spells(u64),
+    /// CR 702.16a: "protection from permanents that were cast this turn".
+    PermanentsCastThisTurn,
 }
 
 impl MatchedProtectionQuality {
@@ -1143,11 +1160,13 @@ impl MatchedProtectionQuality {
             ),
             MatchedProtectionQuality::ChosenName(fingerprint) => (fingerprint, 9),
             MatchedProtectionQuality::RingBearers => (0, 10),
+            MatchedProtectionQuality::Spells(fingerprint) => (fingerprint, 11),
+            MatchedProtectionQuality::PermanentsCastThisTurn => (0, 12),
         }
     }
 
     /// CR 616.1 (Matt R10-F1): the virtual-candidate rid parts for this
-    /// quality — the variant discriminant (selects one of the eleven
+    /// quality — the variant discriminant (selects one of the
     /// `PROTECTION_REPLACEMENT_SOURCE_*` sentinels) plus the minor word
     /// (rides whole in the rid index). Shares the ordinal table with
     /// [`sort_words`](Self::sort_words) so the two can never disagree.
@@ -1224,6 +1243,8 @@ impl MatchedProtectionQuality {
             },
             9 => Some(MatchedProtectionQuality::ChosenName(minor)),
             10 if minor == 0 => Some(MatchedProtectionQuality::RingBearers),
+            11 => Some(MatchedProtectionQuality::Spells(minor)),
+            12 if minor == 0 => Some(MatchedProtectionQuality::PermanentsCastThisTurn),
             _ => None,
         }
     }
@@ -3895,6 +3916,7 @@ fn parse_hexproof_filter(s: &str) -> HexproofFilter {
         | "chosen color"
         | "the color of your choice"
         | "color of your choice" => HexproofFilter::ChosenColor,
+        "activated and triggered abilities" => HexproofFilter::Abilities,
         _ => HexproofFilter::CardType(lower),
     }
 }
@@ -3982,6 +4004,7 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         "everything" => ProtectionTarget::Everything,
         // CR 701.54b: "protection from Ring-bearers" names a designation.
         "ring-bearers" => ProtectionTarget::RingBearers,
+        "permanents that were cast this turn" => ProtectionTarget::PermanentsCastThisTurn,
         // CR 702.16k: "protection from each of your opponents" (Figure of
         // Fable's Avatar form) and its phrasings — protection from every
         // opponent of the protected permanent's controller.
@@ -6150,6 +6173,9 @@ mod tests {
             MatchedProtectionQuality::ChosenName(0),
             MatchedProtectionQuality::ChosenName(u64::MAX),
             MatchedProtectionQuality::RingBearers,
+            MatchedProtectionQuality::Spells(0),
+            MatchedProtectionQuality::Spells(u64::MAX),
+            MatchedProtectionQuality::PermanentsCastThisTurn,
         ] {
             let (discriminant, minor) = quality.replacement_rid_parts();
             assert_eq!(
@@ -6159,7 +6185,11 @@ mod tests {
             );
         }
         assert_eq!(
-            MatchedProtectionQuality::from_replacement_parts(11, 0),
+            MatchedProtectionQuality::from_replacement_parts(13, 0),
+            None
+        );
+        assert_eq!(
+            MatchedProtectionQuality::from_replacement_parts(12, 1),
             None
         );
         assert_eq!(

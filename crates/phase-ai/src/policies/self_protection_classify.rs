@@ -747,6 +747,9 @@ fn hexproof_from_blocks_source(
         HexproofFilter::ChosenColor => protected
             .chosen_color()
             .is_some_and(|color| source.color.contains(&color)),
+        // What targets is on the stack: a spell is its own source there, an
+        // ability's source is elsewhere.
+        HexproofFilter::Abilities => source.zone != engine::types::zones::Zone::Stack,
     }
 }
 

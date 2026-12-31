@@ -9090,6 +9090,10 @@ fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_>
         | ProtectionTarget::ChosenPlayer
         | ProtectionTarget::Everything
         | ProtectionTarget::RingBearers
+        // The grader (`TypedFilter::protection_source_read`) admits only what is
+        // read from the spell itself.
+        | ProtectionTarget::Spells(_)
+        | ProtectionTarget::PermanentsCastThisTurn
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
             | ProtectionColorSet::AmongPermanentsYouControl,

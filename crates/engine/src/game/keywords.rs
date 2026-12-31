@@ -1227,6 +1227,24 @@ impl ProtectionSourceRef<'_> {
         }
     }
 
+    /// CR 601.2a: whether the source is a spell: on the stack, or
+    /// announced and on its way there.
+    fn is_spell(&self) -> bool {
+        self.live()
+            .is_some_and(|object| object.zone == Zone::Stack || object.spell_announcement.is_some())
+    }
+
+    /// CR 400.7d: whether the source is a permanent whose spell was cast this turn. The
+    /// permanent keeps the zone it was cast from; the turn it entered is the turn of the
+    /// cast, as no spell stays on the stack over the end of a turn.
+    fn is_permanent_cast_this_turn(&self, state: &GameState) -> bool {
+        self.live().is_some_and(|object| {
+            object.zone == Zone::Battlefield
+                && object.cast_from_zone.is_some()
+                && object.entered_battlefield_turn == Some(state.turn_number)
+        })
+    }
+
     /// CR 608.2h: the source's controller — live, or last-known when departed.
     pub(crate) fn controller(&self) -> Option<PlayerId> {
         match self {
@@ -1536,8 +1554,31 @@ pub(crate) fn matching_protection_quality_with_controller<'a>(
         ProtectionTarget::RingBearers => source?
             .is_ring_bearer(state)
             .then_some(MatchedProtectionQuality::RingBearers),
+        ProtectionTarget::Spells(typed) => {
+            let source = source?;
+            (source.is_spell() && protection_filter_matches(&bearer, &source, typed))
+                .then(|| MatchedProtectionQuality::Spells(filter_fingerprint(typed)))
+        }
+        ProtectionTarget::PermanentsCastThisTurn => source?
+            .is_permanent_cast_this_turn(state)
+            .then_some(MatchedProtectionQuality::PermanentsCastThisTurn),
     }
     .map(ProtectionMatch::Key)
+}
+
+/// CR 702.16b: whether `target` has protection from spells like `spell`, a card
+/// that would be cast. Until it is announced, nothing about the card itself says
+/// that it targets as a spell, so the targeting check says it.
+pub(crate) fn protection_prevents_from_proposed_spell(
+    target: &GameObject,
+    spell: ProtectionSourceRef<'_>,
+) -> bool {
+    protection_qualities(target).any(|quality| match quality {
+        ProtectionTarget::Spells(typed) => {
+            protection_filter_matches(&ProtectionBearer::Object(target), &spell, typed)
+        }
+        _ => false,
+    })
 }
 
 /// CR 702.11d: Check if a source matches a `HexproofFilter` ("hexproof from
@@ -1583,6 +1624,8 @@ pub(crate) fn source_ref_matches_hexproof_filter(
             };
             chosen.is_some_and(|color| source.with_colors(|colors| colors.contains(&color)))
         }
+        // No characteristic of a source: the targeting check knows what targets.
+        crate::types::keywords::HexproofFilter::Abilities => false,
     }
 }
 
@@ -1686,7 +1729,9 @@ pub fn resolve_granted_protection(
         | ProtectionTarget::Everything
         | ProtectionTarget::Filter(_)
         | ProtectionTarget::FromPlayer(_)
-        | ProtectionTarget::RingBearers => vec![quality.clone()],
+        | ProtectionTarget::RingBearers
+        | ProtectionTarget::Spells(_)
+        | ProtectionTarget::PermanentsCastThisTurn => vec![quality.clone()],
     }
 }
 

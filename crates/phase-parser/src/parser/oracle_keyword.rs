@@ -5544,15 +5544,13 @@ mod tests {
         )
         .unwrap();
         assert!(
-            keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
-                "spells".to_string()
+            keywords.contains(&Keyword::Protection(ProtectionTarget::Spells(
+                TypedFilter::default()
             )))
         );
-        assert!(
-            keywords.contains(&Keyword::Protection(ProtectionTarget::CardType(
-                "permanents that were cast this turn".to_string()
-            )))
-        );
+        assert!(keywords.contains(&Keyword::Protection(
+            ProtectionTarget::PermanentsCastThisTurn
+        )));
     }
 
     #[test]

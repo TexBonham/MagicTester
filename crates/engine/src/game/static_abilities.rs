@@ -2561,6 +2561,8 @@ fn player_protection_from_source(
                 | ProtectionTarget::Filter(_)
                 | ProtectionTarget::FromPlayer(_)
                 | ProtectionTarget::RingBearers
+                | ProtectionTarget::Spells(_)
+                | ProtectionTarget::PermanentsCastThisTurn
                 | ProtectionTarget::EachColor(_) => protection_quality_matches(
                     state,
                     target,
@@ -2844,7 +2846,9 @@ fn all_matching_player_protections(
                 | ProtectionTarget::Multicolored
                 | ProtectionTarget::Quality(_)
                 | ProtectionTarget::CardType(_)
-                | ProtectionTarget::Filter(_) => None,
+                | ProtectionTarget::Filter(_)
+                | ProtectionTarget::Spells(_)
+                | ProtectionTarget::PermanentsCastThisTurn => None,
                 // CR 702.16i: no card grants a color-set protection to a player;
                 // inert like the arms above (no quality to resolve). Object-level
                 // sets expand through `keywords::resolve_granted_protection`.

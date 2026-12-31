@@ -12241,6 +12241,9 @@ fn keyword_is_inert_protection_grant(keyword: &Keyword) -> bool {
             TargetFilter::Typed(typed)
                 if typed.protection_source_read() == ProtectionSourceRead::SourceIntrinsic
         ),
+        ProtectionTarget::Spells(typed) => {
+            typed.protection_source_read() != ProtectionSourceRead::SourceIntrinsic
+        }
         ProtectionTarget::Color(_)
         | ProtectionTarget::Quality(_)
         | ProtectionTarget::Multicolored
@@ -12251,6 +12254,7 @@ fn keyword_is_inert_protection_grant(keyword: &Keyword) -> bool {
         | ProtectionTarget::Everything
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers
+        | ProtectionTarget::PermanentsCastThisTurn
         | ProtectionTarget::EachColor(_) => false,
     }
 }
@@ -32973,18 +32977,18 @@ mod typed_protection_fence_tests {
             .contains_key(TAG),
             "an opponent-controller quality is not team-aware and must stay flagged"
         );
-        // Reach guard: a quality that stays raw text is still flagged.
+        // A quality of spells is read from the spell on the stack.
         let features = features_of(&parsed_face(
             // Printed text of Devoted Caretaker.
-            "Fenced Spell-Scoped Grant",
+            "Spell-Scoped Grant",
             "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
             &[],
             &["Creature"],
             &["Human", "Cleric"],
         ));
         assert!(
-            features.contains_key(TAG),
-            "a spell-scoped quality is not read by the matcher and must stay flagged"
+            !features.contains_key(TAG),
+            "a spell-scoped quality is read by the matcher and isn't flagged"
         );
     }
 
