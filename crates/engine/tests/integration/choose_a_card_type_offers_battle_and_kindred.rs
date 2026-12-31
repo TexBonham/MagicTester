@@ -174,7 +174,7 @@ fn arachne_looks_at_a_hand_and_makes_battles_dearer() {
         .id();
     let mut runner = scenario.build();
     let mut options = offered(&mut runner, arachne);
-    if !options.contains(&"Battle".to_string()) {
+    if !options.iter().any(|option| option == "Battle") {
         // The opponent whose hand it is.
         let opponent = options[0].clone();
         choose(&mut runner, &opponent);
