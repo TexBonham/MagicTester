@@ -5702,9 +5702,9 @@ fn enters_with_condition_suffix(
     } else if let Some(cond) = kicker_condition {
         // CR 702.33d
         EntersWithGate::Parsed(cond.clone())
-    } else if let Some(zone) = extract_cast_from_zone_suffix(work_text) {
-        // CR 603.4
-        EntersWithGate::Parsed(ReplacementCondition::CastFromZone { zone })
+    } else if let Some(cond) = extract_cast_gate_suffix(work_text) {
+        // CR 614.1c
+        EntersWithGate::Parsed(cond)
     } else if extract_you_attacked_this_turn_suffix(work_text) {
         // CR 207.2c (Raid)
         EntersWithGate::Parsed(ReplacementCondition::YouAttackedThisTurn)
@@ -8034,36 +8034,41 @@ fn parse_lower_mana_cost(cost_text: &str) -> Option<ManaCost> {
         .map(|(_, cost)| cost)
 }
 
-/// CR 603.4: Detect a trailing "if you cast it from [zone]" gate on a
-/// self-ETB replacement. Used by Myojin of Blooming Dawn / of Cryptic
-/// Dreams / of Grim Betrayal / of Towering Might / of Roaring Blades —
-/// "~ enters with an indestructible counter on it if you cast it from
-/// your hand."
-///
-/// Composable: any zone that the runtime tracks via `cast_from_zone` can
-/// be matched here. We currently parse `your hand`, `your graveyard`,
-/// and `exile` since those are the textually attested forms.
-fn extract_cast_from_zone_suffix(work_text: &str) -> Option<Zone> {
-    use crate::parser::oracle_nom::error::OracleError;
-    use nom::bytes::complete::tag;
-    // Locate the suffix.
-    let (rest, _) = take_until::<_, _, OracleError<'_>>("if you cast it from ")
-        .parse(work_text)
-        .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>("if you cast it from ")
-        .parse(rest)
-        .ok()?;
-    // Match the zone tail.
-    let zone = if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("your hand").parse(rest) {
-        Zone::Hand
-    } else if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("your graveyard").parse(rest) {
-        Zone::Graveyard
-    } else if let Ok((_, _)) = tag::<_, _, OracleError<'_>>("exile").parse(rest) {
-        Zone::Exile
-    } else {
-        return None;
+/// CR 614.1c: the trailing "if you cast it [from <zone>]" / "if you didn't cast it [from <zone>]"
+/// gate of a self-ETB replacement (Myojin of Blooming Dawn, Nine-Lives Familiar, Epochrasite).
+fn extract_cast_gate_suffix(work_text: &str) -> Option<ReplacementCondition> {
+    nom_primitives::scan_preceded(work_text, parse_cast_gate).map(|(_, gate, _)| gate)
+}
+
+/// One cast gate, read to its end: a tail that names another origin ("from anywhere other than
+/// your hand") is no gate of this grammar.
+fn parse_cast_gate(input: &str) -> OracleResult<'_, ReplacementCondition> {
+    let (rest, polarity) = preceded(
+        tag("if you "),
+        alt((
+            value(GatePolarity::OnlyIf, tag("cast it")),
+            value(GatePolarity::Unless, tag("didn't cast it")),
+        )),
+    )
+    .parse(input)?;
+    let (rest, zone) = opt(preceded(
+        tag(" from "),
+        alt((
+            value(Zone::Hand, tag("your hand")),
+            value(Zone::Graveyard, tag("your graveyard")),
+            value(Zone::Exile, tag("exile")),
+        )),
+    ))
+    .parse(rest)?;
+    let (rest, _) = peek(alt((tag("."), tag(","), eof))).parse(rest)?;
+    let gate = ReplacementCondition::CastFromZone { zone };
+    let gate = match polarity {
+        GatePolarity::OnlyIf => gate,
+        GatePolarity::Unless => ReplacementCondition::Not {
+            condition: Box::new(gate),
+        },
     };
-    Some(zone)
+    Ok((rest, gate))
 }
 
 /// CR 207.2c (Raid): Detect a trailing "if you attacked this turn" gate

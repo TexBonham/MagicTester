@@ -13689,14 +13689,16 @@ fn evaluate_replacement_condition_on(
             .objects
             .get(&source_id)
             .is_some_and(|o| o.cast_variant_paid == Some((*variant, state.turn_number))),
-        // CR 603.4: "if you cast it from [zone]" — applies only when the source
-        // permanent was cast from the gated zone (Hand for Myojin, Exile
-        // for foretell-style, etc.).
-        ReplacementCondition::CastFromZone { zone } => state
-            .objects
-            .get(&source_id)
-            // CR 601.2a + CR 707.13: an outside-the-game cast is from no zone.
-            .is_some_and(|o| o.cast_origin_zone() == Some(*zone)),
+        // CR 603.4: "if you cast it [from [zone]]" — applies only when the source
+        // permanent was cast, and from the gated zone if the gate names one (Hand
+        // for Myojin, Exile for foretell-style, etc.).
+        ReplacementCondition::CastFromZone { zone } => {
+            state.objects.get(&source_id).is_some_and(|o| match zone {
+                // CR 601.2a + CR 707.13: an outside-the-game cast is from no zone.
+                Some(zone) => o.cast_origin_zone() == Some(*zone),
+                None => o.cast_from_zone.is_some(),
+            })
+        }
         // CR 614.1d + CR 601: entry-origin gate on the ENTERING object
         // (`affected_object_id`), NOT the replacement source. The physical half
         // delegates to the shared `OriginConstraint::matches_from` predicate.

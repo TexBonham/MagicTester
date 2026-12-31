@@ -293,6 +293,7 @@ mod cast_announcement_target_projection;
 mod cast_cost_exile_links;
 mod cast_decline_branch_is_not_a_graveyard_rider;
 mod cast_during_resolution_pipeline;
+mod cast_gate_on_entry_counters;
 mod cast_grant_mana_rider_conjunct;
 mod cast_offer_projection_fast_path;
 mod cast_origin_zone_owner;
