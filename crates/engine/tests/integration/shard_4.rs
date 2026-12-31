@@ -671,6 +671,7 @@ mod parser_oracle_trigger;
 mod parser_oracle_vote;
 mod parser_velocity_sprint_1_runtime;
 mod partner_family_keyword_remainder;
+mod partner_with_asks_the_target_player;
 mod pass_turn_envelopes;
 mod pass_turn_reaction_gate;
 mod pass_turn_siblings;

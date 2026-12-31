@@ -10584,7 +10584,7 @@ pub fn synthesize_impending(face: &mut CardFace) {
 ///
 /// The trigger searches the target player's library for a card with the exact
 /// partner name and puts it in their hand, then shuffles. The "may" is modeled
-/// as `optional: true` on the execute ability so the target player can decline.
+/// as `optional: true` on the execute ability, addressed to the target player.
 /// Idempotent: skips if the trigger is already present (re-synthesis guards).
 pub fn synthesize_partner_with(face: &mut CardFace) {
     let partner_name = face.keywords.iter().find_map(|kw| {
@@ -10668,8 +10668,10 @@ pub fn synthesize_partner_with(face: &mut CardFace) {
         },
     )
     .sub_ability(put_in_hand);
-    // "may" — the target player can decline to search.
+    // CR 608.2d + CR 702.124j: "target player may put ... into their hand": the targeted player
+    // decides, whoever controls the creature.
     search.optional = true;
+    search.optional_player = Some(TargetFilter::Player);
 
     face.triggers.push(
         TriggerDefinition::new(TriggerMode::ChangesZone)
