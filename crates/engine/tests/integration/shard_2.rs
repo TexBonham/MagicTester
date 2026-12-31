@@ -569,6 +569,7 @@ mod crafty_cutpurse_independent_redirect;
 mod craterhoof_behemoth_dynamic_pump_2875;
 mod created_token_counter_sequence;
 mod creature_type_choice_suggestions;
+mod creatures_attack_a_player_per_player;
 mod crew_from_type_change;
 mod crime_tracking;
 mod crippling_fear_chosen_type_exclusion;

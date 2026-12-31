@@ -31158,8 +31158,9 @@ fn karazikar_attack_trigger_scopes_both_opponents() {
 
 #[test]
 fn trigger_two_or_more_creatures_attack() {
-    // CR 508.1a + CR 603.2c: head-noun counts use the full attackers-declared
-    // batch, not source-relative co-attacker counting.
+    // CR 508.1a + CR 603.2c: head-noun counts use the attackers-declared batch, not
+    // source-relative co-attacker counting, and "attack a player" counts those that attack the
+    // same player. The count is part of the event.
     let def = parse_trigger_line(
         "Whenever two or more creatures you control attack a player, draw a card.",
         "Edric, Spymaster of Trest",
@@ -31167,13 +31168,16 @@ fn trigger_two_or_more_creatures_attack() {
     assert_eq!(def.mode, TriggerMode::YouAttack);
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::AttackersDeclaredCount {
-            subject: AttackersDeclaredCountSubject::Controller {
-                scope: ControllerRef::You,
-                filter: None,
-            },
-            comparator: Comparator::GE,
-            count: 2,
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::AttackersDeclaredCount {
+                subject: AttackersDeclaredCountSubject::AttackTarget {
+                    controller: ControllerRef::Opponent,
+                    attacked: AttackTargetFilter::Player,
+                    filter: None,
+                },
+                comparator: Comparator::GE,
+                count: 2,
+            }),
         })
     );
     // CR 508.3a: the lexical "attack a player" restriction is an

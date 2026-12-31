@@ -23239,15 +23239,23 @@ fn try_parse_n_or_more_attacks(lower: &str) -> Option<(TriggerMode, TriggerDefin
     // intervening-if binds alone — the Squall shape. Only above one does
     // the head emit its own count.
     if min_count > 1 {
-        if attacks_you {
-            // CR 508.1 + CR 508.5 + CR 603.2: the count names the
-            // controller defender through the purpose-built AttackTarget
-            // subject (a head fact — EventTime), mirroring the "attacks
-            // you with N or more" sibling below.
+        // CR 508.1 + CR 508.5 + CR 603.2: the count names the attacked player
+        // through the purpose-built AttackTarget subject (a head fact —
+        // EventTime): the controller in "attack you", mirroring the "attacks
+        // you with N or more" sibling below, and an opponent when creatures
+        // you control "attack a player". CR 508.3e: attackers of another player
+        // or of a planeswalker or battle don't count (Horn of the Mark).
+        let attacked_player = if attacks_you {
+            Some(ControllerRef::You)
+        } else {
+            (attacks_player && count_scope == Some(ControllerRef::You))
+                .then_some(ControllerRef::Opponent)
+        };
+        if let Some(controller) = attacked_player {
             def.condition = Some(TriggerCondition::EventTime {
                 condition: Box::new(TriggerCondition::AttackersDeclaredCount {
                     subject: AttackersDeclaredCountSubject::AttackTarget {
-                        controller: ControllerRef::You,
+                        controller,
                         attacked: AttackTargetFilter::Player,
                         filter: filter_narrows_beyond_creature(&filter).then_some(filter.clone()),
                     },

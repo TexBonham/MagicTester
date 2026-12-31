@@ -2323,12 +2323,12 @@ fn matching_batched_attack_events_by_destination(
         if !matcher(candidate, trig_def, source_context, state) {
             continue;
         }
-        for group_event in super::trigger_matchers::matching_attack_events_by_destination(
-            candidate,
-            trig_def,
-            source_context,
-            state,
-        ) {
+        let split = if trig_def.mode == TriggerMode::YouAttack {
+            super::trigger_matchers::matching_you_attack_events_by_attacked_player
+        } else {
+            super::trigger_matchers::matching_attack_events_by_destination
+        };
+        for group_event in split(candidate, trig_def, source_context, state) {
             if !conditions.hold(state, controller, source_context, &group_event) {
                 continue;
             }
@@ -2354,14 +2354,24 @@ fn matching_batched_attack_events_by_destination(
 /// A player-led opponent-set head (Jolene, the Plunder Queen) also collects by
 /// group, one group per attacking player, because one declaration can hold
 /// several attacking players' creatures (CR 805.10b).
+/// CR 508.3e: "one or more / two or more creatures you control attack a player"
+/// (`YouAttack`: Dollmaker's Shop, Horn of the Mark) fires once for each
+/// attacked player, and its count is of the creatures attacking that player.
 fn attack_fires_per_destination(trig_def: &TriggerDefinition) -> bool {
     trig_def.batched
-        && matches!(trig_def.mode, TriggerMode::Attacks)
-        && (trig_def
-            .valid_target
-            .as_ref()
-            .is_some_and(|filter| filter.is_player_scope())
-            || super::trigger_matchers::player_led_attack_names_opponent_set(trig_def))
+        && match trig_def.mode {
+            TriggerMode::Attacks => {
+                trig_def
+                    .valid_target
+                    .as_ref()
+                    .is_some_and(|filter| filter.is_player_scope())
+                    || super::trigger_matchers::player_led_attack_names_opponent_set(trig_def)
+            }
+            TriggerMode::YouAttack => {
+                super::trigger_matchers::you_attack_binds_attacked_player(trig_def)
+            }
+            _ => false,
+        }
 }
 
 /// CR 603.2c: Whether a `CounterAdded` / `CounterRemoved` trigger fires once
