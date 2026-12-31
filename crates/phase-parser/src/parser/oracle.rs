@@ -35,7 +35,7 @@ use crate::types::card::DraftEffect;
 use crate::types::card_type::CoreType;
 use crate::types::format::{DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
 use crate::types::keywords::{EscapeCost, FlashbackCost, Keyword, KeywordKind};
-use crate::types::mana::{ManaCost, ManaSpellGrant};
+use crate::types::mana::{ManaCost, ManaCostShard, ManaSpellGrant};
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::replacements::ReplacementEvent;
@@ -58,7 +58,7 @@ use super::oracle_attraction::parse_attraction_visit_triggers;
 use super::oracle_casting::{
     additional_cost_line_text, extract_spend_only_on_x_prefix, is_cast_this_spell_only_line,
     parse_additional_cost_copy_trigger, parse_additional_cost_line, parse_casting_restriction_line,
-    parse_conditional_self_payment, parse_spell_casting_option_line,
+    parse_conditional_self_payment, parse_spell_casting_option_line, parse_spend_only_on_x_clause,
     split_additional_cost_trailing_spell_reduction, split_additional_cost_when_you_do,
 };
 use super::oracle_class::parse_class_oracle_text;
@@ -10789,9 +10789,6 @@ fn parse_activated_ability_ir(
     current_ability_index: Option<PrintedAbilityIndex>,
     ctx: &mut ParseContext,
 ) -> (AbilityIr, String) {
-    let (effect_text, activation_mana_payment_restriction) =
-        strip_activated_mana_payment_restriction(effect_text);
-    let (effect_text, constraints) = strip_activated_constraints(effect_text);
     // CR 207.2c / CR 207.2d: drop a leading ability-/flavor-word label so the cost
     // after the em-dash parses (covers 5–6-word Universes-Beyond flavor names that
     // exceed the 4-word ability-word cap, e.g. "The Most Important Punch in History
@@ -10800,6 +10797,9 @@ fn parse_activated_ability_ir(
     let cost_text = strip_activated_cost_label(cost_text).unwrap_or(cost_text);
     let normalized_cost_text = normalize_self_refs_for_static(cost_text, card_name);
     let cost = parse_activation_cost(&normalized_cost_text);
+    let (effect_text, activation_mana_payment_restriction) =
+        strip_activated_mana_payment_restriction(effect_text, &cost);
+    let (effect_text, constraints) = strip_activated_constraints(effect_text);
 
     // CR 608.2k: expose this ability's exile-cost source zone so the effect
     // parser can disambiguate "the exiled card" as a cost-paid-object
@@ -10904,10 +10904,15 @@ fn parse_activated_ability_ir(
 /// color to activate this ability." from an activated ability's effect body.
 /// This is intentionally an all-consuming nom grammar: other possessives,
 /// colors, subjects, or trailing words stay in the effect text and therefore
-/// remain an explicit residual parse gap rather than weakening a cost rule.
-fn strip_activated_mana_payment_restriction(
-    text: &str,
-) -> (&str, Option<ActivationManaPaymentRestriction>) {
+/// remain an explicit residual parse gap rather than weakening a cost rule. The same holds for
+/// "Spend only black mana on X" ([`strip_color_for_x_rider`]).
+fn strip_activated_mana_payment_restriction<'a>(
+    text: &'a str,
+    cost: &AbilityCost,
+) -> (&'a str, Option<ActivationManaPaymentRestriction>) {
+    if let Some((rest, restriction)) = strip_color_for_x_rider(text, cost) {
+        return (rest, Some(restriction));
+    }
     const SUFFIX: &str = ". spend only mana of the chosen color to activate this ability";
     let lower = text.to_lowercase();
     let parsed = nom_on_lower(text, &lower, |input| {
@@ -10924,6 +10929,51 @@ fn strip_activated_mana_payment_restriction(
         ),
         None => (text, None),
     }
+}
+
+/// CR 601.2b + CR 602.2b: strip the last sentence "Spend only [color] mana on X." from the text of
+/// an activated ability or of one of its modes. Read only where `{X}` is the whole mana cost: then
+/// the color holds for all the mana paid.
+pub(crate) fn strip_color_for_x_rider<'a>(
+    text: &'a str,
+    cost: &AbilityCost,
+) -> Option<(&'a str, ActivationManaPaymentRestriction)> {
+    if !mana_cost_is_only_x(cost) {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let (prefix, restriction, rest) = scan_preceded(&lower, parse_spend_only_on_x_clause)?;
+    let CastingRestriction::SpendOnlyOnX { colors } = restriction else {
+        return None;
+    };
+    let [color] = colors[..] else {
+        return None;
+    };
+    let kept = text.get(..prefix.len())?.trim_end();
+    rest.trim()
+        .is_empty()
+        .then_some((kept, ActivationManaPaymentRestriction::OnlyColorForX(color)))
+}
+
+/// Whether the mana that this cost asks for is `{X}` (or `{X}{X}`) and nothing else.
+fn mana_cost_is_only_x(cost: &AbilityCost) -> bool {
+    fn mana_parts(cost: &AbilityCost) -> Vec<&ManaCost> {
+        match cost {
+            AbilityCost::Mana { cost } => vec![cost],
+            AbilityCost::Composite { costs } => costs.iter().flat_map(mana_parts).collect(),
+            _ => vec![],
+        }
+    }
+    let parts = mana_parts(cost);
+    !parts.is_empty()
+        && parts.iter().all(|part| match part {
+            ManaCost::Cost { shards, generic } => {
+                *generic == 0
+                    && !shards.is_empty()
+                    && shards.iter().all(|shard| *shard == ManaCostShard::X)
+            }
+            _ => false,
+        })
 }
 
 /// Parse Oracle text into structured ability definitions.

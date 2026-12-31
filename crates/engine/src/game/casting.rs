@@ -34105,6 +34105,9 @@ fn activation_mana_color_constraint(
             .chosen_color()
             .map(ActivationManaColorConstraint::Only)
             .unwrap_or(ActivationManaColorConstraint::Impossible),
+        Some(ActivationManaPaymentRestriction::OnlyColorForX(color)) => {
+            ActivationManaColorConstraint::Only(color)
+        }
     }
 }
 

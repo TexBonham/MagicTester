@@ -9,16 +9,17 @@ use nom::Parser;
 use std::ops::Range;
 
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
-    AdditionalCostPaymentSource, ChoiceType, ControllerRef, Effect, ModalChoice,
-    ModalSelectionCondition, ModalSelectionConstraint, PlayerFilter, QuantityExpr, QuantityRef,
-    ReplacementDefinition, StackAbilityKind, StaticCondition, TargetFilter, TargetSelectionMode,
-    TriggerCondition, TypedFilter,
+    AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind,
+    ActivationManaPaymentRestriction, AdditionalCostOrigin, AdditionalCostPaymentSource,
+    ChoiceType, ControllerRef, Effect, ModalChoice, ModalSelectionCondition,
+    ModalSelectionConstraint, PlayerFilter, QuantityExpr, QuantityRef, ReplacementDefinition,
+    StackAbilityKind, StaticCondition, TargetFilter, TargetSelectionMode, TriggerCondition,
+    TypedFilter,
 };
 use crate::types::replacements::ReplacementEvent;
 use crate::types::triggers::TriggerMode;
 
-use super::oracle::{find_activated_colon, strip_activated_constraints};
+use super::oracle::{find_activated_colon, strip_activated_constraints, strip_color_for_x_rider};
 use super::oracle_classifier::has_trigger_prefix;
 use super::oracle_cost::{parse_activation_cost, parse_oracle_cost_in};
 #[cfg(test)]
@@ -1467,13 +1468,16 @@ pub(crate) fn lower_oracle_block_ir(
             modes,
             constraints,
         } => {
+            let cost = parse_activation_cost(&cost_text);
+            let (modes, mana_payment_restriction) = strip_shared_color_for_x(modes, &cost);
             let payload = ModalPayloadIr {
                 choice: build_modal_choice(&header, &modes),
                 modes: parse_modal_mode_irs(None, &modes, AbilityKind::Activated, ctx),
             };
             let mut ability = modal_marker_ir(&header, AbilityKind::Activated, payload, ctx);
-            ability.shell.cost = Some(parse_activation_cost(&cost_text));
+            ability.shell.cost = Some(cost);
             ability.shell.activation_restrictions = constraints.restrictions;
+            ability.shell.activation_mana_payment_restriction = mana_payment_restriction;
             OracleBlockIr::Activated(ability)
         }
         OracleBlockAst::Modal { header, modes } => OracleBlockIr::Modal {
@@ -2481,6 +2485,36 @@ fn cap_modal_constraints(
             other => other,
         })
         .collect()
+}
+
+/// CR 601.2b + CR 602.2b: X is paid for once, so "Spend only white mana on X" printed behind every
+/// mode (Atalya, Samite Master) is one rule of the whole ability. The modes lose the sentence only
+/// when all of them have it and name the same color.
+fn strip_shared_color_for_x(
+    mut modes: Vec<ModeAst>,
+    cost: &AbilityCost,
+) -> (Vec<ModeAst>, Option<ActivationManaPaymentRestriction>) {
+    let stripped: Option<Vec<_>> = modes
+        .iter()
+        .map(|mode| strip_color_for_x_rider(&mode.body, cost))
+        .map(|rider| rider.map(|(body, restriction)| (body.to_string(), restriction)))
+        .collect();
+    let Some(stripped) = stripped else {
+        return (modes, None);
+    };
+    let Some(&(_, shared)) = stripped.first() else {
+        return (modes, None);
+    };
+    if stripped
+        .iter()
+        .any(|(_, restriction)| *restriction != shared)
+    {
+        return (modes, None);
+    }
+    for (mode, (body, _)) in modes.iter_mut().zip(stripped) {
+        mode.body = body;
+    }
+    (modes, Some(shared))
 }
 
 #[cfg(test)]

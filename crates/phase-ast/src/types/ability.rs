@@ -42139,6 +42139,11 @@ pub enum ActivationManaPaymentRestriction {
     /// "Spend only mana of the chosen color to activate this ability." The
     /// source's live chosen color is resolved at payment time.
     OnlySourceChosenColor,
+    /// CR 601.2b + CR 602.2b: "Spend only black mana on X" on an ability whose mana cost is
+    /// `{X}` and nothing else (Crypt Rats), so that the color holds for the whole payment. The
+    /// parser leaves the sentence unread behind any other cost. The spell's form is
+    /// [`CastingRestriction::SpendOnlyOnX`].
+    OnlyColorForX(ManaColor),
 }
 
 /// Structured spell-casting restrictions parsed from Oracle text.

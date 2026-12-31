@@ -37,8 +37,8 @@ use crate::types::game_state::{
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::{GiftKind, Keyword};
 use crate::types::mana::{
-    CostPermissionContext, ManaCost, ManaCostShard, ManaPool, ManaSpendPolicy, ManaSupertype,
-    ManaType, ManaUnit, PaymentContext,
+    ActivationManaColorConstraint, CostPermissionContext, ManaCost, ManaCostShard, ManaPool,
+    ManaSpendPolicy, ManaSupertype, ManaType, ManaUnit, PaymentContext,
 };
 use crate::types::player::PlayerId;
 use crate::types::replacements::ReplacementEvent;
@@ -30420,6 +30420,24 @@ fn max_x_value_beside(
         excluded_sources,
         rest_of_cost,
     );
+    let payable = |pending: &PendingCast, x| {
+        super::casting::announced_x_mana_is_payable(state, player, pending, x, excluded_sources)
+    };
+    // CR 106.6 + CR 601.2b: where an activation takes mana of one color only (Crypt Rats), the
+    // other mana that was counted raises no X.
+    let counted = match state.pending_cast.as_deref().filter(|pending| {
+        object_id == Some(pending.object_id)
+            && pending.activation_ability_index.is_some()
+            && matches!(
+                super::casting::pending_activation_payment_context(state, pending)
+                    .as_payment_context(),
+                PaymentContext::Activation { mana_color_constraint, .. }
+                    if mana_color_constraint != ActivationManaColorConstraint::Unrestricted
+            )
+    }) {
+        Some(pending) => largest_x_satisfying_at_most(counted, |x| payable(pending, x)),
+        None => counted,
+    };
     let Some(pending) = state.pending_cast.as_deref().filter(|pending| {
         object_id == Some(pending.object_id)
             && cost_has_x(&pending.cost)
@@ -30431,16 +30449,7 @@ fn max_x_value_beside(
     // leaves out a source whose amount depends on the color it is used for (Nyx Lotus).
     // Where X can't be 0, a ceiling below the floor refuses the whole announcement, so
     // there the payer raises it.
-    largest_x_satisfying(counted, |x| {
-        x <= counted
-            || super::casting::announced_x_mana_is_payable(
-                state,
-                player,
-                pending,
-                x,
-                excluded_sources,
-            )
-    })
+    largest_x_satisfying(counted, |x| x <= counted || payable(pending, x))
 }
 
 /// The arithmetic bound of [`max_x_value_excluding`]: the mana the player's sources are
