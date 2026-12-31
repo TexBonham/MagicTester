@@ -2573,7 +2573,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
                     && trigger_head_dies_zone_change(&cond_lower).is_some()))
         {
             preceded(
-                (opt(alt((tag("whenever "), tag("when ")))), tag("a ")),
+                (
+                    opt(alt((tag("whenever "), tag("when ")))),
+                    tag("a "),
+                    opt(alt((tag("legendary "), tag("nontoken ")))),
+                ),
                 terminated(
                     crate::parser::oracle_quantity::parse_departure_subject_noun,
                     peek(tag(" ")),

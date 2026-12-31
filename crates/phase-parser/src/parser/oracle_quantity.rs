@@ -3886,6 +3886,18 @@ pub(crate) fn parse_for_each_clause_with_context(
         PlayerAntecedents::for_each_iteration(ctx),
         ctx,
     )?;
+    // CR 603.10a + CR 608.2k: in a trigger on another permanent's departure "it" is the permanent
+    // that left ("Whenever a creature you control with a +1/+1 counter on it leaves the
+    // battlefield, create a Mutagen token for each +1/+1 counter on it"), like "that creature".
+    if let QuantityRef::CountersOn {
+        scope: scope @ ObjectScope::Anaphoric,
+        ..
+    } = &mut qty
+    {
+        if ctx.departure_subject_noun().is_some() {
+            *scope = ObjectScope::EventSource;
+        }
+    }
     // CR 608.2k: same settle as `parse_for_each_clause` — the counter-COUNT
     // anaphor keeps its established reading here, the ability's own object.
     settle_deferred_counter_anaphor_ref(&mut qty);
