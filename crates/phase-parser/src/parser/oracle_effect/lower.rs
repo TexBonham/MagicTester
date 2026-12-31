@@ -7907,6 +7907,32 @@ fn parse_per_player_target_fanout_clause(
     is_per_player_target_fanout_clause(&clause, population).then_some((clause, scoped_ctx))
 }
 
+/// CR 115.1a + CR 108.3: the seat of a target in "that player's graveyard" is read off the
+/// filter's controller, as for a permanent that player controls; a card there has only an owner.
+fn pair_graveyard_cards_with_their_owner(filter: &mut TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let in_their_graveyard = [
+                FilterProp::Owned {
+                    controller: ControllerRef::TargetPlayer,
+                },
+                FilterProp::InZone {
+                    zone: Zone::Graveyard,
+                },
+            ]
+            .iter()
+            .all(|prop| typed.properties.contains(prop));
+            if typed.controller.is_none() && in_their_graveyard {
+                typed.controller = Some(ControllerRef::TargetPlayer);
+            }
+        }
+        TargetFilter::Or { filters } => filters
+            .iter_mut()
+            .for_each(pair_graveyard_cards_with_their_owner),
+        _ => {}
+    }
+}
+
 fn parse_per_player_target_fanout_body(
     text: &str,
     population: &PlayerFilter,
@@ -7919,7 +7945,19 @@ fn parse_per_player_target_fanout_body(
             return parsed_clause(Effect::TargetOnly { target });
         }
     }
-    super::parse_effect_clause_with_damage_context(text, ctx, damage_context)
+    // CR 400.3 + CR 608.2c: "that player's graveyard" is the graveyard of the player that the
+    // object is paired with, as "that player controls" names that player.
+    let declared = ctx
+        .declared_player_scope
+        .replace(ControllerRef::TargetPlayer);
+    let iteration = ctx.clause_player_iteration.take();
+    let mut clause = super::parse_effect_clause_with_damage_context(text, ctx, damage_context);
+    ctx.declared_player_scope = declared;
+    ctx.clause_player_iteration = iteration;
+    if let Some(filter) = clause.effect.target_filter_mut() {
+        pair_graveyard_cards_with_their_owner(filter);
+    }
+    clause
 }
 
 /// CR 115.1a + CR 108.3: a printed choice in the paired player's graveyard
