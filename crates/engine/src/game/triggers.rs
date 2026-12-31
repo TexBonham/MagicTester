@@ -2114,8 +2114,10 @@ fn matching_batched_trigger_events(
 /// choice") are separate events, even when one collection pass scans them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SimultaneousOccurrenceKey {
-    /// Not a sacrifice: the whole batch stays one occurrence.
+    /// Neither of the others: the whole batch stays one occurrence.
     Batch,
+    /// What this player did, for a trigger about a single player's discard or mill.
+    Player(PlayerId),
     /// A sacrifice event, named by the least `ObjectId` of the permanents that
     /// left the battlefield together in it.
     Sacrifice(ObjectId),
@@ -2126,11 +2128,22 @@ enum SimultaneousOccurrenceKey {
 /// `co_departed` group, the authority stamped by every simultaneous-departure
 /// producer (`zones::mark_simultaneous_departures`); a lone sacrifice is its
 /// own event.
+///
+/// CR 603.2c: "whenever a player discards one or more cards" sees one event for
+/// each player who discards (Tinybones, Pocket Nuisance), so such a trigger names
+/// the player (`valid_target`); "one or more players" names none.
 fn simultaneous_occurrence_key(
+    trig_def: &TriggerDefinition,
     event_batch: &[GameEvent],
     index: usize,
     member: &GameEvent,
 ) -> SimultaneousOccurrenceKey {
+    if let GameEvent::Discarded { player_id, .. } | GameEvent::Milled { player_id, .. } = member {
+        return match trig_def.valid_target {
+            Some(_) => SimultaneousOccurrenceKey::Player(*player_id),
+            None => SimultaneousOccurrenceKey::Batch,
+        };
+    }
     let GameEvent::PermanentSacrificed { object_id, .. } = member else {
         return SimultaneousOccurrenceKey::Batch;
     };
@@ -2155,16 +2168,17 @@ fn simultaneous_occurrence_key(
 }
 
 /// CR 603.2c + CR 608.2c: split a batched trigger's members into one firing per
-/// sacrifice event, preserving first-seen order. Members that are not
-/// sacrifices stay in one group, so every other batched class keeps its
-/// whole-batch grouping. No empty group is produced.
-fn split_members_at_simultaneous_sacrifices(
+/// sacrifice event, and per player for a trigger about one player's discard or
+/// mill, preserving first-seen order. Other members stay in one group, so every
+/// other batched class keeps its whole-batch grouping. No empty group is produced.
+fn split_members_at_occurrences(
+    trig_def: &TriggerDefinition,
     event_batch: &[GameEvent],
     members: Vec<(usize, GameEvent)>,
 ) -> Vec<Vec<(usize, GameEvent)>> {
     let mut groups: Vec<(SimultaneousOccurrenceKey, Vec<(usize, GameEvent)>)> = Vec::new();
     for (index, member) in members {
-        let key = simultaneous_occurrence_key(event_batch, index, &member);
+        let key = simultaneous_occurrence_key(trig_def, event_batch, index, &member);
         match groups.iter_mut().find(|(group_key, _)| *group_key == key) {
             Some((_, events)) => events.push((index, member)),
             None => groups.push((key, vec![(index, member)])),
@@ -3550,10 +3564,7 @@ fn trigger_firing_groups(
             conditions,
             ability,
         );
-        indexed_groups(split_members_at_simultaneous_sacrifices(
-            event_batch,
-            members,
-        ))
+        indexed_groups(split_members_at_occurrences(trig_def, event_batch, members))
     } else if let Some((phase, players)) = step_players {
         players
             .into_iter()

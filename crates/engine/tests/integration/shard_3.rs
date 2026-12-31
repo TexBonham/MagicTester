@@ -160,6 +160,7 @@ mod each_of_those_creatures_retaliates;
 mod each_opponent_after_elimination_cost_rider;
 mod each_player_chooses_quality;
 mod each_player_they_control_scope;
+mod each_player_who_discards_or_mills;
 mod eagles_delayed_result_phase3;
 mod ebondeath_not_named_died_condition;
 mod edgar_king_of_figaro_two_headed_coin;

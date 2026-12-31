@@ -4933,8 +4933,14 @@ pub(super) fn match_milled(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::Milled { object_id, .. } = event {
-        valid_card_matches(trigger, state, *object_id, source_context)
+    if let GameEvent::Milled {
+        player_id,
+        object_id,
+        ..
+    } = event
+    {
+        valid_player_matches(trigger, state, *player_id, source_context)
+            && valid_card_matches(trigger, state, *object_id, source_context)
     } else {
         false
     }
