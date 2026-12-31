@@ -139,7 +139,7 @@ fn dig_prompt(runner: &GameRunner) -> DigPrompt {
     };
     assert_eq!(*player, P0);
     assert!(*up_to, "every pick is optional");
-    let Some(ChooseFromZoneConstraint::MatchEachFilter { filters }) = constraint else {
+    let Some(ChooseFromZoneConstraint::MatchEachFilter { filters, .. }) = constraint else {
         panic!("expected one slot per description, got {constraint:?}");
     };
     DigPrompt {

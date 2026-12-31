@@ -72,11 +72,11 @@ use super::ability_utils::{
 };
 use super::casting_costs::{self, check_additional_cost_or_pay};
 use super::effects::change_targets::aura_enchant_filter;
-use super::engine::priority_principal_for_preflight;
 use super::effects::spellbook::copied_from;
 use super::effects::{
     evaluate_condition, instead_declined_continuation, is_instead_override, InsteadDeclined,
 };
+use super::engine::priority_principal_for_preflight;
 use super::engine::{apply_for_seat_with_mode, PublicFinalizeMode};
 use super::engine::{EngineError, PriorityAnnouncementFacadeAccess, PriorityPrincipal};
 use super::filter::object_has_no_abilities;
@@ -33276,7 +33276,7 @@ fn pay_non_cast_mana_cost(
             player,
             casting_costs::life_in_mana_cost(state, player, cost),
         ) && casting_costs::holding_back_the_last_life(|| match (ctx, source_id) {
-            (PaymentContext::SpecialAction(action), _) => {
+            (PaymentContext::SpecialAction { action, .. }, _) => {
                 can_pay_special_action_mana_cost_after_auto_tap(
                     state, player, source_id, cost, action, paused,
                 )
@@ -36831,6 +36831,8 @@ pub(super) fn announced_x_mana_is_payable(
                 } else {
                     ProbeLifeBudget::BeforeAutoTap
                 },
+                // An X that takes the last life is the player's own decision.
+                life: casting_costs::LifeForMana::TheLastIfNeeded,
             },
         );
         payable && !mana_ability_cost_payment_is_paused(&board)
@@ -39348,7 +39350,7 @@ fn settle_witness_mana_ability(
                     return;
                 };
                 if matches!(search, WitnessSearch::GraveyardExile(_)) {
-                    tap_for_mana_before_sacrifice(&mut next, player, &chosen, mana_cost);
+                    tap_for_mana_before_sacrifice(&mut next, player, &chosen, demand.activation);
                 }
                 let mut events = Vec::new();
                 let Ok(next_waiting) = super::mana_abilities::handle_sacrifice_for_mana_ability(
@@ -39944,7 +39946,7 @@ pub(super) fn exile_window_successors(
 /// What tells two boards of that search apart.
 #[derive(PartialEq, Eq, Hash)]
 pub(super) struct ExileWindowKey {
-    board: (Vec<(u64, bool)>, Vec<u32>),
+    board: UntapWitnessSignature,
     graveyard: Vec<ObjectId>,
 }
 

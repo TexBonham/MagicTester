@@ -566,6 +566,7 @@ impl AiSession {
             plan: self.plan.clone(),
             strategy: self.strategy.clone(),
             synergy: self.synergy.clone(),
+            game_plan: self.game_plan.clone(),
             memory: Arc::default(),
             projection_cache: Arc::clone(&self.projection_cache),
             reachable_lines_cache: Arc::clone(&self.reachable_lines_cache),

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { GameObject, GameState, LegalActionsResult, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { useCommanderPlay } from "../../game/board/useCommanderPlay.ts";
 import { useHandPlay } from "../../game/board/useHandPlay.ts";
-import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
+import { useHandArea } from "../../hooks/useHandArea.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { zoneSurfaceActionsForObject } from "../../viewmodel/cardActionChoice.ts";
 import { commandZoneLeaders } from "../../viewmodel/commanderColumn.ts";
@@ -24,8 +24,7 @@ export function useHeldCards(viewer: PlayerId): HeldCard[] {
   // The card that is being cast is on the stack already, also where the engine still counts it to its zone.
   const targeted = useGameStore((s) => stillPendingCastId(s.waitingFor));
   const actions = useGameStore((s) => s.legalActionsByObject);
-  const graveyard = useCastableZoneObjects("graveyard", viewer);
-  const exile = useCastableZoneObjects("exile", viewer);
+  const { graveyard, exile } = useHandArea(viewer);
   return useMemo(() => {
     const beingCast = pendingCastObjectId(gameState);
     const from = (source: HandSource, cards: readonly GameObject[]) =>

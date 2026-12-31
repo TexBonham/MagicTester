@@ -7633,7 +7633,8 @@ mod tests {
         state.players[2].life = 40;
         state.players[3].life = 40;
         state.phase = engine::types::phase::Phase::DeclareAttackers;
-        state.waiting_for = engine::game::combat::build_declare_attackers_waiting_for(&state);
+        state.waiting_for =
+            engine::game::combat::build_declare_attackers_waiting_for(&state, PlayerId(0));
         let ordinary =
             create_config_for_players(AiDifficulty::Easy, Platform::Native, 4).into_measurement(7);
         let attacked = |config: &AiConfig| {
@@ -15893,6 +15894,7 @@ Whenever this creature attacks while you have the most life or are tied for most
                 valid_attack_targets_by_attacker: None,
                 shared_deadline: Deadline::none(),
                 local_deadline,
+                goal: Goal::BeatOpponents,
             },
             proposals,
             opponents.len(),

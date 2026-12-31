@@ -638,7 +638,8 @@ mod tests {
     }
 
     /// Every AI difficulty, each named by `every_difficulty_is_listed`'s wildcard-free match.
-    const EVERY_DIFFICULTY: [AiDifficulty; 6] = [
+    const EVERY_DIFFICULTY: [AiDifficulty; 7] = [
+        AiDifficulty::Passive,
         AiDifficulty::VeryEasy,
         AiDifficulty::Easy,
         AiDifficulty::Medium,
@@ -651,12 +652,13 @@ mod tests {
     fn every_difficulty_is_listed() {
         for (at, difficulty) in EVERY_DIFFICULTY.into_iter().enumerate() {
             let rank = match difficulty {
-                AiDifficulty::VeryEasy => 0,
-                AiDifficulty::Easy => 1,
-                AiDifficulty::Medium => 2,
-                AiDifficulty::Hard => 3,
-                AiDifficulty::VeryHard => 4,
-                AiDifficulty::CEDH => 5,
+                AiDifficulty::Passive => 0,
+                AiDifficulty::VeryEasy => 1,
+                AiDifficulty::Easy => 2,
+                AiDifficulty::Medium => 3,
+                AiDifficulty::Hard => 4,
+                AiDifficulty::VeryHard => 5,
+                AiDifficulty::CEDH => 6,
             };
             assert_eq!(at, rank, "{difficulty:?}");
         }

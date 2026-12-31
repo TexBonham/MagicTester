@@ -17,7 +17,7 @@ import { envelopeAutoPass, passTurnEnvelopes } from "../../../test/factories/pas
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { useActionDecision, type ActionDecision } from "../useActionDecision.ts";
 
-vi.mock("../../dispatch.ts", () => ({ dispatchAction: vi.fn(), dispatchResolveAll: vi.fn() }));
+vi.mock("../../dispatch.ts", () => ({ dispatchAction: vi.fn(async () => undefined), dispatchResolveAll: vi.fn() }));
 vi.mock("../../passTurnRequest.ts", () => ({ dispatchPassTurn: vi.fn() }));
 
 const ONE: AttackTarget = { type: "Player", data: 1 };

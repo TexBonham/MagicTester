@@ -250,7 +250,7 @@ fn cast_only_harms_own_things(ctx: &PolicyContext<'_>, spell: &GameObject) -> bo
     }
 }
 
-/// CR 715.2: the instant or sorcery inset in a permanent card.
+/// CR 716.2: the instant or sorcery inset in a permanent card.
 fn has_adventure_half(spell: &GameObject) -> bool {
     spell.back_face.as_ref().is_some_and(|back| {
         matches!(
@@ -269,7 +269,7 @@ fn back_face_only_harms_own_things(ctx: &PolicyContext<'_>, spell: &GameObject) 
         .iter()
         .filter(|ability| ability.kind == AbilityKind::Spell)
         .collect();
-    // CR 715.3d: after an Adventure the card is exiled and can still be cast.
+    // CR 716.3d: after an Adventure the card is exiled and can still be cast.
     let spent = if back.layout_kind == Some(LayoutKind::Adventure) {
         0
     } else {

@@ -194,7 +194,8 @@ describe("your turn", () => {
     show(turn("DeclareBlockers", { pass_destination: { type: "Unknown" } }, 2));
     expect(title()).toBe("Opponent 2's turn: Block");
     expect(button("Pass Priority")).toBeEnabled();
-    expect(button("End turn")).toBeEnabled();
+    // Another player's turn is not yours to end: there it passes until that turn is over.
+    expect(button("Pass All")).toBeEnabled();
   });
 
   it("has one button, not two for the same thing, where the pass itself ends the turn", () => {
@@ -279,7 +280,7 @@ describe("the stack", () => {
 
   it("offers the end of the turn where there is nothing to undo", () => {
     show(stacked(onOmnath));
-    expect(names().slice(0, 2)).toEqual(["Resolve", "End turn"]);
+    expect(names().slice(0, 2)).toEqual(["Resolve", "Pass All"]);
   });
 
   it("counts the answers when they are many, and says when there are none", () => {
@@ -357,7 +358,7 @@ describe("passing", () => {
     expect(title()).toBe("Opponent 1's turn: Main 1");
     expect(box()).toHaveTextContent("One moment…");
     expect(button("Waiting")).toBeDisabled();
-    expect(button("End turn")).toBeDisabled();
+    expect(button("Pass All")).toBeDisabled();
   });
 
   it("asks nothing any more once the game is over", () => {

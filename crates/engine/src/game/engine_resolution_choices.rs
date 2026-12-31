@@ -16,9 +16,9 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{
     ActionResult, BatchCompletion, CastOfferKind, ChangeZoneCountPolicy, ChosenDamageSource,
     ContinuationXAnnouncement, CopyChosenSelection, CostResume, EntryWithheldKeep,
-    EntryWithheldPick, GameState, LibraryPlacementContinuation, ManaAmountComposition,
-    OutsideGameChoiceSource, PayCostKind, PayableResource, PendingContinuation,
-    PendingPlayerScopeSacrificeCompletion, VoteRoundState, WaitingFor, ZoneOpponentChooserPurpose,
+    EntryWithheldPick, GameState, LibraryPlacementContinuation, OutsideGameChoiceSource,
+    PayCostKind, PayableResource, PendingContinuation, PendingPlayerScopeSacrificeCompletion,
+    VoteRoundState, WaitingFor, ZoneOpponentChooserPurpose,
 };
 use crate::types::identifiers::{ObjectId, TrackedSetId};
 use crate::types::resolved_commands::{

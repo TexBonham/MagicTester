@@ -1432,6 +1432,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(filter, target_ctx, mode));
             if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
                 filters,
+                // Only shown to the player.
+                words: _,
             }) = constraint
             {
                 for slot in filters {
@@ -2686,6 +2688,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_reciprocal_zone_choice_role(*reciprocal_role));
             if let Some(crate::types::ability::ChooseFromZoneConstraint::MatchEachFilter {
                 filters,
+                // Only shown to the player.
+                words: _,
             }) = constraint
             {
                 for slot in filters {

@@ -843,8 +843,16 @@ fn round_trip(runner: &GameRunner) -> GameRunner {
     GameRunner::from_state(state)
 }
 
+/// The answer to "which zones do you search?".
+#[derive(Clone, Copy)]
+enum ZoneAnswer {
+    EveryListed,
+    /// Only the one that the found card is in.
+    WhereItLies,
+}
+
 /// Answer every prompt the way a player who wants the found card would (or declines the optional search when
-/// `accept` is false); a zone question is answered with every listed zone. When `restore_at_choice` is true the state is
+/// `accept` is false). When `restore_at_choice` is true the state is
 /// serialized and restored at the copy choice, before the choice is answered.
 fn drive(
     runner: &mut GameRunner,
@@ -852,6 +860,7 @@ fn drive(
     obs: &mut Obs,
     accept: bool,
     restore_at_choice: bool,
+    zone_answer: ZoneAnswer,
 ) {
     for _ in 0..60 {
         let w = runner.state().waiting_for.clone();
@@ -870,7 +879,23 @@ fn drive(
             WaitingFor::Priority { .. } => runner.act(GameAction::PassPriority),
             ref zones @ WaitingFor::ChooseOneOfBranch { .. } if is_zone_choice(zones) => {
                 obs.prompts.push(name);
-                runner.act(GameAction::ChooseBranch { index: 0 })
+                let index = match zone_answer {
+                    ZoneAnswer::EveryListed => 0,
+                    ZoneAnswer::WhereItLies => {
+                        let option = match runner.state().objects[&found].zone {
+                            Zone::Graveyard => "Search graveyard",
+                            Zone::Hand => "Search hand",
+                            Zone::Library => "Search library",
+                            other => panic!("the card lies in {other:?}"),
+                        };
+                        zone_prompt(runner)
+                            .1
+                            .iter()
+                            .position(|description| description == option)
+                            .expect("each zone alone is an option")
+                    }
+                };
+                runner.act(GameAction::ChooseBranch { index })
             }
             WaitingFor::OptionalEffectChoice { player: P0, .. } => {
                 obs.prompts.push(name);
@@ -945,6 +970,18 @@ fn run_case_restoring(spec: &Spec, variant: &str) -> Obs {
 /// `variant`: first letter G(raveyard) / H(and) / L(ibrary) / X (exile: no zone the search can see) holds
 /// the found card; a trailing M puts a printed Mindlock Orb on the battlefield.
 fn run_case_deciding(spec: &Spec, variant: &str, accept: bool, restore_at_choice: bool) -> Obs {
+    let every = ZoneAnswer::EveryListed;
+    run_case_answering(spec, variant, accept, restore_at_choice, every)
+}
+
+/// [`run_case_deciding`] with `zone_answer` to the question which zones to search.
+fn run_case_answering(
+    spec: &Spec,
+    variant: &str,
+    accept: bool,
+    restore_at_choice: bool,
+    zone_answer: ZoneAnswer,
+) -> Obs {
     let mut scn = GameScenario::new();
     // The Sanctum flow's witness is a beginning-of-upkeep trigger (CR 503.1a + CR 500.6): it starts
     // one step earlier so the engine's own turn structure puts the trigger on the stack; every other
@@ -1169,7 +1206,14 @@ fn run_case_deciding(spec: &Spec, variant: &str, accept: bool, restore_at_choice
             count_events(&mut obs, &r.events, found);
         }
     }
-    drive(&mut runner, found, &mut obs, accept, restore_at_choice);
+    drive(
+        &mut runner,
+        found,
+        &mut obs,
+        accept,
+        restore_at_choice,
+        zone_answer,
+    );
     obs
 }
 
@@ -1223,13 +1267,13 @@ fn library_search_shuffles_once_for_every_member() {
 }
 
 /// CR 608.2d + CR 701.23a + CR 701.24a: with the card in the graveyard or hand and a library that may be
-/// searched, taking it there elects those zones only: the library is neither searched nor shuffled.
+/// searched, a search of that zone alone finds it: the library is neither searched nor shuffled.
 #[test]
 fn a_find_outside_the_library_leaves_it_alone_for_every_member() {
     let mut failures = Vec::new();
     for spec in SPECS {
         for variant in spec.variants.iter().filter(|v| matches!(**v, "G" | "H")) {
-            let o = run_case(spec, variant);
+            let o = run_case_answering(spec, variant, true, false, ZoneAnswer::WhereItLies);
             // Reach guard: the search offered the found card and it left its start zone.
             let found_it = o.pick_offered
                 && o.moves_of_found >= 1
@@ -1484,7 +1528,7 @@ fn finish_search(runner: &mut GameRunner, obs: &mut Obs, found: ObjectId, pick: 
         .act(GameAction::SelectCards { cards: pick })
         .expect("the selection is legal");
     count_events(obs, &result.events, found);
-    drive(runner, found, obs, true, false);
+    drive(runner, found, obs, true, false, ZoneAnswer::EveryListed);
     assert!(obs.stuck.is_none(), "{obs:?}");
     assert!(obs.completed, "the resolution completed: {obs:?}");
 }

@@ -3,12 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState, ManaType, ManaUnit } from "../../../adapter/types";
-import { useGameStore, type GameStore } from "../../../stores/gameStore";
+import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
 import { buildTargetSelectionProgress, gameStateFactory } from "../../../test/factories/gameStateFactory";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { YourLine } from "../YourLine";
+
+const dispatch = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => dispatch }));
 
 const mana = (color: ManaType, count: number, restrictions: ManaUnit["restrictions"] = []): ManaUnit[] =>
   Array.from({ length: count }, (_, index) => ({ color, restrictions, pip_id: index, source_id: 1 }) as unknown as ManaUnit);
@@ -23,9 +26,8 @@ const withMana = (game: GameState, ...units: ManaUnit[]): GameState =>
   ({ ...game, players: game.players.map((player) => (player.id === 0 ? { ...player, mana_pool: { mana: units } } : player)) });
 
 const onViewZone = vi.fn();
-const dispatch = vi.fn<GameStore["dispatch"]>(async () => []);
 function show(gameState: GameState) {
-  setGameStoreForTest({ gameState, dispatch, gameMode: "ai" });
+  setGameStoreForTest({ gameState, gameMode: "ai" });
   return render(<YourLine onViewZone={onViewZone} />);
 }
 const line = () => screen.getByRole("region", { name: "You" });

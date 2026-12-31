@@ -17,7 +17,8 @@ vi.mock("../../providers/GameProvider.tsx", () => ({
 }));
 vi.mock("../../game/sessionCleanup.ts", () => ({ clearPromptOverlayState: vi.fn() }));
 vi.mock("../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => vi.fn() }));
-vi.mock("../../game/dispatch.ts", () => ({
+vi.mock("../../game/dispatch.ts", async (original) => ({
+  ...await original<typeof import("../../game/dispatch.ts")>(),
   dispatchAction: vi.fn(),
   dispatchResolveAll: vi.fn(),
   undoLastAction: vi.fn(),
@@ -129,7 +130,6 @@ describe("every prompt of the game page, in the table view", () => {
         waitingFor: prompt.waitingFor,
         legalActions: prompt.legalActions ?? [],
         legalActionsByObject: prompt.legalActionsByObject ?? {},
-        dispatch: vi.fn(),
       });
       if (prompt.ui) useUiStore.setState(prompt.ui);
     });
@@ -142,8 +142,9 @@ describe("every prompt of the game page, in the table view", () => {
     const decisionBox = screen.getByRole("region", { name: "Your decision" });
     const box = decisionBox.querySelector<HTMLElement>("[data-dialog-surface='box']");
     expect(box, "the decision box holds the prompt").not.toBeNull();
-    // Only the last of several is shown.
-    expect(box!.childElementCount).toBe(1);
+    // One prompt and no more: the engine's prompts have a place of their own, and what a click opened stands after it.
+    const [asked, ...opened] = box!.children;
+    expect([...asked.children, ...opened]).toHaveLength(1);
     expect(decisionBox.querySelector("[data-table-decision]"), "and nothing else asks").toBeNull();
     const [main] = within(box!).getAllByRole("button", { name: prompt.main });
     expect(main).toBeDefined();

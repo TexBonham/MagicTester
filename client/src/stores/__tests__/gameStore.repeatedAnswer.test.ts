@@ -16,7 +16,7 @@ vi.mock("../../game/debugLog", () => ({ debugLog: vi.fn() }));
 
 const choose = (target: number): GameAction => ({ type: "ChooseTarget", data: { target: { Object: target } } });
 let engine: ReturnType<typeof goldfishEngine>;
-const dispatch = (action: GameAction) => useGameStore.getState().dispatch(action);
+const dispatch = (action: GameAction) => dispatchAction(action);
 const sent = () => engine.mutateLocal.mock.calls.flatMap(([{ command }]) => (command.kind === "action" ? [command.action] : []));
 
 const TARGET = { type: "TriggerTargetSelection", data: { player: HUMAN, target_slots: [], selection: { current_slot: 0 } } } as unknown as WaitingFor;
@@ -48,9 +48,9 @@ describe("an answer that is given again before the engine has taken it", () => {
   it("doesn't let another answer through to the next question", async () => {
     await start();
     const answer = engine.keepBusy();
-    const clicks = [dispatch(choose(7)), dispatch(choose(8))];
+    const clicks = [dispatchActionWithOutcome(choose(7)), dispatchActionWithOutcome(choose(8))];
     answer();
-    await expect(Promise.all(clicks)).resolves.toEqual([[], []]);
+    await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "superseded", cause: "queue-dropped" }]);
     expect(sent()).toEqual([choose(7)]);
 
     await dispatch(choose(8));
@@ -69,8 +69,11 @@ describe("an answer that is given again before the engine has taken it", () => {
 
   it("doesn't end a search whose library has just been opened", async () => {
     const search = (data: object) => ({ type: "SearchChoice", data: { player: HUMAN, cards: [], count: 0, other_zones: ["Graveyard"], ...data } }) as WaitingFor;
-    await start({ question: search({ unopened_library: { owner: HUMAN } }) });
-    const open: GameAction = { type: "DecideOptionalEffect", data: { accept: true } };
+    await start({ question: {
+      type: "ChooseOneOfBranch",
+      data: { player: HUMAN, controller: HUMAN, source_id: 1, branches: [{}, {}], branch_descriptions: ["Search library and graveyard", "Search graveyard"] },
+    } });
+    const open: GameAction = { type: "ChooseBranch", data: { index: 0 } };
     const nothing: GameAction = { type: "SelectCards", data: { cards: [] } };
     const answer = engine.keepBusy();
     engine.scriptNext((state) => ({ state: { ...state, waiting_for: search({ library_owner: HUMAN }) } }));
@@ -175,13 +178,15 @@ describe("an answer that is given again before the engine has taken it", () => {
     expect(sent()).toEqual([choose(7)]);
   });
 
-  it("is sent as before in every other game", async () => {
+  it("holds back nothing but the same answer again in every other game", async () => {
     await start({ solo: false });
+    engine.offer(choose(7), choose(8));
+    await dispatch(choose(6));
     const answer = engine.keepBusy();
     const clicks = [dispatch(choose(7)), dispatch(choose(7)), dispatch(choose(8))];
     answer();
     await Promise.all(clicks);
 
-    expect(sent()).toEqual([choose(7), choose(7), choose(8)]);
+    expect(sent()).toEqual([choose(6), choose(7), choose(8)]);
   });
 });

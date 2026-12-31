@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameState, ObjectAction, ObjectId } from "../../../adapter/types";
-import { abandonPendingDispatches, isDispatchIdle, undoLastAction } from "../../../game/dispatch";
+import { abandonPendingDispatches, dispatchAction, isDispatchIdle, undoLastAction } from "../../../game/dispatch";
 import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
@@ -166,7 +166,7 @@ describe("quick clicks before Undo", () => {
 
 describe("quick clicks in a payment", () => {
   beforeEach(() => start((state) => ({ ...state, waiting_for: { type: "ManaPayment", data: { player: HUMAN } } })));
-  const pay = () => { void useGameStore.getState().dispatch(PAY); };
+  const pay = () => { void dispatchAction(PAY); };
 
   it("pay with every land clicked before Pay, and tap none after it", async () => {
     const forests = pile("Forest");
