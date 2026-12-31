@@ -5,7 +5,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
 use nom::character::complete::{alpha1, alphanumeric1, space0, space1};
 use nom::combinator::{all_consuming, eof, map, not, opt, peek, recognize, value};
-use nom::sequence::{preceded, terminated};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_cost::{
@@ -1974,6 +1974,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
     // (`split_bestow_cost_components` in casting.rs) can route the mana sub-cost
     // through the mana-payment flow and the residual (Collect evidence) through
     // `pay_additional_cost`.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("madness\u{2014}").parse(text) {
+        if let Some((cost, remainder)) = parse_counted_symbol_cost(rest) {
+            return Some((Keyword::Madness(cost), remainder));
+        }
+    }
+
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("bestow\u{2014}").parse(text) {
         if let Some(bestow_cost) = parse_bestow_cost(rest) {
             return Some((Keyword::Bestow(bestow_cost), ""));
@@ -2500,6 +2506,27 @@ fn parse_leading_mana_cost(text: &str) -> Option<(ManaCost, &str)> {
     .parse(uppercase.as_str())
     .ok()?;
     Some((cost, &text[text.len() - rest.len()..]))
+}
+
+/// "Pay six {C}" (Emrakul, the World Anew): one symbol as often as the number says.
+fn parse_counted_symbol_cost(text: &str) -> Option<(ManaCost, &str)> {
+    let (symbol, count) = delimited(
+        tag_no_case::<_, _, OracleError<'_>>("pay "),
+        nom_primitives::parse_number,
+        space1,
+    )
+    .parse(text)
+    .ok()?;
+    match parse_leading_mana_cost(symbol)? {
+        (ManaCost::Cost { shards, generic: 0 }, remainder) => match shards.as_slice() {
+            [shard] => {
+                let shards = vec![*shard; usize::try_from(count).ok()?];
+                Some((ManaCost::Cost { shards, generic: 0 }, remainder))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn parse_dash_mana_cost(text: &str) -> Option<(ManaCost, &str)> {
