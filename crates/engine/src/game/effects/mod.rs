@@ -6127,6 +6127,22 @@ fn effect_reads_instruction_referent(effect: &Effect) -> bool {
             )
         });
     });
+    // "You may cast a spell with equal or lesser mana value" (Reinterpret) compares in its filter,
+    // without naming the object.
+    if let Effect::CastFromZone { target, .. } = effect {
+        reads |= crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+            matches!(prop, FilterProp::Cmc { value, .. } if value.any_ref(&mut |qty| {
+                matches!(
+                    qty,
+                    QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::CostPaidObject
+                            | ObjectScope::Demonstrative
+                            | ObjectScope::Anaphoric,
+                    }
+                )
+            }))
+        });
+    }
     reads
 }
 
