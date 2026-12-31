@@ -1,0 +1,36 @@
+name: A few tests
+on:
+  push:
+    branches: ['check/few-*']
+permissions:
+  contents: read
+jobs:
+  few:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Questions
+            command: cargo test --locked -p phase-engine --test integration_4 last_life
+          - name: Gate
+            command: cargo test --locked -p phase-ai --lib last_life
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Add swap for the compiler
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache-shared-key: rust-solo-engine
+      - name: ${{ matrix.name }}
+        run: ./scripts/annotate_failure.py "${{ matrix.name }}" ${{ matrix.command }}
