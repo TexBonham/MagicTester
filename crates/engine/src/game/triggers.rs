@@ -122,6 +122,8 @@ pub struct PendingTrigger {
     /// of subjects in the firing event batch that satisfied the filter; for an
     /// unfiltered firing of discard reports, the number of cards discarded in
     /// that occurrence (CR 701.9a, one instruction's discards — CR 608.2c).
+    /// For "whenever you cast a spell with one or more targets", the number of
+    /// those targets (`trigger_matchers::count_targets_of_cast_spell`).
     /// When `Some`, it overrides the scalar event amount for "that many".
     /// Flows from `collect_matching_triggers` →
     /// `push_pending_trigger_to_stack_with_event_batch` →
@@ -5320,7 +5322,12 @@ fn collect_matching_triggers_inner(
                         &trigger_events,
                     )
                 } else {
-                    None
+                    super::trigger_matchers::count_targets_of_cast_spell(
+                        state,
+                        trig_def,
+                        &trigger_event,
+                        &match_context,
+                    )
                 };
                 let mut pending_ability = ability.clone();
                 pending_ability.context.triggering_spell_target =
@@ -20660,7 +20667,7 @@ fn latched_property_kind(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -20701,6 +20708,7 @@ fn latched_property_kind(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -22434,7 +22442,11 @@ fn player_scope_unbound(scope: &PlayerScope, reader: BindingReader) -> bool {
         // `Target` is the first PLAYER target, which no earlier instruction of a
         // hypothetical resolution hands over (the walker binds only revealed or
         // looked-at objects), so it stays unbound for both readers.
-        PlayerScope::ScopedPlayer | PlayerScope::Target | PlayerScope::RecipientController => true,
+        // The same holds for a player chosen earlier in the resolution.
+        PlayerScope::ScopedPlayer
+        | PlayerScope::Target
+        | PlayerScope::ChosenPlayer { .. }
+        | PlayerScope::RecipientController => true,
         // CR 109.4 + CR 108.3: the controller or owner of the node's first object
         // target (`ability_utils::parent_target_controller` / `parent_target_owner`).
         PlayerScope::ParentObjectTarget { .. } => match reader {
@@ -22796,7 +22808,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. } => false,
     }
 }
@@ -23340,7 +23352,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         },
         // CR 607.2a: the source's linked-exile population, adjudicated exactly as
         // `TargetFilter::ExiledBySource` is.
-        FilterProp::SameNameAsExiledBySource => match reader {
+        FilterProp::SameNameAsExiledBySource | FilterProp::ExiledBySource => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             // CR 106.7 + CR 607.2a: the persistent link store is state.
             BindingReader::HypotheticalResolution(_) => false,
@@ -23351,7 +23363,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         // CR 115.9c: a permissive per-object predicate that reads no binding at
         // all — its reader is a bare `true`, and the real check runs against the
         // stack entry's own targets.
-        FilterProp::HasSingleTarget
+        FilterProp::TargetCount { .. }
         // CR 613.1 + CR 607.2d: choices PERSISTED on the source or on a player,
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
@@ -41881,7 +41893,7 @@ pub mod tests {
             },
             FilterProp::SameName,
             FilterProp::CHOSEN_CREATURE_TYPE,
-            FilterProp::HasSingleTarget,
+            FilterProp::SINGLE_TARGET,
             FilterProp::OtherThanTriggerObject,
             FilterProp::InZone {
                 zone: Zone::Graveyard,

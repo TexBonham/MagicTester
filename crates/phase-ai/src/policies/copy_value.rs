@@ -570,6 +570,7 @@ mod tests {
                 pending_cast: Box::new(pending_cast),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };
@@ -635,6 +636,7 @@ mod tests {
                 pending_cast: Box::new(pending_cast),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };

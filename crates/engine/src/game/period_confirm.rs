@@ -6236,7 +6236,7 @@ fn in_class(qty: &crate::types::ability::QuantityRef) -> bool {
         | Q::CardsDiscardedThisTurn { .. }
         | Q::TokensCreatedThisTurn { .. }
         | Q::PlayerActionsThisTurn { .. }
-        | Q::CommanderCastFromCommandZoneCount => true,
+        | Q::CommanderCastFromCommandZoneCount { .. } => true,
         Q::StartingLifeTotal { .. }
         | Q::StartingDeckSize { .. }
         | Q::TriggeringDiscoverValue

@@ -5376,9 +5376,9 @@ fn assert_minus_counter_node(
             let tf = typed_leg(target).expect("counter target should be typed");
             assert!(has_type(tf, TypeFilter::Creature));
             assert_eq!(
-                tf.properties.contains(&FilterProp::Another),
+                tf.properties.contains(&FilterProp::OtherThanEarlierTargets),
                 another,
-                "unexpected Another property on {tf:?}",
+                "other than the targets before: {tf:?}",
             );
         }
         other => panic!("expected PutCounter, got {other:?}"),
@@ -5402,9 +5402,9 @@ fn assert_plus_counter_node(
             let tf = typed_leg(target).expect("counter target should be typed");
             assert!(has_type(tf, TypeFilter::Creature));
             assert_eq!(
-                tf.properties.contains(&FilterProp::Another),
+                tf.properties.contains(&FilterProp::OtherThanEarlierTargets),
                 another,
-                "unexpected Another property on {tf:?}",
+                "other than the targets before: {tf:?}",
             );
         }
         other => panic!("expected PutCounter, got {other:?}"),
@@ -8896,7 +8896,7 @@ fn target_subject_damage_inherited_self_leg_binds_root_slot() {
                 target: TargetFilter::Typed(TypedFilter { properties, .. }),
                 damage_source: Some(DamageSource::Target),
                 ..
-            } if properties.iter().any(|property| matches!(property, FilterProp::Another))
+            } if properties.contains(&FilterProp::OtherThanEarlierTargets)
         ),
         "expected target-source first damage leg, got {first:#?}"
     );
@@ -9746,12 +9746,13 @@ fn try_split_damage_compound_cone_of_flame_three_targets() {
         .expect("expected sub_ability for third damage event");
     assert!(
         matches!(
-            *sub_sub.effect,
+            &*sub_sub.effect,
             Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 3 },
-                target: TargetFilter::Any,
+                target: TargetFilter::Typed(typed),
                 ..
-            }
+            } if typed.type_filters.is_empty()
+                && typed.properties == [FilterProp::OtherThanEarlierTargets]
         ),
         "third damage event should be DealDamage(3, Any), got: {:?}",
         sub_sub.effect
@@ -18302,7 +18303,7 @@ fn effect_copy_it_for_each_commander_cast_sets_repeat_for() {
     assert!(matches!(
         def.repeat_for,
         Some(QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount
+            qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None }
         })
     ));
 }
@@ -43582,7 +43583,7 @@ fn change_targets_spell_or_ability_with_single_target() {
     assert!(forced_to.is_none());
     let single = || {
         TargetFilter::Typed(TypedFilter {
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::SINGLE_TARGET],
             ..TypedFilter::default()
         })
     };
@@ -57607,7 +57608,7 @@ fn effect_gain_life_for_each_creature_attacking_you() {
                     qty: QuantityRef::ObjectCount {
                         filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
                             FilterProp::Attacking {
-                                scope: Default::default(),
+                                scope: phase_ast::types::ability::AttackDefenderMatch::DirectPlayer,
                                 defender: Some(ControllerRef::You)
                             }
                         ]),),
@@ -58918,21 +58919,9 @@ fn effect_draw_for_each_tapped_creature_target_opponent_controls() {
         "Draw a card for each tapped creature target opponent controls.",
         AbilityKind::Spell,
     );
-    let Effect::TargetOnly {
-        target: TargetFilter::Typed(target),
-    } = &*def.effect
-    else {
-        panic!(
-            "Expected TargetOnly target opponent wrapper, got {:?}",
-            def.effect
-        );
-    };
-    assert_eq!(target.controller, Some(ControllerRef::Opponent));
-    assert!(target.type_filters.is_empty());
-
-    let draw = def.sub_ability.as_ref().expect("expected draw sub ability");
-    let Effect::Draw { count, target } = &*draw.effect else {
-        panic!("Expected Draw sub ability, got {:?}", draw.effect);
+    // The count declares its player itself; a head that declares them too would target them twice.
+    let Effect::Draw { count, target } = &*def.effect else {
+        panic!("Expected Draw, got {:?}", def.effect);
     };
     assert_eq!(*target, TargetFilter::Controller);
     match count {
@@ -59589,7 +59578,9 @@ fn venom_blast_put_counters_then_optional_other_target_damage_shape() {
     let TargetFilter::Typed(filter) = target else {
         panic!("expected typed other-creature recipient, got {target:?}");
     };
-    assert!(filter.properties.contains(&FilterProp::Another));
+    assert!(filter
+        .properties
+        .contains(&FilterProp::OtherThanEarlierTargets));
     assert_eq!(*damage_source, Some(DamageSource::Target));
     assert_eq!(
         *amount,
@@ -89552,7 +89543,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -89591,6 +89582,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -136526,9 +136518,15 @@ fn your_next_main_phase_this_turn_is_bounded_to_the_turn() {
 /// only, so it must not take the either-main-phase reading.
 #[test]
 fn your_next_first_main_phase_is_not_either_main_phase() {
-    let text =
-        "at the beginning of your next first main phase, add x mana in any combination of colors";
-    assert_eq!(strip_temporal_prefix(text), (text, None));
+    let (rest, condition) = strip_temporal_prefix(
+        "at the beginning of your next first main phase, add x mana in any combination of colors",
+    );
+    assert_eq!(rest, "add x mana in any combination of colors");
+    let Some(DelayedTriggerCondition::WhenNextEvent { trigger, .. }) = condition else {
+        panic!("a delayed condition, got {condition:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Phase);
+    assert_eq!(trigger.phase, Some(Phase::PreCombatMain));
 }
 
 /// CR 701.20a + CR 700.6 + CR 608.2c: Jhoira, Weatherlight Corsair reveals

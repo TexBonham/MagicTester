@@ -43,7 +43,7 @@ const XENAGOS: &str = "Indestructible\nAs long as your devotion to red and green
 const TEMPEST_CALLER: &str =
     "When this creature enters, tap all creatures target opponent controls.";
 const PRODIGAL_PYROMANCER: &str = "{T}: This creature deals 1 damage to any target.";
-const NATURES_WILL: &str = "Whenever one or more creatures you control deal combat damage to a player, tap all lands that player controls and untap all lands you control.";
+const FAERIES_GOAD: &str = "Whenever one or more Faeries you control deal combat damage to a player, goad target creature that player controls.";
 const SIGIL_OF_SLEEP: &str = "Enchant creature\nWhenever enchanted creature deals damage to a player, return target creature that player controls to its owner's hand.";
 
 fn cast_announce(runner: &mut GameRunner, card: ObjectId) {
@@ -961,21 +961,22 @@ fn companion_player_recheck_ignores_a_later_triggers_damage_batch() {
 fn retarget_keeps_damaged_player_binding_from_entry_trigger_event() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    scenario.add_enchantment_from_oracle(P0, "Nature's Will", NATURES_WILL);
-    let attacker = scenario.add_creature(P0, "Attacker", 2, 2).id();
-    for player in [P0, P1] {
-        scenario.add_basic_land(player, ManaColor::Green);
-    }
+    scenario.add_enchantment_from_oracle(P0, "Alela, Cunning Conqueror", FAERIES_GOAD);
+    let attacker = scenario
+        .add_creature(P0, "Attacker", 2, 2)
+        .with_subtypes(vec!["Faerie"])
+        .id();
+    let theirs = [(); 2].map(|()| scenario.add_creature(P1, "Theirs", 2, 2).id());
     let mut runner = scenario.build();
     run_combat(&mut runner, vec![attacker], vec![]);
-    choose(&mut runner, TargetRef::Player(P1));
+    choose(&mut runner, TargetRef::Object(theirs[0]));
 
     let index = runner.state().stack.len() - 1;
     let entry = &runner.state().stack[index];
     assert_eq!(
         entry.ability().map(|ability| ability.targets.clone()),
-        Some(vec![TargetRef::Player(P1)]),
-        "reach guard: Nature's Will is on the stack bound to P1"
+        Some(vec![TargetRef::Object(theirs[0])]),
+        "reach guard: the trigger is on the stack with a creature of P1"
     );
     assert!(
         !runner
@@ -986,9 +987,9 @@ fn retarget_keeps_damaged_player_binding_from_entry_trigger_event() {
     );
 
     // CR 115.7a: "that player" is the damaged player, so retargeting the
-    // trigger offers only P1, read from the entry's own triggering event.
+    // trigger offers only P1's creatures, read from the entry's own triggering event.
     assert_eq!(
         legal_new_targets_for_stack_entry(runner.state(), index),
-        vec![TargetRef::Player(P1)]
+        theirs.map(TargetRef::Object)
     );
 }

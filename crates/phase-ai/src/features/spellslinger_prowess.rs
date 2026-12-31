@@ -626,9 +626,7 @@ mod tests {
             detect(&[entry(c, 1)]).cast_payoff_count
         };
         let single_target = || {
-            TargetFilter::Typed(
-                TypedFilter::default().properties(vec![FilterProp::HasSingleTarget]),
-            )
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::SINGLE_TARGET]))
         };
         let creature = || TargetFilter::Typed(TypedFilter::creature());
 
@@ -658,7 +656,7 @@ mod tests {
         };
         for untyped in [TypedFilter::default(), TypedFilter::card()] {
             assert_eq!(count(untyped.clone(), linked()), 1);
-            assert_eq!(count(untyped, FilterProp::HasSingleTarget), 0);
+            assert_eq!(count(untyped, FilterProp::SINGLE_TARGET), 0);
         }
         assert_eq!(count(TypedFilter::creature(), linked()), 0);
     }

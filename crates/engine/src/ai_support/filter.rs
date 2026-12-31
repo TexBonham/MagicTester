@@ -1202,7 +1202,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::Targets { .. }
         | FilterProp::TargetsOnly { .. }
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
         // CR 723.3d: the prepare-spell marker (`prepared_copy_source`) is not part
@@ -1215,6 +1215,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::DifferentNameFrom { .. }
         | FilterProp::DistinctFrom { .. }

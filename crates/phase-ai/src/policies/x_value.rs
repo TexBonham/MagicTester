@@ -861,6 +861,7 @@ mod tests {
                 pending_cast: Box::new(helix_pinnacle_pending_activation()),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };
@@ -911,6 +912,7 @@ mod tests {
                 pending_cast: Box::new(helix_pinnacle_pending_activation()),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };
@@ -964,6 +966,7 @@ mod tests {
                 pending_cast: Box::new(fireball_pending_cast()),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };
@@ -1023,6 +1026,7 @@ mod tests {
                 pending_cast: Box::new(fireball_pending_cast()),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };
@@ -1160,6 +1164,7 @@ mod tests {
                 pending_cast: Box::new(pending_cast),
                 convoke_mode: None,
                 x_cost_previews: vec![],
+                refused: vec![],
             },
             candidates: Vec::new(),
         };

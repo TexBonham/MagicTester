@@ -4596,7 +4596,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,
         },
         QuantityRef::ColorsInCommandersColorIdentity => Axes::NONE,
-        QuantityRef::CommanderCastFromCommandZoneCount => Axes::NONE,
+        QuantityRef::CommanderCastFromCommandZoneCount { .. } => Axes::NONE,
         QuantityRef::CommanderManaValue { owner, zones: _ } => {
             // CR 903.3d / CR 903.3e: the owner axis is the scanned
             // `ControllerRef`; `zones` widens the census extent, not its axis
@@ -7128,7 +7128,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::IsChosenColor { chosen_by: crate::types::ability::ChosenColorBy::Source | crate::types::ability::ChosenColorBy::SourceLinked }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -7162,6 +7162,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         // CR 205.3m + CR 903.3: reads commander designation + the candidate's own
         // creature types — a board/object read, no player resource.
@@ -7736,7 +7737,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
-        PlayerScope::SourceChosenPlayer => Axes::NONE,
+        PlayerScope::SourceChosenPlayer | PlayerScope::ChosenPlayer { .. } => Axes::NONE,
         // CR 513.1: turn-agnostic end-step deadline reached via the
         // `UntilNextStepOf` duration walk — a pure timing referent, no axes.
         PlayerScope::AnyTurn => Axes::NONE,
@@ -12133,6 +12134,7 @@ fn poisoned(out: &mut Vec<ComparatorRead>, player: &PlayerScope) {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => return out.push(ComparatorRead::Unstated),

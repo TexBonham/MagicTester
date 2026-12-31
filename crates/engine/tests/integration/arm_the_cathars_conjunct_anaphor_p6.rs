@@ -504,40 +504,17 @@ fn advance_to_target_prompt(runner: &mut GameRunner) {
     );
 }
 
-/// **H-2.6 — Blue Dragon, residue #32's KNOWN-BAD LOCK** (lead ruling, ledger
-/// entry 89 S-a/S-b). Verbatim Oracle.
+/// **H-2.6 — Blue Dragon.** Verbatim Oracle.
 ///
-/// The row asserts the CLASS axis is correct — three declared creatures take
-/// -3/-0, -2/-0 and -1/-0 — and PINS one reading that is **known bad** and is
-/// accepted residue, so a future fix trips this row **on purpose**:
-///
-///   * **(i)** fixed: the head slot "target creature an opponent controls" is
-///     mandatory. `oracle_trigger.rs`'s `has_up_to` now needs the "up to" to
-///     govern the body's first target phrase (CR 115.6).
-///   * **(ii)** an "other target creature" conjunct lowers to other-than-**the
-///     source**, where Oracle's "other" means other than the **earlier target
-///     instance**. No rule defines "other" or "another" in card text; the
-///     meaning is plain English, reached through CR 608.2c ("apply the rules of
-///     English"). CR 601.2c is NOT the authority for it and says the converse —
-///     absent a restriction, the same object may be chosen once for EACH
-///     instance of the word "target". So the source is wrongly excluded.
-///
-///     Only the source exclusion is pinned, and that is deliberate `[measured]`.
-///     The engine already REJECTS the earlier instance's creature for a later
-///     slot: after `ChooseTarget(Some(foe))` fills slot 0, submitting `foe` for
-///     slot 1 returns `InvalidAction("Illegal target selected")`. The prompt's
-///     precomputed `legal_targets` still lists it, because that list is not
-///     narrowed as slots are filled — so an assertion read off `legal_targets`
-///     could not tell a correct implementation from a broken one anyway: a
-///     correct one MUST still offer that creature there, since slot 0 might yet
-///     take a different one.
-///
-/// Neither reading changes between PHASE_BASE and the candidate; both are
-/// residue #32, not phase-6 regressions.
+/// Three declared creatures take -3/-0, -2/-0 and -1/-0. The head slot "target
+/// creature an opponent controls" is mandatory: `oracle_trigger.rs`'s
+/// `has_up_to` needs the "up to" to govern the body's first target phrase (CR
+/// 115.6). An "other target creature" conjunct is other than the earlier target
+/// instances, by the rules of English (CR 608.2c), so the source may be chosen.
 ///
 /// PAIR: M-1, M-2 for the pump assertions.
 #[test]
-fn blue_dragon_three_conjuncts_with_known_bad_lock() {
+fn blue_dragon_three_conjuncts() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let foe = scenario.add_creature(P1, "Foe", 5, 5).id();
@@ -562,15 +539,9 @@ fn blue_dragon_three_conjuncts_with_known_bad_lock() {
     );
     assert!(slots[2].0);
 
-    // KNOWN BAD (ii) — residue #32. "other" is read as other-than-the-source.
+    // (ii) "other" is other than the earlier target, so the Dragon itself may be chosen.
     let other_slot = first_prompt_legal(runner.state(), 1);
-    assert!(
-        !other_slot.contains(&TargetRef::Object(dragon)),
-        "KNOWN BAD (residue #32 (ii)): the SOURCE is excluded from an 'other \
-         target creature' slot, though Oracle's 'other' means other than the \
-         earlier target INSTANCE (CR 608.2c: apply the rules of English). \
-         A fix is EXPECTED to trip this."
-    );
+    assert!(other_slot.contains(&TargetRef::Object(dragon)));
 
     choose_slots(&mut runner, &[Some(foe), Some(mine_a), Some(mine_b)]);
     settle(&mut runner);

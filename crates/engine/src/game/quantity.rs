@@ -2203,6 +2203,7 @@ pub(crate) fn player_scope_is_source_context_previewable(scope: &PlayerScope) ->
             .is_none_or(player_scope_is_source_context_previewable),
         PlayerScope::ScopedPlayer
         | PlayerScope::Target
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::SpecificPlayer { .. }
@@ -2806,7 +2807,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -3165,7 +3166,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -3509,7 +3510,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ManaSpentToCast { .. }
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
@@ -3818,7 +3819,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -6863,7 +6864,7 @@ fn resolve_ref_exact(
         },
         QuantityRef::TargetZoneCardCount {
             zone,
-            scope: _,
+            scope,
             binding: _,
         } => {
             // CR 601.2c: the count reads its OWN slot's choice — the
@@ -6875,16 +6876,22 @@ fn resolve_ref_exact(
             let ordinal =
                 crate::game::ability_utils::quantity_slot_player_ordinal(targets, ability)
                     .unwrap_or(0);
-            let target_player = targets
-                .iter()
-                .filter_map(|t| {
-                    if let TargetRef::Player(pid) = t {
-                        Some(*pid)
-                    } else {
-                        None
-                    }
-                })
-                .nth(ordinal);
+            let target_player = match scope {
+                // CR 508.5: "defending player mills half their library".
+                ControllerRef::DefendingPlayer { reading } => {
+                    defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                }
+                _ => targets
+                    .iter()
+                    .filter_map(|t| {
+                        if let TargetRef::Player(pid) = t {
+                            Some(*pid)
+                        } else {
+                            None
+                        }
+                    })
+                    .nth(ordinal),
+            };
             if let Some(pid) = target_player {
                 state
                     .players
@@ -7433,9 +7440,14 @@ fn resolve_ref_exact(
         QuantityRef::ColorsInCommandersColorIdentity => usize_to_i32_saturating(
             super::commander::commander_color_identity(state, controller).len(),
         ),
-        QuantityRef::CommanderCastFromCommandZoneCount => u32_to_i32_saturating(
+        QuantityRef::CommanderCastFromCommandZoneCount { of: None } => u32_to_i32_saturating(
             super::commander::commander_casts_from_command_zone(state, controller),
         ),
+        QuantityRef::CommanderCastFromCommandZoneCount { of: Some(scope) } => {
+            object_id_for_scope(state, *scope, ctx.clone(), targets).map_or(0, |commander| {
+                u32_to_i32_saturating(super::commander::casts_from_command_zone(state, commander))
+            })
+        }
         // CR 903.3d / CR 903.3e: mana value of a commander the owner owns,
         // read live (CR 903.3e "current characteristics", CR 202.3). The sync
         // reader takes the first candidate by `ObjectId`, else 0: inside a
@@ -10412,6 +10424,26 @@ pub(crate) fn hand_card_with_defined_pt<'a>(
     view
 }
 
+/// CR 400.7 + CR 602.2a + CR 608.2h: the incarnation of an activated ability's source
+/// that is read from last known information: the one the ability was announced for, or
+/// the one that was there after its costs were paid, whichever left the battlefield,
+/// exile or stack. `None` for a source that is still there, and for an ability used
+/// from the graveyard (Scavenge), which leaves no snapshot and reads the live card.
+fn departed_source_incarnation(
+    state: &GameState,
+    source: ObjectId,
+    ability: &ResolvedAbility,
+) -> Option<u64> {
+    let history = state.lki_by_incarnation.get(&source)?;
+    [
+        ability.announced_source_incarnation,
+        ability.source_incarnation,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|incarnation| history.contains_key(incarnation))
+}
+
 fn resolve_object_pt<F, G>(
     state: &GameState,
     scope: ObjectScope,
@@ -10476,23 +10508,13 @@ where
             let expects_battlefield = ability.is_none_or(|a| a.trigger_source.is_some());
             if expects_battlefield {
                 read_object_pt_by_id(state, ctx.source, &obj_extract, &lki_extract).unwrap_or(0)
-            } else if let Some(incarnation) = ability
-                .and_then(|a| a.source_incarnation)
-                // CR 400.7 + CR 602.2a: a snapshot at the captured incarnation
-                // proves the source LEFT that incarnation (a departure from the
-                // battlefield, exile or stack). A source that paid its own move
-                // cost has `source_incarnation` stamped AFTER the cost, so it
-                // has no snapshot there and keeps its live read — the Scavenge
-                // shape, a graveyard ability reading the live card.
-                .filter(|incarnation| {
-                    state
-                        .lki_by_incarnation
-                        .get(&ctx.source)
-                        .is_some_and(|history| history.contains_key(incarnation))
-                })
+            } else if let Some(incarnation) =
+                ability.and_then(|a| departed_source_incarnation(state, ctx.source, a))
             {
                 // CR 608.2h: an activated ability's source is read from the
-                // incarnation that activated it. Grenzo, Dungeon Warden's
+                // incarnation that activated it. Heartfire Immolator, sacrificed
+                // as the cost, deals the damage of the power it last had, and
+                // Grenzo, Dungeon Warden's
                 // "power less than or equal to Grenzo's power" is activated on
                 // the battlefield; if Grenzo leaves in response, the moved card
                 // is compared against the power it last had there, not the base
@@ -10798,6 +10820,20 @@ where
                     }
                     _ => None,
                 })
+            })
+            // CR 608.2h: "Sacrifice this creature: You gain life equal to its power"
+            // names nothing else, so "its" is the source that was the cost.
+            .or_else(|| {
+                let incarnation =
+                    ability.and_then(|a| departed_source_incarnation(state, ctx.source, a))?;
+                read_object_characteristic_for_incarnation(
+                    state,
+                    ctx.source,
+                    Some(incarnation),
+                    Zone::Battlefield,
+                    &obj_extract,
+                    &lki_extract,
+                )
             })
             .unwrap_or(0),
         // CR 608.2c: MV-only class today ({Parker Luck, Keen Duelist} reference
@@ -11334,6 +11370,7 @@ pub(crate) fn resolve_single_player_scope(
         // CR 613.1: the player persisted on the source via an "as ~ enters,
         // choose a player" replacement (Entropic Specter, Sewer Nemesis).
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx),
+        PlayerScope::ChosenPlayer { index } => chosen_player_of(ability, *index),
         // Aggregate scopes have no single-player reading.
         PlayerScope::Opponent { .. } | PlayerScope::AllPlayers { .. } => None,
         PlayerScope::AnyTurn => {
@@ -11347,6 +11384,11 @@ pub(crate) fn resolve_single_player_scope(
             )
         }
     }
+}
+
+/// CR 109.4 + CR 608.2c: the player an earlier "choose an opponent" of this resolution chose.
+fn chosen_player_of(ability: Option<&ResolvedAbility>, index: u8) -> Option<PlayerId> {
+    ability?.chosen_players.get(usize::from(index)).copied()
 }
 
 /// CR 102 + CR 119 + CR 402: Resolve a per-player scalar through a `PlayerScope`.
@@ -11460,6 +11502,9 @@ where
         PlayerScope::SourceChosenPlayer => source_chosen_player_for_context(state, &ctx)
             .and_then(|pid| state.players.iter().find(|p| p.id == pid))
             .map_or(0, &mut extract),
+        PlayerScope::ChosenPlayer { index } => chosen_player_of(ability, *index)
+            .and_then(|pid| state.players.iter().find(|p| p.id == pid))
+            .map_or(0, &mut extract),
         // CR 104.3 + CR 104.5 + CR 800.4: a player who has left the game is
         // excluded from the aggregate population, same as
         // `resolve_player_count`'s candidate loop (outside its life-history
@@ -11562,6 +11607,7 @@ where
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => {
@@ -17186,7 +17232,7 @@ mod tests {
         record_commander_cast(&mut state, opponent_commander);
 
         let expr = QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount,
+            qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None },
         };
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(0), ObjectId(0)), 3);
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(1), ObjectId(0)), 1);

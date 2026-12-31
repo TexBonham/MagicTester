@@ -2316,6 +2316,11 @@ pub(crate) fn drain_pending_continuation(state: &mut GameState, events: &mut Vec
                 !crate::game::boss::hero_event_owns_damage_batch(state, continuation)
             })
     {
+        // CR 608.2c + CR 613.1: what the answer changed holds for the next
+        // instruction. "The Ring tempts you. Search your library for a card that
+        // shares a color with a legendary creature you control" finds the new
+        // Ring-bearer legendary, as it does when no question interrupted the spell.
+        crate::game::layers::flush_layers(state);
         // Each sidecar channel is extended only when it is live: the linked
         // batch when the detached tail holds a linked-exile consumer, the
         // created-token union when the driver opened it.
@@ -10496,7 +10501,8 @@ fn resolve_optional_effect_decision_step(
             || optional_payment_is_unaffordable(state, &ability)
             || life::optional_loss_is_infeasible(state, &ability, None)
             || become_copy::linked_copy_is_infeasible(state, &ability, None)
-            || copy_spell::specified_copy_is_infeasible(state, &ability, None))
+            || copy_spell::specified_copy_is_infeasible(state, &ability, None)
+            || described_object_candidates(state, &ability).is_some_and(|pool| pool.is_empty()))
     {
         return resolve_optional_effect_decision_step(
             state,
@@ -11266,6 +11272,7 @@ fn declined_search_player_scope_dependency(
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -12594,6 +12601,7 @@ fn duration_outlives_declined_gate(duration: &Duration) -> bool {
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { id: _ } => false,
@@ -18061,9 +18069,6 @@ fn collect_clause_minimum_refs<'a>(expr: &'a QuantityExpr, out: &mut Vec<&'a Qua
                     // here, it wants `EventContextAmount`, not a guard on this
                     // arm.
                     | QuantityRef::PreviousEffectAmount { .. }
-                    // The same look-back at the count of a completed instruction: "Sacrifice any
-                    // number of creatures. Each opponent sacrifices that many" (War of the Spark).
-                    | QuantityRef::PreviousEffectCount
             ) {
                 out.push(qty);
             }
@@ -19637,11 +19642,65 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
                     .iter()
                     .any(|target| matches!(target, TargetRef::Object(_)))
         }
-        _ => false,
+        effect => described_object(effect).is_some_and(|target| {
+            ability.multi_target.is_none()
+                && !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !ability
+                    .targets
+                    .iter()
+                    .any(|target| matches!(target, TargetRef::Object(_)))
+        }),
     };
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && needs_resolution_object_choice
         && ability.distribution.is_none()
+}
+
+/// CR 115.10a + CR 608.2d: the single permanent that an instruction describes without the
+/// word "target" and that is chosen as it is carried out: "untap a creature you control",
+/// "create a token that's a copy of a nonlegendary enchantment you control", "remove a
+/// counter from a creature you control".
+fn described_object(effect: &Effect) -> Option<&TargetFilter> {
+    match effect {
+        Effect::SetTapState {
+            target,
+            scope: EffectScope::Single,
+            ..
+        }
+        | Effect::RemoveCounter {
+            target,
+            scope: crate::types::ability::CounterRemovalScope::Single,
+            ..
+        }
+        | Effect::CopyTokenOf {
+            target,
+            source_filter: None,
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
+/// CR 608.2d: the permanents that the [`described_object`] of this instruction can be now: a
+/// player can't choose one with which the instruction can't be carried out (a tapped permanent
+/// to tap, one without such a counter). `None` when the instruction leaves no such choice open.
+pub(crate) fn described_object_candidates(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<Vec<ObjectId>> {
+    let target = described_object(&ability.effect)?;
+    awaits_resolution_object_choice(ability).then(|| {
+        resolution_choice_candidates(state, ability, target, |id| match &ability.effect {
+            Effect::SetTapState { state: change, .. } => {
+                tap_untap::tap_state_can_change(state, id, *change)
+            }
+            Effect::RemoveCounter { counter_type, .. } => {
+                counters::has_removable_counter(state, id, counter_type.as_ref())
+            }
+            _ => true,
+        })
+    })
 }
 
 /// CR 608.2c + CR 608.2d: a later repetition re-asks the resolution-time object
@@ -19874,7 +19933,7 @@ pub(crate) fn open_resolution_object_choice_candidates(
         Effect::TurnFaceUp { target } => Some(turn_face_up::resolution_choice_candidates(
             state, chain, target,
         )),
-        _ => None,
+        _ => described_object_candidates(state, chain),
     })
 }
 
@@ -19932,6 +19991,7 @@ fn open_resolution_object_choice(state: &GameState) -> Option<&ResolvedAbility> 
         | Effect::BecomeCopy { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::CopySpell { .. } => awaits_resolution_object_choice(chain),
+        effect if described_object(effect).is_some() => awaits_resolution_object_choice(chain),
         Effect::PutCounter { .. } => counters::awaits_resolution_recipient_choice(chain),
         _ => false,
     };
@@ -25389,6 +25449,12 @@ fn optional_instruction_is_infeasible(
             let effective = hydrate_event_context_targets(state, ability);
             counters::remove_counter_optional_is_infeasible(state, effective.as_ref())
         }
+        // CR 608.2d: "you may tap an untapped artifact you control. If you do, …" with no such
+        // artifact, "you may create a token that's a copy of an enchantment you control" with
+        // no enchantment.
+        Effect::SetTapState { .. } | Effect::CopyTokenOf { .. } => {
+            described_object_candidates(state, ability).is_some_and(|pool| pool.is_empty())
+        }
         // CR 122.5 + CR 608.2d: hydrate event-context targets before asking the
         // move resolver's feasibility authority, exactly as resolution does.
         Effect::MoveCounters { .. } => {
@@ -29753,7 +29819,7 @@ fn pin_resolution_exile_batch(ability: &mut ResolvedAbility, batch: &[ObjectInca
     }
 }
 
-fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
+pub(crate) fn effect_consumes_event_context_amount(effect: &Effect) -> bool {
     let mut consumes = false;
     effect.for_each_quantity_expr(&mut |quantity| {
         consumes |= quantity_expr_references_event_context_amount(quantity);
@@ -36772,7 +36838,7 @@ fn resolve_chain_body(
                         })
                 }))
             }
-            _ => None,
+            _ => described_object_candidates(state, ability),
         };
         if let Some(legal) = object_choices {
             match legal.len() {
@@ -44731,6 +44797,9 @@ fn resolve_grant_next_spell_ability(
     // future variant forces a maintainer to re-confirm its next-spell semantics.
     let player = match player_scope {
         PlayerScope::Target => Some(ability.target_player()),
+        PlayerScope::ChosenPlayer { index } => {
+            ability.chosen_players.get(usize::from(index)).copied()
+        }
         // CR 513.1: `AnyTurn` is a duration-timing referent that never reaches a
         // next-spell player-selection position; default to the controller.
         PlayerScope::Controller

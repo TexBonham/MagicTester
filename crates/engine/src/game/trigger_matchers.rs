@@ -2857,10 +2857,10 @@ pub(super) fn match_spell_cast(
     }) {
         return false;
     }
-    // CR 115.9a / CR 115.9c: a single target, counted as the requirement says.
+    // CR 115.9a / CR 115.9c: as many targets as required, counted as the requirement says.
     if let Some(count) = valid_card
         .as_deref()
-        .and_then(super::filter::single_target_count)
+        .and_then(super::filter::target_count_requirement)
     {
         let targets = state
             .stack
@@ -2874,6 +2874,40 @@ pub(super) fn match_spell_cast(
         }
     }
     valid_player_matches(trigger, state, *controller, source_context)
+}
+
+/// CR 115.9a + CR 603.2: "Whenever you cast a spell with one or more targets, draw that many
+/// cards", "a spell that targets one or more creatures …, put that many …": how many targets the
+/// condition found, recorded as the ability triggers. Only for an ability whose first instruction
+/// reads the number: behind another one, "that many" is what that one did.
+pub(super) fn count_targets_of_cast_spell(
+    state: &GameState,
+    trigger: &TriggerDefinition,
+    event: &GameEvent,
+    source_context: &TriggerSourceContext,
+) -> Option<u32> {
+    let GameEvent::SpellCast { object_id, .. } = event else {
+        return None;
+    };
+    let execute = trigger.execute.as_deref()?;
+    if !super::effects::effect_consumes_event_context_amount(&execute.effect) {
+        return None;
+    }
+    let valid_card = trigger.valid_card.as_ref()?;
+    let entry = state.stack.iter().find(|entry| entry.id == *object_id)?;
+    let number = match super::filter::extract_targets(valid_card) {
+        Some(filter) => super::filter::counted_targets_matching(
+            state,
+            entry,
+            &super::filter::FilterContext::from_trigger_source(source_context),
+            &filter,
+        ),
+        None => {
+            super::filter::target_count_requirement(valid_card)?;
+            super::ability_utils::declared_targets_in_chain(entry.ability()?).len()
+        }
+    };
+    Some(usize_to_u32_saturating(number))
 }
 
 // CR 508.1a + CR 603.2: Attacks trigger fires when a creature is declared as an attacker.

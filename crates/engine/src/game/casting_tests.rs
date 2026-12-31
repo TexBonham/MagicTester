@@ -8398,7 +8398,7 @@ fn x_cost_exact_multi_target_spell_chooses_x_before_targets() {
         WaitingFor::ChooseXValue { max, .. } => max,
         other => panic!("expected ChooseXValue before target selection, got {other:?}"),
     };
-    assert_eq!(max, 3);
+    assert_eq!(max, 2, "no more than there are targets");
 
     assert!(
         apply_as_current(&mut state, GameAction::ChooseX { value: 3 }).is_err(),
@@ -39297,6 +39297,18 @@ mod remove_counter_cost {
             }),
         );
 
+        // CR 601.2c: without a creature no X finds a target.
+        assert!(!can_activate_ability_now(&state, PlayerId(0), source, 0));
+        let creature = create_object(
+            &mut state,
+            CardId(9_301),
+            PlayerId(1),
+            "Two Drop".to_string(),
+            Zone::Battlefield,
+        );
+        let object = state.objects.get_mut(&creature).unwrap();
+        object.card_types.core_types.push(CoreType::Creature);
+        object.mana_cost = ManaCost::generic(2);
         assert!(
             can_activate_ability_now(&state, PlayerId(0), source, 0),
             "target legality depending on X must not hide Remove-X-counter activations before X is chosen"

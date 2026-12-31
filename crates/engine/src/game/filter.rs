@@ -379,7 +379,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         // CR 700.2: modality reads the object's own printed characteristic, not
         // the board population.
         | FilterProp::Modal
@@ -418,6 +418,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         // CR 205.3m: reads the controller's COMMANDER, not whole-board population;
         // another object entering or leaving cannot change the commander's types.
@@ -936,6 +937,8 @@ fn filter_prop_characteristic_reads_at(
         FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource => CharacteristicKinds::NAME_TEXT,
+        // CR 607.2a: the link store, no characteristic.
+        FilterProp::ExiledBySource => CharacteristicKinds::EMPTY,
         // CR 201.2 + CR 613.1f: `Named` also matches through the live
         // `StaticMode::CountsAsNamed` aliases, which are layer-6 statics.
         FilterProp::Named { .. } => {
@@ -1098,7 +1101,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::FoughtThisTurn
         | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         // CR 723.3d: zone plus the prepare-spell marker; neither is layer-writable.
         | FilterProp::PrepareSpell
@@ -1344,7 +1347,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         // CR 700.2: modality is candidate-local (the object's own printed
         // characteristic), so a board entry cannot perturb it.
         | FilterProp::Modal
@@ -1383,6 +1386,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         // CR 205.3m: an entering object cannot perturb this — the commander's
         // creature types come from the deck-pool registration, not the board.
@@ -3518,7 +3522,7 @@ fn filter_prop_contains_input(
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -3556,6 +3560,7 @@ fn filter_prop_contains_input(
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -3982,7 +3987,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -4381,7 +4386,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::NotColor { .. }
         | FilterProp::NotSupertype { .. }
@@ -4425,6 +4430,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::PrepareSpell
@@ -5047,7 +5053,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Prepared
@@ -5091,6 +5097,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8177,7 +8184,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -8221,6 +8228,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -10000,19 +10008,10 @@ fn filter_inner_for_object(
             // be read for it. This reads the live object, never `obj`: a detached or
             // synthesized object (event snapshot, entry observation) can carry a zone that
             // differs from the live one.
-            state
-                .objects
-                .get(&object_id)
-                .is_some_and(|live| live.zone == Zone::Exile)
-                && match linked_pile.filter(|pile| pile.serves(source_id, trigger_source)) {
-                    Some(pile) => pile.contains(object_id),
-                    None => crate::game::players::exiled_by_source_holds(
-                        state,
-                        source_id,
-                        trigger_source,
-                        object_id,
-                    ),
-                }
+            match linked_pile.filter(|pile| pile.serves(source_id, trigger_source)) {
+                Some(pile) => is_in_exile(state, object_id) && pile.contains(object_id),
+                None => is_linked_exile_card(state, source_id, trigger_source, object_id),
+            }
         }
         // CR 607.2a: References a specific card exiled by the source, indexed by order.
         // Used by The Mimeoplasm to distinguish "the first card exiled this way" from
@@ -11650,7 +11649,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11692,6 +11691,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -12289,7 +12289,7 @@ fn spell_record_matches_property(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
@@ -12331,6 +12331,7 @@ fn spell_record_matches_property(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         // CR 903.3d: An effect about casting a commander refers to a spell that is
         // a commander, but the spell-cast record path is not currently plumbed with
@@ -12855,6 +12856,24 @@ fn live_object_names(object: &GameObject) -> Cow<'_, [String]> {
 /// with any card of the source's linked exile that is still in exile. With
 /// several linked cards the ability refers to each of them, and a candidate
 /// matching any one is one match. An empty pile shares no name.
+fn is_in_exile(state: &GameState, object_id: ObjectId) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .is_some_and(|live| live.zone == Zone::Exile)
+}
+
+/// CR 607.2a: `object_id` is a card in exile that the source exiled.
+fn is_linked_exile_card(
+    state: &GameState,
+    source_id: ObjectId,
+    trigger_source: Option<&TriggerSourceContext>,
+    object_id: ObjectId,
+) -> bool {
+    is_in_exile(state, object_id)
+        && crate::game::players::exiled_by_source_holds(state, source_id, trigger_source, object_id)
+}
+
 fn shares_name_with_linked_exile(
     state: &GameState,
     source_id: ObjectId,
@@ -14114,6 +14133,9 @@ fn matches_filter_prop(
             source.ability,
             &live_object_names(obj),
         ),
+        FilterProp::ExiledBySource => {
+            is_linked_exile_card(state, source.id, source.trigger_source, object_id)
+        }
         // CR 201.2 + CR 201.2a: Matches if the object's name equals the name of
         // any permanent on the battlefield (optionally narrowed by controller).
         // Name equality is `names_shared` — the shared CR 201.2a rule — so an
@@ -14808,7 +14830,7 @@ fn matches_filter_prop(
                 });
             comparator.evaluate(i32::try_from(total).unwrap_or(i32::MAX), *count as i32)
         }
-        FilterProp::HasSingleTarget => true,
+        FilterProp::TargetCount { .. } => true,
         // CR 700.2: The object is modal iff its printed modality is present. Read
         // from the static printed characteristic populated at object creation,
         // available at SpellCast-trigger match time (Riku, of Many Paths).
@@ -14946,10 +14968,7 @@ pub(crate) fn entry_targets_satisfy(
     require_all: bool,
 ) -> bool {
     let slots = stack_entry_counted_targets(state, entry);
-    let check = |t: &TargetRef| match t {
-        TargetRef::Object(id) => matches_stack_entry_object_target(state, *id, filter, ctx),
-        TargetRef::Player(pid) => player_matches_target_filter_in_context(state, filter, *pid, ctx),
-    };
+    let check = |t: &TargetRef| stack_entry_target_matches(state, t, filter, ctx);
     if require_all {
         // CR 115.9c + CR 115.9b: exactly one different object or player was chosen,
         // and it still counts; a departed target is ignored, so it cannot be the "only" one.
@@ -14957,6 +14976,35 @@ pub(crate) fn entry_targets_satisfy(
     } else {
         slots.iter().flatten().any(check)
     }
+}
+
+/// CR 115.9b: whether a chosen target of a stack entry is one `filter` describes.
+fn stack_entry_target_matches(
+    state: &GameState,
+    target: &TargetRef,
+    filter: &TargetFilter,
+    ctx: &FilterContext,
+) -> bool {
+    match target {
+        TargetRef::Object(id) => matches_stack_entry_object_target(state, *id, filter, ctx),
+        TargetRef::Player(pid) => player_matches_target_filter_in_context(state, filter, *pid, ctx),
+    }
+}
+
+/// CR 115.9b: how many objects and players that `filter` describes `entry` targets ("targets one
+/// or more creatures …, put that many …"). One that was chosen twice is one of them.
+pub(crate) fn counted_targets_matching(
+    state: &GameState,
+    entry: &crate::types::game_state::StackEntry,
+    ctx: &FilterContext,
+    filter: &TargetFilter,
+) -> usize {
+    stack_entry_counted_targets(state, entry)
+        .iter()
+        .flatten()
+        .filter(|target| stack_entry_target_matches(state, target, filter, ctx))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// CR 115.9c: Repeated positions may name the same current target.
@@ -15337,6 +15385,8 @@ fn zone_change_record_matches_property(
             source.ability,
             &captured_names(&record.name),
         ),
+        // CR 607.2a: a card that changed zones is in exile no longer.
+        FilterProp::ExiledBySource => false,
 
         // -------- Group 3: combat snapshot state --------
         // CR 508.1k / CR 509.1g / CR 509.1h: Combat state as of the zone change.
@@ -15695,7 +15745,7 @@ fn zone_change_record_matches_property(
         FilterProp::IsSaddled
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         // ZoneChangeRecord carries no modal field — conservative gap (CR 700.2
         // evaluated on the live stack object, not the snapshot).
         | FilterProp::Modal
@@ -16870,8 +16920,9 @@ pub(crate) fn extract_targets(filter: &TargetFilter) -> Option<TargetFilter> {
     }
 }
 
-/// How a `HasSingleTarget` requirement counts a stack entry's targets.
-pub(crate) enum SingleTargetCount {
+/// What a `TargetCount` requirement counts among a stack entry's targets.
+#[derive(Clone, Copy)]
+enum CountedTargets {
     /// CR 115.9a: "with a single target" counts each time an object or player
     /// was chosen as a target.
     Instances,
@@ -16880,36 +16931,57 @@ pub(crate) enum SingleTargetCount {
     DifferentObjectsOrPlayers,
 }
 
-impl SingleTargetCount {
-    /// Whether `targets` count as a single target.
+/// A `TargetCount` requirement with what it counts.
+#[derive(Clone, Copy)]
+pub(crate) struct TargetCountRequirement {
+    counted: CountedTargets,
+    comparator: crate::types::ability::Comparator,
+    count: u32,
+}
+
+impl TargetCountRequirement {
+    /// Whether `targets` are as many as required.
     pub(crate) fn admits(self, targets: &[TargetRef]) -> bool {
-        match self {
-            Self::Instances => targets.len() == 1,
-            Self::DifferentObjectsOrPlayers => targets
-                .first()
-                .is_some_and(|first| targets.iter().all(|t| t == first)),
-        }
+        let number = match self.counted {
+            CountedTargets::Instances => targets.len(),
+            CountedTargets::DifferentObjectsOrPlayers => {
+                targets.iter().collect::<HashSet<_>>().len()
+            }
+        };
+        self.comparator.evaluate(
+            i32::try_from(number).unwrap_or(i32::MAX),
+            i32::try_from(self.count).unwrap_or(i32::MAX),
+        )
     }
 }
 
-/// The `HasSingleTarget` requirement anywhere in `filter`'s tree, if any. It
+/// The `TargetCount` requirement anywhere in `filter`'s tree, if any. It
 /// counts as CR 115.9c's when its property list also carries `TargetsOnly`
 /// (`oracle_target.rs::parse_targets_only_constraint` writes both for "that
 /// targets only a single …"), and as CR 115.9a's otherwise.
-pub(crate) fn single_target_count(filter: &TargetFilter) -> Option<SingleTargetCount> {
+pub(crate) fn target_count_requirement(filter: &TargetFilter) -> Option<TargetCountRequirement> {
     match filter {
         TargetFilter::Typed(tf) => {
-            let has = |wanted: fn(&FilterProp) -> bool| tf.properties.iter().any(wanted);
-            has(|p| matches!(p, FilterProp::HasSingleTarget)).then(|| {
-                if has(|p| matches!(p, FilterProp::TargetsOnly { .. })) {
-                    SingleTargetCount::DifferentObjectsOrPlayers
-                } else {
-                    SingleTargetCount::Instances
-                }
+            let counted = if tf
+                .properties
+                .iter()
+                .any(|p| matches!(p, FilterProp::TargetsOnly { .. }))
+            {
+                CountedTargets::DifferentObjectsOrPlayers
+            } else {
+                CountedTargets::Instances
+            };
+            tf.properties.iter().find_map(|property| match property {
+                FilterProp::TargetCount { comparator, count } => Some(TargetCountRequirement {
+                    counted,
+                    comparator: *comparator,
+                    count: *count,
+                }),
+                _ => None,
             })
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
-            filters.iter().find_map(single_target_count)
+            filters.iter().find_map(target_count_requirement)
         }
         TargetFilter::None
         | TargetFilter::Any
@@ -19987,7 +20059,7 @@ mod tests {
             assert!(answer(&other, &not), "{not:?}");
         }
 
-        let single_target = || typed(FilterProp::HasSingleTarget);
+        let single_target = || typed(FilterProp::SINGLE_TARGET);
         let refused = vec![
             typed(FilterProp::CastFromZone {
                 zone: Zone::Graveyard,
@@ -20028,10 +20100,10 @@ mod tests {
             TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
             negated(single_target()),
             typed(FilterProp::AnyOf {
-                props: vec![FilterProp::Historic, FilterProp::HasSingleTarget],
+                props: vec![FilterProp::Historic, FilterProp::SINGLE_TARGET],
             }),
             typed(FilterProp::Not {
-                prop: Box::new(FilterProp::HasSingleTarget),
+                prop: Box::new(FilterProp::SINGLE_TARGET),
             }),
             TargetFilter::And {
                 filters: vec![typed(FilterProp::Historic), single_target()],
@@ -33485,7 +33557,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -33530,6 +33602,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
             | FilterProp::Other { .. } => false,

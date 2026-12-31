@@ -16232,6 +16232,106 @@ fn announcement_started_now_controller(
         })
 }
 
+/// CR 601.2b + CR 601.2c + CR 602.2b: refuses an X that the cast or activation in
+/// `pending` can't go on with: a cost only it makes unpayable, a prohibited spell, or
+/// targets that wait for X and have no legal choice with it. The one authority for the
+/// answer to the X prompt and for the values the prompt offers
+/// (`casting_costs::offered_x_values`).
+pub(super) fn check_announced_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &crate::types::game_state::PendingCast,
+    value: u32,
+) -> Result<(), EngineError> {
+    // CR 701.68a + CR 701.68b: one creature must be able to receive the announced count.
+    let mut trial = pending.clone();
+    if let Some(cost) = casting_costs::next_pending_required_cost(&trial) {
+        if casting_costs::bounded_blight_cost_max(state, player, trial.object_id, cost).is_some_and(
+            |max| {
+                value > max
+                    || !casting_costs::bounded_blight_x_can_be_paid(state, player, cost, value)
+            },
+        ) {
+            return Err(EngineError::InvalidAction(format!(
+                "X={value} cannot pay the Blight cost"
+            )));
+        }
+    }
+    trial.ability.set_chosen_x_recursive(value);
+    trial.cost.concretize_x(value);
+    if trial.activation_ability_index.is_some() {
+        trial.activation_cost = trial
+            .activation_cost
+            .as_ref()
+            .map(|cost| casting_costs::bind_announced_x_activation_legs(cost, value));
+    }
+    if trial.activation_ability_index.is_some()
+        && trial.activation_cost.as_ref().is_some_and(|cost| {
+            !casting_costs::activation_cost_is_payable_after_x_choice(
+                state,
+                player,
+                trial.object_id,
+                cost,
+                &trial.ability,
+                &casting_costs::activation_mana_at_x(pending, value),
+            )
+        })
+    {
+        return Err(EngineError::InvalidAction(format!(
+            "X={value} cannot pay the activation cost"
+        )));
+    }
+    // CR 601.6 + CR 601.2b + CR 202.3e: X is announced as part of
+    // the spell's proposal, and the announced spell must still be
+    // one its caster may cast. The proposal check let the cast
+    // begin because some X could evade a quality prohibition
+    // (CR 601.3a — Void Winnower and an even mana value); an X that
+    // gives the spell the prohibited quality is not a legal
+    // announcement.
+    if trial.activation_ability_index.is_none()
+        && casting::announced_spell_is_prohibited(
+            state,
+            player,
+            trial.object_id,
+            value,
+            trial.casting_variant == CastingVariant::Fuse,
+        )
+    {
+        return Err(EngineError::InvalidAction(format!(
+            "X={value} gives this spell a quality a static ability prevents you from casting"
+        )));
+    }
+    if pending.deferred_target_selection {
+        // CR 601.2c: A chosen X that determines target count must
+        // have a legal target assignment before it is locked into
+        // the pending cast.
+        // CR 601.2f: The same X value then determines the total cost.
+        let mut target_slots = build_target_slots(state, &trial.ability)?;
+        // CR 601.2c + CR 601.2d: clamp a divided spell's slots to the
+        // (now-known) pool so the legal-assignment probe matches what
+        // the controller will actually be offered (issue #2856).
+        cap_distribution_target_slots(
+            state,
+            &trial.ability,
+            trial.distribute.as_ref(),
+            &mut target_slots,
+        );
+        if !target_slots.is_empty()
+            && !has_legal_target_assignment_for_ability(
+                state,
+                &trial.ability,
+                &target_slots,
+                &trial.target_constraints,
+            )
+        {
+            return Err(EngineError::InvalidAction(format!(
+                "X={value} has no legal target assignment"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// CR 107.3a + CR 601.2b: announce the same X on the pending ability and
 /// its costs before continuing target selection or payment.
 pub(super) fn handle_choose_x(
@@ -16253,93 +16353,8 @@ pub(super) fn handle_choose_x(
             "X={value} exceeds the maximum legal value of {max}",
         )));
     }
-    if let Some(pending) = state.pending_cast.as_ref() {
-        // CR 701.68a + CR 701.68b: one creature must be able to receive the announced count.
-        let mut trial = pending.as_ref().clone();
-        if let Some(cost) = casting_costs::next_pending_required_cost(&trial) {
-            if casting_costs::bounded_blight_cost_max(state, player, trial.object_id, cost)
-                .is_some_and(|max| {
-                    value > max
-                        || !casting_costs::bounded_blight_x_can_be_paid(state, player, cost, value)
-                })
-            {
-                return Err(EngineError::InvalidAction(format!(
-                    "X={value} cannot pay the Blight cost"
-                )));
-            }
-        }
-        trial.ability.set_chosen_x_recursive(value);
-        trial.cost.concretize_x(value);
-        if trial.activation_ability_index.is_some() {
-            trial.activation_cost = trial
-                .activation_cost
-                .as_ref()
-                .map(|cost| casting_costs::bind_announced_x_activation_legs(cost, value));
-        }
-        if trial.activation_ability_index.is_some()
-            && trial.activation_cost.as_ref().is_some_and(|cost| {
-                !casting_costs::activation_cost_is_payable_after_x_choice(
-                    state,
-                    player,
-                    trial.object_id,
-                    cost,
-                    &trial.ability,
-                    &casting_costs::activation_mana_at_x(pending, value),
-                )
-            })
-        {
-            return Err(EngineError::InvalidAction(format!(
-                "X={value} cannot pay the activation cost"
-            )));
-        }
-        // CR 601.6 + CR 601.2b + CR 202.3e: X is announced as part of
-        // the spell's proposal, and the announced spell must still be
-        // one its caster may cast. The proposal check let the cast
-        // begin because some X could evade a quality prohibition
-        // (CR 601.3a — Void Winnower and an even mana value); an X that
-        // gives the spell the prohibited quality is not a legal
-        // announcement.
-        if trial.activation_ability_index.is_none()
-            && casting::announced_spell_is_prohibited(
-                state,
-                player,
-                trial.object_id,
-                value,
-                trial.casting_variant == CastingVariant::Fuse,
-            )
-        {
-            return Err(EngineError::InvalidAction(format!(
-                "X={value} gives this spell a quality a static ability prevents you from casting"
-            )));
-        }
-        if pending.deferred_target_selection {
-            // CR 601.2c: A chosen X that determines target count must
-            // have a legal target assignment before it is locked into
-            // the pending cast.
-            // CR 601.2f: The same X value then determines the total cost.
-            let mut target_slots = build_target_slots(state, &trial.ability)?;
-            // CR 601.2c + CR 601.2d: clamp a divided spell's slots to the
-            // (now-known) pool so the legal-assignment probe matches what
-            // the controller will actually be offered (issue #2856).
-            cap_distribution_target_slots(
-                state,
-                &trial.ability,
-                trial.distribute.as_ref(),
-                &mut target_slots,
-            );
-            if !target_slots.is_empty()
-                && !has_legal_target_assignment_for_ability(
-                    state,
-                    &trial.ability,
-                    &target_slots,
-                    &trial.target_constraints,
-                )
-            {
-                return Err(EngineError::InvalidAction(format!(
-                    "X={value} has no legal target assignment"
-                )));
-            }
-        }
+    if let Some(pending) = state.pending_cast.as_deref() {
+        check_announced_x(state, player, pending, value)?;
     }
     let pending = state
         .pending_cast

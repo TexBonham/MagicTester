@@ -31,14 +31,16 @@ use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::parser::oracle_nom::target::chain_text_mentions_chosen_object;
 use crate::types::ability::{
     effect_has_stack_target_declaration, effect_variant_name, AbilityCondition, AbilityCost,
-    AbilityDefinition, AbilityKind, AggregateFunction, CastFromZoneDriver, CastingPermission,
-    ChoiceType, ChosenGroupId, Comparator, ControllerRef, DamageChannel, DelayedTriggerCondition,
-    DigRestOrder, DigRestRemainder, DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope,
-    FilterProp, InstructionJoin, LibraryPosition, MultiTargetSpec, PlayerFilter, PlayerScope,
-    QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection,
-    SharedQuality, SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink,
-    TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypedFilter,
+    AbilityDefinition, AbilityKind, AggregateFunction, CastFromZoneDriver,
+    CastPermissionConstraint, CastingPermission, ChoiceType, ChosenGroupId, Comparator,
+    ControllerRef, DamageChannel, DelayedTriggerCondition, DigRestOrder, DigRestRemainder,
+    DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope, FilterProp, InstructionJoin,
+    LibraryPosition, MultiTargetSpec, ObjectScope, PlayerFilter, PlayerScope, QuantityExpr,
+    QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection, SharedQuality,
+    SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink, TapStateChange,
+    TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
+use crate::types::card_type::CoreType;
 use crate::types::game_state_kinds::TargetSelectionConstraint;
 use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
@@ -1950,6 +1952,228 @@ fn bind_another_card_to_prior_sacrifice(def: &mut AbilityDefinition, prior: &[Ab
                 };
             }
         }
+    }
+}
+
+/// CR 608.2c + CR 202.3: behind an instruction to a target spell ("Counter target spell", Spell
+/// Swindle), "that spell's mana value" is the mana value of that spell, which the instruction
+/// hands on. "Where X is that spell's mana value" reads as the spell of the trigger event, which
+/// is right for "Whenever you cast a spell, …" alone; an instant has no such event, and Draining
+/// Whelk's is its own arrival.
+fn bind_that_spell_to_targeted_spell(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let names_a_spell = |filter: &TargetFilter| {
+        !filter.is_context_ref() && filter.extract_in_zone() == Some(Zone::Stack)
+    };
+    let behind_a_target_spell = prior.iter().any(|instruction| {
+        instruction
+            .effect
+            .target_filter()
+            .is_some_and(names_a_spell)
+    });
+    if behind_a_target_spell {
+        rebind_event_spell_mana_value(def);
+    }
+}
+
+fn rebind_event_spell_mana_value(def: &mut AbilityDefinition) {
+    let mut rebind = |quantity: &mut QuantityExpr| {
+        quantity.each_ref_mut(&mut |qty| {
+            if let QuantityRef::ObjectManaValue { scope } = qty {
+                if *scope == ObjectScope::EventSource {
+                    *scope = ObjectScope::Demonstrative;
+                }
+            }
+        });
+    };
+    def.effect.for_each_quantity_expr_mut(&mut rebind);
+    match def.effect.as_mut() {
+        // "You may cast a … spell from your graveyard with mana value less than or equal to
+        // that spell's mana value" (Counterpoint).
+        Effect::CastFromZone {
+            constraint: Some(CastPermissionConstraint::ManaValue { value, .. }),
+            ..
+        } => rebind(value),
+        // "At the beginning of your next first main phase, add X mana …" (Plasm Capture).
+        Effect::CreateDelayedTrigger { effect, .. } => rebind_event_spell_mana_value(effect),
+        _ => {}
+    }
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        rebind_event_spell_mana_value(next);
+    }
+}
+
+/// CR 115.3 + CR 608.2c: "target creature you control fights another target creature": behind an
+/// earlier target, "another target" is another than that one, not another than the source, which
+/// may be chosen itself (Ulvenwald Tracker, Itzquinth). As the first target it stays another than
+/// the source (Stiltzkin), and also behind a target of another kind: in "destroy target artifact
+/// or land. … up to three other target creatures" (Rhino, Terrible Trampler) the other creature is
+/// the source. A pair named together ("two other target creatures") keeps the source exclusion in
+/// both.
+fn bind_another_target_to_earlier_targets(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let names_object =
+        |filter: &TargetFilter| !filter.is_context_ref() && !filter.denotes_player_target();
+    // The kinds of card each earlier target names; `None` for one that names no kind.
+    let earlier = std::cell::RefCell::new(Vec::new());
+    for link in prior.iter().flat_map(|instruction| {
+        std::iter::successors(Some(instruction), |link| link.sub_ability.as_deref())
+    }) {
+        if link.target_choice_timing == TargetChoiceTiming::Stack {
+            crate::types::ability::effect_stack_target_declaration_matching(
+                &link.effect,
+                || false,
+                || false,
+                &|filter| {
+                    if names_object(filter) {
+                        earlier.borrow_mut().push(named_card_types(filter));
+                    }
+                    false
+                },
+            );
+        }
+    }
+    let mut earlier = earlier.into_inner();
+    let mut link = Some(def);
+    while let Some(current) = link {
+        if current.target_choice_timing == TargetChoiceTiming::Stack {
+            let slots = match current.effect.as_mut() {
+                Effect::Fight {
+                    subject, target, ..
+                } => vec![subject, target],
+                Effect::MoveCounters { source, target, .. } => vec![source, target],
+                Effect::Sacrifice { .. } => vec![],
+                effect => effect.target_filter_mut().into_iter().collect(),
+            };
+            for filter in slots {
+                let named = named_card_types(filter);
+                if earlier
+                    .iter()
+                    .any(|kinds| same_kind_of_target(kinds, &named))
+                {
+                    crate::parser::oracle_target::exclude_earlier_targets_from_others(filter);
+                }
+                if names_object(&*filter) {
+                    earlier.push(named);
+                }
+            }
+        }
+        link = current.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c + CR 303.4e: "At the beginning of your upkeep, enchanted permanent's controller
+/// sacrifices a nonland permanent of their choice, then that player loses 1 life" (Strangling
+/// Grasp): "that player" is the one who has just sacrificed, not the player whose upkeep it is.
+fn bind_that_player_to_the_one_who_sacrificed(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let sacrificed_by_its_controller = prior.last().is_some_and(|instruction| {
+        matches!(
+            instruction.effect.as_ref(),
+            Effect::Sacrifice { target: TargetFilter::Typed(sacrificed), .. }
+                if sacrificed.controller == Some(ControllerRef::ParentTargetController)
+        )
+    });
+    if sacrificed_by_its_controller {
+        super::each_target_filter_mut(&mut def.effect, &mut |filter| {
+            if *filter == TargetFilter::TriggeringPlayer {
+                *filter = TargetFilter::ParentTargetController;
+            }
+        });
+    }
+}
+
+/// The card types that the noun of a target names ("artifact or land", "Dinosaur"), `None` where
+/// it names none ("any target", "permanent").
+fn named_card_types(filter: &TargetFilter) -> Option<Vec<CoreType>> {
+    fn of_type(filter: &TypeFilter) -> Option<Vec<CoreType>> {
+        match filter {
+            TypeFilter::AnyOf(any) => any
+                .iter()
+                .map(of_type)
+                .collect::<Option<Vec<_>>>()
+                .map(|kinds| kinds.concat()),
+            TypeFilter::Subtype(name) => {
+                crate::parser::oracle_util::infer_core_type_for_subtype(name).map(|kind| vec![kind])
+            }
+            filter => filter.named_card_type().map(|kind| vec![kind]),
+        }
+    }
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let named: Vec<_> = typed.type_filters.iter().filter_map(of_type).collect();
+            (!named.is_empty()).then(|| named.concat())
+        }
+        TargetFilter::Or { filters } => filters
+            .iter()
+            .map(named_card_types)
+            .collect::<Option<Vec<_>>>()
+            .map(|kinds| kinds.concat()),
+        TargetFilter::And { filters } => filters.iter().find_map(named_card_types),
+        _ => None,
+    }
+}
+
+/// Whether "another target X" may mean another than an earlier target with these kinds.
+fn same_kind_of_target(earlier: &Option<Vec<CoreType>>, other: &Option<Vec<CoreType>>) -> bool {
+    match (earlier, other) {
+        (Some(earlier), Some(other)) => earlier.iter().any(|kind| other.contains(kind)),
+        _ => true,
+    }
+}
+
+/// CR 608.2c + CR 109.4: behind "choose an opponent" (Sandstone Oracle) and behind a target player
+/// ("target opponent discards a card", Nezumi Shortfang), "that player" in a number or a
+/// comparison is the player just named. The number reads as the scoped player, which only an
+/// instruction to each of several players has.
+fn bind_numbers_of_that_player(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let mut chosen_players = 0u8;
+    let mut named = None;
+    for link in prior.iter().flat_map(|instruction| {
+        std::iter::successors(Some(instruction), |link| link.sub_ability.as_deref())
+    }) {
+        match link.effect.as_ref() {
+            Effect::Choose { choice_type, .. } if choice_type.chooses_player() => {
+                named = Some(PlayerScope::ChosenPlayer {
+                    index: chosen_players,
+                });
+                chosen_players = chosen_players.saturating_add(1);
+            }
+            _ if link.player_scope.is_some() => named = None,
+            effect => {
+                if link.target_choice_timing == TargetChoiceTiming::Stack
+                    && effect.target_filter().is_some_and(|filter| {
+                        !filter.is_context_ref() && filter.denotes_player_target()
+                    })
+                {
+                    named = Some(PlayerScope::Target);
+                }
+            }
+        }
+    }
+    let Some(named) = named else { return };
+    let mut bind = |quantity: &mut QuantityExpr| {
+        quantity.each_ref_mut(&mut |qty| {
+            if let Some(player) = qty.player_scope_mut() {
+                if *player == PlayerScope::ScopedPlayer {
+                    *player = named.clone();
+                }
+            }
+        });
+    };
+    let mut link = Some(def);
+    while let Some(current) = link {
+        if current.player_scope.is_some() {
+            return;
+        }
+        if let Some(condition) = current.condition.as_mut() {
+            super::each_condition_quantity_mut(condition, &mut bind);
+        }
+        current.effect.for_each_quantity_expr_mut(&mut bind);
+        link = current.sub_ability.as_deref_mut();
     }
 }
 
@@ -5481,6 +5705,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
             // CR 608.2c: "if you sacrificed a permanent this way, … another … card" (Deadly Brew).
             bind_another_card_to_prior_sacrifice(&mut current, &defs);
+            // CR 608.2d: "At the beginning of the next end step, untap up to two lands."
+            super::lower::time_delayed_payload(&mut current, clause_ir);
+            // CR 608.2c: "Counter target spell. Create X …, where X is that spell's mana value."
+            bind_that_spell_to_targeted_spell(&mut current, &defs);
+            // CR 115.3: "target Dinosaur … to another target creature" (Itzquinth).
+            bind_another_target_to_earlier_targets(&mut current, &defs);
+            // CR 608.2c: "choose an opponent. If that player has more cards in hand than you …"
+            bind_numbers_of_that_player(&mut current, &defs);
+            // CR 608.2c: "enchanted permanent's controller sacrifices …, then that player loses …"
+            bind_that_player_to_the_one_who_sacrificed(&mut current, &defs);
             defs.push(current);
         }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);

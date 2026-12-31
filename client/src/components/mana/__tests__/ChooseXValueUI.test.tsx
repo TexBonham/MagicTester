@@ -283,6 +283,21 @@ describe("ChooseXValueUI", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "ChooseX", data: { value: 4 } });
   });
 
+  it("steps over an X that has no target and refuses it when typed", () => {
+    const waitingFor = chooseXWaitingFor(5, 2);
+    if (waitingFor.type === "ChooseXValue") waitingFor.data.refused = [3, 4];
+    setGameStoreForTest({ gameState: createGameState({ waiting_for: waitingFor }), waitingFor });
+    render(<ChooseXValueUI />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase X value" }));
+    expect(screen.getByRole("button", { name: "Confirm X = 5" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Decrease X value" }));
+    expect(screen.getByRole("button", { name: "Confirm X = 2" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Enter X value"), { target: { value: "3" } });
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  });
+
   it("dispatches CancelCast when cancel is clicked", () => {
     const waitingFor = chooseXWaitingFor(3);
 

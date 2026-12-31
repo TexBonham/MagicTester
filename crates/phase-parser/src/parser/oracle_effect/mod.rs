@@ -135,6 +135,7 @@ use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
 use crate::parser::oracle_separate_piles::{
     parse_private_library_piles, parse_private_pile_separator_head,
 };
+use crate::types::ability::AttackDefenderMatch;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
@@ -14987,7 +14988,10 @@ fn parse_effect_clause_inner_with_damage_context(
     // are a single structured instruction. Route them before broader clause
     // shortcuts can reinterpret the trailing "exile them" as a generic
     // ParentTarget zone move.
-    if let Some((owner, quantifier)) = imperative::try_parse_multi_zone_same_name_exile(&lower) {
+    if let Some((owner, quantifier)) = imperative::try_parse_multi_zone_same_name_exile(
+        &lower,
+        crate::parser::oracle_target::that_players_zone_owner(ctx).as_ref(),
+    ) {
         return parsed_clause(imperative::lower_search_and_creation_ast(
             SearchCreationImperativeAst::MultiZoneSameNameExile { owner, quantifier },
         ));
@@ -15151,6 +15155,11 @@ fn parse_effect_clause_inner_with_damage_context(
     // must run before the generic "A or B" splitter and before simple `tap`
     // verb dispatch, otherwise the second instruction can be swallowed.
     if let Some(clause) = try_parse_tap_or_untap_choice(tp, ctx) {
+        return clause;
+    }
+
+    // CR 115.10a + CR 608.2d: only the Aura is a target, the new host is chosen on resolution.
+    if let Some(clause) = imperative::try_parse_attach_targeted_to_another_host(tp, ctx) {
         return clause;
     }
 
@@ -19509,7 +19518,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -24801,34 +24810,10 @@ fn parsed_for_each_quantity_effect(
     reference_target: Option<TargetFilter>,
 ) -> ParsedEffectClause {
     if let Some(target) = reference_target {
+        // CR 115.1: a draw needs no head that declares the player ("draw a card for each tapped
+        // creature target opponent controls"): the count's own filter asks for them, and a second
+        // declaration would target them twice.
         bind_search_library_for_each_antecedent(&mut effect, &target, "");
-        if matches!(
-            effect,
-            Effect::Draw {
-                target: TargetFilter::Controller,
-                ..
-            }
-        ) {
-            let mut sub_ability = AbilityDefinition::new(AbilityKind::Spell, effect);
-            sub_ability.duration = duration;
-            return ParsedEffectClause {
-                history: Vec::new(),
-                damage_source_subject: None,
-                head_text: None,
-                optional_targeting: false,
-                unlowered_guard: None,
-                linked_exile_return: None,
-                effect: Effect::TargetOnly { target },
-                duration: None,
-                sub_ability: Some(Box::new(sub_ability)),
-                distribute: None,
-                multi_target: None,
-                condition: None,
-                optional: false,
-                unless_pay: None,
-                entry_onset: ContinuousEffectOnset::WhenFollowed,
-            };
-        }
     }
 
     ParsedEffectClause {
@@ -29348,7 +29333,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -51186,28 +51171,36 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     }
 }
 
+/// The numbers a condition compares ("if that player has more cards in hand than you").
+pub(super) fn each_condition_quantity_mut(
+    condition: &mut AbilityCondition,
+    f: &mut dyn FnMut(&mut QuantityExpr),
+) {
+    match condition {
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+            f(lhs);
+            f(rhs);
+        }
+        AbilityCondition::QuantityQuality {
+            quantity,
+            quality: _,
+        } => f(quantity),
+        AbilityCondition::Not { condition }
+        | AbilityCondition::ConditionInstead { inner: condition } => {
+            each_condition_quantity_mut(condition, f)
+        }
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            for condition in conditions {
+                each_condition_quantity_mut(condition, f);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
     fn rewrite_condition(condition: &mut AbilityCondition) {
-        match condition {
-            AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
-                rewrite_condition_quantity_expr(lhs);
-                rewrite_condition_quantity_expr(rhs);
-            }
-            AbilityCondition::QuantityQuality {
-                quantity,
-                quality: _,
-            } => rewrite_condition_quantity_expr(quantity),
-            AbilityCondition::Not { condition }
-            | AbilityCondition::ConditionInstead { inner: condition } => {
-                rewrite_condition(condition)
-            }
-            AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
-                for condition in conditions {
-                    rewrite_condition(condition);
-                }
-            }
-            _ => {}
-        }
+        each_condition_quantity_mut(condition, &mut rewrite_condition_quantity_expr);
     }
 
     fn rewrite_quantity_ref(qty: &mut QuantityRef) {
@@ -51673,35 +51666,85 @@ pub(super) fn rebind_anaphoric_player_ref_to_scoped(qty: &mut QuantityRef) {
 }
 
 /// CR 603.2 + CR 608.2c + CR 115.1: Lower an event-anchored anaphoric zone
-/// count to a scoped-player read. In a damage-done trigger whose recipient is
-/// the event player ("... deals damage to that player equal to the number of
-/// cards in their hand" — Sword of War and Peace), "their" is bound to the
-/// damaged player by the triggering event: no player choice is announced, so
-/// the count must not surface a companion announcement slot (the slot builder
-/// reads `TargetZoneCardCount` as proof of a declared target, and an
-/// any-player slot with more than one legal player stalls the trigger at
-/// target selection). Only anaphoric counts (`CountBinding::Anaphoric`) are
-/// rewritten — an explicit "target player's/opponent's ..." count declares
-/// its own announcement and stays for the slot machinery — and only inside
-/// effects whose own player anchor is the event player (`TriggeringPlayer`),
-/// so a genuinely announced recipient keeps its slot. Zone mapping mirrors
-/// `rewrite_event_player_quantity_refs_to_scoped` (exile has no scoped
+/// count to a read of the player the trigger is about. In "... deals damage to
+/// that player equal to the number of cards in their hand" (Sword of War and
+/// Peace after a damage event, Price of Knowledge in each opponent's upkeep,
+/// Terisian Mindbreaker for the defending player), "their" is that player: no
+/// player choice is announced, so the count must not surface a companion
+/// announcement slot (the slot builder reads `TargetZoneCardCount` as proof of a
+/// declared target; the player would be asked for one, could take the wrong one,
+/// and the one taken would have become a target). Only anaphoric counts
+/// (`CountBinding::Anaphoric`) are rewritten — an explicit "target
+/// player's/opponent's ..." count declares its own announcement and stays for
+/// the slot machinery — and only inside effects whose own player anchor is that
+/// player, so a genuinely announced recipient keeps its slot. Zone mapping
+/// mirrors `rewrite_event_player_quantity_refs_to_scoped` (exile has no scoped
 /// equivalent and is left as-is).
-pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefinition) {
-    fn rewrite_effect(effect: &mut Effect) {
-        if matches!(effect.target_filter(), Some(TargetFilter::TriggeringPlayer)) {
-            each_quantity_expr_mut(effect, &mut |expr| {
-                each_quantity_ref_mut(expr, &mut rebind_anaphoric_player_ref_to_scoped)
-            });
+///
+/// `event_player_is_scoped`: the event binds its player as the scoped player of
+/// the resolution (`game::stack`), as a damage and an attack event do.
+pub(crate) fn rewrite_event_anchored_zone_counts(
+    def: &mut AbilityDefinition,
+    event_player_is_scoped: bool,
+) {
+    fn rewrite_effect(effect: &mut Effect, event_player_is_scoped: bool) {
+        // "Return to its owner's hand each creature that player controls with power
+        // greater than the number of cards in their hand" (Noetic Scales): the count is
+        // the threshold of a population that player controls.
+        if let Effect::BounceAll {
+            target: TargetFilter::Typed(population),
+            ..
+        } = effect
+        {
+            if population.controller == Some(ControllerRef::ScopedPlayer) {
+                for property in &mut population.properties {
+                    if let FilterProp::PtComparison { value, .. } = property {
+                        each_quantity_ref_mut(value, &mut rebind_anaphoric_player_ref_to_scoped);
+                    }
+                }
+            }
+            return;
         }
+        let defending = match effect.target_filter() {
+            Some(TargetFilter::ScopedPlayer) => None,
+            Some(TargetFilter::TriggeringPlayer) if event_player_is_scoped => None,
+            Some(TargetFilter::DefendingPlayer { reading }) => Some(*reading),
+            _ => return,
+        };
+        each_quantity_expr_mut(effect, &mut |expr| {
+            each_quantity_ref_mut(expr, &mut |qty| match defending {
+                Some(reading) => rebind_anaphoric_zone_count_to_defender(qty, reading),
+                None => rebind_anaphoric_player_ref_to_scoped(qty),
+            })
+        });
     }
 
-    rewrite_effect(&mut def.effect);
+    rewrite_effect(&mut def.effect, event_player_is_scoped);
     if let Some(sub) = def.sub_ability.as_mut() {
-        rewrite_event_anchored_zone_counts_to_scoped(sub);
+        rewrite_event_anchored_zone_counts(sub, event_player_is_scoped);
     }
     if let Some(else_branch) = def.else_ability.as_mut() {
-        rewrite_event_anchored_zone_counts_to_scoped(else_branch);
+        rewrite_event_anchored_zone_counts(else_branch, event_player_is_scoped);
+    }
+}
+
+/// CR 508.5: "defending player mills half their library", "it deals X damage to defending
+/// player, where X is the number of cards in their hand".
+fn rebind_anaphoric_zone_count_to_defender(qty: &mut QuantityRef, reading: AttackRelationReading) {
+    use crate::types::ability::{CountBinding, ZoneRef};
+    let QuantityRef::TargetZoneCardCount {
+        zone,
+        scope,
+        binding: CountBinding::Anaphoric,
+    } = qty
+    else {
+        return;
+    };
+    let player = PlayerScope::DefendingPlayer { reading };
+    match zone {
+        ZoneRef::Hand => *qty = QuantityRef::HandSize { player },
+        ZoneRef::Graveyard => *qty = QuantityRef::GraveyardSize { player },
+        ZoneRef::Library | ZoneRef::Exile => *scope = ControllerRef::DefendingPlayer { reading },
     }
 }
 
@@ -55494,9 +55537,8 @@ fn apply_owner_library_reveal_anchor_from_text(def: &mut AbilityDefinition, text
 /// stripped here defensively in case it reaches this entry inline.
 ///
 /// `FilterProp::Attacking { defender: Some(ControllerRef::You) }` matches every attacker whose defending
-/// player is the controller — which the engine records as the controller of an
-/// attacked planeswalker/battle too, so "attacking you" and "or a planeswalker
-/// you control" collapse onto the one predicate.
+/// player is the controller; its scope says whether "or a planeswalker you
+/// control" was named, too.
 fn parse_for_each_attacker_copy_blocker_ir(
     text: &str,
     kind: AbilityKind,
@@ -55515,11 +55557,15 @@ fn parse_for_each_attacker_copy_blocker_ir(
     let (i, _) = tag::<_, _, OracleError<'_>>("for each creature attacking you")
         .parse(i)
         .ok()?;
-    let (i, _) = opt(tag::<_, _, OracleError<'_>>(
+    let (i, planeswalkers) = opt(tag::<_, _, OracleError<'_>>(
         " or a planeswalker you control",
     ))
     .parse(i)
     .ok()?;
+    let scope = match planeswalkers {
+        Some(_) => AttackDefenderMatch::DefendingSide,
+        None => AttackDefenderMatch::DirectPlayer,
+    };
     let (i, _) = tag::<_, _, OracleError<'_>>(", ").parse(i).ok()?;
 
     // "create a token that's a copy of <anaphor> and that's blocking <anaphor>"
@@ -55559,7 +55605,7 @@ fn parse_for_each_attacker_copy_blocker_ir(
     let source_filter =
         TargetFilter::Typed(
             TypedFilter::creature().properties(vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope,
                 defender: Some(ControllerRef::You),
             }]),
         );
@@ -68794,7 +68840,7 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     // spell mentioned earlier in the same sequence; a triggered one keeps the
     // event-source binding.
     target = crate::parser::oracle_target::bind_spell_anaphor_to_context(ctx, target);
-    // Add HasSingleTarget property if "with a single target" was specified
+    // Add TargetCount property if "with a single target" was specified
     if has_single_target {
         target = add_single_target_constraint(target);
     }
@@ -68806,12 +68852,12 @@ fn try_parse_change_targets(lower: &str, ctx: &mut ParseContext) -> Option<Effec
     })
 }
 
-/// Add a `HasSingleTarget` property to a stack-entry filter.
+/// Add a `TargetCount` property to a stack-entry filter.
 /// CR 115.7: "with a single target" constrains which stack entries can be retargeted.
 fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut tf) => {
-            tf.properties.push(FilterProp::HasSingleTarget);
+            tf.properties.push(FilterProp::SINGLE_TARGET);
             TargetFilter::Typed(tf)
         }
         TargetFilter::Or { filters } => TargetFilter::Or {
@@ -68825,7 +68871,7 @@ fn add_single_target_constraint(filter: TargetFilter) -> TargetFilter {
             filters: vec![
                 other,
                 TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasSingleTarget],
+                    properties: vec![FilterProp::SINGLE_TARGET],
                     ..TypedFilter::default()
                 }),
             ],
@@ -70211,7 +70257,7 @@ mod change_targets_stack_object_tests {
             "change the target of target activated ability with a single target",
         );
         let TargetFilter::And { filters } = &filter else {
-            panic!("expected And[StackAbility, Typed HasSingleTarget], got {filter:?}");
+            panic!("expected And[StackAbility, Typed TargetCount], got {filter:?}");
         };
         assert_eq!(filters.len(), 2, "both legs must survive: {filter:?}");
         assert_eq!(
@@ -70228,11 +70274,11 @@ mod change_targets_stack_object_tests {
         // not passing merely because the whole branch changed shape.
         let TargetFilter::Typed(tf) = &filters[1] else {
             panic!(
-                "second leg must be the HasSingleTarget Typed leg, got {:?}",
+                "second leg must be the TargetCount Typed leg, got {:?}",
                 filters[1]
             );
         };
-        assert_eq!(tf.properties, vec![FilterProp::HasSingleTarget]);
+        assert_eq!(tf.properties, vec![FilterProp::SINGLE_TARGET]);
     }
 
     /// CR 608.2c + CR 608.2k + CR 115.7: a bare "that spell" retarget binds through

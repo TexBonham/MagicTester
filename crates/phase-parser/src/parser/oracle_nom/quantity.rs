@@ -44,13 +44,14 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, AttackTally, BlockPairDirection, CardTypeSetSource,
-    CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
-    ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
-    DieResultFilter, DieResultTally, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
+    AggregateFunction, AttachmentReferent, AttackDefenderMatch, AttackTally, BlockPairDirection,
+    CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, CombatRelation,
+    CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
+    DamageKindFilter, DevotionColors, DieResultFilter, DieResultTally, FilterProp, LetterQuery,
+    NameStickerSet, ObjectProperty, ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope,
+    PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -2673,6 +2674,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         alt((
             parse_distinct_card_types_among,
             parse_shared_card_types_with,
+            map(parse_times_it_was_cast_from_command_zone, |()| {
+                QuantityRef::CommanderCastFromCommandZoneCount {
+                    of: Some(ObjectScope::EventSource),
+                }
+            }),
         )),
         // CR 205.3 + CR 500 + CR 604.3: counted CDA quantities that read live game
         // state — "different subtypes … among <source>" (Subgoyf) and "turns
@@ -3799,7 +3805,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -3842,6 +3848,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8451,6 +8458,21 @@ fn parse_foretold_cards_owned_in_exile(input: &str) -> OracleResult<'_, Quantity
     ))
 }
 
+/// CR 903.8: "[the number of] times it's been cast from the command zone this
+/// game": the casts of the one commander the sentence is about. Which object "it"
+/// is comes from the sentence around it.
+pub(crate) fn parse_times_it_was_cast_from_command_zone(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("times it"),
+            parse_apostrophe_s,
+            tag(" been cast from the command zone this game"),
+        ),
+    )
+    .parse(input)
+}
+
 fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("time").parse(input)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
@@ -8461,7 +8483,10 @@ fn parse_for_each_commander_cast_count(input: &str) -> OracleResult<'_, Quantity
     let (rest, _) = tag(" cast ").parse(rest)?;
     let (rest, _) = alt((tag("your"), tag("a"))).parse(rest)?;
     let (rest, _) = tag(" commander from the command zone this game").parse(rest)?;
-    Ok((rest, QuantityRef::CommanderCastFromCommandZoneCount))
+    Ok((
+        rest,
+        QuantityRef::CommanderCastFromCommandZoneCount { of: None },
+    ))
 }
 
 /// CR 400.7 + CR 700.4: Parse a trailing "that died [under your control] this
@@ -9252,7 +9277,7 @@ fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, Qua
                 type_filters: vec![tf],
                 controller: None,
                 properties: vec![FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: AttackDefenderMatch::DirectPlayer,
                     defender: Some(ControllerRef::You),
                 }],
             }),
@@ -16676,14 +16701,20 @@ mod tests {
             "times you've cast your commander from the command zone this game",
         )
         .unwrap();
-        assert_eq!(q, QuantityRef::CommanderCastFromCommandZoneCount);
+        assert_eq!(
+            q,
+            QuantityRef::CommanderCastFromCommandZoneCount { of: None }
+        );
         assert_eq!(rest, "");
 
         let (rest, q) = parse_for_each_clause_ref(
             "time youve cast your commander from the command zone this game",
         )
         .unwrap();
-        assert_eq!(q, QuantityRef::CommanderCastFromCommandZoneCount);
+        assert_eq!(
+            q,
+            QuantityRef::CommanderCastFromCommandZoneCount { of: None }
+        );
         assert_eq!(rest, "");
     }
 
@@ -16695,7 +16726,11 @@ mod tests {
             "times youve cast a commander from the command zone this game",
         ] {
             let (rest, q) = parse_for_each_clause_ref(text).unwrap();
-            assert_eq!(q, QuantityRef::CommanderCastFromCommandZoneCount, "{text}");
+            assert_eq!(
+                q,
+                QuantityRef::CommanderCastFromCommandZoneCount { of: None },
+                "{text}"
+            );
             assert_eq!(rest, "");
         }
         assert!(parse_for_each_clause_ref(

@@ -108,7 +108,7 @@ enum AbilityEntry {
     /// CR 702.6a: equip is an ACTIVATED ability. The engine stores it as a
     /// typed `KeywordAction` payload rather than a `ResolvedAbility`, so the
     /// entry exposes NO `targets` list — which is why it takes no `targets`
-    /// parameter and why the `HasSingleTarget` arity axis cannot see its target
+    /// parameter and why the `TargetCount` arity axis cannot see its target
     /// (see `reroute_*` below). Reached in production from `GameAction::Equip`
     /// via `push_keyword_action`.
     KeywordEquip,
@@ -311,7 +311,7 @@ fn activated_narrowed_filter_admits_keyword_action_entry() {
 }
 
 /// CR 115.7a + CR 113.3b — change-targets path. Reroute's filter is
-/// `And[StackAbility{Activated}, Typed{HasSingleTarget}]`; neither axis may mask
+/// `And[StackAbility{Activated}, Typed{TargetCount}]`; neither axis may mask
 /// the other, so this stages a hostile fixture for each.
 #[test]
 fn reroute_activated_ability_rejects_triggered_ability() {
@@ -386,7 +386,7 @@ fn reroute_activated_ability_rejects_triggered_ability() {
 
     // KNOWN RESIDUAL, pinned deliberately. The KIND axis now admits the equip
     // entry (CR 702.6a — proved directly by the bare-kind assertion below), but
-    // the ARITY axis still rejects it: `FilterProp::HasSingleTarget` reads
+    // the ARITY axis still rejects it: `FilterProp::SINGLE_TARGET` reads
     // `StackEntry::ability().targets`, and a `KeywordAction` entry carries a
     // typed payload with no `ResolvedAbility`, so its target is invisible there.
     //
@@ -764,7 +764,7 @@ fn flavor_judge_and_radiant_performer_card_data_keep_stack_target_qualifiers() {
     ));
     assert!(filter_contains_filter_prop(
         radiant_target,
-        &|property| matches!(property, FilterProp::HasSingleTarget)
+        &|property| matches!(property, FilterProp::TargetCount { .. })
     ));
     assert!(
         format!("{radiant_target:?}").contains("StackAbility"),

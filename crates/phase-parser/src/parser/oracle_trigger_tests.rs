@@ -8421,7 +8421,7 @@ fn opponent_attacks_you_uses_attackers_declared() {
                 ..
             } if typed.type_filters.contains(&TypeFilter::Creature)
                 && typed.properties.contains(&FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                     defender: Some(ControllerRef::You),
                 })
         ),
@@ -28994,7 +28994,7 @@ fn ivy_specified_copy_shape() {
         FilterProp::TargetsOnly {
             filter: Box::new(TargetFilter::Typed(other)),
         },
-        FilterProp::HasSingleTarget,
+        FilterProp::SINGLE_TARGET,
     ]);
     assert_eq!(trigger.valid_card, Some(TargetFilter::Typed(card)));
     let execute = trigger.execute.as_deref().unwrap();
@@ -29042,7 +29042,7 @@ fn frontline_heroism_shape() {
             FilterProp::TargetsOnly {
                 filter: Box::new(TargetFilter::Typed(creature)),
             },
-            FilterProp::HasSingleTarget,
+            FilterProp::SINGLE_TARGET,
         ],
         ..Default::default()
     };
@@ -29214,8 +29214,8 @@ fn trigger_leyline_of_resonance_targets_only_single_creature_you_control() {
                 assert!(
                     tf.properties
                         .iter()
-                        .any(|p| matches!(p, FilterProp::HasSingleTarget)),
-                    "expected HasSingleTarget in {tf:?}"
+                        .any(|p| matches!(p, FilterProp::TargetCount { .. })),
+                    "expected TargetCount in {tf:?}"
                 );
             } else {
                 panic!("expected Typed filter, got {f:?}");
@@ -54428,7 +54428,7 @@ fn covenant_threshold_does_not_bind_departure_after_an_intervening_draw() {
     };
     assert!(filter_contains_filter_prop(target, &|prop| matches!(
         prop,
-        FilterProp::Another
+        FilterProp::OtherThanEarlierTargets
     )));
     assert!(!filter_contains_filter_prop(target, &|prop| matches!(
         prop,
@@ -55864,7 +55864,7 @@ fn every_spell_qualifier_reads_the_same_after_each_cast_head() {
             "an instant or sorcery spell with a single target",
             all_of(vec![
                 instant_or_sorcery(),
-                spell_with(FilterProp::HasSingleTarget),
+                spell_with(FilterProp::SINGLE_TARGET),
             ]),
         ),
         // Talion, the Kindly Lord.
@@ -56262,7 +56262,7 @@ fn a_single_target_on_one_side_of_or_is_unread() {
         cast_trigger("you cast an instant or sorcery spell with a single target").valid_card,
         Some(all_of(vec![
             instant_or_sorcery(),
-            spell_with(FilterProp::HasSingleTarget),
+            spell_with(FilterProp::SINGLE_TARGET),
         ]))
     );
 }

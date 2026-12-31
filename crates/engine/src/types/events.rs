@@ -675,7 +675,7 @@ impl EventObjectFilterSupport {
     /// `Unsupported` dominates: an unanswerable conjunct makes the whole shape
     /// unanswerable, and the gate must fail. Otherwise a *single* `PermanentDomainFalse`
     /// conjunct decides the whole conjunction false — `false && x == false` — so
-    /// `Typed { Creature, props: [HasSingleTarget] }` is domain-false, not "supported".
+    /// `Typed { Creature, props: [TargetCount] }` is domain-false, not "supported".
     fn combine_conjunction(children: impl IntoIterator<Item = Self>) -> Self {
         let mut domain_false = false;
         for c in children {
@@ -989,7 +989,7 @@ impl EventObjectSnapshot {
             // ---- permanent-domain false: stack-only predicates ----
             // CR 701.50a: the subject is a permanent, not a spell/ability on the stack, so
             // these are decided `false` rather than fabricated from a fake target list.
-            FilterProp::HasSingleTarget
+            FilterProp::TargetCount { .. }
             | FilterProp::Targets { .. }
             | FilterProp::TargetsOnly { .. }
             | FilterProp::Modal
@@ -1038,6 +1038,7 @@ impl EventObjectSnapshot {
             // CR 607.2a: This compares against an object linked in the live
             // exile-link side table, which event snapshots deliberately omit.
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::AttachedTo { to: AttachmentReferent::Source }
             | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
             | FilterProp::AttachedTo { to: AttachmentReferent::Player { .. } }
@@ -4114,7 +4115,7 @@ mod tests {
         let stack_prop = TargetFilter::Typed(TypedFilter {
             type_filters: vec![TypeFilter::Creature],
             controller: None,
-            properties: vec![FilterProp::HasSingleTarget],
+            properties: vec![FilterProp::SINGLE_TARGET],
         });
         assert_eq!(classify(&stack_prop), PermanentDomainFalse);
 
@@ -4199,7 +4200,7 @@ mod tests {
     /// domain-false before it is (`false || x == x`).
     ///
     /// Caught in review: folding `And`/`Typed` with the disjunction rule reported
-    /// `Typed { Creature, props: [HasSingleTarget] }` as `Supported` — claiming the engine
+    /// `Typed { Creature, props: [TargetCount] }` as `Supported` — claiming the engine
     /// could meaningfully evaluate "a creature that has a single target" against a
     /// permanent, when CR 701.50a guarantees it is simply false.
     #[test]

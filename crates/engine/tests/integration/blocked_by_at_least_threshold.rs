@@ -11,8 +11,8 @@ use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
-    BlockerCountThreshold, Comparator, ControllerRef, FilterProp, TargetFilter, TriggerDefinition,
-    TypeFilter,
+    AttackDefenderMatch, BlockerCountThreshold, Comparator, ControllerRef, FilterProp,
+    TargetFilter, TriggerDefinition, TypeFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
@@ -299,7 +299,7 @@ fn seifer_parses_threshold_subject_and_attack_target() {
         panic!("typed subject expected: {:?}", trigger.valid_card);
     };
     assert!(subject.properties.contains(&FilterProp::Attacking {
-        scope: Default::default(),
+        scope: AttackDefenderMatch::DirectPlayer,
         defender: Some(ControllerRef::Opponent)
     }));
 }

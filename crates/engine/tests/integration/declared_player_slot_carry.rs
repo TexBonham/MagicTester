@@ -106,7 +106,11 @@ fn drive(r: &mut GameRunner, plan: &Plan) -> Seen {
                 ..
             } => {
                 seen.first_slot_count.get_or_insert(target_slots.len());
-                let legal = &target_slots[selection.current_slot].legal_targets;
+                let legal = if selection.current_legal_targets.is_empty() {
+                    &target_slots[selection.current_slot].legal_targets
+                } else {
+                    &selection.current_legal_targets
+                };
                 let last = selection.current_slot + 1 == target_slots.len();
                 let target = if let Some(pick) = plan.picker {
                     pick(legal, last)
@@ -842,6 +846,10 @@ const DRAW_THEN_UP_TO_OPPONENT_LOSES: &str =
 fn setup_row(text: &str) -> (GameRunner, ObjectId, ObjectId) {
     let mut sc = three_player(7);
     let creature = sc.add_creature(P0, "C0", 3, 9).id();
+    // CR 115.3: "two target creatures" are two different ones.
+    if text.contains("two target creatures") {
+        sc.add_creature(P2, "C1", 3, 9);
+    }
     let spell = sc
         .add_spell_to_hand_from_oracle(P0, "Row", false, text)
         .id();

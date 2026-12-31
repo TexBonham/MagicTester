@@ -26682,7 +26682,7 @@ fn migrate_legacy_change_a_target_effect(effect: &mut serde_json::Value) {
             serde_json::Value::Object(object) => {
                 matches!(
                     object.get("type").and_then(serde_json::Value::as_str),
-                    Some("HasSingleTarget" | "TargetsOnly")
+                    Some("HasSingleTarget" | "TargetCount" | "TargetsOnly")
                 ) || object.values().any(restricts_targets)
             }
             _ => false,
@@ -31910,6 +31910,10 @@ pub enum WaitingFor {
         convoke_mode: Option<ConvokeMode>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         x_cost_previews: Vec<(u32, ManaCost)>,
+        /// CR 601.2c: the values between `min` and `max` that can't be announced,
+        /// because no legal target has that mana value, power, ….
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refused: Vec<u32>,
     },
     TargetSelection {
         player: PlayerId,
@@ -87054,6 +87058,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             pending_cast: pending.clone(),
             convoke_mode: None,
             x_cost_previews: vec![],
+            refused: vec![],
         };
         assert!(choose_x.pending_cast_ref().is_some());
         assert!(choose_x.has_pending_cast());
@@ -95414,6 +95419,7 @@ mod prompt_and_frame_journal_tests {
             pending_cast: Box::new(pending),
             convoke_mode: None,
             x_cost_previews: Vec::new(),
+            refused: Vec::new(),
         };
         let before = state.waiting_for.clone();
         assert_eq!(

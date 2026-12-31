@@ -12,6 +12,7 @@ use nom::Parser;
 
 use crate::parser::oracle_nom::error::OracleResult;
 use crate::parser::oracle_nom::primitives as nom_primitives;
+use crate::parser::oracle_nom::quantity as nom_quantity;
 use crate::parser::oracle_nom::target::parse_type_phrase;
 use crate::types::ability::{
     AbilityKind, AbilityTag, Comparator, Duration, Effect, FilterProp, LinkedExileScope,
@@ -32,7 +33,7 @@ use super::super::oracle_quantity::{
 };
 use super::super::oracle_target::{parse_cost_paid_object_reference, parse_type_phrase_folding};
 use super::super::oracle_util::{
-    parse_count_multiplier, parse_mana_production, parse_number, TextPair,
+    parse_count_multiplier, parse_mana_production, parse_number, TextPair, OUTLAW_SUBTYPES,
 };
 use crate::parser::oracle_ir::context::ParseContext;
 use crate::types::ability::TargetFilter;
@@ -2370,11 +2371,18 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         .map(|(_, rest)| rest)
         .unwrap_or(spell_part);
 
-    let type_phrase = parse_restricted_spell_type_phrase(spell_part)?;
+    let printed_type = parse_restricted_spell_type_phrase(spell_part)?;
+    // CR 700.12: "outlaw spells" (Discreet Retreat) names five creature types, none of them "Outlaw".
+    let type_phrase = if printed_type.eq_ignore_ascii_case("outlaw") {
+        let [listed @ .., last] = &OUTLAW_SUBTYPES;
+        format!("{}, or {last}", listed.join(", "))
+    } else {
+        printed_type.clone()
+    };
 
     let restriction = match activation_tail {
         ActivationTail::OfType(source_quality)
-            if source_quality.eq_ignore_ascii_case(&type_phrase) =>
+            if source_quality.eq_ignore_ascii_case(&printed_type) =>
         {
             ManaSpendRestriction::SpellTypeOrAbilityActivation {
                 spell_type: type_phrase,
@@ -3114,9 +3122,21 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
                     tag("a number of additional "),
                     nom_primitives::parse_counter_type_typed,
                     tag(" counters on it equal to "),
-                    parse_paid_commander_cast_count,
+                    preceded(
+                        tag("the number of "),
+                        nom_quantity::parse_times_it_was_cast_from_command_zone,
+                    ),
                 ),
-                |(_, counter_type, _, qty)| (counter_type, QuantityExpr::Ref { qty }),
+                |(_, counter_type, _, _)| {
+                    (
+                        counter_type,
+                        QuantityExpr::Ref {
+                            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                                of: Some(ObjectScope::Recipient),
+                            },
+                        },
+                    )
+                },
             ),
         )),
         opt(char('.')),
@@ -3130,12 +3150,16 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
     })
 }
 
-/// CR 903.8: "the number of times it's been cast from the command zone this game" in a rider on
-/// mana spent to cast your commander, which is "it" (Opal Palace, Study Hall).
+/// CR 903.8: "the number of times it's been cast from the command zone this game" in a trigger on
+/// mana spent to cast your commander, which is "it" (Study Hall). The trigger has no object to
+/// name that commander by, so all commanders of the player count.
 fn parse_paid_commander_cast_count(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
-        QuantityRef::CommanderCastFromCommandZoneCount,
-        tag("the number of times it's been cast from the command zone this game"),
+        QuantityRef::CommanderCastFromCommandZoneCount { of: None },
+        preceded(
+            tag("the number of "),
+            nom_quantity::parse_times_it_was_cast_from_command_zone,
+        ),
     )
     .parse(input)
 }
@@ -5108,7 +5132,7 @@ mod tests {
                 filter: TargetFilter::Typed(TypedFilter { properties, .. }),
                 counter_type: CounterType::Plus1Plus1,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CommanderCastFromCommandZoneCount,
+                    qty: QuantityRef::CommanderCastFromCommandZoneCount { of: Some(crate::types::ability::ObjectScope::Recipient) },
                 },
             }] if properties == &[FilterProp::IsCommander]
         ));

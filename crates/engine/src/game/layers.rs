@@ -783,6 +783,7 @@ fn permission_scope_is_keyable(scope: &PlayerScope) -> bool {
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer => false,
     }
 }
@@ -817,6 +818,7 @@ fn permission_scope_selects(
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer => false,
     }
 }
@@ -1253,6 +1255,7 @@ pub fn prune_controller_untap_step_effects(state: &mut GameState, active_player:
             | PlayerScope::RecipientController
             | PlayerScope::DefendingPlayer { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer => false,
         }
     });
@@ -1818,6 +1821,7 @@ impl<'a> ConditionContext<'a> {
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
@@ -1925,6 +1929,7 @@ fn designation_player(
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => None,
@@ -5254,7 +5259,9 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
         ) => quantity_expr_reads_zone(value, zone),
         // CR 607.2a + CR 611.3a: the names are read from the linked cards in
         // exile each time, so exile membership changes can change the answer.
-        FilterGrammarNode::Prop(FilterProp::SameNameAsExiledBySource) => zone == Zone::Exile,
+        FilterGrammarNode::Prop(
+            FilterProp::SameNameAsExiledBySource | FilterProp::ExiledBySource,
+        ) => zone == Zone::Exile,
         FilterGrammarNode::Filter(_) | FilterGrammarNode::Prop(_) => false,
         // No wildcard: a missed reader leaves a stale board, so a new variant
         // must be classified here. The walker already routes nested filters.
@@ -5570,7 +5577,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::CostXPaid
@@ -6109,7 +6116,7 @@ fn quantity_ref_reads_player_state(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -6311,7 +6318,7 @@ fn filter_prop_reads_player_state(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -6345,6 +6352,7 @@ fn filter_prop_reads_player_state(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -12278,7 +12286,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -12323,6 +12331,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander

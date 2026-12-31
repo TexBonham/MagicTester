@@ -40,7 +40,8 @@ export function ChooseXValueUI() {
   const xCostPreviews = isChooseX ? waitingFor.data.x_cost_previews : undefined;
 
   const [raw, setRaw] = useState(String(defaultValue));
-  const amount = parseAmount(raw, min, max);
+  const refused = isChooseX ? waitingFor.data.refused : undefined;
+  const amount = parseAmount(raw, min, max, refused);
 
   const pendingCostShards = useMemo(() => {
     if (!pendingCast) return null;
@@ -124,6 +125,7 @@ export function ChooseXValueUI() {
         onRawChange={setRaw}
         min={min}
         max={max}
+        refused={refused}
         onSubmit={handleCommit}
         labels={{
           input: t("mana.chooseXInputAria"),

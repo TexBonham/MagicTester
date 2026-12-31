@@ -8772,6 +8772,7 @@ fn ability_condition_from_poisoned_player(player: &PlayerScope) -> Option<Abilit
         | PlayerScope::Target
         | PlayerScope::RecipientController
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => return None,

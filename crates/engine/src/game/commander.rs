@@ -9,12 +9,7 @@ use crate::types::zones::Zone;
 
 /// CR 903.8: Commander tax — {2} additional cost per previous cast from command zone.
 pub fn commander_tax(state: &GameState, commander_id: ObjectId) -> u32 {
-    state
-        .commander_cast_count
-        .get(&commander_id)
-        .copied()
-        .unwrap_or(0)
-        * 2
+    casts_from_command_zone(state, commander_id) * 2
 }
 
 /// CR 408.3 + CR 903.8: Record that a commander was cast from the command zone, incrementing its cast count.
@@ -25,6 +20,15 @@ pub fn record_commander_cast(state: &mut GameState, commander_id: ObjectId) {
             state.commander_cast_owners.insert(commander_id, obj.owner);
         }
     }
+}
+
+/// CR 903.8: How often this one commander was cast from the command zone this game.
+pub fn casts_from_command_zone(state: &GameState, commander_id: ObjectId) -> u32 {
+    state
+        .commander_cast_count
+        .get(&commander_id)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// CR 903.8: Count previous times `player` has cast their commander(s) from

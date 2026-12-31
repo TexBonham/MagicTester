@@ -64,6 +64,11 @@ fn activate(
 }
 
 fn assert_x(r: &GameRunner, source: ObjectId, index: usize, max_x: u32) {
+    assert_x_from(r, source, index, 0, max_x);
+}
+
+/// The least X is the first one that a target allows.
+fn assert_x_from(r: &GameRunner, source: ObjectId, index: usize, min_x: u32, max_x: u32) {
     let WaitingFor::ChooseXValue {
         player,
         min,
@@ -74,7 +79,7 @@ fn assert_x(r: &GameRunner, source: ObjectId, index: usize, max_x: u32) {
     else {
         panic!("expected ChooseXValue, got {:?}", r.state().waiting_for);
     };
-    assert_eq!((*player, *min, *max), (P0, 0, max_x));
+    assert_eq!((*player, *min, *max), (P0, min_x, max_x));
     assert_eq!(pending_cast.object_id, source);
     assert_eq!(pending_cast.activation_ability_index, Some(index));
     assert_eq!(pending_cast.ability.chosen_x, None);
@@ -327,7 +332,7 @@ fn aryel_locks_power_before_targets_and_rechecks_it_at_resolution() {
             },
         );
         activate(&mut r, source, 1, CastPaymentMode::Auto);
-        assert_x(&r, source, 1, 2);
+        assert_x_from(&r, source, 1, 2, 2);
         fail(&mut r, GameAction::PassPriority);
         announce(&mut r, 2);
         let legal = targets(&r);
@@ -883,7 +888,7 @@ fn resonance_technician_copies_only_own_selected_value_and_preserves_spell_x() {
         WaitingFor::Priority { player: P0, .. }
     ));
     activate(&mut r, source, 0, CastPaymentMode::Auto);
-    assert_x(&r, source, 0, 2);
+    assert_x_from(&r, source, 0, 1, 2);
     announce(&mut r, 2);
     let legal = targets(&r);
     assert_eq!(legal.len(), 2);

@@ -1842,6 +1842,7 @@ fn waterbend_x_excludes_a_permanent_that_cannot_tap() {
                 pending_cast: _,
                 convoke_mode: Some(ConvokeMode::Waterbend),
                 x_cost_previews: _,
+                refused: _,
             } = announced.waiting_for
             else {
                 panic!(

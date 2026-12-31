@@ -55,9 +55,9 @@ use crate::types::ability::{
     AttackSubject, CardTypeSetSource, CastCostModifier, CastFromZoneDriver,
     CastPermissionConstraint, CastingPermission, ChoiceType, CoinFlipFilter, CoinFlipResult,
     CoinFlipRun, CombatHistoryScope, Comparator, ConjureSource, ContinuousEffectOnset,
-    ContinuousModification, ControllerRef, CountBinding, DamageChannel, DamageSource,
-    DelayedTriggerCondition, Duration, Effect, EffectScope, ExiledSpellRider, FilterProp,
-    GameRestriction, LibraryInstructionActor, LibraryPosition, LingeringCastBudget,
+    ContinuousModification, ControllerRef, CountBinding, CounterRemovalScope, DamageChannel,
+    DamageSource, DelayedTriggerCondition, Duration, Effect, EffectScope, ExiledSpellRider,
+    FilterProp, GameRestriction, LibraryInstructionActor, LibraryPosition, LingeringCastBudget,
     MultiTargetSpec, NameStickerSet, ObjectProperty, ObjectScope, PermissionGrantee, PlayerFilter,
     PlayerRelation, PreventionAmount, PreventionScope, PropertyAggregate, PtValue, QuantityExpr,
     QuantityRef, RepeatForTiming, ResolutionCastPool, RestrictionPlayerScope, RestrictionScope,
@@ -3436,6 +3436,38 @@ fn accepting_player_object_timing(
         .then_some(TargetChoiceTiming::Resolution)
 }
 
+/// CR 603.7 + CR 608.2d: the instruction of a delayed trigger that the clause creates ("At the
+/// beginning of the next end step, untap up to two lands") is timed by the same text as the
+/// clause's own: what it describes without the word "target" is chosen as it is carried out, not
+/// as the delayed ability goes on the stack. An object it refers back to ("return that card to
+/// the battlefield") isn't chosen at all.
+pub(super) fn time_delayed_payload(def: &mut AbilityDefinition, clause_ir: &ClauseIr) {
+    let Effect::CreateDelayedTrigger { effect, .. } = def.effect.as_mut() else {
+        return;
+    };
+    let describes_an_object = effect.effect.target_filter().is_some_and(|filter| {
+        matches!(
+            filter,
+            TargetFilter::Typed(_) | TargetFilter::And { .. } | TargetFilter::Or { .. }
+        ) && !filter.denotes_player_target()
+    });
+    if !describes_an_object || effect.target_choice_timing == TargetChoiceTiming::Resolution {
+        return;
+    }
+    let payload = ParsedEffectClause {
+        multi_target: effect.multi_target.clone(),
+        distribute: effect.distribute.clone(),
+        ..parsed_clause((*effect.effect).clone())
+    };
+    effect.target_choice_timing = target_choice_timing_for_parsed(
+        &payload,
+        clause_ir.source.fragment().unwrap_or_default(),
+        None,
+        effect.multi_target.is_some(),
+        effect.target_selection_mode,
+    );
+}
+
 /// The clause's target-choice timing from its parsed effect and printed fragment; the
 /// compound splitter's continuation has no `ClauseIr` of its own.
 pub(super) fn target_choice_timing_for_parsed(
@@ -3681,6 +3713,39 @@ pub(super) fn target_choice_timing_for_parsed(
         && !nom_primitives::scan_contains(&lower, "target ")
     {
         return TargetChoiceTiming::Resolution;
+    }
+
+    // CR 115.10a + CR 608.2d: "untap a creature you control" (White Plume Adventurer),
+    // "create a token that's a copy of a nonlegendary enchantment you control" (Calix),
+    // "remove a counter from a creature or planeswalker you control" (Sanctuary Warden): one
+    // permanent that is described, not called a target, is chosen as the instruction is
+    // carried out (`game::effects::described_object_candidates`).
+    if let Effect::SetTapState {
+        target,
+        scope: EffectScope::Single,
+        ..
+    }
+    | Effect::RemoveCounter {
+        target,
+        scope: CounterRemovalScope::Single,
+        ..
+    }
+    | Effect::CopyTokenOf {
+        target,
+        source_filter: None,
+        ..
+    } = &parsed.effect
+    {
+        if selection == TargetSelectionMode::Chosen
+            && !clause_multi_target
+            && parsed.multi_target.is_none()
+            && !target.is_context_ref()
+            && !target.contains_source_attachment_host()
+            && target.denotes_battlefield_objects()
+            && !nom_primitives::scan_contains(&lower, "target ")
+        {
+            return TargetChoiceTiming::Resolution;
+        }
     }
 
     // CR 115.10a + CR 608.2d: a `ChooseOneOf` whose every branch was ALREADY
@@ -8215,7 +8280,7 @@ fn parse_repeat_suffix(text: &str) -> (Option<QuantityExpr>, String) {
             // fieldless-Investigate seam via `for_each_repeatable_repeat_for`.
             if matches!(
                 &qty,
-                QuantityRef::CommanderCastFromCommandZoneCount
+                QuantityRef::CommanderCastFromCommandZoneCount { of: None }
                     | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
             ) || zada_repeat_for_implies_distinct_copy_targets(&QuantityExpr::Ref {
                 qty: qty.clone(),
@@ -10621,7 +10686,8 @@ fn bare_dealt_damage_relative_clause_owns_suffix(input: &str) -> bool {
 
 /// CR 505.1 + CR 505.1a + CR 603.7b: "at the beginning of your next main phase
 /// [this turn]" fires once, at whichever main phase of yours begins next, so it
-/// watches both. "Your" (`Controller`) is bound to a player at creation.
+/// watches both; "your next first main phase" (Plasm Capture) watches the precombat
+/// one alone. "Your" (`Controller`) is bound to a player at creation.
 fn parse_your_next_main_phase(input: &str) -> OracleResult<'_, DelayedTriggerCondition> {
     use crate::types::ability::{DelayedTriggerLifetime, TriggerDefinition};
     let watch = |phase| {
@@ -10632,17 +10698,21 @@ fn parse_your_next_main_phase(input: &str) -> OracleResult<'_, DelayedTriggerCon
         )
     };
     map(
-        preceded(
-            tag("at the beginning of your next main phase"),
+        (
+            tag("at the beginning of your next "),
+            opt(alt((tag("first "), tag("precombat ")))),
+            tag("main phase"),
             opt(tag(" this turn")),
         ),
-        move |this_turn: Option<&str>| DelayedTriggerCondition::WhenNextEvent {
-            trigger: watch(Phase::PreCombatMain),
-            or_trigger: Some(watch(Phase::PostCombatMain)),
-            lifetime: match this_turn {
-                Some(_) => DelayedTriggerLifetime::ThisTurn,
-                None => DelayedTriggerLifetime::Persistent,
-            },
+        move |(_, first, _, this_turn): (&str, Option<&str>, &str, Option<&str>)| {
+            DelayedTriggerCondition::WhenNextEvent {
+                trigger: watch(Phase::PreCombatMain),
+                or_trigger: first.is_none().then(|| watch(Phase::PostCombatMain)),
+                lifetime: match this_turn {
+                    Some(_) => DelayedTriggerLifetime::ThisTurn,
+                    None => DelayedTriggerLifetime::Persistent,
+                },
+            }
         },
     )
     .parse(input)
@@ -22920,7 +22990,7 @@ mod dq_d_player_set_lift_tests {
             matches!(
                 qty,
                 Some(QuantityExpr::Ref {
-                    qty: QuantityRef::CommanderCastFromCommandZoneCount
+                    qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None }
                 })
             ),
             "CommanderCast lift must survive the refactor: {qty:?}"

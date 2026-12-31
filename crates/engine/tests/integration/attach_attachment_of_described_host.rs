@@ -1,12 +1,15 @@
 //! "Attach target Aura or Equipment attached to a creature you control to …": only an attachment
 //! that is on such a creature can be taken.
 
+use engine::game::ability_utils::declared_targets_in_chain;
+use engine::game::casting::can_cast_object_now;
 use engine::game::effects::attach::attach_to;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -119,15 +122,20 @@ fn only_what_is_on_my_creature_can_be_moved() {
     assert!(runner.state().objects[&halvar].attachments.contains(&mine));
 }
 
-/// The new host is another creature than the Aura's, not than the source.
+/// Only the Aura is a target. The new host is chosen on resolution: another creature than the one
+/// the Aura is on, also the source itself, and also one that can't be targeted.
 #[test]
-fn the_source_itself_can_be_the_new_host() {
+fn the_new_host_is_chosen_on_resolution() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let autumn_tail = scenario
         .add_creature_from_oracle(P0, "Autumn-Tail, Kitsune Sage", 4, 5, AUTUMN_TAIL)
         .id();
     let changeling = scenario.add_creature(P1, "Woodland Changeling", 2, 2).id();
+    let untargetable = scenario
+        .add_creature(P1, "Bristling Boar", 4, 3)
+        .with_keyword(Keyword::Shroud)
+        .id();
     let on_creature = aura(&mut scenario, P0, "Holy Strength", HOLY_STRENGTH);
     let land = scenario.add_basic_land(P0, ManaColor::White);
     let on_land = aura(
@@ -156,14 +164,58 @@ fn the_source_itself_can_be_the_new_host() {
         })
         .unwrap();
     // The Aura on the creature is the only choice, so it may be taken without a question.
-    if offered(&runner).contains(&TargetRef::Object(on_creature)) {
-        assert!(!offered(&runner).contains(&TargetRef::Object(on_land)));
+    if runner.waiting_for_kind() == "TargetSelection" {
+        assert_eq!(offered(&runner), refs(&[on_creature]));
         choose(&mut runner, on_creature);
     }
-    assert!(offered(&runner).contains(&TargetRef::Object(autumn_tail)));
-    choose(&mut runner, autumn_tail);
+    let entry = runner.state().stack.last().expect("the ability is there");
+    assert_eq!(
+        declared_targets_in_chain(entry.ability().unwrap()),
+        refs(&[on_creature]),
+        "the new host is no target"
+    );
+    runner.advance_until_stack_empty();
+    let WaitingFor::EffectZoneChoice { cards, .. } = &runner.state().waiting_for else {
+        panic!("a host is chosen: {:?}", runner.state().waiting_for);
+    };
+    let mut hosts = cards.clone();
+    hosts.sort();
+    assert_eq!(hosts, [autumn_tail, untargetable], "not the present host");
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![autumn_tail],
+        })
+        .unwrap();
     runner.advance_until_stack_empty();
     assert!(runner.state().objects[&autumn_tail]
         .attachments
         .contains(&on_creature));
+}
+
+/// "A creature or land" isn't read as a host yet; the spell can be cast and moves the Aura.
+#[test]
+fn enchantment_alteration_can_be_cast() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let giant = scenario.add_creature(P1, "Hill Giant", 3, 3).id();
+    let strength = aura(&mut scenario, P0, "Holy Strength", HOLY_STRENGTH);
+    let alteration = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Enchantment Alteration",
+            true,
+            "Attach target Aura attached to a creature or land to another permanent of that type.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    attach_to(runner.state_mut(), strength, bear);
+    assert!(can_cast_object_now(runner.state(), P0, alteration));
+    runner
+        .cast(alteration)
+        .target_objects(&[strength, giant])
+        .resolve();
+    assert!(runner.state().objects[&giant]
+        .attachments
+        .contains(&strength));
 }

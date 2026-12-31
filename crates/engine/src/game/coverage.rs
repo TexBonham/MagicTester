@@ -1117,6 +1117,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::SameName => parts.push("same name".into()),
             FilterProp::SameNameAsParentTarget => parts.push("same name as parent target".into()),
             FilterProp::SameNameAsExiledBySource => parts.push("same name as exiled card".into()),
+            FilterProp::ExiledBySource => parts.push("exiled with this".into()),
             FilterProp::NameMatchesAnyPermanent { controller } => match controller {
                 Some(c) => parts.push(format!("name matches {} permanent", fmt_controller(c))),
                 None => parts.push("name matches any permanent".into()),
@@ -1419,7 +1420,17 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                     "{actor:?} put {cmp}{count} {kind} counters on this turn"
                 ));
             }
-            FilterProp::HasSingleTarget => parts.push("single target".into()),
+            FilterProp::TargetCount { comparator, count } => parts.push(format!(
+                "targets {} {count}",
+                match comparator {
+                    Comparator::GE => "≥",
+                    Comparator::LE => "≤",
+                    Comparator::GT => ">",
+                    Comparator::LT => "<",
+                    Comparator::EQ => "=",
+                    Comparator::NE => "≠",
+                }
+            )),
             FilterProp::Modal => parts.push("modal spell".into()),
             FilterProp::PrepareSpell => parts.push("prepared spell".into()),
             FilterProp::FaceDown => parts.push("face-down".into()),
@@ -1720,7 +1731,9 @@ fn fmt_player_scope(scope: &PlayerScope) -> String {
         PlayerScope::DefendingPlayer {
             reading: AttackRelationReading::AsDeclared,
         } => "the attacked player".to_string(),
-        PlayerScope::SourceChosenPlayer => "the chosen player".to_string(),
+        PlayerScope::SourceChosenPlayer | PlayerScope::ChosenPlayer { .. } => {
+            "the chosen player".to_string()
+        }
         PlayerScope::AnyTurn => "any turn".to_string(),
         // CR 109.4 + CR 611.2: display label for a snapshotted duration scope.
         PlayerScope::SpecificPlayer { .. } => "that player".to_string(),
@@ -1759,6 +1772,7 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         }
         PlayerScope::Target
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. }
@@ -2502,7 +2516,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::ColorsInCommandersColorIdentity => {
             "# of colors in commander's color identity".into()
         }
-        QuantityRef::CommanderCastFromCommandZoneCount => {
+        QuantityRef::CommanderCastFromCommandZoneCount { .. } => {
             "# of commander casts from command zone".into()
         }
         QuantityRef::CommanderManaValue { .. } => "mana value of a commander".into(),
@@ -13092,7 +13106,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -13733,7 +13747,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::ColorsInCommandersColorIdentity => {
             ("ColorsInCommandersColorIdentity", Handled)
         }
-        QuantityRef::CommanderCastFromCommandZoneCount => {
+        QuantityRef::CommanderCastFromCommandZoneCount { .. } => {
             ("CommanderCastFromCommandZoneCount", Handled)
         }
         QuantityRef::CommanderManaValue { .. } => ("CommanderManaValue", Handled),

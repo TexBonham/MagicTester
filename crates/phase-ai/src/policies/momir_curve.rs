@@ -520,6 +520,7 @@ mod tests {
             pending_cast: Box::new(pending.clone()),
             convoke_mode: None,
             x_cost_previews: vec![],
+            refused: vec![],
         };
 
         let config = crate::config::AiConfig::default();

@@ -4419,6 +4419,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -4451,7 +4452,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         // Misc.
         | FilterProp::Foretold
         | FilterProp::HasAdventure
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::TargetsOnly { .. }

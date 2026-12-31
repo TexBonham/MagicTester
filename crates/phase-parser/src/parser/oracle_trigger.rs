@@ -70,7 +70,8 @@ use super::oracle_nom::target::parse_type_phrase as parse_type_phrase_nom;
 use super::oracle_nom::target::CostChannel;
 use super::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
 use super::oracle_nom::target::{
-    parse_chosen_object_reference, parse_self_reference, parse_type_filter_word,
+    parse_chosen_object_reference, parse_self_reference, parse_target_count_property,
+    parse_type_filter_word,
 };
 use super::oracle_nom::target::{
     parse_owner_hand_possessive, split_counted_return_to_hand_object, CountedReturnObject,
@@ -105,21 +106,22 @@ use crate::types::ability::{rewrite_filter_props, spell_history_filter_is_evalua
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     AdditionalCostOrigin, AdditionalCostPaymentSource, AttachmentKind, AttachmentReferent,
-    AttackersDeclaredCountSubject, BlockPairDirection, BlockerCountThreshold, CardSelectionMode,
-    CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoAttackerScope,
-    CoinFlipResult, CombatRelation, CombatRelationSubject, Comparator, ControllerRef, CountScope,
-    CounterTriggerFilter, DamageAmountScope, DamageAmountThreshold, DamageChannel,
-    DamageKindFilter, DamageReceivedGrouping, DelayedTriggerCondition, DestinationConstraint,
-    DieResultFilter, Duration, Effect, EffectScope, EventOccurrence, FilterProp, GameRestriction,
-    IllegalTargetsDisposition, LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope,
-    OriginConstraint, ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter,
-    PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
-    SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
-    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
-    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
-    ZoneChoiceCandidateSource, ZoneRef,
+    AttackDefenderMatch, AttackersDeclaredCountSubject, BlockPairDirection, BlockerCountThreshold,
+    CardSelectionMode, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
+    CastVariantPaid, CoAttackerScope, CoinFlipResult, CombatRelation, CombatRelationSubject,
+    Comparator, ControllerRef, CountScope, CounterTriggerFilter, DamageAmountScope,
+    DamageAmountThreshold, DamageChannel, DamageKindFilter, DamageReceivedGrouping,
+    DelayedTriggerCondition, DestinationConstraint, DieResultFilter, Duration, Effect, EffectScope,
+    EventOccurrence, FilterProp, GameRestriction, IllegalTargetsDisposition,
+    LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope, OriginConstraint,
+    ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter, PlayerRelation,
+    PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope, QuantityExpr,
+    QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope, SacrificeAggregateStat,
+    SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion, SpentColor,
+    StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter, TargetChoiceTiming,
+    TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend,
+    TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneChoiceCandidateSource,
+    ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -2087,6 +2089,21 @@ fn condition_introduces_damage_source_controller_player(cond_lower: &str) -> boo
     )
 }
 
+/// CR 120.1 + CR 603.2c: "one or more creatures you control deal ", "an instant or sorcery
+/// spell you control deals ": a described damage source up to and with the verb.
+fn parse_described_damage_sources_and_verb(input: &str) -> OracleResult<'_, ()> {
+    let (phrase, verb) = alt((
+        value("deal ", tag("one or more ")),
+        value("deals ", alt((tag("an "), tag("a ")))),
+    ))
+    .parse(input)?;
+    let (filter, rest) = parse_type_phrase_folding(phrase);
+    if rest.len() == phrase.len() || matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    value((), tag(verb)).parse(rest.trim_start())
+}
+
 /// Check if the trigger condition is a DamageDone trigger pattern
 /// ("deals damage to a player" or "deals combat damage to a player").
 fn is_damage_done_trigger_pattern(cond_lower: &str) -> bool {
@@ -2100,18 +2117,38 @@ fn is_damage_done_trigger_pattern(cond_lower: &str) -> bool {
     .unwrap_or(input);
 
     // Check for "deals damage to a player" or "deals combat damage to a player".
-    // Accepts self-references ("~", "this creature", "this permanent") as well as
-    // external damage sources parsed by `parse_damage_source_subject`.
-    let Ok((rest, _)) = alt((
-        value((), tag::<_, _, OracleError<'_>>("~ ")),
-        value((), tag("this creature ")),
-        value((), tag("this permanent ")),
-        value((), parse_damage_source_subject),
+    // Accepts self-references ("~", "this creature", "this permanent"), the
+    // external damage sources parsed by `parse_damage_source_subject`, and any
+    // described source ("one or more Faeries you control deal", "an instant or
+    // sorcery spell you control deals").
+    let Ok((rest, ())) = alt((
+        value(
+            (),
+            (
+                alt((
+                    value(
+                        (),
+                        (
+                            alt((
+                                tag::<_, _, OracleError<'_>>("~ "),
+                                tag("this creature "),
+                                tag("this permanent "),
+                            )),
+                            // "this creature or equipped creature" (Komainu Battle Armor)
+                            opt(alt((
+                                tag("or equipped creature "),
+                                tag("or enchanted creature "),
+                            ))),
+                        ),
+                    ),
+                    value((), parse_damage_source_subject),
+                )),
+                tag("deals "),
+            ),
+        ),
+        parse_described_damage_sources_and_verb,
     ))
     .parse(input) else {
-        return false;
-    };
-    let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("deals ").parse(rest) else {
         return false;
     };
     let Ok((after_damage, _)) = parse_damage_predicate_tail(rest) else {
@@ -3745,17 +3782,26 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // in an event-anchored effect ("their hand") needs no announced choice.
     // Without this, the `TargetPlayer`-scoped count surfaces an any-player
     // companion slot; with more than one legal player the trigger stalls at
-    // target selection and the event-bound damage never resolves. Gated to
-    // damage modes because only there is `scoped_player` bound to the count's
-    // referent (the damaged player) at resolution.
-    if modifiers.relative_player_scope == Some(ControllerRef::TriggeringPlayer)
-        && matches!(
+    // target selection and the event-bound damage never resolves. The event
+    // player is read as the scoped player for damage and attack events alone,
+    // because only there is `scoped_player` bound to the count's referent (the
+    // damaged or attacking player) at resolution.
+    if let Some(ability) = execute.as_deref_mut() {
+        let event_player_is_scoped = matches!(
             def.mode,
-            TriggerMode::DamageDone | TriggerMode::DamageDoneOnce
-        )
-    {
-        if let Some(ability) = execute.as_deref_mut() {
-            crate::parser::oracle_effect::rewrite_event_anchored_zone_counts_to_scoped(ability);
+            TriggerMode::DamageDone
+                | TriggerMode::DamageDoneOnce
+                | TriggerMode::DamageDoneOnceByController
+                | TriggerMode::AttackersDeclared
+        ) && modifiers.relative_player_scope
+            == Some(ControllerRef::TriggeringPlayer);
+        crate::parser::oracle_effect::rewrite_event_anchored_zone_counts(
+            ability,
+            event_player_is_scoped,
+        );
+        // Where the source itself is the subject of the event, it is what "other" leaves out anyway.
+        if def.valid_card != Some(TargetFilter::SelfRef) {
+            exclude_event_object_it_is_compared_with(ability);
         }
     }
     // CR 603.2c: `try_parse_counter_trigger` marks the kind-agnostic "one or
@@ -8400,6 +8446,47 @@ fn parse_unless_return_to_hand(rest: &str) -> Option<AbilityCost> {
         filter: Some(filter),
         from_zone,
     })
+}
+
+/// CR 603.2 + CR 608.2c: "Whenever a creature enters, destroy all other creatures that share a
+/// color with it": where the phrase itself compares with the object of the event, "other" and
+/// "another" are other than that object, not other than the source (Spreading Plague, Cloudstone
+/// Curio). Without the comparison ("Whenever a land you control enters, another target creature
+/// …") the source keeps the word.
+fn exclude_event_object_it_is_compared_with(def: &mut AbilityDefinition) {
+    fn exclude_compared_object(filter: &mut TargetFilter) {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                let compared = typed.properties.iter().find_map(|property| match property {
+                    FilterProp::SharesQuality {
+                        reference: Some(reference),
+                        ..
+                    } if **reference == TargetFilter::TriggeringSource => Some(reference.clone()),
+                    _ => None,
+                });
+                let Some(reference) = compared else { return };
+                for property in &mut typed.properties {
+                    if matches!(property, FilterProp::Another) {
+                        *property = FilterProp::DistinctFrom {
+                            reference: reference.clone(),
+                        };
+                    }
+                }
+            }
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+                filters.iter_mut().for_each(exclude_compared_object);
+            }
+            _ => {}
+        }
+    }
+
+    crate::parser::oracle_effect::each_target_filter_mut(
+        &mut def.effect,
+        &mut exclude_compared_object,
+    );
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        exclude_event_object_it_is_compared_with(next);
+    }
 }
 
 /// CR 603.4: Rewrite any `FilterProp::Another` inside a `TargetFilter` to
@@ -17042,6 +17129,23 @@ fn trigger_object_pronoun_ref_for_condition(
     if parse_self_cycle_trigger_head(&lower).is_ok() {
         return Some((TargetFilter::SelfRef, ObjectPronounRole::SubjectAndObject));
     }
+    // CR 608.2k + CR 303.4e: "at the beginning of the upkeep of enchanted permanent's controller,
+    // that player sacrifices it" (Soul Tithe): the condition names the enchanted permanent, as
+    // "that creature" does in Slow Motion.
+    if (
+        tag::<_, _, OracleError<'_>>("at the beginning of the "),
+        take_until(" of enchanted "),
+        tag(" of enchanted "),
+        take_until("'s controller"),
+    )
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some((
+            TargetFilter::ParentTarget,
+            ObjectPronounRole::SubjectAndObject,
+        ));
+    }
 
     let after_keyword = alt((
         value((), tag::<_, _, OracleError<'_>>("whenever ")),
@@ -17906,7 +18010,7 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
         if let Ok((after_suffix, defender)) = parse_attacking_player_postnominal(rest.trim_start())
         {
             let attacking = FilterProp::Attacking {
-                scope: Default::default(),
+                scope: AttackDefenderMatch::DirectPlayer,
                 defender: Some(defender),
             };
             return (conjoin_filter_property(filter, attacking), after_suffix);
@@ -17980,7 +18084,7 @@ fn parse_attacking_player_postnominal(input: &str) -> OracleResult<'_, Controlle
 /// Conjoin a property without inventing a card noun or replacing subject control.
 /// Distributes through `Typed`, `Or`, and `And`; other filters (including `Not`)
 /// keep the property outside their own predicate.
-fn conjoin_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {
+pub(crate) fn conjoin_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {
     match filter {
         TargetFilter::Typed(TypedFilter {
             type_filters,
@@ -26307,17 +26411,16 @@ fn restrict_to_cast_noun(phrase: &str, filter: TargetFilter) -> Option<TargetFil
 /// CR 115.9a + CR 115.9c: whether the sides of an "or" in `filter` count targets
 /// differently ("an Equipment spell or a spell with a single target").
 ///
-/// The engine's `single_target_count` finds one count in a filter and applies it to
+/// The engine's `target_count_requirement` finds one count in a filter and applies it to
 /// all of it, so it can't answer such a filter.
 fn target_count_differs_across_or(filter: &TargetFilter) -> bool {
     let count = |side: &TargetFilter| {
-        filter_contains_filter_prop(side, &|prop| matches!(prop, FilterProp::HasSingleTarget)).then(
-            || {
+        filter_contains_filter_prop(side, &|prop| matches!(prop, FilterProp::TargetCount { .. }))
+            .then(|| {
                 filter_contains_filter_prop(side, &|prop| {
                     matches!(prop, FilterProp::TargetsOnly { .. })
                 })
-            },
-        )
+            })
     };
     match filter {
         TargetFilter::Or { filters } => {
@@ -26721,8 +26824,9 @@ fn x_in_cost_modifier(modifier: &str, slot: CostSlot) -> Option<TargetFilter> {
 /// which reads "a card exiled with ~" as a card on the battlefield.
 fn parse_source_linked_spell_property(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
-        // CR 115.9a: the number of times a target was chosen (Spinerock Tyrant).
-        value(FilterProp::HasSingleTarget, tag("with a single target")),
+        // CR 115.9a: the number of times a target was chosen (Spinerock Tyrant,
+        // Voracious Bibliophile).
+        parse_target_count_property,
         // CR 202.3 + CR 208.1 + CR 607.2d: any of the three equals the number
         // chosen for the source (Talion, the Kindly Lord).
         map(

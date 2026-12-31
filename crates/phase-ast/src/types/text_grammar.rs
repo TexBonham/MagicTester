@@ -778,11 +778,17 @@ fn parse_outlaw_type(input: &str) -> OracleResult<'_, TypeFilter> {
             )))
         }
     }
-    let any_of = OUTLAW_SUBTYPES
-        .iter()
-        .map(|s| TypeFilter::Subtype((*s).to_string()))
-        .collect();
-    Ok((rest, TypeFilter::AnyOf(any_of)))
+    Ok((rest, outlaw_type_filter()))
+}
+
+/// CR 700.12: an object with any of the five outlaw creature types.
+pub fn outlaw_type_filter() -> TypeFilter {
+    TypeFilter::AnyOf(
+        OUTLAW_SUBTYPES
+            .iter()
+            .map(|s| TypeFilter::Subtype((*s).to_string()))
+            .collect(),
+    )
 }
 
 // --- from parser/oracle_nom/filter.rs ---

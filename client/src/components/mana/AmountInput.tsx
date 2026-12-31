@@ -17,12 +17,19 @@ function digitsOf(raw: string): number | null {
   return /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
-export function parseAmount(raw: string, min: number, max: number): number | null {
+export function parseAmount(
+  raw: string,
+  min: number,
+  max: number,
+  refused: readonly number[] = [],
+): number | null {
   // Digits only. `Number()` alone is NOT sufficient: MEASURED, Number("") === 0,
   // Number(" 7 ") === 7, Number("1.5") === 1.5, Number("1e3") === 1000, Number("+2") === 2 and
   // Number("0x10") === 16 all land INSIDE a typical window.
   const value = digitsOf(raw);
-  return value !== null && value >= min && value <= max ? value : null;
+  return value !== null && value >= min && value <= max && !refused.includes(value)
+    ? value
+    : null;
 }
 
 export interface AmountInputLabels {
@@ -41,6 +48,7 @@ export function AmountInput({
   onRawChange,
   min,
   max,
+  refused = [],
   onSubmit,
   labels,
 }: {
@@ -48,13 +56,15 @@ export function AmountInput({
   onRawChange: (raw: string) => void;
   min: number;
   max: number;
+  /** Values inside the window that the engine doesn't accept. Never `min` or `max`. */
+  refused?: readonly number[];
   /** Called on Enter. MUST itself reject an invalid amount — AmountInput deliberately does not
    *  re-guard, because a second guard would make the caller's guard unobservable and untestable. */
   onSubmit: () => void;
   labels: AmountInputLabels;
 }) {
   const { t } = useTranslation("game");
-  const amount = parseAmount(raw, min, max);
+  const amount = parseAmount(raw, min, max, refused);
   const hintId = useId();
   const errorId = useId();
 
@@ -64,8 +74,11 @@ export function AmountInput({
   // range" into the same null, so stepping from `amount ?? min` would throw away a perfectly
   // readable 1001 and jump to min. `parseAmount` gates SUBMISSION; `step` performs RECOVERY
   // toward the window.
-  const step = (delta: number) =>
-    onRawChange(String(Math.min(Math.max((digitsOf(raw) ?? min) + delta, min), max)));
+  const step = (delta: number) => {
+    let next = Math.min(Math.max((digitsOf(raw) ?? min) + delta, min), max);
+    while (refused.includes(next)) next += delta;
+    onRawChange(String(next));
+  };
   const decDisabled = amount !== null && amount <= min;
   const incDisabled = amount !== null && amount >= max;
 

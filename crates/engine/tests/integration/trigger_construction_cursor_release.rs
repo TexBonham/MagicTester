@@ -474,7 +474,9 @@ fn sibling_trigger_targets_from_its_own_event_not_a_completed_siblings_carrier()
         .with_subtypes(vec!["Faerie"])
         .id();
     let x1 = scenario.add_creature(P1, "x1", 2, 2).id();
+    let beside_x1 = scenario.add_creature(P1, "beside x1", 2, 2).id();
     let x2 = scenario.add_creature(P2, "x2", 2, 2).id();
+    scenario.add_creature(P2, "beside x2", 2, 2);
     let mut runner = scenario.build();
 
     let mut alela_entries = HashSet::new();
@@ -555,12 +557,12 @@ fn sibling_trigger_targets_from_its_own_event_not_a_completed_siblings_carrier()
         prompts[0].1,
         "the first prompt carries its own damage event"
     );
-    // Negative sibling: the first trigger's companion slot is still bound to
-    // its own damaged player (P1), offering only P1 and P1's creature.
+    // Negative sibling: the first trigger is still bound to its own damaged player
+    // (P1), offering only P1's creatures. The player is no target.
     assert_eq!(
         prompts[0].0,
-        vec![vec![TargetRef::Player(P1)], vec![TargetRef::Object(x1)]],
-        "the first trigger's prompt offers only P1 and x1"
+        vec![vec![TargetRef::Object(x1), TargetRef::Object(beside_x1)]],
+        "the first trigger's prompt offers P1's creatures alone"
     );
 
     // Revert-failing: at base the second trigger read the first trigger's

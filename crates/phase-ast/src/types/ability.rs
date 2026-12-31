@@ -8687,7 +8687,16 @@ pub enum FilterProp {
     /// choice made earlier in the same resolving instruction sequence. Used by
     /// "of the chosen kind" library filters and guess-resolution conditions.
     MatchesLastChosenCardPredicate,
-    HasSingleTarget,
+    /// CR 115.9a: how many times an object or player was chosen as a target of the spell or
+    /// ability on the stack: "with a single target" ([`Self::SINGLE_TARGET`], the reading of a
+    /// payload without fields), "with one or more targets" (at least 1).
+    #[serde(alias = "HasSingleTarget")]
+    TargetCount {
+        #[serde(default = "default_comparator_eq")]
+        comparator: Comparator,
+        #[serde(default = "default_one")]
+        count: u32,
+    },
     /// CR 700.2: Matches a spell/ability on the stack that is modal (its printed
     /// text offers two or more options in a bulleted list). Evaluated against the
     /// stack object's static printed modality (`obj.modal.is_some()`), a printed
@@ -9011,6 +9020,12 @@ pub enum FilterProp {
     /// not with another nameless object and not with itself (CR 201.2a); the
     /// evaluator compares through the shared `names_shared` rule.
     SameNameAsExiledBySource,
+    /// CR 607.2a + CR 115.1: Matches a card in exile that this ability's source exiled,
+    /// for a card that is chosen as a target ("target creature card exiled with ~", The
+    /// Darkness Crystal). The untargeted "a creature card exiled with ~" is
+    /// `TargetFilter::ExiledBySource`, a reference that is read on resolution and never
+    /// makes a target slot.
+    ExiledBySource,
     /// CR 201.2 + CR 201.2a: Matches objects whose name equals the name of any
     /// permanent currently on the battlefield. `controller` optionally narrows
     /// the pool of permanents whose names are considered (None = any controller,
@@ -9072,6 +9087,12 @@ impl FilterProp {
     pub const CHOSEN_COLOR: Self = Self::IsChosenColor {
         chosen_by: ChosenColorBy::Source,
     };
+    /// CR 115.9a: "with a single target".
+    pub const SINGLE_TARGET: Self = Self::TargetCount {
+        comparator: Comparator::EQ,
+        count: 1,
+    };
+
     pub const CHOSEN_CREATURE_TYPE: Self = Self::IsChosenCreatureType {
         chosen_by: ChosenCreatureTypeBy::Source,
     };
@@ -9172,7 +9193,7 @@ impl FilterProp {
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -9209,6 +9230,7 @@ impl FilterProp {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -10478,7 +10500,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -10521,6 +10543,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -10747,7 +10770,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -10785,6 +10808,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -11059,7 +11083,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::IsChosenColor { .. }
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate
-            | FilterProp::HasSingleTarget
+            | FilterProp::TargetCount { .. }
             | FilterProp::Modal
             | FilterProp::PrepareSpell
             | FilterProp::NotColor { .. }
@@ -11097,6 +11121,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -11314,7 +11339,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -11748,7 +11773,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -11786,6 +11811,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -12206,7 +12232,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -13893,6 +13919,11 @@ pub enum PlayerScope {
     /// `chosen_attributes` so a CDA P/T can track e.g. the chosen player's hand
     /// or graveyard size (Entropic Specter, Sewer Nemesis).
     SourceChosenPlayer,
+    /// CR 109.4 + CR 608.2c: the player chosen by the `index`-th `Effect::Choose` over players
+    /// earlier in the same resolution ("choose an opponent. If that player has more cards in hand
+    /// than you, …", Sandstone Oracle). The player-scalar-axis analogue of
+    /// `ControllerRef::ChosenPlayer`, read from `ResolvedAbility::chosen_players`.
+    ChosenPlayer { index: u8 },
     /// CR 513.1 + CR 611.2a + CR 603.7b: turn-AGNOSTIC deadline — the referenced
     /// step's NEXT occurrence regardless of whose turn ("the next end step", e.g.
     /// Niko, Light of Hope), as opposed to `Controller` ("your next end step",
@@ -14585,7 +14616,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -14621,6 +14652,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => false,
@@ -14732,6 +14764,7 @@ fn player_scope_is_selected_dependent(scope: &PlayerScope) -> bool {
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -14952,7 +14985,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -16095,9 +16128,10 @@ pub enum QuantityRef {
         /// to size the slot's legal-target set, mirroring the
         /// `ControllerRef::{TargetPlayer, TargetOpponent}` legality-scope
         /// pair; whether the count declares its own announcement is the
-        /// orthogonal `binding` axis below. The parser always emits one of
-        /// the two `Target*` values; `TargetOpponent` is the serde default
-        /// so pre-scope payloads keep their opponent-slot behavior.
+        /// orthogonal `binding` axis below. `TargetOpponent` is the serde
+        /// default so pre-scope payloads keep their opponent-slot behavior.
+        /// `DefendingPlayer` announces nothing: "defending player mills half
+        /// their library" counts the library of that player.
         #[serde(
             default = "target_zone_count_scope_default",
             skip_serializing_if = "is_target_zone_count_scope_default"
@@ -16797,11 +16831,17 @@ pub enum QuantityRef {
     /// by War Room's "pay life equal to the number of colors in your
     /// commanders' color identity" activation cost.
     ColorsInCommandersColorIdentity,
-    /// CR 903.8: Number of times the controller has cast their commander(s)
-    /// from the command zone this game. Used by commander storm effects such
-    /// as "copy it for each time you've cast your commander from the command
-    /// zone this game."
-    CommanderCastFromCommandZoneCount,
+    /// CR 903.8: Number of times a commander was cast from the command zone this
+    /// game.
+    CommanderCastFromCommandZoneCount {
+        /// `None`: all commanders of the controller together ("for each time
+        /// you've cast your commander from the command zone this game", the
+        /// commander storm effects). `Some`: that one object ("the number of
+        /// times it's been cast from the command zone this game", Opal Palace,
+        /// Study Hall), which differs as soon as a player has two commanders.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<ObjectScope>,
+    },
     /// CR 202.3 + CR 903.3d (zone-qualified) / CR 903.3e (possessive
     /// all-zone): mana value of a commander the owner owns. Ownership, not
     /// control, decides the population (control is irrelevant). `zones` is the
@@ -17047,7 +17087,7 @@ impl QuantityRef {
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -17217,7 +17257,7 @@ impl QuantityRef {
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DieResultCount { .. }
             | QuantityRef::CoinFlipCount { .. }
@@ -17340,7 +17380,7 @@ impl QuantityRef {
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -18299,7 +18339,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
-        | QuantityRef::ManaSymbolsInManaCost { scope, .. } => ObjectScopeRead::ObjectInformation(*scope),
+        | QuantityRef::ManaSymbolsInManaCost { scope, .. }
+        | QuantityRef::CommanderCastFromCommandZoneCount { of: Some(scope) } => ObjectScopeRead::ObjectInformation(*scope),
         QuantityRef::CountersOn { scope, .. } => ObjectScopeRead::CounterCount(*scope),
         // CR 123.1 + CR 123.6d / CR 123.6e: "that sticker" names a sticker, not an object
         // ("Stickers are not objects"); no such sticker reads 0.
@@ -18358,7 +18399,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::CrewHistoryCount { .. }
-        | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::ColorsInCommandersColorIdentity
+        | QuantityRef::CommanderCastFromCommandZoneCount { of: None }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
@@ -19702,6 +19744,7 @@ impl StaticMode {
             | PlayerScope::Opponent { .. }
             | PlayerScope::AllPlayers { .. }
             | PlayerScope::ParentObjectTarget { .. }
+            | PlayerScope::ChosenPlayer { .. }
             | PlayerScope::SourceChosenPlayer
             | PlayerScope::AnyTurn
             | PlayerScope::SpecificPlayer { .. } => false,
@@ -30758,6 +30801,8 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
+        // CR 701.15a + CR 115.1: "goad each creature target player controls" (Geode Rager).
+        | Effect::GoadAll { target }
         // CR 701.19a + CR 115.10a: mass regeneration reads its population at
         // resolution; "each creature target player controls" still needs the
         // companion player slot.
@@ -32611,6 +32656,10 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `effect_primary_target_supplies_player_target` guard on the shared
         // gate above. An `Explicit` count is exempt from that guard: it
         // declares its own CR 601.2c instance and always surfaces its slot.
+        QuantityRef::TargetZoneCardCount {
+            scope: ControllerRef::DefendingPlayer { .. },
+            ..
+        } => None,
         QuantityRef::TargetZoneCardCount { scope, binding, .. } => {
             Some(QuantitySlotDerivation {
                 filter: match scope {
@@ -32802,6 +32851,14 @@ pub fn paired_subject_slot_filters(effect: &Effect) -> impl Iterator<Item = &Tar
         .into_iter()
         .flatten()
         .filter(|filter| !filter.is_context_ref())
+}
+
+/// CR 115.3: whether a paired effect's two targets come from one "two target …", which
+/// says the same of both and can't name one twice. "Target artifact and target creature"
+/// are two instances of the word and may name the same object.
+pub fn paired_targets_named_together(effect: &Effect) -> bool {
+    paired_subject_filters(effect)
+        .is_some_and(|[first, second]| first == second && !first.is_context_ref())
 }
 
 /// CR 608.2c: How a quantity reads the per-object recipient binding
@@ -33087,7 +33144,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -33128,6 +33185,7 @@ fn player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::Opponent { .. }
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
@@ -33145,6 +33203,7 @@ fn single_player_scope_recipient_read(scope: &PlayerScope) -> RecipientRead {
         | PlayerScope::Target
         | PlayerScope::DefendingPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => RecipientRead::Unread,
@@ -33351,7 +33410,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -33388,6 +33447,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -33603,7 +33663,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::Suspected
@@ -33645,6 +33705,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -33810,6 +33871,10 @@ fn is_default_quantity_one(quantity: &QuantityExpr) -> bool {
 
 fn default_duration_until_end_of_turn() -> Duration {
     Duration::UntilEndOfTurn
+}
+
+fn default_comparator_eq() -> Comparator {
+    Comparator::EQ
 }
 
 fn default_comparator_ge() -> Comparator {

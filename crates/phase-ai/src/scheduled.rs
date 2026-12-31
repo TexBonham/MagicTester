@@ -848,7 +848,7 @@ mod tests {
         assert_eq!(life, 35, "X is paid in life");
     }
 
-    /// Play on to the choice of X, where the engine lists `x` but refuses it.
+    /// Play on to the choice of X, where the event asks for an `x` that the engine refuses.
     fn to_an_x_that_is_refused(runner: &mut GameRunner, x: u32) {
         play_until(runner, |state| {
             matches!(state.waiting_for, WaitingFor::ChooseXValue { .. })
@@ -860,7 +860,6 @@ mod tests {
             event_stage(state)
         );
         let refused = GameAction::ChooseX { value: x };
-        assert!(AiDecisionContract::issue(state, P1).contains_action(state, &refused));
         GameRunner::from_state(state.clone())
             .act(refused)
             .expect_err("the engine refuses it");

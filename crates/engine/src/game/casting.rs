@@ -85,7 +85,7 @@ use super::game_object::{GameObject, ObjectIncarnationRefExt, PreparedState, Pro
 use super::layers::remove_core_type;
 use super::mana_payment;
 use super::priority;
-use super::quantity::resolve_quantity;
+use super::quantity::{resolve_quantity, resolve_quantity_with_recipient};
 use super::restrictions;
 use super::speed::effective_speed;
 use super::splice;
@@ -1417,7 +1417,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -1461,6 +1461,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -17717,7 +17718,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::IsChosenColor { .. }
                 | FilterProp::IsChosenCardType
                 | FilterProp::MatchesLastChosenCardPredicate
-                | FilterProp::HasSingleTarget
+                | FilterProp::TargetCount { .. }
                 | FilterProp::Modal
                 | FilterProp::PrepareSpell
                 | FilterProp::NotColor { .. }
@@ -17759,6 +17760,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::SameName
                 | FilterProp::SameNameAsParentTarget
                 | FilterProp::SameNameAsExiledBySource
+                | FilterProp::ExiledBySource
                 | FilterProp::NameMatchesAnyPermanent { .. }
                 | FilterProp::IsCommander
                 | FilterProp::SharesCreatureTypeWithCommander
@@ -27294,17 +27296,30 @@ fn spell_has_legal_targets_in_flushed_state_for(
                 Err(_) => false,
             }
         };
-    let chosen_x_fallback = |resolved: &ResolvedAbility| {
-        ability_target_legality_needs_chosen_x(resolved, ability_def.distribute.as_ref())
-            && (casting_costs::required_additional_cost_can_declare_x(state, player, obj.id)
-                .is_some()
-                || casting_costs::cost_has_x(&obj.mana_cost))
-    };
+    // CR 601.2b + CR 601.2c: targets that wait for X are there when some X has them.
+    // Whether the player can pay for that X shows as X is announced: a cost reduction
+    // may count for it.
+    let chosen_x_fallback =
+        |resolved: &ResolvedAbility,
+         constraints: &[crate::types::game_state::TargetSelectionConstraint]| {
+            ability_target_legality_needs_chosen_x(resolved, ability_def.distribute.as_ref())
+                && (casting_costs::required_additional_cost_can_declare_x(state, player, obj.id)
+                    .is_some()
+                    || casting_costs::cost_has_x(&obj.mana_cost))
+                && {
+                    let floor = spell_announced_x_floor(state, obj.id, resolved.min_x_value);
+                    (floor..=greatest_x_a_target_asks_for(state, floor)).any(|x| {
+                        let mut at_x = resolved.clone();
+                        at_x.set_chosen_x_recursive(x);
+                        has_legal_assignment(&at_x, constraints)
+                    })
+                }
+        };
     match declaration {
         SpellTargetDeclaration::Unpaid => {
             let resolved = build_resolved(false);
             has_legal_assignment(&resolved, &ability_def.target_constraints)
-                || chosen_x_fallback(&resolved)
+                || chosen_x_fallback(&resolved, &ability_def.target_constraints)
         }
         SpellTargetDeclaration::Paid => {
             let base_resolved = build_resolved(false);
@@ -27312,7 +27327,8 @@ fn spell_has_legal_targets_in_flushed_state_for(
                 let resolved = build_resolved(true);
                 let constraints =
                     additional_cost_paid_declaration_target_constraints(&base_resolved);
-                has_legal_assignment(&resolved, constraints) || chosen_x_fallback(&resolved)
+                has_legal_assignment(&resolved, constraints)
+                    || chosen_x_fallback(&resolved, constraints)
             } else {
                 // CR 601.2b + CR 601.2c + CR 702.33g: when the paid override
                 // inherits the parent's target instead of declaring its own
@@ -27321,7 +27337,7 @@ fn spell_has_legal_targets_in_flushed_state_for(
                 // preserve that inherited requirement rather than reading the
                 // override's context-ref target as an empty slot list.
                 has_legal_assignment(&base_resolved, &ability_def.target_constraints)
-                    || chosen_x_fallback(&base_resolved)
+                    || chosen_x_fallback(&base_resolved, &ability_def.target_constraints)
             }
         }
         SpellTargetDeclaration::Any => {
@@ -27333,7 +27349,7 @@ fn spell_has_legal_targets_in_flushed_state_for(
             {
                 return true;
             }
-            chosen_x_fallback(&resolved)
+            chosen_x_fallback(&resolved, &ability_def.target_constraints)
         }
     }
 }
@@ -34006,8 +34022,11 @@ fn resolve_mana_entry_counter_count(
     source_id: ObjectId,
     spell_id: ObjectId,
 ) -> u32 {
-    let resolved =
-        u32::try_from(resolve_quantity(state, count, caster, source_id)).unwrap_or_default();
+    // CR 903.8: "it" is the spell this mana is spent on, not every commander of the caster.
+    let resolved = u32::try_from(resolve_quantity_with_recipient(
+        state, count, caster, source_id, spell_id,
+    ))
+    .unwrap_or_default();
     let cast_origin = spell_cast_origin(state, spell_id).or_else(|| {
         state
             .objects
@@ -34017,7 +34036,7 @@ fn resolve_mana_entry_counter_count(
     if matches!(
         count,
         QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount
+            qty: QuantityRef::CommanderCastFromCommandZoneCount { .. }
         }
     ) && cast_origin == Some(Zone::Command)
     {
@@ -34191,6 +34210,20 @@ fn apply_mana_spell_grants(
             let timestamp = state.next_timestamp() as u32;
             let resolved =
                 super::ability_utils::build_resolved_from_def(ability, unit.source_id, caster);
+            // CR 603.2: the event is the cast this mana was spent on, so "that
+            // spell" and "it" in the ability name the spell.
+            let trigger_event = state
+                .objects
+                .get(&spell_id)
+                .map(|spell| GameEvent::SpellCast {
+                    card_id: spell.card_id,
+                    controller: caster,
+                    object_id: spell_id,
+                    cast_mana_value: None,
+                    cast_mana_spent: None,
+                    cast_incarnation: Some(spell.incarnation),
+                    linked_exile: Vec::new(),
+                });
             super::triggers::defer_pending_trigger(
                 state,
                 super::triggers::PendingTrigger {
@@ -34201,7 +34234,7 @@ fn apply_mana_spell_grants(
                     timestamp,
                     target_constraints: Vec::new(),
                     distribute: None,
-                    trigger_event: None,
+                    trigger_event,
                     modal: None,
                     mode_abilities: vec![],
                     description: ability.description.clone(),
@@ -36914,12 +36947,15 @@ pub(super) fn announced_x_mana_is_payable(
 /// `{X}` mana leg or its X may be 0.
 fn activation_cost_at_x_floor(cost: &AbilityCost, floor: u32) -> Option<AbilityCost> {
     casting_costs::extract_x_mana_cost(cost)?;
-    (floor > 0).then(|| {
-        casting_costs::concretize_chosen_x_cost(
-            &super::mana_abilities::concretize_announced_mana_x(cost, floor),
-            floor,
-        )
-    })
+    (floor > 0).then(|| activation_cost_at_x(cost, floor))
+}
+
+/// `cost` with the announced X in its mana and in every other leg that reads X.
+fn activation_cost_at_x(cost: &AbilityCost, x: u32) -> AbilityCost {
+    casting_costs::concretize_chosen_x_cost(
+        &super::mana_abilities::concretize_announced_mana_x(cost, x),
+        x,
+    )
 }
 
 /// CR 118.3 + CR 601.2h: Activation-time affordability pre-gate. Delegates to
@@ -40454,6 +40490,12 @@ fn activation_verdict_inner(
             cost: Some(cost),
             ..ability_def.clone()
         });
+    // The cost as it is before the reductions below, for a target that asks for X.
+    let cost_announcing_x = ability_def
+        .cost
+        .as_ref()
+        .filter(|cost| activation_cost_announces_x(cost))
+        .cloned();
     let priced_def = at_x_floor.as_mut().unwrap_or(&mut ability_def);
     let proved_unpayable = fold_activation_cost_for_feasibility(
         state,
@@ -40528,6 +40570,7 @@ fn activation_verdict_inner(
         return ActivationVerdict::Illegal;
     }
 
+    let mut target_x_not_payable = false;
     let legal_ignoring_cost = if let Some(ref modal) = ability_def.modal {
         modal.mode_count > 0
     } else {
@@ -40561,42 +40604,128 @@ fn activation_verdict_inner(
         // Ruin).
         super::ability_utils::publish_announced_x(simulated, &mut resolved, player, source_id);
 
-        if let Some(has_target) = simple_legal_target_assignment_exists_for_ability(
-            simulated,
-            &resolved,
-            &ability_def.target_constraints,
-        ) {
-            has_target
-        } else {
-            match build_target_slots_for_announcement(simulated, &resolved) {
+        // `None`: the targets wait for X.
+        let has_targets = |resolved: &ResolvedAbility| -> Option<bool> {
+            if let Some(has_target) = simple_legal_target_assignment_exists_for_ability(
+                simulated,
+                resolved,
+                &ability_def.target_constraints,
+            ) {
+                return Some(has_target);
+            }
+            match build_target_slots_for_announcement(simulated, resolved) {
                 Ok(TargetSlotBuildOutcome::Slots(target_slots)) => {
-                    if target_slots.is_empty() {
+                    Some(if target_slots.is_empty() {
                         true
                     } else if ability_def.target_constraints.is_empty() && target_slots.len() == 1 {
                         target_slots[0].optional || !target_slots[0].legal_targets.is_empty()
                     } else {
                         has_legal_target_assignment_for_ability(
                             simulated,
-                            &resolved,
+                            resolved,
                             &target_slots,
                             &ability_def.target_constraints,
                         )
-                    }
-                }
-                Ok(TargetSlotBuildOutcome::RequiresChosenX) => {
-                    ability_def.cost.as_ref().is_some_and(|cost| {
-                        casting_costs::extract_x_mana_cost(cost).is_some()
-                            || find_non_self_sacrifice_cost(cost)
-                                .is_some_and(|c| c.requirement == SacrificeRequirement::Variable)
-                            || casting_costs::activation_cost_needs_x_choice(&resolved, cost)
                     })
                 }
-                Err(_) => false,
+                Ok(TargetSlotBuildOutcome::RequiresChosenX) => None,
+                Err(_) => Some(false),
             }
-        }
+        };
+        // CR 601.2b + CR 602.2b: the player announces X, so a target that asks for a
+        // certain X ("destroy target artifact with mana value X") is there only when
+        // the cost can be paid for that X.
+        has_targets(&resolved).unwrap_or_else(|| {
+            let Some(cost) = cost_announcing_x.as_ref() else {
+                return false;
+            };
+            let payable_at = |x: u32| {
+                let mut priced = AbilityDefinition {
+                    cost: Some(activation_cost_at_x(cost, x)),
+                    ..ability_def.clone()
+                };
+                !fold_activation_cost_for_feasibility(
+                    state,
+                    &mut priced,
+                    player,
+                    source_id,
+                    ability_index,
+                    defined_x,
+                    &life,
+                ) && priced.cost.is_none_or(|cost| {
+                    let cost = activation_cost_for_affordability(cost, priced.ability_tag);
+                    can_pay_ability_cost_now(
+                        state,
+                        player,
+                        source_id,
+                        &cost,
+                        Some(ability_index),
+                        &life,
+                    )
+                })
+            };
+            let floor = casting_costs::activation_x_floor(
+                state,
+                player,
+                source_id,
+                ability_def.granting_object,
+                cost,
+                ability_def.min_x_value,
+            );
+            let mut with_a_target = (floor..=greatest_x_a_target_asks_for(simulated, floor))
+                .filter(|&x| {
+                    let mut at_x = resolved.clone();
+                    at_x.set_chosen_x_recursive(x);
+                    has_targets(&at_x) == Some(true)
+                        && casting_costs::activation_cost_is_payable_after_x_choice(
+                            simulated,
+                            player,
+                            source_id,
+                            &casting_costs::bind_announced_x_activation_legs(cost, x),
+                            &at_x,
+                            &activation_mana_component(&activation_cost_at_x(cost, x)),
+                        )
+                });
+            let Some(least) = with_a_target.next() else {
+                return false;
+            };
+            target_x_not_payable =
+                !cost_not_payable && !payable_at(least) && !with_a_target.any(payable_at);
+            true
+        })
     };
 
-    ActivationVerdict::from_gate(legal_ignoring_cost, cost_not_payable)
+    ActivationVerdict::from_gate(
+        legal_ignoring_cost,
+        cost_not_payable || target_x_not_payable,
+    )
+}
+
+/// CR 601.2b + CR 602.2b: whether an activation with this cost announces an X, in its
+/// mana or in another leg that reads X.
+fn activation_cost_announces_x(cost: &AbilityCost) -> bool {
+    casting_costs::extract_x_mana_cost(cost).is_some()
+        || find_non_self_sacrifice_cost(cost)
+            .is_some_and(|c| c.requirement == SacrificeRequirement::Variable)
+        || casting_costs::cost_needs_activation_x_announcement(cost)
+}
+
+/// CR 601.2c: how far to look for an X that gives a legal target: the greatest mana
+/// value, power or toughness a target can have. A target that doesn't ask for one of
+/// these exactly ("X target creatures", "power X or less") has a small X, too.
+fn greatest_x_a_target_asks_for(state: &GameState, floor: u32) -> u32 {
+    state
+        .objects
+        .values()
+        .filter(|object| !matches!(object.zone, Zone::Library | Zone::Hand))
+        .fold(floor.saturating_add(1), |greatest, object| {
+            let stat = |value: Option<i32>| value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+            greatest
+                .max(object.effective_mana_value())
+                .max(stat(object.power(Reader::Ability)))
+                .max(stat(object.toughness(Reader::Ability)))
+        })
+        .min(floor.saturating_add(100))
 }
 
 /// CR 608.2c: Evaluate an activated ability's intervening-if `condition` against
@@ -45362,7 +45491,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,
@@ -45405,6 +45534,7 @@ fn player_scope_reads_chosen_target(player: &PlayerScope, read: TargetRead) -> b
         | PlayerScope::Opponent { .. }
         | PlayerScope::RecipientController
         | PlayerScope::DefendingPlayer { .. }
+        | PlayerScope::ChosenPlayer { .. }
         | PlayerScope::SourceChosenPlayer
         | PlayerScope::AnyTurn
         | PlayerScope::SpecificPlayer { .. } => false,
@@ -45729,7 +45859,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -45765,6 +45895,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::Other { .. } => false,

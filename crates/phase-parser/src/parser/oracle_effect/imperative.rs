@@ -4117,15 +4117,26 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
 ///
 /// Returns `Some((owner, quantifier))` on match. Returns `None` for any other
 /// shape so the regular library-search branch can run.
+///
+/// `that_player` is the player of the event or an earlier instruction, whose zones
+/// "that player's graveyard, hand, and library" are (Shimian Specter); without one
+/// the phrase names a targeted player.
 pub(super) fn try_parse_multi_zone_same_name_exile(
     lower: &str,
+    that_player: Option<&ControllerRef>,
 ) -> Option<(ControllerRef, MultiZoneExileQuantifier)> {
-    fn run(
-        input: &str,
-    ) -> Result<(&str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'_>>> {
+    fn run<'a>(
+        input: &'a str,
+        that_player: Option<&ControllerRef>,
+    ) -> Result<(&'a str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'a>>>
+    {
         // search <possessive> graveyard, hand, and library
         let (input, _) = tag::<_, _, OracleError<'_>>("search ").parse(input)?;
-        let (input, owner) = parse_zone_owner_possessive(input)?;
+        let (input, owner) = alt((
+            map_opt(tag("that player's "), |_| that_player.cloned()),
+            parse_zone_owner_possessive,
+        ))
+        .parse(input)?;
         let (input, _) = alt((
             tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
             tag("graveyard, hand and library"),
@@ -4179,7 +4190,7 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
             .parse(input)?;
         Ok((input, (owner, quantifier)))
     }
-    run(lower).ok().map(|(_, result)| result)
+    run(lower, that_player).ok().map(|(_, result)| result)
 }
 
 /// CR 201.2a: the same-name reference that closes a same-name card population.
@@ -4958,7 +4969,10 @@ pub(super) fn parse_search_and_creation_ast(
     // and library for [filter] and exile them" — multi-zone exile of every card
     // matching the filter. Recognized before the single-zone library search
     // because both patterns share the "search " prefix; multi-zone wins on match.
-    if let Some((owner, quantifier)) = try_parse_multi_zone_same_name_exile(lower) {
+    if let Some((owner, quantifier)) = try_parse_multi_zone_same_name_exile(
+        lower,
+        super::super::oracle_target::that_players_zone_owner(ctx).as_ref(),
+    ) {
         return Some(SearchCreationImperativeAst::MultiZoneSameNameExile { owner, quantifier });
     }
     let zone_list = super::classify_search_zone_list(lower);
@@ -10378,16 +10392,7 @@ pub(super) fn parse_utility_imperative_ast(
             // (Autumn-Tail, Kitsune Sage) names a creature other than the one the Aura is on. The
             // source may well be the new host, so the source exclusion "another" reads as
             // elsewhere doesn't stand here.
-            let on_described_host =
-                crate::types::ability::filter_contains_filter_prop(&attachment, &|prop| {
-                    matches!(
-                        prop,
-                        FilterProp::AttachedTo {
-                            to: AttachmentReferent::Host { .. }
-                        }
-                    )
-                });
-            if on_described_host {
+            if names_a_described_host(&attachment) {
                 if let TargetFilter::Typed(recipient) = &mut target {
                     recipient
                         .properties
@@ -10562,18 +10567,82 @@ fn parse_explicit_targeted_attach(
 
 /// CR 303.4b + CR 701.3a: an attachment operand that names what it is on ("target Aura or
 /// Equipment attached to a creature you control", Halvar, God of Battle), up to the " to " that
-/// leads to the new host. The " to " of "attached to" belongs to the operand.
+/// leads to the new host. The " to " of "attached to" belongs to the operand. Only a host that the
+/// target grammar reads counts: "a creature or land" (Enchantment Alteration) isn't one yet. The
+/// player "you" is one, too ("a Curse attached to you", Lynde, Cheerful Tormentor).
 fn parse_attachment_on_described_host(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
-    recognize((
-        verify(take_until(" attached to "), |noun: &str| {
-            take_until::<_, _, OracleError<'_>>(" to ")
-                .parse(noun)
-                .is_err()
-        }),
-        tag(" attached to "),
-        take_until(" to "),
-    ))
+    verify(
+        recognize((
+            verify(take_until(" attached to "), |noun: &str| {
+                take_until::<_, _, OracleError<'_>>(" to ")
+                    .parse(noun)
+                    .is_err()
+            }),
+            tag(" attached to "),
+            take_until(" to "),
+        )),
+        |operand: &str| {
+            let (attachment, unread) = parse_target(operand);
+            unread.trim().is_empty() && names_a_described_host(&attachment)
+                || all_consuming((
+                    take_until::<_, _, OracleError<'_>>(" attached to you"),
+                    tag(" attached to you"),
+                ))
+                .parse(operand)
+                .is_ok()
+        },
+    )
     .parse(input)
+}
+
+/// CR 303.4b: whether an attachment operand names what it is on ("attached to a creature").
+fn names_a_described_host(attachment: &TargetFilter) -> bool {
+    crate::types::ability::filter_contains_filter_prop(attachment, &|prop| {
+        matches!(
+            prop,
+            FilterProp::AttachedTo {
+                to: AttachmentReferent::Host { .. }
+            }
+        )
+    })
+}
+
+/// CR 115.10a + CR 608.2d: "attach target Aura attached to a creature to another creature" (Crown
+/// of the Ages, Autumn-Tail, Kitsune Sage) targets the Aura alone. The new host is chosen as the
+/// instruction is carried out, among the creatures the Aura can enchant other than the one it is
+/// on — the reading of "Attach it to another permanent it can enchant" (Aura Graft) behind a head
+/// that declares the Aura. A host that says "target" (Halvar, God of Battle) stays with
+/// [`parse_explicit_targeted_attach`].
+pub(super) fn try_parse_attach_targeted_to_another_host(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let ((attachment_text, host_text), _) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = (tag("attach "), peek(tag("target "))).parse(input)?;
+        let (input, attachment) = parse_attachment_on_described_host(input)?;
+        let (input, _) = (tag(" to "), peek(tag("another "))).parse(input)?;
+        let (input, host) = rest.parse(input)?;
+        Ok((input, (attachment.to_string(), host.to_string())))
+    })?;
+    let (attachment, _) = parse_target_with_ctx(&attachment_text, ctx);
+    let (host, unread) = parse_target_with_ctx(&host_text, ctx);
+    if !unread.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let mut attach = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Attach {
+            attachment: TargetFilter::ParentTarget,
+            target: host,
+            selection: AttachSelection::AtResolution {
+                count: AttachCardinality::One,
+            },
+        },
+    );
+    attach.target_choice_timing = TargetChoiceTiming::Resolution;
+    let mut clause = parsed_clause(Effect::TargetOnly { target: attachment });
+    clause.sub_ability = Some(Box::new(attach));
+    Some(clause)
 }
 
 /// CR 115.1d + CR 115.10a: Parse the optional cardinality prefix of an attach
@@ -32462,31 +32531,40 @@ mod tests {
         );
         assert!(
             filter_contains_filter_prop(&target, &|property| {
-                matches!(property, FilterProp::HasSingleTarget)
+                matches!(property, FilterProp::TargetCount { .. })
             }),
-            "the HasSingleTarget property must survive: {target:?}"
+            "the TargetCount property must survive: {target:?}"
         );
     }
 
-    /// The exact Wyll's Reversal clause has an unsupported trailing target
-    /// cardinality rider. It must not be claimed by the all-consuming stack
-    /// target arm; the positive `Some` guard proves the ordinary choose path
-    /// still reaches a real AST instead of failing before the boundary check.
+    /// CR 115.9a: Wyll's Reversal takes a spell or an ability, each with a target.
     #[test]
-    fn choose_target_stack_grammar_respects_wyll_reversal_boundary() {
+    fn choose_target_with_one_or_more_targets_counts_them_on_both_kinds() {
         let text = "Choose target spell or ability with one or more targets.";
         let lower = text.to_lowercase();
         let result = parse_choose_ast(text, &lower, &mut ParseContext::default())
             .expect("Wyll's Reversal target clause must reach a choose AST");
-        assert!(
-            !matches!(
-                result,
-                ChooseImperativeAst::TargetOnly {
-                    target: TargetFilter::Or { .. }
-                }
-            ),
-            "the unsupported Wyll's Reversal rider must not be swallowed as a complete Or target"
-        );
+        let ChooseImperativeAst::TargetOnly {
+            target: TargetFilter::Or { filters },
+        } = result
+        else {
+            panic!("a spell or an ability, got {result:?}");
+        };
+        assert_eq!(filters.len(), 2);
+        for leg in &filters {
+            assert!(
+                filter_contains_filter_prop(leg, &|property| {
+                    matches!(
+                        property,
+                        FilterProp::TargetCount {
+                            comparator: crate::types::ability::Comparator::GE,
+                            count: 1
+                        }
+                    )
+                }),
+                "at least one target: {leg:?}"
+            );
+        }
 
         let ordinary = "Choose target creature.";
         let ordinary_lower = ordinary.to_lowercase();
@@ -33542,7 +33620,7 @@ mod tests {
         ];
         for (text, owner, quantifier) in positives {
             assert_eq!(
-                try_parse_multi_zone_same_name_exile(text),
+                try_parse_multi_zone_same_name_exile(text, None),
                 Some((owner.clone(), quantifier)),
                 "expected match ({owner:?}, {quantifier:?}) for: {text}"
             );
@@ -33564,7 +33642,7 @@ mod tests {
         ];
         for text in negatives {
             assert!(
-                try_parse_multi_zone_same_name_exile(text).is_none(),
+                try_parse_multi_zone_same_name_exile(text, None).is_none(),
                 "expected no match for: {text}"
             );
         }

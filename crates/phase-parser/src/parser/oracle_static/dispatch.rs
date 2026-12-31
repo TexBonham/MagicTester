@@ -9,7 +9,7 @@ use super::{
     mana_transform::*, restriction::*, same_is_true::*, type_change::*,
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
-use crate::types::ability::{CombatDamageScope, Designation, ParitySource};
+use crate::types::ability::{AttackDefenderMatch, CombatDamageScope, Designation, ParitySource};
 use crate::types::statics::{DamageResultKeyword, ProhibitionScope};
 use nom::combinator::{all_consuming, peek};
 
@@ -919,11 +919,12 @@ fn filter_prop_has_power_comparison(prop: &FilterProp) -> bool {
 
 /// CR 508.1b + CR 303.4b + CR 613.1: Parse the `"[all ]creatures attacking
 /// <scope> "` prefix of an attacker-scoped continuous static, returning the
-/// remaining predicate text (original case) and the defending-player
-/// [`ControllerRef`]. The defender scope is the sole varying axis, so it is a
+/// remaining predicate text (original case) and the attacking property. A phrase
+/// that names only a player means that player, not a planeswalker they control or
+/// a battle they protect. The defender scope is the sole varying axis, so it is a
 /// single `alt` rather than one dispatch arm per scope: controller (`you`), any
 /// opponent (`your opponents`, whose `and/or planeswalkers they control` long
-/// form collapses to the same `Opponent` scope), the enchanted player
+/// form takes the whole defending side), the enchanted player
 /// (`enchanted player`), or the source's persisted chosen player (`the last
 /// chosen player` / `the chosen player`; Triarch Stalker, Beckoning
 /// Will-o'-Wisp — a combat trigger `choose an opponent` persists a
@@ -931,7 +932,7 @@ fn filter_prop_has_power_comparison(prop: &FilterProp) -> bool {
 /// `ControllerRef::SourceChosenPlayer`). The trailing space in each phrase
 /// enforces a word boundary — `"you "` never swallows the `"your"` of
 /// `"your opponents"`.
-fn parse_attacking_defender_scope<'a>(tp: &TextPair<'a>) -> Option<(&'a str, ControllerRef)> {
+fn parse_attacking_defender_scope<'a>(tp: &TextPair<'a>) -> Option<(&'a str, FilterProp)> {
     let rest = nom_tag_tp(tp, "all creatures attacking ")
         .or_else(|| nom_tag_tp(tp, "creatures attacking "))?;
     // The "your opponents and/or …" long form is tried before the bare
@@ -947,7 +948,13 @@ fn parse_attacking_defender_scope<'a>(tp: &TextPair<'a>) -> Option<(&'a str, Con
             })
         })
     {
-        return Some((original_rest, ControllerRef::Opponent));
+        return Some((
+            original_rest,
+            FilterProp::Attacking {
+                scope: AttackDefenderMatch::DefendingSide,
+                defender: Some(ControllerRef::Opponent),
+            },
+        ));
     }
     // Longest-first so "the last chosen player " wins before the shorter
     // "the chosen player ".
@@ -959,7 +966,13 @@ fn parse_attacking_defender_scope<'a>(tp: &TextPair<'a>) -> Option<(&'a str, Con
         ("the chosen player ", ControllerRef::SourceChosenPlayer),
     ] {
         if let Some(after) = nom_tag_tp(&rest, phrase) {
-            return Some((after.original, defender));
+            return Some((
+                after.original,
+                FilterProp::Attacking {
+                    scope: AttackDefenderMatch::DirectPlayer,
+                    defender: Some(defender),
+                },
+            ));
         }
     }
     None
@@ -1991,14 +2004,8 @@ pub(crate) fn parse_static_line_inner(
     // typed defending-player scope before the generic all-creatures arm below.
     // Oracle lines verified in MTGJSON. This dedicated subject parser precedes
     // the generic all-creatures subject dispatch below.
-    if let Some((rest, defender)) = parse_attacking_defender_scope(&tp) {
-        let filter =
-            TargetFilter::Typed(
-                TypedFilter::creature().properties(vec![FilterProp::Attacking {
-                    scope: Default::default(),
-                    defender: Some(defender),
-                }]),
-            );
+    if let Some((rest, attacking)) = parse_attacking_defender_scope(&tp) {
+        let filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![attacking]));
         if let Some(def) = parse_continuous_gets_has(rest, filter, &text, PrintedSubject::Other) {
             return Some(def);
         }
@@ -4750,11 +4757,18 @@ mod structural_marker_tests {
             );
             let lower = text.to_lowercase();
             parse_attacking_defender_scope(&TextPair::new(&text, &lower))
-                .map(|(rest, defender)| (rest.to_string(), defender))
+                .map(|(rest, attacking)| (rest.to_string(), attacking))
+        };
+        let attacking_opponents = |scope| FilterProp::Attacking {
+            scope,
+            defender: Some(ControllerRef::Opponent),
         };
         assert_eq!(
             parse("they control"),
-            Some(("get +1/+0.".to_string(), ControllerRef::Opponent))
+            Some((
+                "get +1/+0.".to_string(),
+                attacking_opponents(AttackDefenderMatch::DefendingSide)
+            ))
         );
         // A declined controller phrase falls through to the bare "your opponents "
         // row, which leaves "and/or planeswalkers …" unconsumed.
@@ -4768,7 +4782,7 @@ mod structural_marker_tests {
                 parse(declined),
                 Some((
                     format!("and/or planeswalkers {declined} get +1/+0."),
-                    ControllerRef::Opponent
+                    attacking_opponents(AttackDefenderMatch::DirectPlayer)
                 )),
                 "{declined:?}"
             );

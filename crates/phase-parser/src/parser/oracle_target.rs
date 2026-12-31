@@ -55,9 +55,10 @@ use super::oracle_util::{
     SELF_REF_PARSE_ONLY_PHRASES, SELF_REF_TYPE_PHRASES,
 };
 use crate::types::text_grammar::{
-    parse_color_prefix, parse_color_quality_prefix, parse_core_type, parse_exile_visibility_prefix,
-    parse_leading_keyword_match, parse_leading_pt_designation, parse_supertype_word,
-    parse_token_suffix, separator_stops_keyword_list, starts_with_type_phrase_lead, KeywordMatch,
+    outlaw_type_filter, parse_color_prefix, parse_color_quality_prefix, parse_core_type,
+    parse_exile_visibility_prefix, parse_leading_keyword_match, parse_leading_pt_designation,
+    parse_supertype_word, parse_token_suffix, separator_stops_keyword_list,
+    starts_with_type_phrase_lead, KeywordMatch,
 };
 pub(crate) use crate::types::text_grammar::{
     parse_combat_status_prefix, parse_property_filter, parse_without_keyword_suffix,
@@ -1210,6 +1211,28 @@ pub fn parse_fight_target<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetF
     parse_target_with_ctx(text, ctx)
 }
 
+/// What stands before "target" in "a target creature", "a second target creature".
+#[derive(Clone, Copy)]
+enum TargetArticle {
+    Indefinite,
+    Ordinal,
+}
+
+impl TargetArticle {
+    fn apply(self, filter: TargetFilter) -> TargetFilter {
+        match (self, filter) {
+            (TargetArticle::Indefinite, filter) => filter,
+            (TargetArticle::Ordinal, TargetFilter::Any) => TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::OtherThanEarlierTargets]),
+            ),
+            (TargetArticle::Ordinal, filter) => super::oracle_trigger::conjoin_filter_property(
+                filter,
+                FilterProp::OtherThanEarlierTargets,
+            ),
+        }
+    }
+}
+
 /// Context-aware target parser that additionally reports whether the phrase
 /// used the "target" keyword (`TargetKeyword`) or a descriptor scope
 /// (`Descriptor`). CR 115.1 + Whitemane Lion ruling distinguishes these for
@@ -1220,7 +1243,41 @@ pub fn parse_target_with_syntax<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
 ) -> (TargetFilter, &'a str, TargetSyntax) {
-    parse_target_with_referent(text, ctx, ThresholdReferent::Candidate)
+    let (filter, rest, syntax) =
+        parse_target_with_referent(text, ctx, ThresholdReferent::Candidate);
+    let filter = match syntax {
+        TargetSyntax::TargetKeyword => declare_linked_exile_target(filter),
+        TargetSyntax::Descriptor => filter,
+    };
+    (filter, rest, syntax)
+}
+
+/// CR 115.1 + CR 607.2a: "target creature card exiled with ~" declares a target among
+/// the cards the source exiled. `TargetFilter::ExiledBySource` is a reference that is
+/// read on resolution ("a creature card exiled with ~") and has no target slot, so the
+/// targeted phrase carries the link as a property of the card instead.
+fn declare_linked_exile_target(filter: TargetFilter) -> TargetFilter {
+    let card = match filter {
+        TargetFilter::ExiledBySource => TargetFilter::Typed(TypedFilter::card()),
+        TargetFilter::And { mut filters } => {
+            let count = filters.len();
+            filters.retain(|leg| !matches!(leg, TargetFilter::ExiledBySource));
+            if filters.len() == count {
+                return TargetFilter::And { filters };
+            }
+            match <[TargetFilter; 1]>::try_from(filters) {
+                Ok([card]) => card,
+                Err(filters) => TargetFilter::And { filters },
+            }
+        }
+        other => return other,
+    };
+    [
+        FilterProp::InZone { zone: Zone::Exile },
+        FilterProp::ExiledBySource,
+    ]
+    .into_iter()
+    .fold(card, super::oracle_trigger::conjoin_filter_property)
 }
 
 fn parse_target_with_referent<'a>(
@@ -1287,18 +1344,19 @@ fn parse_target_with_referent<'a>(
     // "random target " (random-selection, CR 115.1 + CR 701.9b) to avoid
     // over-stripping. The recursion re-enters parse_target_with_ctx where the
     // bare-"random " arm below sets the selection mode on `ctx`.
-    if let Ok((after_article, _)) = alt((
-        // CR 115.1: Ordinal targets — "a second", "a third", etc. — surface
-        // distinctness over multi-target effects (Cone of Flame, Serpentine
-        // Spike). The article is structural; the ordinal is enforced by the
-        // multi-target machinery rather than the filter, so they collapse to
-        // the same bare-"target" arm as "a "/"an ".
-        tag::<_, _, OracleError<'_>>("a second "),
-        tag("a third "),
-        tag("a fourth "),
-        tag("a fifth "),
-        tag("a "),
-        tag("an "),
+    if let Ok((after_article, article)) = alt((
+        // CR 115.3: ordinal targets ("a second target creature", "a third target",
+        // Cone of Flame, Leech Bonder) are other than the targets before them.
+        value(
+            TargetArticle::Ordinal,
+            alt((
+                tag::<_, _, OracleError<'_>>("a second "),
+                tag("a third "),
+                tag("a fourth "),
+                tag("a fifth "),
+            )),
+        ),
+        value(TargetArticle::Indefinite, alt((tag("a "), tag("an ")))),
     ))
     .parse(lower.as_str())
     {
@@ -1310,7 +1368,8 @@ fn parse_target_with_referent<'a>(
         .is_ok()
         {
             let original_rest = &text[lower.len() - after_article.len()..];
-            return parse_target_with_referent(original_rest, ctx, referent);
+            let (filter, rest, syntax) = parse_target_with_referent(original_rest, ctx, referent);
+            return (article.apply(filter), rest, syntax);
         }
         // CR 115.1: Bare-trailing "target" with no following type word — the
         // recipient is the multi-target chain's terminal slot ("a third
@@ -1321,7 +1380,9 @@ fn parse_target_with_referent<'a>(
         {
             if rest_after_target.is_empty() || rest_after_target.starts_with([',', '.']) {
                 let original_rest = &text[lower.len() - after_article.len()..];
-                return parse_target_with_referent(original_rest, ctx, referent);
+                let (filter, rest, syntax) =
+                    parse_target_with_referent(original_rest, ctx, referent);
+                return (article.apply(filter), rest, syntax);
             }
         }
     }
@@ -4034,13 +4095,8 @@ fn parse_type_phrase_folding_with_referent<'a>(
     referent: ThresholdReferent,
     provenance_time: ProvenanceTime,
 ) -> (TargetFilter, &'a str) {
-    let (mut filter, rest) = parse_type_phrase_folding_unbound(
-        text,
-        ctx,
-        AttackDefenderMatch::DefendingSide,
-        referent,
-        provenance_time,
-    );
+    let (mut filter, rest) =
+        parse_type_phrase_folding_unbound(text, ctx, referent, provenance_time);
     exclude_parent_target_from_its_controllers_others(&mut filter);
     (filter, rest)
 }
@@ -4072,30 +4128,45 @@ pub(crate) fn exclude_last_created_from_others(filter: &mut TargetFilter) {
     rewrite_other_as_exclusion(filter, &TargetFilter::LastCreated, &|_| true);
 }
 
+/// CR 115.3: rewrite every typed leg's "other" (`Another`) to "other than the targets chosen
+/// before".
+pub(crate) fn exclude_earlier_targets_from_others(filter: &mut TargetFilter) {
+    rewrite_other(filter, &FilterProp::OtherThanEarlierTargets, &|_| true);
+}
+
 fn rewrite_other_as_exclusion(
     filter: &mut TargetFilter,
     excluded: &TargetFilter,
+    applies: &dyn Fn(&TypedFilter) -> bool,
+) {
+    let exclusion = FilterProp::DistinctFrom {
+        reference: Box::new(excluded.clone()),
+    };
+    rewrite_other(filter, &exclusion, applies);
+}
+
+fn rewrite_other(
+    filter: &mut TargetFilter,
+    exclusion: &FilterProp,
     applies: &dyn Fn(&TypedFilter) -> bool,
 ) {
     match filter {
         TargetFilter::Typed(typed) if applies(typed) => {
             for prop in &mut typed.properties {
                 if matches!(prop, FilterProp::Another) {
-                    *prop = FilterProp::DistinctFrom {
-                        reference: Box::new(excluded.clone()),
-                    };
+                    *prop = exclusion.clone();
                 }
             }
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => filters
             .iter_mut()
-            .for_each(|leg| rewrite_other_as_exclusion(leg, excluded, applies)),
+            .for_each(|leg| rewrite_other(leg, exclusion, applies)),
         // CR 608.2c: the sweep's member filter nests inside the tracked-set
         // wrapper ("all other cards revealed this way" — the Marionette
         // sweep), so descend through it (and through negation) to reach the
         // typed legs.
         TargetFilter::TrackedSetFiltered { filter, .. } | TargetFilter::Not { filter } => {
-            rewrite_other_as_exclusion(filter, excluded, applies)
+            rewrite_other(filter, exclusion, applies)
         }
         _ => {}
     }
@@ -4107,7 +4178,6 @@ pub(crate) fn parse_direct_attacker_target(input: &str) -> OracleResult<'_, Targ
     let (filter, rest) = parse_type_phrase_folding_unbound(
         phrase,
         &mut ParseContext::default(),
-        AttackDefenderMatch::DirectPlayer,
         ThresholdReferent::Source,
         ProvenanceTime::Optional,
     );
@@ -4147,7 +4217,6 @@ fn parse_ability_or_cost_suffix(input: &str) -> OracleResult<'_, FilterProp> {
 fn parse_type_phrase_folding_unbound<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
-    attack_defender_scope: AttackDefenderMatch,
     referent: ThresholdReferent,
     provenance_time: ProvenanceTime,
 ) -> (TargetFilter, &'a str) {
@@ -5470,11 +5539,9 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
-    if let Some((prop, consumed)) = parse_attacking_defender_suffix(
-        &lower[pos..],
-        attack_defender_scope,
-        &ctx.player_antecedents(),
-    ) {
+    if let Some((prop, consumed)) =
+        parse_attacking_defender_suffix(&lower[pos..], &ctx.player_antecedents())
+    {
         properties.push(prop);
         pos += consumed;
     }
@@ -6266,6 +6333,9 @@ fn classify_negation(negated: &str) -> NegationResult {
                 "instant" => TypeFilter::Instant,
                 "sorcery" => TypeFilter::Sorcery,
                 "planeswalker" => TypeFilter::Planeswalker,
+                // CR 700.12: "non-outlaw" (Shoot the Sheriff) — five creature types, none of
+                // them "Outlaw".
+                "outlaw" => outlaw_type_filter(),
                 other => TypeFilter::Subtype(capitalize_first(other)),
             };
             NegationResult::Type(TypeFilter::Non(Box::new(inner)))
@@ -7263,7 +7333,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::IsChosenColor { .. }
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
-        | FilterProp::HasSingleTarget
+        | FilterProp::TargetCount { .. }
         | FilterProp::Modal
         | FilterProp::PrepareSpell
         | FilterProp::NotColor { .. }
@@ -7304,6 +7374,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8881,6 +8952,10 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
 /// typed phrase ("target creature attacking you"). The prefix form emits
 /// `Attacking { defender: None }`; this suffix scopes the defending player.
 ///
+/// A phrase that names only the player means that player: a creature attacking a
+/// planeswalker they control or a battle they protect isn't attacking them. Only
+/// a phrase that goes on to name planeswalkers takes the whole defending side.
+///
 /// An optional "that's "/"that is "/"that are " relative-clause intro before
 /// "attacking" is consumed first (CR 608.2c). "Each creature that's attacking
 /// one of your opponents" (Oviya) is the relative-clause form of the bare
@@ -8889,7 +8964,6 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
 /// forking a second attacking grammar in the `that's`-clause path.
 fn parse_attacking_defender_suffix(
     text: &str,
-    scope: AttackDefenderMatch,
     antecedents: &PlayerAntecedents,
 ) -> Option<(FilterProp, usize)> {
     let trimmed_outer = text.trim_start();
@@ -8938,7 +9012,12 @@ fn parse_attacking_defender_suffix(
             ControllerRef::You,
             AttackDefenderMatch::DefendingSide,
         ),
-        ("attacking you", None, ControllerRef::You, scope),
+        (
+            "attacking you",
+            None,
+            ControllerRef::You,
+            AttackDefenderMatch::DirectPlayer,
+        ),
         (
             "attacking your opponents and/or planeswalkers",
             Some(&[ControllerPhrase::THEY_CONTROL]),
@@ -8949,7 +9028,7 @@ fn parse_attacking_defender_suffix(
             "attacking your opponents",
             None,
             ControllerRef::Opponent,
-            scope,
+            AttackDefenderMatch::DirectPlayer,
         ),
         // CR 508.1b: "attacking one of your opponents" — in a multiplayer
         // attack-multiple-players game each attacker is assigned one defending
@@ -8961,7 +9040,7 @@ fn parse_attacking_defender_suffix(
             "attacking one of your opponents",
             None,
             ControllerRef::Opponent,
-            scope,
+            AttackDefenderMatch::DirectPlayer,
         ),
     ];
     for (head, controller, defender, scope) in rows {
@@ -13612,7 +13691,7 @@ pub(crate) fn parse_that_is_subtype_suffix(text: &str) -> Option<(TypeFilter, us
 /// Handles:
 /// - "~" / "it" → `TargetsOnly { SelfRef }`
 /// - "you" → `TargetsOnly { Typed { controller: You } }` (matches the player)
-/// - "a single [type phrase]" → `TargetsOnly { filter }` + `HasSingleTarget`
+/// - "a single [type phrase]" → `TargetsOnly { filter }` + `TargetCount`
 /// - "a/an [type phrase]" → `TargetsOnly { filter }`
 fn parse_targets_only_constraint(
     text: &str,
@@ -13643,7 +13722,7 @@ fn parse_targets_only_constraint(
         return Some((props, prefix_len + 3));
     }
 
-    // "a single [type phrase or player]" — TargetsOnly + HasSingleTarget
+    // "a single [type phrase or player]" — TargetsOnly + TargetCount
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("a single ").parse(text) {
         let single_len = "a single ".len();
         let (inner_filter, consumed) = parse_targets_only_type_or_player(rest);
@@ -13651,7 +13730,7 @@ fn parse_targets_only_constraint(
             FilterProp::TargetsOnly {
                 filter: Box::new(inner_filter),
             },
-            FilterProp::HasSingleTarget,
+            FilterProp::SINGLE_TARGET,
         ];
         return Some((props, prefix_len + single_len + consumed));
     }
@@ -15796,11 +15875,7 @@ mod tests {
     fn attacking_defender_suffix_marker() {
         let text = "attacking your opponents and/or planeswalkers they control";
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             Some((
                 FilterProp::Attacking {
                     scope: Default::default(),
@@ -15818,7 +15893,6 @@ mod tests {
             assert_eq!(
                 parse_attacking_defender_suffix(
                     &format!("attacking your opponents and/or planeswalkers {declined}"),
-                    AttackDefenderMatch::DefendingSide,
                     &PlayerAntecedents::default(),
                 ),
                 None,
@@ -15828,8 +15902,7 @@ mod tests {
     }
 
     /// CR 506.3 + CR 508.1b + CR 608.2c: the pronoun defenders ("them", "that
-    /// player") name the player attacked directly, whatever scope the caller
-    /// supplies. "Them" binds through the shared player-anaphor authority and
+    /// player") name the player attacked directly. "Them" binds through the shared player-anaphor authority and
     /// fails closed without an antecedent.
     #[test]
     fn attacking_them_binds_the_player_antecedent_directly() {
@@ -15844,15 +15917,11 @@ mod tests {
 
         let text = "attacking them";
         assert_eq!(
-            parse_attacking_defender_suffix(text, AttackDefenderMatch::DefendingSide, &iterated),
+            parse_attacking_defender_suffix(text, &iterated),
             Some((direct(ControllerRef::ScopedPlayer), text.len()))
         );
         assert_eq!(
-            parse_attacking_defender_suffix(
-                "attacking them.",
-                AttackDefenderMatch::DefendingSide,
-                &iterated,
-            ),
+            parse_attacking_defender_suffix("attacking them.", &iterated,),
             Some((direct(ControllerRef::ScopedPlayer), "attacking them".len())),
             "the clause ends at the period"
         );
@@ -15862,28 +15931,20 @@ mod tests {
             ..iterated.clone()
         };
         assert_eq!(
-            parse_attacking_defender_suffix(text, AttackDefenderMatch::DefendingSide, &declared),
+            parse_attacking_defender_suffix(text, &declared),
             Some((direct(ControllerRef::TargetOpponent), text.len())),
             "a chain-declared player is the nearer antecedent of \"they\""
         );
 
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             None,
             "with no antecedent in scope \"them\" names no player"
         );
 
         let text = "attacking that player";
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             Some((
                 direct(ControllerRef::DefendingPlayer {
                     reading: AttackRelationReading::Current,
@@ -18562,7 +18623,7 @@ mod tests {
         };
         assert!(typed.type_filters.contains(&TypeFilter::Creature));
         assert!(typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
+            scope: AttackDefenderMatch::DirectPlayer,
             defender: Some(ControllerRef::You),
         }));
     }
@@ -18605,10 +18666,10 @@ mod tests {
         let TargetFilter::Typed(typed) = filter else {
             panic!("expected typed filter, got {filter:?}");
         };
-        assert!(!typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
-            defender: Some(ControllerRef::You),
-        }));
+        assert!(!typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Attacking { .. })));
         assert_eq!(
             remainder.trim_start(),
             "that's attacking you if it's controlled by the chosen player"
@@ -21810,27 +21871,15 @@ mod tests {
     fn singular_creature_card_exiled_this_way_composes_exiled_by_source() {
         let (f, rest) = parse_target("target creature card exiled this way");
         assert_eq!(rest, "");
-        assert!(
-            f.references_exiled_by_source(),
-            "bare \"exiled this way\" must attach ExiledBySource, got {f:?}"
-        );
-        match f {
-            TargetFilter::And { filters } => {
-                assert!(
-                    filters.contains(&TargetFilter::ExiledBySource),
-                    "And must include ExiledBySource, got {filters:?}"
-                );
-                assert!(
-                    filters.iter().any(|inner| matches!(
-                        inner,
-                        TargetFilter::Typed(tf)
-                            if tf.type_filters.contains(&TypeFilter::Creature)
-                    )),
-                    "And must include a Typed creature filter, got {filters:?}"
-                );
-            }
-            other => panic!("expected And {{ Typed, ExiledBySource }}, got {other:?}"),
-        }
+        assert_eq!(f, creature_card_exiled_with_the_source());
+    }
+
+    /// A declared target in exile that the source exiled.
+    fn creature_card_exiled_with_the_source() -> TargetFilter {
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::InZone { zone: Zone::Exile },
+            FilterProp::ExiledBySource,
+        ]))
     }
 
     // ── HasChosenName suffix (CR 201.2a + CR 201.4) ──
@@ -21963,19 +22012,10 @@ mod tests {
     }
 
     #[test]
-    fn target_creature_card_exiled_with_tilde_produces_and_filter() {
-        // CR 406.6: Singular targeted form — composes typed filter with the
-        // exile-link constraint via TargetFilter::And.
+    fn target_creature_card_exiled_with_tilde_is_a_target_in_exile() {
+        // CR 406.6: Singular targeted form — the exile link is a property of the target.
         let (f, rest) = parse_target("target creature card exiled with ~");
-        assert_eq!(
-            f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
-        );
+        assert_eq!(f, creature_card_exiled_with_the_source());
         assert_eq!(rest.trim(), "");
     }
 
@@ -22014,17 +22054,9 @@ mod tests {
     }
 
     #[test]
-    fn target_creature_card_exiled_with_this_creature_produces_and_filter() {
+    fn target_creature_card_exiled_with_this_creature_is_a_target_in_exile() {
         let (f, rest) = parse_target("target creature card exiled with this creature");
-        assert_eq!(
-            f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
-        );
+        assert_eq!(f, creature_card_exiled_with_the_source());
         assert_eq!(rest.trim(), "");
     }
 
@@ -28622,10 +28654,10 @@ mod tests {
         let result =
             parse_that_clause_suffix(" that targets only a single creature you control,", None);
         let (props, consumed) = result.expect("should parse");
-        // Should produce TargetsOnly + HasSingleTarget
+        // Should produce TargetsOnly + TargetCount
         assert_eq!(props.len(), 2);
         assert!(matches!(&props[0], FilterProp::TargetsOnly { .. }));
-        assert!(matches!(&props[1], FilterProp::HasSingleTarget));
+        assert!(matches!(&props[1], FilterProp::TargetCount { .. }));
         if let FilterProp::TargetsOnly { filter } = &props[0] {
             if let TargetFilter::Typed(tf) = &**filter {
                 assert!(tf.type_filters.contains(&TypeFilter::Creature));
@@ -28647,7 +28679,7 @@ mod tests {
         let (props, _consumed) = result.expect("should parse");
         assert_eq!(props.len(), 2);
         assert!(matches!(&props[0], FilterProp::TargetsOnly { .. }));
-        assert!(matches!(&props[1], FilterProp::HasSingleTarget));
+        assert!(matches!(&props[1], FilterProp::TargetCount { .. }));
         if let FilterProp::TargetsOnly { filter } = &props[0] {
             assert!(
                 matches!(&**filter, TargetFilter::Or { .. }),
@@ -31547,7 +31579,7 @@ mod tests {
         let tf = typed_leg(&filter).expect("typed filter");
         assert!(
             tf.properties.contains(&FilterProp::Attacking {
-                scope: Default::default(),
+                scope: AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::Opponent),
             }),
             "must carry Attacking{{defender: Opponent}}, got {:?}",

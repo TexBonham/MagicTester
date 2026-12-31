@@ -11,6 +11,7 @@
 //! count, an empty answer), and ends with priority and, unless a test says otherwise, an empty
 //! stack.
 use engine::database::card_db::CardDatabase;
+use engine::game::casting::can_activate_ability_now;
 use engine::game::engine::EngineError;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -397,6 +398,7 @@ fn assert_at_kozilek_x_prompt(r: &GameRunner, what: &str) -> (u32, u32) {
         pending_cast: _,
         convoke_mode: _,
         x_cost_previews: _,
+        refused: _,
     } = &r.state().waiting_for
     else {
         panic!(
@@ -426,46 +428,28 @@ fn assert_still_target_selection(r: &GameRunner, what: &str) {
     };
 }
 
-/// The discard restriction — not the X prompt's range and not target legality
-/// (CR 107.3a + CR 602.2b + CR 601.2h: X is announced, then the cost must be payable) — refuses an
-/// in-range X that no card in P0's hand matches. `spell` (a legal target for
-/// that X) is P1's only stack object; `highest` is the highest mana value among
-/// `hand`, where the X prompt's maximum caps.
-fn kozilek_refuses_in_range_x_without_a_matching_discard(
-    hand: &[&str],
-    spell: &str,
-    x: u32,
-    highest: u32,
-) {
+/// The discard restriction — not target legality (CR 107.3a + CR 602.2b + CR 601.2h: X is
+/// announced, then the cost must be payable) — keeps Kozilek's ability from being activated while
+/// no card in P0's hand has the mana value of `spell`, P1's only stack object. Ruling: "You can't
+/// activate the ability unless you can match the mana value of a spell on the stack to that of a
+/// card in your hand."
+fn kozilek_is_refused_without_a_matching_discard(hand: &[&str], spell: &str) {
     let (mut r, kozilek, hand_ids, spell_ids) = kozilek_facing_p1_spells(hand, &[spell]);
     let opposed = spell_ids[0];
+    assert!(
+        !can_activate_ability_now(r.state(), P0, kozilek, 0),
+        "no X fits both {spell} and the hand"
+    );
     r.act(GameAction::ActivateAbility {
         source_id: kozilek,
         ability_index: 0,
         payment_mode: CastPaymentMode::Auto,
     })
-    .expect("activating Kozilek's counter ability is accepted");
-    let (min, max) = assert_at_kozilek_x_prompt(&r, "announcing an in-range X");
-    // Kozilek's printed text carries no "X can't be 0" annotation, so the
-    // floor the engine reports is the default zero.
-    assert_eq!(min, 0, "the X prompt's minimum is the printed floor");
-    assert_eq!(
-        max, highest,
-        "the X prompt's maximum is the highest mana value the hand can discard"
-    );
-    let Err(error) = r.act(GameAction::ChooseX { value: x }) else {
-        panic!("X={x} with no card of that mana value in hand must be refused");
-    };
-    let EngineError::InvalidAction(message) = error else {
-        panic!("the unpayable discard refuses X={x}, found {error:?}");
-    };
-    assert_eq!(
-        message,
-        format!("X={x} cannot pay the activation cost"),
-        "the discard restriction \"mana value X\" refuses the announcement — not the \
-         X range (max {max}) and not a target restriction (the opponent's spell is legal)"
-    );
-    assert_at_kozilek_x_prompt(&r, "after the refusal, nothing advanced");
+    .expect_err("no X fits both the spell and the hand");
+    assert!(matches!(
+        r.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
     for card in hand_ids {
         assert_eq!(zone_of(&r, card), Zone::Hand, "no card was discarded");
     }
@@ -483,26 +467,14 @@ fn kozilek_refuses_in_range_x_without_a_matching_discard(
     }
 }
 
-/// An X inside the prompt's range whose target is legal but whose discard
-/// is not — only the cost restriction "mana value X" can refuse it.
+/// A legal target whose mana value no card in hand has: only the cost restriction
+/// "mana value X" can refuse it.
 #[test]
-fn kozilek_rejects_an_in_range_x_with_a_matching_target_but_no_matching_discard() {
-    // X = 1 is in range (the hand tops out at three) and
-    // the stack's Shock has mana value one, but no card in hand does.
-    kozilek_refuses_in_range_x_without_a_matching_discard(
-        &["Divination", "Grizzly Bears"],
-        "Shock",
-        1,
-        3,
-    );
-    // One card cheaper than X and one dearer: a check relaxed to <= or >= in
+fn kozilek_rejects_a_matching_target_without_a_matching_discard() {
+    kozilek_is_refused_without_a_matching_discard(&["Divination", "Grizzly Bears"], "Shock");
+    // One card cheaper than the spell and one dearer: a check relaxed to <= or >= in
     // either direction would let one of these through.
-    kozilek_refuses_in_range_x_without_a_matching_discard(
-        &["Forest", "Divination"],
-        "Grizzly Bears",
-        2,
-        3,
-    );
+    kozilek_is_refused_without_a_matching_discard(&["Forest", "Divination"], "Grizzly Bears");
 }
 
 /// With a matching discard in hand, the target restriction "mana value X"
@@ -527,10 +499,10 @@ fn kozilek_rejects_a_target_whose_mana_value_is_not_x_even_with_a_matching_disca
     })
     .expect("activating Kozilek's counter ability is accepted");
     let (min, max) = assert_at_kozilek_x_prompt(&r, "announcing X with a matching discard");
-    assert_eq!(min, 0, "the X prompt's minimum is the printed floor");
     assert_eq!(
-        max, 2,
-        "the hand holds mana values zero and two, so the prompt caps X at two"
+        (min, max),
+        (2, 2),
+        "the hand holds mana values zero and two, the stack one, two and three"
     );
     r.act(GameAction::ChooseX { value: 2 })
         .expect("X = 2 matches the Grizzly Bears in hand");

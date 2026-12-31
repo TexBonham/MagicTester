@@ -161,6 +161,14 @@ fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
     runner.state().objects[&id].zone
 }
 
+/// Creatures of mine that can be exiled but help to pay for nothing, so that X is bounded by
+/// what can be paid and not by the number of targets.
+fn tapped_bears(runner: &mut GameRunner, ids: &[ObjectId]) {
+    for id in ids {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+}
+
 fn tapped(runner: &GameRunner, id: ObjectId) -> bool {
     runner.state().objects[&id].tapped
 }
@@ -260,7 +268,9 @@ fn restoration_x_cap_counts_mana_abilities_and_waterbend_taps_once() {
     scenario.add_artifact_from_oracle(P0, "Sol Ring", "{T}: Add {C}{C}.");
     scenario.add_creature_from_oracle(P0, "Llanowar Elves", 1, 1, "{T}: Add {G}.");
     bears(&mut scenario, P0);
+    let more_targets = [(); 4].map(|()| bears(&mut scenario, P0));
     let mut runner = scenario.build();
+    tapped_bears(&mut runner, &more_targets);
 
     let action = cast_action(&runner, spell);
     runner.act(action).expect("begin the cast");
@@ -281,7 +291,7 @@ fn restoration_x_cap_uses_waterbend_over_a_granted_convoke() {
     let mut scenario = main_phase(2);
     let spell = restoration(&mut scenario);
     lands(&mut scenario, ManaColor::Blue, 2);
-    let bears = bears(&mut scenario, P0);
+    let [bears, another_target] = [(); 2].map(|()| bears(&mut scenario, P0));
     let relic = scenario
         .add_artifact_from_oracle(
             P0,
@@ -293,6 +303,7 @@ fn restoration_x_cap_uses_waterbend_over_a_granted_convoke() {
         .add_artifact_from_oracle(P0, "Wand of the Worldsoul", WAND)
         .id();
     let mut runner = scenario.build();
+    tapped_bears(&mut runner, &[another_target]);
     runner.activate(wand, 1).resolve();
     assert!(tapped(&runner, wand), "reach: the Wand was activated");
 
@@ -302,7 +313,7 @@ fn restoration_x_cap_uses_waterbend_over_a_granted_convoke() {
     runner
         .act(GameAction::ChooseX { value: 1 })
         .expect("announce X");
-    // One legal target, so it is chosen without a prompt.
+    choose_targets(&mut runner, &[bears]);
     assert_waterbend_payment(&runner);
     waterbend_tap(&mut runner, relic);
     finish_payment(&mut runner);
@@ -323,7 +334,9 @@ fn restoration_x_cap_and_previews_include_a_cost_reduction() {
         2,
         "Instant and sorcery spells you cast cost {1} less to cast.",
     );
+    let another_target = bears(&mut scenario, P0);
     let mut runner = scenario.build();
+    tapped_bears(&mut runner, &[another_target]);
 
     let action = cast_action(&runner, spell);
     runner.act(action).expect("begin the cast");

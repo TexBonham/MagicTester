@@ -2981,6 +2981,21 @@ pub fn resolve_multiply(
 /// (`Fixed(-1)`) remain feasible whenever at least 1 removable matching counter
 /// exists (and an `UpTo` cap of 0 is infeasible). Returns `false` (feasible)
 /// for any non-`RemoveCounter` effect so the caller's other arms are unaffected.
+/// CR 122.1 + CR 608.2d: whether a counter of the kind (any kind without one) can be
+/// removed from the permanent.
+pub(super) fn has_removable_counter(
+    state: &GameState,
+    object_id: crate::types::identifiers::ObjectId,
+    counter_type: Option<&CounterType>,
+) -> bool {
+    let counter_match = counter_type
+        .cloned()
+        .map_or(CounterMatch::Any, CounterMatch::OfType);
+    state.objects.get(&object_id).is_some_and(|object| {
+        removable_counter_entries(state, object, &counter_match).any(|(_, count)| count > 0)
+    })
+}
+
 pub(crate) fn remove_counter_optional_is_infeasible(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -2996,6 +3011,10 @@ pub(crate) fn remove_counter_optional_is_infeasible(
     };
     if removal_owns_optional_choice(ability) {
         return false;
+    }
+    // CR 608.2d: "remove a counter from a creature you control" chooses the creature first.
+    if let Some(candidates) = super::described_object_candidates(state, ability) {
+        return candidates.is_empty();
     }
     let (up_to_max, is_up_to) = count.peel_up_to();
     let required: u32 = if is_up_to {

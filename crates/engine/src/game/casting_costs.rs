@@ -19901,6 +19901,12 @@ fn stage_spell_cost(
                 ));
             }
             park_required_cost(&mut pending, cost, cost_source);
+            let Some(OfferedX { min, max, refused }) =
+                offered_x_values(state, player, &pending, min, max)
+            else {
+                super::casting::handle_cancel_cast(state, &pending, events);
+                return Err(EngineError::ActionNotAllowed(NO_X_HAS_A_TARGET.to_string()));
+            };
             state.pending_cast = Some(Box::new(pending.clone()));
             let x_cost_previews = super::casting::build_choose_x_cost_previews(
                 state,
@@ -19916,6 +19922,7 @@ fn stage_spell_cost(
                 pending_cast: Box::new(pending),
                 convoke_mode: None,
                 x_cost_previews,
+                refused,
             });
         }
     }
@@ -22366,7 +22373,7 @@ pub(super) fn activation_cost_needs_x_choice(
 /// arm feeds `stage_spell_cost` directly; `PaySpeed` rides the
 /// mana-ability `PayAmountChoice` channel) so are intentionally not duplicated
 /// here.
-fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
+pub(super) fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::TapCreatures {
             requirement: crate::types::ability::TapCreaturesRequirement::AnnouncedX,
@@ -30846,6 +30853,56 @@ pub(crate) fn post_origin_auto_payment_verdict(
     })
 }
 
+/// The values of X a prompt offers: `min..=max` without `refused`.
+struct OfferedX {
+    min: u32,
+    max: u32,
+    refused: Vec<u32>,
+}
+
+const NO_X_HAS_A_TARGET: &str = "No X that can be paid has a legal target";
+
+/// How many values of X are tried out one by one, the size of the cost previews.
+const X_VALUES_TRIED: u32 = 100;
+
+/// CR 601.2b + CR 601.2c: the values from `min` to `max` that can be announced for a
+/// cast or an activation whose targets wait for X. "Counter target spell with mana
+/// value X" offers the mana values of the spells on the stack, not every number the
+/// player could pay for. `None` when no value can be announced. Values beyond the
+/// first [`X_VALUES_TRIED`] stay offered and are judged by the answer
+/// ([`super::engine::check_announced_x`], the authority for both).
+fn offered_x_values(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    min: u32,
+    max: u32,
+) -> Option<OfferedX> {
+    if !pending.deferred_target_selection {
+        return Some(OfferedX {
+            min,
+            max,
+            refused: Vec::new(),
+        });
+    }
+    let tried_to = max.min(min.saturating_add(X_VALUES_TRIED));
+    let (legal, refused): (Vec<u32>, Vec<u32>) = (min..=tried_to)
+        .partition(|&x| super::engine::check_announced_x(state, player, pending, x).is_ok());
+    let least = legal
+        .first()
+        .copied()
+        .or_else(|| (tried_to < max).then_some(tried_to + 1))?;
+    let greatest = if tried_to < max { max } else { *legal.last()? };
+    Some(OfferedX {
+        min: least,
+        max: greatest,
+        refused: refused
+            .into_iter()
+            .filter(|x| (least..=greatest).contains(x))
+            .collect(),
+    })
+}
+
 pub fn enter_payment_step(
     state: &mut GameState,
     player: PlayerId,
@@ -30975,6 +31032,14 @@ pub fn enter_payment_step(
                     NO_ANNOUNCEABLE_X_PERMITS_CAST.to_string(),
                 ));
             }
+            let Some(OfferedX { min, max, refused }) =
+                offered_x_values(state, player, pending, min, max)
+            else {
+                let pending_for_cancel = pending.clone();
+                state.pending_cast = None;
+                super::casting::handle_cancel_cast(state, &pending_for_cancel, events);
+                return Err(EngineError::ActionNotAllowed(NO_X_HAS_A_TARGET.to_string()));
+            };
             let pending_cast = pending.clone();
             let x_cost_previews = super::casting::build_choose_x_cost_previews(
                 state,
@@ -30990,6 +31055,7 @@ pub fn enter_payment_step(
                 pending_cast,
                 convoke_mode,
                 x_cost_previews,
+                refused,
             });
         }
 
