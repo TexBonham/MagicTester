@@ -10726,6 +10726,11 @@ fn resolve_optional_effect_decision_step(
                 }
                 resolved.context = ability.context.clone();
                 inherit_missing_parent_referent(&mut resolved, &ability);
+                if resolved.targets.is_empty() && move_picks_its_object_on_resolution(&ability) {
+                    resolved
+                        .parent_target_missing_reason
+                        .get_or_insert(ParentTargetMissingReason::ChooseFromZone);
+                }
                 // CR 608.2c: This optional effect was DECLINED — the decline
                 // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
                 // relative to *this* decision, not a stale `true` inherited
@@ -10752,6 +10757,19 @@ fn resolve_optional_effect_decision_step(
         }
     }
     Ok(ResolutionProgress::Complete)
+}
+
+/// CR 608.2c + CR 609.3: "you may put a creature card from your hand onto the battlefield" picks
+/// its card as it resolves. Declined, or with no card to pick, it names none, so "it" / "that
+/// creature" in the next sentence is nothing: neither the ability's source nor the object of the
+/// trigger event stands in for it (Hellkite Courser, Ilharg).
+fn move_picks_its_object_on_resolution(ability: &ResolvedAbility) -> bool {
+    matches!(&ability.effect, Effect::ChangeZone { target, .. } if !target.is_context_ref())
+        && ability.target_choice_timing == TargetChoiceTiming::Resolution
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
 }
 
 /// CR 608.2c + CR 118.12: an unconditional `ContinuationStep` is a resolution

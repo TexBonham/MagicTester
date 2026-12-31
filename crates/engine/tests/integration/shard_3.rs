@@ -53,6 +53,7 @@ mod declared_prevent_recipient_scope;
 mod declared_target_damage_source;
 mod declaring_clause_no_one;
 mod decline_branch_not_graveyard_rider;
+mod declined_put_leaves_no_it;
 mod deep_space_9_exile_top_put_permanents;
 mod defending_player_controls_combat_anchor;
 mod defending_player_graveyard_target;
