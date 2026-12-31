@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { searchZonesLabel, searchZonesOfBranches } from "../../viewmodel/searchZones.ts";
 import { DialogShell } from "./DialogShell.tsx";
 
 function branchLabel(
@@ -42,6 +43,8 @@ export function ChooseOneOfBranchModal() {
   if (waitingFor?.type !== "ChooseOneOfBranch" || !canActForWaitingState) return null;
 
   const descriptions = waitingFor.data.branch_descriptions;
+  // The engine's descriptions are English. Zones to search are named by their data, in the player's language.
+  const zones = searchZonesOfBranches(waitingFor.data.branches);
 
   return (
     <DialogShell
@@ -64,7 +67,7 @@ export function ChooseOneOfBranchModal() {
               className="rounded-[16px] border border-white/8 bg-white/5 px-4 py-3 text-left transition hover:bg-white/8 hover:ring-1 hover:ring-cyan-400/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/50"
             >
               <span className="font-semibold text-white">
-                {branchLabel(
+                {(zones && searchZonesLabel(zones[index], t)) ?? branchLabel(
                   index,
                   descriptions,
                   t("chooseOneOfBranch.optionFallback", { number: index + 1 }),

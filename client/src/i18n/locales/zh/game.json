@@ -1084,6 +1084,9 @@
       "titleGraveyard": "搜寻坟墓场",
       "titleHand": "搜寻手牌",
       "titleGraveyardAndHand": "搜寻坟墓场和手牌",
+      "titleLibraryAndGraveyard": "搜寻牌库和坟墓场",
+      "titleLibraryAndHand": "搜寻牌库和手牌",
+      "titleLibraryGraveyardAndHand": "搜寻牌库、坟墓场和手牌",
       "nothingFits": "这里没有符合的牌",
       "takeNothing": "不拿取"
     },
