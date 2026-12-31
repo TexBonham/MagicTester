@@ -5840,14 +5840,14 @@ fn target_filter_has_not_attacked_this_turn(filter: &TargetFilter) -> bool {
 
 // --- CR 607.1 + CR 607.2a: ETB exile → LTB return two-trigger pair -------------
 
-/// Only an unmodified return is rewritten.
-fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
+/// Only a return without a rider the emitted return drops is rewritten. "Tapped"
+/// (Realm Razer) is carried along.
+fn change_zone_return_has_no_dropped_entry_modifiers(effect: &Effect) -> bool {
     match effect {
         Effect::ChangeZone {
             owner_library: false,
             enter_transformed: false,
             enters_under: None,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters,
             conditional_enter_with_counters,
@@ -5863,7 +5863,7 @@ fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
 /// no entry-modifier gate: mode `LeavesBattlefield` whose execute is a
 /// `ChangeZone` of a `TrackedSet` back to the battlefield. This is the raw
 /// pairing signal; whether the emitted linked return can carry the printed
-/// return is decided by `change_zone_return_has_no_entry_modifiers`
+/// return is decided by `change_zone_return_has_no_dropped_entry_modifiers`
 /// (see `trigger_is_ltb_return` / `trigger_is_ltb_return_with_entry_modifier`).
 fn trigger_is_ltb_return_shape(def: &TriggerDefinition) -> bool {
     def.mode == TriggerMode::LeavesBattlefield
@@ -5888,12 +5888,12 @@ fn trigger_is_ltb_return(def: &TriggerDefinition) -> bool {
         && def
             .execute
             .as_deref()
-            .is_some_and(|ex| change_zone_return_has_no_entry_modifiers(&ex.effect))
+            .is_some_and(|ex| change_zone_return_has_no_dropped_entry_modifiers(&ex.effect))
 }
 
 /// CR 607.2a: Whether a trigger is the LTB return side whose shape matches but
 /// whose return carries an entry modifier the emitted return can't carry
-/// (Realm Razer's "return the exiled cards to the battlefield tapped"). This is
+/// ("return the exiled cards to the battlefield transformed"). This is
 /// exactly the class that shape-matched yet the modifier check rejected — the
 /// surviving signal that distinguishes "shape matched, modifier rejected it"
 /// from "no LTB-return shape at all", so coverage can flag the unsupported
@@ -5903,7 +5903,7 @@ fn trigger_is_ltb_return_with_entry_modifier(def: &TriggerDefinition) -> bool {
         && def
             .execute
             .as_deref()
-            .is_some_and(|ex| !change_zone_return_has_no_entry_modifiers(&ex.effect))
+            .is_some_and(|ex| !change_zone_return_has_no_dropped_entry_modifiers(&ex.effect))
 }
 
 /// CR 607.2a: Whether a trigger is the ETB "exile ..." side of the linked pair:
@@ -5935,7 +5935,7 @@ fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
 /// other permanents you control" — Worldgorger Dragon). When an unmodified
 /// LTB-return side exists, emit `ReturnsExiledBySource` relations. Otherwise,
 /// if a shape-matching LTB return carries an entry modifier the emitted return
-/// can't carry (Realm Razer), emit `ModifierUnsupported` relations so the
+/// can't carry, emit `ModifierUnsupported` relations so the
 /// unsupported return is marked visible to coverage. When neither side exists,
 /// no relation is emitted and ordinary cards are untouched. The diagnostic
 /// fragment is captured here, while `items` is in scope, because the relation
@@ -6287,6 +6287,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         actor,
         destination: Zone::Battlefield,
         target: TargetFilter::TrackedSet { .. },
+        enter_tapped,
         ..
     } = effect
     else {
@@ -6301,7 +6302,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         // CR 110.2a: the printed "under its/their owner's control" overrides the
         // instructing-player default; enters_under: None resolves to the owner.
         enters_under: None,
-        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enter_tapped: *enter_tapped,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
         conditional_enter_with_counters: Vec::new(),
@@ -10983,7 +10984,7 @@ pub fn parse_oracle_text(
 /// 607.1d): a printed root's second visit is a no-op, so only granted or created nodes
 /// settle there. A CR 607.1a self-grant is conservatively treated as created by an effect.
 fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
-    use crate::types::ability::{ContinuousModification, ReplacementMode};
+    use crate::types::ability::ReplacementMode;
     use crate::types::ability_visit::{nodes_mut, DefinitionNodeMut};
     for def in &mut out.abilities {
         bind_linked_exile_returns_on_line(
@@ -11027,7 +11028,26 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // Every root walk has run before the sweep reaches the nodes below its root,
             // so a mark still here sits in a delayed-trigger payload (or another node no
             // root walk enters) and keeps the sentinel.
-            DefinitionNodeMut::Ability(def) => def.linked_exile_return = None,
+            DefinitionNodeMut::Ability(def) => {
+                def.linked_exile_return = None;
+                // The sweep doesn't enter the abilities a copy gets beside the copied
+                // ones ("except it has \"When this token leaves …\"", Hofri Ghostforge).
+                if let Effect::CopyTokenOf {
+                    additional_modifications,
+                    ..
+                }
+                | Effect::CopySpell {
+                    additional_modifications,
+                    ..
+                }
+                | Effect::BecomeCopy {
+                    additional_modifications,
+                    ..
+                } = &mut *def.effect
+                {
+                    bind_linked_exile_returns_in_grants(additional_modifications);
+                }
+            }
             DefinitionNodeMut::Trigger(trigger) => {
                 if let Some(execute) = trigger.execute.as_deref_mut() {
                     bind_linked_exile_returns_on_line(
@@ -11062,15 +11082,7 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // CR 113.1a + CR 113.3b: an ability an effect grants is an ability of the object it is granted to; activating it puts it on the stack, where it resolves as its own chain. Granted triggers,
             // replacements and statics are their own nodes in this sweep.
             DefinitionNodeMut::Static(static_def) => {
-                for modification in &mut static_def.modifications {
-                    if let ContinuousModification::GrantAbility { definition } = modification {
-                        bind_linked_exile_returns_on_line(
-                            definition,
-                            Some(ChainPriorPublishers::Absent),
-                            LinkedExileReturnHost::CreatedByEffect,
-                        );
-                    }
-                }
+                bind_linked_exile_returns_in_grants(&mut static_def.modifications);
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -11095,6 +11107,28 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
         ),
         "a linked_exile_return mark survived bind_linked_exile_returns"
     );
+}
+
+/// CR 607.1d: the returns in the abilities `modifications` grant to an object. A granted
+/// ability resolves as its own chain (CR 113.1a).
+fn bind_linked_exile_returns_in_grants(
+    modifications: &mut [crate::types::ability::ContinuousModification],
+) {
+    use crate::types::ability::ContinuousModification;
+    for modification in modifications {
+        let granted = match modification {
+            ContinuousModification::GrantAbility { definition } => Some(&mut **definition),
+            ContinuousModification::GrantTrigger { trigger } => trigger.execute.as_deref_mut(),
+            _ => None,
+        };
+        if let Some(def) = granted {
+            bind_linked_exile_returns_on_line(
+                def,
+                Some(ChainPriorPublishers::Absent),
+                LinkedExileReturnHost::CreatedByEffect,
+            );
+        }
+    }
 }
 
 /// CR 608.2c + CR 118.12: does `def` stay on its chain's resolution line, the single
@@ -11199,8 +11233,8 @@ fn stays_on_resolution_line(def: &AbilityDefinition) -> bool {
 /// `line` is `Some(prior)` while every definition before `def` on its chain is on the
 /// resolution line (`stays_on_resolution_line`), `prior` folding their instructions in
 /// the order written; it is `None` once one of them left it. A definition on the line
-/// settles against `prior`. Every other definition settles against
-/// `ChainPriorPublishers::Absent`, which keeps the bare sentinel.
+/// settles against `prior`. Every other definition drops its mark and keeps the bare
+/// sentinel.
 ///
 /// A same-resolution branch (a coin flip's win and lose, a vote, a die result, a pile, a
 /// "choose one", a declined reveal), a mode and an `else_ability` are walked off the
@@ -11221,7 +11255,10 @@ fn bind_linked_exile_returns_on_line(
 ) {
     use crate::types::ability::NestedDefinitionEdge;
     let here = line.filter(|_| stays_on_resolution_line(def));
-    settle_linked_exile_return(def, here, host);
+    match here {
+        Some(prior) => settle_linked_exile_return(def, prior, host),
+        None => def.linked_exile_return = None,
+    }
     let own = if crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect) {
         ChainPriorPublishers::IncludesExile
     } else {
@@ -11320,28 +11357,14 @@ pub(crate) fn refresh_die_row_exile_demand(
 /// each exiled card (CR 607.3), as the set-wide promotion `ltb_return_of_exiled_by_source`
 /// makes for the O-ring class. Created by an effect (`CreatedByEffect`, CR 607.1d): the
 /// move keeps its shape and names the narrowed chain set.
-///
-/// `here` is the chain's prior publishers, `None` off the resolution line. A printed return to
-/// the hands with nothing before it in its chain ("When this creature leaves the battlefield,
-/// return the exiled cards to their owners' hands", Angel of Serenity) can only name the linked
-/// exile: the pairing that a return to the battlefield keeps its sentinel for doesn't read it.
 fn settle_linked_exile_return(
     def: &mut AbilityDefinition,
-    here: Option<crate::parser::oracle_ir::context::ChainPriorPublishers>,
+    prior: crate::parser::oracle_ir::context::ChainPriorPublishers,
     host: LinkedExileReturnHost,
 ) {
-    use crate::parser::oracle_ir::context::ChainPriorPublishers;
     use crate::types::ability::LinkedExileReturn;
     let Some(mark) = def.linked_exile_return.take() else {
         return;
-    };
-    let prior = match (here, host, &*def.effect) {
-        (
-            Some(ChainPriorPublishers::Absent),
-            LinkedExileReturnHost::PrintedOnSource,
-            Effect::Bounce { .. },
-        ) => ChainPriorPublishers::NonExileOnly,
-        _ => here.unwrap_or(ChainPriorPublishers::Absent),
     };
     let Some(bound) = crate::parser::oracle_target::linked_exile_return_binding(prior, host) else {
         return;
@@ -13306,6 +13329,10 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
 /// targeted *opponent*, not the exiled card), so the swept card is stranded in
 /// its zone while the card reports as fully supported.
 ///
+/// CR 603.7c + CR 608.2c: where an earlier instruction of the same chain exiled the
+/// cards, "them" is those cards as far as they are still exiled (Mnemonic Betrayal,
+/// Glimpse the Impossible), and the sweep is bound to that set instead.
+///
 /// This runs as a post-lowering invariant rather than inside one grammar arm on
 /// purpose: several builders can emit a `CreateDelayedTrigger`, and the honesty
 /// requirement is a property of the FINAL tree, not of any single production. It
@@ -13313,38 +13340,83 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
 /// that pass is the existing precedent for a whole-tree degrade net.
 fn demote_unbound_delayed_sweeps(parsed: &mut ParsedAbilities) {
     for def in &mut parsed.abilities {
-        demote_sweeps_in_ability(def);
+        settle_sweeps_in_ability(def, false);
     }
     for trig in &mut parsed.triggers {
         if let Some(exec) = trig.execute.as_deref_mut() {
-            demote_sweeps_in_ability(exec);
+            settle_sweeps_in_ability(exec, false);
         }
     }
 }
 
-/// Walk one ability chain, replacing any `CreateDelayedTrigger` whose inner
-/// chain is an unbound graveyard sweep with an honest `Effect::unimplemented`.
+/// Walk one ability chain, `exiled` telling whether an earlier instruction of it exiled
+/// cards. A `CreateDelayedTrigger` whose inner chain is an unbound graveyard sweep is bound
+/// to those cards, or replaced with an honest `Effect::unimplemented` when there are none.
 /// The gap key is a stable snake_case pattern-class key (CLAUDE.md), distinct
 /// from every previously-supported handler so the resulting coverage flip lands
 /// in `coverage-regression-check.sh`'s non-fatal "coverage honesty" bucket.
-fn demote_sweeps_in_ability(def: &mut AbilityDefinition) {
-    let demote = match &*def.effect {
-        Effect::CreateDelayedTrigger { effect, .. } => {
-            crate::parser::oracle_effect::delayed_sweep_is_unbound_anaphor(effect)
+fn settle_sweeps_in_ability(def: &mut AbilityDefinition, exiled: bool) {
+    let unbound = match &mut *def.effect {
+        Effect::CreateDelayedTrigger {
+            effect,
+            uses_tracked_set,
+            ..
+        } if crate::parser::oracle_effect::delayed_sweep_is_unbound_anaphor(effect) => {
+            let bound = exiled && bind_sweep_to_exiled_set(effect);
+            *uses_tracked_set |= bound;
+            !bound
         }
         _ => false,
     };
-    if demote {
+    if unbound {
         let fragment = def.description.clone().unwrap_or_default();
         // Replace in place rather than reallocating the Box (clippy::replace_box).
         *def.effect = Effect::unimplemented("delayed_unplayed_exile_sweep", &fragment);
     }
+    let exiled =
+        exiled || crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect);
     if let Some(sub) = def.sub_ability.as_deref_mut() {
-        demote_sweeps_in_ability(sub);
+        settle_sweeps_in_ability(sub, exiled);
     }
     if let Some(els) = def.else_ability.as_deref_mut() {
-        demote_sweeps_in_ability(els);
+        settle_sweeps_in_ability(els, exiled);
     }
+}
+
+/// CR 603.7c + CR 400.7: an unbound graveyard move that is all a delayed ability does moves
+/// the chain's exiled set, and only what is still in exile of it; the set is fixed as the
+/// delayed trigger is created (`uses_tracked_set`). An empty sweep does nothing, so the
+/// printed "if any of those cards remain exiled" needs no gate of its own. With a further
+/// instruction behind the sweep it does ("… and create a Treasure token", Bank Job), and the
+/// parser has none: `false`, and the sweep stays unbound.
+fn bind_sweep_to_exiled_set(sweep: &mut AbilityDefinition) -> bool {
+    if sweep.sub_ability.is_some() || sweep.else_ability.is_some() {
+        return false;
+    }
+    let (Effect::ChangeZone {
+        destination: destination @ Zone::Graveyard,
+        target: TargetFilter::ParentTarget | TargetFilter::Any,
+        ..
+    }
+    | Effect::ChangeZoneAll {
+        destination: destination @ Zone::Graveyard,
+        target: TargetFilter::ParentTarget | TargetFilter::Any,
+        ..
+    }) = &*sweep.effect
+    else {
+        return false;
+    };
+    *sweep.effect = super::oracle_effect::imperative::return_all_to_zone_effect(
+        Some(Zone::Exile),
+        *destination,
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        None,
+        crate::types::zones::EtbTapState::Unspecified,
+        Vec::new(),
+    );
+    true
 }
 
 /// CR 201.5a: The DISPLAY-channel authority for [`GRANTING_SELF_PLACEHOLDER`] —
@@ -16786,13 +16858,13 @@ mod linked_exile_return_line_tests {
     }
 
     #[test]
-    fn u7b_line_keeps_the_sentinel_after_an_exile_or_with_nothing_before() {
+    fn u7b_line_keeps_the_sentinel_after_an_exile_only() {
         let t = walk(marked(chain(&format!("Exile target creature. {RETURN}"))));
         assert_bare(last(&t), "after an exile");
         let t = walk(marked(chain(
             "Return the exiled cards to the battlefield under your control.",
         )));
-        assert_bare(&t, "nothing before");
+        assert_printed(&t, "nothing before");
     }
 
     #[test]

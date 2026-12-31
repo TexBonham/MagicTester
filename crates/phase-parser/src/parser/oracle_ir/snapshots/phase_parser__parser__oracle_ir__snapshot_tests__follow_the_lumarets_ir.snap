@@ -241,6 +241,7 @@ expression: "&ir"
                           "rest_destination": null,
                           "rest_remainder": "stay_in_library",
                           "reveal": false,
+                          "kept_visibility": "revealed",
                           "enter_tapped": false,
                           "enters_attacking": false
                         },
@@ -310,6 +311,7 @@ expression: "&ir"
                     "rest_destination": null,
                     "rest_remainder": "stay_in_library",
                     "reveal": false,
+                    "kept_visibility": "revealed",
                     "enter_tapped": false,
                     "enters_attacking": false
                   },

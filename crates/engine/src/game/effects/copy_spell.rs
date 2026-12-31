@@ -333,7 +333,9 @@ fn stage_copy(
     // ParentTarget trigger has. Measured: all 14 in-class CopySpell pairs carry
     // `target: ParentTarget`, so Saruman (ExiledBySource) and Isochron Scepter
     // (TrackedSet) can never satisfy it and their branches run untouched.
-    if ability.pinned_object_targets_all_stale(state) {
+    // CR 707.10: "copy this spell" names the spell itself; targets inherited from the
+    // instructions before it can't go stale under it.
+    if !copies_its_own_spell(&ability.effect) && ability.pinned_object_targets_all_stale(state) {
         return Ok(None);
     }
 
@@ -923,8 +925,9 @@ fn copy_controller(ability: &ResolvedAbility) -> PlayerId {
 /// player target) always wins. Otherwise an `Effect::CopySpell { copier:
 /// Some(ref), .. }` override resolves a player relative to the controller — CR
 /// 702.144a (Demonstrate) sets `copier: Opponent` so a chosen opponent copies.
-/// With no target and no copier, the effect's controller copies
-/// (Twincast/Casualty/Replicate).
+/// `optional_player` names the player who may copy when that is not a targeted player
+/// (Chain of Vapor's "that permanent's controller"). With none of these, the effect's
+/// controller copies (Twincast/Casualty/Replicate).
 pub(crate) fn resolve_copy_controller(state: &GameState, ability: &ResolvedAbility) -> PlayerId {
     if let Effect::CopySpell {
         copier: Some(cref), ..
@@ -941,6 +944,15 @@ pub(crate) fn resolve_copy_controller(state: &GameState, ability: &ResolvedAbili
                 return player;
             }
         }
+    }
+    // CR 608.2d + CR 707.10: "that permanent's controller may copy this spell" — the player
+    // the choice is addressed to is the one who puts the copy onto the stack.
+    if let Some(player) = ability
+        .optional_player
+        .as_ref()
+        .and_then(|actor| crate::game::targeting::resolve_effect_player_ref(state, ability, actor))
+    {
+        return player;
     }
     copy_controller(ability)
 }
@@ -1201,6 +1213,17 @@ fn copy_source_from_triggering_observed_ability(
     }
 }
 
+/// CR 707.10: whether the instruction copies the spell it stands on ("copy this spell").
+fn copies_its_own_spell(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::CopySpell {
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    )
+}
+
 fn copy_source_entry(state: &GameState, ability: &ResolvedAbility) -> CopySourceLookup {
     if let Effect::CopySpell {
         target, retarget, ..
@@ -1270,47 +1293,10 @@ fn copy_source_entry(state: &GameState, ability: &ResolvedAbility) -> CopySource
             return CopySourceLookup::Absent;
         }
     }
-    // CR 400.7 + CR 603.7c: covers the partial-stale case, and is defence in
-    // depth for any future caller of `copy_source_entry` that does not pass
-    // through the guarded `resolve`.
-    let target_id =
-        ability
-            .live_object_targets(state)
-            .into_iter()
-            .find_map(|target| match target {
-                TargetRef::Object(id) => Some(id),
-                TargetRef::Player(_) => None,
-            });
-    if let Some(target_id) = target_id {
-        // CR 707.10 + CR 113.7a: the entry whose id is the target is the copied spell or ability; a later entry that only shares it as source, such as that spell's own storm trigger, is a different stack object.
-        return state
-            .stack
-            .iter()
-            .rev()
-            .find(|entry| entry.id == target_id)
-            .or_else(|| {
-                state.stack.iter().rev().find(|entry| {
-                    entry.source_id == target_id
-                        || matches!(
-                            &entry.kind,
-                            StackEntryKind::ActivatedAbility {
-                                source_id: activated_id,
-                                ..
-                            } if *activated_id == target_id
-                        )
-                })
-            })
-            .cloned()
-            .map(|entry| Box::new(CopySource::on_stack(entry)))
-            .map_or(CopySourceLookup::Absent, CopySourceLookup::Source);
-    }
-    if matches!(
-        &ability.effect,
-        Effect::CopySpell {
-            target: TargetFilter::SelfRef,
-            ..
-        }
-    ) {
+    // CR 707.10: "copy this spell" copies the spell itself, whatever that spell targeted:
+    // an inherited target only says who may copy it (Chain of Vapor), so this precedes the
+    // lookup of a targeted spell or ability below.
+    if copies_its_own_spell(&ability.effect) {
         // CR 702.40a + CR 113.7a: a self-cast copy trigger ("when you cast this
         // spell, copy it" — Storm and the self-cast copy members) copies its own
         // spell as it last existed on the stack, so with a spell-cast event in
@@ -1345,6 +1331,40 @@ fn copy_source_entry(state: &GameState, ability: &ResolvedAbility) -> CopySource
             }
         }
         return CopySourceLookup::Absent;
+    }
+    // CR 400.7 + CR 603.7c: covers the partial-stale case, and is defence in
+    // depth for any future caller of `copy_source_entry` that does not pass
+    // through the guarded `resolve`.
+    let target_id =
+        ability
+            .live_object_targets(state)
+            .into_iter()
+            .find_map(|target| match target {
+                TargetRef::Object(id) => Some(id),
+                TargetRef::Player(_) => None,
+            });
+    if let Some(target_id) = target_id {
+        // CR 707.10 + CR 113.7a: the entry whose id is the target is the copied spell or ability; a later entry that only shares it as source, such as that spell's own storm trigger, is a different stack object.
+        return state
+            .stack
+            .iter()
+            .rev()
+            .find(|entry| entry.id == target_id)
+            .or_else(|| {
+                state.stack.iter().rev().find(|entry| {
+                    entry.source_id == target_id
+                        || matches!(
+                            &entry.kind,
+                            StackEntryKind::ActivatedAbility {
+                                source_id: activated_id,
+                                ..
+                            } if *activated_id == target_id
+                        )
+                })
+            })
+            .cloned()
+            .map(|entry| Box::new(CopySource::on_stack(entry)))
+            .map_or(CopySourceLookup::Absent, CopySourceLookup::Source);
     }
     // CR 608.2k + CR 707.10: an ability-triggering observer ("that ability"
     // — Firebender Ascension, Aboleth Spawn) copies the observed stack entry

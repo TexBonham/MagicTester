@@ -5,6 +5,7 @@
 
 use engine::game::scenario::{GameScenario, P0};
 use engine::game::scenario_db::GameScenarioDbExt;
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -135,4 +136,42 @@ fn issue_2860_flashback_cast_offers_optional_spell_copy() {
         runner.state().stack.len() > stack_before,
         "accepting the optional copy must put a copy of Sevinne's Reclamation on the stack"
     );
+}
+
+/// CR 707.10 + CR 707.10c: the copy takes a new target, a second card in the graveyard.
+#[test]
+fn issue_2860_the_copy_returns_a_second_card() {
+    let db = issue_2860_db();
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let reclamation = scenario.add_real_card(P0, "Sevinne's Reclamation", Zone::Graveyard, db);
+    let [first, second] =
+        [(); 2].map(|()| scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db));
+    let mut runner = scenario.build();
+    engine::game::rehydrate_game_from_card_db(runner.state_mut(), db);
+    add_mana(&mut runner, P0, &[ManaType::White; 5]);
+
+    runner.cast(reclamation).target_object(first).commit();
+    drive_to_optional_copy(&mut runner);
+    assert_eq!(runner.state().objects[&first].zone, Zone::Battlefield);
+    runner
+        .act(GameAction::DecideOptionalEffect { accept: true })
+        .expect("accept the copy");
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::CopyRetarget { player: P0, .. }
+        ),
+        "the copy may take a new target: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(second)),
+        })
+        .expect("the second card is a legal target");
+    runner.pass_both_players();
+    assert_eq!(runner.state().objects[&second].zone, Zone::Battlefield);
+    assert!(runner.state().stack.is_empty());
 }

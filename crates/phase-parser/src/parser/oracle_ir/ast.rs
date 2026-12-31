@@ -791,8 +791,8 @@ pub(crate) enum ContinuationAst {
         enters_attacking: bool,
         /// CR 701.20a vs 701.20e: True when the from-among clause's stripped verb
         /// was "reveal" (a public action) rather than "put"/"choose" (a private
-        /// look). Promotes the patched Dig to `reveal: true` even when the kept
-        /// cards route to a fixed library position (Fertile Thicket).
+        /// look). The patched Dig then reveals the kept cards, also when they
+        /// route to a fixed library position (Fertile Thicket).
         #[serde(default)]
         reveal_verb: bool,
         /// CR 608.2c: The producer action named by an explicit tracked-set suffix
@@ -1238,7 +1238,7 @@ pub(crate) enum ImperativeFamilyAst {
     },
     /// CR 708.2a: "Turn target [permanent] face down" — turns the targeted
     /// face-up permanent(s) face down via a resolving effect (Cyber Conversion).
-    /// `profile` is seeded with `Some(vanilla_2_2())` at the verb arm so a
+    /// `profile` is seeded with `Some(plain_face_down())` at the verb arm so a
     /// trailing "It's a 2/2 Cyberman artifact creature." `FaceDownProfileSpec`
     /// continuation can refine the face-down body (CR 205.1a).
     ///
@@ -2452,7 +2452,7 @@ pub(crate) enum PutImperativeAst {
     /// face down before entry (CR 708.3) and become 2/2 creatures by default.
     /// `target` selects whose library is the source. `count` is N. `profile`
     /// seeds the effect-specified face-down characteristics (CR 708.2a) — set to
-    /// `Some(vanilla_2_2())` when "face down" is present so a trailing "They're
+    /// `Some(plain_face_down())` when "face down" is present so a trailing "They're
     /// 2/2 Cyberman artifact creatures." continuation has a profile to refine.
     /// `enters_under` carries the CR 110.2a controller override ("under your
     /// control"). Lowered 1:1 onto `Effect::Manifest`.

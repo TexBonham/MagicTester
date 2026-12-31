@@ -25308,9 +25308,7 @@ pub enum FaceDownBody {
 /// three markers is the display layer's job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum FaceDownCause {
-    /// CR 701.40a (manifest) and CR 701.62a (manifest dread). The default: an
-    /// effect that puts a card onto the battlefield face down without saying
-    /// otherwise is manifesting it.
+    /// CR 701.40a (manifest) and CR 701.62a (manifest dread): the effect says so.
     #[default]
     Manifest,
     /// CR 702.37a (morph) and CR 702.37b (megamorph) — cast face down for {3}.
@@ -25319,11 +25317,13 @@ pub enum FaceDownCause {
     Cloak,
     /// CR 702.168a (disguise) — cast face down for {3}, plus ward {2}.
     Disguise,
-    /// CR 708.2: an effect turned a permanent that was already on the
-    /// battlefield face down (Ixidron class). No keyword action governs it and
-    /// Wizards prints no marker token for it, so a display layer has nothing to
-    /// show beyond the card back — which is why it is a variant rather than
-    /// being folded into `Manifest`.
+    /// CR 708.2 + CR 708.2a: an effect turned a permanent face down (Ixidron
+    /// class) or put a card onto the battlefield face down (Cybership, Yedora,
+    /// Grave Gardener) in so many words, without a keyword action. Wizards
+    /// prints no marker token for it, so a display layer has nothing to show
+    /// beyond the card back, and no rule lets its controller turn it face up
+    /// for its mana cost — which is why it is a variant rather than being
+    /// folded into `Manifest`.
     TurnedFaceDown,
 }
 
@@ -25393,6 +25393,14 @@ impl FaceDownProfile {
             ward: None,
             cause: FaceDownCause::Manifest,
         }
+    }
+
+    /// CR 708.2a: The default face-down characteristics for an effect that turns
+    /// a permanent face down, or puts a card onto the battlefield face down,
+    /// without a keyword action. No rule offers the card's mana cost for turning
+    /// it face up again.
+    pub fn plain_face_down() -> Self {
+        Self::vanilla_2_2().caused_by(FaceDownCause::TurnedFaceDown)
     }
 
     /// Restate the keyword action responsible for this face-down entry.
@@ -25792,6 +25800,28 @@ pub enum DigRestRemainder {
 impl DigRestRemainder {
     pub fn is_route(&self) -> bool {
         matches!(self, DigRestRemainder::Route)
+    }
+}
+
+/// CR 701.20a + CR 701.20e: who sees the cards a private look keeps.
+///
+/// "Look at the top five cards of your library. You may reveal an artifact card from
+/// among them and put it into your hand": only the looking player sees the five cards;
+/// everybody sees the one that is kept. A pile that is public as a whole ("reveal the
+/// top five cards") is `Effect::Dig.reveal`, not a value of this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DigKeptVisibility {
+    /// Keeping a card shows it to nobody who hadn't seen it already.
+    #[default]
+    AsLooked,
+    /// The kept cards, and no others, are revealed as they are chosen.
+    Revealed,
+}
+
+impl DigKeptVisibility {
+    pub fn is_as_looked(&self) -> bool {
+        matches!(self, DigKeptVisibility::AsLooked)
     }
 }
 
@@ -27146,6 +27176,10 @@ pub enum Effect {
         /// CR 701.20a vs CR 701.20e: True = cards are revealed (public), false = looked at (private).
         #[serde(default)]
         reveal: bool,
+        /// CR 701.20a + CR 701.20e: who sees the cards that a private look
+        /// (`reveal: false`) keeps. See [`DigKeptVisibility`].
+        #[serde(default, skip_serializing_if = "DigKeptVisibility::is_as_looked")]
+        kept_visibility: DigKeptVisibility,
         /// CR 614.1 / CR 110.5b: Kept cards routed to the battlefield enter
         /// tapped when true (Planar Genesis — "onto the battlefield tapped").
         #[serde(default)]
@@ -30100,7 +30134,7 @@ pub enum Effect {
         /// CR 708.2a: Effect-specified face-down characteristics override
         /// ("They're 2/2 Cyberman artifact creatures."). `None` = the vanilla
         /// 2/2 manifest default (CR 701.40a). The put-clause seeds
-        /// `Some(vanilla_2_2())` when the surface form is "put the top N cards
+        /// `Some(plain_face_down())` when the surface form is "put the top N cards
         /// ... onto the battlefield face down", and a trailing
         /// `FaceDownProfileSpec` continuation refines it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30168,7 +30202,7 @@ pub enum Effect {
     /// body given by `profile` (CR 205.1a) — defaulting to a vanilla 2/2 creature
     /// when `None` (CR 708.2a sentence 1). "Turn target creature face down. It's a
     /// 2/2 Cyberman artifact creature." (Cyber Conversion) seeds
-    /// `Some(vanilla_2_2())` at the verb arm; the trailing "It's a 2/2 Cyberman
+    /// `Some(plain_face_down())` at the verb arm; the trailing "It's a 2/2 Cyberman
     /// artifact creature." `FaceDownProfileSpec` continuation refines it. Inverse
     /// of [`Effect::TurnFaceUp`]; a distinct game action per CR 701.27b (turning
     /// face up and turning face down are different game actions). CR 708.2b (a

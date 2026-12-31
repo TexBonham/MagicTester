@@ -39,13 +39,13 @@ use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AttachCardinality, AttachSelection,
     CastingPermission, ChoiceAssignmentSide, ChoiceType, ChooseFromZoneConstraint, Chooser,
     ChosenGroupId, Comparator, ContinuousModification, ControllerRef, CopyRecipient,
-    CopyRetargetPermission, CopyTargetReferent, CounterSourceRider, DigRestOrder, DigRestRemainder,
-    DigSecondKeep, DigSource, Duration, Effect, EffectScope, ExcessRecipient, ExileConcealment,
-    FaceDownBody, FaceDownProfile, FilterProp, ForEachCategoryAction, LibraryPosition,
-    ManaSpendRestriction, MultiTargetSpec, ObjectScope, PermissionGrantee, PlayerFilter, PtValue,
-    QuantityExpr, QuantityRef, RevealUntilDisposition, SpellStackToGraveyardReplacement,
-    StaticDefinition, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause,
-    TokenAttackDestination, TypeFilter, TypedFilter,
+    CopyRetargetPermission, CopyTargetReferent, CounterSourceRider, DigKeptVisibility,
+    DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Duration, Effect, EffectScope,
+    ExcessRecipient, ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp,
+    ForEachCategoryAction, LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope,
+    PermissionGrantee, PlayerFilter, PtValue, QuantityExpr, QuantityRef, RevealUntilDisposition,
+    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
+    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -386,6 +386,32 @@ pub(super) fn inherited_search_delivery_counters(
     .parse(rest)
     .ok()?;
     Some(counters)
+}
+
+/// CR 701.23a + CR 122.6: the counters the found card enters with, printed right
+/// behind the search's own delivery ("put that card onto the battlefield with an
+/// additional +1/+1 counter on it", Neoform). Only the first delivery after the
+/// search is read, so a later sentence's counters are never taken for it. A third
+/// person's delivery ("puts it …") goes through `inherited_search_delivery_counters`.
+fn own_search_delivery_counters(from_search: &str) -> Vec<(CounterType, QuantityExpr)> {
+    nom_primitives::scan_at_word_boundaries(from_search, |input| {
+        let (after, (agreement, _, _)) =
+            parse_search_result_put_onto_battlefield_restatement(input)?;
+        Ok((after, (agreement, after)))
+    })
+    .filter(|(agreement, _)| matches!(agreement, PutAgreement::Bare))
+    .and_then(|(_, after)| {
+        preceded(
+            (
+                opt(tag::<_, _, OracleError<'_>>(" under your control")),
+                tag(" "),
+            ),
+            super::lower::parse_enter_counters_clause_body,
+        )
+        .parse(after)
+        .ok()
+    })
+    .map_or_else(Vec::new, |(_, counters)| counters)
 }
 
 /// CR 701.23a + CR 701.18a: Bare "put it onto the battlefield" restatement
@@ -1267,9 +1293,10 @@ pub(super) fn look_awaits_kept_destination(look: &Effect) -> bool {
             keep_count: Some(1..),
             destination: None,
             rest_destination: None,
-            reveal: true,
+            reveal,
+            kept_visibility,
             ..
-        }
+        } if *reveal || matches!(kept_visibility, DigKeptVisibility::Revealed)
     )
 }
 
@@ -7632,6 +7659,7 @@ pub(super) fn apply_clause_continuation(
                                 rest_split_top_count: None,
                                 rest_order: DigRestOrder::Preserve,
                                 reveal: false,
+                                kept_visibility: Default::default(),
                                 enter_tapped: false,
                                 enters_attacking: false,
                                 source: DigSource::PriorLook,
@@ -7661,6 +7689,7 @@ pub(super) fn apply_clause_continuation(
                                 rest_split_top_count: None,
                                 rest_order: continuation_rest_order,
                                 reveal: false,
+                                kept_visibility: Default::default(),
                                 enter_tapped,
                                 enters_attacking,
                                 source: DigSource::PriorLook,
@@ -7716,6 +7745,7 @@ pub(super) fn apply_clause_continuation(
                 rest_split_top_count,
                 rest_order,
                 reveal,
+                kept_visibility,
                 enter_tapped: dig_enter_tapped,
                 enters_attacking: dig_enters_attacking,
                 enter_with_counters: dig_enter_with_counters,
@@ -7795,23 +7825,15 @@ pub(super) fn apply_clause_continuation(
                         *filter = card_filter;
                         // CR 701.20b + CR 608.2c: When `destination` is None the kept
                         // cards are NOT auto-routed by the Dig resolver; downstream sub_abilities
-                        // read the tracked set and route by type. Also promote the
-                        // Dig to reveal:true — "from among them" is a reveal-form.
+                        // read the tracked set and route by type.
                         *destination = kept_dest;
                         *dig_enter_tapped = enter_tapped;
                         *dig_enters_attacking = enters_attacking;
                         *dig_enter_with_counters = enter_with_counters;
                         *constraint = budget;
                     }
-                    // CR 701.20a vs 701.20e: a "reveal ... from among them" clause is
-                    // public, so promote to reveal:true even when the kept card routes
-                    // to a fixed destination (Fertile Thicket: reveal_verb=true,
-                    // kept_dest=Some(Library)). Look-only digs (reveal_verb=false,
-                    // kept_dest=Some(...)) keep reveal=false (private look, CR 701.20e).
-                    // Applies to either keep: a second reveal-verb clause re-opens
-                    // the public window for the shared pile.
-                    if kept_dest.is_none() || reveal_verb {
-                        *reveal = true;
+                    if selection_reveals_the_kept(kept_dest, reveal_verb) && !*reveal {
+                        *kept_visibility = DigKeptVisibility::Revealed;
                     }
                 }
                 if let Some(rd) = rest_dest {
@@ -7943,8 +7965,18 @@ pub(super) fn apply_clause_continuation(
                         ));
                     }
                     PutCount::AnyNumber | PutCount::Up(_) | PutCount::Exactly(_) => {
-                        let is_any_number = matches!(quantity, PutCount::AnyNumber);
                         let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
+                        // CR 608.2d: how many of the milled cards are chosen as the
+                        // instruction is followed. A single card needs no bounds.
+                        let bounds = match quantity {
+                            PutCount::All | PutCount::AnyNumber => {
+                                Some(MultiTargetSpec::unlimited(0))
+                            }
+                            PutCount::Up(QuantityExpr::Fixed { value: 1 })
+                            | PutCount::Exactly(QuantityExpr::Fixed { value: 1 }) => None,
+                            PutCount::Up(max) => Some(MultiTargetSpec::up_to(max)),
+                            PutCount::Exactly(count) => Some(MultiTargetSpec::exact(count)),
+                        };
                         let mut def = AbilityDefinition::new(
                             kind,
                             Effect::ChangeZone {
@@ -7981,9 +8013,9 @@ pub(super) fn apply_clause_continuation(
                                 enters_modified_if: None,
                             },
                         );
-                        if is_any_number {
+                        if let Some(bounds) = bounds {
                             def = def
-                                .multi_target(MultiTargetSpec::unlimited(0))
+                                .multi_target(bounds)
                                 .target_choice_timing(TargetChoiceTiming::Resolution);
                         }
                         defs.push(def);
@@ -9581,7 +9613,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
                 reveal: *reveal,
                 attach_host,
                 actor: Default::default(),
-                entry_counters: Vec::new(),
+                entry_counters: own_search_delivery_counters(from_search),
             })
         }
         _ => None,
@@ -9657,6 +9689,34 @@ fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVe
         .parse(input)
 }
 
+/// CR 701.20a vs CR 701.20e: whether a "from among them" selection after a
+/// private look shows the chosen cards to all players. "You may reveal a creature
+/// card from among them" does, and the pile stays private; so does a selection
+/// that names no destination ("reveal up to two … from among them"). A pile
+/// revealed as a whole ("reveal the top five cards") is public already.
+pub(super) fn selection_reveals_the_kept(destination: Option<Zone>, reveal_verb: bool) -> bool {
+    destination.is_none() || reveal_verb
+}
+
+/// CR 701.20e + CR 608.2c: "put one into your hand and the other into your
+/// graveyard": a count word that stands alone names cards of the look right
+/// before it, as "one of them" does. Yields the clause up to the count, and only
+/// when the same clause also says where the rest goes.
+fn parse_bare_count_keep_head(input: &str) -> OracleResult<'_, &str> {
+    terminated(
+        recognize((
+            opt(alt((tag("you may "), tag("may ")))),
+            tag("put "),
+            nom_primitives::parse_number,
+        )),
+        peek((
+            alt((tag(" into your hand "), tag(" into their hand "))),
+            parse_rest_anaphor,
+        )),
+    )
+    .parse(input)
+}
+
 /// CR 701.20e + CR 608.2c: Parse "put/return up to N [filter] from among
 /// them/those cards onto the battlefield / into your hand / to your hand" into
 /// a DigFromAmong continuation that patches the preceding Dig effect. The
@@ -9730,7 +9790,7 @@ pub(super) fn parse_dig_from_among(
     {
         let before_milled = before_milled.trim();
         // CR 701.20a vs 701.20e: capture whether the stripped verb is "reveal"
-        // (public) so the patch arm promotes the Dig to `reveal: true`.
+        // (public) so the patch arm shows the kept cards to all players.
         let (after_put, verb, prefix_optional) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
@@ -9832,7 +9892,7 @@ pub(super) fn parse_dig_from_among(
         // battlefield face down. The default profile (vanilla 2/2) is refined by
         // a trailing "They're N/M ..." clause (`FaceDownProfileSpec`).
         let face_down_profile = if nom_primitives::scan_contains(lower, "face down") {
-            Some(FaceDownProfile::vanilla_2_2())
+            Some(FaceDownProfile::plain_face_down())
         } else {
             None
         };
@@ -9869,8 +9929,8 @@ pub(super) fn parse_dig_from_among(
         // combinators.
         // CR 701.20a vs 701.20e: capture whether the stripped verb was "reveal"
         // (a public action) vs "put"/"return" (a private look) so the patch arm can
-        // promote the Dig to `reveal: true` even when the kept card routes to a
-        // fixed destination (Fertile Thicket).
+        // show the kept card to all players even when it routes to a fixed
+        // destination (Fertile Thicket).
         let (after_put, verb, prefix_optional) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
@@ -10014,7 +10074,7 @@ pub(super) fn parse_dig_from_among(
             None
         };
         let face_down_profile = if nom_primitives::scan_contains(lower, "face down") {
-            Some(FaceDownProfile::vanilla_2_2())
+            Some(FaceDownProfile::plain_face_down())
         } else {
             None
         };
@@ -10061,6 +10121,7 @@ pub(super) fn parse_dig_from_among(
         take_until::<_, _, OracleError<'_>>(" of those cards"),
         take_until(" of those"),
         take_until(" of them"),
+        parse_bare_count_keep_head,
     ))
     .parse(lower)
     {
@@ -10432,7 +10493,7 @@ pub(super) fn parse_theyre_face_down_profile(lower: &str) -> Option<FaceDownProf
                 extra_core_types,
                 subtypes,
                 ward: None,
-                cause: crate::types::ability::FaceDownCause::Manifest,
+                cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
             });
         }
         // Extra core type word (Creature excluded — always implicit).
@@ -10573,7 +10634,7 @@ pub(super) fn parse_its_face_down_profile(lower: &str) -> Option<FaceDownProfile
                     extra_core_types,
                     subtypes,
                     ward: None,
-                    cause: crate::types::ability::FaceDownCause::Manifest,
+                    cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
                 }),
                 // "... land/artifact/enchantment/planeswalker." — non-creature
                 // body whose core type is the terminal noun; no implicit
@@ -10592,7 +10653,7 @@ pub(super) fn parse_its_face_down_profile(lower: &str) -> Option<FaceDownProfile
                         extra_core_types,
                         subtypes,
                         ward: None,
-                        cause: crate::types::ability::FaceDownCause::Manifest,
+                        cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
                     })
                 }
             };
@@ -12445,7 +12506,8 @@ pub(super) fn parse_followup_continuation_ast_with_provenance(
                 || nom_primitives::scan_contains(&lower, "milled this way")
                 || nom_primitives::scan_contains(&lower, "of them")
                 || nom_primitives::scan_contains(&lower, "of those cards")
-                || nom_primitives::scan_contains(&lower, "of those"))
+                || nom_primitives::scan_contains(&lower, "of those")
+                || parse_bare_count_keep_head(&lower).is_ok())
                 && (nom_primitives::scan_contains(&lower, "onto the battlefield")
                     || nom_primitives::scan_contains(&lower, "into your hand")
                     || nom_primitives::scan_contains(&lower, "into their hand")
@@ -16784,6 +16846,7 @@ mod tests {
             rest_split_top_count: None,
             rest_order: crate::types::ability::DigRestOrder::Preserve,
             reveal: false,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,
@@ -17898,9 +17961,8 @@ mod tests {
         // CR 401.4: kept card goes on TOP of the library; the rest go to the bottom.
         assert_eq!(destination, Some(Zone::Library));
         assert_eq!(rest_destination, Some(Zone::Library));
-        // CR 701.20a vs 701.20e: "reveal ... from among them" is a public reveal,
-        // so the Dig must be promoted to reveal:true even though the kept card
-        // routes to a fixed library position.
+        // CR 701.20a vs 701.20e: "reveal ... from among them" shows the kept card
+        // to all players even though it routes to a fixed library position.
         assert!(reveal_verb, "the 'reveal' verb must set reveal_verb");
         // The from-among filter restricts the kept card to a basic land card.
         let (expected_filter, _) = parse_target("basic land card");
@@ -19697,7 +19759,7 @@ mod tests {
             panic!("expected DigFromAmong continuation, got {result:?}");
         };
         assert_eq!(quantity, PutCount::All);
-        assert_eq!(face_down_profile, Some(FaceDownProfile::vanilla_2_2()));
+        assert_eq!(face_down_profile, Some(FaceDownProfile::plain_face_down()));
     }
 
     /// CR 701.40a + CR 708.2a + CR 110.2a: Cybership's two-sentence body —
@@ -22216,6 +22278,7 @@ mod tests {
             rest_split_top_count: None,
             rest_order: DigRestOrder::Preserve,
             reveal: false,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,

@@ -50,7 +50,7 @@ use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin,
     AttachCardinality, AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid,
     CoinFlipFilter, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
-    DamageChannel, DieResultFilter, DieResultTally, DigSource, Duration, Effect,
+    DamageChannel, DieResultFilter, DieResultTally, DigKeptVisibility, DigSource, Duration, Effect,
     EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectProperty, ObjectScope,
     ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
     SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
@@ -8242,6 +8242,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         rest_split_top_count: prev_rest_split_top_count,
         rest_order: prev_rest_order,
         reveal: prev_reveal,
+        kept_visibility: prev_kept_visibility,
         enter_with_counters: prev_enter_with_counters,
         conditional_enter_with_counters: prev_conditional_enter_with_counters,
         second_keep: prev_second_keep,
@@ -8344,6 +8345,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         rest_library_position: alt_rest_library_position,
         enter_tapped: alt_enter_tapped,
         enters_attacking: alt_enters_attacking,
+        reveal_verb: alt_reveal_verb,
         constraint: alt_constraint,
         ..
     } = alt_continuation
@@ -8435,6 +8437,16 @@ pub(crate) fn try_parse_dig_instead_alternative(
             modal: None,
         });
     }
+    // CR 701.20a + CR 701.20e: the alternative says itself whether its cards are
+    // revealed. The base branch's own answer isn't in `prev` yet when its clause is
+    // patched only afterwards.
+    let alt_kept_visibility = if !*prev_reveal
+        && super::sequence::selection_reveals_the_kept(alt_destination, alt_reveal_verb)
+    {
+        DigKeptVisibility::Revealed
+    } else {
+        *prev_kept_visibility
+    };
     let alt_effect = Effect::Dig {
         player: prev_player.clone(),
         count: prev_count.clone(),
@@ -8448,6 +8460,7 @@ pub(crate) fn try_parse_dig_instead_alternative(
         rest_split_top_count: alt_rest_split_top_count,
         rest_order: alt_effective_rest_order,
         reveal: *prev_reveal,
+        kept_visibility: alt_kept_visibility,
         enter_tapped: alt_enter_tapped,
         enters_attacking: alt_enters_attacking,
         source: DigSource::Library,

@@ -3281,7 +3281,13 @@ pub(super) fn parse_targeted_action_ast(
             || returns_condition_pool
             || count.is_some()
             || (returns_to_hand && matches!(&target, TargetFilter::ExiledBySource));
-        let origin = super::infer_origin_zone(rest_lower)
+        // CR 400.7: in "return them to their owners' graveyards" the graveyard is where
+        // the cards go, so only the object phrase can name the zone they come from.
+        let origin_text = match &dest {
+            Some(d) if d.zone == Zone::Graveyard => target_text_lower.as_str(),
+            _ => rest_lower,
+        };
+        let origin = super::infer_origin_zone(origin_text)
             .or_else(|| {
                 matches!(
                     target,
@@ -3337,6 +3343,11 @@ pub(super) fn parse_targeted_action_ast(
         // `parser::oracle::bind_linked_exile_returns` decides it there.
         let linked_exile_return =
             exiled_anaphor.and_then(|number| linked_exile_return_mark(number, &target));
+        // CR 406.6: "the exiled card" is in exile, also where the binding above can't say so.
+        let origin = origin.or_else(|| {
+            (exiled_anaphor.is_some() && matches!(&dest, Some(d) if d.zone == Zone::Graveyard))
+                .then_some(Zone::Exile)
+        });
 
         // CR 400.7: Single-object battlefield destinations use ChangeZone;
         // mass destinations use ChangeZoneAll. Only pure mass-bounce
@@ -3943,7 +3954,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
                 // sentence (Yedora's "It's a Forest land.") refines it via
                 // FaceDownProfileSpec.
                 face_down_profile: face_down
-                    .then(crate::types::ability::FaceDownProfile::vanilla_2_2),
+                    .then(crate::types::ability::FaceDownProfile::plain_face_down),
                 enters_modified_if: None,
             }
         }
@@ -5490,6 +5501,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             rest_split_top_count: None,
             rest_order: crate::types::ability::DigRestOrder::Preserve,
             reveal,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,
@@ -7044,9 +7056,21 @@ pub(super) fn parse_choose_ast(
     );
     // CR 201.4: `text` is the un-lowercased clause. It is what lets the closed
     // card-name domain (Garth One-Eye's six names) come out in printed case.
-    if let Some(choice_type) =
-        super::try_parse_named_choice_with_text(lower, Some(text), has_number_choice)
-    {
+    let choice_type = super::try_parse_named_choice_with_text(lower, Some(text), has_number_choice)
+        .or_else(|| {
+            // CR 608.2d (override): in "choose 1, 2, or 3 at random" the qualifier says who
+            // selects, not what from, so the printed set of numbers is read without it.
+            let object = super::excise_selection_qualifier(lower)?;
+            super::try_parse_named_choice(object.trim_end_matches('.').trim_end()).filter(
+                |choice| {
+                    matches!(
+                        choice,
+                        crate::types::ability::ChoiceType::NumberRange { .. }
+                    )
+                },
+            )
+        });
+    if let Some(choice_type) = choice_type {
         // CR 608.2d (override) + CR 701.9b (analogous): "choose a player at
         // random" (Strax) — the game selects the referent, not the controller.
         let selection = if nom_primitives::scan_contains(lower, "at random") {
@@ -12171,7 +12195,7 @@ pub(super) fn parse_put_ast(
                 // CR 708.2a: seed the vanilla 2/2 profile (the manifest default)
                 // so a trailing "They're 2/2 Cyberman artifact creatures." spec
                 // has a profile to refine in the back-walk patcher.
-                let profile = Some(FaceDownProfile::vanilla_2_2());
+                let profile = Some(FaceDownProfile::plain_face_down());
                 return Some(PutImperativeAst::Manifest {
                     target,
                     count,
@@ -18643,7 +18667,7 @@ pub(super) fn parse_imperative_family_ast(
         // so the combined two-sentence input ("... face down. It's a 2/2 Cyberman
         // artifact creature.") fails here and is left for the chain splitter,
         // which re-attaches the trailing body sentence as a `FaceDownProfileSpec`
-        // continuation (CR 205.1a). The seed `Some(vanilla_2_2())` profile
+        // continuation (CR 205.1a). The seed `Some(plain_face_down())` profile
         // (CR 708.2a sentence 1) is overwritten by that continuation when present.
         "turn" | "turns" if nom_primitives::scan_contains(lower, "face down") => {
             let text_trim = text.trim();
@@ -18699,7 +18723,7 @@ pub(super) fn parse_imperative_family_ast(
                         Some(ImperativeFamilyAst::TurnFaceDown {
                             target,
                             profile: Some(
-                                crate::types::ability::FaceDownProfile::vanilla_2_2(),
+                                crate::types::ability::FaceDownProfile::plain_face_down(),
                             ),
                             multi_target,
                         })

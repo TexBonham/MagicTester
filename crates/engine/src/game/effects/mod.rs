@@ -25566,6 +25566,11 @@ fn optional_instruction_is_infeasible(
             without_paying_mana_cost,
             ..
         } => {
+            // CR 608.2d: the player who would cast the card is the one it must be
+            // possible for.
+            if let Some(cast) = cast_from_zone::bind_addressed_caster(state, ability) {
+                return optional_instruction_is_infeasible(state, &cast, pending);
+            }
             // CR 608.2d: only the discarded card can make this cast possible.
             // A successful no-op from the generic dry run proves no such cast.
             if let Some(bound) = cast_from_zone::bind_discarded_cast(state, ability) {
@@ -26219,7 +26224,7 @@ impl OptionalFeasibility<'_> {
 /// CR 603.5 + CR 608.2c + CR 608.2d + CR 603.12a — THE single authority for *"does this
 /// ability open ONE up-front optional gate, and to whom, under which key?"*
 ///
-/// `None` ⇒ no up-front gate opens at all. Five disjoint reasons, in the order they are
+/// `None` ⇒ no up-front gate opens at all. Six disjoint reasons, in the order they are
 /// evaluated:
 ///
 /// 1. not `optional`;
@@ -26229,9 +26234,11 @@ impl OptionalFeasibility<'_> {
 ///    see the coupling note there);
 /// 3. one of the three `repeat_for` shapes that re-fire optionality PER ITERATION
 ///    (CR 608.2c + CR 608.2d + CR 603.12a);
-/// 4. the instance's controller already took this ability's CR 603.2h "Do this only once
+/// 4. an unless payment is still open (CR 118.12a: the payer decides before the "may" is
+///    offered; `resolve_chain_body` opens the gate once nobody has paid);
+/// 5. the instance's controller already took this ability's CR 603.2h "Do this only once
 ///    each turn" indicated action this turn (`triggers::indicated_action_already_taken`);
-/// 5. an infeasible optional (CR 608.2d: "a player can't choose an impossible option").
+/// 6. an infeasible optional (CR 608.2d: "a player can't choose an impossible option").
 ///
 /// **THE FEASIBILITY PROBE IS THE LAST CONJUNCT, AND THAT ORDERING IS A GUARANTEE, NOT AN
 /// IMPLEMENTATION ACCIDENT.** `engine::entry_publishes_pin_slots` calls this once per announced
@@ -26308,6 +26315,12 @@ pub(crate) fn upfront_optional_gate(
     // CR 608.2c + CR 608.2d + CR 603.12a: the three shapes that SUPPRESS the single up-front
     // gate and fire optionality per iteration instead.
     if optionality_is_per_iteration(state, ability) {
+        return None;
+    }
+    // CR 118.12a + CR 608.2d: "you may draw a card unless that player pays {1}" —
+    // whether the payment is made is settled first. The refused payment resolves the
+    // parked instruction without its `unless_pay`, and that resolution opens this gate.
+    if ability.unless_pay.is_some() {
         return None;
     }
     // CR 603.2h + CR 608.2d: an instance whose controller already took this ability's
@@ -36618,6 +36631,20 @@ fn resolve_chain_body(
                 return Ok(ResolutionProgress::Waiting);
             }
         }
+        // CR 118.12a + CR 608.2d: no player can be asked to pay, so the "you may"
+        // that waited for the payment is offered now.
+        if ability.optional {
+            let mut offered = ability.clone();
+            offered.unless_pay = None;
+            return resolve_chain_body(
+                state,
+                &offered,
+                events,
+                depth,
+                payment_choice,
+                predecessor_look,
+            );
+        }
     }
 
     // CR 701.39a + CR 608.2c: publish the choice before counters can
@@ -40144,6 +40171,11 @@ fn resolve_chain_body(
                                 current = sibling.sub_ability.as_ref();
                                 continue;
                             }
+                            // CR 608.2c: "If you don't put the card into your hand, you
+                            // may …" held just now, because the gated offer before it
+                            // wasn't made; the answer to its own offer mustn't be read as
+                            // that one's (Sarinth Steelseeker).
+                            strip_consumed_decline_performed_gate(&mut sibling_resolved);
                             progress = resolve_ability_chain_step(
                                 state,
                                 &sibling_resolved,
@@ -50143,6 +50175,7 @@ mod tests {
             rest_split_top_count: None,
             rest_order: DigRestOrder::Preserve,
             reveal,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source,
@@ -72945,6 +72978,7 @@ mod tests {
                     rest_split_top_count: None,
                     rest_order: DigRestOrder::Preserve,
                     reveal: false,
+                    kept_visibility: Default::default(),
                     enter_tapped: false,
                     enters_attacking: false,
                     source: DigSource::Library,
@@ -74370,6 +74404,7 @@ mod tests {
                     rest_split_top_count: Some(count_of(filter)),
                     rest_order: crate::types::ability::DigRestOrder::Preserve,
                     reveal: false,
+                    kept_visibility: Default::default(),
                     enter_tapped: false,
                     enters_attacking: false,
                     source: crate::types::ability::DigSource::Library,
@@ -83356,6 +83391,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: crate::types::ability::DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -84808,6 +84844,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: crate::types::ability::DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -91105,6 +91142,7 @@ mod parser_oracle_effect_tests {
                 rest_split_top_count: None,
                 rest_order: crate::types::ability::DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: crate::types::ability::DigSource::default(),

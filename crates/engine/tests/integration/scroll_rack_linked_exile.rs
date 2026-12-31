@@ -28,8 +28,8 @@ const GHOSTLY_FLICKER: &str = "Exile two target artifacts, creatures, and/or lan
      then return those cards to the battlefield under your control.";
 
 /// CR 113.7a + CR 607.2a: Rack's ability resolves after Ghostly Flicker
-/// returned Rack. It exiles both hand cards, draws two, and puts the two exiled
-/// cards back on top of the library.
+/// returned Rack. It exiles both hand cards, takes two cards, and puts the two
+/// exiled cards back on top of the library in the order P0 chooses.
 #[test]
 fn blinked_scroll_rack_still_returns_the_cards_it_exiled() {
     let mut scenario = GameScenario::new();
@@ -86,12 +86,6 @@ fn blinked_scroll_rack_still_returns_the_cards_it_exiled() {
         .effect_zone(&hand_cards)
         .resolve();
 
-    let state = outcome.state();
-    assert!(state.stack.is_empty(), "Rack's ability resolved");
-    assert_ne!(
-        state.objects[&rack].incarnation, incarnation_before,
-        "reach-guard: Rack came back as a new object before its ability resolved"
-    );
     for card in hand_cards {
         assert!(
             outcome.events().iter().any(|event| matches!(
@@ -102,13 +96,31 @@ fn blinked_scroll_rack_still_returns_the_cards_it_exiled() {
             "reach-guard: the ability exiled {card:?} from hand"
         );
     }
+    // CR 401.4: P0 is asked for the order, and it is the order on the library.
+    let WaitingFor::EffectZoneChoice {
+        player: P0, cards, ..
+    } = outcome.final_waiting_for()
+    else {
+        panic!("the order is asked: {:?}", outcome.final_waiting_for());
+    };
+    let mut asked = cards.clone();
+    asked.sort();
+    assert_eq!(asked, hand_cards);
+    let order = vec![hand_cards[1], hand_cards[0]];
+    runner
+        .act(GameAction::SelectCards {
+            cards: order.clone(),
+        })
+        .expect("put the exiled cards back");
+
+    let state = runner.state();
+    assert!(state.stack.is_empty(), "Rack's ability resolved");
+    assert_ne!(
+        state.objects[&rack].incarnation, incarnation_before,
+        "reach-guard: Rack came back as a new object before its ability resolved"
+    );
     let top_two: Vec<ObjectId> = state.players[0].library.iter().take(2).copied().collect();
-    for card in hand_cards {
-        assert!(
-            top_two.contains(&card),
-            "the exiled card {card:?} is back on top of the library; top = {top_two:?}"
-        );
-    }
+    assert_eq!(top_two, order);
     for card in &library[2..] {
         assert_eq!(
             state.objects[card].zone,

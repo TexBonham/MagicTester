@@ -6144,6 +6144,7 @@ fn rw_effect(
             rest_remainder: _,
             rest_order: _,
             reveal: _,
+            kept_visibility: _,
             enter_tapped: _,
             enters_attacking: _,
             source: _,

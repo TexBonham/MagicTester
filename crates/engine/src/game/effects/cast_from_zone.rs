@@ -57,6 +57,23 @@ pub(crate) fn looked_at_controller_library_cards(
         .collect()
 }
 
+/// CR 608.2d + CR 601.2a: "they may cast that card without paying its mana cost" — the
+/// player the option is addressed to casts the card, not the ability's controller (Tibalt's
+/// Trickery, Transforming Flourish). Returns the instruction bound to that player; `None`
+/// when it is addressed to the controller.
+pub(super) fn bind_addressed_caster(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<Box<ResolvedAbility>> {
+    let actor = ability.optional_player.as_ref()?;
+    let caster = crate::game::targeting::resolve_effect_player_ref(state, ability, actor)
+        .filter(|&caster| caster != ability.controller)?;
+    let mut cast = ability.clone();
+    cast.controller = caster;
+    cast.optional_player = None;
+    Some(Box::new(cast))
+}
+
 /// CR 400.7j + CR 608.2g: "the discarded card" names the public arrival
 /// of this discard. Both the offer and the cast must use that exact card.
 /// An empty binding bars fallback to another card from the chain.
@@ -942,6 +959,8 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
+    let addressed = bind_addressed_caster(state, ability);
+    let ability = addressed.as_deref().unwrap_or(ability);
     let discarded = bind_discarded_cast(state, ability);
     let ability = discarded.as_deref().unwrap_or(ability);
     let (

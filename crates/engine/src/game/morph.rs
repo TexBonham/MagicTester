@@ -477,7 +477,9 @@ pub(crate) fn is_blocked_by_cant_be_turned_face_up(state: &GameState, object_id:
 /// - a manifested creature card's mana cost (CR 701.40b).
 ///
 /// CR 701.40b: a face-down permanent that is neither (no morph/disguise cost and
-/// not a creature card) can't be turned face up this way — returns `Err`.
+/// not a creature card) can't be turned face up this way — returns `Err`. Nor can
+/// a creature card that an effect turned or put face down without manifesting it
+/// (CR 708.2a: Cybership, Yedora, Grave Gardener, Cyber Conversion).
 ///
 /// Kept separate from the commit half so the paid `GameAction::TurnFaceUp`
 /// special-action handler can charge the returned cost through
@@ -586,10 +588,13 @@ pub(crate) fn turn_face_up_prepare(
             _ => None,
         })
         .or_else(|| {
-            if back_face
-                .card_types
-                .core_types
-                .contains(&CoreType::Creature)
+            let turned_down_plainly =
+                obj.face_down_cause == Some(crate::types::ability::FaceDownCause::TurnedFaceDown);
+            if !turned_down_plainly
+                && back_face
+                    .card_types
+                    .core_types
+                    .contains(&CoreType::Creature)
                 && !matches!(back_face.mana_cost, ManaCost::NoCost)
             {
                 Some((
@@ -1319,9 +1324,18 @@ pub fn turn_face_up(
     // callers agree on legality. The derived cost is charged by the special-action
     // handler before it calls this commit half; the free callers discard it.
     turn_face_up_prepare(state, object_id, player)?;
+    restore_stored_face(state, object_id, events)
+}
 
-    // `turn_face_up_prepare` guaranteed the stored face is present; re-clone it
-    // for the commit. The immutable borrow ends before `next_timestamp` below
+/// The commit half of [`turn_face_up`], without the question whether its
+/// controller could take the special action. Only the sandbox calls it alone, to
+/// take its own turn-face-down back (CR 708.2a offers no action for that).
+pub(super) fn restore_stored_face(
+    state: &mut GameState,
+    object_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EngineError> {
+    // The immutable borrow ends before `next_timestamp` below
     // (which takes `&mut self`).
     let back_face = state
         .objects

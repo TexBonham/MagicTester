@@ -86,6 +86,7 @@ fn dig(keep: u32, count: i32, source: DigSource) -> Effect {
         rest_split_top_count: None,
         rest_order: DigRestOrder::Preserve,
         reveal: true,
+        kept_visibility: Default::default(),
         enter_tapped: false,
         enters_attacking: false,
         source,

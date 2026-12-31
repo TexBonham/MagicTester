@@ -3903,16 +3903,21 @@ impl<'a> AbilityActivation<'a> {
                         })
                         .expect("SelectCards (cost payment) must be accepted");
                 }
-                // CR 601.2d + CR 602.2b: divide the effect among the declared targets, by
-                // the same default as `SpellCast`.
-                WaitingFor::DistributeAmong { total, targets, .. } => {
-                    let distribution = default_distribution(*total, targets);
+                // CR 601.2d: a divided ability divides its amount before its costs are paid.
+                WaitingFor::DistributeAmong {
+                    total,
+                    targets,
+                    scope,
+                    ..
+                } => {
+                    let distribution = scenario_distribution(&mut None, scope, *total, targets)
+                        .expect("an activation divides among its announced targets");
                     act_collect(
                         runner,
                         GameAction::DistributeAmong { distribution },
                         &mut events,
                     )
-                    .expect("DistributeAmong must be accepted");
+                    .expect("the division must be accepted");
                 }
                 other => panic!(
                     "AbilityActivation driver does not handle WaitingFor::{} yet — extend the \

@@ -10286,6 +10286,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: crate::types::ability::DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source,

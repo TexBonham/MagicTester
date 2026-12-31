@@ -2539,6 +2539,7 @@ fn bind_those_cards_bottom_to_prior_look(
         rest_split_top_count: None,
         rest_order,
         reveal: false,
+        kept_visibility: Default::default(),
         enter_tapped: false,
         enters_attacking: false,
         source: DigSource::PriorLook,
@@ -5710,6 +5711,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             }
         }
     }
+    bind_unmoved_card_to_its_look(&mut defs);
 
     // CR 111.1 + CR 608.2c: Resolve "create [N] of those tokens [instead]"
     // anaphoric subs — the sub-ability parses as `Unimplemented` because the
@@ -6802,6 +6804,42 @@ fn instead_replaces_optional_payment_continuation(root: &AbilityDefinition) -> b
                 .as_ref()
                 .is_some_and(AbilityCondition::is_optional_effect_performed)
         })
+}
+
+/// CR 608.2c + CR 701.20e: "Look at the top card of your library. If it's a land card, you may
+/// reveal it and put it into your hand. If you don't put the card into your hand, you may put it
+/// into your graveyard." The last sentence is about the card that was looked at. When the reveal
+/// before it didn't happen there is no parent object to inherit, so the card is read from the look.
+fn bind_unmoved_card_to_its_look(defs: &mut [AbilityDefinition]) {
+    let mut after_look = false;
+    for def in defs {
+        let move_declined = matches!(
+            &def.condition,
+            Some(AbilityCondition::Not { condition }) if matches!(
+                **condition,
+                AbilityCondition::EffectOutcome {
+                    signal: EffectOutcomeSignal::OptionalEffectPerformed,
+                }
+            )
+        );
+        match &mut *def.effect {
+            Effect::Dig {
+                count: QuantityExpr::Fixed { value: 1 },
+                keep_count: Some(0),
+                reveal: false,
+                ..
+            } => after_look = true,
+            Effect::ChangeZone { target, .. } | Effect::PutAtLibraryPosition { target, .. }
+                if after_look && *target == TargetFilter::ParentTarget =>
+            {
+                if move_declined {
+                    *target = TargetFilter::LastRevealed;
+                }
+            }
+            Effect::RevealTop { .. } => {}
+            _ => after_look = false,
+        }
+    }
 }
 
 /// CR 607.2a: every site that builds a clause's own definition carries its "the exiled

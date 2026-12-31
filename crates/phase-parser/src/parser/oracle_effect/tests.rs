@@ -6960,6 +6960,7 @@ fn knight_errant_of_eos_binds_convoke_count_in_reveal_filter() {
         up_to,
         filter,
         reveal,
+        kept_visibility,
         ..
     } = def.effect.as_ref()
     else {
@@ -6971,7 +6972,10 @@ fn knight_errant_of_eos_binds_convoke_count_in_reveal_filter() {
     assert_eq!(*count, QuantityExpr::Fixed { value: 6 });
     assert_eq!(*keep_count, Some(2));
     assert!(*up_to);
-    assert!(*reveal);
+    assert_eq!(
+        (*reveal, *kept_visibility),
+        (false, crate::types::ability::DigKeptVisibility::Revealed)
+    );
     assert!(matches!(
         filter,
         TargetFilter::Typed(TypedFilter { type_filters, properties, .. })
@@ -16636,14 +16640,10 @@ fn great_work_chapter_three_lowers_to_a_grant_then_a_self_flicker() {
     assert!(!tree_has_unimplemented(execute));
 }
 
-/// CR 608.2c: The Great Work chapter I (verbatim) stays HONESTLY gapped: the
-/// "and each creature they control" continuation is a target-anchored fan-out
-/// no splitter consumes, and the `try_parse_damage` compound-connector guard
-/// declines the half-parse instead of dealing 3 to the opponent while
-/// silently sparing their creatures. Reclaimed by the same future
-/// target-plus-each fan-out as Burns.
+/// CR 608.2c: The Great Work chapter I (verbatim): 3 damage to the target
+/// opponent and 3 to each creature that player controls.
 #[test]
-fn great_work_chapter_one_fails_closed_on_creature_continuation() {
+fn great_work_chapter_one_reaches_the_target_and_their_creatures() {
     let parsed = parse_oracle_text(
         "(As this Saga enters and after your draw step, add a lore counter.)\n\
          I — This Saga deals 3 damage to target opponent and each creature they control.\n\
@@ -16663,9 +16663,25 @@ fn great_work_chapter_one_fails_closed_on_creature_continuation() {
         .execute
         .as_deref()
         .expect("chapter I trigger executes");
+    assert!(!tree_has_unimplemented(execute), "{execute:?}");
+    let three = QuantityExpr::Fixed { value: 3 };
     assert!(
-        tree_has_unimplemented(execute),
-        "chapter I's dropped continuation must fail closed, got {execute:?}"
+        matches!(&*execute.effect, Effect::DealDamage { amount, .. } if *amount == three),
+        "{execute:?}"
+    );
+    let creatures = execute.sub_ability.as_deref().expect("their creatures");
+    assert!(
+        matches!(
+            &*creatures.effect,
+            Effect::DamageAll {
+                amount,
+                target: TargetFilter::Typed(typed),
+                ..
+            } if *amount == three
+                && typed.type_filters == [TypeFilter::Creature]
+                && typed.controller == Some(ControllerRef::ParentTargetController)
+        ),
+        "{creatures:?}"
     );
 }
 
@@ -20460,8 +20476,8 @@ fn effect_put_top_onto_battlefield_face_down_lowers_to_manifest() {
     assert_eq!(*enters_under, Some(ControllerRef::You));
     assert_eq!(
         *profile,
-        Some(crate::types::ability::FaceDownProfile::vanilla_2_2()),
-        "face down → seeded vanilla 2/2 profile"
+        Some(crate::types::ability::FaceDownProfile::plain_face_down()),
+        "face down → seeded plain 2/2 profile"
     );
 
     // "your library" binds to the controller.
@@ -30877,6 +30893,7 @@ fn kaalia_zenith_seeker_reveal_list_keeps_every_listed_type() {
         keep_count,
         up_to,
         reveal,
+        kept_visibility,
         filter,
         destination,
         rest_destination,
@@ -30890,7 +30907,11 @@ fn kaalia_zenith_seeker_reveal_list_keeps_every_listed_type() {
     assert_eq!(*count, QuantityExpr::Fixed { value: 6 });
     assert_eq!(*keep_count, Some(3));
     assert!(*up_to, "\"you may reveal\" is optional");
-    assert!(*reveal, "the instruction reveals the cards publicly");
+    assert_eq!(
+        (*reveal, *kept_visibility),
+        (false, crate::types::ability::DigKeptVisibility::Revealed),
+        "the six are looked at, the taken cards are revealed"
+    );
     assert_eq!(*destination, Some(Zone::Hand));
     assert_eq!(*rest_destination, Some(Zone::Library));
     assert_eq!(*rest_order, DigRestOrder::Random);
@@ -30933,7 +30954,7 @@ fn kaalia_zenith_seeker_reveal_list_keeps_every_listed_type() {
 ///
 /// Asserts the full compound parse tree:
 /// - Top-level `Dig` with `count=5, keep_count=Some(2), up_to=true,
-///   reveal=true, filter=Or([Creature, Land]), destination=None (no
+///   reveal=false, kept_visibility=Revealed, filter=Or([Creature, Land]), destination=None (no
 ///   auto-route), rest_destination=Some(Library)`.
 /// - Sub_ability chain routes revealed cards by type through
 ///   `TargetFilter::TrackedSetFiltered`: lands enter battlefield tapped;
@@ -30950,6 +30971,7 @@ fn zimones_experiment_full_parse_tree() {
         keep_count,
         up_to,
         reveal,
+        kept_visibility,
         filter,
         destination,
         rest_destination,
@@ -30961,7 +30983,11 @@ fn zimones_experiment_full_parse_tree() {
     assert_eq!(*count, QuantityExpr::Fixed { value: 5 });
     assert_eq!(*keep_count, Some(2));
     assert!(*up_to, "up_to must be true (reveal up to two)");
-    assert!(*reveal, "reveal must be true (reveal-form continuation)");
+    assert_eq!(
+        (*reveal, *kept_visibility),
+        (false, crate::types::ability::DigKeptVisibility::Revealed),
+        "the five are looked at, the chosen cards are revealed"
+    );
     assert_eq!(
         *destination, None,
         "destination must be None (reveal-only; downstream sub_abilities route by type)"
@@ -132617,6 +132643,7 @@ fn a_look_takes_at_most_one_card_of_each_printed_kind() {
             destination,
             rest_destination,
             reveal,
+            kept_visibility,
             ..
         } = printed_look(&parsed)
         else {
@@ -132626,7 +132653,11 @@ fn a_look_takes_at_most_one_card_of_each_printed_kind() {
         assert!(*up_to, "{name}");
         assert_eq!(*destination, Some(Zone::Hand), "{name}");
         assert_eq!(*rest_destination, Some(rest), "{name}");
-        assert!(*reveal, "{name}");
+        // In the Presence of Ages reveals its cards; the others look at theirs and
+        // reveal what is taken.
+        let kept = crate::types::ability::DigKeptVisibility::Revealed;
+        assert_ne!(*reveal, *kept_visibility == kept, "{name}");
+        assert_eq!(*reveal, name == "In the Presence of Ages", "{name}");
         let Some(ChooseFromZoneConstraint::MatchEachFilter { filters, words }) = constraint else {
             panic!("{name}: {constraint:?}");
         };

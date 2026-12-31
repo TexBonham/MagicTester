@@ -2881,8 +2881,12 @@ fn taxes_keep_unless_payment() {
                     r.state().waiting_for,
                     WaitingFor::OptionalEffectChoice { .. }
                 ) {
-                    assert!(stage == 0 || !pay);
-                    generic(&r, P1);
+                    // The payer decides first; what is left then is the draw alone.
+                    assert!(stage == 1 && !pay);
+                    assert_eq!(
+                        choice(&r, P1)["question"],
+                        json!({"type":"DrawCards","player":{"type":"You"},"count":1})
+                    );
                     draws += 1;
                     decide(&mut r, true);
                 }

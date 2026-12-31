@@ -31614,6 +31614,9 @@ pub enum DigChoiceMode {
     Select,
     /// CR 401.4: Arrange the entire pile on top of the library.
     ReorderAllToLibraryTop,
+    /// CR 701.20a + CR 701.20e: Select cards of a private look to reveal and keep;
+    /// the cards that aren't chosen stay unseen by the other players.
+    RevealKept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

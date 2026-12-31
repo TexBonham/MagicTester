@@ -14,9 +14,9 @@ use crate::parser::oracle_ir::context::{ParseContext, TokenPtFollowup};
 use crate::parser::oracle_nom::error::{oracle_err, OracleResult};
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    ContinuousModification, ControllerRef, Effect, FilterProp, NamedDefenderScope, ObjectScope,
-    PtValue, QuantityExpr, QuantityRef, StaticDefinition, TargetChoiceTiming, TargetFilter,
-    ThisWayCause, TokenAttackDestination, TokenCreationMember, TypeFilter,
+    BasicLandType, ContinuousModification, ControllerRef, Effect, FilterProp, NamedDefenderScope,
+    ObjectScope, PtValue, QuantityExpr, QuantityRef, StaticDefinition, TargetChoiceTiming,
+    TargetFilter, ThisWayCause, TokenAttackDestination, TokenCreationMember, TypeFilter,
 };
 use crate::types::ability_visit::{
     nested_definitions_name_granter, own_fields_name_granter, token_static_creator_grant,
@@ -1097,6 +1097,8 @@ fn parse_token_description_with_context(
     // then set the colors.
     let saved_all_colors_where_x_expr = extract_token_where_x_expression(&suffix);
     let (suffix, is_all_colors) = strip_token_all_colors_suffix(&suffix);
+    let (suffix, is_every_basic_land_type) =
+        strip_token_relative_suffix(suffix, token_every_basic_land_type_clause);
     // CR 111.3: the spell or ability that creates the token defines its
     // characteristics, so "Beast creature token that's red, green, and white"
     // names the token's colours in a relative-pronoun clause rather than in the
@@ -1117,7 +1119,12 @@ fn parse_token_description_with_context(
         rewrite_quantity_expr_rounding(&mut count, rounding);
     }
     let mut keywords = parse_token_keyword_clause(suffix);
-    let (mut name, types) = parse_token_identity(descriptor, ctx.card_name.as_deref())?;
+    let (mut name, mut types) = parse_token_identity(descriptor, ctx.card_name.as_deref())?;
+    if is_every_basic_land_type {
+        for land_type in BasicLandType::all() {
+            push_unique_string(&mut types, land_type.as_subtype_str());
+        }
+    }
 
     // CR 111.4 + CR 111.1: When the token is a registry-defined named token
     // (descriptor is a bare catalog name such as "Vibranium" / "Mutavault" with
@@ -1442,8 +1449,19 @@ fn strip_token_supertypes<'a>(mut text: &'a str, supertypes: &mut Vec<Supertype>
 /// by the all-colors strip and the token-name terminator, so a late name
 /// ("named Reliquary Dragon that's all colors") ends before the clause.
 fn token_all_colors_clause(i: &str) -> OracleResult<'_, ()> {
+    token_relative_clause(" all colors", i)
+}
+
+/// CR 305.6 + CR 111.3: "that is every basic land type" gives a land token the five
+/// basic land types ("land token named Everywhere").
+fn token_every_basic_land_type_clause(i: &str) -> OracleResult<'_, ()> {
+    token_relative_clause(" every basic land type", i)
+}
+
+/// "that's/that is/that are<predicate>" at the end of a token description.
+fn token_relative_clause<'a>(predicate: &'static str, i: &'a str) -> OracleResult<'a, ()> {
     let (i, _) = alt((tag("that's"), tag("that is"), tag("thats"), tag("that are"))).parse(i)?;
-    let (i, _) = value((), tag(" all colors")).parse(i)?;
+    let (i, _) = tag(predicate).parse(i)?;
     let (i, _) = alt((value((), nom::combinator::eof), value((), tag(", where ")))).parse(i)?;
     Ok((i, ()))
 }
@@ -1462,8 +1480,17 @@ fn token_all_colors_clause(i: &str) -> OracleResult<'_, ()> {
 /// Building block for the whole class of "create <token> ... that's all colors"
 /// effects, not just Mechtitan Core.
 fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
+    strip_token_relative_suffix(text, token_all_colors_clause)
+}
+
+/// Strip a trailing relative clause of a token description, wherever it begins.
+/// Returns the text before it and whether it was there.
+fn strip_token_relative_suffix(
+    text: &str,
+    clause: fn(&str) -> OracleResult<'_, ()>,
+) -> (&str, bool) {
     let lower = text.to_lowercase();
-    if token_all_colors_clause(&lower).is_ok() {
+    if clause(&lower).is_ok() {
         return ("", true);
     }
 
@@ -1473,7 +1500,7 @@ fn strip_token_all_colors_suffix(text: &str) -> (&str, bool) {
         }
         let candidate = &text[pos + ch.len_utf8()..];
         let candidate_lower = candidate.to_lowercase();
-        if token_all_colors_clause(&candidate_lower).is_ok() {
+        if clause(&candidate_lower).is_ok() {
             return (text[..pos].trim_end(), true);
         }
     }
@@ -1669,6 +1696,7 @@ fn parse_token_name_terminator(input: &str) -> OracleResult<'_, ()> {
         // CR 111.4 + CR 105.2: "named Reliquary Dragon that's all colors" —
         // the color clause closes the descriptor, not the name.
         value((), preceded(tag(" "), token_all_colors_clause)),
+        value((), preceded(tag(" "), token_every_basic_land_type_clause)),
         value((), tag(".")),
         value((), eof),
     ))

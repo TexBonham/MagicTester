@@ -155,7 +155,7 @@ pub(super) fn parse_search_library_details(
     // CR 107.1c + CR 701.23d: up_to=true ⇒ searcher picks 0..=count (vs. exactly count).
     // "any number of" uses i32::MAX as an unbounded ceiling — the resolver floors it
     // against matching.len(), so the effective ceiling is always the legal-option set.
-    let (count, count_end_in_for, up_to) =
+    let (mut count, count_end_in_for, mut up_to) =
         match (any_number_tail, up_to_match, for_match, for_that_many_match) {
             (Some(off), _, _, _) => (QuantityExpr::Fixed { value: i32::MAX }, Some(off), true),
             (None, Some((expr, off)), _, _) => (expr, Some(off), true),
@@ -208,13 +208,32 @@ pub(super) fn parse_search_library_details(
     // and "don't share ..." (and a reference-less "that share a <quality>"
     // marker) are printed-text restrictions on the chosen set, not filters on
     // individual library cards.
-    let selection_constraint = if let Some(constraint) = scan_total_mana_value_constraint(lower) {
+    let mut selection_constraint = if let Some(constraint) = scan_total_mana_value_constraint(lower)
+    {
         constraint
     } else if let Some(constraint) = scan_distinct_qualities_constraint(lower) {
         constraint
     } else {
         lift_group_shared_qualities(&mut filter)
     };
+
+    // CR 608.2d + CR 701.23a: "for an Aura card and/or an Equipment card" is one
+    // optional pick per description, not one card that fits either of them.
+    if count_end_in_for.is_none() && selection_constraint == SearchSelectionConstraint::None {
+        if let Some(slots) = strip_after(lower, "for a ")
+            .or_else(|| strip_after(lower, "for an "))
+            .and_then(|after_for| parse_and_or_search_slots(after_for, ctx))
+        {
+            count = QuantityExpr::Fixed {
+                value: slots.len() as i32,
+            };
+            up_to = true;
+            filter = TargetFilter::Or {
+                filters: slots.clone(),
+            };
+            selection_constraint = SearchSelectionConstraint::MatchEachFilter { filters: slots };
+        }
+    }
 
     // CR 701.23a + CR 608.2c: Detect cultivate-class split destinations ("put
     // one onto the battlefield tapped and the other into your hand"). Only the
@@ -560,6 +579,19 @@ fn parse_search_filter_with_extras(
         .map(|segment| parse_search_filter(segment, ctx))
         .collect();
     (primary, extras)
+}
+
+/// The descriptions of "a(n) X card and/or a(n) Y card", one filter each. `None` when the
+/// text isn't such a list or one of its descriptions can't be read.
+fn parse_and_or_search_slots(tail: &str, ctx: &mut ParseContext) -> Option<Vec<TargetFilter>> {
+    let slots: Vec<TargetFilter> = split_and_or_card_slots(search_filter_region(tail))?
+        .into_iter()
+        .map(|slot| parse_search_filter(slot, ctx))
+        .collect();
+    slots
+        .iter()
+        .all(search_filter_has_meaningful_content)
+        .then_some(slots)
 }
 
 fn parse_each_basic_land_type_search_filters(

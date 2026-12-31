@@ -346,6 +346,7 @@ pub fn handle_activate_loyalty_with_payment_mode(
 
     // CR 602.2b + CR 601.2c: Targets are announced before costs are paid.
     // If this ability requires targets, prompt for selection first.
+    // CR 601.2d: a divided effect offers no more targets than it can give a share to.
     let target_slots = build_target_slots_with_distribution_cap(
         state,
         &resolved,
@@ -417,8 +418,8 @@ pub fn handle_activate_loyalty_with_payment_mode(
             payment_mode,
         );
         pending.target_constraints = target_constraints;
-        // CR 601.2d: damage "divided as you choose" is divided after the targets are
-        // chosen, as on the route of every other activated ability.
+        // CR 601.2d + CR 602.2b: damage or counters divided among the targets are
+        // divided once those are chosen, before the loyalty cost is paid.
         pending.distribute = ability_def.distribute.clone();
         // CR 606.4: Loyalty cost is paid after targets are chosen.
         // Stored here so handle_select_targets can call pay_ability_cost and

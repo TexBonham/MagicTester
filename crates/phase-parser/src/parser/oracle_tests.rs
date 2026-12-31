@@ -33173,8 +33173,8 @@ fn definite_exile_copy_preserves_independent_operands_and_copy_modifiers() {
 
 #[test]
 fn linked_exile_return_with_an_entry_rider_preserves_the_unsupported_marker() {
-    let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
-    let parsed = parse(text, "Realm Razer", &[], &["Creature"], &[]);
+    let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield transformed under their owners' control.";
+    let parsed = parse(text, "Synthetic Razer", &[], &["Creature"], &[]);
     let ltb = parsed
         .triggers
         .iter()
@@ -37363,36 +37363,59 @@ fn parsed_effect_collectors_include_trigger_execution_trees() {
 /// Grinning Totem the targeted OPPONENT, not the exiled card) while the card
 /// would otherwise report as fully supported.
 ///
-/// Three cards share the shape, so this is a class guard, not a card special
-/// case. Reverting the pass drops every key here and silently re-promotes all
-/// three to "supported".
+/// A sweep that is all the delayed ability does, after an exile on the same chain, is
+/// bound to the exiled cards. Bank Job's Treasure hangs on the dropped "if that card is
+/// still exiled", so it stays a gap.
 #[test]
-fn unbound_delayed_graveyard_sweep_stays_honestly_unimplemented() {
-    let cases = [
-        (
-            "Grinning Totem",
-            "{2}, {T}, Sacrifice this artifact: Search target opponent's library for a card and exile it. Then that player shuffles. Until the beginning of your next upkeep, you may play that card. At the beginning of your next upkeep, if you haven't played it, put it into its owner's graveyard.",
-        ),
-        (
-            "Bank Job",
-            "At the beginning of your upkeep, exile the bottom creature card of your library. You may cast that card this turn. At the beginning of the next end step, if that card is still exiled, put it into your graveyard and create a Treasure token.",
-        ),
-        (
-            "Glimpse the Impossible",
-            "Exile the top three cards of your library. You may play those cards this turn. At the beginning of the next end step, if any of those cards remain exiled, put them into your graveyard, then create a 0/1 colorless Eldrazi Spawn creature token for each card put into your graveyard this way.",
-        ),
-    ];
-    for (name, text) in cases {
-        let parsed = parse_oracle_text(text, name, &[], &[], &[]);
-        assert!(
-            unimplemented_keys(&parsed)
-                .iter()
-                .any(|k| k == "delayed_unplayed_exile_sweep"),
-            "{name} must keep an honest `delayed_unplayed_exile_sweep` marker; \
-             keys={:?}",
-            unimplemented_keys(&parsed),
-        );
-    }
+fn delayed_graveyard_sweep_is_bound_to_the_exile_or_stays_unimplemented() {
+    let has_gap = |parsed: &ParsedAbilities| {
+        unimplemented_keys(parsed)
+            .iter()
+            .any(|key| key == "delayed_unplayed_exile_sweep")
+    };
+    let bank_job = parse_oracle_text(
+        "At the beginning of your upkeep, exile the bottom creature card of your library. You may cast that card this turn. At the beginning of the next end step, if that card is still exiled, put it into your graveyard and create a Treasure token.",
+        "Bank Job",
+        &[],
+        &[],
+        &[],
+    );
+    assert!(has_gap(&bank_job), "{:?}", unimplemented_keys(&bank_job));
+
+    let totem = parse_oracle_text(
+        "{2}, {T}, Sacrifice this artifact: Search target opponent's library for a card and exile it. Then that player shuffles. Until the beginning of your next upkeep, you may play that card. At the beginning of your next upkeep, if you haven't played it, put it into its owner's graveyard.",
+        "Grinning Totem",
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(unimplemented_keys(&totem), Vec::<String>::new());
+    assert!(collect_all_effects(&totem).iter().any(|effect| matches!(
+        effect,
+        Effect::CreateDelayedTrigger {
+            effect,
+            uses_tracked_set: true,
+            ..
+        } if matches!(
+            &*effect.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Exile),
+                destination: Zone::Graveyard,
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
+    )));
+
+    // The sweep is read, the tokens it pays for aren't: that gap has its own diagnostic.
+    let glimpse = parse_oracle_text(
+        "Exile the top three cards of your library. You may play those cards this turn. At the beginning of the next end step, if any of those cards remain exiled, put them into your graveyard, then create a 0/1 colorless Eldrazi Spawn creature token for each card put into your graveyard this way.",
+        "Glimpse the Impossible",
+        &[],
+        &[],
+        &[],
+    );
+    assert!(!glimpse.parse_warnings.is_empty());
 }
 
 /// Carrier-coverage fixture for `demote_unenforceable_replacement_lifetimes`.
@@ -43593,6 +43616,7 @@ fn break_out_that_card_mana_value_gate() {
         up_to,
         filter,
         reveal,
+        kept_visibility,
         ..
     } = root.effect.as_ref()
     else {
@@ -43605,7 +43629,10 @@ fn break_out_that_card_mana_value_gate() {
         matches!(filter, TargetFilter::Typed(t) if t.type_filters == vec![TypeFilter::Creature]),
         "dig must keep a creature card, got {filter:?}"
     );
-    assert!(*reveal);
+    assert_eq!(
+        (*reveal, *kept_visibility),
+        (false, crate::types::ability::DigKeptVisibility::Revealed)
+    );
     // The gated put: optional, forwarding its result to the haste tail.
     let put = root.sub_ability.as_deref().expect("battlefield put sub");
     assert!(
