@@ -43648,6 +43648,31 @@ fn add_target_filter_properties(
     }
 }
 
+/// Binds an "it" that nothing bound yet, in "that shares a card type with it", to `referent`.
+fn bind_shared_quality_pronoun(filter: &mut TargetFilter, referent: &TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            for prop in &mut typed.properties {
+                if let FilterProp::SharesQuality {
+                    reference: Some(reference),
+                    ..
+                } = prop
+                {
+                    if **reference == TargetFilter::ParentTarget {
+                        **reference = referent.clone();
+                    }
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                bind_shared_quality_pronoun(filter, referent);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn apply_cast_target_suffixes(filter: &mut TargetFilter, rest: &str) {
     type E<'a> = OracleError<'a>;
 
@@ -45638,6 +45663,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);
+        // CR 608.2k: "Whenever you cast your first instant or sorcery spell each turn, you may cast
+        // a spell … that shares a card type with it" (Baral and Kari Zev): the filter is read
+        // without the trigger, whose spell "it" is.
+        if ctx.object_pronoun_ref == Some(TargetFilter::TriggeringSource) {
+            bind_shared_quality_pronoun(&mut filter, &TargetFilter::TriggeringSource);
+        }
         // CR 400.3 + CR 115.1: "cast … from that player's graveyard" casts from
         // the graveyard of the player "that player" names, and a graveyard
         // holds only its owner's cards. `scan_zone_phrase` reads the possessive
@@ -62280,6 +62311,7 @@ fn parse_effect_chain_ir_body(
             // as `trigger_zone_change`.
             trigger_condition_objects: ctx.trigger_condition_objects,
             life_gain_player: ctx.life_gain_player.clone(),
+            excess_damage: ctx.excess_damage.clone(),
             departure_subject_noun: ctx.departure_subject_noun,
             prior_trigger_body_object_target: ctx.prior_trigger_body_object_target,
             // CR 701.38a + CR 608.2c: a caller-bound count belongs to the first
@@ -62311,7 +62343,6 @@ fn parse_effect_chain_ir_body(
             chain_parent_target_owner_recipient_scope = None;
         }
         let leading_subject_application = subject::parse_leading_subject_application(&text, ctx);
-            excess_damage: ctx.excess_damage.clone(),
         let leading_optional_player_actor = leading_subject_application
             .as_ref()
             .and_then(optional_player_actor_from_subject);
