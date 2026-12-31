@@ -295,6 +295,11 @@ impl Recorder {
             | GameAction::SaddleMount { creature_ids, .. } => {
                 self.list(creature_ids, |id| self.object(state, *id))
             }
+            GameAction::ActivateStation {
+                creature_id: Some(id),
+                ..
+            } => self.object(state, *id),
+            GameAction::OrderTriggers { order } => format!("{order:?}"),
             GameAction::DeclareAttackers { attacks, .. } => {
                 self.list(attacks, |(attacker, _)| self.object(state, *attacker))
             }
