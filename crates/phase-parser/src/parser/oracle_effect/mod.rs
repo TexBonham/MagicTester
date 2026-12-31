@@ -14716,6 +14716,10 @@ fn parse_effect_clause_inner_with_damage_context(
         });
     }
 
+    if let Some(clause) = try_parse_targeted_players_emblem(text) {
+        return clause;
+    }
+
     let lower = text.to_ascii_lowercase();
     // CR 601.2c + CR 702.33d + CR 115.3: "choose T, then choose another T for
     // each time ~ was kicked" declares one plus the kick count distinct targets.
@@ -42436,7 +42440,42 @@ fn try_parse_emblem_creation(lower: &str, original: &str) -> Option<Effect> {
         )
         .parse(i)
     })?;
+    parse_emblem_abilities(rest, original)
+}
 
+/// CR 114.2 + CR 601.2c: "Target opponent gets an emblem with "Whenever a player draws a card, you
+/// lose 2 life."" (Ob Nixilis Reignited): the ability targets the player, and the emblem comes into
+/// that player's command zone. It is theirs, so its "you" is that player.
+fn try_parse_targeted_players_emblem(original: &str) -> Option<ParsedEffectClause> {
+    let lower = original.to_lowercase();
+    let (target, rest) = nom_on_lower(original, &lower, |i| {
+        delimited(
+            tag("target "),
+            alt((
+                value(TargetFilter::Player, tag("player")),
+                value(
+                    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                    tag("opponent"),
+                ),
+            )),
+            tag(" gets an emblem with "),
+        )
+        .parse(i)
+    })?;
+    let emblem = parse_emblem_abilities(rest, original)?;
+    if matches!(emblem, Effect::Unimplemented { .. }) {
+        return Some(parsed_clause(emblem));
+    }
+    let mut theirs = AbilityDefinition::new(AbilityKind::Spell, emblem);
+    theirs.player_scope = Some(PlayerFilter::TargetPlayer);
+    let mut clause = parsed_clause(Effect::TargetOnly { target });
+    clause.sub_ability = Some(Box::new(theirs));
+    Some(clause)
+}
+
+/// CR 114.1: the quoted abilities behind "an emblem with ". `original` is the whole clause, for
+/// the gap an unread ability leaves.
+fn parse_emblem_abilities(rest: &str, original: &str) -> Option<Effect> {
     let clauses: Vec<&str> = if let Ok((_, extracted)) = parse_emblem_quoted_clauses(rest.trim()) {
         extracted
     } else {
