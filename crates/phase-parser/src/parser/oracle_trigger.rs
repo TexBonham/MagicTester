@@ -142,9 +142,8 @@ use std::str::FromStr;
 /// Returns true if `filter` references the trigger source itself — directly
 /// (`TargetFilter::SelfRef`) or transitively inside an `Or`/`And`/`Not`
 /// composition (e.g. "this creature or another creature", "a creature other
-/// than ~"). Used to decide whether a trigger needs its `trigger_zones`
-/// extended to non-battlefield zones so that LTB / similar triggers can fire
-/// after the source object has moved.
+/// than ~"). Whether a trigger watches nothing but its source, and so works from
+/// the zone the source moved to, is [`filter_requires_self`].
 fn filter_references_self(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::SelfRef => true,
@@ -20243,7 +20242,7 @@ fn try_parse_event(
             // a creature you control leaves the battlefield") live on a permanent that
             // is still on the battlefield, so `trigger_zones` stays empty (battlefield
             // default).
-            if filter_references_self(subject) {
+            if filter_requires_self(subject) {
                 def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
             }
             return Some((TriggerMode::LeavesBattlefield, def));
@@ -20272,7 +20271,7 @@ fn try_parse_event(
             // after its source has left, so the ability must stay live in the
             // zones the source can reach. Non-self triggers (e.g. Murktide) live
             // on a battlefield permanent and keep the battlefield default.
-            if filter_references_self(subject) {
+            if filter_requires_self(subject) {
                 def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
             }
             def.zone_change_clauses = vec![clause];
@@ -20407,7 +20406,7 @@ fn try_parse_event(
         // and is collected by the CR 603.10a leaves-the-battlefield look-back
         // scan; the extra zones are inert for it because `match_exiled` checks
         // the origin. Mirrors `try_parse_put_into_exile_from`.
-        if filter_references_self(subject) {
+        if filter_requires_self(subject) {
             def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
         }
         return Some((TriggerMode::Exiled, def));
@@ -21441,7 +21440,7 @@ fn try_parse_event(
                 def.mode = TriggerMode::Unattach;
                 def.valid_card = Some(subject.clone());
                 def.valid_target = host_filter;
-                if filter_references_self(subject) {
+                if filter_requires_self(subject) {
                     def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
                 }
             }
@@ -24081,7 +24080,7 @@ fn try_parse_one_or_more_leave_graveyard(lower: &str) -> Option<(TriggerMode, Tr
         // trigger keeps make_base()'s battlefield-only default. CR 113.6k + CR 603.10a:
         // when the source card is itself the object leaving its own graveyard, the trigger
         // condition cannot trigger from the battlefield and needs graveyard/exile zones.
-        if filter_references_self(&scoped) {
+        if filter_requires_self(&scoped) {
             def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
         }
         def.valid_card = Some(scoped);
@@ -29009,7 +29008,7 @@ fn try_parse_put_into_hand_from(
     // The trigger source is in graveyard (or library) at resolution time, so the
     // ability must be able to fire from beyond the battlefield. Matches the
     // self-referential LTB pattern above.
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
     Some((TriggerMode::ChangesZone, def))
@@ -29049,7 +29048,7 @@ fn try_parse_returned_to_hand(
     def.valid_card = Some(valid_card);
     // Self-referential bounce triggers (e.g. "when ~ is returned to your hand")
     // must fire from hand because the source has already moved.
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Hand];
     }
     Some((TriggerMode::ChangesZone, def))
@@ -29141,7 +29140,7 @@ fn try_parse_put_into_exile_from(
     if let Some(clauses) = split_subject_zone_change_clauses(subject, Zone::Exile, printed_origin) {
         def.zone_change_clauses = clauses;
     }
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
     Some((TriggerMode::ChangesZone, def))

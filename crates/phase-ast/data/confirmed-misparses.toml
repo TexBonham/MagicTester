@@ -1456,7 +1456,6 @@ face = [
   { key = "spirit flare", class = "target_wrong", clauses = ["If you do, it deals damage equal to its power to target attacking or blocking creature an opponent controls."] },
   { key = "spirit of resilience", class = "target_wrong", clauses = ["then you may have this creature become a copy of an artifact or creature card from among those cards until end of turn."] },
   { key = "spirited simulacrum", class = "wrong_object", clauses = ["When this creature enters, seek a land card and put it onto the battlefield tapped."] },
-  { key = "splinter, the mentor", class = "trigger_wrong", clauses = ["Whenever Splinter or another nontoken creature you control leaves the battlefield, create a Mutagen token."] },
   { key = "splintering wind", class = "trigger_wrong", clauses = ["It has flying and \"Cumulative upkeep {G}.\"", "When it leaves the battlefield, it deals 1 damage to you and each creature you control."] },
   { key = "spock, always your friend", class = "wrong_zone", clauses = ["Put the rest on the bottom of your library in any order."] },
   { key = "spore cloud", class = "wrong_object", clauses = ["Prevent all combat damage that would be dealt this turn.", "Each attacking creature and each blocking creature doesn't untap during its controller's next untap step."] },
