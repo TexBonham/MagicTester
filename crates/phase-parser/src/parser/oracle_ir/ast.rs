@@ -481,6 +481,7 @@ pub(crate) enum RevealChoiceBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum ContinuationAst {
     SearchDestination {
         destination: Zone,
