@@ -24777,34 +24777,10 @@ fn parsed_for_each_quantity_effect(
     reference_target: Option<TargetFilter>,
 ) -> ParsedEffectClause {
     if let Some(target) = reference_target {
+        // CR 115.1: a draw needs no head that declares the player ("draw a card for each tapped
+        // creature target opponent controls"): the count's own filter asks for them, and a second
+        // declaration would target them twice.
         bind_search_library_for_each_antecedent(&mut effect, &target, "");
-        if matches!(
-            effect,
-            Effect::Draw {
-                target: TargetFilter::Controller,
-                ..
-            }
-        ) {
-            let mut sub_ability = AbilityDefinition::new(AbilityKind::Spell, effect);
-            sub_ability.duration = duration;
-            return ParsedEffectClause {
-                history: Vec::new(),
-                damage_source_subject: None,
-                head_text: None,
-                optional_targeting: false,
-                unlowered_guard: None,
-                linked_exile_return: None,
-                effect: Effect::TargetOnly { target },
-                duration: None,
-                sub_ability: Some(Box::new(sub_ability)),
-                distribute: None,
-                multi_target: None,
-                condition: None,
-                optional: false,
-                unless_pay: None,
-                entry_onset: ContinuousEffectOnset::WhenFollowed,
-            };
-        }
     }
 
     ParsedEffectClause {

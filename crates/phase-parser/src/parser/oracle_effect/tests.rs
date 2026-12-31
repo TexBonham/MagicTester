@@ -58893,21 +58893,9 @@ fn effect_draw_for_each_tapped_creature_target_opponent_controls() {
         "Draw a card for each tapped creature target opponent controls.",
         AbilityKind::Spell,
     );
-    let Effect::TargetOnly {
-        target: TargetFilter::Typed(target),
-    } = &*def.effect
-    else {
-        panic!(
-            "Expected TargetOnly target opponent wrapper, got {:?}",
-            def.effect
-        );
-    };
-    assert_eq!(target.controller, Some(ControllerRef::Opponent));
-    assert!(target.type_filters.is_empty());
-
-    let draw = def.sub_ability.as_ref().expect("expected draw sub ability");
-    let Effect::Draw { count, target } = &*draw.effect else {
-        panic!("Expected Draw sub ability, got {:?}", draw.effect);
+    // The count declares its player itself; a head that declares them too would target them twice.
+    let Effect::Draw { count, target } = &*def.effect else {
+        panic!("Expected Draw, got {:?}", def.effect);
     };
     assert_eq!(*target, TargetFilter::Controller);
     match count {
