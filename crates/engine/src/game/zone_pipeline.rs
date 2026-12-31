@@ -10764,6 +10764,7 @@ impl IndividuallyNamedCards {
                 .keys()
                 .map(|key| match key {
                     AbilityResolutionKey::Activated(usage) => usage.source,
+                    AbilityResolutionKey::Triggered(reference) => reference.source.object_id,
                     AbilityResolutionKey::Indexed { source, .. } => *source,
                 }),
         );

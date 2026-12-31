@@ -1623,19 +1623,8 @@ fn sacrificed_omnath_locus_of_creation_reads_its_landfall_ordinal() {
                 "reach-guard: the first landfall gained 4"
             );
         }
-        let ledger: Vec<(usize, u32)> = runner
-            .state()
-            .ability_resolutions_this_turn
-            .iter()
-            .filter_map(|(key, count)| match key {
-                engine::types::game_state::AbilityResolutionKey::Indexed {
-                    source,
-                    ability_index,
-                } => (*source == omnath).then_some((*ability_index, *count)),
-                engine::types::game_state::AbilityResolutionKey::Activated(_) => None,
-            })
-            .collect();
-        let expected_ledger = if landfalls == 1 { vec![(1, 1)] } else { vec![] };
+        let ledger = crate::support::triggered_resolutions(runner.state(), omnath);
+        let expected_ledger = if landfalls == 1 { vec![1] } else { vec![] };
         assert_eq!(ledger, expected_ledger, "reach-guard: the landfall ledger");
         assert_ashaya_made_it_a_forest_land(&runner, omnath);
 

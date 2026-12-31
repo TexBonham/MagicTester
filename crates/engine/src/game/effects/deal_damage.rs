@@ -7095,6 +7095,7 @@ fn keep_chain_identity(
     node.context = ability.context.clone();
     node.ability_index = ability.ability_index;
     node.inherit_announced_usage_key(ability.announced_usage_key.as_deref());
+    node.trigger_definition_ref = crate::game::restrictions::triggered_resolution_ref(ability);
     // CR 608.2f + CR 700.1: a remaining portion of a simultaneous batch keeps the guards
     // the batch read; nothing else is such a portion (`apply_parent_chain_context`).
     node.context.settled_damage_guards = replacement::settled_damage_guards(state).into();

@@ -3442,6 +3442,7 @@ impl AdvanceOperands for ResolvedTurnTally {
         match self {
             Self::AbilityResolved { key } => match key {
                 AbilityResolutionKey::Activated(key) => key.operands(f),
+                AbilityResolutionKey::Triggered(reference) => reference.operands(f),
                 AbilityResolutionKey::Indexed {
                     source,
                     ability_index: _,
