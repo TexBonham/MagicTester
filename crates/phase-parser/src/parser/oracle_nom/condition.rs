@@ -524,6 +524,10 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
         // greatest toughness" are player-control predicates over an implicit
         // creature aggregate population.
         parse_you_control_superlative_object_condition,
+        // CR 102.1: "that player controls more lands than each other player"
+        // (Rivalry). Before the presence and "you have" arms, which would read a
+        // prefix of it.
+        parse_strict_lead_over_each_other_player,
         // CR 208.1 + CR 603.4 + CR 603.10a: "it had power greater than ~'s power"
         // — triggering object's LKI stat vs the source's stat (Drizzt Do'Urden).
         // Placed before `parse_source_state_conditions` so the "it had <stat>"
@@ -4373,6 +4377,92 @@ fn parse_unique_property_lead_tail(input: &str) -> OracleResult<'_, StaticCondit
             comparator: Comparator::EQ,
             rhs: QuantityExpr::Fixed { value: 1 },
         },
+    ))
+}
+
+/// CR 102.1: "<that player | you> <has more cards in hand | controls more lands> than each other
+/// player" (Battle Angels of Tyr, Greener Pastures, Peer Pressure): the named player alone has the
+/// most, a tie is not enough. The existential "a player has more …" is
+/// [`parse_unique_property_lead_tail`].
+fn parse_strict_lead_over_each_other_player(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (player, controller)) = alt((
+        value(
+            (PlayerScope::ScopedPlayer, ControllerRef::ScopedPlayer),
+            tag("that player "),
+        ),
+        value((PlayerScope::Controller, ControllerRef::You), tag("you ")),
+    ))
+    .parse(input)?;
+    alt((
+        |i| parse_property_lead_over_each_other_player(i, &player),
+        |i| parse_control_lead_over_each_other_player(i, &controller),
+    ))
+    .parse(rest)
+}
+
+/// "has more `<property>` than each other player": the player's own value against the highest of
+/// the others.
+fn parse_property_lead_over_each_other_player<'a>(
+    input: &'a str,
+    player: &PlayerScope,
+) -> OracleResult<'a, StaticCondition> {
+    let (rest, property) = delimited(
+        (alt((tag("has "), tag("have "))), tag("more ")),
+        nom_quantity::parse_player_property_keyword,
+        tag(" than each other player"),
+    )
+    .parse(input)?;
+    let others = PlayerScope::AllPlayers {
+        aggregate: AggregateFunction::Max,
+        exclude: Some(Box::new(player.clone())),
+    };
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: nom_quantity::player_property_quantity(property, player.clone()),
+            },
+            comparator: Comparator::GT,
+            rhs: QuantityExpr::Ref {
+                qty: nom_quantity::player_property_quantity(property, others),
+            },
+        },
+    ))
+}
+
+/// "controls more `<type>` than each other player": the player is the only one who controls at
+/// least as many as they do.
+fn parse_control_lead_over_each_other_player<'a>(
+    input: &'a str,
+    controller: &ControllerRef,
+) -> OracleResult<'a, StaticCondition> {
+    let (rest, type_text) = delimited(
+        (alt((tag("controls "), tag("control "))), tag("more ")),
+        take_until(" than each other player"),
+        tag(" than each other player"),
+    )
+    .parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(type_text.trim());
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any | TargetFilter::None) {
+        return Err(oracle_err(type_text));
+    }
+    let own_count = QuantityRef::ObjectCount {
+        filter: inject_controller(filter.clone(), controller.clone()),
+    };
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCount {
+                filter: PlayerFilter::ControlsCount {
+                    relation: PlayerRelation::All,
+                    filter,
+                    comparator: Comparator::GE,
+                    count: Box::new(QuantityExpr::Ref { qty: own_count }),
+                },
+            },
+            Comparator::EQ,
+            1,
+        ),
     ))
 }
 

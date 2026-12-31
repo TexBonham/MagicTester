@@ -423,6 +423,7 @@ mod commander_draft_filler;
 mod commander_team_formats;
 mod commanders_plate_protection;
 mod companion_special_action;
+mod compared_with_each_other_player;
 mod composite_cost_shared_resources;
 mod compound_ward_cost_pays_every_part;
 mod conceded_halo_combat_ordering_reproposal;
