@@ -10484,6 +10484,7 @@ fn scan_casting_restriction(restriction: &CastingRestriction, mode: ScanMode) ->
                 scan_parsed_condition(condition, mode)
             })
         }
+        CastingRestriction::MaximumX { maximum } => scan_quantity_expr(maximum, mode),
         // Timing windows, mana-color allowances, zone pools and the announced-X
         // floor are leaf selectors.
         CastingRestriction::AsSorcery

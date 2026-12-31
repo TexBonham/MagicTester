@@ -18,7 +18,7 @@ use super::oracle_modal::{
 use super::oracle_nom::condition::parse_you_cast_another_spell_filter_this_turn;
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::target::CostChannel;
-use super::oracle_quantity::parse_toughness_cap;
+use super::oracle_quantity::{parse_toughness_cap, parse_whole_quantity};
 use super::oracle_saga::is_saga_chapter;
 use super::oracle_util::{parse_mana_symbols, parse_ordinal, TextPair};
 use crate::parser::oracle_condition::parse_restriction_condition;
@@ -896,6 +896,21 @@ pub(crate) fn is_cast_this_spell_only_line(text: &str) -> bool {
     cast_this_spell_only_tail(text.trim().trim_end_matches('.')).is_some()
 }
 
+/// CR 601.2b + CR 107.3a: "X can't be greater than <quantity>" on a line of its own
+/// bounds the X the caster announces for the spell (Open the Way, Winter's Chill). The
+/// quantity has to be read to the end of the line.
+fn parse_x_ceiling(input: &str) -> OracleResult<'_, QuantityExpr> {
+    preceded(
+        (
+            tag("x "),
+            alt((tag("can't"), tag("can\u{2019}t"), tag("cannot"))),
+            tag(" be greater than "),
+        ),
+        parse_whole_quantity,
+    )
+    .parse(input)
+}
+
 /// CR 601.3: Parse "Cast this spell only [condition]" into typed restrictions.
 /// Handles ability word prefixes (e.g., "Tragic Backstory — Cast this spell only if...").
 pub fn parse_casting_restriction_line(text: &str) -> Option<Vec<CastingRestriction>> {
@@ -909,6 +924,9 @@ pub fn parse_casting_restriction_line(text: &str) -> Option<Vec<CastingRestricti
         if rest.trim().is_empty() || rest.trim() == "." {
             return Some(vec![restriction]);
         }
+    }
+    if let Ok((_, maximum)) = parse_x_ceiling(&trimmed_lower) {
+        return Some(vec![CastingRestriction::MaximumX { maximum }]);
     }
     if let Some(restriction) = parse_negative_self_casting_restriction(&trimmed_lower) {
         return Some(vec![restriction]);
@@ -1305,7 +1323,7 @@ mod tests {
     use crate::types::ability::{
         AdditionalCostRepeatability, AggregateFunction, BeholdCostAction, CardSelectionMode,
         ChoiceType, Comparator, ControllerRef, CountScope, DiscardSelfScope, Effect, FilterProp,
-        ParsedCondition, PlayerScope, QuantityExpr, QuantityRef, SacrificeCost,
+        ParsedCondition, PlayerFilter, PlayerScope, QuantityExpr, QuantityRef, SacrificeCost,
         SacrificeRequirement, TargetFilter, TypeFilter, TypedFilter,
     };
     use crate::types::keywords::Keyword;
@@ -1335,6 +1353,33 @@ mod tests {
             parse_casting_restriction_line("You can't spend mana to cast this spell.")
                 .expect("restriction should parse");
         assert_eq!(restrictions, vec![CastingRestriction::CantSpendMana]);
+    }
+
+    /// Open the Way and Winter's Chill; a line that goes on isn't a limit.
+    #[test]
+    fn x_ceiling_line_names_a_quantity() {
+        let ceiling = |line: &str| match parse_casting_restriction_line(line)?.as_slice() {
+            [CastingRestriction::MaximumX { maximum }] => Some(maximum.clone()),
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(
+            ceiling("X can't be greater than the number of players in the game."),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::All
+                }
+            })
+        );
+        assert!(matches!(
+            ceiling("X can't be greater than the number of snow lands you control."),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount { .. }
+            })
+        ));
+        assert_eq!(
+            ceiling("X can't be greater than the number of players in the game and in the room."),
+            None
+        );
     }
 
     #[test]

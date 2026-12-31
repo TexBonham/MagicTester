@@ -41973,7 +41973,8 @@ pub enum ActivationManaPaymentRestriction {
 
 /// Structured spell-casting restrictions parsed from Oracle text.
 /// These describe when — and, for `CantSpendMana`, how; for `OnlyFromZones`,
-/// from where — a spell may be cast; `MinimumX` bounds which X may be announced.
+/// from where — a spell may be cast; `MinimumX` and `MaximumX` bound which X may
+/// be announced.
 /// Runtime enforcement can be added independently of parsing/export support.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -42024,6 +42025,13 @@ pub enum CastingRestriction {
     /// the announcement, never the timing or origin.
     MinimumX {
         value: u32,
+    },
+    /// CR 601.2b + CR 107.3a: "X can't be greater than <quantity>." (Open the Way,
+    /// Winter's Chill): the highest value the caster may announce for the spell's X.
+    /// The counterpart of `MinimumX`. The quantity is read as the caster announces X
+    /// and never again (`casting::announced_x_ceiling`).
+    MaximumX {
+        maximum: QuantityExpr,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE

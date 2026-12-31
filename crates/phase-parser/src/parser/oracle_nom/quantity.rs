@@ -2717,7 +2717,7 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // generic type-filter arm so the typed player-counter ref wins over a
         // "[typeword] you control" misread (no `TypeFilter` for counter kinds).
         parse_player_counter_ref_tail,
-        parse_lost_game_player_count,
+        alt((parse_lost_game_player_count, parse_live_player_count)),
         // Past-tense event-subject counters must precede the present-tense
         // parser: its open generic counter-type arm would otherwise consume
         // the leading `counters` token. Keep the pair nested to remain within
@@ -4974,6 +4974,17 @@ fn parse_lost_game_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
             filter: PlayerFilter::HasLostTheGame,
         },
     ))
+}
+
+/// "players in the game" after "the number of": everyone who hasn't left it.
+fn parse_live_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::PlayerCount {
+            filter: PlayerFilter::All,
+        },
+        (alt((tag("players"), tag("player"))), tag(" in the game")),
+    )
+    .parse(input)
 }
 
 /// CR 119.3: Which direction of this-turn life change a "for each" player

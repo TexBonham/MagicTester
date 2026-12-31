@@ -15238,6 +15238,33 @@ pub(crate) fn announced_x_floor(state: &GameState, pending: &PendingCast) -> u32
         .max(borrowed_suspend_x_floor(state, pending).unwrap_or(0))
 }
 
+/// CR 601.2b + CR 107.3a: the highest X the caster may announce for the spell in
+/// `pending` ("X can't be greater than the number of players in the game."), or
+/// `None` where the spell names no such limit. Read once, as X is announced: what
+/// changes afterwards doesn't touch the announced X. CR 602.2b + CR 107.3k: an
+/// activated ability's X is its own, so the spell's limit never applies to it.
+pub(crate) fn announced_x_ceiling(state: &GameState, pending: &PendingCast) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    let object = state.objects.get(&pending.object_id)?;
+    super::extremum::least(
+        object
+            .casting_restrictions
+            .iter()
+            .filter_map(super::restrictions::restriction_announced_x_ceiling)
+            .map(|maximum| {
+                let maximum = super::quantity::resolve_quantity(
+                    state,
+                    maximum,
+                    pending.ability.controller,
+                    pending.object_id,
+                );
+                u32::try_from(maximum).unwrap_or(0)
+            }),
+    )
+}
+
 /// CR 601.2f: Recompute the FULL concrete pending cost for a known X. Floors
 /// run LAST so they lock in against the real total (CR 601.2f "locked in").
 /// Order: base (tax-inclusive) → concretize_x (CR 107.1b) → non-target
