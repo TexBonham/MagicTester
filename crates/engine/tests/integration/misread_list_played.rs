@@ -8,19 +8,20 @@
 
 use engine::game::combat::AttackTarget;
 use engine::game::game_object::AttachTarget;
+use engine::game::merge::MergeSide;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::TargetRef;
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastingVariant, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -926,7 +927,7 @@ fn mnemonic_deluge_offers_three_copies() {
 /// Experimental Augury: "Put one of them into your hand and the rest on the bottom of your
 /// library in any order. Proliferate."
 #[test]
-fn experimental_augury_lets_its_caster_order_the_rest() {
+fn experimental_augury_takes_one_card_buries_the_rest_and_proliferates() {
     let mut scenario = main_phase(2);
     let bear = scenario
         .add_creature(P0, "Grizzly Bears", 2, 2)
@@ -955,19 +956,16 @@ fn experimental_augury_lets_its_caster_order_the_rest() {
         WaitingFor::ProliferateChoice { .. } => GameAction::SelectTargets {
             targets: vec![TargetRef::Object(bear)],
         },
-        WaitingFor::RevealUntilBottomOrder { cards, .. } => {
-            assert_eq!(cards.len(), 2, "the caster orders the rest");
-            GameAction::SelectCards {
-                cards: vec![three[2], three[0]],
-            }
-        }
         other => panic!("unexpected prompt {other:?}"),
     });
     assert_eq!(zone(&runner, three[1]), Zone::Hand);
-    assert_eq!(
-        library(&runner, P0).last_chunk(),
-        Some(&[three[2], three[0]])
-    );
+    let library = library(&runner, P0);
+    for rest in [three[0], three[2]] {
+        assert!(
+            library[library.len() - 2..].contains(&rest),
+            "on the bottom"
+        );
+    }
     assert_eq!(plus_counters(&runner, bear), 2, "proliferated");
 }
 
@@ -1251,4 +1249,707 @@ fn demonic_junker_counts_the_creature_its_controller_controlled() {
             "card of {owner:?}, controlled by {controller:?}"
         );
     }
+}
+
+// ---- round 3: the rows that go ----
+
+const ZOMBIE_MASTER: &str = "Other Zombie creatures have swampwalk. (They can't be blocked as long as defending player controls a Swamp.)\nOther Zombies have \"{B}: Regenerate this permanent.\"";
+const AZCANTA: &str = "(Transforms from Search for Azcanta.)\n{T}: Add {U}.\n{2}{U}, {T}: Look at the top four cards of your library. You may reveal a noncreature, nonland card from among them and put it into your hand. Put the rest on the bottom of your library in any order.";
+const GIMLIS_RECKLESS_MIGHT: &str = "Creatures you control have haste.\nFormidable — Whenever you attack, if creatures you control have total power 8 or greater, target attacking creature you control fights up to one target creature you don't control.";
+const SLASH_THE_RANKS: &str = "Destroy all creatures and planeswalkers except for commanders.";
+const NICOL_BOLAS: &str = "[+2]: Target opponent exiles cards from the top of their library until they exile a nonland card. Until end of turn, you may cast that card without paying its mana cost.\n[+1]: Each opponent exiles two cards from their hand.\n[−4]: Nicol Bolas deals 7 damage to target opponent, creature an opponent controls, or planeswalker an opponent controls.\n[−12]: Exile each nonland permanent your opponents control.";
+const OONAS_BLACKGUARD: &str = "Flying\nEach other Rogue creature you control enters with an additional +1/+1 counter on it.\nWhenever a creature you control with a +1/+1 counter on it deals combat damage to a player, that player discards a card.";
+const THORN_MAMMOTH: &str = "Trample\nWhenever this creature or another creature you control enters, this creature fights up to one target creature you don't control.";
+const WELCOME_TO: &str = "(As this Saga enters and after your draw step, add a lore counter.)\nI — For each opponent, up to one target noncreature artifact they control becomes a 0/4 Wall artifact creature with defender for as long as you control this Saga.\nII — Create a 3/3 green Dinosaur creature token with trample. It gains haste until end of turn.\nIII — Destroy all Walls. Exile this Saga, then return it to the battlefield transformed under your control.";
+const NETHROI: &str = "Mutate {4}{G/W}{B}{B} (If you cast this spell for its mutate cost, put it over or under target non-Human creature you own. They mutate into the creature on top plus all abilities from under it.)\nDeathtouch, lifelink\nWhenever this creature mutates, return any number of target creature cards with total power 10 or less from your graveyard to the battlefield.";
+const HADES: &str = "Vigilance\nEcho of the Lost — During your turn, you may play cards from your graveyard.\nIf a card or token would be put into your graveyard from anywhere, exile it instead.";
+const VINDICATE: &str = "Destroy target permanent.";
+
+/// Answers a trigger's target prompts with `picks` in turn and returns what each prompt
+/// offered; `None` declines. Every pick has to be used.
+fn settle_picking(runner: &mut GameRunner, picks: &[Option<ObjectId>]) -> Vec<Vec<ObjectId>> {
+    let mut offered: Vec<Vec<ObjectId>> = Vec::new();
+    settle(runner, |prompt| match prompt {
+        WaitingFor::TriggerTargetSelection { selection, .. } => {
+            offered.push(
+                selection
+                    .current_legal_targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect(),
+            );
+            let pick = picks
+                .get(offered.len() - 1)
+                .unwrap_or_else(|| panic!("one prompt too many: {offered:?}"));
+            GameAction::ChooseTarget {
+                target: pick.map(TargetRef::Object),
+            }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(offered.len(), picks.len(), "every pick was asked for");
+    offered
+}
+
+/// Zombie Master: "Other Zombies have "{B}: Regenerate this permanent."" An opponent's
+/// Zombie has it, too, and its controller uses it; the Master itself hasn't.
+#[test]
+fn zombie_master_lets_every_other_zombie_regenerate() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P1);
+    let master = scenario
+        .add_creature_from_oracle(P0, "Zombie Master", 2, 3, ZOMBIE_MASTER)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let theirs = scenario
+        .add_creature(P1, "Scathe Zombies", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let murder = instant(&mut scenario, P1, "Murder", MURDER);
+    let mut runner = scenario.build();
+    runner.pass_holding_team().expect("P0 passes to P1");
+    let swampwalk = Keyword::Landwalk("Swamp".to_string());
+    assert!(runner.state().objects[&theirs].has_keyword(&swampwalk));
+    for other in [master, bear] {
+        assert!(!runner.state().objects[&other].has_keyword(&swampwalk));
+        assert!(runner.state().objects[&other].abilities.is_empty());
+    }
+    activate(&mut runner, theirs, 0);
+    settle(&mut runner, no_prompt);
+    runner.pass_holding_team().expect("P0 passes to P1");
+    runner.cast(murder).target_object(theirs).resolve();
+    let zombie = &runner.state().objects[&theirs];
+    assert_eq!((zombie.zone, zombie.tapped), (Zone::Battlefield, true));
+}
+
+/// Azcanta, the Sunken Ruin: "You may reveal a noncreature, nonland card from among them
+/// and put it into your hand. Put the rest on the bottom of your library in any order."
+/// Only the card that is taken is shown.
+#[test]
+fn azcanta_shows_only_the_card_it_takes() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    let azcanta = scenario
+        .add_land_from_oracle(P0, "Azcanta, the Sunken Ruin", AZCANTA)
+        .id();
+    let below = scenario.add_card_to_library_top(P0, "Below The Four");
+    let land = scenario.add_land_to_library_top(P0, "Some Land").id();
+    let second = scenario
+        .add_spell_to_library_top(P0, "Second Spell", true)
+        .id();
+    let bear = scenario
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let first = scenario
+        .add_spell_to_library_top(P0, "First Spell", true)
+        .id();
+    let mut runner = scenario.build();
+    activate(&mut runner, azcanta, 1);
+    let events = settle(&mut runner, |prompt| match prompt {
+        WaitingFor::DigChoice {
+            cards,
+            selectable_cards,
+            ..
+        } => {
+            assert_eq!(cards, &[first, bear, second, land]);
+            assert_eq!(selectable_cards, &[first, second]);
+            GameAction::SelectCards {
+                cards: vec![second],
+            }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    let shown: Vec<ObjectId> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::CardsRevealed { card_ids, .. } => Some(card_ids.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(shown, [second]);
+    assert_eq!(zone(&runner, second), Zone::Hand);
+    let library = library(&runner, P0);
+    assert_eq!(library.first(), Some(&below));
+    for rest in [first, bear, land] {
+        assert!(
+            library[library.len() - 3..].contains(&rest),
+            "on the bottom"
+        );
+    }
+}
+
+/// Gimli's Reckless Might: with total power 8 "target attacking creature you control fights
+/// up to one target creature you don't control"; with 7 nothing happens.
+#[test]
+fn gimlis_reckless_might_lets_an_attacker_fight_at_eight_power() {
+    for (idle_power, fights) in [(3, true), (2, false)] {
+        let mut scenario = main_phase(3);
+        scenario.add_enchantment_from_oracle(P0, "Gimli's Reckless Might", GIMLIS_RECKLESS_MIGHT);
+        let giant = scenario.add_creature(P0, "Giant", 5, 5).id();
+        let idle = scenario
+            .add_creature(P0, "Idle", idle_power, idle_power)
+            .id();
+        let theirs = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let other = scenario.add_creature(P2, "Hill Giant", 3, 3).id();
+        let mut runner = scenario.build();
+        to_attackers(&mut runner);
+        assert!(runner.state().objects[&idle].has_keyword(&Keyword::Haste));
+        runner
+            .declare_attackers(&[(giant, AttackTarget::Player(P1))])
+            .expect("the giant attacks");
+        if fights {
+            let offered = settle_picking(&mut runner, &[Some(giant), Some(other)]);
+            assert_eq!(offered, [vec![giant], vec![theirs, other]]);
+            assert_eq!(zone(&runner, other), Zone::Graveyard);
+            assert_eq!(
+                runner.state().objects[&giant].damage_marked(Reader::Outside),
+                3
+            );
+        } else {
+            settle_picking(&mut runner, &[]);
+            assert_eq!(zone(&runner, other), Zone::Battlefield);
+        }
+    }
+}
+
+/// Toph, Greatest Earthbender: "earthbend X, where X is the amount of mana spent to cast
+/// her" and "Land creatures you control have double strike."
+#[test]
+fn toph_earthbends_the_mana_spent_and_her_lands_strike_twice() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    let [forest, mountain] =
+        [ManaColor::Green, ManaColor::Red].map(|color| scenario.add_basic_land(P0, color));
+    scenario.add_basic_land(P1, ManaColor::Green);
+    let toph = printed(&mut scenario, P0, "Toph, Greatest Earthbender", Zone::Hand);
+    let mut runner = scenario.build();
+    runner.cast(toph).commit();
+    let offered = settle_picking(&mut runner, &[Some(forest)]);
+    assert_eq!(offered, [vec![forest, mountain]], "a land you control");
+    assert_eq!(plus_counters(&runner, forest), 4, "{{2}}{{R}}{{G}}");
+    assert_eq!(power_toughness(&runner, forest), (4, 4));
+    for (id, twice) in [(forest, true), (toph, false)] {
+        assert_eq!(
+            runner.state().objects[&id].has_keyword(&Keyword::DoubleStrike),
+            twice
+        );
+    }
+}
+
+/// Slash the Ranks: "Destroy all creatures and planeswalkers except for commanders."
+#[test]
+fn slash_the_ranks_spares_every_players_commander() {
+    let mut scenario = main_phase(2);
+    let spared = [
+        scenario.add_creature(P0, "Mine", 2, 2).commander().id(),
+        scenario
+            .add_planeswalker_from_oracle(P1, "Theirs", "Jace", 4, "[+1]: Draw a card.")
+            .commander()
+            .id(),
+    ];
+    let destroyed = [
+        scenario.add_creature(P0, "My Bear", 2, 2).id(),
+        scenario.add_creature(P1, "Their Bear", 2, 2).id(),
+        scenario
+            .add_planeswalker_from_oracle(P1, "Walker", "Jace", 4, "[+1]: Draw a card.")
+            .id(),
+    ];
+    let slash = scenario
+        .add_spell_to_hand_from_oracle(P0, "Slash the Ranks", false, SLASH_THE_RANKS)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(slash).resolve();
+    assert_eq!(spared.map(|id| zone(&runner, id)), [Zone::Battlefield; 2]);
+    assert_eq!(destroyed.map(|id| zone(&runner, id)), [Zone::Graveyard; 3]);
+}
+
+/// Nicol Bolas, God-Pharaoh: "Each opponent exiles two cards from their hand." Each chooses
+/// the own cards; who has fewer exiles all of them.
+#[test]
+fn nicol_bolas_lets_each_opponent_choose_two_cards_to_exile() {
+    let mut scenario = main_phase(3);
+    let bolas = scenario
+        .add_planeswalker_from_oracle(P0, "Nicol Bolas, God-Pharaoh", "Bolas", 7, NICOL_BOLAS)
+        .id();
+    let mine = scenario.add_card_to_hand(P0, "My Card");
+    let hand = ["One", "Two", "Three"].map(|name| scenario.add_card_to_hand(P1, name));
+    let only = scenario.add_card_to_hand(P2, "Only Card");
+    let mut runner = scenario.build();
+    activate(&mut runner, bolas, 1);
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::EffectZoneChoice {
+            player,
+            cards,
+            count,
+            min_count,
+            ..
+        } => match *player {
+            P1 => {
+                assert_eq!((*count, *min_count), (2, 2));
+                assert!(cards.len() == 3 && hand.iter().all(|card| cards.contains(card)));
+                GameAction::SelectCards {
+                    cards: vec![hand[0], hand[2]],
+                }
+            }
+            _ => {
+                assert_eq!((*player, cards), (P2, &vec![only]));
+                GameAction::SelectCards { cards: vec![only] }
+            }
+        },
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(
+        [hand[0], hand[1], hand[2], only, mine].map(|id| zone(&runner, id)),
+        [
+            Zone::Exile,
+            Zone::Hand,
+            Zone::Exile,
+            Zone::Exile,
+            Zone::Hand
+        ]
+    );
+    assert_eq!(
+        runner.state().objects[&bolas].loyalty(Reader::Outside),
+        Some(8)
+    );
+}
+
+/// Kami of False Hope: "Prevent all combat damage that would be dealt this turn." To
+/// creatures and players, from both sides, and only combat damage.
+#[test]
+fn kami_of_false_hope_prevents_everybodys_combat_damage() {
+    let mut scenario = main_phase(2);
+    let kami = printed(&mut scenario, P0, "Kami of False Hope", Zone::Battlefield);
+    let [blocked, unblocked] =
+        ["Blocked", "Unblocked"].map(|name| scenario.add_creature(P0, name, 2, 2).id());
+    let blocker = scenario.add_creature(P1, "Blocker", 2, 2).id();
+    let shock = instant(
+        &mut scenario,
+        P0,
+        "Shock",
+        "This spell deals 2 damage to any target.",
+    );
+    let mut runner = scenario.build();
+    activate(&mut runner, kami, 0);
+    settle(&mut runner, no_prompt);
+    assert_eq!(zone(&runner, kami), Zone::Graveyard, "the cost");
+    to_attackers(&mut runner);
+    runner
+        .declare_attackers(&[
+            (blocked, AttackTarget::Player(P1)),
+            (unblocked, AttackTarget::Player(P1)),
+        ])
+        .expect("both attack");
+    while !matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareBlockers { .. }
+    ) {
+        runner.pass_holding_team().expect("priority passes");
+    }
+    runner
+        .declare_blockers(&[(blocker, blocked)])
+        .expect("one block");
+    pass_until(&mut runner, |r| r.state().phase == Phase::PostCombatMain);
+    assert_eq!(runner.life(P1), 20);
+    for id in [blocked, blocker] {
+        assert_eq!(zone(&runner, id), Zone::Battlefield);
+        assert_eq!(
+            runner.state().objects[&id].damage_marked(Reader::Outside),
+            0
+        );
+    }
+    runner.cast(shock).target_player(P1).resolve();
+    assert_eq!(runner.life(P1), 18, "a spell's damage is dealt");
+}
+
+/// Oona's Blackguard: the Rogue that enters gets the counter, not the Blackguard, and a
+/// creature with a counter that hits a player costs that player a card of their choice.
+#[test]
+fn oonas_blackguard_strengthens_the_entering_rogue_and_its_hit_discards() {
+    let mut scenario = main_phase(3);
+    let blackguard = scenario
+        .add_creature_from_oracle(P0, "Oona's Blackguard", 1, 1, OONAS_BLACKGUARD)
+        .with_subtypes(vec!["Faerie", "Rogue"])
+        .id();
+    let plain = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let [rogue, bear] = [("Fast Rogue", "Rogue"), ("Fast Bear", "Bear")].map(|(name, subtype)| {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, name, 1, 1, "Haste")
+            .with_subtypes(vec![subtype])
+            .with_mana_cost(ManaCost::generic(0))
+            .id()
+    });
+    let [kept, thrown] = ["Kept", "Thrown"].map(|name| scenario.add_card_to_hand(P1, name));
+    let safe = scenario.add_card_to_hand(P2, "Safe");
+    let mut runner = scenario.build();
+    for id in [rogue, bear] {
+        runner.cast(id).resolve();
+    }
+    assert_eq!(
+        [rogue, bear, blackguard, plain].map(|id| plus_counters(&runner, id)),
+        [1, 0, 0, 0]
+    );
+    to_attackers(&mut runner);
+    runner
+        .declare_attackers(&[
+            (rogue, AttackTarget::Player(P1)),
+            (plain, AttackTarget::Player(P2)),
+        ])
+        .expect("both attack");
+    while !matches!(runner.state().waiting_for, WaitingFor::DiscardChoice { .. }) {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => runner.declare_blockers(&[]).map(drop),
+            WaitingFor::Priority { .. } => runner.pass_holding_team().map(drop),
+            other => panic!("no discard, but {other:?}"),
+        }
+        .expect("the combat goes on");
+    }
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::DiscardChoice {
+            player: P1,
+            count: 1,
+            ..
+        } => GameAction::SelectCards {
+            cards: vec![thrown],
+        },
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    assert_eq!(
+        [kept, thrown, safe].map(|id| zone(&runner, id)),
+        [Zone::Hand, Zone::Graveyard, Zone::Hand]
+    );
+    assert_eq!((runner.life(P1), runner.life(P2)), (18, 18));
+}
+
+/// Thorn Mammoth: "Whenever this creature or another creature you control enters, this
+/// creature fights up to one target creature you don't control."
+#[test]
+fn thorn_mammoth_itself_fights_whenever_a_creature_enters() {
+    let mut scenario = main_phase(2);
+    let mammoth = scenario
+        .add_creature_to_hand_from_oracle(P0, "Thorn Mammoth", 6, 6, THORN_MAMMOTH)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let [second, third] = ["Second", "Third"].map(|name| {
+        scenario
+            .add_creature_to_hand(P0, name, 1, 1)
+            .with_mana_cost(ManaCost::generic(0))
+            .id()
+    });
+    let [giant, bear] = [("Hill Giant", 3), ("Grizzly Bears", 2)]
+        .map(|(name, size)| scenario.add_creature(P1, name, size, size).id());
+    let mut runner = scenario.build();
+    runner.cast(mammoth).commit();
+    let offered = settle_picking(&mut runner, &[Some(giant)]);
+    assert_eq!(
+        offered,
+        [vec![giant, bear]],
+        "no creature of its controller"
+    );
+    assert_eq!(zone(&runner, giant), Zone::Graveyard);
+    assert_eq!(
+        runner.state().objects[&mammoth].damage_marked(Reader::Outside),
+        3
+    );
+
+    runner.cast(second).commit();
+    settle_picking(&mut runner, &[None]);
+    assert_eq!(zone(&runner, bear), Zone::Battlefield, "up to one");
+
+    runner.cast(third).commit();
+    settle_picking(&mut runner, &[Some(bear)]);
+    assert_eq!(zone(&runner, bear), Zone::Graveyard);
+    assert_eq!(
+        runner.state().objects[&mammoth].damage_marked(Reader::Outside),
+        5
+    );
+    assert_eq!(
+        runner.state().objects[&third].damage_marked(Reader::Outside),
+        0
+    );
+}
+
+/// Welcome to . . .: "For each opponent, up to one target noncreature artifact they control
+/// becomes a 0/4 Wall artifact creature with defender for as long as you control this Saga."
+#[test]
+fn welcome_to_makes_walls_of_one_artifact_per_opponent_while_it_stays() {
+    let mut scenario = main_phase(3);
+    let saga = scenario
+        .add_creature_to_hand(P0, "Welcome to . . .", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(WELCOME_TO)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let relic = |scenario: &mut GameScenario, player, name| {
+        scenario
+            .add_artifact_from_oracle(player, name, "{T}: Add {C}.")
+            .id()
+    };
+    relic(&mut scenario, P0, "My Relic");
+    let first = relic(&mut scenario, P1, "First Relic");
+    let second = relic(&mut scenario, P1, "Second Relic");
+    let third = relic(&mut scenario, P2, "Third Relic");
+    let vindicate = instant(&mut scenario, P0, "Vindicate", VINDICATE);
+    let mut runner = scenario.build();
+    runner.cast(saga).commit();
+    let offered = settle_picking(&mut runner, &[Some(second), Some(third)]);
+    assert_eq!(offered, [vec![first, second], vec![third]]);
+    for wall in [second, third] {
+        let object = &runner.state().objects[&wall];
+        for kind in [CoreType::Artifact, CoreType::Creature] {
+            assert!(object.card_types.core_types.contains(&kind));
+        }
+        assert_eq!(object.card_types.subtypes, ["Wall"]);
+        assert!(object.has_keyword(&Keyword::Defender));
+        assert_eq!(power_toughness(&runner, wall), (0, 4));
+    }
+    let creature = |runner: &GameRunner, id: ObjectId| {
+        runner.state().objects[&id]
+            .card_types
+            .core_types
+            .contains(&CoreType::Creature)
+    };
+    assert!(!creature(&runner, first));
+    runner.cast(vindicate).target_object(saga).resolve();
+    assert_eq!(
+        [second, third].map(|id| creature(&runner, id)),
+        [false; 2],
+        "the Saga is gone"
+    );
+}
+
+/// The Omenkeel: "You may play lands from among those cards for as long as they remain
+/// exiled." Also in a later turn, and without the Omenkeel.
+#[test]
+fn the_omenkeels_lands_stay_playable_without_it() {
+    let mut scenario = main_phase(2);
+    let omenkeel = printed(&mut scenario, P0, "The Omenkeel", Zone::Battlefield);
+    let pilot = scenario.add_creature(P0, "Pilot", 1, 1).id();
+    let spell = scenario.add_spell_to_library_top(P1, "Spell", true).id();
+    let [land, other] =
+        ["Land", "Other Land"].map(|name| scenario.add_land_to_library_top(P1, name).id());
+    let vindicate = instant(&mut scenario, P0, "Vindicate", VINDICATE);
+    let mut runner = scenario.build();
+    for creature_ids in [vec![], vec![pilot]] {
+        runner
+            .act(GameAction::CrewVehicle {
+                vehicle_id: omenkeel,
+                creature_ids,
+            })
+            .expect("crewed");
+    }
+    settle(&mut runner, no_prompt);
+    to_attackers(&mut runner);
+    runner
+        .declare_attackers(&[(omenkeel, AttackTarget::Player(P1))])
+        .expect("the Omenkeel attacks");
+    pass_until(&mut runner, |r| r.state().phase == Phase::PostCombatMain);
+    assert_eq!(
+        [spell, land, other].map(|id| zone(&runner, id)),
+        [Zone::Exile; 3],
+        "three damage, three cards of the player who was hit"
+    );
+    runner.cast(vindicate).target_object(omenkeel).resolve();
+    let play = |runner: &mut GameRunner, id: ObjectId| {
+        let card_id = runner.state().objects[&id].card_id;
+        runner.act(GameAction::PlayLand {
+            object_id: id,
+            card_id,
+        })
+    };
+    play(&mut runner, land).expect("a land at once");
+    play(&mut runner, other).expect_err("one land each turn");
+    let turn = runner.state().turn_number;
+    pass_until(&mut runner, |r| {
+        r.state().turn_number > turn + 1 && r.state().phase == Phase::PreCombatMain
+    });
+    assert_eq!(runner.state().active_player, P0, "reach");
+    play(&mut runner, other).expect("a land in the next turn");
+    assert_eq!(runner.state().objects[&other].controller, P0);
+    assert_eq!(zone(&runner, spell), Zone::Exile);
+}
+
+/// Nethroi, Apex of Death: "return any number of target creature cards with total power 10
+/// or less from your graveyard to the battlefield."
+#[test]
+fn nethroi_returns_creatures_up_to_a_total_power_of_ten() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    let host = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let nethroi = scenario
+        .add_creature_to_hand(P0, "Nethroi, Apex of Death", 5, 5)
+        .from_oracle_text_with_keywords(&["Mutate", "Deathtouch", "Lifelink"], NETHROI)
+        .with_mana_cost(ManaCost::generic(5))
+        .id();
+    let dead = [("Six", 6), ("Four", 4), ("One", 1), ("Zero", 0)]
+        .map(|(name, power)| scenario.add_creature_to_graveyard(P0, name, power, 3).id());
+    let theirs = scenario.add_creature_to_graveyard(P1, "Theirs", 1, 1).id();
+    let mut runner = scenario.build();
+    runner
+        .cast(nethroi)
+        .casting_variant(CastingVariant::Mutate)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .target_object(host)
+        .commit();
+    let mut offered: Vec<Vec<TargetRef>> = Vec::new();
+    let picks = [Some(dead[0]), Some(dead[1]), Some(dead[3]), None];
+    settle(&mut runner, |prompt| match prompt {
+        WaitingFor::MutateMergeChoice { .. } => GameAction::ChooseMutateMergeSide {
+            side: MergeSide::Top,
+        },
+        WaitingFor::TriggerTargetSelection { selection, .. } => {
+            offered.push(selection.current_legal_targets.clone());
+            GameAction::ChooseTarget {
+                target: picks[offered.len() - 1].map(TargetRef::Object),
+            }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    });
+    let has = |step: usize, id: ObjectId| offered[step].contains(&TargetRef::Object(id));
+    assert!(dead.iter().all(|id| has(0, *id)), "all fit at first");
+    assert!(!has(0, theirs), "your graveyard");
+    assert!(has(2, dead[3]) && !has(2, dead[2]), "ten are chosen");
+    assert_eq!(
+        dead.map(|id| zone(&runner, id)),
+        [
+            Zone::Battlefield,
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Battlefield
+        ]
+    );
+}
+
+/// World War Hulk: "The next red or green creature spell you cast this turn can be cast
+/// without paying its mana cost." Only the next one, only this turn.
+#[test]
+fn world_war_hulks_free_creature_is_one_and_of_this_turn() {
+    for next_turn in [false, true] {
+        let mut scenario = main_phase(2);
+        fund(&mut scenario, P0);
+        let hulk = printed(&mut scenario, P0, "World War Hulk", Zone::Hand);
+        let creature = |scenario: &mut GameScenario, name, color| {
+            scenario
+                .add_creature_to_hand(P0, name, 7, 7)
+                .with_mana_cost(ManaCost::generic(30))
+                .with_color(vec![color])
+                .id()
+        };
+        let blue = creature(&mut scenario, "Blue", ManaColor::Blue);
+        let green = creature(&mut scenario, "Green", ManaColor::Green);
+        let red = creature(&mut scenario, "Red", ManaColor::Red);
+        let mut runner = scenario.build();
+        runner.cast(hulk).resolve();
+        settle(&mut runner, no_prompt);
+        if next_turn {
+            let turn = runner.state().turn_number;
+            pass_until(&mut runner, |r| {
+                r.state().turn_number > turn + 1 && r.state().phase == Phase::PreCombatMain
+            });
+        }
+        let castable = |runner: &GameRunner| {
+            [blue, green, red].map(|id| {
+                GameRunner::from_state(runner.state().clone())
+                    .cast(id)
+                    .try_resolve()
+                    .is_ok()
+            })
+        };
+        assert_eq!(castable(&runner), [false, !next_turn, !next_turn]);
+        if !next_turn {
+            runner.cast(green).resolve();
+            assert_eq!(zone(&runner, green), Zone::Battlefield);
+            assert_eq!(castable(&runner), [false; 3], "one spell");
+        }
+    }
+}
+
+/// Roar of Resistance: "Whenever one or more creatures attack, you may pay {1}{R}. If you
+/// do, creatures attacking your opponents and/or planeswalkers they control get +2/+0".
+#[test]
+fn roar_of_resistance_helps_whoever_attacks_an_opponent() {
+    let mut scenario = main_phase(3);
+    printed(&mut scenario, P0, "Roar of Resistance", Zone::Battlefield);
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
+    let mine = scenario.add_creature(P0, "Mine", 2, 2).id();
+    let [at_me, at_them] =
+        ["At P0", "At P2"].map(|name| scenario.add_creature(P1, name, 2, 2).id());
+    let walker = scenario
+        .add_planeswalker_from_oracle(P2, "Walker", "Jace", 7, "[+1]: Draw a card.")
+        .id();
+    let mut runner = scenario.build();
+    let pay = |prompt: &WaitingFor| match prompt {
+        WaitingFor::OptionalEffectChoice { player: P0, .. } => {
+            GameAction::DecideOptionalEffect { accept: true }
+        }
+        other => panic!("unexpected prompt {other:?}"),
+    };
+    to_attackers(&mut runner);
+    runner
+        .declare_attackers(&[(mine, AttackTarget::Planeswalker(walker))])
+        .expect("a planeswalker is attacked");
+    settle(&mut runner, pay);
+    assert_eq!(power_toughness(&runner, mine), (4, 2));
+    pass_until(&mut runner, |r| {
+        r.state().active_player == P1
+            && matches!(r.state().waiting_for, WaitingFor::DeclareAttackers { .. })
+    });
+    assert_eq!(power_toughness(&runner, mine), (2, 2), "until end of turn");
+    // P0's lands untap in P0's own turn only.
+    for land in runner.state().battlefield.clone() {
+        runner.state_mut().objects.get_mut(&land).unwrap().tapped = false;
+    }
+    runner
+        .declare_attackers(&[
+            (at_me, AttackTarget::Player(P0)),
+            (at_them, AttackTarget::Player(P2)),
+        ])
+        .expect("an opponent attacks");
+    settle(&mut runner, pay);
+    assert_eq!(power_toughness(&runner, at_me), (2, 2));
+    assert_eq!(power_toughness(&runner, at_them), (4, 2));
+}
+
+/// Hades, Sorcerer of Eld: "If a card or token would be put into your graveyard from
+/// anywhere, exile it instead." Whose graveyard it is counts, not who controls the card.
+#[test]
+fn hades_exiles_what_would_go_to_your_graveyard() {
+    let mut scenario = main_phase(2);
+    scenario.add_creature_from_oracle(P0, "Hades, Sorcerer of Eld", 6, 6, HADES);
+    let borrowed = scenario
+        .add_creature(P0, "My Card", 2, 2)
+        .controlled_by(P1)
+        .id();
+    let stolen = scenario
+        .add_creature(P1, "Their Card", 2, 2)
+        .controlled_by(P0)
+        .id();
+    let wipe = instant(
+        &mut scenario,
+        P0,
+        "Wipe",
+        "Destroy all creatures with power 2 or less.",
+    );
+    let mill = instant(&mut scenario, P0, "Mill", "Each player mills a card.");
+    let mut runner = scenario.build();
+    let (my_top, their_top) = (library(&runner, P0)[0], library(&runner, P1)[0]);
+    runner.cast(mill).resolve();
+    runner.cast(wipe).resolve();
+    assert_eq!(
+        [my_top, borrowed, mill, wipe].map(|id| zone(&runner, id)),
+        [Zone::Exile; 4]
+    );
+    assert_eq!(
+        [their_top, stolen].map(|id| zone(&runner, id)),
+        [Zone::Graveyard; 2]
+    );
 }
