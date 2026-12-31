@@ -3529,6 +3529,12 @@ pub(super) fn advance_mana_ability_activation(
         &pending.chosen_counter_counts,
         pending.chosen_x,
     ) {
+        // CR 601.2b: "remove one or more counters" (Rasputin, the Oneiromancer) removes one at least.
+        let min = if next_chosen_counter_leaf_is_literal_x(state, &pending) {
+            min.max(ability_def.min_x_value)
+        } else {
+            min
+        };
         if min > max {
             return Err(EngineError::ActionNotAllowed(
                 "Not enough counters to pay the announced X for every cost clause".to_string(),

@@ -37114,11 +37114,12 @@ pub(super) fn announced_x_mana_is_payable(
 
 /// CR 107.3a + CR 107.3d + CR 118.3: an `{X}` whose `floor` is above 0 ("X can't be 0.")
 /// is affordable only if the cost at that floor is, so `cost` is judged with X set
-/// to it, in the mana and in every other leg that reads X. `None` when the cost has no
-/// `{X}` mana leg or its X may be 0.
+/// to it, in the mana and in every other leg that reads X. "Remove one or more counters"
+/// (Ooze Flux) is such an X, too. `None` when the cost has neither or its X may be 0.
 fn activation_cost_at_x_floor(cost: &AbilityCost, floor: u32) -> Option<AbilityCost> {
-    casting_costs::extract_x_mana_cost(cost)?;
-    (floor > 0).then(|| activation_cost_at_x(cost, floor))
+    let reads_x = casting_costs::extract_x_mana_cost(cost).is_some()
+        || casting_costs::cost_removes_x_counters(cost);
+    (reads_x && floor > 0).then(|| activation_cost_at_x(cost, floor))
 }
 
 /// `cost` with the announced X in its mana and in every other leg that reads X.

@@ -26,6 +26,7 @@ mod rejoin_the_fight_choose_pool;
 mod relic_of_progenitus_6446;
 mod remove_all_counters_transform;
 mod remove_from_combat;
+mod remove_one_or_more_counters;
 mod render_silent_cant_cast;
 mod repeat_directive_gate;
 mod replacement_choice_remember;

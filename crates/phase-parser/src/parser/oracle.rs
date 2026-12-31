@@ -10915,6 +10915,11 @@ fn parse_activated_ability_ir(
         ir.shell.activation_restrictions = constraints.restrictions;
     }
     ir.shell.activation_mana_payment_restriction = activation_mana_payment_restriction;
+    // CR 601.2b: "remove one or more counters" announces an X of one at least (Ooze Flux). "X" and
+    // "any number of" may be 0.
+    if scan_contains(&normalized_cost_text.to_lowercase(), "remove one or more ") {
+        ir.shell.min_x_value = ir.shell.min_x_value.max(1);
+    }
     ir.shell.activator_filter = constraints.activator_filter.or_else(|| {
         constraints
             .any_player_may_activate

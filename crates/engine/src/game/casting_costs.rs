@@ -15920,6 +15920,20 @@ fn graveyard_exile_leg(cost: &AbilityCost) -> Option<GraveyardExileLeg> {
     }
 }
 
+/// CR 107.3a + CR 601.2b: whether a leg of `cost` removes an announced number of counters ("remove X
+/// counters", "remove one or more counters").
+pub(super) fn cost_removes_x_counters(cost: &AbilityCost) -> bool {
+    let mut found = false;
+    for_each_joint_cost_leg(cost, &mut |leg| {
+        found |= matches!(
+            leg,
+            AbilityCost::RemoveCounter { count, .. }
+                if *count == crate::types::ability::REMOVE_COUNTER_COST_X
+        );
+    });
+    found
+}
+
 /// Visit the legs of `cost` that are all paid, through any `Composite`. A
 /// `OneOf` or `PerCounter` is visited as one leg: which branch, or how many
 /// times, isn't known here, so its contents aren't certain to be paid.
