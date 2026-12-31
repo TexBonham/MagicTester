@@ -236,6 +236,7 @@ fn mana_leak_beside(db: &CardDatabase, life: i32, lands: &[&str]) -> Question {
             hand: &["Ornithopter"],
             their_field: &["Island", "Island"],
             their_hand: &["Mana Leak"],
+            ..NOTHING
         },
     );
     let [ours, theirs] = [table.hand[0], table.their_hand[0]];
