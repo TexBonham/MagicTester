@@ -4562,13 +4562,29 @@ pub(crate) fn resolve_mana_spent_to_cast_metric(
         }
     };
     Some(mana_spent_metric(
-        state,
         metric,
-        filter_ctx,
         spent_amount,
         spent_colors,
         source_snapshots,
+        spent_mana_source_matcher(state, filter_ctx),
     ))
+}
+
+/// CR 106.3 + CR 608.2h: whether a mana source, as it was when its mana was spent,
+/// matches a filter.
+fn spent_mana_source_matcher<'a>(
+    state: &'a GameState,
+    filter_ctx: &'a FilterContext<'a>,
+) -> impl Fn(&crate::types::game_state::ManaSpentSourceSnapshot, &TargetFilter) -> bool + 'a {
+    move |snapshot, source_filter| {
+        crate::game::filter::matches_target_filter_on_lki_snapshot(
+            state,
+            snapshot.source_id,
+            &snapshot.lki,
+            source_filter,
+            filter_ctx,
+        )
+    }
 }
 
 /// CR 602.2b + CR 601.2h: a metric over the resolving activation's own payment
@@ -4588,24 +4604,23 @@ fn resolve_activation_mana_spent_metric(
         colors.add_type(*mana_type);
     }
     mana_spent_metric(
-        state,
         metric,
-        filter_ctx,
         u32::try_from(payment.types.len()).unwrap_or(u32::MAX),
         &colors,
         &payment.mana_spent_source_snapshots,
+        spent_mana_source_matcher(state, filter_ctx),
     )
 }
 
 /// CR 106.3 + CR 601.2h: one metric over a payment's amount, per-color tally and
-/// source snapshots — shared by cast and activation payments.
-fn mana_spent_metric(
-    state: &GameState,
+/// source snapshots — shared by cast and activation payments and by the payments that
+/// spell-cast records keep.
+pub(super) fn mana_spent_metric<Source>(
     metric: &CastManaSpentMetric,
-    filter_ctx: &FilterContext<'_>,
     spent_amount: u32,
     spent_colors: &crate::types::mana::ColoredManaCount,
-    source_snapshots: &[crate::types::game_state::ManaSpentSourceSnapshot],
+    sources: &[Source],
+    source_matches: impl Fn(&Source, &TargetFilter) -> bool,
 ) -> i32 {
     match metric {
         CastManaSpentMetric::Total => u32_to_i32_saturating(spent_amount),
@@ -4624,17 +4639,9 @@ fn mana_spent_metric(
             u32_to_i32_saturating(amount)
         }
         CastManaSpentMetric::FromSource { source_filter } => usize_to_i32_saturating(
-            source_snapshots
+            sources
                 .iter()
-                .filter(|snapshot| {
-                    crate::game::filter::matches_target_filter_on_lki_snapshot(
-                        state,
-                        snapshot.source_id,
-                        &snapshot.lki,
-                        source_filter,
-                        filter_ctx,
-                    )
-                })
+                .filter(|source| source_matches(source, source_filter))
                 .count(),
         ),
     }
@@ -22856,6 +22863,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -22875,6 +22883,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );
@@ -22995,6 +23004,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }
         }
 

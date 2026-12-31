@@ -26908,6 +26908,18 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         ));
     }
 
+    // CR 601.2h: "that mana from a Treasure was spent to cast" (Rain of Riches).
+    if let Ok((_, prop)) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("that "),
+        super::oracle_nom::quantity::parse_mana_spent_to_cast_property,
+    ))
+    .parse(modifier)
+    {
+        return Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![prop]),
+        ));
+    }
+
     // CR 608.2b: "that has the same name as a card in your graveyard"
     // (Pyromancer's Ascension). Reuse the search-filter name-reference suffix
     // combinator so graveyard SharesQuality semantics stay aligned.

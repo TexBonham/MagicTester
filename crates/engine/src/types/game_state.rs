@@ -2654,6 +2654,47 @@ pub struct SpellCastRecord {
     /// pre-cast probes and the recorded cast agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_copy_source: Option<ObjectId>,
+    /// CR 601.2h: what was paid for this spell, so "the first spell you cast each turn
+    /// that mana from a Treasure was spent to cast" can be counted after the spell has
+    /// left the stack. `None` when no mana was spent, and for legacy payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_spent: Option<Box<CastManaPayment>>,
+}
+
+/// CR 106.3 + CR 601.2h: the mana spent to cast one spell.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastManaPayment {
+    pub amount: u32,
+    pub colors: crate::types::mana::ColoredManaCount,
+    /// One entry per mana.
+    pub sources: Vec<SpentManaSource>,
+}
+
+/// CR 106.3 + CR 608.2h: the source of one mana spent on a cast spell, with the
+/// characteristics it had then, as far as a filter over the cast history reads them. It
+/// names no card, so it is public like the characteristics of the spell itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpentManaSource {
+    pub core_types: Vec<CoreType>,
+    pub supertypes: Vec<Supertype>,
+    pub subtypes: Vec<String>,
+    pub keywords: Vec<Keyword>,
+    pub colors: Vec<ManaColor>,
+    pub mana_value: u32,
+}
+
+impl From<&ManaSpentSourceSnapshot> for SpentManaSource {
+    fn from(snapshot: &ManaSpentSourceSnapshot) -> Self {
+        let ManaSpentSourceSnapshot { source_id: _, lki } = snapshot;
+        Self {
+            core_types: lki.card_types.clone(),
+            supertypes: lki.supertypes.clone(),
+            subtypes: lki.subtypes.clone(),
+            keywords: lki.keywords.clone(),
+            colors: lki.colors.clone(),
+            mana_value: lki.mana_value,
+        }
+    }
 }
 
 /// Snapshot of a land play's cast-capable origin for per-turn history queries.
@@ -2692,6 +2733,7 @@ impl Default for SpellCastRecord {
             spell_object_id: None,
             prepared_copy_source: None,
             linked_exile: Vec::new(),
+            mana_spent: None,
         }
     }
 }
@@ -90857,6 +90899,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             was_kicked: false,
             spell_object_id: None,
             prepared_copy_source: None,
+            mana_spent: None,
             from_outside_game: false,
         };
         let json = serde_json::to_string(&original).unwrap();

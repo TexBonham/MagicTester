@@ -20702,6 +20702,7 @@ fn latched_property_kind(
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -23210,6 +23211,9 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         FilterProp::DifferentNameFrom { filter }
         | FilterProp::TargetsOnly { filter }
         | FilterProp::Targets { filter } => filter_binding_diverges(filter, reader),
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_some_and(|filter| filter_binding_diverges(filter, reader)),
         // CR 701.3a: the filter-matched host axis resolves its host set from the
         // RESOLVING ability (the parent target) or from the trigger event
         // (`TriggeringSource`), so it diverges exactly when the nested filter
@@ -36486,6 +36490,7 @@ pub mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         let current_record = SpellCastRecord {
             linked_exile: Vec::new(),
@@ -36505,6 +36510,7 @@ pub mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         state.spells_cast_this_turn_by_player.insert(
             player,
@@ -46991,6 +46997,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -47010,6 +47017,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );
@@ -54129,6 +54137,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }]),
         );
         assert!(
@@ -54157,6 +54166,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }]),
         );
         assert!(
@@ -54186,6 +54196,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -54205,6 +54216,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );
@@ -54237,6 +54249,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -54256,6 +54269,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );
@@ -54286,6 +54300,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -54305,6 +54320,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -54324,6 +54340,7 @@ pub mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );
@@ -54354,6 +54371,7 @@ pub mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }
         }
 

@@ -3213,6 +3213,7 @@ impl AdvanceOperands for SpellCastRecord {
             was_kicked: _,
             spell_object_id,
             prepared_copy_source,
+            mana_spent: _,
         } = self;
         linked_exile.operands(f);
         spell_object_id.operands(f);

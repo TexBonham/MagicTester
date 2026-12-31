@@ -1476,6 +1476,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -17870,6 +17871,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasXInManaCost
                 | FilterProp::HasXInActivationCost
                 | FilterProp::WasKicked
+                | FilterProp::ManaSpentToCast { .. }
                 | FilterProp::HasManaAbility
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -46103,6 +46105,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }

@@ -16,7 +16,7 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::{ChoiceType, TargetRef};
 use engine::types::actions::{AlternativeCastDecision, CastChoice, GameAction};
 use engine::types::game_state::{
-    CastPaymentMode, ManaChoice, ManaChoicePrompt, PersistedGameState,
+    CastOfferKind, CastPaymentMode, ManaChoice, ManaChoicePrompt, PersistedGameState,
     PersistedRestoreFinalization, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
@@ -216,13 +216,17 @@ impl Answers {
             WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
                 accept: self.accept,
             },
-            WaitingFor::CastOffer { .. } => GameAction::GraveyardPaidCastChoice {
-                choice: if self.accept {
+            WaitingFor::CastOffer { kind, .. } => {
+                let choice = if self.accept {
                     CastChoice::Cast
                 } else {
                     CastChoice::Decline
-                },
-            },
+                };
+                match kind {
+                    CastOfferKind::Cascade { .. } => GameAction::CascadeChoice { choice },
+                    _ => GameAction::GraveyardPaidCastChoice { choice },
+                }
+            }
             WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
                 choice: if self.alternative {
                     AlternativeCastDecision::Alternative

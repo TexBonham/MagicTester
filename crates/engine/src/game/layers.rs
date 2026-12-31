@@ -6228,6 +6228,9 @@ fn filter_prop_reads_player_state(
         | FilterProp::DistinctFrom { reference: f }
         | FilterProp::TargetsOnly { filter: f }
         | FilterProp::Targets { filter: f } => target_filter_reads_player_state(f, dimension),
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_some_and(|f| target_filter_reads_player_state(f, dimension)),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -12402,6 +12405,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }

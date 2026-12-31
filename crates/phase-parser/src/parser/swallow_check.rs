@@ -5737,6 +5737,29 @@ fn strip_represented_permanent_copy_grant<'a>(
     }
 }
 
+/// CR 601.2h: drops "if mana from an artifact was spent to cast it" (Shadow the Hedgehog)
+/// when the unit carries that very condition as a quality of the spells it is about.
+fn strip_represented_mana_spent_quality<'a>(
+    cleaned: &'a str,
+    evidence: &UnitEvidence,
+) -> Cow<'a, str> {
+    let condition = |input: &'a str| {
+        preceded(
+            tag::<_, _, OracleError<'a>>("if "),
+            super::oracle_nom::quantity::parse_mana_spent_to_cast_property,
+        )
+        .parse(input)
+    };
+    match scan_preceded(cleaned, condition) {
+        Some((before, property, after))
+            if evidence.any::<FilterProp>(|carried| *carried == property) =>
+        {
+            Cow::Owned(format!("{before}{after}"))
+        }
+        _ => Cow::Borrowed(cleaned),
+    }
+}
+
 /// CR 608.2c + CR 701.17c: drops "If you do, you may put a creature card from among them
 /// into your hand." behind "you may mill that many cards" (Barrowgoyf) when the parse
 /// takes that card from what the optional mill put away. The step is part of the mill's
@@ -5887,6 +5910,8 @@ fn detect_condition_if(
     let stripped = strip_represented_uncounterable_mana_riders(&stripped, evidence);
     // CR 707.10f: "if it's a permanent spell, the copy gains …" rides on the copy.
     let stripped = strip_represented_permanent_copy_grant(&stripped, evidence);
+    // CR 601.2h: "if mana from an artifact was spent to cast it" is a quality of the spells.
+    let stripped = strip_represented_mana_spent_quality(&stripped, evidence);
     // CR 608.2c: "if you do, … from among them" continues the optional mill before it.
     let stripped = strip_represented_optional_mill_follow_up(&stripped, parsed);
     // CR 608.2c: "if a player is dealt damage this way, they discard" — the ParentTarget
@@ -11604,6 +11629,30 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         );
 
         assert!(!has_swallowed_detector(&parsed, "Condition_If"));
+    }
+
+    /// CR 601.2h: Shadow the Hedgehog's condition is a quality of the spells that have split
+    /// second.
+    #[test]
+    fn condition_if_accepts_the_mana_spent_as_a_quality() {
+        let shadow = parse_named(
+            "Haste\nWhenever Shadow the Hedgehog or another creature you control with flash or haste dies, draw a card.\nChaos Control \u{2014} Each spell you cast has split second if mana from an artifact was spent to cast it. (As long as it's on the stack, players can't cast spells or activate abilities that aren't mana abilities.)",
+            "Shadow the Hedgehog",
+            &["Creature"],
+        );
+        assert!(
+            shadow
+                .statics
+                .iter()
+                .any(|def| matches!(def.mode, StaticMode::CastWithKeyword { .. })),
+            "reach-guard: {:?}",
+            shadow.statics
+        );
+        assert!(
+            !has_swallowed_detector(&shadow, "Condition_If"),
+            "{:?}",
+            shadow.parse_warnings
+        );
     }
 
     /// CR 509.1c: "must be blocked if able" riders are represented by

@@ -411,6 +411,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
@@ -1081,6 +1082,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Foretold
         | FilterProp::HasAdventure
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::InZone { .. }
         | FilterProp::AttachedTo { to: AttachmentReferent::Source }
         | FilterProp::AttachedTo { to: AttachmentReferent::Recipient }
@@ -1379,6 +1381,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Transformed
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
@@ -3394,6 +3397,19 @@ fn filter_prop_contains_input(
                     )
                 })
             }
+            FilterProp::ManaSpentToCast { metric, .. } => {
+                metric.source_filter().is_some_and(|filter| {
+                    filter_contains_input(
+                        filter,
+                        predicate,
+                        raw_reference,
+                        scalar_filter,
+                        population_leaf,
+                        object_information_available,
+                        slot_context,
+                    )
+                })
+            }
             FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
                 filter_contains_input(
                     filter,
@@ -4424,6 +4440,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -5091,6 +5108,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -8222,6 +8240,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -11058,7 +11077,7 @@ fn spell_record_matches_filter_unchecked(
                 spell_record_matches_type_filter(record, type_filter, all_creature_types)
             }) && properties
                 .iter()
-                .all(|prop| spell_record_matches_property(record, prop, controller))
+                .all(|prop| spell_record_matches_property(record, prop, controller, all_creature_types))
         }
         TargetFilter::Or { filters } => filters.iter().any(|inner| {
             spell_record_matches_filter_unchecked(record, inner, controller, all_creature_types)
@@ -11685,6 +11704,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -12033,7 +12053,7 @@ fn spell_object_matches_property(
                 .and_then(|id| ctx.state.objects.get(&id))
                 .is_some_and(|spell| spell.is_represented_by_a_card())
         }),
-        _ => spell_record_matches_property(record, prop, source_controller),
+        _ => spell_record_matches_property(record, prop, source_controller, all_creature_types),
     }
 }
 
@@ -12084,10 +12104,24 @@ fn spell_record_matches_type_filter(
     }
 }
 
+/// The characteristics of a mana source in the shape the history matcher reads.
+fn mana_source_record(source: &crate::types::game_state::SpentManaSource) -> SpellCastRecord {
+    SpellCastRecord {
+        core_types: source.core_types.clone(),
+        supertypes: source.supertypes.clone(),
+        subtypes: source.subtypes.clone(),
+        keywords: source.keywords.clone(),
+        colors: source.colors.clone(),
+        mana_value: source.mana_value,
+        ..SpellCastRecord::default()
+    }
+}
+
 fn spell_record_matches_property(
     record: &SpellCastRecord,
     prop: &FilterProp,
     controller: PlayerId,
+    all_creature_types: &[String],
 ) -> bool {
     match prop {
         FilterProp::WithKeyword { value } => record.keywords.iter().any(|k| k == value),
@@ -12113,7 +12147,7 @@ fn spell_record_matches_property(
                 || record.core_types.contains(&CoreType::Artifact)
                 || record.subtypes.iter().any(|s| s == "Saga")
         }
-        FilterProp::NotHistoric => !spell_record_matches_property(record, &FilterProp::Historic, controller),
+        FilterProp::NotHistoric => !spell_record_matches_property(record, &FilterProp::Historic, controller, all_creature_types),
         FilterProp::ColorCount { comparator, count } => {
             comparator.evaluate(record.colors.len() as i32, i32::from(*count))
         }
@@ -12151,6 +12185,31 @@ fn spell_record_matches_property(
         // the stack; this is distinct from casting the Adventure face.
         FilterProp::HasAdventure => record.has_adventure,
         FilterProp::WasKicked => record.was_kicked,
+        // CR 106.3 + CR 601.2h: the payment the record kept. A source is judged by the
+        // characteristics it had when its mana was spent, as a spell is by its own.
+        FilterProp::ManaSpentToCast {
+            metric,
+            comparator,
+            count,
+        } => {
+            let spent = record.mana_spent.as_deref().map_or(0, |payment| {
+                crate::game::quantity::mana_spent_metric(
+                    metric,
+                    payment.amount,
+                    &payment.colors,
+                    &payment.sources,
+                    |source, filter| {
+                        spell_record_matches_filter(
+                            &mana_source_record(source),
+                            filter,
+                            controller,
+                            all_creature_types,
+                        )
+                    },
+                )
+            });
+            comparator.evaluate(spent, i32::try_from(*count).unwrap_or(i32::MAX))
+        }
         // CR 708.4: A face-down spell is a real spell on the stack, not a
         // battlefield-only state — a morph/megamorph/disguise card cast face down
         // IS a face-down 2/2 creature spell (CR 702.37c / CR 702.168b). The record
@@ -12175,9 +12234,9 @@ fn spell_record_matches_property(
         // Disjunctive composite: recurse into inner props under the same snapshot.
         FilterProp::AnyOf { props } => props
             .iter()
-            .any(|p| spell_record_matches_property(record, p, controller)),
+            .any(|p| spell_record_matches_property(record, p, controller, all_creature_types)),
         // CR 608.2c: Logical negation — recurse under the same snapshot and invert.
-        FilterProp::Not { prop } => !spell_record_matches_property(record, prop, controller),
+        FilterProp::Not { prop } => !spell_record_matches_property(record, prop, controller, all_creature_types),
         // CR 111.1: Spell-cast records only track cast spells. Tokens are
         // permanents, so token identity is false and nontoken identity is true
         // for this snapshot shape.
@@ -14096,6 +14155,25 @@ fn matches_filter_prop(
         // bound before evaluation); an unbound read names no activation.
         FilterProp::HasXInActivationCost => false,
         FilterProp::WasKicked => crate::game::casting::spell_was_kicked(state, object_id),
+        FilterProp::ManaSpentToCast {
+            metric,
+            comparator,
+            count,
+        } => {
+            let ctx = match source.controller {
+                Some(controller) => {
+                    FilterContext::from_source_with_controller(source.id, controller)
+                }
+                None => FilterContext::from_source(state, source.id),
+            };
+            let spent = crate::game::quantity::resolve_mana_spent_to_cast_metric(
+                state, object_id, metric, &ctx, None,
+            );
+            comparator.evaluate(
+                spent.unwrap_or(0),
+                i32::try_from(*count).unwrap_or(i32::MAX),
+            )
+        }
         // CR 605.1: both mana-ability categories — an activated one (CR 605.1a,
         // via the single activated classifier) or a triggered one (CR 605.1b,
         // via the static definition classifier over the live trigger list).
@@ -15805,6 +15883,7 @@ fn zone_change_record_matches_property(
         // or never was a spell). Fail closed — the snapshot carries no such info.
         | FilterProp::HasXInManaCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         // CR 602.1a: a fact of an activation, not of an object. An activation
         // trigger's matcher binds it from its `AbilityActivated` event before
         // the departed-source branch (`bind_activation_cost_x`), so this record
@@ -21975,6 +22054,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         let filter = TargetFilter::Typed(
             TypedFilter::creature()
@@ -22097,6 +22177,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         let non_x_record = SpellCastRecord {
             has_x_in_cost: false,
@@ -22283,6 +22364,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         let exile_record = SpellCastRecord {
             from_zone: Zone::Exile,
@@ -31209,6 +31291,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }
         };
 
@@ -31219,6 +31302,7 @@ mod tests {
             &legendary_record,
             &FilterProp::Historic,
             PlayerId(0),
+            &[],
         ));
 
         // Leg 2: non-legendary artifact spell.
@@ -31227,6 +31311,7 @@ mod tests {
             &artifact_record,
             &FilterProp::Historic,
             PlayerId(0),
+            &[],
         ));
 
         // Leg 3: Saga spell (legendary enchantment subtype).
@@ -31239,6 +31324,7 @@ mod tests {
             &saga_record,
             &FilterProp::Historic,
             PlayerId(0),
+            &[],
         ));
 
         // Negative: vanilla creature spell.
@@ -31247,6 +31333,7 @@ mod tests {
             &vanilla_record,
             &FilterProp::Historic,
             PlayerId(0),
+            &[],
         ));
     }
 
@@ -31882,6 +31969,7 @@ mod tests {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         };
         let dragon_filter = make_subtype_filter("Dragon");
         let plains_filter = make_subtype_filter("Plains");
@@ -33630,6 +33718,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }

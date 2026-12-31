@@ -8986,6 +8986,16 @@ pub enum FilterProp {
     /// (Vine Gecko). Live evaluation reads `pending_cast` / `GameObject.kickers_paid`;
     /// turn-history evaluation reads `SpellCastRecord.was_kicked`.
     WasKicked,
+    /// CR 106.3 + CR 601.2h: Matches spells by the mana spent to cast them. Used for
+    /// "that mana from a Treasure was spent to cast" (Rain of Riches) and "if mana from
+    /// an artifact was spent to cast it" (Shadow the Hedgehog). Live evaluation reads
+    /// the spell's payment; turn-history evaluation reads the payment its
+    /// `SpellCastRecord` kept.
+    ManaSpentToCast {
+        metric: CastManaSpentMetric,
+        comparator: Comparator,
+        count: u32,
+    },
     /// CR 605.1: Matches objects that have at least one ability classified as a
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
@@ -9229,6 +9239,7 @@ impl FilterProp {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10542,6 +10553,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -10692,6 +10704,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         FilterProp::SharesQuality { reference, .. } => reference.as_deref().is_some_and(recurse),
         // CR 115.9b/9c: the stack entry's target-side filters.
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => recurse(filter),
+        FilterProp::ManaSpentToCast { metric, .. } => metric.source_filter().is_some_and(recurse),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -11006,6 +11019,9 @@ pub fn filter_prop_grammar_any(
             FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
                 filter_grammar_any(filter, visit)
             }
+            FilterProp::ManaSpentToCast { metric, .. } => metric
+                .source_filter()
+                .is_some_and(|inner| filter_grammar_any(inner, visit)),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -11649,6 +11665,19 @@ pub fn rewrite_filter_prop<C>(
                     slot_context,
                 )
             })
+        }
+        FilterProp::ManaSpentToCast { metric, .. } => {
+            if let Some(filter) = metric.source_filter_mut() {
+                rewrite_filter_props(
+                    filter,
+                    rewrite_node,
+                    rewrite,
+                    post_property,
+                    complete,
+                    object_information_available,
+                    slot_context,
+                );
+            }
         }
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
             rewrite_filter_props(
@@ -12457,6 +12486,11 @@ fn spell_history_prop_is_evaluable(prop: &FilterProp) -> bool {
             matches!(owner, None | Some(ControllerRef::You))
         }
         FilterProp::Cmc { value, .. } => matches!(value, QuantityExpr::Fixed { .. }),
+        // The record keeps the characteristics each source of the mana had, the same
+        // facts as it keeps of a spell.
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_none_or(spell_history_filter_is_evaluable),
         FilterProp::ManaValueParity { parity } => matches!(parity, ParitySource::Fixed(_)),
         FilterProp::AnyOf { props } => props.iter().all(spell_history_prop_is_evaluable),
         FilterProp::Not { prop } => spell_history_prop_is_evaluable(prop),
@@ -14510,6 +14544,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_some_and(|filter| target_filter_has_unsupported_selected_ref(filter, true)),
         FilterProp::DifferentNameFrom { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
@@ -15470,6 +15507,23 @@ pub enum CastManaSpentMetric {
     OfColor { color: ManaType },
     /// Amount of mana whose source matched the filter at payment time.
     FromSource { source_filter: TargetFilter },
+}
+
+impl CastManaSpentMetric {
+    /// The filter for the sources of the mana, when the metric names one.
+    pub fn source_filter(&self) -> Option<&TargetFilter> {
+        match self {
+            Self::FromSource { source_filter } => Some(source_filter),
+            Self::Total | Self::DistinctColors | Self::OfColor { .. } => None,
+        }
+    }
+
+    pub fn source_filter_mut(&mut self) -> Option<&mut TargetFilter> {
+        match self {
+            Self::FromSource { source_filter } => Some(source_filter),
+            Self::Total | Self::DistinctColors | Self::OfColor { .. } => None,
+        }
+    }
 }
 
 /// CR 612.2 + CR 107.4: How a mana-spent condition's color was written. A
@@ -33471,6 +33525,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33728,6 +33783,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
