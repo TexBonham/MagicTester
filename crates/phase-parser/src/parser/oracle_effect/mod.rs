@@ -44021,8 +44021,8 @@ fn try_parse_activate_as_instant_permission(
 }
 
 /// CR 608.2g + CR 601.2 + CR 118.9 + CR 202.3: Parse the free-cast window class —
-/// "you may cast up to N [instant and/or sorcery] spells [with total mana value
-/// M or less] from your graveyard and/or hand without paying their mana costs".
+/// "you may cast [up to N | any number of] [red] [instant and/or sorcery] spells [with total
+/// mana value M or less] from your graveyard and/or hand without paying their mana costs".
 /// The type phrase is optional: the bare "up to N spells" (Power Without
 /// Equal) admits any castable face.
 ///
@@ -44031,18 +44031,18 @@ fn try_parse_activate_as_instant_permission(
 /// your graveyard, exile them instead" rider (CR 614.1a) is absorbed by
 /// `parse_effect_chain_ir` so this parser stays at the per-clause seam.
 ///
-/// Built from composed nom combinators: a fixed "you may cast up to " / "cast up
-/// to " prefix, `parse_number` for the count, an `alt()` over the candidate type
-/// phrase, an optional "with total mana value M or less" budget, and the
-/// graveyard-and/or-hand zone tail. Distinct from `try_parse_cast_effect` (which
-/// grants a `CastFromZone` permission on a single targeted/anaphoric card).
+/// Built from composed nom combinators: a fixed "[you may] cast " prefix, the
+/// quantifier, an `alt()` over the candidate type phrase, an optional "with total mana
+/// value M or less" budget, and the graveyard-and/or-hand zone tail. Distinct from
+/// `try_parse_cast_effect` (which grants a `CastFromZone` permission on a single
+/// targeted/anaphoric card).
 fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
-    // CR 601.2: "[you may] cast up to N " — fixed prefix + count. The chain
-    // parser strips a leading optional "you may" before imperative dispatch, so
-    // the per-clause parser accepts both the printed and stripped forms here.
-    let (rest, _) = alt((tag::<_, _, E>("you may cast up to "), tag("cast up to ")))
+    // CR 601.2: "[you may] cast " — the chain parser strips a leading optional "you may"
+    // before imperative dispatch, so the per-clause parser accepts both the printed and
+    // stripped forms here.
+    let (rest, _) = (opt(tag::<_, _, E>("you may ")), tag("cast "))
         .parse(lower)
         .ok()?;
     // CR 608.2c (strict lowering): the shared cap authority refuses `0` and any
@@ -44050,14 +44050,16 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     // followed by `count as u8`, which wrapped a printed "up to 300" to 44 — a
     // silent rules error. An out-of-range literal now fails the parse and the
     // clause falls through unlowered rather than casting a fabricated bound.
-    let (rest, count) = parse_representable_cast_count(rest).ok()?;
-    // This arm matched a printed "up to N", so the bound is stated — `Some`.
-    // `None` (unbounded "any number of spells") is produced only by the
-    // `ResolutionCastWindow` route, which does not pass through here.
-    let count = Some(count);
-    // `parse_number` leaves the trailing word boundary; consume the space
-    // before the candidate type phrase.
-    let (rest, _) = tag::<_, _, E>(" ").parse(rest).ok()?;
+    // CR 107.1c: "any number of spells" states no bound — `None`.
+    let (rest, count) = alt((
+        value(None, tag::<_, _, E>("any number of ")),
+        map(
+            delimited(tag("up to "), parse_representable_cast_count, tag(" ")),
+            Some,
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
 
     // CR 601.2a: candidate type phrase. Compose the union over the published
     // surface forms ("instant and/or sorcery", "instant or sorcery") plus the
@@ -44092,19 +44094,15 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 
     // CR 601.2a: zone tail — "from your graveyard and/or hand" (either order) or
     // a single-zone variant. Parse the zone set from the remainder.
-    let zones = parse_free_cast_zone_tail(rest)?;
+    let (rest, zones) = parse_free_cast_zone_tail(rest)?;
 
     // CR 118.9: `Effect::FreeCastFromZones` is a *free* cast — only lower a
     // "cast up to N ... from graveyard/hand" clause to it when the spell actually
     // grants the cast without its mana cost. A hypothetical pay-required
     // "cast up to N from your graveyard" (the controller still pays) must NOT be
-    // treated as free, so require the "without paying their mana cost(s)" clause
-    // (singular for a single-cast variant, plural for "up to N") in this clause.
-    if !nom_primitives::scan_contains(rest, "without paying their mana cost")
-        && !nom_primitives::scan_contains(rest, "without paying its mana cost")
-    {
-        return None;
-    }
+    // treated as free, so the clause must end in "without paying their mana cost(s)"
+    // (singular for a single-cast variant, plural for "up to N").
+    parse_without_paying_mana_cost_tail(rest).ok()?;
 
     Some(Effect::FreeCastFromZones {
         count,
@@ -44121,8 +44119,23 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 /// class is not Invoke-Calamity-only.
 fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)> {
     type E<'a> = OracleError<'a>;
-    let instant = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant));
-    let sorcery = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery));
+    // CR 105.2: a color before the types holds for each of them ("red instant and/or
+    // sorcery cards").
+    let (input, color) = opt(terminated(nom_primitives::parse_color, tag::<_, _, E>(" ")))
+        .parse(input)
+        .ok()?;
+    let typed = |card_type| {
+        TargetFilter::Typed(
+            TypedFilter::new(card_type).properties(
+                color
+                    .map(|color| FilterProp::HasColor { color })
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+    };
+    let instant = || typed(TypeFilter::Instant);
+    let sorcery = || typed(TypeFilter::Sorcery);
     let both = || TargetFilter::Or {
         filters: vec![instant(), sorcery()],
     };
@@ -44146,6 +44159,9 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     // than by this filter. Consumes the noun itself, plurals first; the zone
     // tail's leading-space tag is the word-boundary check, so anything else
     // fails closed back to the tail-branch refusal.
+    if color.is_some() {
+        return None;
+    }
     alt((
         value(TargetFilter::Any, tag::<_, _, E>("spells")),
         value(TargetFilter::Any, tag("spell")),
@@ -44156,15 +44172,15 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     .ok()
 }
 
-/// CR 601.2a: Parse the "from <zones>" tail of a free-cast window, returning the
-/// controller-owned zones to draw candidates from. Accepts the graveyard/hand
-/// union in either order plus the single-zone variants.
-fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
+/// CR 601.2a: Parse the "from <zones>" part of a free-cast window, returning what
+/// follows it and the controller-owned zones to draw candidates from. Accepts the
+/// graveyard/hand union in either order plus the single-zone variants.
+fn parse_free_cast_zone_tail(input: &str) -> Option<(&str, Vec<Zone>)> {
     type E<'a> = OracleError<'a>;
 
     let (rest, _) = tag::<_, _, E>(" from your ").parse(input).ok()?;
     let (rest, first) = parse_free_cast_zone_word(rest).ok()?;
-    let (_, second) = opt(preceded(
+    let (rest, second) = opt(preceded(
         alt((tag::<_, _, E>(" and/or "), tag(" or "))),
         preceded(opt(tag("your ")), parse_free_cast_zone_word),
     ))
@@ -44175,7 +44191,7 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
         (&first, second.as_ref()),
         (Zone::Graveyard, Some(Zone::Hand)) | (Zone::Hand, Some(Zone::Graveyard))
     ) {
-        return Some(vec![Zone::Graveyard, Zone::Hand]);
+        return Some((rest, vec![Zone::Graveyard, Zone::Hand]));
     }
 
     let mut zones = vec![first];
@@ -44184,7 +44200,7 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
             zones.push(zone);
         }
     }
-    Some(zones)
+    Some((rest, zones))
 }
 
 fn parse_free_cast_zone_word(input: &str) -> OracleResult<'_, Zone> {
@@ -75846,8 +75862,8 @@ mod token_population_walk_tests {
         );
     }
 
-    /// CR 303.4i: the put host tail recognizes only the iteration member "it",
-    /// to the end of the clause.
+    /// CR 303.4i: the put host tail names the source or the referent of its pronoun, to the
+    /// end of the clause.
     #[test]
     fn put_attach_tail_recognizes_only_the_member_pronoun() {
         for tail in [

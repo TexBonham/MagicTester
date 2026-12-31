@@ -305,6 +305,7 @@ mod cascade_spell_ability_spells;
 mod case_solved_static_gate;
 mod case_solves_only_on_your_end_step;
 mod cast_announcement_target_projection;
+mod cast_any_number_of_spells_for_free;
 mod cast_cost_exile_links;
 mod cast_decline_branch_is_not_a_graveyard_rider;
 mod cast_during_resolution_pipeline;

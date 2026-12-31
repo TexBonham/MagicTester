@@ -72546,16 +72546,6 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
             "any number of target",
             "you may cast any number of target cards of the other type from your graveyard",
         ),
-        // A quantified pool whose noun Branch 2 could not type: the bare `Any`
-        // fallback would grant a cast of every card in every zone.
-        (
-            "Chandra Ablaze",
-            "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
-        ),
-        (
-            "The Great Synthesis",
-            "you may cast any number of spells from your hand without paying their mana costs",
-        ),
     ] {
         let effect = parse_effect(text);
         let Effect::Unimplemented { name: gap, .. } = &effect else {
