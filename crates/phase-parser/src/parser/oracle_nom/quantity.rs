@@ -9,7 +9,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
 use nom::character::complete::{alphanumeric1, multispace1, satisfy};
 use nom::combinator::{
-    all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
+    all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, recognize, value, verify,
 };
 use nom::multi::{many0, many1, separated_list1};
 use nom::sequence::{delimited, pair, preceded, terminated};
@@ -6303,20 +6303,24 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // "damage dealt".
         //
         // CR 120.9 + CR 608.2c: the explicit "the amount of damage those
-        // creatures dealt to that player" (Quartzwood Crasher) names the
-        // triggering sources and recipient of a batched combat-damage trigger;
+        // creatures dealt to that player" (Quartzwood Crasher), "it dealt to that
+        // player" (Desmond Miles) names the
+        // triggering sources and recipient of a combat-damage trigger;
         // it reads the same per-occurrence amount. Only the printed wording is
         // admitted, so it requires "the amount of" and "to that player".
         value(
             QuantityRef::EventContextAmount,
             alt((
-                preceded(
-                    tag("the amount of "),
-                    preceded(
-                        tag("damage "),
-                        preceded(tag("those creatures dealt "), tag("to that player")),
-                    ),
-                ),
+                recognize((
+                    tag("the amount of damage "),
+                    alt((
+                        tag("those creatures"),
+                        tag("this creature"),
+                        tag("it"),
+                        tag("~"),
+                    )),
+                    tag(" dealt to that player"),
+                )),
                 preceded(
                     opt(alt((tag("the amount of "), tag("amount of "), tag("the ")))),
                     tag("damage dealt"),
@@ -7307,12 +7311,12 @@ fn parse_population_player_anaphor(input: &str) -> OracleResult<'_, ()> {
         alt((
             tag("that player"),
             tag("they"),
+            tag("those players"),
+            tag("those opponents"),
             preceded(alt((tag("its "), tag("their "))), tag("controller")),
         ))
     };
     alt((
-            tag("those players"),
-            tag("those opponents"),
         value(
             (),
             verify(parse_controller_phrase, |phrase| {

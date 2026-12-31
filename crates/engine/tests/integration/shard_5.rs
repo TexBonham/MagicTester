@@ -418,6 +418,7 @@ mod the_aetherspark_cant_be_attacked;
 mod the_black_arrow_dragon_gated_destroy;
 mod the_chain_veil_loyalty_grants;
 mod the_creature_of_an_equipment_trigger;
+mod the_damage_it_dealt_to_that_player;
 mod the_exiled_cards_come_back;
 mod the_fourteenth_doctor_graveyard_copy;
 mod the_gaffer_each_end_step;
