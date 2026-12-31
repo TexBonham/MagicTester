@@ -588,11 +588,13 @@ fn parse_self_referential_pt(input: &str) -> OracleResult<'_, FilterProp> {
 /// - infix: `less than [or equal to] N` / `greater than [or equal to] N`
 ///   (dynamic `QuantityRef` thresholds; strict `<`/`>` lower to LE/GE with an
 ///   `Offset` of -1/+1).
+/// - `equal to <qty>` (dynamic: "equal to the amount of {E} paid this way").
 /// - postfix: `N or less` / `N or greater` (literal or X thresholds).
 fn parse_pt_comparison_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
     let input = input.trim_start();
     alt((
         parse_pt_infix_tail,
+        parse_pt_equal_to_tail,
         parse_pt_postfix_tail,
         parse_pt_exact_tail,
     ))
@@ -643,6 +645,16 @@ fn parse_pt_infix_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExp
         _ => unreachable!("base_cmp is only LT or GT"),
     };
     Ok((rest, (comparator, value)))
+}
+
+/// Equality with a dynamic quantity: "equal to <qty>". "Equal to its toughness" compares the
+/// filtered object with itself, which a quantity can't say, so it stays unread.
+fn parse_pt_equal_to_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    map(
+        preceded((tag("equal to "), not(tag("its "))), parse_quantity_ref),
+        |qty| (Comparator::EQ, QuantityExpr::Ref { qty }),
+    )
+    .parse(input)
 }
 
 /// Postfix form: "<qty> or less" / "<qty> or greater".

@@ -677,6 +677,7 @@ mod pass_turn_siblings;
 mod pass_turn_teams;
 mod path_of_discovery_explore;
 mod pay_cost_tap_eligibility_cant_become_tapped;
+mod pay_one_or_more_energy;
 mod payment_continuation;
 mod payment_surplus_certificate;
 mod peace_in_our_time;

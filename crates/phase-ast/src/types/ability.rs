@@ -19071,6 +19071,18 @@ pub fn is_pay_any_amount(amount: &QuantityExpr) -> bool {
     )
 }
 
+/// CR 107.1c + CR 107.14: the least amount its payer may choose for a payment whose amount is
+/// chosen as it is paid: 0 for "any amount of {E}" ([`is_pay_any_amount`]), 1 for "one or more
+/// {E}", which the parser reads as X clamped to a minimum. `None` for every other amount.
+pub fn chosen_payment_minimum(amount: &QuantityExpr) -> Option<u32> {
+    match amount {
+        QuantityExpr::ClampMin { inner, minimum } if is_pay_any_amount(inner) => {
+            u32::try_from(*minimum).ok()
+        }
+        amount => is_pay_any_amount(amount).then_some(0),
+    }
+}
+
 /// CR 107: Back-compatible `Deserialize` for [`QuantityExpr`]. Accepts BOTH the
 /// canonical tagged form (`{"type":"Fixed","value":2}`) and the legacy bare
 /// integer (`2`, `-1`) that pre-`QuantityExpr` card-data.json and committed

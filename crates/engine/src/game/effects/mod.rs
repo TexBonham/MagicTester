@@ -24759,6 +24759,9 @@ fn optional_pay_cost_affordability_is_decidable(cost: &AbilityCost) -> bool {
         AbilityCost::TapCreatures { .. } | AbilityCost::SayPhrase { .. }
     ) || matches!(cost, AbilityCost::PayLife { amount }
             if !crate::types::ability::is_pay_any_amount(amount))
+        // CR 107.14: "one or more {E}" is impossible without energy.
+        || matches!(cost, AbilityCost::PayEnergy { amount }
+            if crate::types::ability::chosen_payment_minimum(amount).is_some_and(|min| min > 0))
         || matches!(cost, AbilityCost::Mana { cost }
             if !crate::game::casting_costs::cost_has_x(cost))
 }
