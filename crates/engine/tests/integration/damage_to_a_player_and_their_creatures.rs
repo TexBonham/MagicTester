@@ -127,3 +127,57 @@ fn planeswalkers_are_hit_too_where_the_card_says_so() {
         assert_eq!(runner.state().objects[&id].zone, Zone::Graveyard);
     }
 }
+
+/// CR 608.2f: the player and the creatures are hit by one action, so nothing of the sentence counts
+/// as unread, and the cards are playable.
+#[test]
+fn nothing_of_these_cards_counts_as_unread() {
+    let cases = [
+        ("The Great Work", THE_GREAT_WORK, "Enchantment", "Saga"),
+        ("Chandra, Bold Pyromancer", CHANDRA, "Planeswalker", "Chandra"),
+        (
+            "Chandra Nalaar",
+            "[+1]: Chandra Nalaar deals 1 damage to target player or planeswalker.\n[−X]: Chandra Nalaar deals X damage to target creature.\n[−8]: Chandra Nalaar deals 10 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "Planeswalker",
+            "Chandra",
+        ),
+        (
+            "Chandra, Pyrogenius",
+            "[+2]: Chandra deals 2 damage to each opponent.\n[−3]: Chandra deals 4 damage to target creature.\n[−10]: Chandra deals 6 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "Planeswalker",
+            "Chandra",
+        ),
+        ("Chandra's Flame Wave", FLAME_WAVE, "Sorcery", ""),
+        (
+            "Flame Wave",
+            "Flame Wave deals 4 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "Sorcery",
+            "",
+        ),
+        (
+            "Lavalanche",
+            "Lavalanche deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "Sorcery",
+            "",
+        ),
+        (
+            "Bonfire of the Damned",
+            "Bonfire of the Damned deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "Sorcery",
+            "",
+        ),
+    ];
+    for (name, text, card_type, subtype) in cases {
+        let subtypes: Vec<String> = Some(subtype.to_string())
+            .filter(|subtype| !subtype.is_empty())
+            .into_iter()
+            .collect();
+        let parsed =
+            engine::parser::parse_oracle_text(text, name, &[], &[card_type.to_string()], &subtypes);
+        assert!(
+            parsed.parse_warnings.is_empty(),
+            "{name}: {:?}",
+            parsed.parse_warnings
+        );
+    }
+}
