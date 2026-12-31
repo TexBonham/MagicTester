@@ -26928,11 +26928,10 @@ fn discard_or_mill_splits_into_two_triggers() {
     );
 
     // Second half — "Whenever an opponent mills one or more cards": batched
-    // (CR 603.2c: one firing per mill instruction, not per milled card) and
-    // opponent-scoped. The active-voice mill arm binds the scope to the MILLED
-    // CARD (`valid_card.controller == Opponent`: it lives in the milling
-    // opponent's library) and leaves `valid_target` unset — that is the shape
-    // `trigger_matchers::match_milled` reads. Must never be `Unknown`.
+    // (CR 603.2c: one firing for each opponent who mills, not per milled card) and
+    // opponent-scoped: the milled card is the milling opponent's
+    // (`valid_card.controller == Opponent`) and `valid_target` names the player who
+    // mills, which `trigger_matchers::match_milled` reads. Must never be `Unknown`.
     let milled = &triggers[1];
     assert_eq!(milled.mode, TriggerMode::Milled);
     assert!(
@@ -26940,8 +26939,11 @@ fn discard_or_mill_splits_into_two_triggers() {
         "\"one or more\" on the mill half stamps batched"
     );
     assert_eq!(
-        milled.valid_target, None,
-        "the active-voice mill arm scopes the card, not a target"
+        milled.valid_target,
+        Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent)
+        )),
+        "the player who mills"
     );
     assert!(
         matches!(
@@ -27067,11 +27069,9 @@ fn trigger_one_or_more_players_discard() {
     assert_eq!(def.valid_target, None); // any player
 }
 
-/// CR 603.2c: Tinybones, Pocket Nuisance's second ability — "a player" is the
-/// singular-subject spelling of the same any-player actor as "one or more
-/// players" above (both resolve to `valid_target: None`), and must pick up
-/// the same "one or more <cards>" batching so the damage ability fires once
-/// per discard event rather than once per discarded card.
+/// CR 603.2c: Tinybones, Pocket Nuisance's second ability. "A player" is one player at a time: the
+/// ability fires once for each player who discards, not once for "one or more players" together
+/// and not once per discarded card. `valid_target: Player` says so.
 #[test]
 fn trigger_a_player_discards_one_or_more_cards() {
     let def = parse_trigger_line(
@@ -27080,7 +27080,7 @@ fn trigger_a_player_discards_one_or_more_cards() {
     );
     assert_eq!(def.mode, TriggerMode::DiscardedAll);
     assert!(def.batched);
-    assert_eq!(def.valid_target, None); // any player, not just an opponent
+    assert_eq!(def.valid_target, Some(TargetFilter::Player));
 }
 
 /// The same batching axis composed onto the "an opponent"/"each player"
@@ -27110,7 +27110,7 @@ fn trigger_each_player_discards_one_or_more_cards() {
     );
     assert_eq!(def.mode, TriggerMode::DiscardedAll);
     assert!(def.batched);
-    assert_eq!(def.valid_target, None);
+    assert_eq!(def.valid_target, Some(TargetFilter::Player));
 }
 
 // ── Work Item 3: Noncombat Damage to Opponent ─────────────────

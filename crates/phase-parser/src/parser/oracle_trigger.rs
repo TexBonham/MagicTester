@@ -20470,6 +20470,13 @@ fn try_parse_event(
             let mut def = make_base();
             def.mode = TriggerMode::Milled;
             def.valid_card = Some(card_filter);
+            // CR 603.2c: "a player mills one or more ..." is one event for each player.
+            if tag::<_, _, OracleError<'_>>("one or more ")
+                .parse(after_mills)
+                .is_ok()
+            {
+                def.valid_target = Some(subject.clone());
+            }
             return Some((TriggerMode::Milled, def));
         }
     }
@@ -29307,16 +29314,6 @@ fn try_parse_discard_trigger(
     .parse(lower)
     .ok()?;
 
-    fn discard_actor_filter(controller_ref: Option<ControllerRef>) -> Option<TargetFilter> {
-        match controller_ref {
-            Some(ControllerRef::You) => Some(TargetFilter::Controller),
-            Some(ControllerRef::Opponent) => Some(TargetFilter::Typed(
-                TypedFilter::default().controller(ControllerRef::Opponent),
-            )),
-            _ => None,
-        }
-    }
-
     fn discard_card_filter(after_verb: &str) -> Option<TargetFilter> {
         fn discard_filter_tail_is_complete(rest: &str) -> bool {
             let rest = rest.trim().trim_end_matches('.').trim();
@@ -29404,24 +29401,41 @@ fn try_parse_discard_trigger(
 
     // Determine subject and find "discards"/"discard" verb using nom alt().
     // "one or more players discard " is the plural-subject spelling of the
-    // same any-player actor as "a player discards "/"each player discards "
-    // (all three carry no controller restriction — `discard_actor_filter`
-    // maps every one of them to `None`), so it lives on this axis rather
-    // than a separate branch.
-    fn parse_discard_subject(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    // any-player actor of "a player discards "/"each player discards ": none of
+    // the three carries a controller restriction, but only the singular ones name
+    // a player whose cards are an event of their own.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DiscardActor {
+        You,
+        AnOpponent,
+        AnyPlayer,
+        OneOrMorePlayers,
+    }
+    fn parse_discard_subject(input: &str) -> OracleResult<'_, DiscardActor> {
         alt((
-            value(Some(ControllerRef::You), tag("you discard ")),
-            value(Some(ControllerRef::Opponent), tag("an opponent discards ")),
-            value(None, tag("a player discards ")),
-            value(None, tag("each player discards ")),
-            value(None, tag("one or more players discard ")),
+            value(DiscardActor::You, tag("you discard ")),
+            value(DiscardActor::AnOpponent, tag("an opponent discards ")),
+            value(
+                DiscardActor::AnyPlayer,
+                alt((tag("a player discards "), tag("each player discards "))),
+            ),
+            value(
+                DiscardActor::OneOrMorePlayers,
+                tag("one or more players discard "),
+            ),
         ))
         .parse(input)
     }
-    let (after_verb, controller_ref) = parse_discard_subject.parse(event).ok()?;
+    let (after_verb, actor) = parse_discard_subject.parse(event).ok()?;
 
     let mut def = make_base();
-    def.valid_target = discard_actor_filter(controller_ref);
+    def.valid_target = match actor {
+        DiscardActor::You => Some(TargetFilter::Controller),
+        DiscardActor::AnOpponent => Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent),
+        )),
+        DiscardActor::AnyPlayer | DiscardActor::OneOrMorePlayers => None,
+    };
 
     if is_discarded_self_reference(after_verb) {
         def.mode = TriggerMode::Discarded;
@@ -29453,6 +29467,12 @@ fn try_parse_discard_trigger(
         // an always-true Typed(Card) filter) keeps the parsed shape minimal.
         if !is_plain_card_filter(&card_filter) {
             def.valid_card = Some(card_filter);
+        }
+        // CR 603.2c: "a player discards one or more cards" is one event for each
+        // player (Tinybones, Pocket Nuisance), "one or more players discard" is one
+        // for all of them (Hostile Investigator).
+        if actor == DiscardActor::AnyPlayer {
+            def.valid_target = Some(TargetFilter::Player);
         }
         def.batched = true;
     } else {
