@@ -2434,7 +2434,9 @@ fn parse_chosen_type_clause(input: &str) -> Option<ManaSpendRestriction> {
     .parse(input)
     .ok()?;
     match (spell, activation) {
-        (Some(CoreType::Creature), None) => Some(ManaSpendRestriction::ChosenCreatureType),
+        // "Spells of the chosen type" (Echoing Cavern) are creature spells but for the rare
+        // kindred spell.
+        (Some(CoreType::Creature) | None, None) => Some(ManaSpendRestriction::ChosenCreatureType),
         (card_type, Some(source)) if source == card_type => {
             Some(ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation {
                 card_type,

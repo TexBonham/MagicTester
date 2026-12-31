@@ -2732,9 +2732,10 @@ fn freeze_cast_permission_constraint(
     let (comparator, value) = match constraint {
         Some(CastPermissionConstraint::ManaValue { comparator, value }) => (comparator, value),
         Some(CastPermissionConstraint::Spell { filter }) => {
+            let filter = settle_mana_value_parity(state, ability, filter);
             return Some(CastPermissionConstraint::Spell {
                 filter: freeze_resolution_cast_filter(state, ability, filter, None),
-            })
+            });
         }
         None => return None,
     };
@@ -2748,6 +2749,37 @@ fn freeze_cast_permission_constraint(
         comparator,
         value: QuantityExpr::Fixed { value: resolved },
     })
+}
+
+/// "You may cast it without paying its mana cost if its mana value is odd" asks the revealed card,
+/// not the spell that it becomes (ruling on Yennett, Cryptic Sovereign). CR 202.3d: so
+/// either half of a split card may be cast when both together are odd.
+fn settle_mana_value_parity(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: TargetFilter,
+) -> TargetFilter {
+    use crate::types::ability::{FilterProp, TypedFilter};
+
+    let (TargetFilter::Typed(mut typed), Some(TargetRef::Object(card))) =
+        (filter.clone(), ability.targets.first())
+    else {
+        return filter;
+    };
+    let (parity, rest): (Vec<_>, Vec<_>) = typed
+        .properties
+        .into_iter()
+        .partition(|prop| matches!(prop, FilterProp::ManaValueParity { .. }));
+    if parity.is_empty() {
+        return filter;
+    }
+    let asked = TargetFilter::Typed(TypedFilter::card().properties(parity));
+    let context = crate::game::filter::FilterContext::from_ability(ability);
+    if !crate::game::filter::matches_target_filter(state, *card, &asked, &context) {
+        return TargetFilter::None;
+    }
+    typed.properties = rest;
+    TargetFilter::Typed(typed)
 }
 
 fn effective_cast_from_zone_constraint(

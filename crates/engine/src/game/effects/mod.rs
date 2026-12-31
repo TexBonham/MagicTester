@@ -10835,6 +10835,19 @@ pub(crate) fn optional_decline_branch<'a>(
         }
         Cow::Borrowed(sub)
     };
+    // CR 608.2c: "if that card is still on top of your library" (Commander Spock) asks about the
+    // object of the declined instruction, as it does after an accepted one.
+    if matches!(
+        branch.condition,
+        Some(AbilityCondition::TargetMatchesFilter {
+            subject: ObjectScope::Target,
+            subject_slot: None,
+            ..
+        })
+    ) && should_propagate_parent_targets(ability, &branch)
+    {
+        branch.to_mut().mirror_targets_from(ability);
+    }
     // CR 608.2c + CR 609.3 + CR 701.23a: a declined search produced no found
     // object. Select surviving instructions before any result gate or fallback
     // reads the source. Runtime and search-ordering consume this same branch.
@@ -25745,17 +25758,19 @@ fn optional_instruction_is_infeasible(
                         // CR 305.9: a land is never cast.
                         return false;
                     }
-                    // CR 608.2d + CR 709.3a + CR 712.8c: a capped free cast of an
-                    // exiled card made while this ability resolves is offered
+                    // CR 608.2d + CR 709.3a + CR 712.8c: a free cast with a condition
+                    // made while this ability resolves is offered
                     // only if the exact resolution cast could happen now, judged
                     // per castable face with the cap frozen as the cast will see
                     // it. The card's off-stack characteristics (a split card's
-                    // combined mana value) and an unresolved dynamic cap do not
+                    // combined mana value, a creature card with an instant
+                    // Adventure on top of the library: Galvanoth) and an
+                    // unresolved dynamic cap do not
                     // decide it. Private looked-at picks keep the dry run below.
                     if driver.is_during_resolution()
                         && *without_paying_mana_cost
                         && constraint.is_some()
-                        && object.zone == Zone::Exile
+                        && !(object.zone == Zone::Library && target.references_exiled_by_source())
                     {
                         return cast_from_zone::immediate_resolution_cast_is_possible(
                             state, ability, id,

@@ -45967,11 +45967,22 @@ fn proposed_spell_condition(clause: &str) -> ProposedSpellCondition {
     let Some((_, tail)) = split_proposed_spell_condition(clause) else {
         return ProposedSpellCondition::Absent;
     };
+    // "The player casts it without paying its mana cost if able" (Omen Machine) says that the
+    // cast isn't optional; it asks nothing of the spell.
+    if is_bare_if_able(tail) {
+        return ProposedSpellCondition::Absent;
+    }
     parse_proposed_spell_condition(tail)
         .map(|(_, constraint)| constraint)
         .ok()
         .or_else(|| parse_cast_permission_constraint(clause))
         .map_or(ProposedSpellCondition::Unread, ProposedSpellCondition::Read)
+}
+
+fn is_bare_if_able(input: &str) -> bool {
+    all_consuming((tag::<_, _, OracleError<'_>>("if able"), opt(tag("."))))
+        .parse(input.trim_end())
+        .is_ok()
 }
 
 /// The clause before its "if", and the rest from the "if" on.
