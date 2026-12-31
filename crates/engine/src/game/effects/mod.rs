@@ -54167,6 +54167,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 owner: PlayerId(0),
                 arrival: crate::types::game_state::ArrivalIdentity {
                     owner: PlayerId(0),
@@ -55361,6 +55362,7 @@ mod tests {
             to,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 mana_value,
                 ..ZoneChangeRecord::test_minimal(object_id, Some(from), to)
             }),
@@ -60275,6 +60277,7 @@ mod tests {
         let moved = ObjectId(7);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Eight Mana Creature".to_string(),
             mana_value: 8,
             controller: PlayerId(0),
@@ -76975,6 +76978,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 linked_exile_snapshot: vec![
                     LinkedExileSnapshot {
                         exiled_id: exiled_a,
@@ -77430,6 +77434,7 @@ mod tests {
             to: Zone::Battlefield,
             record: Box::new(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 core_types: vec![CoreType::Creature],
                 ..crate::types::game_state::ZoneChangeRecord::test_minimal(
                     entering,
@@ -85694,6 +85699,7 @@ mod tests {
     fn zone_changed_event(object_id: ObjectId, owner: PlayerId) -> GameEvent {
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner,
@@ -85888,6 +85894,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let record = |id: u64, owner: PlayerId, to: Zone| ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner,

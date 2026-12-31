@@ -8915,6 +8915,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
     }
     let record = ZoneChangeRecord {
         departed_face_down: None,
+        moved_by: None,
         object_id,
         name: lki.name.clone(),
         core_types: lki.card_types.clone(),
@@ -14749,7 +14750,7 @@ fn matches_filter_prop(
         // creature-restricted. Haste-independent (reads the raw flag, NOT the
         // haste-folding `has_summoning_sickness`).
         FilterProp::ControlledContinuouslySinceTurnBegan => !obj.summoning_sick,
-        FilterProp::ZoneChangedThisTurn { from, to } => {
+        FilterProp::ZoneChangedThisTurn { from, to, by } => {
             // CR 400.7: an object that changes zones becomes a NEW object. This
             // engine models that by resetting per-zone state rather than by
             // reminting the `ObjectId`, so `zone_changes_this_turn` accumulates
@@ -14774,6 +14775,7 @@ fn matches_filter_prop(
                 .is_some_and(|record| {
                     from.is_none_or(|zone| record.from_zone == Some(zone))
                         && to.is_none_or(|zone| record.to_zone == zone)
+                        && by.is_none_or(|cause| record.moved_by == Some(cause))
                 })
         }
         // CR 508.1a: Creature was declared as an attacker this turn (board-wide,
@@ -20208,6 +20210,7 @@ mod tests {
 
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             controller: PlayerId(1),
             owner: PlayerId(1),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -26267,6 +26270,7 @@ mod tests {
         // R13–R15: the record door reads the same reference and the same rule.
         let record_named = |name: &str| ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: name.to_string(),
             ..ZoneChangeRecord::test_minimal(target, Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -26489,6 +26493,7 @@ mod tests {
         );
         let record_forest = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Forest".to_string(),
             ..ZoneChangeRecord::test_minimal(forest, Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -26538,6 +26543,7 @@ mod tests {
             );
             let record = ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: half.to_string(),
                 ..ZoneChangeRecord::test_minimal(
                     permanent,
@@ -29015,6 +29021,7 @@ mod tests {
         });
         let mut record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             mana_value: 1,
             ..ZoneChangeRecord::test_minimal(ObjectId(90), Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -29124,6 +29131,7 @@ mod tests {
         let spell_record = spell_cast_record_from_object(spell, Zone::Hand);
         let zone_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             mana_value: 1,
             ..ZoneChangeRecord::test_minimal(id, Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -29191,6 +29199,7 @@ mod tests {
         state.tracked_object_sets.insert(set, vec![member]);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             mana_value: 1,
             ..ZoneChangeRecord::test_minimal(member, Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -30665,6 +30674,7 @@ mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 entered_incarnation: Some(3),
                 name: "Original Entrant".into(),
                 ..ZoneChangeRecord::test_minimal(departed, Some(Zone::Hand), Zone::Battlefield)
@@ -30801,6 +30811,7 @@ mod tests {
         // Leg 1: legendary creature (Arbaaz Mir, In Garruk's Wake-style ETB).
         let legendary_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             supertypes: vec![Supertype::Legendary],
             ..ZoneChangeRecord::test_minimal(ObjectId(42), Some(Zone::Library), Zone::Battlefield)
@@ -30815,6 +30826,7 @@ mod tests {
         // Leg 2: non-legendary artifact (e.g. Sol Ring entering).
         let artifact_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Artifact],
             ..ZoneChangeRecord::test_minimal(ObjectId(43), Some(Zone::Hand), Zone::Battlefield)
         };
@@ -30829,6 +30841,7 @@ mod tests {
         // Legendary but the predicate matches on the Saga subtype alone).
         let saga_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Enchantment],
             subtypes: vec!["Saga".into()],
             ..ZoneChangeRecord::test_minimal(ObjectId(44), Some(Zone::Hand), Zone::Battlefield)
@@ -30843,6 +30856,7 @@ mod tests {
         // Negative: vanilla non-historic creature.
         let vanilla_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             ..ZoneChangeRecord::test_minimal(ObjectId(45), Some(Zone::Hand), Zone::Battlefield)
         };
@@ -30991,6 +31005,7 @@ mod tests {
         // base 1/1, current 2/2 (had a +1/+1 counter when it left the battlefield).
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             power: (Some(2)).into(),
             toughness: (Some(2)).into(),
@@ -31280,12 +31295,14 @@ mod tests {
         };
         let from_hand = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             attachments: vec![equipment.clone()],
             ..ZoneChangeRecord::test_minimal(id, Some(Zone::Hand), Zone::Graveyard)
         };
         let absent = ZoneChangeRecord::test_minimal(id, Some(Zone::Battlefield), Zone::Graveyard);
         let empty = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             trigger_source_context: state.objects[&id]
                 .snapshot_for_zone_change(id, Some(Zone::Battlefield), Zone::Graveyard)
                 .trigger_source_context,
@@ -31302,11 +31319,13 @@ mod tests {
             .insert(CounterType::Plus1Plus1, 1);
         let malformed = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             object_id: ObjectId(101),
             ..counted.clone()
         };
         let malformed_equipped = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             object_id: malformed.object_id,
             attachments: vec![equipment],
             ..empty.clone()
@@ -31382,6 +31401,7 @@ mod tests {
 
         let token_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             is_token: true,
             ..ZoneChangeRecord::test_minimal(ObjectId(42), Some(Zone::Battlefield), Zone::Graveyard)
@@ -31395,6 +31415,7 @@ mod tests {
 
         let nontoken_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             is_token: false,
             ..ZoneChangeRecord::test_minimal(ObjectId(43), Some(Zone::Battlefield), Zone::Graveyard)
@@ -31408,6 +31429,7 @@ mod tests {
 
         let enchanted_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             attachments: vec![AttachmentSnapshot {
                 object_id: ObjectId(100),
@@ -31468,6 +31490,7 @@ mod tests {
         );
         let attacking_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             combat_status: ZoneChangeCombatStatus {
                 attacking: true,
                 blocking: false,
@@ -31482,6 +31505,7 @@ mod tests {
         };
         let blocking_record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             combat_status: ZoneChangeCombatStatus {
                 attacking: false,
                 blocking: true,
@@ -31560,6 +31584,7 @@ mod tests {
         // (co-attacker present at zone-exit) must fail AttackingAlone.
         let attacked_with_company = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             combat_status: ZoneChangeCombatStatus {
                 attacking: true,
                 blocking: false,
@@ -31818,6 +31843,7 @@ mod tests {
                     FilterProp::ZoneChangedThisTurn {
                         from: Some(Zone::Battlefield),
                         to: Some(Zone::Graveyard),
+                        by: None,
                     },
                 ]),
         );
@@ -31828,6 +31854,7 @@ mod tests {
                 FilterProp::ZoneChangedThisTurn {
                     from: Some(Zone::Battlefield),
                     to: Some(Zone::Exile),
+                    by: None,
                 },
             ]));
         assert!(!matches_target_filter(
@@ -31896,6 +31923,7 @@ mod tests {
         let all_creature_types = vec!["Goblin".to_string()];
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             object_id: ObjectId(99),
             name: "Mistform Ultimus".to_string(),
             core_types: vec![CoreType::Creature],
@@ -34639,6 +34667,7 @@ mod dandan_axis_collapse_tests {
     fn record(from: Option<Zone>) -> ZoneChangeRecord {
         ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             owner: P0,
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -34882,6 +34911,7 @@ mod dandan_axis_collapse_tests {
             to: Zone::Hand,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 owner: P1,
                 arrival: crate::types::game_state::ArrivalIdentity {
                     owner: P1,
@@ -36919,6 +36949,7 @@ mod attached_set_host_filter_tests {
             .zone_changes_this_turn
             .push_back(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 attachments: vec![crate::types::game_state::AttachmentSnapshot {
                     object_id: att,
                     identity: Some(
@@ -36988,6 +37019,7 @@ mod attached_set_host_filter_tests {
             .zone_changes_this_turn
             .push_back(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 attachments: vec![crate::types::game_state::AttachmentSnapshot {
                     object_id: old_gear,
                     identity: Some(

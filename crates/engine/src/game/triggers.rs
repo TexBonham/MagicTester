@@ -29754,6 +29754,7 @@ pub mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 co_entered: co_entered.to_vec(),
                 ..ZoneChangeRecord::test_minimal(
                     object_id,
@@ -32906,6 +32907,7 @@ pub mod tests {
             to,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: "Test Object".to_string(),
                 core_types,
                 subtypes: subtypes.into_iter().map(str::to_string).collect(),
@@ -36010,6 +36012,7 @@ pub mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: "Test Token".to_string(),
                 core_types,
                 subtypes: subtypes.into_iter().map(str::to_string).collect(),
@@ -47086,6 +47089,7 @@ pub mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: "Bird".to_string(),
                 core_types: vec![CoreType::Creature],
                 keywords: vec![Keyword::Flying],

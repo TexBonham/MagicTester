@@ -27613,6 +27613,7 @@ mod tests {
             if target.properties.contains(&FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             })),
             "{accepted:?}"
         );
@@ -27661,6 +27662,7 @@ mod tests {
             assert!(target.properties.contains(&FilterProp::ZoneChangedThisTurn {
                 from,
                 to: Some(Zone::Graveyard),
+                by: None,
             }), "{text}: {target:?}");
         }
     }
@@ -27706,6 +27708,7 @@ mod tests {
                         FilterProp::ZoneChangedThisTurn {
                             from: Some(Zone::Battlefield),
                             to: Some(Zone::Graveyard),
+                            by: None,
                         }
                     )));
                 }

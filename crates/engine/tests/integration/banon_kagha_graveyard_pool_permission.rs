@@ -135,6 +135,7 @@ fn banon_pool_qualifier_lowers_to_arrival_plus_origin_exclusion() {
         props.contains(&FilterProp::ZoneChangedThisTurn {
             from: None,
             to: Some(Zone::Graveyard),
+            by: None,
         }),
         "the pool must require arrival in the graveyard THIS TURN — without it the \
          origin exclusion below is satisfied vacuously by every card already there; \
@@ -145,6 +146,7 @@ fn banon_pool_qualifier_lowers_to_arrival_plus_origin_exclusion() {
             prop: Box::new(FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             }),
         }),
         "the pool must exclude a battlefield origin (\"anywhere other than the \
@@ -172,6 +174,7 @@ fn kagha_pool_qualifier_scopes_each_branch_of_the_disjunction() {
     let expected = FilterProp::ZoneChangedThisTurn {
         from: Some(Zone::Library),
         to: Some(Zone::Graveyard),
+        by: None,
     };
     let TargetFilter::Or { filters } = affected else {
         panic!("Kagha prints a land/spell disjunction, so its pool is a union; got {affected:?}");

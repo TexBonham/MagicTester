@@ -7350,6 +7350,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 owner: PlayerId(0),
                 arrival: crate::types::game_state::ArrivalIdentity {
                     owner: PlayerId(0),
@@ -7942,8 +7943,8 @@ mod tests {
             let obj = state.objects.get_mut(&source).unwrap();
             obj.static_definitions = vec![StaticDefinition::new(StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
-            })
                 by: Default::default(),
+            })
             .affected(affected)]
             .into();
         };
@@ -8030,8 +8031,8 @@ mod tests {
             crate::types::ability::StaticDefinition::new(
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::AllPlayers,
-                },
                     by: Default::default(),
+                },
             )
             .affected(crate::types::ability::TargetFilter::SelfRef),
         );
@@ -8069,8 +8070,8 @@ mod tests {
             crate::types::ability::StaticDefinition::new(
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::Opponents,
-                },
                     by: Default::default(),
+                },
             )
             .affected(crate::types::ability::TargetFilter::Typed(
                 crate::types::ability::TypedFilter::creature()
@@ -8140,8 +8141,8 @@ mod tests {
             crate::types::ability::StaticDefinition::new(
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::Opponents,
-                },
                     by: Default::default(),
+                },
             )
             .affected(crate::types::ability::TargetFilter::Typed(
                 crate::types::ability::TypedFilter::creature()
@@ -9290,8 +9291,8 @@ mod tests {
                     crate::types::ability::StaticDefinition::new(
                         crate::types::statics::StaticMode::CantBeTargeted {
                             who: crate::types::statics::ProhibitionScope::AllPlayers,
-                        },
                             by: Default::default(),
+                        },
                     )
                     .affected(TargetFilter::SelfRef)
                     .active_zones(active_zones.clone()),
@@ -9773,6 +9774,7 @@ mod tests {
         ] {
             let record = ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 controller: PlayerId(1),
                 arrival: crate::types::game_state::ArrivalIdentity {
                     owner: PlayerId(0),
@@ -9827,6 +9829,7 @@ mod tests {
         let entering_creature_id = ObjectId(200);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             controller: PlayerId(1),
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner: PlayerId(0),

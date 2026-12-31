@@ -32865,6 +32865,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                         FilterProp::ZoneChangedThisTurn {
                             from: Some(Zone::Library),
                             to: Some(Zone::Graveyard),
+                            by: None,
                         }
                     )),
                     "filter must gate on Library->Graveyard this turn, got {:?}",

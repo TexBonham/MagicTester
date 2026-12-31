@@ -45407,6 +45407,7 @@ fn mass_reanimation_riders_printed_returns_keep_history_without_duration() {
                     FilterGrammarNode::Prop(FilterProp::ZoneChangedThisTurn {
                         from: Some(Zone::Battlefield),
                         to: Some(Zone::Graveyard),
+                        by: None,
                     })
                 )), "{name}: missing battlefield-to-graveyard history in {target:?}");
                 true
@@ -45653,6 +45654,7 @@ fn graveyard_history(from: Option<Zone>) -> FilterProp {
     FilterProp::ZoneChangedThisTurn {
         from,
         to: Some(Zone::Graveyard),
+        by: None,
     }
 }
 
@@ -46033,6 +46035,7 @@ fn put_there_this_turn_preserves_history_without_effect_duration() {
             FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Graveyard),
                 to: Some(Zone::Exile),
+                by: None,
             }
         } else {
             graveyard_history(Some(Zone::Battlefield))

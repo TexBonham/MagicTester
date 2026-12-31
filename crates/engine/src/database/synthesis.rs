@@ -14547,6 +14547,7 @@ mod fabricate_runtime_tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: name.to_string(),
                 core_types: vec![CoreType::Creature],
                 subtypes: vec![],

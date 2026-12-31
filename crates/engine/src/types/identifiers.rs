@@ -240,6 +240,7 @@ mod tests {
     fn entry_record(object_id: ObjectId, entered_incarnation: Option<u64>) -> ZoneChangeRecord {
         ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             entered_incarnation,
             ..ZoneChangeRecord::test_minimal(object_id, Some(Zone::Hand), Zone::Battlefield)
         }

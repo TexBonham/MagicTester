@@ -13335,6 +13335,7 @@ mod tests {
                 FilterProp::ZoneChangedThisTurn {
                     from: Some(Zone::Library),
                     to: Some(Zone::Graveyard),
+                    by: None,
                 },
             ]),
         );

@@ -3045,6 +3045,22 @@ fn stamp_departure_instruction_lead(
     rewrite_zone_rows(state, rewrite, None);
 }
 
+/// CR 701.17a + CR 400.7: note on the turn's record of `object_id`'s last move that it was milled
+/// ("target land card in a graveyard that was milled this turn").
+pub(crate) fn stamp_milled(state: &mut GameState, object_id: ObjectId) {
+    let Some(index) = state
+        .zone_changes_this_turn
+        .iter()
+        .rposition(|record| record.object_id == object_id)
+    else {
+        return;
+    };
+    let rewrite = row_rewrite(&state.zone_changes_this_turn, index, |record| {
+        record.moved_by = Some(crate::types::ability::ThisWayCause::Milled);
+    });
+    rewrite_zone_rows(state, rewrite, None);
+}
+
 /// CR 603.10a: Record that every member of `group` left the battlefield in the
 /// SAME simultaneous event, so leaves-the-battlefield / dies observers that are
 /// themselves in the group observe each other via last-known information (the

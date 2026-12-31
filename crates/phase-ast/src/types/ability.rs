@@ -8897,6 +8897,10 @@ pub enum FilterProp {
         from: Option<Zone>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Zone>,
+        /// CR 701.17a: the action that moved it, where the words name one ("that was milled
+        /// this turn": a surveilled or discarded card isn't meant). `None` = however it moved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<ThisWayCause>,
     },
     /// CR 508.1a: Creature was declared as an attacker this turn.
     /// `None` matches a board-wide declaration (any defender), checked against
@@ -11272,11 +11276,11 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power {
@@ -12166,11 +12170,11 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power {
@@ -14960,11 +14964,11 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         // without an ability in scope either way.
         QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::NameStickerLetterCount { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -15880,15 +15884,15 @@ pub enum QuantityRef {
     /// again for the same value". Resolves to 0 outside a discover-trigger
     /// context (fail-safe; no card references it elsewhere).
     TriggeringDiscoverValue,
-    /// CR 701.22a + CR 701.22d: The number of cards actually looked at by
-    /// the scry that fired the current "whenever you scry" trigger — read
-    /// from the trigger's OWN preserved `PlayerPerformedAction::Scry` event
-    /// (`look_count`), so each of several triggers queued by a multi-scry
     /// CR 120.10 + CR 608.2c: the damage of the triggering event itself, the whole amount or the
     /// excess ("is dealt excess damage, ~ deals damage equal to the excess"). `EventContextAmount`
     /// is the untyped "that much", which a nearer instruction of the resolution can shadow, and
     /// `PreviousEffectAmount` reads damage dealt "this way".
     TriggeringDamage { channel: DamageChannel },
+    /// CR 701.22a + CR 701.22d: The number of cards actually looked at by
+    /// the scry that fired the current "whenever you scry" trigger — read
+    /// from the trigger's OWN preserved `PlayerPerformedAction::Scry` event
+    /// (`look_count`), so each of several triggers queued by a multi-scry
     /// resolution exposes its own scry's count. This is the *effective*
     /// count after the engine clamps the requested amount to library size
     /// (scrying N with fewer than N cards left looks at fewer than N cards),
@@ -17015,11 +17019,11 @@ impl QuantityRef {
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
             | QuantityRef::ObjectCountDistinct { .. }
-            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::ObjectCountBySharedQuality { .. }
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::CountersOn { .. }
@@ -17206,11 +17210,11 @@ impl QuantityRef {
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::StartingDeckSize { .. }
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::EventContextPlayerCount { .. }
-            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::PlayerCounter { .. }
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
@@ -17310,11 +17314,11 @@ impl QuantityRef {
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
             | QuantityRef::ObjectCountDistinct { .. }
-            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::ObjectCountBySharedQuality { .. }
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::CountersOn { .. }
@@ -18392,11 +18396,11 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::BasicLandTypeCount { .. } | QuantityRef::CardsExiledBySource { .. } | QuantityRef::DeployedBossCount
         // Numbers, counters on players, and resolution/turn records.
         | QuantityRef::LifeAboveStarting | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::InstructionResultAmount { .. }
         | QuantityRef::PreviousEffectCount | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
@@ -33180,11 +33184,11 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::TargetControllerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TargetZoneCardCount { .. }
@@ -59054,6 +59058,7 @@ mod tests {
             FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             },
             FilterProp::Owned {
                 controller: ControllerRef::Opponent,

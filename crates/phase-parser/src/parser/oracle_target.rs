@@ -11664,11 +11664,16 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     if let Ok((rest, excluded)) = negated {
         return Some((
             vec![
-                FilterProp::ZoneChangedThisTurn { from: None, to },
+                FilterProp::ZoneChangedThisTurn {
+                    from: None,
+                    to,
+                    by: None,
+                },
                 FilterProp::Not {
                     prop: Box::new(FilterProp::ZoneChangedThisTurn {
                         from: Some(excluded),
                         to,
+                        by: None,
                     }),
                 },
             ],
@@ -11698,6 +11703,26 @@ fn parse_zone_change_provenance(
 ) -> Option<(FilterProp, usize)> {
     let trimmed = input.trim_start();
     let offset = input.len() - trimmed.len();
+    // CR 701.17a: "in a graveyard that was milled this turn" (Tato Farmer) names the action, not
+    // only the two zones: a card put there from the library in another way isn't meant.
+    if to == Some(Zone::Graveyard) {
+        if let Ok((rest, _)) = (
+            tag::<_, _, OracleError<'_>>("that "),
+            alt((tag("were "), tag("was "))),
+            tag("milled this turn"),
+        )
+            .parse(trimmed)
+        {
+            return Some((
+                FilterProp::ZoneChangedThisTurn {
+                    from: Some(Zone::Library),
+                    to,
+                    by: Some(ThisWayCause::Milled),
+                },
+                offset + trimmed.len() - rest.len(),
+            ));
+        }
+    }
     let (rest, from) = (
         tag::<_, _, OracleError<'_>>("that "),
         alt((tag("were "), tag("was "))),
@@ -11720,7 +11745,7 @@ fn parse_zone_change_provenance(
         Err(_) => rest,
     };
     Some((
-        FilterProp::ZoneChangedThisTurn { from, to },
+        FilterProp::ZoneChangedThisTurn { from, to, by: None },
         offset + trimmed.len() - rest.len(),
     ))
 }
@@ -13442,31 +13467,6 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
     Some((TargetFilter::Any, rest))
 }
 
-/// CR 115.4: "any target" spelled out as a player or a creature, planeswalker
-/// or battle.
-fn any_target_population(excluded: Vec<TypeFilter>) -> TargetFilter {
-    // CR 205.3: a subtype exclusion applies to the permanents only; a player
-    // has no subtypes, so every player stays legal.
-    let mut permanent = TypedFilter::any_target_permanent();
-    permanent.type_filters.extend(excluded);
-    TargetFilter::Or {
-        filters: vec![TargetFilter::Player, TargetFilter::Typed(permanent)],
-    }
-}
-
-/// One "[a/an] <Subtype>" leg of a relative-clause subtype list. Returns the
-/// canonical subtype and the text after it.
-fn parse_relative_subtype_leg(input: &str) -> Option<(String, &str)> {
-    let (body, _) = opt(alt((
-        tag::<_, _, OracleError<'_>>("an "),
-        tag::<_, _, OracleError<'_>>("a "),
-    )))
-    .parse(input)
-    .ok()?;
-    // CR 205.3: delegates to the shared subtype recognizer.
-    let (subtype, len) = parse_subtype(body)?;
-    Some((subtype, &body[len..]))
-}
 /// CR 115.4 + CR 608.2k: "any target other than that permanent" (Toralf), where the
 /// trigger's condition names the permanent. Any other tail is left to the caller.
 fn exclude_event_object_from_any_target<'a>(
@@ -13505,6 +13505,31 @@ fn exclude_event_object_from_any_target<'a>(
     }
 }
 
+/// CR 115.4: "any target" spelled out as a player or a creature, planeswalker
+/// or battle.
+fn any_target_population(excluded: Vec<TypeFilter>) -> TargetFilter {
+    // CR 205.3: a subtype exclusion applies to the permanents only; a player
+    // has no subtypes, so every player stays legal.
+    let mut permanent = TypedFilter::any_target_permanent();
+    permanent.type_filters.extend(excluded);
+    TargetFilter::Or {
+        filters: vec![TargetFilter::Player, TargetFilter::Typed(permanent)],
+    }
+}
+
+/// One "[a/an] <Subtype>" leg of a relative-clause subtype list. Returns the
+/// canonical subtype and the text after it.
+fn parse_relative_subtype_leg(input: &str) -> Option<(String, &str)> {
+    let (body, _) = opt(alt((
+        tag::<_, _, OracleError<'_>>("an "),
+        tag::<_, _, OracleError<'_>>("a "),
+    )))
+    .parse(input)
+    .ok()?;
+    // CR 205.3: delegates to the shared subtype recognizer.
+    let (subtype, len) = parse_subtype(body)?;
+    Some((subtype, &body[len..]))
+}
 
 /// CR 205.3a + CR 205.3m: the subtype list of a "that is / that isn't" relative
 /// clause — a single leg, a two-leg "X or Y", or an Oxford-comma list
@@ -27738,6 +27763,7 @@ mod tests {
                 FilterProp::ZoneChangedThisTurn {
                     from: Some(Zone::Battlefield),
                     to: Some(Zone::Graveyard),
+                    by: None,
                 }
             )));
         }
