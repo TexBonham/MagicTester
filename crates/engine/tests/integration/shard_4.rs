@@ -539,6 +539,7 @@ mod my_undead_horde_awakens;
 mod mycoloth_devour_drain_strand;
 mod mycoloth_upkeep_trigger;
 mod myriad_landscape_shared_land_type;
+mod myriad_without_other_opponents;
 mod myrkul_crew_phase1_incarnation;
 mod mystic_forge_regression;
 mod nadu_lavaspur_boots_max_times;

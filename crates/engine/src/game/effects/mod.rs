@@ -25520,6 +25520,9 @@ fn optional_instruction_is_infeasible(
                 *origin,
             )
         }
+        // CR 702.116a + CR 608.2d: myriad has nothing to offer when the defending player is the
+        // only opponent.
+        Effect::Myriad => myriad::opponents_to_attack(state, ability).is_empty(),
         // CR 118.12 + CR 118.3 + CR 608.2d: "Then you may exile an artifact or
         // creature card from your hand. If you do, …" (Nexus of Becoming) is
         // impossible when the zone it picks from at resolution holds no eligible

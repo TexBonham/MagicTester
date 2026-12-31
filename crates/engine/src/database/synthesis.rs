@@ -18907,8 +18907,12 @@ mod myriad_runtime_tests {
         declare_attack(&mut state, attacker_id, PlayerId(1));
         assert_eq!(state.stack.len(), 1, "Myriad still triggers in two-player");
 
-        resolve_myriad_trigger(&mut state);
+        crate::game::stack::resolve_top(&mut state, &mut Vec::new());
 
+        assert!(
+            !matches!(state.waiting_for, WaitingFor::OptionalEffectChoice { .. }),
+            "with no other opponent there is nothing to ask"
+        );
         assert!(myriad_tokens(&state, &face.name).is_empty());
         assert!(
             state.delayed_triggers.is_empty(),
