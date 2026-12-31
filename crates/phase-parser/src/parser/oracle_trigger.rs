@@ -23366,6 +23366,31 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         return None;
     }
 
+    // CR 508.3e: "a player attacks you with one or more creatures" is "a player attacks you"
+    // (Archnemesis, Suppressor Skyguard): one firing per attacking player, whose event holds
+    // every creature that attacks you, so "that many" counts those alone (Struggle for
+    // Project Purity).
+    let attacking_player = match actor {
+        ControllerRef::TriggeringPlayer => Some(TargetFilter::Player),
+        ControllerRef::Opponent => Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent),
+        )),
+        _ => None,
+    };
+    if let Some(attacking_player) = attacking_player.filter(|_| {
+        attacks_you
+            && n == 1
+            && comparator == Comparator::GE
+            && !filter_narrows_beyond_creature(&filter)
+    }) {
+        let mut def = make_base();
+        def.mode = TriggerMode::Attacks;
+        def.valid_source = Some(attacking_player);
+        def.valid_target = Some(TargetFilter::Controller);
+        def.attack_target_filter = Some(AttackTargetFilter::Player);
+        return Some((TriggerMode::Attacks, def));
+    }
+
     let mut def = make_base();
     def.batched = true;
 

@@ -1634,7 +1634,7 @@ face = [
   { key = "stress dream", class = "wrong_zone", clauses = ["Put one of those cards into your hand and the other on the bottom of your library."] },
   { key = "stroke of luck", class = "dropped_qualifier", clauses = ["Choose one of them and put all cards with the same name as the chosen card from among them into your hand.", "Put the rest on the bottom of your library in a random order."] },
   { key = "strongbox raider", class = "wrong_object", clauses = ["Choose one of them."] },
-  { key = "struggle for project purity", class = "missing_effect", clauses = ["You draw a card for each card drawn this way.", "Enclave — Whenever a player attacks you with one or more creatures, that player gets twice that many rad counters."] },
+  { key = "struggle for project purity", class = "missing_effect", clauses = ["You draw a card for each card drawn this way."] },
   { key = "stubborn burrowfiend", class = "missing_effect", clauses = ["Whenever this creature becomes saddled for the first time each turn, mill two cards, then this creature gets +X/+X until end of turn, where X is the number of creature cards in your graveyard."] },
   { key = "stump stomp", class = "target_wrong", clauses = ["Target creature you control deals damage equal to its power to target creature or planeswalker you don't control."] },
   { key = "stumpsquall hydra", class = "wrong_object", clauses = ["When this creature enters, distribute X +1/+1 counters among it and any number of commanders."] },
