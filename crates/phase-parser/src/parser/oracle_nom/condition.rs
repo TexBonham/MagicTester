@@ -7796,14 +7796,15 @@ fn parse_quantity_quantity_comparison(input: &str) -> OracleResult<'_, StaticCon
 /// Existential aggregate: for "any X satisfies comparator threshold",
 /// LE/LT need Min (min ≤ threshold ⟹ ∃), GE/GT need Max (max ≥ threshold ⟹ ∃).
 /// EQ/NE have no single-aggregate existential encoding — unreachable from
-/// `parse_life_total_comparator` which only produces LT/LE/GT/GE.
+/// `parse_life_total_comparator` and `parse_amount_threshold`, which only
+/// produce LT/LE/GT/GE.
 fn existential_aggregate(comparator: Comparator) -> AggregateFunction {
     match comparator {
         Comparator::LE | Comparator::LT => AggregateFunction::Min,
         Comparator::GE | Comparator::GT => AggregateFunction::Max,
         Comparator::EQ | Comparator::NE => unreachable!(
             "EQ/NE have no single-aggregate existential encoding; \
-             parse_life_total_comparator never produces them"
+             no threshold grammar produces them"
         ),
     }
 }
@@ -12514,42 +12515,10 @@ fn parse_opponent_comparison_conditions(input: &str) -> OracleResult<'_, StaticC
         return Ok((rest2, condition));
     }
 
-    // CR 109.3 + CR 603.4: "an opponent controls N or more [type]" /
-    // "an opponent controls at least N [type]" → ObjectCount(filter w/
-    // ControllerRef::Opponent) >= N. Shares `parse_ge_threshold` with the
-    // `you control` arms so both idioms work uniformly. Defense of the Heart
-    // ("if an opponent controls three or more creatures") is the canonical
-    // card for this pattern.
-    if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("controls ").parse(rest) {
-        if let Ok((rest3, n)) = parse_ge_threshold(rest2) {
-            if tag::<_, _, OracleError<'_>>("more ")
-                .parse(rest3.trim_start())
-                .is_ok()
-            {
-                return Err(oracle_err(rest3));
-            }
-            let type_text = rest3.trim_end_matches('.');
-            let (filter, remainder) = parse_type_phrase_folding(type_text);
-            if !matches!(filter, TargetFilter::Any) {
-                let filter = match filter {
-                    TargetFilter::Typed(tf) => {
-                        TargetFilter::Typed(tf.controller(ControllerRef::Opponent))
-                    }
-                    other => other,
-                };
-                let consumed = remainder.as_ptr() as usize - input.as_ptr() as usize;
-                return Ok((
-                    &input[consumed..],
-                    StaticCondition::QuantityComparison {
-                        lhs: QuantityExpr::Ref {
-                            qty: QuantityRef::ObjectCount { filter },
-                        },
-                        comparator: Comparator::GE,
-                        rhs: QuantityExpr::Fixed { value: n as i32 },
-                    },
-                ));
-            }
-        }
+    // "an opponent controls N or more / at least N / N or fewer [type]"
+    // (Defense of the Heart, Tectonic Edge).
+    if let Ok((rest2, condition)) = parse_opponent_controls_threshold(rest) {
+        return Ok((rest2, condition));
     }
 
     // CR 109.4 + CR 109.5: "an opponent controls more [type] than you" —
@@ -12762,6 +12731,34 @@ fn parse_a_library_size_condition(input: &str) -> OracleResult<'_, StaticConditi
             },
             comparator,
             QuantityExpr::Fixed { value: n as i32 },
+        ),
+    ))
+}
+
+/// CR 109.4 + CR 603.4: "[an opponent] controls <N or more | at least N | N or fewer> [type]" is
+/// existential: one opponent alone must reach the threshold, and the permanents of several
+/// opponents are not added up. Like the "controls no" sibling ([`parse_player_controls_no`]) it
+/// folds the per-player counts, here to the extreme that decides the comparison.
+fn parse_opponent_controls_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) =
+        delimited(tag("controls "), parse_amount_threshold, tag(" ")).parse(input)?;
+    // "at least two more lands than you" compares with you and has its own reader.
+    let (rest, _) = not(tag::<_, _, OracleError<'_>>("more ")).parse(rest)?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let consumed = input.len() - remainder.len();
+    Ok((
+        &input[consumed..],
+        make_quantity_comparison(
+            QuantityRef::ControlledByEachPlayer {
+                filter,
+                aggregate: existential_aggregate(comparator),
+                relation: PlayerRelation::Opponent,
+            },
+            comparator,
+            n,
         ),
     ))
 }
@@ -27838,49 +27835,53 @@ mod tests {
         }
     }
 
-    /// CR 109.3 + CR 603.4: Defense of the Heart's "if an opponent controls
-    /// three or more creatures" parses as `ObjectCount(controller=Opponent,
-    /// Creature) >= 3`.
+    /// CR 109.4 + CR 603.4: "an opponent controls N or more / at least N / N or fewer <type>" asks
+    /// for ONE opponent (Defense of the Heart, Tectonic Edge), so the threshold is compared with
+    /// the extreme of the per-opponent counts, never with their sum.
     #[test]
-    fn test_parse_condition_an_opponent_controls_n_or_more_type() {
-        use crate::types::ability::TypedFilter;
-        let (_rest, c) =
-            parse_inner_condition("an opponent controls three or more creatures").unwrap();
-        match c {
-            StaticCondition::QuantityComparison {
-                lhs:
-                    QuantityExpr::Ref {
-                        qty: QuantityRef::ObjectCount { filter },
-                    },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 3 },
-            } => match filter {
-                TargetFilter::Typed(TypedFilter {
-                    controller: Some(ControllerRef::Opponent),
-                    ..
-                }) => {}
-                other => panic!("expected Typed filter Opponent, got {other:?}"),
-            },
-            other => panic!("expected ObjectCount GE 3, got {other:?}"),
+    fn an_opponent_controls_a_threshold_is_existential_over_opponents() {
+        for (text, type_filter, aggregate, comparator, n) in [
+            (
+                "an opponent controls three or more creatures",
+                TypeFilter::Creature,
+                AggregateFunction::Max,
+                Comparator::GE,
+                3,
+            ),
+            (
+                "an opponent controls at least two artifacts",
+                TypeFilter::Artifact,
+                AggregateFunction::Max,
+                Comparator::GE,
+                2,
+            ),
+            (
+                "an opponent controls two or fewer lands",
+                TypeFilter::Land,
+                AggregateFunction::Min,
+                Comparator::LE,
+                2,
+            ),
+        ] {
+            assert_eq!(
+                parse_inner_condition(text),
+                Ok((
+                    "",
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::ControlledByEachPlayer {
+                                filter: TargetFilter::Typed(TypedFilter::new(type_filter)),
+                                aggregate,
+                                relation: PlayerRelation::Opponent,
+                            },
+                        },
+                        comparator,
+                        rhs: QuantityExpr::Fixed { value: n },
+                    }
+                )),
+                "{text}"
+            );
         }
-    }
-
-    /// CR 109.3: "an opponent controls at least N <filter>" must share the
-    /// threshold idiom with "N or more".
-    #[test]
-    fn test_parse_condition_an_opponent_controls_at_least_n_type() {
-        let (_rest, c) =
-            parse_inner_condition("an opponent controls at least two artifacts").unwrap();
-        assert!(matches!(
-            c,
-            StaticCondition::QuantityComparison {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount { .. }
-                },
-                comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 2 },
-            }
-        ));
     }
 
     /// CR 119.3 + CR 603.4: Y'shtola's "a player lost 4 or more life this
