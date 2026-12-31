@@ -677,7 +677,7 @@ struct SlotAccumulator {
     /// CR 601.2c: the absolute slot offset at which each multi-target node's own
     /// group ends in this walk (its sub-chain, later sibling coin outcomes and
     /// ancestor continuations all start at or after it), keyed by node address
-    /// like `multi_target_pools`. Recorded only in coin mode.
+    /// like `multi_target_pools`. Read by `AnnouncedGroupEnds`.
     multi_target_group_ends: Vec<(*const ResolvedAbility, usize)>,
 }
 
@@ -772,10 +772,9 @@ impl SlotAccumulator {
     }
 
     /// Records where `ability`'s own slot group ends, i.e. the current slot
-    /// count once the node has pushed all of its own slots. Coin mode only
-    /// (`declarations` is `Some` exactly for coin chains).
+    /// count once the node has pushed all of its own slots.
     fn record_group_end(&mut self, ability: &ResolvedAbility) {
-        if self.declarations.is_some() && ability.multi_target.is_some() {
+        if ability.multi_target.is_some() {
             self.multi_target_group_ends
                 .push((std::ptr::from_ref(ability), self.slots.len()));
         }
@@ -14193,8 +14192,8 @@ fn assign_selected_slots_recursive(
             // choice, so a multi-target node receives exactly the declared slots of
             // its own slot group. CR 601.2c also fixes that number once announced.
             //
-            // Coin chains (`announced` is `Some`): the window ends at the group
-            // boundary the root walk reconstructed at assignment time with the
+            // Coin chains and nested fan-outs (`announced` is `Some`): the window ends
+            // at the group boundary the root walk reconstructed at assignment time with the
             // complete declaration prefix. A recount of this node's sub-chain alone
             // both lacks the coin outcome's lexical antecedent (CR 608.2c) and
             // ignores the sibling outcomes and continuation that follow this node
