@@ -95,6 +95,16 @@ describe("an answer that is given again before the engine has taken it", () => {
     expect(sent()).toEqual([choose(7), concede]);
   });
 
+  it("lets an answer through that was given right after a setting: a setting answers no question", async () => {
+    await start();
+    const key: GameAction = { type: "SetLoopRecordingKey", data: { key: "Released" } };
+    const answer = engine.keepBusy();
+    const clicks = [dispatchActionWithOutcome(key), dispatchActionWithOutcome(choose(7))];
+    answer();
+
+    await expect(Promise.all(clicks)).resolves.toEqual([{ status: "applied" }, { status: "applied" }]);
+  });
+
   it("lets a spell through that is cast again right after Cancel: it is no answer", async () => {
     await start();
     const cast: GameAction = { type: "CastSpell", data: { object_id: BEARS, card_id: BEARS, targets: [] } };

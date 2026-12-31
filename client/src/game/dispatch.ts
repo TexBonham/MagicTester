@@ -742,7 +742,7 @@ function isStandingLocalAction(action: DispatchCommand): boolean {
 /** What the player sends that decides nothing in the game: settings, the order of the hand, and reports of a touch or a saying. */
 const NO_DECISION: ReadonlySet<DispatchCommand["type"]> = new Set<DispatchCommand["type"]>([
   "SetPhaseStops", "SetPriorityPassingMode", "SetPriorityYield", "SetMayTriggerAutoChoice", "SetReplacementAutoChoice",
-  "SetTriggerOrderTemplate", "ReorderHand", "UnAction", "SayPhrase",
+  "SetTriggerOrderTemplate", "SetLoopRecordingKey", "ReorderHand", "UnAction", "SayPhrase",
 ]);
 
 /** How many of the player's decisions the engine has taken. Each one can close a question. A tap for mana and a setting leave
@@ -1724,7 +1724,9 @@ async function processQueue(generation: DispatchGeneration): Promise<void> {
             next.observer,
           );
           if (outcome.status === "applied" && isPlayerDecision(next)) countDecision(next.action);
-          if (!(isCurrentDispatchGeneration(generation) && continueRun(next))) next.settle(outcome);
+          // An Undo pressed meanwhile stands at the head, right after this action: the rest of a run is not begun.
+          const runs = isCurrentDispatchGeneration(generation) && pendingQueue[0]?.kind !== "undo";
+          if (!(runs && continueRun(next))) next.settle(outcome);
         } finally {
           if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
         }
