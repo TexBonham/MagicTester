@@ -791,8 +791,8 @@ pub(crate) enum ContinuationAst {
         enters_attacking: bool,
         /// CR 701.20a vs 701.20e: True when the from-among clause's stripped verb
         /// was "reveal" (a public action) rather than "put"/"choose" (a private
-        /// look). Promotes the patched Dig to `reveal: true` even when the kept
-        /// cards route to a fixed library position (Fertile Thicket).
+        /// look). The patched Dig then reveals the kept cards, also when they
+        /// route to a fixed library position (Fertile Thicket).
         #[serde(default)]
         reveal_verb: bool,
         /// CR 608.2c: The producer action named by an explicit tracked-set suffix

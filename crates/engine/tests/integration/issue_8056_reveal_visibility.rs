@@ -18,7 +18,8 @@
 //! * Narset, Parter of Veils, −2 — "Look at the top four cards of your library.
 //!   You may reveal a noncreature, nonland card from among them and put it into
 //!   your hand. Put the rest on the bottom of your library in a random order."
-//!   → the same `Dig { reveal: true, destination: Hand }` shape.
+//!   → `Dig { reveal: false, kept_visibility: Revealed, destination: Hand }`: the
+//!   pile is only looked at, the taken card is revealed.
 //!
 //! Pre-fix both exposed the revealed pile during the choice and then redacted
 //! the taken card the instant it changed zones, because the zone-exit authority

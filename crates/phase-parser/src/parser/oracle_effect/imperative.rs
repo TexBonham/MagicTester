@@ -5489,6 +5489,7 @@ pub(super) fn lower_search_and_creation_ast(ast: SearchCreationImperativeAst) ->
             rest_split_top_count: None,
             rest_order: crate::types::ability::DigRestOrder::Preserve,
             reveal,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,

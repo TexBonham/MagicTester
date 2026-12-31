@@ -39,13 +39,13 @@ use crate::types::ability::{
     AbilityCondition, AbilityDefinition, AbilityKind, AttachCardinality, AttachSelection,
     CastingPermission, ChoiceAssignmentSide, ChoiceType, ChooseFromZoneConstraint, Chooser,
     ChosenGroupId, Comparator, ContinuousModification, ControllerRef, CopyRecipient,
-    CopyRetargetPermission, CopyTargetReferent, CounterSourceRider, DigRestOrder, DigRestRemainder,
-    DigSecondKeep, DigSource, Duration, Effect, EffectScope, ExcessRecipient, ExileConcealment,
-    FaceDownBody, FaceDownProfile, FilterProp, ForEachCategoryAction, LibraryPosition,
-    ManaSpendRestriction, MultiTargetSpec, ObjectScope, PermissionGrantee, PlayerFilter, PtValue,
-    QuantityExpr, QuantityRef, RevealUntilDisposition, SpellStackToGraveyardReplacement,
-    StaticDefinition, SubAbilityLink, TargetChoiceTiming, TargetFilter, ThisWayCause,
-    TokenAttackDestination, TypeFilter, TypedFilter,
+    CopyRetargetPermission, CopyTargetReferent, CounterSourceRider, DigKeptVisibility,
+    DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Duration, Effect, EffectScope,
+    ExcessRecipient, ExileConcealment, FaceDownBody, FaceDownProfile, FilterProp,
+    ForEachCategoryAction, LibraryPosition, ManaSpendRestriction, MultiTargetSpec, ObjectScope,
+    PermissionGrantee, PlayerFilter, PtValue, QuantityExpr, QuantityRef, RevealUntilDisposition,
+    SpellStackToGraveyardReplacement, StaticDefinition, SubAbilityLink, TargetChoiceTiming,
+    TargetFilter, ThisWayCause, TokenAttackDestination, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
@@ -1267,9 +1267,10 @@ pub(super) fn look_awaits_kept_destination(look: &Effect) -> bool {
             keep_count: Some(1..),
             destination: None,
             rest_destination: None,
-            reveal: true,
+            reveal,
+            kept_visibility,
             ..
-        }
+        } if *reveal || matches!(kept_visibility, DigKeptVisibility::Revealed)
     )
 }
 
@@ -7632,6 +7633,7 @@ pub(super) fn apply_clause_continuation(
                                 rest_split_top_count: None,
                                 rest_order: DigRestOrder::Preserve,
                                 reveal: false,
+                                kept_visibility: Default::default(),
                                 enter_tapped: false,
                                 enters_attacking: false,
                                 source: DigSource::PriorLook,
@@ -7661,6 +7663,7 @@ pub(super) fn apply_clause_continuation(
                                 rest_split_top_count: None,
                                 rest_order: continuation_rest_order,
                                 reveal: false,
+                                kept_visibility: Default::default(),
                                 enter_tapped,
                                 enters_attacking,
                                 source: DigSource::PriorLook,
@@ -7716,6 +7719,7 @@ pub(super) fn apply_clause_continuation(
                 rest_split_top_count,
                 rest_order,
                 reveal,
+                kept_visibility,
                 enter_tapped: dig_enter_tapped,
                 enters_attacking: dig_enters_attacking,
                 enter_with_counters: dig_enter_with_counters,
@@ -7795,23 +7799,15 @@ pub(super) fn apply_clause_continuation(
                         *filter = card_filter;
                         // CR 701.20b + CR 608.2c: When `destination` is None the kept
                         // cards are NOT auto-routed by the Dig resolver; downstream sub_abilities
-                        // read the tracked set and route by type. Also promote the
-                        // Dig to reveal:true — "from among them" is a reveal-form.
+                        // read the tracked set and route by type.
                         *destination = kept_dest;
                         *dig_enter_tapped = enter_tapped;
                         *dig_enters_attacking = enters_attacking;
                         *dig_enter_with_counters = enter_with_counters;
                         *constraint = budget;
                     }
-                    // CR 701.20a vs 701.20e: a "reveal ... from among them" clause is
-                    // public, so promote to reveal:true even when the kept card routes
-                    // to a fixed destination (Fertile Thicket: reveal_verb=true,
-                    // kept_dest=Some(Library)). Look-only digs (reveal_verb=false,
-                    // kept_dest=Some(...)) keep reveal=false (private look, CR 701.20e).
-                    // Applies to either keep: a second reveal-verb clause re-opens
-                    // the public window for the shared pile.
-                    if kept_dest.is_none() || reveal_verb {
-                        *reveal = true;
+                    if selection_reveals_the_kept(kept_dest, reveal_verb) && !*reveal {
+                        *kept_visibility = DigKeptVisibility::Revealed;
                     }
                 }
                 if let Some(rd) = rest_dest {
@@ -9657,6 +9653,15 @@ fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVe
         .parse(input)
 }
 
+/// CR 701.20a vs CR 701.20e: whether a "from among them" selection after a
+/// private look shows the chosen cards to all players. "You may reveal a creature
+/// card from among them" does, and the pile stays private; so does a selection
+/// that names no destination ("reveal up to two … from among them"). A pile
+/// revealed as a whole ("reveal the top five cards") is public already.
+pub(super) fn selection_reveals_the_kept(destination: Option<Zone>, reveal_verb: bool) -> bool {
+    destination.is_none() || reveal_verb
+}
+
 /// CR 701.20e + CR 608.2c: Parse "put/return up to N [filter] from among
 /// them/those cards onto the battlefield / into your hand / to your hand" into
 /// a DigFromAmong continuation that patches the preceding Dig effect. The
@@ -9730,7 +9735,7 @@ pub(super) fn parse_dig_from_among(
     {
         let before_milled = before_milled.trim();
         // CR 701.20a vs 701.20e: capture whether the stripped verb is "reveal"
-        // (public) so the patch arm promotes the Dig to `reveal: true`.
+        // (public) so the patch arm shows the kept cards to all players.
         let (after_put, verb, prefix_optional) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
@@ -9869,8 +9874,8 @@ pub(super) fn parse_dig_from_among(
         // combinators.
         // CR 701.20a vs 701.20e: capture whether the stripped verb was "reveal"
         // (a public action) vs "put"/"return" (a private look) so the patch arm can
-        // promote the Dig to `reveal: true` even when the kept card routes to a
-        // fixed destination (Fertile Thicket).
+        // show the kept card to all players even when it routes to a fixed
+        // destination (Fertile Thicket).
         let (after_put, verb, prefix_optional) = alt((
             parse_dig_keep_lead,
             value((None, DigKeepVerb::Put), tag("puts ")),
@@ -16784,6 +16789,7 @@ mod tests {
             rest_split_top_count: None,
             rest_order: crate::types::ability::DigRestOrder::Preserve,
             reveal: false,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,
@@ -17898,9 +17904,8 @@ mod tests {
         // CR 401.4: kept card goes on TOP of the library; the rest go to the bottom.
         assert_eq!(destination, Some(Zone::Library));
         assert_eq!(rest_destination, Some(Zone::Library));
-        // CR 701.20a vs 701.20e: "reveal ... from among them" is a public reveal,
-        // so the Dig must be promoted to reveal:true even though the kept card
-        // routes to a fixed library position.
+        // CR 701.20a vs 701.20e: "reveal ... from among them" shows the kept card
+        // to all players even though it routes to a fixed library position.
         assert!(reveal_verb, "the 'reveal' verb must set reveal_verb");
         // The from-among filter restricts the kept card to a basic land card.
         let (expected_filter, _) = parse_target("basic land card");
@@ -22216,6 +22221,7 @@ mod tests {
             rest_split_top_count: None,
             rest_order: DigRestOrder::Preserve,
             reveal: false,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,

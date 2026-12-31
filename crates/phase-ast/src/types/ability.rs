@@ -25732,6 +25732,28 @@ impl DigRestRemainder {
     }
 }
 
+/// CR 701.20a + CR 701.20e: who sees the cards a private look keeps.
+///
+/// "Look at the top five cards of your library. You may reveal an artifact card from
+/// among them and put it into your hand": only the looking player sees the five cards;
+/// everybody sees the one that is kept. A pile that is public as a whole ("reveal the
+/// top five cards") is `Effect::Dig.reveal`, not a value of this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DigKeptVisibility {
+    /// Keeping a card shows it to nobody who hadn't seen it already.
+    #[default]
+    AsLooked,
+    /// The kept cards, and no others, are revealed as they are chosen.
+    Revealed,
+}
+
+impl DigKeptVisibility {
+    pub fn is_as_looked(&self) -> bool {
+        matches!(self, DigKeptVisibility::AsLooked)
+    }
+}
+
 /// CR 701.20e + CR 608.2c: Discriminates where `Effect::Dig` reads its
 /// card set from. `Library` (the default) reads from the top of the library;
 /// `PriorLook` reads from `GameState::private_look_ids`, which was populated
@@ -27083,6 +27105,10 @@ pub enum Effect {
         /// CR 701.20a vs CR 701.20e: True = cards are revealed (public), false = looked at (private).
         #[serde(default)]
         reveal: bool,
+        /// CR 701.20a + CR 701.20e: who sees the cards that a private look
+        /// (`reveal: false`) keeps. See [`DigKeptVisibility`].
+        #[serde(default, skip_serializing_if = "DigKeptVisibility::is_as_looked")]
+        kept_visibility: DigKeptVisibility,
         /// CR 614.1 / CR 110.5b: Kept cards routed to the battlefield enter
         /// tapped when true (Planar Genesis — "onto the battlefield tapped").
         #[serde(default)]

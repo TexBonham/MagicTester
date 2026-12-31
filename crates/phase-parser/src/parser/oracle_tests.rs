@@ -43590,6 +43590,7 @@ fn break_out_that_card_mana_value_gate() {
         up_to,
         filter,
         reveal,
+        kept_visibility,
         ..
     } = root.effect.as_ref()
     else {
@@ -43602,7 +43603,10 @@ fn break_out_that_card_mana_value_gate() {
         matches!(filter, TargetFilter::Typed(t) if t.type_filters == vec![TypeFilter::Creature]),
         "dig must keep a creature card, got {filter:?}"
     );
-    assert!(*reveal);
+    assert_eq!(
+        (*reveal, *kept_visibility),
+        (false, crate::types::ability::DigKeptVisibility::Revealed)
+    );
     // The gated put: optional, forwarding its result to the haste tail.
     let put = root.sub_ability.as_deref().expect("battlefield put sub");
     assert!(

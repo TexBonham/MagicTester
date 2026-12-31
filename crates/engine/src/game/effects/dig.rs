@@ -2,9 +2,9 @@ use super::change_zone::enter_with_counters_for_object;
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::types::ability::{
-    ChooseFromZoneConstraint, DigRestOrder, DigRestRemainder, DigSecondKeep, DigSource, Effect,
-    EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr, ResolvedAbility,
-    TargetFilter,
+    ChooseFromZoneConstraint, DigKeptVisibility, DigRestOrder, DigRestRemainder, DigSecondKeep,
+    DigSource, Effect, EffectError, EffectKind, ParentTargetMissingReason, QuantityExpr,
+    ResolvedAbility, TargetFilter,
 };
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
@@ -355,6 +355,7 @@ pub(super) fn resolve_with_look(
     // A split keep or a move cannot settle as a simple reorder. Never
     // leave provenance available to a second keep or a replacement prompt.
     let pending_look = if !is_reveal
+        && kept_visibility(ability).is_as_looked()
         && kept_dest == Some(Zone::Library)
         && second_keep.is_none()
         && keep_count == cards.len()
@@ -364,15 +365,18 @@ pub(super) fn resolve_with_look(
         None
     };
     state.set_waiting_for(WaitingFor::DigChoice {
-        mode: dig_choice_mode(
-            &filter,
-            kept_dest,
-            rest_dest,
-            keep_count,
-            cards.len(),
-            is_up_to,
-            constraint.as_ref(),
-        ),
+        mode: match kept_visibility(ability) {
+            DigKeptVisibility::Revealed => DigChoiceMode::RevealKept,
+            DigKeptVisibility::AsLooked => dig_choice_mode(
+                &filter,
+                kept_dest,
+                rest_dest,
+                keep_count,
+                cards.len(),
+                is_up_to,
+                constraint.as_ref(),
+            ),
+        },
         player: ability.controller,
         library_owner,
         selectable_cards,
@@ -418,6 +422,41 @@ pub(super) fn resolve_with_look(
 struct DigCounts {
     looked: usize,
     kept: usize,
+}
+
+/// CR 701.20a + CR 701.20e: who sees the cards `ability`'s Dig keeps.
+fn kept_visibility(ability: &ResolvedAbility) -> DigKeptVisibility {
+    match &ability.effect {
+        Effect::Dig {
+            kept_visibility, ..
+        } => *kept_visibility,
+        _ => DigKeptVisibility::default(),
+    }
+}
+
+/// CR 701.20a: `player` reveals the cards chosen from a private look. Every player learns
+/// them, a later "revealed this way" reads them, and the rest of the pile stays unseen.
+pub(crate) fn reveal_kept_cards(
+    state: &mut GameState,
+    player: PlayerId,
+    kept: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) {
+    super::record_revealed_result(state, kept.to_vec());
+    if kept.is_empty() {
+        return;
+    }
+    state.revealed_cards.extend(kept.iter().copied());
+    let card_names = kept
+        .iter()
+        .filter_map(|id| state.objects.get(id).map(|card| card.name.clone()))
+        .collect();
+    events.push(GameEvent::CardsRevealed {
+        player,
+        occurrences: state.disclosed_occurrences(kept),
+        card_ids: kept.to_vec(),
+        card_names,
+    });
 }
 
 // CR 401.4 + CR 608.2c: an unrestricted, mandatory full pile going back
@@ -827,15 +866,18 @@ fn resolve_from_prior_look(
     };
 
     state.set_waiting_for(WaitingFor::DigChoice {
-        mode: dig_choice_mode(
-            &filter,
-            kept_dest,
-            rest_dest,
-            keep_count,
-            cards.len(),
-            is_up_to,
-            constraint.as_ref(),
-        ),
+        mode: match kept_visibility(ability) {
+            DigKeptVisibility::Revealed => DigChoiceMode::RevealKept,
+            DigKeptVisibility::AsLooked => dig_choice_mode(
+                &filter,
+                kept_dest,
+                rest_dest,
+                keep_count,
+                cards.len(),
+                is_up_to,
+                constraint.as_ref(),
+            ),
+        },
         player: ability.controller,
         library_owner,
         selectable_cards,
@@ -1157,6 +1199,7 @@ pub(crate) mod constrained_dig_fixture {
             rest_split_top_count: None,
             rest_order: DigRestOrder::Random,
             reveal: false,
+            kept_visibility: Default::default(),
             enter_tapped: false,
             enters_attacking: false,
             source: DigSource::Library,
@@ -1220,6 +1263,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -1281,6 +1325,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: true,
+                kept_visibility: Default::default(),
                 enter_tapped: true,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -1402,6 +1447,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -1463,6 +1509,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -1531,6 +1578,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -2398,6 +2446,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -2482,6 +2531,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -2804,6 +2854,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -2868,6 +2919,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,

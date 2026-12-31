@@ -6952,6 +6952,7 @@ pub(super) fn handle_resolution_choice(
         }
         (
             WaitingFor::DigChoice {
+                mode,
                 player,
                 library_owner,
                 cards,
@@ -7022,6 +7023,9 @@ pub(super) fn handle_resolution_choice(
                 return Err(EngineError::InvalidAction(
                     "dig selection does not satisfy the kept set's constraint".to_string(),
                 ));
+            }
+            if mode == crate::types::game_state::DigChoiceMode::RevealKept {
+                effects::dig::reveal_kept_cards(state, player, &kept, events);
             }
 
             let mut unkept: Vec<_> = cards

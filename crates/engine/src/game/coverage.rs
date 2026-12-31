@@ -4005,6 +4005,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             filter,
             rest_destination,
             reveal,
+            kept_visibility,
             enter_with_counters,
             conditional_enter_with_counters,
             second_keep,
@@ -4040,6 +4041,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             }
             if *reveal {
                 d.push(("reveal".into(), "true".into()));
+            }
+            if !kept_visibility.is_as_looked() {
+                d.push(("kept_visibility".into(), format!("{kept_visibility:?}")));
             }
             // The keep clause's "with ... counter(s) on it" tail (Wakanda
             // Forever!'s indestructible / Elspeth Resplendent -3's shield) is
@@ -21955,6 +21959,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Random,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -22066,6 +22071,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: true,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,
@@ -22152,6 +22158,7 @@ mod tests {
             rest_split_top_count: Some(QuantityExpr::Fixed { value: 1 }),
             rest_order: DigRestOrder::Random,
             reveal: true,
+            kept_visibility: Default::default(),
             enter_tapped: true,
             enters_attacking: true,
             source: DigSource::PriorLook,
@@ -22219,6 +22226,7 @@ mod tests {
                 rest_split_top_count: None,
                 rest_order: DigRestOrder::Preserve,
                 reveal: false,
+                kept_visibility: Default::default(),
                 enter_tapped: false,
                 enters_attacking: false,
                 source: DigSource::Library,

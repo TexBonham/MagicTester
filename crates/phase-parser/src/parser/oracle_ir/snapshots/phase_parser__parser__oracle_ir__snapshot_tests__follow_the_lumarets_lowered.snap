@@ -42,6 +42,7 @@ expression: "&lowered"
         "rest_destination": "Library",
         "rest_order": "random",
         "reveal": false,
+        "kept_visibility": "revealed",
         "enter_tapped": false,
         "enters_attacking": false
       },
@@ -84,7 +85,8 @@ expression: "&lowered"
           },
           "rest_destination": "Library",
           "rest_order": "random",
-          "reveal": true,
+          "reveal": false,
+          "kept_visibility": "revealed",
           "enter_tapped": false,
           "enters_attacking": false
         },

@@ -1165,6 +1165,7 @@ fn cross_player_split_cast_revealing(
         rest_split_top_count: Some(QuantityExpr::Fixed { value: top }),
         rest_order: DigRestOrder::Preserve,
         reveal,
+        kept_visibility: Default::default(),
         enter_tapped: false,
         enters_attacking: false,
         source: DigSource::Library,
