@@ -17109,6 +17109,23 @@ fn trigger_object_pronoun_ref_for_condition(
     if parse_self_cycle_trigger_head(&lower).is_ok() {
         return Some((TargetFilter::SelfRef, ObjectPronounRole::SubjectAndObject));
     }
+    // CR 608.2k + CR 303.4e: "at the beginning of the upkeep of enchanted permanent's controller,
+    // that player sacrifices it" (Soul Tithe): the condition names the enchanted permanent, as
+    // "that creature" does in Slow Motion.
+    if (
+        tag::<_, _, OracleError<'_>>("at the beginning of the "),
+        take_until(" of enchanted "),
+        tag(" of enchanted "),
+        take_until("'s controller"),
+    )
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some((
+            TargetFilter::ParentTarget,
+            ObjectPronounRole::SubjectAndObject,
+        ));
+    }
 
     let after_keyword = alt((
         value((), tag::<_, _, OracleError<'_>>("whenever ")),

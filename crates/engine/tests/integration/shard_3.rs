@@ -179,6 +179,7 @@ mod emptiness_mana_spent_evoke_5943;
 mod empty_shrine_kannushi_pledge;
 mod emrakul_control_turn_crash;
 mod enchant_a_described_permanent;
+mod enchanted_permanent_s_controller_in_an_upkeep;
 mod end_blaze_epiphany_choose_exiled_this_way;
 mod end_combat_phase;
 mod endure_spirit_token;

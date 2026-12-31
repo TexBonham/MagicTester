@@ -2062,6 +2062,29 @@ fn bind_another_target_to_earlier_targets(
     }
 }
 
+/// CR 608.2c + CR 303.4e: "At the beginning of your upkeep, enchanted permanent's controller
+/// sacrifices a nonland permanent of their choice, then that player loses 1 life" (Strangling
+/// Grasp): "that player" is the one who has just sacrificed, not the player whose upkeep it is.
+fn bind_that_player_to_the_one_who_sacrificed(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let sacrificed_by_its_controller = prior.last().is_some_and(|instruction| {
+        matches!(
+            instruction.effect.as_ref(),
+            Effect::Sacrifice { target: TargetFilter::Typed(sacrificed), .. }
+                if sacrificed.controller == Some(ControllerRef::ParentTargetController)
+        )
+    });
+    if sacrificed_by_its_controller {
+        super::each_target_filter_mut(&mut def.effect, &mut |filter| {
+            if *filter == TargetFilter::TriggeringPlayer {
+                *filter = TargetFilter::ParentTargetController;
+            }
+        });
+    }
+}
+
 /// The card types that the noun of a target names ("artifact or land", "Dinosaur"), `None` where
 /// it names none ("any target", "permanent").
 fn named_card_types(filter: &TargetFilter) -> Option<Vec<CoreType>> {
@@ -5684,6 +5707,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_another_target_to_earlier_targets(&mut current, &defs);
             // CR 608.2c: "choose an opponent. If that player has more cards in hand than you …"
             bind_numbers_of_that_player(&mut current, &defs);
+            // CR 608.2c: "enchanted permanent's controller sacrifices …, then that player loses …"
+            bind_that_player_to_the_one_who_sacrificed(&mut current, &defs);
             defs.push(current);
         }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);
