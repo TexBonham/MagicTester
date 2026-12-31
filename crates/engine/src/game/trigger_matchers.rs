@@ -12,8 +12,8 @@ use crate::types::ability::{
 };
 use crate::types::counter::CounterType;
 use crate::types::events::{
-    flip_result, BoundActivationCost, ExertOrigin, GameEvent, LifeChangePosition, PlayerActionKind,
-    TriggeredAbilityOrigin,
+    flip_result, BoundActivationCost, CounteredObjectKind, ExertOrigin, GameEvent,
+    LifeChangePosition, PlayerActionKind, TriggeredAbilityOrigin,
 };
 use crate::types::game_state::{DamageRecord, GameState, TriggerSourceContext};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
@@ -3832,8 +3832,14 @@ pub(super) fn match_countered(
         object_id,
         countered_by,
         countered_by_controller,
+        countered,
     } = event
     {
+        // CR 701.6a: every countered trigger is about a spell; a countered ability is none.
+        match countered {
+            CounteredObjectKind::Spell => {}
+            CounteredObjectKind::Ability => return false,
+        }
         // CR 701.6: Check the countered object against valid_card (type/name filter).
         if !valid_card_matches(trigger, state, *object_id, source_context) {
             return false;
@@ -8872,6 +8878,7 @@ mod tests {
             object_id: countered_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(0),
+            countered: Default::default(),
         };
 
         assert!(match_countered(
@@ -8915,6 +8922,7 @@ mod tests {
             object_id: countered_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(1),
+            countered: Default::default(),
         };
 
         assert!(!match_countered(
@@ -8974,6 +8982,7 @@ mod tests {
             object_id: own_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(1),
+            countered: Default::default(),
         };
         assert!(
             match_countered(
@@ -8990,6 +8999,7 @@ mod tests {
             object_id: opponent_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(0),
+            countered: Default::default(),
         };
         assert!(
             !match_countered(

@@ -1221,6 +1221,21 @@ impl<'de> serde::de::Visitor<'de> for ReportedLifeVisitor {
     }
 }
 
+/// CR 701.6a: what a `SpellCountered` event reports as countered. An event without
+/// one is from before the difference was recorded, and reads as a spell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CounteredObjectKind {
+    #[default]
+    Spell,
+    Ability,
+}
+
+impl CounteredObjectKind {
+    fn is_spell(&self) -> bool {
+        *self == Self::Spell
+    }
+}
+
 /// CR 119.3 + CR 603.2c: position among this player's gains or losses this turn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LifeChangePosition {
@@ -2171,6 +2186,10 @@ pub enum GameEvent {
         /// spell or ability's controller, not necessarily the source object's
         /// current controller.
         countered_by_controller: PlayerId,
+        /// CR 113.9 + CR 701.6a: an ability is countered, too, and "counters a spell" isn't
+        /// about it.
+        #[serde(default, skip_serializing_if = "CounteredObjectKind::is_spell")]
+        countered: CounteredObjectKind,
     },
     /// CR 601.2 + CR 734.1: casting a spell was reversed before it finished. The
     /// spell returns to the zone it came from, and (CR 734.1) no abilities trigger
