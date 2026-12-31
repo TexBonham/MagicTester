@@ -410,7 +410,9 @@ fn cards_exiled_this_turn_for_context(state: &GameState, ctx: &QuantityContext) 
 pub(super) enum CharacteristicView<'a> {
     Object(&'a crate::game::game_object::GameObject),
     Lki(&'a crate::types::game_state::LKISnapshot),
-    AttackDeclaration(Box<crate::types::game_state::AttackDeclarationRecord>),
+    /// CR 608.2h + CR 603.10a: the member as the triggering event recorded it (a declared
+    /// attacker, a permanent as it last existed on the battlefield).
+    EventSnapshot(Box<crate::types::game_state::LKISnapshot>),
     SpellRecord(&'a crate::types::game_state::SpellCastRecord),
 }
 
@@ -430,7 +432,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.card_types.core_types,
             CharacteristicView::Lki(lki) => &lki.card_types,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.card_types,
+            CharacteristicView::EventSnapshot(lki) => &lki.card_types,
             CharacteristicView::SpellRecord(record) => &record.core_types,
         }
     }
@@ -440,7 +442,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.card_types.subtypes,
             CharacteristicView::Lki(lki) => &lki.subtypes,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.subtypes,
+            CharacteristicView::EventSnapshot(lki) => &lki.subtypes,
             CharacteristicView::SpellRecord(record) => &record.subtypes,
         }
     }
@@ -450,7 +452,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.color,
             CharacteristicView::Lki(lki) => &lki.colors,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.colors,
+            CharacteristicView::EventSnapshot(lki) => &lki.colors,
             CharacteristicView::SpellRecord(record) => &record.colors,
         }
     }
@@ -482,16 +484,16 @@ impl<'a> CharacteristicView<'a> {
                 Some(u32_to_i32_saturating(lki.mana_value))
             }
             (CharacteristicView::Lki(_), ObjectProperty::ManaSymbolCount(_)) => None,
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::Power) => {
-                record.lki.power.read(Reader::Ability)
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::Power) => {
+                lki.power.read(Reader::Ability)
             }
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::Toughness) => {
-                record.lki.toughness.read(Reader::Ability)
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::Toughness) => {
+                lki.toughness.read(Reader::Ability)
             }
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::ManaValue) => {
-                Some(u32_to_i32_saturating(record.lki.mana_value))
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::ManaValue) => {
+                Some(u32_to_i32_saturating(lki.mana_value))
             }
-            (CharacteristicView::AttackDeclaration(_), ObjectProperty::ManaSymbolCount(_)) => None,
+            (CharacteristicView::EventSnapshot(_), ObjectProperty::ManaSymbolCount(_)) => None,
             (CharacteristicView::SpellRecord(_), ObjectProperty::Power)
             | (CharacteristicView::SpellRecord(_), ObjectProperty::Toughness) => None,
             (CharacteristicView::SpellRecord(record), ObjectProperty::ManaValue) => {
@@ -811,7 +813,7 @@ fn visit_characteristic_leaf<'s>(
                                     event_index,
                                     record_index,
                                 },
-                                CharacteristicView::AttackDeclaration(Box::new(record.clone())),
+                                CharacteristicView::EventSnapshot(Box::new(record.lki.clone())),
                                 false,
                             );
                         }
@@ -823,6 +825,23 @@ fn visit_characteristic_leaf<'s>(
                     if let Some(view) = view {
                         visit(CharacteristicMember::Object(object_id), view, false);
                     }
+                }
+                // CR 603.10a + CR 608.2h: a permanent that left the battlefield is read as it
+                // last existed there, not as the card that it became.
+                if let GameEvent::ZoneChanged {
+                    object_id,
+                    from: Some(Zone::Battlefield),
+                    record,
+                    ..
+                } = event
+                {
+                    let lki = crate::game::effects::lki_snapshot_from_zone_change_record(record);
+                    visit(
+                        CharacteristicMember::Object(*object_id),
+                        CharacteristicView::EventSnapshot(Box::new(lki)),
+                        false,
+                    );
+                    continue;
                 }
             }
             let _ = caused_by;
@@ -1110,7 +1129,7 @@ pub(crate) fn creature_types_among(
                         .for_each(add);
                 }
                 CharacteristicView::Lki(_)
-                | CharacteristicView::AttackDeclaration(_)
+                | CharacteristicView::EventSnapshot(_)
                 | CharacteristicView::SpellRecord(_) => view
                     .subtypes()
                     .iter()
