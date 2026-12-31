@@ -928,6 +928,7 @@
     "minMax": "min {{min}} / max {{max}}",
     "maxOnly": "max {{max}}",
     "amountOutOfRange": "Enter a whole number between {{min}} and {{max}}",
+    "amountRefused": "{{amount}} can't be chosen here",
     "decreaseAmount": "Decrease amount",
     "increaseAmount": "Increase amount",
     "confirmAmount": "Confirm",

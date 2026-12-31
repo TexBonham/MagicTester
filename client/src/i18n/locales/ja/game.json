@@ -928,6 +928,7 @@
     "minMax": "最小{{min}} / 最大{{max}}",
     "maxOnly": "最大{{max}}",
     "amountOutOfRange": "{{min}}から{{max}}までの整数を入力",
+    "amountRefused": "ここでは{{amount}}を選べません",
     "decreaseAmount": "量を減らす",
     "increaseAmount": "量を増やす",
     "confirmAmount": "確定",

@@ -65,6 +65,9 @@ export function AmountInput({
 }) {
   const { t } = useTranslation("game");
   const amount = parseAmount(raw, min, max, refused);
+  // A refused amount lies inside the window, so the window can't be the reason given.
+  const typed = digitsOf(raw);
+  const isRefused = typed !== null && refused.includes(typed);
   const hintId = useId();
   const errorId = useId();
 
@@ -220,7 +223,11 @@ export function AmountInput({
         aria-live="polite"
         className="mt-2 min-h-4 text-center text-xs text-red-300"
       >
-        {amount === null ? t("mana.amountOutOfRange", { min, max }) : ""}
+        {amount === null
+          ? isRefused
+            ? t("mana.amountRefused", { amount: typed })
+            : t("mana.amountOutOfRange", { min, max })
+          : ""}
       </p>
     </div>
   );

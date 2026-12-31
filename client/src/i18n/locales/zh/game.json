@@ -3001,6 +3001,7 @@
   },
   "mana": {
     "amountOutOfRange": "输入一个介于{{min}}和{{max}}之间的整数",
+    "amountRefused": "此处不能选择{{amount}}",
     "chooseAmountAria": "选择支付数量",
     "chooseAmountTitle": "选择支付数量",
     "chooseXInputAria": "输入 X 的值",
