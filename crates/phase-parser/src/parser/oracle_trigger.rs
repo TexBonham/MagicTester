@@ -1641,9 +1641,11 @@ fn attacker_filter_constrains(filter: &TargetFilter) -> bool {
     }
 }
 
-/// CR 301.5a + CR 303.4b: the attacker rider is an EVENT filter, so its
-/// attachment adjectives name attachment PRESENCE on the attacker, not a
-/// relation to this ability's own source. `parse_type_phrase_folding` emits the
+/// CR 301.5a + CR 303.4b: the subject of a trigger ("whenever an enchanted
+/// creature dies", the attacker rider "with one or more equipped creatures") is
+/// an EVENT filter, so its attachment adjectives name attachment PRESENCE on the
+/// object, not a relation to this ability's own source (the attached creature
+/// itself, "enchanted creature", is `AttachedTo`). `parse_type_phrase_folding` emits the
 /// source-relative `EquippedBy` / `EnchantedBy` (correct for a static "equipped
 /// creature gets +1/+1", CR 301.5f), and the engine reads those against the
 /// ability's source — so an unattached Equipment carrying this trigger (Akiri,
@@ -1651,7 +1653,7 @@ fn attacker_filter_constrains(filter: &TargetFilter) -> bool {
 /// reject every attacker. Rewrite each attachment adjective to the
 /// source-independent `HasAttachment` builder over the same kinds, via the
 /// shared attachment-presence building block.
-fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
+fn event_filter_source_independent(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut typed) => {
             typed.properties = typed
@@ -1673,7 +1675,7 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
         TargetFilter::Or { filters } => TargetFilter::Or {
             filters: filters
                 .into_iter()
-                .map(attack_rider_source_independent)
+                .map(event_filter_source_independent)
                 .collect(),
         },
         // Other shapes do not reach this rider (see
@@ -1711,7 +1713,7 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
 fn parse_you_attack_attacker_quantifier(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, _) = tag("one or more ").parse(input)?;
     let (filter, rest) = parse_type_phrase_folding(rest);
-    let filter = attack_rider_source_independent(filter);
+    let filter = event_filter_source_independent(filter);
     if !attacker_filter_constrains(&filter) {
         return Err(oracle_err(input));
     }
@@ -3197,33 +3199,25 @@ fn battlefield_to_graveyard_pair(def: &TriggerDefinition) -> Option<(Zone, Zone)
     matches_pair.then_some((origin, destination))
 }
 
-/// CR 603.10a + CR 704.5n: whether this trigger reads the attachment relation of
-/// an object that has already left the battlefield ("equipped/enchanted creature
-/// dies"). The CR 704.5m/n SBAs detach those permanents before the look-back, and
-/// the departure path does not yet queue such triggers — so the clause is
-/// reported as an engine gap instead of a silent no-op.
-fn trigger_depends_on_departure_attachment_relation(def: &TriggerDefinition) -> bool {
+/// CR 603.10a + CR 704.5n: whether the body of a leaves-the-battlefield trigger
+/// moves what was attached to the object that left ("attach all Equipment attached
+/// to that creature to Rhuk"). Whether and how much was attached is kept in the
+/// record of the departure; but the filter that names the attachments themselves
+/// reads the battlefield, where they are attached to nothing any more — so the
+/// clause is reported as an engine gap instead of a silent no-op.
+fn departure_body_moves_attachments(def: &TriggerDefinition, body: &AbilityDefinition) -> bool {
     matches!(def.mode, TriggerMode::ChangesZone)
         && def.origin == Some(Zone::Battlefield)
-        && def
-            .valid_card
-            .as_ref()
-            .is_some_and(filter_uses_departure_attachment_prop)
-}
-
-fn filter_uses_departure_attachment_prop(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
-            FilterProp::EquippedBy | FilterProp::EnchantedBy => true,
-            FilterProp::AttachedTo { .. } | FilterProp::Not { .. } => false,
-            _ => false,
-        }),
-        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
-            filters.iter().any(filter_uses_departure_attachment_prop)
-        }
-        TargetFilter::Not { filter } => filter_uses_departure_attachment_prop(filter),
-        _ => false,
-    }
+        && matches!(
+            body.effect.as_ref(),
+            Effect::Attach { attachment: TargetFilter::Typed(typed), .. }
+                if typed.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::AttachedTo {
+                        to: AttachmentReferent::Host { filter },
+                    } if **filter == TargetFilter::TriggeringSource
+                ))
+        )
 }
 
 /// CR 611.2c: whether a counter-removal trigger's body installs a static mode
@@ -3858,13 +3852,17 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     if let Some(ability) = execute.as_deref_mut() {
         ability.illegal_targets_disposition = modifiers.illegal_targets_disposition;
     }
-    // CR 603.10a: a leaves-the-battlefield trigger whose subject filter needs the
-    // departure attachment relation ("whenever an equipped/enchanted creature
-    // dies") is not supported end to end — the record captures the relation, but
-    // the death trigger does not queue it, so the instruction would silently do
-    // nothing. Mark the clause with the generic unsupported effect (never a
-    // card-name special case) so coverage reports the honest gap.
-    if trigger_depends_on_departure_attachment_relation(&def) {
+    // CR 301.5a + CR 303.4b: "whenever an enchanted creature dies" asks for any Aura on
+    // it, also while the source itself is attached to something (Kestia, bestowed).
+    def.valid_card = def.valid_card.map(event_filter_source_independent);
+    def.valid_source = def.valid_source.map(event_filter_source_independent);
+    def.valid_target = def.valid_target.map(event_filter_source_independent);
+    // Marked with the generic unsupported effect (never a card-name special case) so
+    // coverage reports the honest gap.
+    if execute
+        .as_deref()
+        .is_some_and(|body| departure_body_moves_attachments(&def, body))
+    {
         execute = Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::unimplemented(

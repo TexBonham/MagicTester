@@ -16911,7 +16911,7 @@ fn trigger_equipped_creature_deals_combat_damage() {
 /// Both attached-subject nouns lower "dies" to battlefield → graveyard on the
 /// source-relative `AttachedTo` subject. Contrast `trigger_an_enchanted_creature_
 /// dies_hateful_eidolon` below, where the indefinite article makes it NON-source-
-/// relative and the subject becomes a typed creature with `EnchantedBy`.
+/// relative and the subject becomes a typed creature with an Aura on it.
 #[test]
 fn trigger_attached_creature_dies() {
     for (card, text) in [
@@ -16958,8 +16958,8 @@ fn trigger_heirloom_blade_reveal_until_shares_creature_type() {
 
 // CR 303.4 + CR 603.10a: "Whenever an enchanted creature dies" with the
 // indefinite article is NON-source-relative (the source isn't the Aura).
-// The subject filter must be a typed creature with `EnchantedBy` so runtime
-// interprets it as "has any Aura attached" (Hateful Eidolon).
+// The subject filter must be a typed creature with an Aura of any player on it
+// (Hateful Eidolon).
 #[test]
 fn trigger_an_enchanted_creature_dies_hateful_eidolon() {
     let def = parse_trigger_line(
@@ -16969,9 +16969,35 @@ fn trigger_an_enchanted_creature_dies_hateful_eidolon() {
     assert_eq!(def.mode, TriggerMode::ChangesZone);
     assert_eq!(def.origin, Some(Zone::Battlefield));
     assert_eq!(def.destination, Some(Zone::Graveyard));
-    let expected =
-        TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]));
+    let expected = TargetFilter::Typed(
+        TypedFilter::creature().properties(vec![has_attachment(AttachmentKind::Aura)]),
+    );
     assert_eq!(def.valid_card, Some(expected));
+    assert!(
+        matches!(
+            def.execute.as_deref().map(|body| body.effect.as_ref()),
+            Some(Effect::Draw {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::AttachmentsOnLeavingObject {
+                        kind: AttachmentKind::Aura,
+                        controller: Some(ControllerRef::You),
+                    },
+                },
+                ..
+            })
+        ),
+        "{:?}",
+        def.execute
+    );
+}
+
+/// An adjective of the event: an attachment of any player on the creature.
+fn has_attachment(kind: AttachmentKind) -> FilterProp {
+    FilterProp::HasAttachment {
+        kind,
+        controller: None,
+        exclude_source: crate::types::ability::SourceExclusion::Include,
+    }
 }
 
 // CR 701.60b: "suspected creatures" as a type-phrase subject in a batched attack
@@ -55614,7 +55640,7 @@ fn enchanted_permanent_graveyard_subjects_default_to_battlefield_origin() {
         "CR 303.4m: enchanted artifact must resolve to AttachedTo"
     );
 
-    // CR 303.4: indefinite "an enchanted creature" stays EnchantedBy.
+    // CR 303.4: indefinite "an enchanted creature" is any creature with an Aura on it.
     let eidolon = parse_trigger_line(
         "Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.",
         "Hateful Eidolon",
@@ -55628,9 +55654,8 @@ fn enchanted_permanent_graveyard_subjects_default_to_battlefield_origin() {
     };
     assert!(
         tf.properties
-            .iter()
-            .any(|prop| matches!(prop, FilterProp::EnchantedBy)),
-        "Hateful Eidolon's indefinite \"an enchanted creature\" stays EnchantedBy, got {tf:?}"
+            .contains(&has_attachment(AttachmentKind::Aura)),
+        "Hateful Eidolon's indefinite \"an enchanted creature\" asks for an Aura, got {tf:?}"
     );
 }
 
