@@ -136495,9 +136495,15 @@ fn your_next_main_phase_this_turn_is_bounded_to_the_turn() {
 /// only, so it must not take the either-main-phase reading.
 #[test]
 fn your_next_first_main_phase_is_not_either_main_phase() {
-    let text =
-        "at the beginning of your next first main phase, add x mana in any combination of colors";
-    assert_eq!(strip_temporal_prefix(text), (text, None));
+    let (rest, condition) = strip_temporal_prefix(
+        "at the beginning of your next first main phase, add x mana in any combination of colors",
+    );
+    assert_eq!(rest, "add x mana in any combination of colors");
+    let Some(DelayedTriggerCondition::WhenNextEvent { trigger, .. }) = condition else {
+        panic!("a delayed condition, got {condition:?}");
+    };
+    assert_eq!(trigger.mode, TriggerMode::Phase);
+    assert_eq!(trigger.phase, Some(Phase::PreCombatMain));
 }
 
 /// CR 701.20a + CR 700.6 + CR 608.2c: Jhoira, Weatherlight Corsair reveals

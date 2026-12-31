@@ -406,6 +406,7 @@ mod text_substitution_cr612;
 mod teysa_wojek_investigate_per_opponent;
 mod that_many_of_own_discard_or_sacrifice;
 mod that_player_or_their_planeswalker_damage;
+mod that_spell_is_the_countered_one;
 mod that_players_graveyard_cast_9334;
 mod that_players_graveyard_only;
 mod the_aetherspark_cant_be_attacked;

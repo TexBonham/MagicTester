@@ -30,13 +30,14 @@ use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::parser::oracle_nom::target::chain_text_mentions_chosen_object;
 use crate::types::ability::{
     effect_has_stack_target_declaration, effect_variant_name, AbilityCondition, AbilityCost,
-    AbilityDefinition, AbilityKind, AggregateFunction, CastFromZoneDriver, CastingPermission,
-    ChoiceType, ChosenGroupId, Comparator, ControllerRef, DamageChannel, DelayedTriggerCondition,
-    DigRestOrder, DigRestRemainder, DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope,
-    FilterProp, InstructionJoin, LibraryPosition, MultiTargetSpec, ObjectScope, PlayerFilter,
-    PlayerScope, QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection,
-    SharedQuality, SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink,
-    TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
+    AbilityDefinition, AbilityKind, AggregateFunction, CastFromZoneDriver,
+    CastPermissionConstraint, CastingPermission, ChoiceType, ChosenGroupId, Comparator,
+    ControllerRef, DamageChannel, DelayedTriggerCondition, DigRestOrder, DigRestRemainder,
+    DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope, FilterProp, InstructionJoin,
+    LibraryPosition, MultiTargetSpec, ObjectScope, PlayerFilter, PlayerScope, QuantityExpr,
+    QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection, SharedQuality,
+    SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink, TapStateChange,
+    TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::game_state_kinds::TargetSelectionConstraint;
@@ -1950,6 +1951,53 @@ fn bind_another_card_to_prior_sacrifice(def: &mut AbilityDefinition, prior: &[Ab
                 };
             }
         }
+    }
+}
+
+/// CR 608.2c + CR 202.3: behind an instruction to a target spell ("Counter target spell", Spell
+/// Swindle), "that spell's mana value" is the mana value of that spell, which the instruction
+/// hands on. "Where X is that spell's mana value" reads as the spell of the trigger event, which
+/// is right for "Whenever you cast a spell, …" alone; an instant has no such event, and Draining
+/// Whelk's is its own arrival.
+fn bind_that_spell_to_targeted_spell(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let names_a_spell = |filter: &TargetFilter| {
+        !filter.is_context_ref() && filter.extract_in_zone() == Some(Zone::Stack)
+    };
+    let behind_a_target_spell = prior.iter().any(|instruction| {
+        instruction
+            .effect
+            .target_filter()
+            .is_some_and(names_a_spell)
+    });
+    if behind_a_target_spell {
+        rebind_event_spell_mana_value(def);
+    }
+}
+
+fn rebind_event_spell_mana_value(def: &mut AbilityDefinition) {
+    let mut rebind = |quantity: &mut QuantityExpr| {
+        quantity.each_ref_mut(&mut |qty| {
+            if let QuantityRef::ObjectManaValue { scope } = qty {
+                if *scope == ObjectScope::EventSource {
+                    *scope = ObjectScope::Demonstrative;
+                }
+            }
+        });
+    };
+    def.effect.for_each_quantity_expr_mut(&mut rebind);
+    match def.effect.as_mut() {
+        // "You may cast a … spell from your graveyard with mana value less than or equal to
+        // that spell's mana value" (Counterpoint).
+        Effect::CastFromZone {
+            constraint: Some(CastPermissionConstraint::ManaValue { value, .. }),
+            ..
+        } => rebind(value),
+        // "At the beginning of your next first main phase, add X mana …" (Plasm Capture).
+        Effect::CreateDelayedTrigger { effect, .. } => rebind_event_spell_mana_value(effect),
+        _ => {}
+    }
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        rebind_event_spell_mana_value(next);
     }
 }
 
@@ -5576,6 +5624,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
             // CR 608.2c: "if you sacrificed a permanent this way, … another … card" (Deadly Brew).
             bind_another_card_to_prior_sacrifice(&mut current, &defs);
+            // CR 608.2c: "Counter target spell. Create X …, where X is that spell's mana value."
+            bind_that_spell_to_targeted_spell(&mut current, &defs);
             // CR 115.3: "target Dinosaur … to another target creature" (Itzquinth).
             bind_another_target_to_earlier_targets(&mut current, &defs);
             defs.push(current);

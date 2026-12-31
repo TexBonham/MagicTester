@@ -412,7 +412,6 @@ face = [
   { key = "dragonhawk, fate's tempest", class = "wrong_count", clauses = ["At the beginning of your next end step, Dragonhawk deals 2 damage to each opponent for each of those cards that are still exiled."] },
   { key = "dragonsoul prodigy", class = "wrong_object", clauses = ["It gains haste.", "At the beginning of the next end step, shuffle it into its owner's library."] },
   { key = "dragonstalker", class = "wrong_object", clauses = ["protection from Dragons"] },
-  { key = "draining whelk", class = "wrong_object", clauses = ["Put X +1/+1 counters on this creature, where X is that spell's mana value."] },
   { key = "dream cache", class = "missing_effect", clauses = ["then put two cards from your hand both on top of your library or both on the bottom of your library."] },
   { key = "dream coat", class = "wrong_count", clauses = ["{0}: Enchanted creature becomes the color or colors of your choice."] },
   { key = "dream-thief's bandana", class = "missing_effect", clauses = ["Whenever equipped creature deals combat damage to a player, look at the top card of their library"] },

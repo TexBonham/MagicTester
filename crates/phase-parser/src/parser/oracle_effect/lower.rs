@@ -10621,7 +10621,8 @@ fn bare_dealt_damage_relative_clause_owns_suffix(input: &str) -> bool {
 
 /// CR 505.1 + CR 505.1a + CR 603.7b: "at the beginning of your next main phase
 /// [this turn]" fires once, at whichever main phase of yours begins next, so it
-/// watches both. "Your" (`Controller`) is bound to a player at creation.
+/// watches both; "your next first main phase" (Plasm Capture) watches the precombat
+/// one alone. "Your" (`Controller`) is bound to a player at creation.
 fn parse_your_next_main_phase(input: &str) -> OracleResult<'_, DelayedTriggerCondition> {
     use crate::types::ability::{DelayedTriggerLifetime, TriggerDefinition};
     let watch = |phase| {
@@ -10632,17 +10633,21 @@ fn parse_your_next_main_phase(input: &str) -> OracleResult<'_, DelayedTriggerCon
         )
     };
     map(
-        preceded(
-            tag("at the beginning of your next main phase"),
+        (
+            tag("at the beginning of your next "),
+            opt(alt((tag("first "), tag("precombat ")))),
+            tag("main phase"),
             opt(tag(" this turn")),
         ),
-        move |this_turn: Option<&str>| DelayedTriggerCondition::WhenNextEvent {
-            trigger: watch(Phase::PreCombatMain),
-            or_trigger: Some(watch(Phase::PostCombatMain)),
-            lifetime: match this_turn {
-                Some(_) => DelayedTriggerLifetime::ThisTurn,
-                None => DelayedTriggerLifetime::Persistent,
-            },
+        move |(_, first, _, this_turn): (&str, Option<&str>, &str, Option<&str>)| {
+            DelayedTriggerCondition::WhenNextEvent {
+                trigger: watch(Phase::PreCombatMain),
+                or_trigger: first.is_none().then(|| watch(Phase::PostCombatMain)),
+                lifetime: match this_turn {
+                    Some(_) => DelayedTriggerLifetime::ThisTurn,
+                    None => DelayedTriggerLifetime::Persistent,
+                },
+            }
         },
     )
     .parse(input)

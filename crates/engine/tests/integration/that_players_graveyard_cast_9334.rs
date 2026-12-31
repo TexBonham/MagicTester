@@ -293,12 +293,10 @@ fn spectral_arcanist_picks_from_any_graveyard_under_the_spirit_count() {
     assert_eq!(runner.state().objects[&theirs].zone, Zone::Exile);
 }
 
-/// Known-gap pin, not a correctness claim: Counterpoint's ceiling is the
-/// countered spell's mana value (CR 608.2h), but its "that spell's mana value"
-/// reads 0 here, so only a mana value 0 card is offered. The pick itself
-/// opens, from the caster's graveyard only.
+/// Counterpoint's ceiling is the countered spell's mana value (CR 608.2h); the
+/// pick is from the caster's graveyard only.
 #[test]
-fn counterpoint_pick_opens_but_its_ceiling_reads_zero() {
+fn counterpoint_picks_up_to_the_countered_spells_mana_value() {
     let mut scenario = GameScenario::new_n_player(2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let three = scenario
@@ -344,11 +342,7 @@ fn counterpoint_pick_opens_but_its_ceiling_reads_zero() {
         Zone::Graveyard,
         "countered"
     );
-    assert_eq!(
-        offered,
-        vec![zero],
-        "known gap: the ceiling reads 0, not 3 ({three:?})"
-    );
+    assert_eq!(offered, vec![three, zero], "the countered spell cost 3");
     assert!(!offered.contains(&theirs), "\"your graveyard\" only");
 }
 
