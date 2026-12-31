@@ -1604,6 +1604,33 @@ pub(crate) fn parse_relative_count_typed_cast_prohibitions(
     Some(defs)
 }
 
+/// CR 601.3: the spells of "can't cast [quality] spells from [zones]": all of them, or the
+/// ones of the quality. A quality that isn't understood gives nothing, so that the line
+/// doesn't forbid more than it says.
+pub(crate) fn parse_spells_that_cant_be_cast_from(lower: &str) -> Option<TypedFilter> {
+    let quality = nom_primitives::scan_at_word_boundaries(lower, |input| {
+        preceded(
+            tag::<_, _, OracleError<'_>>("can't cast "),
+            alt((
+                value("", tag("spells from ")),
+                terminated(take_until(" spells from "), tag(" spells from ")),
+            )),
+        )
+        .parse(input)
+    })?;
+    if quality.is_empty() {
+        return Some(TypedFilter::default());
+    }
+    match parse_type_phrase_folding(quality) {
+        (TargetFilter::Typed(typed), rest)
+            if rest.trim().is_empty() && !typed.type_filters.is_empty() =>
+        {
+            Some(typed)
+        }
+        _ => None,
+    }
+}
+
 /// CR 101.2: Parse casting prohibition from Oracle text.
 /// Handles multiple patterns:
 /// - "[Subject] can't cast [type] spells" (Steel Golem, Hymn of the Wilds)
