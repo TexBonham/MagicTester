@@ -40807,8 +40807,12 @@ fn activation_verdict_inner(
             let Some(least) = with_a_target.next() else {
                 return false;
             };
-            target_x_not_payable =
-                !cost_not_payable && !payable_at(least) && !with_a_target.any(payable_at);
+            // A greater X costs more, so the least one decides, unless X names what is
+            // paid with ("a creature with mana value X").
+            target_x_not_payable = !cost_not_payable
+                && !payable_at(least)
+                && !(casting_costs::cost_reads_x_as_mana_value(cost)
+                    && with_a_target.any(payable_at));
             true
         })
     };
@@ -40828,21 +40832,22 @@ fn activation_cost_announces_x(ability: &ResolvedAbility, cost: &AbilityCost) ->
         || casting_costs::cost_needs_activation_x_announcement(ability, cost)
 }
 
-/// CR 601.2c: how far to look for an X that gives a legal target: the greatest mana
-/// value, power or toughness a target can have. A target that doesn't ask for one of
-/// these exactly ("X target creatures", "power X or less") has a small X, too.
+/// CR 601.2c: how far to look for an X that gives a legal target: one more than the
+/// greatest mana value, power or toughness a target can have ("mana value less than X").
+/// A target that doesn't ask for one of these ("X target creatures") has a small X, too.
 fn greatest_x_a_target_asks_for(state: &GameState, floor: u32) -> u32 {
     state
         .objects
         .values()
         .filter(|object| !matches!(object.zone, Zone::Library | Zone::Hand))
-        .fold(floor.saturating_add(1), |greatest, object| {
+        .fold(floor, |greatest, object| {
             let stat = |value: Option<i32>| value.and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
             greatest
                 .max(object.effective_mana_value())
                 .max(stat(object.power(Reader::Ability)))
                 .max(stat(object.toughness(Reader::Ability)))
         })
+        .saturating_add(1)
         .min(floor.saturating_add(100))
 }
 
