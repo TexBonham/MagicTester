@@ -32407,10 +32407,9 @@ fn trigger_passive_time_counter_removed_keeps_typed_filter() {
 /// CR 122.1 + CR 603.2c: the singular "a [kind] counter is removed from
 /// [subject]" head lowers to a live `CounterRemoved` trigger whose printed
 /// kind is a typed `counter_filter` (a shield removal never fires a +1/+1
-/// trigger). It fires once per removal event; a single event carrying N
-/// counters of the printed kind therefore under-fires (the 2009-10-01
-/// Protean Hydra ruling wants N), the same as the time-counter producers;
-/// tracked in #10901. The untyped form lowers with no kind filter, and a
+/// trigger). It fires once per counter of the printed kind, also when several
+/// are removed at once (`CounterOccurrence::PerCounter`; the Protean Hydra
+/// ruling). The untyped form lowers with no kind filter, and a
 /// multi-word kind yields no counter-removal trigger.
 #[test]
 fn trigger_passive_typed_counter_removed_lowers_to_typed_filter() {

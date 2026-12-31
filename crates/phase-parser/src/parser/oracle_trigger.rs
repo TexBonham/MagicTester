@@ -109,18 +109,18 @@ use crate::types::ability::{
     AttackersDeclaredCountSubject, BlockPairDirection, BlockerCountThreshold, CardSelectionMode,
     CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoAttackerScope,
     CoinFlipResult, CombatRelation, CombatRelationSubject, Comparator, ControllerRef, CountScope,
-    CounterTriggerFilter, DamageAmountScope, DamageAmountThreshold, DamageChannel,
-    DamageKindFilter, DamageReceivedGrouping, DelayedTriggerCondition, DestinationConstraint,
-    DieResultFilter, Duration, Effect, EffectScope, EventOccurrence, FilterProp, GameRestriction,
-    IllegalTargetsDisposition, LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope,
-    OriginConstraint, ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter,
-    PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
-    SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
-    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
-    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
-    ZoneChoiceCandidateSource, ZoneRef,
+    CounterOccurrence, CounterTriggerFilter, DamageAmountScope, DamageAmountThreshold,
+    DamageChannel, DamageKindFilter, DamageReceivedGrouping, DelayedTriggerCondition,
+    DestinationConstraint, DieResultFilter, Duration, Effect, EffectScope, EventOccurrence,
+    FilterProp, GameRestriction, IllegalTargetsDisposition, LibraryInstructionActor,
+    ManaAbilityProducedFilter, ObjectScope, OriginConstraint, ParsedCondition, PermissionGrantee,
+    PlayOriginQualifier, PlayerFilter, PlayerRelation, PlayerScope, ProhibitedActivity,
+    PropertyAggregate, PtStat, PtValueScope, QuantityExpr, QuantityRef, RenownSubject,
+    RestrictionExpiry, RestrictionPlayerScope, SacrificeAggregateStat, SacrificeCost,
+    SacrificeRequirement, SharedQuality, SourceExclusion, SpentColor, StaticCondition,
+    TapCreaturesRequirement, TapStateChange, TappedManaFilter, TargetChoiceTiming, TargetFilter,
+    TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend, TypeFilter,
+    TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneChoiceCandidateSource, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -16912,6 +16912,7 @@ fn trigger_condition_objects(
         unless_pay: _,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         expend_threshold: _,
         player_actions: _,
@@ -27178,6 +27179,10 @@ fn try_parse_counter_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         def.batched = true;
     }
 
+    if parse_single_counter_prefix(counter_prefix) {
+        def.counter_occurrence = CounterOccurrence::PerCounter;
+    }
+
     // CR 603.2c: "Whenever you put …" / "Whenever an opponent puts …" gates the
     // trigger on the player who placed the counters. The passive "counters are
     // put on ~" form matches no actor and leaves `valid_target` unset (fires
@@ -27224,6 +27229,11 @@ fn parse_counter_actor_prefix(prefix: &str) -> Option<TargetFilter> {
     )))
     .parse(prefix.trim_start())
     .ok()?;
+    parse_counter_actor(rest).ok().map(|(_, filter)| filter)
+}
+
+/// CR 603.2c: the player who puts the counters, with the verb.
+fn parse_counter_actor(input: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
             TargetFilter::Controller,
@@ -27242,9 +27252,26 @@ fn parse_counter_actor_prefix(prefix: &str) -> Option<TargetFilter> {
             )),
         ),
     ))
-    .parse(rest)
-    .ok()
-    .map(|(_, filter)| filter)
+    .parse(input)
+}
+
+/// CR 603.2c + CR 122.1: whether the text before "counter" names a single one, of a kind or of
+/// any: "whenever a +1/+1 ", "whenever you put a ". "One or more", "the twelfth hour" and a
+/// counter that isn't the event's subject ("a creature with a coin ") don't.
+fn parse_single_counter_prefix(prefix: &str) -> bool {
+    (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag("when "),
+        ))),
+        opt(parse_counter_actor),
+        alt((tag("another "), tag("an "), tag("a "))),
+    )
+        .parse(prefix.trim_start())
+        .is_ok_and(|(kind, _)| {
+            let kind = kind.trim();
+            kind.is_empty() || crate::types::counter::try_parse_counter_type(kind).is_some()
+        })
 }
 
 /// CR 608.2c: Map a counter-placement actor gate to the `ControllerRef` its
@@ -27410,8 +27437,9 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         }
         // CR 603.2c: "you remove one or more ... counters" is one occurrence
         // per recipient per simultaneous batch; "you remove a ... counter" is
-        // one occurrence per removal event (per-counter multiplicity: #10901).
+        // one occurrence per counter.
         def.batched = matches!(quantity, CounterRemovalQuantity::OneOrMore);
+        def.counter_occurrence = quantity.occurrence();
         return Some((TriggerMode::CounterRemoved, def));
     }
 
@@ -27507,6 +27535,7 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
     // simultaneous removal event, so it fires once per batch (per recipient at
     // runtime). The flag is the phrasing's granularity and is never re-gated.
     def.batched = matches!(quantity, CounterRemovalQuantity::OneOrMore);
+    def.counter_occurrence = quantity.occurrence();
     if let Some(zone) = zone_constraint {
         def.trigger_zones = vec![zone];
     }
@@ -27516,7 +27545,7 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
 
 /// Grammatical quantifier of a counter-removal trigger, shared by both voices:
 /// "a [type] counter is removed" / "you remove a [type] counter" (one
-/// occurrence per removal event; per-counter multiplicity is #10901), "one or more [type] counters are removed" /
+/// occurrence per counter), "one or more [type] counters are removed" /
 /// "you remove one or more [type] counters" (one occurrence per recipient per
 /// simultaneous batch), and the passive-only "the last [type] counter is
 /// removed" (one occurrence, only on the removal that leaves none of that
@@ -27526,6 +27555,15 @@ enum CounterRemovalQuantity {
     Singular,
     OneOrMore,
     Last,
+}
+
+impl CounterRemovalQuantity {
+    fn occurrence(self) -> CounterOccurrence {
+        match self {
+            Self::Singular => CounterOccurrence::PerCounter,
+            Self::OneOrMore | Self::Last => CounterOccurrence::PerChange,
+        }
+    }
 }
 
 /// CR 603.6c: Parse the source-zone tail of a "put into a graveyard" clause.

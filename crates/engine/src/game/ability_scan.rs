@@ -5859,6 +5859,7 @@ fn scan_trigger_definition(
         saga_chapter: _,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         gotcha_condition: _,
         expend_threshold: _,

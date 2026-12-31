@@ -1953,6 +1953,7 @@ pub fn trigger_definition_is_cast_stable_for_pre_cast(definition: &TriggerDefini
         unless_pay: None,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         gotcha_condition: _,
         expend_threshold: _,

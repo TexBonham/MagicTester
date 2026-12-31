@@ -10,14 +10,15 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
     AttachmentReferent, CardTypeSetSource, CastManaSpentMetric, ChosenAttribute, CoAttackerScope,
-    CommanderOwnership, Comparator, ControllerRef, CopyRetargetPermission, DamageAmountScope,
-    DamageAmountThreshold, DamageReceivedGrouping, DelayedAbilityOrigin, DelayedTriggerCondition,
-    DurationEvent, Effect, EffectOutcomeSignal, FilterProp, IndicatedActionLimit, ModalChoice,
-    NameStickerSet, ObjectScope, OriginConstraint, PlayerFilter, PlayerScope, QuantityExpr,
-    QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost, StaticCondition, TargetFilter,
-    TargetRef, TributeOutcome, TriggerCondition, TriggerConditionAnchor, TriggerConstraint,
-    TriggerDefinition, TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerEntry,
-    TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter, TypedFilter,
+    CommanderOwnership, Comparator, ControllerRef, CopyRetargetPermission, CounterOccurrence,
+    DamageAmountScope, DamageAmountThreshold, DamageReceivedGrouping, DelayedAbilityOrigin,
+    DelayedTriggerCondition, DurationEvent, Effect, EffectOutcomeSignal, FilterProp,
+    IndicatedActionLimit, ModalChoice, NameStickerSet, ObjectScope, OriginConstraint, PlayerFilter,
+    PlayerScope, QuantityExpr, QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost,
+    StaticCondition, TargetFilter, TargetRef, TributeOutcome, TriggerCondition,
+    TriggerConditionAnchor, TriggerConstraint, TriggerDefinition, TriggerDefinitionOccurrenceRef,
+    TriggerDefinitionRef, TriggerEntry, TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter,
+    TypedFilter,
 };
 #[cfg(test)]
 use crate::types::ability::{EffectScope, TapStateChange};
@@ -2790,6 +2791,25 @@ fn fires_once_per_batch(trig_def: &TriggerDefinition) -> bool {
         || counter_removal_threshold_fires_once_per_recipient(trig_def)
 }
 
+/// The engine's bound on what one change of counters triggers, not a rule: a permanent can hold
+/// billions of counters (Vorel of the Hull Clade).
+const MAX_SINGLE_COUNTER_TRIGGERS: usize = 1_000;
+
+/// CR 603.2c + CR 122.1: one event for each counter that `event` put on or removed. Ruling
+/// (Fathom Mage): "If multiple +1/+1 counters are placed on Fathom Mage simultaneously, its last
+/// ability will trigger once for each of those counters."
+fn single_counter_events(event: &GameEvent) -> Vec<GameEvent> {
+    let mut single = event.clone();
+    let counters = match &mut single {
+        GameEvent::CounterAdded { count, .. } | GameEvent::CounterRemoved { count, .. } => {
+            std::mem::replace(count, 1)
+        }
+        _ => 1,
+    };
+    let counters = (counters as usize).min(MAX_SINGLE_COUNTER_TRIGGERS);
+    vec![single; counters]
+}
+
 /// CR 508.1 + CR 603.2: Split an attack declaration into the singleton event
 /// contexts required by an event-referential attacker demonstrative. A plural
 /// declaration has no single object for "that Wolf" to bind.
@@ -2953,6 +2973,11 @@ fn occurrence_trigger_events(
                 matching,
                 declaration_records_for_attackers(event, &attacker_ids),
             ))
+        }
+        TriggerMode::CounterAdded | TriggerMode::CounterRemoved
+            if trig_def.counter_occurrence == CounterOccurrence::PerCounter =>
+        {
+            Some(single_counter_events(event))
         }
         TriggerMode::Blocks => Some(m::matching_block_events(
             event,

@@ -658,12 +658,8 @@ fn creature_face(name: &str, text: &str, keywords: &[&str], subtypes: &[&str]) -
 
 /// CR 122.1 + CR 603.2c: Protean Hydra's "Whenever a +1/+1 counter is
 /// removed from this creature" is a live self-bound `CounterRemoved` trigger
-/// with a typed +1/+1 filter, so it is not a trigger gap. It fires once per
-/// removal event; a single event carrying N +1/+1 counters under-fires (the
-/// 2009-10-01 ruling wants N), tracked in #10901 and kept visible by the
-/// export-time `wrong_count` confirmed-misparse row, which this parse-only
-/// face does not apply. Aeon Chronicler's time-counter trigger, the same
-/// passive head, is the positive control.
+/// with a typed +1/+1 filter, so it is not a trigger gap. Aeon Chronicler's
+/// time-counter trigger, the same passive head, is the positive control.
 #[test]
 fn protean_hydra_trigger_is_a_typed_counter_removed() {
     let hydra = creature_face("Protean Hydra", PROTEAN_HYDRA, &[], &["Hydra"]);
@@ -1348,17 +1344,13 @@ fn hydra_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
 /// F1 (review of f1cf70cf3): a large aggregate removal never materializes an
 /// unbounded batch ahead of the shared firing and stack boundary. 31 real
 /// Vorel activations give Protean Hydra 2^31 +1/+1 counters; Aether Snap
-/// removes them in one event, and the Hydra's trigger materializes at most one
-/// firing per removal event.
+/// removes them in one event.
 ///
 /// This bound is the maintainer's no-unbounded-batch contract, NOT the CR
 /// count. CR 603.2c and the 2009-10-01 Protean Hydra ruling ("If multiple
 /// +1/+1 counters are removed from Protean Hydra at once, its last ability
 /// will trigger that many times.") want 2^31 firings for this removal; the
-/// engine fires once per removal event, as at base and as for the
-/// time-counter producers; tracked in #10901 (a fix there changes the final
-/// relation below). The test asserts "bounded by the number of removal
-/// events", never "exactly once is correct".
+/// engine stops at 1,000.
 #[test]
 fn aether_snap_clears_hydra_at_two_to_the_thirty_one_with_a_bounded_firing() {
     let (mut runner, vorel, hydra, snap) = hydra_board();
@@ -1368,8 +1360,13 @@ fn aether_snap_clears_hydra_at_two_to_the_thirty_one_with_a_bounded_firing() {
         2_147_483_648
     );
 
-    let outcome = runner.cast(snap).resolve();
-    let removed = removals(outcome.events());
+    runner.cast(snap).commit();
+    let mut events = Vec::new();
+    for _ in 0..2 {
+        let passed = runner.act(GameAction::PassPriority).expect("pass priority");
+        events.extend(passed.events);
+    }
+    let removed = removals(&events);
     assert_eq!(
         removed
             .iter()
@@ -1378,33 +1375,19 @@ fn aether_snap_clears_hydra_at_two_to_the_thirty_one_with_a_bounded_firing() {
         1,
         "one 2^31 removal event, not 2^31 events: {removed:?}"
     );
-    assert!(
-        matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
-        "the spell resolves to a priority boundary: {:?}",
-        outcome.final_waiting_for()
-    );
-    assert!(runner.state().stack.is_empty());
-    let plus1_events = removed
-        .iter()
-        .filter(|(id, kind, _)| *id == hydra && *kind == CounterType::Plus1Plus1)
-        .count();
-    let fired = delayed_from(&runner, hydra);
-    assert!(fired >= 1, "the Hydra's trigger is live");
-    assert!(
-        fired <= plus1_events,
-        "at most one firing per removal event: {fired} firings, {plus1_events} events"
+    assert_eq!(
+        runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == hydra)
+            .count(),
+        1_000
     );
     assert_eq!(count_of(&runner, hydra, &CounterType::Plus1Plus1), 0);
     assert!(
         on_battlefield(&runner, hydra),
         "Glorious Anthem keeps the 0/0 Hydra alive as a 1/1"
-    );
-
-    drive_to_settled_end_step(&mut runner);
-    assert_eq!(
-        count_of(&runner, hydra, &CounterType::Plus1Plus1),
-        2 * fired as u32,
-        "each firing's delayed trigger puts two +1/+1 counters on the Hydra"
     );
 }
 

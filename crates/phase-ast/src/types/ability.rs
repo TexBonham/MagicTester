@@ -47776,6 +47776,23 @@ impl DamageReceivedGrouping {
     }
 }
 
+/// CR 603.2c + CR 122.1: how often a counter trigger triggers for counters that are put on, or
+/// removed from, one object together.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CounterOccurrence {
+    /// "One or more +1/+1 counters are put on ~": once for all of them.
+    #[default]
+    PerChange,
+    /// "A +1/+1 counter is put on ~": once for each counter (Fathom Mage, Protean Hydra).
+    PerCounter,
+}
+
+impl CounterOccurrence {
+    fn is_per_change(&self) -> bool {
+        *self == Self::PerChange
+    }
+}
+
 /// CR 603.1 + CR 603.2c: which matching events qualify,
 /// independent of how often the ability triggers on a qualifying event.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47915,6 +47932,10 @@ pub struct TriggerDefinition {
         skip_serializing_if = "DamageReceivedGrouping::is_per_event"
     )]
     pub damage_received_grouping: DamageReceivedGrouping,
+    /// CR 603.2c + CR 122.1: "a counter" or "one or more counters" of a
+    /// `CounterAdded` / `CounterRemoved` trigger.
+    #[serde(default, skip_serializing_if = "CounterOccurrence::is_per_change")]
+    pub counter_occurrence: CounterOccurrence,
     /// CR 706.2: Optional sides filter for die-roll triggers such as
     /// "Whenever you roll a d20". `None` accepts any die.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48917,6 +48938,7 @@ impl TriggerDefinition {
             unless_pay: None,
             batched: false,
             damage_received_grouping: DamageReceivedGrouping::default(),
+            counter_occurrence: CounterOccurrence::default(),
             die_sides: None,
             gotcha_condition: None,
             expend_threshold: None,
@@ -57446,6 +57468,7 @@ mod tests {
             unless_pay: None,
             batched: false,
             damage_received_grouping: DamageReceivedGrouping::default(),
+            counter_occurrence: CounterOccurrence::default(),
             die_sides: None,
             gotcha_condition: None,
             expend_threshold: None,
