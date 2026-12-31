@@ -606,6 +606,7 @@ mod open_the_vaults_staged_entry_answers;
 mod opening_hand_reveal_delayed_trigger;
 mod opening_play_draw_view;
 mod opponent_gains_control_from_you_trigger;
+mod opponents_cant_cast_after_the_source_is_gone;
 mod opposition_agent_final;
 mod optimus_prime_converts_back;
 mod optimus_prime_returns_converted;

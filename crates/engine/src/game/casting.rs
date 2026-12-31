@@ -1353,6 +1353,26 @@ fn is_blocked_by_cant_cast_spells(
     is_blocked_by_cant_cast_spells_for(state, caster, spell_obj, false)
 }
 
+/// CR 611.2a: whether a "can't cast" filter is answered by the spell alone: card types
+/// ("noncreature spells", "instant or sorcery spells") and names captured when the prohibition
+/// was made. Such a filter needs no source object to ask.
+fn prohibition_filter_stands_without_source(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(TypedFilter {
+            type_filters,
+            controller: None,
+            properties,
+        }) => {
+            !(type_filters.is_empty() && properties.is_empty())
+                && properties.iter().all(captured_cast_name_property)
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            !filters.is_empty() && filters.iter().all(prohibition_filter_stands_without_source)
+        }
+        _ => false,
+    }
+}
+
 fn captured_cast_name_property(prop: &FilterProp) -> bool {
     match prop {
         FilterProp::Named { .. } => true,
@@ -1519,19 +1539,9 @@ fn is_blocked_by_cant_cast_spells_for(
                         );
                     }
 
-                    // CR 611.2a + CR 601.3: a captured name keeps prohibiting
-                    // casts for the stated duration even if its source is gone.
-                    let TargetFilter::Typed(TypedFilter {
-                        type_filters,
-                        controller: None,
-                        properties,
-                    }) = filter
-                    else {
-                        return false;
-                    };
-                    type_filters.is_empty()
-                        && !properties.is_empty()
-                        && properties.iter().all(captured_cast_name_property)
+                    // CR 611.2a + CR 601.3: a filter that asks nothing of its source keeps
+                    // prohibiting casts for the stated duration when the source is gone.
+                    prohibition_filter_stands_without_source(filter)
                         && super::filter::spell_object_matches_filter_from_for(
                             spell_obj,
                             spell_obj.zone,
