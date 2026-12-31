@@ -4690,6 +4690,45 @@ pub(crate) fn try_parse_spend_any_color_to_activate_abilities(
     )
 }
 
+/// CR 609.4b: "You may spend mana as though it were mana of any color to activate
+/// those abilities." behind a grant of activated abilities (Drana and Linvala). The
+/// concession covers the abilities of the permanents that the grant names.
+pub(super) fn spend_any_color_for_granted_abilities(
+    segment: &str,
+    defs: &[StaticDefinition],
+) -> Option<StaticDefinition> {
+    let lower = segment.trim().trim_end_matches('.').to_lowercase();
+    let (_, input_type) = all_consuming(terminated(
+        parse_activation_spend_prefix,
+        tag("activate those abilities"),
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let recipient = defs
+        .iter()
+        .rev()
+        .find(|def| {
+            def.modifications.iter().any(|modification| {
+                matches!(
+                    modification,
+                    ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+                )
+            })
+        })?
+        .affected
+        .clone()?;
+    Some(
+        StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
+            spell_filter: None,
+            activation_source_filter: Some(recipient),
+            input_type,
+            concession: crate::types::ability::ManaSpendPermission::AnyColor,
+        })
+        .affected(TargetFilter::Player)
+        .description(segment.to_string()),
+    )
+}
+
 /// CR 609.4b: Parse the spell-class-filtered any-type-mana spend static —
 /// "You (may|can) spend mana of any type to cast <spell-filter> spells."
 /// (Vizier of the Menagerie: "creature spells"). Lowers to
