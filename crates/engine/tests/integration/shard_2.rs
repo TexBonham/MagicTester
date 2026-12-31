@@ -30,6 +30,7 @@ mod acceptable_losses_restore;
 mod accursed_witch_dies_return_anaphor;
 mod aclazotz_attack_discard_multi_opponent;
 mod acorn_catapult_squirrel_token_7191;
+mod acting_on_another_object_then_sacrifice_this;
 mod action_rejection;
 mod activate_only_restriction_list;
 mod activated_self_reference_new_object;
