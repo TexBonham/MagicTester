@@ -35,10 +35,11 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentReferent,
-    AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
-    CommanderOwnership, Comparator, ControllerRef, CountScope, DamageChannel, DamageGroupKey,
-    DamageKindFilter, EffectOutcomeSignal, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
-    Parity, PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtStat,
+    AttackedYouScope, BlockPairDirection, CardTypeSetSource, CastManaObjectScope,
+    CastManaSpentMetric, CombatRelation, CombatRelationSubject, CommanderOwnership, Comparator,
+    ControllerRef, CountScope, DamageChannel, DamageGroupKey, DamageKindFilter,
+    EffectOutcomeSignal, FilterProp, NumberQuality, ObjectProperty, ObjectScope, Parity,
+    PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtStat,
     PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, StaticCondition,
     TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
@@ -2432,29 +2433,103 @@ pub(crate) fn parse_attached_subject_target_filter(input: &str) -> OracleResult<
 /// caller must bind it as a `RecipientMatchesFilter` GATE on the recipient (the
 /// attached creature), NOT fold it into the affected filter.
 ///
-/// "blocked" is intentionally NOT a branch: `FilterProp` has no recipient-side
-/// "blocked" prop (only `Attacking`, `Blocking`, `BlockingSource`,
-/// `CombatRelation`, `Unblocked`), and there are no in-class cards. Inventing a
-/// `Blocked` prop is a new-variant decision routed through /add-engine-variant.
+/// "blocked" is intentionally NOT a branch: there are no in-class cards.
 pub(crate) fn parse_attached_subject_combat_state(
     input: &str,
 ) -> OracleResult<'_, (TargetFilter, FilterProp)> {
     let (rest, subject) = parse_attached_condition_subject(input)?;
     let (rest, _) = tag("is ").parse(rest)?;
-    let (rest, prop) = alt((
-        value(FilterProp::AttackingAlone, tag("attacking alone")),
-        value(
-            FilterProp::Attacking {
-                scope: Default::default(),
-                defender: None,
-            },
-            tag("attacking"),
-        ),
-        value(FilterProp::Blocking, tag("blocking")),
-    ))
-    .parse(rest)?;
+    let (rest, prop) = parse_combat_state_prop(rest)?;
     let filter = TargetFilter::Typed(attached_subject_typed_filter(&subject));
     Ok((rest, (filter, prop)))
+}
+
+/// CR 508.1a + CR 509.1a: what a creature is doing in combat right now.
+fn parse_combat_state_prop(input: &str) -> OracleResult<'_, FilterProp> {
+    let attacking = FilterProp::Attacking {
+        scope: Default::default(),
+        defender: None,
+    };
+    alt((
+        value(FilterProp::AttackingAlone, tag("attacking alone")),
+        value(
+            FilterProp::AnyOf {
+                props: vec![attacking.clone(), FilterProp::Blocking],
+            },
+            tag("attacking or blocking"),
+        ),
+        value(attacking, tag("attacking")),
+        value(FilterProp::Blocking, tag("blocking")),
+    ))
+    .parse(input)
+}
+
+/// CR 611.3a: "it's [not] attacking | blocking | tapped | …" and "it's [not] blocking or
+/// blocked by a <filter>" behind a static that affects another object than its source
+/// ("Enchanted creature gets +3/+0 as long as it's attacking", Tahngarth's Rage; Sting, the
+/// Glinting Dagger; Arcades Sabboth; Spectral Cloak). "It" is each affected object in turn.
+///
+/// Only for a caller that knows that the static affects another object: on a static about its own
+/// source the same words read the source (`rewrite_self_pronoun_subject`). Stops behind the state
+/// and leaves the rest to the caller.
+pub(crate) fn parse_recipient_state_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let state = alt((
+        parse_combat_state_prop,
+        value(FilterProp::Tapped, tag("tapped")),
+        value(FilterProp::Untapped, tag("untapped")),
+    ));
+    let (rest, (negated, condition)) = preceded(
+        tag("it"),
+        (
+            parse_it_copula,
+            alt((
+                parse_recipient_block_pairing_condition,
+                map(state, |prop| StaticCondition::RecipientMatchesFilter {
+                    filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+                }),
+            )),
+        ),
+    )
+    .parse(input)?;
+    let condition = if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    };
+    Ok((rest, condition))
+}
+
+/// CR 509.1g + CR 509.1h: "blocking or blocked by a Goblin or Orc" — some object of that kind is
+/// in a block pairing with the affected creature.
+fn parse_recipient_block_pairing_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, partner) =
+        preceded(tag("blocking or blocked by "), parse_bare_predicate_tail).parse(input)?;
+    let paired_with_recipient =
+        TargetFilter::Typed(
+            TypedFilter::default().properties(vec![FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::Either,
+                    scope: None,
+                },
+                subject: CombatRelationSubject::Recipient,
+            }]),
+        );
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::And {
+                        filters: vec![partner, paired_with_recipient],
+                    },
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
 }
 
 /// Parse a positive attached-subject characteristic predicate

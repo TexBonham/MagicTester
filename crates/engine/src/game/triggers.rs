@@ -23621,6 +23621,9 @@ fn combat_relation_subject_binding_diverges(
     match subject {
         // CR 115.1: reads `ability.targets`, empty at fire time.
         CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => true,
+        // CR 613.4c: the per-recipient referent, `None` at fire time, like
+        // `AttachmentReferent::Recipient`.
+        CombatRelationSubject::Recipient => true,
         // CR 400.7: the source object, carried by the `TriggerSourceContext` on
         // both legs — the same authority `ObjectScope::Source` is adjudicated
         // non-divergent under.

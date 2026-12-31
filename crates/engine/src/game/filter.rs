@@ -13005,6 +13005,11 @@ fn combat_relation_subject_refs(
         CombatRelationSubject::Source => combat_relation_source_ref(state, source)
             .into_iter()
             .collect(),
+        CombatRelationSubject::Recipient => source
+            .recipient_id
+            .and_then(|recipient| live_incarnation(state, recipient))
+            .into_iter()
+            .collect(),
         CombatRelationSubject::ParentTarget => source
             .ability
             .and_then(|ability| {

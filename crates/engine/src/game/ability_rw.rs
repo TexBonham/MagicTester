@@ -3114,6 +3114,12 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
             relation: _,
             subject: CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget,
         } => false,
+        // CR 611.3a: relative to the object a continuous effect applies to, like
+        // `AttachmentReferent::Recipient`: no per-source storage.
+        FilterProp::CombatRelation {
+            relation: _,
+            subject: CombatRelationSubject::Recipient,
+        } => false,
         // CR 603.2: the unannounced event narrowing — the same shared event
         // object for every ability in a same-event group, not per-source
         // member storage — so no per-member divergence to order.

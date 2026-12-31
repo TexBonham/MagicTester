@@ -8102,6 +8102,10 @@ pub enum CrewRelation {
 pub enum CombatRelationSubject {
     /// The source object of the resolving spell or ability.
     Source,
+    /// CR 611.3a: the object a continuous effect is being applied to ("equipped creature has
+    /// first strike as long as it's blocking or blocked by a Goblin or Orc", Sting, the
+    /// Glinting Dagger). Yields nothing where no recipient is bound.
+    Recipient,
     /// The first selected object target of the resolving spell or ability.
     ParentTarget,
     /// CR 608.2c + CR 115.10a: a target an EARLIER instruction of the same spell
@@ -33129,6 +33133,14 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
             to: AttachmentReferent::Recipient,
         }
         | FilterProp::Another => RecipientRead::PopulationIdentity,
+        // CR 611.3a: "a Goblin it's blocking or blocked by" is relative to the same object.
+        FilterProp::CombatRelation { subject, .. } => match subject {
+            CombatRelationSubject::Recipient => RecipientRead::PopulationIdentity,
+            CombatRelationSubject::Source
+            | CombatRelationSubject::ParentTarget
+            | CombatRelationSubject::AnaphoricTarget
+            | CombatRelationSubject::EventParentTarget => RecipientRead::Unread,
+        },
         FilterProp::AnyOf { props } => props
             .iter()
             .map(filter_prop_recipient_read)
@@ -33185,7 +33197,6 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
-        | FilterProp::CombatRelation { .. }
         | FilterProp::BlockStatus { .. }
         | FilterProp::AttackingAlone
         | FilterProp::BlockingAlone

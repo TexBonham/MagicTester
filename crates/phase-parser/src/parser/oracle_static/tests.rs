@@ -39416,7 +39416,7 @@ fn self_static_resolves_it_pronoun_subject_to_source() {
 fn aura_static_does_not_bind_it_pronoun_to_source() {
     // The Aura's "it" refers to the enchanted creature, NOT the Aura source, so it
     // must NOT collapse to Not(SourceIsTapped) (which would silently check the
-    // Aura's own untapped state). An honest gap is correct here.
+    // Aura's own untapped state).
     let defs = parse_static_line_multi("Enchanted creature has shroud as long as it's untapped.");
     for d in &defs {
         assert!(
@@ -39471,7 +39471,7 @@ fn self_static_resolves_it_pronoun_combat_state_to_source() {
 fn aura_static_does_not_bind_it_pronoun_combat_state_to_source() {
     // GUARD (anaphor trap): Tahngarth's Rage shape — the Aura's "it" refers to the
     // ENCHANTED creature, not the Aura source, so it must NOT collapse to
-    // SourceIsAttacking. The ~745 SelfRef guard keeps it an honest Unrecognized gap.
+    // SourceIsAttacking but ask the recipient.
     let defs = parse_static_line_multi("Enchanted creature gets +3/+0 as long as it's attacking.");
     assert!(!defs.is_empty(), "expected at least one static def");
     for d in &defs {
@@ -39483,10 +39483,15 @@ fn aura_static_does_not_bind_it_pronoun_combat_state_to_source() {
         );
         assert_eq!(
             d.condition,
-            Some(StaticCondition::Unrecognized {
-                text: "it's attacking".to_string(),
+            Some(StaticCondition::RecipientMatchesFilter {
+                filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::Attacking {
+                        scope: Default::default(),
+                        defender: None,
+                    }
+                ])),
             }),
-            "Aura combat-state gate must stay an honest Unrecognized gap, got {:?}",
+            "Aura combat-state gate must ask the enchanted creature, got {:?}",
             d.condition
         );
     }
@@ -50147,5 +50152,39 @@ fn spell_cost_and_cant_be_countered_line_fails_closed_on_untyped_half() {
             Vec::new(),
             "must fail closed: {line}"
         );
+    }
+}
+
+/// CR 611.3a: "it" behind a static about another object is that object, whatever is said of it.
+#[test]
+fn a_static_about_another_object_reads_what_that_object_is_doing() {
+    let state = |prop| StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+    };
+    let not = |condition| StaticCondition::Not {
+        condition: Box::new(condition),
+    };
+    let attacking = || FilterProp::Attacking {
+        scope: Default::default(),
+        defender: None,
+    };
+    for (line, expected) in [
+        (
+            "Enchanted creature has shroud as long as it's untapped.",
+            state(FilterProp::Untapped),
+        ),
+        (
+            "Each untapped creature you control gets +0/+2 as long as it's not attacking.",
+            not(state(attacking())),
+        ),
+        (
+            "Each other creature you control gets +3/+3 as long as it's not attacking or blocking.",
+            not(state(FilterProp::AnyOf {
+                props: vec![attacking(), FilterProp::Blocking],
+            })),
+        ),
+    ] {
+        let def = parse_static_line(line).expect(line);
+        assert_eq!(def.condition, Some(expected), "{line}");
     }
 }

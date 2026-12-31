@@ -1155,7 +1155,7 @@ pub(crate) fn parse_continuous_gets_has(
         {
             // CR 611.3a: only resolve the self-pronoun "it" to the source when the
             // static modifies itself; attached-subject statics keep "it" bound to
-            // the enchanted/equipped creature and stay an honest gap. That binding
+            // the enchanted/equipped creature. That binding
             // decision has ONE authority — `parse_affected_scoped_static_condition`
             // (shared.rs) — shared with the "as long as"/"unless"/"if" gate parsers.
             let typed =
@@ -1179,7 +1179,7 @@ pub(crate) fn parse_continuous_gets_has(
     // rule. As with the " as long as " form, the self-pronoun condition
     // subject ("it's attacking"/"it's tapped") is resolved to the source only for
     // SelfRef grants — an attached-subject "it" keeps its enchanted/equipped
-    // binding and stays an honest gap.
+    // binding.
     if let Some((before_cond, after_cond)) = tp.split_around_outside_quotes(" unless ") {
         let continuous_text = before_cond.original;
         let condition_text = after_cond.original.trim().trim_end_matches('.');
