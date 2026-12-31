@@ -23905,7 +23905,7 @@ fn additive_type_clause_still_classifies_color_and_subtype() {
     // Regression: the unified word classifier keeps color + subtype grants
     // (Rise from the Grave's "black Zombie").
     let mods = parse_additive_type_clause_modifications(
-        "is a black Zombie in addition to its other types",
+        "is a black Zombie in addition to its other colors and types",
     )
     .expect("additive type clause must parse");
     assert!(mods.contains(&ContinuousModification::AddColor {
@@ -23914,6 +23914,21 @@ fn additive_type_clause_still_classifies_color_and_subtype() {
     assert!(mods.contains(&ContinuousModification::AddSubtype {
         subtype: "Zombie".to_string()
     }));
+
+    // CR 105.3: without "colors" the new color is the only one (Chainer, Dementia Master).
+    assert_eq!(
+        parse_additive_type_clause_modifications(
+            "is black and is a Nightmare in addition to its other creature types",
+        ),
+        Some(vec![
+            ContinuousModification::SetColor {
+                colors: vec![ManaColor::Black]
+            },
+            ContinuousModification::AddSubtype {
+                subtype: "Nightmare".to_string()
+            },
+        ])
+    );
 }
 
 // CR 613.1f (Layer 6): a trailing "and has <keyword>" conjunct on an additive

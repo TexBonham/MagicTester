@@ -14,6 +14,7 @@
 
 pub mod support;
 
+mod a_new_color_replaces_the_others;
 mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
 
