@@ -500,6 +500,7 @@ mod counter_spell_or_ability_that_targets;
 mod counter_spell_zone_redirect;
 mod counter_target_spell_ignores_permanent_targeting_keywords;
 mod counter_trigger_subject_zone;
+mod counter_unless_amount_in_words;
 mod counters_on_population_quantity;
 mod counters_put_this_turn_incarnation;
 mod court_of_ambition;

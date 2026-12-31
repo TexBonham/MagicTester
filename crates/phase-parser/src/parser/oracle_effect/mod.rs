@@ -127,8 +127,8 @@ use super::oracle_target::{
 };
 use super::oracle_util::{
     contains_possessive, first_sentence, has_unconsumed_conditional, parse_count_expr,
-    parse_count_slot, parse_equal_to_count, parse_mana_symbols, parse_number, split_around,
-    starts_with_possessive, strip_after, CountSlot, TextPair,
+    parse_count_multiplier, parse_count_slot, parse_equal_to_count, parse_mana_symbols,
+    parse_number, split_around, starts_with_possessive, strip_after, CountSlot, TextPair,
 };
 use crate::parser::oracle_effect::subject::parse_subject_application;
 use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
@@ -27205,6 +27205,7 @@ fn try_parse_verb_and_target<'a>(
                 source_rider: None,
                 unless_pay,
                 all: true,
+                slot: imperative::counter_target_slot(rest_lower),
             })),
             rem,
         ));
@@ -27243,6 +27244,7 @@ fn try_parse_verb_and_target<'a>(
                 source_rider: None,
                 unless_pay,
                 all: false,
+                slot: imperative::counter_target_slot(rest_lower),
             })),
             rem,
         ));
@@ -66755,6 +66757,12 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
             });
         }
     }
+    if let Some(quantity) = parse_unless_mana_amount(cost_str) {
+        return Some(AbilityCost::ManaDynamic {
+            quantity,
+            printed: None,
+        });
+    }
     // Check for dynamic {X} with "where X is" clause
     if let Ok((after_cost, _)) = tag::<_, _, OracleError<'_>>("{x}").parse(cost_str) {
         if tag::<_, _, OracleError<'_>>("{")
@@ -66790,6 +66798,37 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
         return None;
     }
     parse_unless_mana_cost_tail(after_cost, &cost)
+}
+
+/// CR 118.12: an amount of generic mana that is stated in words: "mana equal to
+/// the greatest power among creatures you control" (Repulsive Mutation), "twice
+/// {X}" (Thassa's Intervention; CR 107.3a: the announced X).
+fn parse_unless_mana_amount(cost_str: &str) -> Option<QuantityExpr> {
+    let (_, amount) = all_consuming(terminated(
+        alt((
+            map(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("mana equal to "),
+                    nom_quantity::parse_quantity_ref,
+                ),
+                |qty| QuantityExpr::Ref { qty },
+            ),
+            map(terminated(parse_count_multiplier, tag("{x}")), |factor| {
+                QuantityExpr::Multiply {
+                    factor,
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    }),
+                }
+            }),
+        )),
+        opt(tag(".")),
+    ))
+    .parse(cost_str)
+    .ok()?;
+    Some(amount)
 }
 
 pub(crate) fn parse_unless_mana_cost_prefix(input: &str) -> Option<(ManaCost, &str)> {
