@@ -23,6 +23,8 @@ const FIVE_ALARM_FIRE: &str = "Whenever a creature you control deals combat dama
 const TAMIYO: &str = "[+1]: Choose up to two target creatures. Until your next turn, whenever either of those creatures deals combat damage, you draw a card.\n[−2]: Tap up to two target nonland permanents. They don't untap during their controller's next untap step.\n[−7]: Draw three cards. You get an emblem with \"You may cast spells from your hand without paying their mana costs.\"";
 const BLAZE_COMMANDO: &str = "Whenever an instant or sorcery spell you control deals damage, create two 1/1 red and white Soldier creature tokens with haste.";
 const VOLCANIC_FALLOUT: &str = "This spell can't be countered.\nVolcanic Fallout deals 2 damage to each creature and each player.";
+const FIERY_CONFLUENCE: &str = "Choose three. You may choose the same mode more than once.\n• Fiery Confluence deals 1 damage to each creature.\n• Fiery Confluence deals 2 damage to each opponent.\n• Destroy target artifact.";
+const CHANDRAS_OUTRAGE: &str = "Chandra's Outrage deals 4 damage to target creature and 2 damage to that creature's controller.";
 const GHYRSON_STARN: &str = "Ward {2} (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {2}.)\nThree Autostubs — Whenever another source you control deals exactly 1 damage to a permanent or player, Ghyrson Starn deals 2 damage to that permanent or player.";
 const TREMOR: &str = "Tremor deals 1 damage to each creature without flying.";
 
@@ -189,13 +191,40 @@ fn blaze_commando_makes_two_soldiers_for_a_sweeper() {
     runner.cast(fallout).resolve();
     runner.advance_until_stack_empty();
     assert_eq!([runner.life(P0), runner.life(P1)], [18, 18]);
-    let state = runner.state();
-    let soldiers = state
-        .battlefield
-        .iter()
-        .filter(|id| state.objects[*id].name == "Soldier")
-        .count();
-    assert_eq!(soldiers, 2);
+    assert_eq!(named(&runner, "Soldier"), 2);
+}
+
+fn named(runner: &GameRunner, name: &str) -> usize {
+    let names = runner.battlefield_names();
+    names.iter().filter(|found| *found == name).count()
+}
+
+/// Ruling: "the number of times the word 'deals' appears in its instructions": each chosen mode of
+/// Fiery Confluence is one, Chandra's Outrage is one with two recipients.
+#[test]
+fn blaze_commando_counts_the_instructions_of_a_spell() {
+    for (modes, soldiers) in [([1, 1, 1], 6), ([0, 1, 1], 6), ([0, 0, 0], 6)] {
+        let mut scenario = board();
+        scenario.add_creature_from_oracle(P0, "Blaze Commando", 5, 5, BLAZE_COMMANDO);
+        scenario.add_creature(P1, "Test Giant", 7, 7);
+        let confluence = sorcery(&mut scenario, "Fiery Confluence", FIERY_CONFLUENCE);
+        let mut runner = scenario.build();
+        runner.cast(confluence).modes(&modes).resolve();
+        runner.advance_until_stack_empty();
+        assert_eq!(named(&runner, "Soldier"), soldiers, "{modes:?}");
+    }
+
+    let mut scenario = board();
+    scenario.add_creature_from_oracle(P0, "Blaze Commando", 5, 5, BLAZE_COMMANDO);
+    let giant = scenario.add_creature(P1, "Test Giant", 7, 7).id();
+    let outrage = sorcery(&mut scenario, "Chandra's Outrage", CHANDRAS_OUTRAGE);
+    let mut runner = scenario.build();
+    runner.cast(outrage).target_object(giant).resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P1), 18);
+    let hurt = runner.state().objects[&giant].damage_marked(Reader::Outside);
+    assert_eq!(hurt, 4);
+    assert_eq!(named(&runner, "Soldier"), 2);
 }
 
 /// "To a permanent or player": once for each of them.

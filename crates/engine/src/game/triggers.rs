@@ -2677,8 +2677,37 @@ fn matching_damage_received_groups<K: Eq + std::hash::Hash>(
     groups
 }
 
+/// CR 603.2c + CR 608.2f: whether a permanent's ability counts how often a source deals damage
+/// outside combat (Blaze Commando), so that the clauses of one "deals ... and ..." have to be
+/// carried out as the one instruction they are.
+pub(crate) fn damage_instructions_are_counted(state: &GameState) -> bool {
+    super::functioning_abilities::battlefield_active_triggers(state).any(|(_, active)| {
+        damage_dealt_fires_per_source(active.definition)
+            && active.definition.damage_kind != crate::types::ability::DamageKindFilter::CombatOnly
+    })
+}
+
+/// CR 608.2c: the report that closes one damage instruction of a resolution, behind its hits.
+fn closes_damage_instruction(event: &GameEvent) -> bool {
+    use crate::types::ability::EffectKind;
+    matches!(
+        event,
+        GameEvent::EffectResolved {
+            kind: EffectKind::DealDamage
+                | EffectKind::DamageAll
+                | EffectKind::DamageEachPlayer
+                | EffectKind::EachDealsDamageEqualToPower
+                | EffectKind::EachSourceDealsDamage
+                | EffectKind::Fight,
+            ..
+        }
+    )
+}
+
 /// CR 603.2c + CR 510.2: the simultaneous damage of each source (by incarnation, CR 400.7) that
-/// `trig_def` admits, as one group. Combat damage to a player reaches a trigger that watches
+/// `trig_def` admits, as one group; outside combat for each instruction of its own. Ruling
+/// (Blaze Commando): "the number of times the word 'deals' appears in its instructions".
+/// Combat damage to a player reaches a trigger that watches
 /// another object only through the step's `CombatDamageDealtToPlayer` record, so that record is
 /// read source by source here.
 #[allow(clippy::too_many_arguments)] // The shared per-candidate filter chain needs each input.
@@ -2692,9 +2721,17 @@ fn matching_damage_dealt_groups(
     active_suppress_triggers: &[ActiveSuppressTriggerStatic],
     conditions: FiringConditions<'_>,
 ) -> Vec<Vec<(usize, GameEvent)>> {
-    type SourceHits = ((ObjectId, Option<u64>), Vec<(usize, GameEvent)>);
+    type SourceHits = (
+        (ObjectId, Option<u64>, Option<usize>),
+        Vec<(usize, GameEvent)>,
+    );
     let mut groups: Vec<SourceHits> = Vec::new();
+    let mut instruction = 0;
     for (index, candidate) in event_batch.iter().enumerate() {
+        if closes_damage_instruction(candidate) {
+            instruction += 1;
+            continue;
+        }
         if !candidate_passes_batched_filters(
             state,
             candidate,
@@ -2722,12 +2759,17 @@ fn matching_damage_dealt_groups(
             let GameEvent::DamageDealt {
                 source_id,
                 source_incarnation,
+                is_combat,
                 ..
             } = &hit
             else {
                 continue;
             };
-            let key = (*source_id, *source_incarnation);
+            let key = (
+                *source_id,
+                *source_incarnation,
+                (!is_combat).then_some(instruction),
+            );
             match groups.iter_mut().find(|(existing, _)| *existing == key) {
                 Some((_, members)) => members.push((index, hit)),
                 None => groups.push((key, vec![(index, hit)])),
