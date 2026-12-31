@@ -28,6 +28,7 @@ SAMPLE = 3000
 # its reading leave over.
 SHEET_LIMIT = 5000
 RAW_LIMIT = 1200
+LEAST_RAW = 300
 READ_LIMIT = 1000
 LEAST_FOR_A_TABLE = 900
 BOARD_LIMIT = 260
@@ -62,6 +63,8 @@ PRICE = re.compile(r"(?<=casts \*) for \d+ mana$")
 PAID = re.compile(r": Me casts \*.*\*( for \d+ mana)$")
 PLAYED = re.compile(r"^> (?:(.*): )?(?:cast|played) from \w+$")
 PLAYS = re.compile(r"^Me (?:casts|plays) (.*?)( for \d+ mana)?$")
+# The routine is gone from the steps, so what still stays tapped or untaps is the card's doing.
+OF_THE_CARD = re.compile(r"\*|> |stays tapped| untapped")
 TURNS = re.compile(r"^(.*) (?:tapped|untapped)$")
 # What the card does something to, which can be to leave it tapped.
 AIMED_AT = re.compile(r"^(.*) (?:is targeted|tapped) by \*[^*]+\*$")
@@ -355,7 +358,7 @@ def told(log, common, watched):
 
 def shortened(steps, limit, before):
     """A line for each step if they fit. Else first those that say something which no earlier
-    table said, and of these first the ones with the card in them. `before` is what the
+    table said, and of these first the ones with the card's doing in them. `before` is what the
     earlier tables said, and gets what this one says."""
     lines = [f"{place}: {' / '.join(said)}" for place, said in steps]
     is_new = [any(text not in before for text in said) for _, said in steps]
@@ -363,7 +366,7 @@ def shortened(steps, limit, before):
     if sum(len(line) + 1 for line in lines) <= limit:
         return lines
     lines = [cut(line, STEP_LIMIT) for line in lines]
-    has_card = ["*" in line or "> " in line for line in lines]
+    has_card = [bool(OF_THE_CARD.search(line)) for line in lines]
     order = sorted(range(len(lines)), key=lambda index: (not is_new[index], not has_card[index], index))
     kept, room = set(), limit
     for index in order:
@@ -453,6 +456,7 @@ def sheet(record, face, read, rank, common, usual):
         "READ AS:" + ("" if read is None or read["supported"] else " (NOT SUPPORTED)"),
         cut(reading, READ_LIMIT),
     ]
+    place_of_raw = len(lines)
     if raw:
         lines.append("RAW: " + cut(json.dumps(raw, separators=(",", ":"), ensure_ascii=False), RAW_LIMIT))
     before = set()
@@ -463,6 +467,10 @@ def sheet(record, face, read, rank, common, usual):
         lines += table_text(
             table, game, {face["name"]}, common.get(table, set()), usual.get((table, kind_of(face))), limit, before
         )
+    # A long text, a long reading and three full tables: then the data is what is said twice.
+    over = sum(len(line) + 1 for line in lines) + 1 - SHEET_LIMIT
+    if raw and over > 0:
+        lines[place_of_raw] = cut(lines[place_of_raw], max(len(lines[place_of_raw]) - over, LEAST_RAW))
     return "\n".join(lines) + "\n\n"
 
 
