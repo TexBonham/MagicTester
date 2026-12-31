@@ -2327,6 +2327,7 @@ fn f4_limited_empty_complement_extrapolate_reveals_and_delivers_playable_basic_l
         ai_decks: vec![],
         booster_pack_pool: None,
         ai_difficulties: vec![],
+        scheduled_events: vec![],
     };
 
     let mut state = GameState::new(limited_format, 2, 42);

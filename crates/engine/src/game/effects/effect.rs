@@ -1850,6 +1850,22 @@ pub fn bind_block_restriction_source(
     }
 }
 
+/// CR 608.2c + CR 608.2h + CR 509.1b: "can't be blocked by creatures that player
+/// controls" (The Black Gate). Combat reads the restriction when this resolution's chosen
+/// players are gone, so the player is fixed here; which creatures they control stays a
+/// live read. `None` where `mode` names no chosen player.
+fn fix_chosen_players_of_static_mode(
+    chosen_players: &[PlayerId],
+    mode: &StaticMode,
+) -> Option<StaticMode> {
+    let StaticMode::CantBeBlockedBy { filter } = mode else {
+        return None;
+    };
+    let mut fixed = filter.clone();
+    filter::bind_chosen_players(&mut fixed, chosen_players);
+    (fixed != *filter).then_some(StaticMode::CantBeBlockedBy { filter: fixed })
+}
+
 /// CR 608.2d + CR 608.2h: a granted static mode that reads "that color", with
 /// the colour fixed. `None` when the mode reads no chosen colour or none was chosen.
 fn latch_chosen_color_static_mode(
@@ -2121,6 +2137,7 @@ pub(crate) fn snapshot_transient_modifications(
                 .effect_source_ref(state)
                 .and_then(|source| bind_block_restriction_source(mode, source))
                 .or_else(|| latch_chosen_color_static_mode(state, ability.source_id, mode))
+                .or_else(|| fix_chosen_players_of_static_mode(&ability.chosen_players, mode))
                 .map_or_else(
                     || modification.clone(),
                     |mode| ContinuousModification::AddStaticMode { mode },
@@ -2159,19 +2176,6 @@ pub(crate) fn snapshot_transient_modifications(
                     Some(land_type) => ContinuousModification::SetBasicLandType { land_type },
                     // CR 609.3: as above.
                     None => modification.clone(),
-                }
-            }
-            // CR 608.2c + CR 608.2h + CR 509.1b: "can't be blocked by creatures that
-            // player controls" (The Black Gate). Combat reads the restriction, when
-            // this resolution's chosen players are gone, so the player is fixed here;
-            // which creatures they control stays a live read.
-            ContinuousModification::AddStaticMode {
-                mode: StaticMode::CantBeBlockedBy { filter },
-            } => {
-                let mut filter = filter.clone();
-                filter::bind_chosen_players(&mut filter, &ability.chosen_players);
-                ContinuousModification::AddStaticMode {
-                    mode: StaticMode::CantBeBlockedBy { filter },
                 }
             }
             _ => modification.clone(),

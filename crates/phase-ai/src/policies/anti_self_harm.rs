@@ -7,7 +7,6 @@ use engine::game::casting::pending_cast_cost_with_targets;
 use engine::game::combat;
 use engine::game::cost_payability::AbilityCostPayability;
 use engine::game::effects::draw::can_draw_at_least_one;
-use engine::game::filter::{matches_target_filter, FilterContext};
 use engine::game::game_object::GameObject;
 use engine::game::keywords;
 use engine::game::life_safety::{preview_candidate_life_safety, CandidateLifeSafety};
@@ -27,8 +26,7 @@ use engine::types::ability::DelayedTriggerPlayerBinding;
 use engine::types::ability::{
     become_copy_recipient_slot_filter, extract_target_filter_from_effect, AbilityCost,
     AbilityDefinition, AbilityKind, ContinuousModification, ControllerRef, DelayedTriggerCondition,
-    Duration, Effect, EffectScope, FilterProp, QuantityExpr, ReplacementMode, SubAbilityLink,
-    TapStateChange, TargetFilter, TargetRef,
+    Duration, Effect, FilterProp, QuantityExpr, ReplacementMode, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -57,8 +55,7 @@ use super::effect_classify::{
     aggregate_player_impact, aura_polarity, effect_declares_object, effect_polarity,
     effect_targets_object, exact_pending_player_impact, extract_target_filter,
     filter_admits_creature, is_spell_beneficial, lethal_to_creature, targeted_object_impact,
-    targeted_player_impact, targets_creatures, targets_creatures_only, EffectPolarity,
-    PLAYER_IMPACT_PREFERENCE_BAND,
+    targeted_player_impact, targets_creatures, EffectPolarity, PLAYER_IMPACT_PREFERENCE_BAND,
 };
 use super::effect_legs::{
     is_player_graveyard_exile, opponent_wants_card_in_graveyard, slot_reading, slot_targets,
@@ -1165,6 +1162,35 @@ fn own_permanent_with_opponent_alternative(
     can_spare_it.then(|| PolicyReason::new("anti_self_harm_own_permanent_with_opponent_target"))
 }
 
+/// Whether a steal spell aimed at a permanent the AI already controls is a way to
+/// untap it.
+fn untaps_own(ctx: &PolicyContext<'_>, object: &GameObject, rider: StealRider) -> bool {
+    rider == StealRider::UntapsAndHelps && object.tapped && object.controller == ctx.ai_player
+}
+
+/// CR 108.3 + CR 514.2: whether the AI holds an opponent's permanent only until
+/// the cleanup step, so that spending it costs the AI nothing it would keep.
+fn goes_back_to_an_opponent_this_turn(ctx: &PolicyContext<'_>, object: &GameObject) -> bool {
+    if object.controller != ctx.ai_player
+        || !players::is_opponent(ctx.state, ctx.ai_player, object.owner)
+    {
+        return false;
+    }
+    let mut holds = ctx
+        .state
+        .transient_continuous_effects
+        .iter()
+        .filter(|effect| {
+            effect.controller == ctx.ai_player
+                && effect.affected == TargetFilter::SpecificObject { id: object.id }
+                && effect
+                    .modifications
+                    .contains(&ContinuousModification::ChangeController)
+        })
+        .peekable();
+    holds.peek().is_some() && holds.all(|effect| effect.duration == Duration::UntilEndOfTurn)
+}
+
 /// Whether the pending spell or ability removes `object_id` from play if it is aimed there.
 /// What the chain gives to "its controller" can't turn that into a benefit: counted
 /// together, the land that comes with a Path to Exile did just that, and the AI exiled its
@@ -1549,13 +1575,12 @@ fn score_target_ref(ctx: &PolicyContext<'_>, position: usize, target: &TargetRef
             SlotReading::Unread => match own_copy_recipient(ctx, position) {
                 Some(recipient) => score_copy_source(ctx, *object_id, recipient),
                 None => {
-                    let object_beneficial =
-                        !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
-                            && slot_is_beneficial(
-                                ctx,
-                                targeted_object_impact(ctx, *object_id),
-                                beneficial,
-                            );
+                    let object_beneficial = !takes_it_out_of_play(ctx, *object_id, &ctx.effects())
+                        && slot_is_beneficial(
+                            ctx,
+                            targeted_object_impact(ctx, *object_id),
+                            beneficial,
+                        );
                     score_target_object(ctx, *object_id, object_beneficial)
                 }
             },

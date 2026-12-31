@@ -1,8 +1,9 @@
 //! "Search your library and/or graveyard for … If you search your library this way, shuffle."
-//! (Finale of Devastation and about 60 more cards.) The player sees what fits in the graveyard
-//! and may open the library as well; only then is it searched, and shuffled afterwards.
+//! (Finale of Devastation and about 60 more cards.) The player says first which of the zones to
+//! search; only then is a library among them searched, and shuffled afterwards.
 
 use engine::ai_support::legal_actions;
+use engine::game::effects::search_library::is_zone_choice;
 use engine::game::scenario::{GameRunner, P0, P1};
 use engine::game::turn_control::authorized_submitter;
 use engine::game::visibility::filter_state_for_viewer;
@@ -22,7 +23,10 @@ use crate::support::deck_play::{
     reloaded, settle, settle_until, tap_for_mana, tapped, zone, Answers, Table,
 };
 
-const OPEN: GameAction = GameAction::DecideOptionalEffect { accept: true };
+use Zone::{Graveyard, Hand, Library};
+
+/// The question which zones to search.
+const ZONES: &str = "ChooseOneOfBranch";
 const SEARCH: &str = "SearchChoice";
 /// A library whose order can be compared: a shuffle leaves none of this in place.
 const LANDS: [&str; 14] = ["Forest"; 14];
@@ -66,8 +70,41 @@ fn offered(runner: &GameRunner) -> Vec<ObjectId> {
     cards
 }
 
-fn may_open(runner: &GameRunner) -> bool {
-    legal_actions(runner.state()).contains(&OPEN)
+/// The options of the question which zones to search, each as its zones.
+fn zone_options(runner: &GameRunner) -> Vec<Vec<Zone>> {
+    let waiting_for = &runner.state().waiting_for;
+    assert!(is_zone_choice(waiting_for), "{waiting_for:?}");
+    let WaitingFor::ChooseOneOfBranch {
+        branch_descriptions,
+        ..
+    } = waiting_for
+    else {
+        unreachable!("checked above");
+    };
+    branch_descriptions
+        .iter()
+        .map(|option| {
+            [
+                (Graveyard, "graveyard"),
+                (Hand, "hand"),
+                (Library, "library"),
+            ]
+            .into_iter()
+            .filter(|(_, word)| option.contains(word))
+            .map(|(zone, _)| zone)
+            .collect()
+        })
+        .collect()
+}
+
+/// Answers the question: exactly `zones` are searched.
+fn search(runner: &mut GameRunner, zones: &[Zone]) -> ActionResult {
+    let options = zone_options(runner);
+    let index = options
+        .iter()
+        .position(|option| option == zones)
+        .unwrap_or_else(|| panic!("{zones:?} isn't among {options:?}"));
+    act(runner, GameAction::ChooseBranch { index })
 }
 
 fn may_take_nothing(runner: &GameRunner) -> bool {
@@ -101,14 +138,17 @@ fn finale(table: &mut Table, x: usize) -> ObjectId {
     table.hand(P0, "Finale of Devastation")
 }
 
-/// Casts it and stops at the search.
+/// Casts it and stops at the question which zones to search.
 fn cast_finale(runner: &mut GameRunner, spell: ObjectId, x: u32) {
     let mut answers = Answers {
         x,
         ..Default::default()
     };
-    cast_until(runner, spell, SEARCH, &mut answers);
-    assert_eq!(answers.count(SEARCH), 0);
+    cast_until(runner, spell, ZONES, &mut answers);
+    assert_eq!(
+        zone_options(runner),
+        [vec![Graveyard, Library], vec![Graveyard], vec![Library]]
+    );
 }
 
 // Finale of Devastation: "Search your library and/or graveyard for a creature card with mana value
@@ -116,7 +156,7 @@ fn cast_finale(runner: &mut GameRunner, spell: ObjectId, x: u32) {
 // 10 or more, creatures you control get +X/+X and gain haste until end of turn."
 
 #[test]
-fn a_graveyard_card_is_one_answer_and_leaves_the_library_as_it_was() {
+fn a_search_of_the_graveyard_leaves_the_library_as_it_was() {
     let mut table = Table::new(2);
     let finale = finale(&mut table, 2);
     let bear = table.add(P0, "Grizzly Bears", Zone::Graveyard);
@@ -133,8 +173,8 @@ fn a_graveyard_card_is_one_answer_and_leaves_the_library_as_it_was() {
     let order = library(&runner, P0);
 
     cast_finale(&mut runner, finale, 2);
+    search(&mut runner, &[Graveyard]);
     assert_eq!(offered(&runner), sorted(&[&[bear, elves]]));
-    assert!(may_open(&runner));
 
     take(&mut runner, &[bear]);
     finish(&mut runner);
@@ -145,7 +185,7 @@ fn a_graveyard_card_is_one_answer_and_leaves_the_library_as_it_was() {
 }
 
 #[test]
-fn the_opened_library_joins_the_same_search_and_is_shuffled_whatever_is_taken() {
+fn both_zones_are_one_search_and_the_library_is_shuffled_whatever_is_taken() {
     for from_library in [true, false] {
         let mut table = Table::new(2);
         let finale = finale(&mut table, 2);
@@ -158,8 +198,7 @@ fn the_opened_library_joins_the_same_search_and_is_shuffled_whatever_is_taken() 
         let mut order = library(&runner, P0);
 
         cast_finale(&mut runner, finale, 2);
-        assert_eq!(offered(&runner), vec![bear]);
-        let opened = act(&mut runner, OPEN);
+        let opened = search(&mut runner, &[Graveyard, Library]);
         assert_eq!(
             count(&opened.events, PlayerActionKind::SearchedLibrary),
             1,
@@ -167,7 +206,6 @@ fn the_opened_library_joins_the_same_search_and_is_shuffled_whatever_is_taken() 
             opened.events
         );
         assert_eq!(offered(&runner), sorted(&[&[bear, birds]]));
-        assert!(!may_open(&runner), "it is open already");
         assert_eq!(library(&runner, P0), order, "it is shuffled at the end");
 
         let found = if from_library { birds } else { bear };
@@ -186,8 +224,8 @@ fn the_opened_library_joins_the_same_search_and_is_shuffled_whatever_is_taken() 
     }
 }
 
-/// The graveyard is public: a card there that fits must be found. Through the library, which
-/// could have been searched alone, the player may come back with nothing.
+/// The graveyard is public: a card there that fits must be found, also in a search of both
+/// zones. From the library alone the player may come back with nothing.
 #[test]
 fn nothing_can_be_taken_only_where_the_rules_allow_it() {
     let mut table = Table::new(2);
@@ -199,12 +237,19 @@ fn nothing_can_be_taken_only_where_the_rules_allow_it() {
     let order = library(&runner, P0);
 
     cast_finale(&mut runner, finale, 2);
-    assert!(!may_take_nothing(&runner));
-    refused(&runner, GameAction::SelectCards { cards: vec![] });
-    // The library's card is not there to be named either.
-    refused(&runner, GameAction::SelectCards { cards: vec![birds] });
+    for zones in [&[Graveyard][..], &[Graveyard, Library]] {
+        let mut runner = GameRunner::from_state(runner.state().clone());
+        search(&mut runner, zones);
+        assert!(!may_take_nothing(&runner), "{zones:?}");
+        refused(&runner, GameAction::SelectCards { cards: vec![] });
+        if zones == [Graveyard] {
+            // The library's card is not there to be named either.
+            refused(&runner, GameAction::SelectCards { cards: vec![birds] });
+        }
+    }
 
-    act(&mut runner, OPEN);
+    search(&mut runner, &[Library]);
+    assert_eq!(offered(&runner), vec![birds]);
     assert!(may_take_nothing(&runner));
     take(&mut runner, &[]);
     finish(&mut runner);
@@ -227,15 +272,12 @@ fn with_nothing_in_the_graveyard_the_question_still_comes() {
         let order = library(&runner, P0);
 
         cast_finale(&mut runner, finale, 10);
-        assert_eq!(offered(&runner), vec![]);
-        assert!(may_take_nothing(&runner));
-        assert!(may_open(&runner));
         if open {
-            act(&mut runner, OPEN);
+            search(&mut runner, &[Library]);
             assert_eq!(offered(&runner), vec![dreadmaw]);
             take(&mut runner, &[dreadmaw]);
         } else {
-            take(&mut runner, &[]);
+            search(&mut runner, &[Graveyard]);
         }
         finish(&mut runner);
 
@@ -255,7 +297,7 @@ fn with_nothing_in_the_graveyard_the_question_still_comes() {
 
 /// A library in which nothing fits is shown all the same, and is shuffled.
 #[test]
-fn an_opened_library_without_a_find_waits_for_the_player() {
+fn a_searched_library_without_a_find_waits_for_the_player() {
     let mut table = Table::new(2);
     let finale = finale(&mut table, 1);
     table.library(P0, &LANDS);
@@ -263,7 +305,7 @@ fn an_opened_library_without_a_find_waits_for_the_player() {
     let order = library(&runner, P0);
 
     cast_finale(&mut runner, finale, 1);
-    act(&mut runner, OPEN);
+    search(&mut runner, &[Graveyard, Library]);
     assert_eq!(offered(&runner), vec![]);
     let seen = filter_state_for_viewer(runner.state(), P0);
     assert!(order.iter().all(|id| seen.objects[id].name == "Forest"));
@@ -288,6 +330,8 @@ fn a_save_in_the_middle_of_the_question_goes_on_on_both_ways() {
     cast_finale(&mut runner, finale, 2);
 
     let mut closed = reloaded(&runner);
+    search(&mut closed, &[Graveyard]);
+    let mut closed = reloaded(&closed);
     assert_eq!(offered(&closed), vec![bear]);
     take(&mut closed, &[bear]);
     finish(&mut closed);
@@ -295,7 +339,7 @@ fn a_save_in_the_middle_of_the_question_goes_on_on_both_ways() {
     assert_eq!(library(&closed, P0), order);
 
     let mut open = reloaded(&runner);
-    act(&mut open, OPEN);
+    search(&mut open, &[Graveyard, Library]);
     let mut open = reloaded(&open);
     assert_eq!(offered(&open), sorted(&[&[bear, birds]]));
     take(&mut open, &[birds]);
@@ -309,9 +353,9 @@ fn a_save_in_the_middle_of_the_question_goes_on_on_both_ways() {
 // What may not be known or done.
 
 /// Neither the player's own view nor an opponent's tells a library full of creatures from one
-/// without any, while it is closed; nor do the log lines.
+/// without any before it is searched; nor do the log lines.
 #[test]
-fn a_closed_library_tells_nothing_about_its_cards() {
+fn the_question_tells_nothing_about_the_library() {
     let shown = |cards: [&str; 6]| {
         let mut table = Table::new(2);
         let finale = finale(&mut table, 2);
@@ -324,10 +368,9 @@ fn a_closed_library_tells_nothing_about_its_cards() {
         };
         cast_until(&mut runner, finale, "Priority", &mut answers);
         let mut log = Vec::new();
-        while runner.waiting_for_kind() != SEARCH {
+        while runner.waiting_for_kind() != ZONES {
             log.extend(act(&mut runner, GameAction::PassPriority).log_entries);
         }
-        assert!(may_open(&runner));
         let views = [P0, P1].map(|viewer| {
             serde_json::to_value(filter_state_for_viewer(runner.state(), viewer))
                 .expect("the view is written")
@@ -344,10 +387,10 @@ fn a_closed_library_tells_nothing_about_its_cards() {
     assert_eq!(creatures.1, lands.1, "the log");
 }
 
-/// The answers don't grow with a closed library, and every one of them goes through.
+/// The answers don't grow with the library, and every one of them goes through.
 #[test]
-fn the_list_of_answers_holds_both_ways_and_no_more() {
-    let listed = |creatures: usize| {
+fn the_question_has_one_answer_for_each_choice_of_zones() {
+    for creatures in [1, 99] {
         let mut table = Table::new(2);
         let finale = finale(&mut table, 2);
         let bear = table.add(P0, "Grizzly Bears", Zone::Graveyard);
@@ -357,27 +400,24 @@ fn the_list_of_answers_holds_both_ways_and_no_more() {
         cast_finale(&mut runner, finale, 2);
         let answers = legal_actions(runner.state());
         assert_eq!(answers.len(), 3, "{answers:?}");
-        for card in [bear, elves] {
-            assert!(answers.contains(&GameAction::SelectCards { cards: vec![card] }));
-        }
-        assert!(answers.contains(&OPEN));
         for answer in answers {
+            assert!(matches!(answer, GameAction::ChooseBranch { .. }));
             act(
                 &mut GameRunner::from_state(runner.state().clone()),
                 answer.clone(),
             );
         }
-        let message = refused(&runner, GameAction::DecideOptionalEffect { accept: false });
-        assert!(message.contains("leave the library closed"), "{message}");
-        act(&mut runner, OPEN);
-        let message = refused(&runner, OPEN);
-        assert!(message.contains("no library left to open"), "{message}");
-    };
-    listed(1);
-    listed(99);
+        refused(&runner, GameAction::ChooseBranch { index: 3 });
+        search(&mut runner, &[Graveyard]);
+        let answers = legal_actions(runner.state());
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        for card in [bear, elves] {
+            assert!(answers.contains(&GameAction::SelectCards { cards: vec![card] }));
+        }
+    }
 }
 
-// Cards that forbid or change searching a library. They apply once it is opened, and only then.
+// Cards that forbid or change searching a library. They apply where it is searched, and only there.
 
 /// Ashiok, Dream Render: "Spells and abilities your opponents control can't cause their controller
 /// to search their library." Mindlock Orb: "Players can't search libraries."
@@ -393,10 +433,14 @@ fn with_a_forbidden_library_the_graveyard_stays_possible() {
         let mut runner = table.start();
         let order = library(&runner, P0);
 
-        cast_finale(&mut runner, finale, 2);
+        // One zone is left, so nothing is asked about it.
+        let mut answers = Answers {
+            x: 2,
+            ..Default::default()
+        };
+        cast_until(&mut runner, finale, SEARCH, &mut answers);
+        assert_eq!(answers.count(ZONES), 0, "{lock}");
         assert_eq!(offered(&runner), vec![bear], "{lock}");
-        assert!(!may_open(&runner), "{lock}");
-        refused(&runner, OPEN);
         take(&mut runner, &[bear]);
         finish(&mut runner);
         assert_eq!(zone(&runner, bear), Zone::Battlefield, "{lock}");
@@ -418,8 +462,10 @@ fn aven_mindcensor_limits_the_library_and_not_the_graveyard() {
     let mut runner = table.start();
 
     cast_finale(&mut runner, finale, 2);
-    assert_eq!(offered(&runner), sorted(&[&graveyard]));
-    act(&mut runner, OPEN);
+    let mut graveyard_alone = GameRunner::from_state(runner.state().clone());
+    search(&mut graveyard_alone, &[Graveyard]);
+    assert_eq!(offered(&graveyard_alone), sorted(&[&graveyard]));
+    search(&mut runner, &[Graveyard, Library]);
     assert_eq!(offered(&runner), sorted(&[&graveyard, &cards[..4]]));
     take(&mut runner, &[cards[3]]);
     finish(&mut runner);
@@ -440,11 +486,13 @@ fn opposition_agent_takes_over_with_the_library_and_not_before() {
     assert_eq!(authorized_submitter(runner.state()), Some(P0));
 
     let mut closed = GameRunner::from_state(runner.state().clone());
+    search(&mut closed, &[Graveyard]);
+    assert_eq!(authorized_submitter(closed.state()), Some(P0));
     take(&mut closed, &[bear]);
     finish(&mut closed);
     assert_eq!(zone(&closed, bear), Zone::Battlefield);
 
-    act(&mut runner, OPEN);
+    search(&mut runner, &[Graveyard, Library]);
     assert_eq!(authorized_submitter(runner.state()), Some(P1));
     take(&mut runner, &[birds]);
     finish(&mut runner);
@@ -454,10 +502,10 @@ fn opposition_agent_takes_over_with_the_library_and_not_before() {
 // Other printings of the clause.
 
 /// Niambi, Faithful Healer: "When Niambi enters, you may search your library and/or graveyard for
-/// a card named Teferi, Timebender, reveal it, and put it into your hand." With nothing in the
-/// graveyard that fits, the yes can only mean the library, and no second question comes.
+/// a card named Teferi, Timebender, reveal it, and put it into your hand." The question which
+/// zones comes after the yes, whatever lies in the graveyard.
 #[test]
-fn a_yes_with_nothing_outside_the_library_opens_it_at_once() {
+fn a_yes_leads_to_the_question_which_zones() {
     for in_graveyard in [false, true] {
         let mut table = Table::new(2);
         let niambi = table.hand(P0, "Niambi, Faithful Healer");
@@ -469,11 +517,12 @@ fn a_yes_with_nothing_outside_the_library_opens_it_at_once() {
         let order = library(&runner, P0);
 
         let mut answers = Answers::yes();
-        cast_until(&mut runner, niambi, SEARCH, &mut answers);
+        cast_until(&mut runner, niambi, ZONES, &mut answers);
         assert_eq!(answers.count("OptionalEffectChoice"), 1);
         let found = buried.unwrap_or(deep);
+        let from = if in_graveyard { Graveyard } else { Library };
+        search(&mut runner, &[from]);
         assert_eq!(offered(&runner), vec![found]);
-        assert_eq!(may_open(&runner), in_graveyard);
         take(&mut runner, &[found]);
         finish(&mut runner);
         assert_eq!(zone(&runner, found), Zone::Hand);
@@ -497,15 +546,15 @@ fn a_no_searches_nothing() {
     let mut answers = Answers::default();
     cast(&mut runner, niambi, &mut answers);
     assert_eq!(answers.count("OptionalEffectChoice"), 1);
+    assert_eq!(answers.count(ZONES), 0);
     assert_eq!(answers.count(SEARCH), 0);
     assert_eq!(library(&runner, P0), order);
 }
 
 /// Runed Crown: "you may search your library, hand, and/or graveyard for a Rune card and put it
-/// onto the battlefield attached to this Equipment." The hand is hidden, so nothing has to be
-/// found there, and it could have been searched alone.
+/// onto the battlefield attached to this Equipment." Each choice of the three zones is an answer.
 #[test]
-fn hand_and_graveyard_are_searched_together_before_the_library() {
+fn hand_and_graveyard_can_be_searched_without_the_library() {
     for from in [Zone::Hand, Zone::Library] {
         let mut table = Table::new(2);
         let crown = table.hand(P0, "Runed Crown");
@@ -517,14 +566,14 @@ fn hand_and_graveyard_are_searched_together_before_the_library() {
         let mut runner = table.start();
         let order = library(&runner, P0);
 
-        cast_until(&mut runner, crown, SEARCH, &mut Answers::yes());
-        assert_eq!(offered(&runner), sorted(&[&[buried, held]]));
-        assert!(may_take_nothing(&runner));
-        assert!(may_open(&runner));
+        cast_until(&mut runner, crown, ZONES, &mut Answers::yes());
+        assert_eq!(zone_options(&runner).len(), 7);
         let found = if from == Zone::Hand {
+            search(&mut runner, &[Graveyard, Hand]);
+            assert_eq!(offered(&runner), sorted(&[&[buried, held]]));
             held
         } else {
-            act(&mut runner, OPEN);
+            search(&mut runner, &[Graveyard, Hand, Library]);
             assert_eq!(offered(&runner), sorted(&[&[buried, held, deep]]));
             deep
         };
@@ -553,7 +602,8 @@ fn an_activated_search_can_stay_out_of_the_library() {
     table.library(P0, &LANDS);
     let mut runner = table.start();
     let order = library(&runner, P0);
-    activate_until(&mut runner, gate, 0, SEARCH, &mut Answers::default());
+    activate_until(&mut runner, gate, 0, ZONES, &mut Answers::default());
+    search(&mut runner, &[Graveyard, Hand]);
     assert_eq!(offered(&runner), vec![gift]);
     take(&mut runner, &[gift]);
     finish(&mut runner);
@@ -575,13 +625,15 @@ fn several_cards_can_come_from_the_graveyard_alone_or_from_both() {
         let eleventh = table.library(P0, &["The Eleventh Doctor"])[0];
         let mut runner = table.start();
         let order = library(&runner, P0);
-        cast_until(&mut runner, spell, SEARCH, &mut Answers::default());
+        cast_until(&mut runner, spell, ZONES, &mut Answers::default());
+        let found = if open {
+            search(&mut runner, &[Graveyard, Library]);
+            vec![tenth, eleventh]
+        } else {
+            search(&mut runner, &[Graveyard]);
+            vec![fourth, tenth]
+        };
         assert!(may_take_nothing(&runner), "up to five");
-        let mut found = vec![fourth, tenth];
-        if open {
-            act(&mut runner, OPEN);
-            found = vec![tenth, eleventh];
-        }
         take(&mut runner, &found);
         finish(&mut runner);
         assert!(found.iter().all(|&id| zone(&runner, id) == Zone::Hand));
@@ -623,14 +675,17 @@ fn a_targeted_player_decides_about_their_own_library() {
             targets: bounced.into_iter().chain([TargetRef::Player(P1)]).collect(),
             ..Default::default()
         };
-        cast_until(&mut runner, ambush, SEARCH, &mut answers);
+        cast_until(&mut runner, ambush, ZONES, &mut answers);
         assert_eq!(answers.targets, vec![], "a target is left");
         assert_eq!(authorized_submitter(runner.state()), Some(P1));
-        assert_eq!(offered(&runner), vec![buried]);
-        if open {
-            act(&mut runner, OPEN);
-        }
-        let found = if open { deep } else { buried };
+        let (from, found) = if open {
+            (Library, deep)
+        } else {
+            (Graveyard, buried)
+        };
+        search(&mut runner, &[from]);
+        assert_eq!(authorized_submitter(runner.state()), Some(P1));
+        assert_eq!(offered(&runner), vec![found]);
         let end = act(&mut runner, GameAction::SelectCards { cards: vec![found] });
         let revealed: Vec<_> = end
             .events
@@ -679,6 +734,7 @@ fn a_search_in_a_mode_that_was_not_chosen_does_not_happen() {
     };
     cast(&mut runner, ambush, &mut answers);
     assert_eq!(answers.targets, vec![], "a target is left");
+    assert_eq!(answers.count(ZONES), 0);
     assert_eq!(answers.count(SEARCH), 0);
     finish(&mut runner);
     assert_eq!(
@@ -698,12 +754,12 @@ fn library_and_graveyard_are_both_searched() {
     let nissa = table.add(P0, "Nissa, Nature's Artisan", Zone::Graveyard);
     let forest = table.library(P0, &LANDS)[0];
     let mut runner = table.start();
-    cast_until(&mut runner, spell, SEARCH, &mut Answers::default());
-    assert!(!may_open(&runner));
+    let mut answers = Answers::default();
+    cast_until(&mut runner, spell, SEARCH, &mut answers);
     take(&mut runner, &[forest]);
-    settle_until(&mut runner, SEARCH, &mut Answers::default());
+    settle_until(&mut runner, SEARCH, &mut answers);
+    assert_eq!(answers.count(ZONES), 0);
     assert_eq!(offered(&runner), vec![nissa]);
-    assert!(!may_open(&runner));
     let order = library(&runner, P0);
     take(&mut runner, &[nissa]);
     finish(&mut runner);
@@ -1033,11 +1089,9 @@ fn the_short_cards_of_the_class_play_as_they_read() {
                 accept: true,
                 ..Default::default()
             };
-            cast_until(&mut runner, played, SEARCH, &mut answers);
+            cast_until(&mut runner, played, ZONES, &mut answers);
             assert_eq!(answers.targets, vec![], "{}: a target is left", card.name);
-            if may_open(&runner) && from == Zone::Library {
-                act(&mut runner, OPEN);
-            }
+            search(&mut runner, &[from]);
             assert_eq!(offered(&runner), vec![found], "{}, {from:?}", card.name);
             let result = act(&mut runner, GameAction::SelectCards { cards: vec![found] });
             let moves = result.events.iter().filter(|event| {

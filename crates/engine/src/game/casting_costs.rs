@@ -3585,6 +3585,8 @@ impl GraveyardExileX<'_> {
                 self.pending.activation_ability_index,
                 self.residual,
                 &activation_mana_at_x(self.pending, x),
+                // The player pays in the window, and can pay with the last life there.
+                LifeForMana::TheLastIfNeeded,
             )
         };
         let top = *self.candidates.last()?;
@@ -27623,7 +27625,7 @@ fn auto_tap_mana_sources_inner(
     let life = match effective_ctx {
         _ if is_part_of_a_payment => life,
         Some(PaymentContext::Spell(_) | PaymentContext::Activation { .. }) => life,
-        Some(PaymentContext::Effect | PaymentContext::SpecialAction(_)) | None => {
+        Some(PaymentContext::Effect | PaymentContext::SpecialAction { .. }) | None => {
             LifeForMana::without_a_window()
         }
     };

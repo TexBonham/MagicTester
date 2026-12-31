@@ -127,6 +127,7 @@ mod tests {
 
     use engine::ai_support::AiDecisionContract;
     use engine::game::combat::AttackTarget;
+    use engine::game::effects::search_library::is_zone_choice;
     use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
     use engine::game::scenario_db::GameScenarioDbExt;
     use engine::types::ability::{
@@ -300,10 +301,10 @@ mod tests {
     }
 
     /// Auditore Ambush: "Target player searches their library and/or graveyard for a card named Ezio,
-    /// Blade of Vengeance". The seat never looks into its library. It finds nothing, or the card that
-    /// lies in its graveyard, which is public and has to be found.
+    /// Blade of Vengeance". Which zones to search is no question that can be refused, so the
+    /// ordinary chooser answers it, and the search after it.
     #[test]
-    fn leaves_the_library_closed_in_an_and_or_search() {
+    fn gets_through_an_and_or_search() {
         let db = shared_integration_card_db();
         for in_graveyard in [false, true] {
             let mut scenario = GameScenario::new();
@@ -321,23 +322,27 @@ mod tests {
                 .to_vec(),
             );
             scenario.add_real_card(P1, "Ezio, Blade of Vengeance", Zone::Library, db);
-            let buried = in_graveyard.then(|| {
-                scenario.add_real_card(P1, "Ezio, Blade of Vengeance", Zone::Graveyard, db)
-            });
+            if in_graveyard {
+                scenario.add_real_card(P1, "Ezio, Blade of Vengeance", Zone::Graveyard, db);
+            }
             let mut runner = scenario.build();
             runner.cast(ambush).modes(&[1]).target_player(P1).resolve();
 
             assert!(
-                issued(runner.state(), P1)
-                    .contains(&GameAction::DecideOptionalEffect { accept: true }),
-                "reach guard: the library is on offer"
+                is_zone_choice(&runner.state().waiting_for),
+                "reach guard: P1 is asked which zones to search"
             );
-            assert_always_answers(
-                runner.state(),
-                P1,
-                &GameAction::SelectCards {
-                    cards: buried.into_iter().collect(),
-                },
+            for _ in 0..4 {
+                if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+                    break;
+                }
+                let answers = assert_every_answer_is_accepted(runner.state(), P1);
+                runner.act(answers[0].clone()).expect("checked above");
+            }
+            assert!(
+                matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+                    && runner.state().stack.is_empty(),
+                "the search is over"
             );
         }
     }

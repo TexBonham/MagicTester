@@ -11161,9 +11161,7 @@ mod mana_scan_tests {
                 state
                     .battlefield
                     .iter()
-                    .flat_map(|&id| {
-                        x_ceiling_mana_abilities(state, id, P0, None, None, &from_taps)
-                    })
+                    .flat_map(|&id| x_ceiling_mana_abilities(state, id, P0, None, None, &from_taps))
                     .map(|(_, mana)| mana)
                     .sum::<u32>()
             });

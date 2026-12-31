@@ -12847,7 +12847,9 @@ mod inferred_source_anaphor_tests {
                 assert!(!infers_own_source(
                     &state,
                     &ability,
-                    &TargetFilter::ParentTarget
+                    &TargetFilter::ParentTarget,
+                    state.current_trigger_event.as_ref(),
+                    &state.current_trigger_events,
                 ));
                 assert_eq!(
                     referents(&state, &ability, &TargetFilter::None),

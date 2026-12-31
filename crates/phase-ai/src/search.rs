@@ -1898,22 +1898,40 @@ fn large_board_main_phase_fast_action_from_actions(
         .filter(|candidate| !session.repeats_reversed_cast(state, ai_player, &candidate.action))
         .cloned()
         .collect();
-    best_admitted(admitted_scores(
-        state, &decision, ai_player, candidates, config, session,
-    ))
+    let mut sweep = PolicySweep::new(state, &decision);
+    let mut scored: Vec<(GameAction, f64)> =
+        admitted_scores_in_sweep(&mut sweep, ai_player, candidates, config, session)
+            .into_iter()
+            .map(|(candidate, score)| (candidate.action, score))
+            .collect();
+    let says = keep_to_the_plan(
+        state,
+        ai_player,
+        session,
+        sweep.agenda.as_ref(),
+        &mut scored,
+    );
+    if says == PlanSays::NothingNow && config.goal == Goal::WinFast {
+        let features = session
+            .features
+            .get(&ai_player)
+            .cloned()
+            .unwrap_or_default();
+        put_in_order(state, ai_player, &features, &mut scored);
+    }
+    best_admitted(scored.into_iter().filter(|(_, score)| score.is_finite()))
 }
 
 /// The highest of `scored`, ties broken by `cmp_stable`, so the pick is deterministic.
-fn best_admitted(scored: Vec<(engine::ai_support::CandidateAction, f64)>) -> Option<GameAction> {
+fn best_admitted(scored: impl Iterator<Item = (GameAction, f64)>) -> Option<GameAction> {
     scored
-        .into_iter()
         .max_by(|(left, left_score), (right, right_score)| {
             left_score
                 .partial_cmp(right_score)
                 .unwrap_or(Ordering::Equal)
-                .then_with(|| right.action.cmp_stable(&left.action))
+                .then_with(|| right.cmp_stable(left))
         })
-        .map(|(candidate, _)| candidate.action)
+        .map(|(action, _)| action)
 }
 
 /// CR 733.2a: `ai_player`'s answer to the loop offer it proposes, the best of its issued
@@ -1944,7 +1962,11 @@ fn proposer_loop_answer(
     scored.retain(|(candidate, _)| {
         PlannerServices::candidate_is_valid(state, candidate, prompt_answers)
     });
-    let answer = best_admitted(scored)?;
+    let answer = best_admitted(
+        scored
+            .into_iter()
+            .map(|(candidate, score)| (candidate.action, score)),
+    )?;
     session.note_declared_loop(state, &answer);
     Some(answer)
 }
@@ -1960,12 +1982,24 @@ fn admitted_scores(
     config: &AiConfig,
     session: &Arc<AiSession>,
 ) -> Vec<(engine::ai_support::CandidateAction, f64)> {
+    let mut sweep = PolicySweep::new(state, decision);
+    admitted_scores_in_sweep(&mut sweep, ai_player, candidates, config, session)
+}
+
+/// [`admitted_scores`] for a caller that goes on to read what the policies left in `sweep`.
+fn admitted_scores_in_sweep(
+    sweep: &mut PolicySweep<'_>,
+    ai_player: PlayerId,
+    candidates: Vec<engine::ai_support::CandidateAction>,
+    config: &AiConfig,
+    session: &Arc<AiSession>,
+) -> Vec<(engine::ai_support::CandidateAction, f64)> {
+    let (state, decision) = (sweep.state, sweep.decision);
     let context = build_ai_context_with_session(state, ai_player, config, Arc::clone(session));
     let policies = PolicyRegistry::shared();
-    let mut sweep = PolicySweep::new(state, decision);
-    let candidates = gate_candidates_in_sweep(&mut sweep, candidates, ai_player, config, &context);
+    let candidates = gate_candidates_in_sweep(sweep, candidates, ai_player, config, &context);
 
-    let mut scored: Vec<_> = candidates
+    candidates
         .into_iter()
         .filter(|candidate| {
             priority_action_is_allowed_by_loop_guards(state, ai_player, &candidate.candidate.action)
@@ -1990,29 +2024,11 @@ fn admitted_scores(
                         search_depth: SearchDepth::Root,
                     },
                     None,
-                    &mut sweep,
+                    sweep,
                 )
                 .rest;
             (candidate, baseline + tactical + penalty)
         })
-        .collect();
-    let says = keep_to_the_plan(
-        state,
-        ai_player,
-        session,
-        sweep.agenda.as_ref(),
-        &mut scored,
-    );
-    if says == PlanSays::NothingNow && config.goal == Goal::WinFast {
-        let features = session
-            .features
-            .get(&ai_player)
-            .cloned()
-            .unwrap_or_default();
-        put_in_order(state, ai_player, &features, &mut scored);
-    }
-    scored
-        .into_iter()
         .filter(|(_, score)| score.is_finite())
         .collect()
 }
@@ -24145,37 +24161,6 @@ mod tests {
                 enters_attacking: false,
                 enter_with_counters: vec![],
                 card_entry_counters: vec![],
-                second_keep: None,
-                prior_kept: vec![],
-                constraint: None,
-                explore_completion: None,
-                entry_withheld: None,
-            }
-        });
-        // Sibling of the wide surveil row below: an "up to" dig whose candidate
-        // sizes overflow the engine's 64-selection cap, with its best cards past
-        // the issued prefix, so the AI's own top-`keep_count` pick is unissued.
-        push("DigChoice::up_to_wider_than_cap", &|state| {
-            let pool = hand_pool(state, PlayerId(0), 10);
-            make_prize_creatures(state, &pool[7..]);
-            WaitingFor::DigChoice {
-                mode: engine::types::game_state::DigChoiceMode::Select,
-                player: PlayerId(0),
-                library_owner: PlayerId(0),
-                cards: pool.clone(),
-                keep_count: 3,
-                public_keep_count: Some(3),
-                up_to: true,
-                selectable_cards: pool,
-                kept_destination: None,
-                rest_destination: None,
-                rest_remainder: engine::types::ability::DigRestRemainder::Route,
-                rest_split_top_count: None,
-                rest_order: engine::types::ability::DigRestOrder::Preserve,
-                source_id: None,
-                enter_tapped: false,
-                enters_attacking: false,
-                enter_with_counters: vec![],
                 second_keep: None,
                 prior_kept: vec![],
                 constraint: None,

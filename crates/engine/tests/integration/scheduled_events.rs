@@ -1246,7 +1246,7 @@ fn the_bot_does_not_see_waiting_events() {
             event(5, "Naturalize", EventAim::BestTarget),
         ],
     );
-    assert!(ai_decision_state(runner.state())
+    assert!(ai_decision_state(runner.state(), P1)
         .scheduled_events
         .is_empty());
 
@@ -1258,7 +1258,7 @@ fn the_bot_does_not_see_waiting_events() {
     });
 
     let state = runner.state();
-    let seen = ai_decision_state(state);
+    let seen = ai_decision_state(state, P1);
     assert_eq!(seen.scheduled_events.len(), 2);
     assert!(matches!(
         seen.scheduled_events[0].stage,
@@ -1275,7 +1275,10 @@ fn the_bot_does_not_see_waiting_events() {
 fn a_game_without_events_saves_as_before() {
     let quiet = start(table(2), &[]);
     assert_eq!(save(&quiet)["state"].get("scheduled_events"), None);
-    assert!(matches!(ai_decision_state(quiet.state()), Cow::Borrowed(_)));
+    assert!(matches!(
+        ai_decision_state(quiet.state(), P1),
+        Cow::Borrowed(_)
+    ));
     assert_eq!(derive_views(quiet.state(), Some(P0)).scheduled_events, None);
 
     let eventful = start(table(2), &[event(1, "Wrath of God", EventAim::BestTarget)]);
