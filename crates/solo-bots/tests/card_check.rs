@@ -19,7 +19,7 @@ use solo_bots::card_check::table::helper_cards;
 use solo_bots::card_check::{lanes, CardRecord, Checker, Game, Played, TableKind};
 use tempfile::TempDir;
 
-const TESTED: [&str; 26] = [
+const TESTED: [&str; 27] = [
     "Elvish Visionary",
     "Cancel",
     "Pithing Needle",
@@ -39,6 +39,7 @@ const TESTED: [&str; 26] = [
     "Stomp",
     "Terramorphic Expanse",
     "Think Twice",
+    "Reckless Impulse",
     "Misthollow Griffin",
     "Edgar Markov",
     "Smuggler's Copter",
@@ -196,6 +197,13 @@ fn an_ability_is_used_once_a_turn_and_the_creature_still_attacks() {
 fn equipment_and_vehicles_get_a_creature() {
     let game = play("Loxodon Warhammer", TableKind::Willing);
     assert_logged(&game, "*Loxodon Warhammer* becomes attached to");
+    // Where the types count, it goes to a creature that shares one with another.
+    let game = play("Loxodon Warhammer", TableKind::Rich);
+    let first = lines(&game, "*Loxodon Warhammer* becomes attached to")[0];
+    assert!(
+        first.contains("Elvish Warrior") || first.contains("Goblin Piker"),
+        "{first}"
+    );
     let game = play("Smuggler's Copter", TableKind::Willing);
     assert_logged(&game, "*Smuggler's Copter* attacks Foe");
     assert!(game.triggers_fired.values().sum::<u32>() >= 1);
@@ -264,6 +272,16 @@ fn the_rich_table_uses_the_other_zones_that_a_text_allows() {
     // A card whose text says nothing of the kind has no copy lying around.
     let game = play("Elvish Visionary", TableKind::Rich);
     assert_eq!(lines(&game, "> cast from").len(), 1);
+}
+
+/// It lends two cards until the end of my next turn, so the game goes on until then.
+#[test]
+fn cards_that_the_card_lends_from_exile_are_played() {
+    let lent = TableKind::ALL.map(|kind| {
+        let game = play("Reckless Impulse", kind);
+        lines(&game, " from Exile").len()
+    });
+    assert!(lent.iter().sum::<usize>() > 0, "{lent:?}");
 }
 
 #[test]

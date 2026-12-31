@@ -527,8 +527,12 @@ impl Director {
                 recorder.use_of(label.clone());
             }
         } else {
-            let name = state.objects.get(&id).map_or("", |object| &object.name);
-            recorder.note(state, &format!("{name}: {label}"));
+            let object = state.objects.get(&id)?;
+            let name = &object.name;
+            match object.zone {
+                Zone::Battlefield => recorder.note(state, &format!("{name}: {label}")),
+                zone => recorder.note(state, &format!("{name}: {label} from {zone:?}")),
+            }
         }
         self.uses.push((state.turn_number, (id, label)));
         Some(next)
@@ -910,6 +914,9 @@ impl Director {
         if is_only_an_order {
             return answers[0].clone();
         }
+        if let Some(target) = self.one_with_kin(state, answers) {
+            return target;
+        }
         score_candidates(state, owner, &self.bot)
             .into_iter()
             .filter(|(action, score)| !score.is_nan() && answers.contains(action))
@@ -926,6 +933,48 @@ impl Director {
                 }
             })
             .map_or_else(|| answers[0].clone(), |(action, _)| action)
+    }
+
+    /// Among my own creatures the rich table takes one that shares a type with most others,
+    /// so that a card that counts them has something to count.
+    fn one_with_kin(&self, state: &GameState, answers: &[GameAction]) -> Option<GameAction> {
+        if self.kind != TableKind::Rich {
+            return None;
+        }
+        let my_creatures: Vec<&GameObject> = state
+            .battlefield
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .filter(|permanent| {
+                permanent.controller == ME
+                    && permanent
+                        .card_types
+                        .core_types
+                        .contains(&CoreType::Creature)
+            })
+            .collect();
+        let kin = |action: &GameAction| {
+            let GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(id)),
+            } = action
+            else {
+                return None;
+            };
+            let types = &my_creatures
+                .iter()
+                .find(|c| c.id == *id)?
+                .card_types
+                .subtypes;
+            let is_kin = |other: &&&GameObject| {
+                other.id != *id && other.card_types.subtypes.iter().any(|t| types.contains(t))
+            };
+            Some(my_creatures.iter().filter(is_kin).count())
+        };
+        let counted: Option<Vec<usize>> = answers.iter().map(kin).collect();
+        let counted = counted?;
+        let most = *counted.iter().max()?;
+        let first = counted.iter().position(|count| *count == most)?;
+        (most > 0).then(|| answers[first].clone())
     }
 
     /// Whether a player pays for something that needn't be paid for. At the hostile table
