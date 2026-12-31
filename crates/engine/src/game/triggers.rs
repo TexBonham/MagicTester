@@ -16616,6 +16616,19 @@ pub(crate) fn seed_event_context_parent_targets(
             };
             (Some(attacker), pin)
         }
+        // CR 509.1 + CR 608.2c: "whenever equipped creature blocks or becomes blocked by a
+        // Vampire, destroy that creature" (Wooden Stake) names the creature that the event pairs
+        // with the equipped one, never the equipped one itself.
+        _ if effect_names_that_creature(&ability.effect)
+            && creature_paired_with_the_host(state, ability, event).is_some() =>
+        {
+            let other = creature_paired_with_the_host(state, ability, event);
+            let pin = other
+                .filter(|_| timing == EventContextSeedTiming::StackPush)
+                .and_then(|id| state.objects.get(&id))
+                .map(ObjectIncarnationRef::from_object);
+            (other, pin)
+        }
         _ => {
             // CR 301.5a + CR 303.4b + CR 608.2k: Aura/Equipment triggers referencing ParentTarget/AttachedTo
             // (e.g. Slow Motion's upkeep sacrifice trigger) bind to the source's attached host permanent
@@ -16685,6 +16698,50 @@ pub(crate) fn pump_uses_parent_target(effect: &Effect) -> bool {
             TargetFilter::ParentTarget | TargetFilter::AttachedTo
         )
     )
+}
+
+/// CR 509.1: in a block event about one blocker and one attacker, the one that isn't the creature
+/// `ability`'s source is attached to. `None` when the event names no such pair, as "becomes
+/// blocked" alone does.
+fn creature_paired_with_the_host(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    event: &GameEvent,
+) -> Option<ObjectId> {
+    let (blocker, attacker) = match event {
+        GameEvent::BlockersDeclared { assignments, .. } => match assignments.as_slice() {
+            [pair] => *pair,
+            _ => return None,
+        },
+        GameEvent::AttackerBecameBlockedByFilteredBlocker { attacker, blocker } => {
+            (*blocker, *attacker)
+        }
+        _ => return None,
+    };
+    let host = ability
+        .trigger_source
+        .as_ref()
+        .and_then(|source| source.attached_to)
+        .or_else(|| state.objects.get(&ability.source_id)?.attached_to)?;
+    if host == crate::game::game_object::AttachTarget::Object(blocker) {
+        Some(attacker)
+    } else if host == crate::game::game_object::AttachTarget::Object(attacker) {
+        Some(blocker)
+    } else {
+        None
+    }
+}
+
+/// CR 608.2c: whether the effect is about "that creature" and doesn't name the attached one.
+fn effect_names_that_creature(effect: &Effect) -> bool {
+    match effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities
+            .iter()
+            .any(|granted| matches!(granted.affected, Some(TargetFilter::ParentTarget))),
+        _ => matches!(effect.target_filter(), Some(TargetFilter::ParentTarget)),
+    }
 }
 
 fn effect_uses_parent_target(effect: &Effect) -> bool {

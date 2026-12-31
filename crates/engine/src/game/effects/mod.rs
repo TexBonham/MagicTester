@@ -20359,10 +20359,10 @@ fn node_or_branch_references_tracked_set(
 /// position, including the runtime value of a `GenericEffect` continuous
 /// modification. Walks all quantity fields without enumerating variants. A
 /// filter is asked on every axis (`filter_consumes_tracked_set`) except
-/// `PutCounterAll`'s, which is asked only whether it names the set. Filters are
-/// seen through `Effect::target_filter()`; a mass effect whose population that
-/// accessor hides is seen only if it has its own arm below, and not every such
-/// effect has one (`DamageAll`, `DestroyAll` and `GainControlAll` do not).
+/// `PutCounterAll`'s and `DestroyAll`'s, which are asked only whether they name
+/// the set. Filters are seen through `Effect::target_filter()`; a mass effect
+/// whose population that accessor hides is seen only if it has its own arm below,
+/// and not every such effect has one (`DamageAll` and `GainControlAll` do not).
 fn effect_references_tracked_set(effect: &Effect) -> bool {
     // Quantity positions — `Effect::for_each_quantity_expr` is the exhaustive
     // authority over EVERY `QuantityExpr` an effect carries, including the
@@ -20436,6 +20436,14 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::GoadAll { target } = effect {
         if filter_consumes_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 608.2c: "Destroy those creatures" after a mass instruction names that
+    // instruction's creatures. Only a filter that is the set itself: one that
+    // merely mentions it is left as it was.
+    if let Effect::DestroyAll { target, .. } = effect {
+        if filter_references_tracked_set(target) {
             return true;
         }
     }

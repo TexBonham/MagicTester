@@ -344,7 +344,11 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
         Effect::Destroy { target, .. } => Some(target),
         _ => None,
     };
-    if matches!(target_filter, Some(TargetFilter::SelfRef)) && ability.targets.is_empty() {
+    // CR 608.2c: "destroy that creature and this creature" is one instruction of two
+    // slots. The second inherits what the first one bound, and names its own object.
+    let names_its_own =
+        ability.targets.is_empty() || ability.instruction_join == Some(InstructionJoin::ListSlot);
+    if matches!(target_filter, Some(TargetFilter::SelfRef)) && names_its_own {
         return ability
             .self_ref_binding(state)
             .map(TargetRef::Object)
@@ -371,12 +375,11 @@ pub(super) fn destroyed_targets(state: &GameState, ability: &ResolvedAbility) ->
     // into "this effect does nothing". Routing through the single authority means
     // a future event-context variant is picked up here for free.
     //
-    // Gated on `ability.targets.is_empty()` so a genuinely targeted destroy still
+    // Gated on `names_its_own` so a genuinely targeted destroy still
     // affects exactly the chosen targets (CR 608.2b).
     match target_filter {
         Some(filter)
-            if ability.targets.is_empty()
-                && crate::game::targeting::is_pure_event_context_filter(filter) =>
+            if names_its_own && crate::game::targeting::is_pure_event_context_filter(filter) =>
         {
             crate::game::targeting::resolved_targets(ability, filter, state)
         }

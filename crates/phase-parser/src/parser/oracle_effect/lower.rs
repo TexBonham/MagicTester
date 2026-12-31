@@ -432,6 +432,21 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
                 *target = population;
                 *scope = EffectScope::All;
             }
+            // "Each creature with mana value X or less loses all abilities until end of
+            // turn. Destroy those creatures." (Day of Black Sun)
+            Effect::Destroy {
+                target:
+                    TargetFilter::ParentTarget
+                    | TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                cant_regenerate,
+            } => {
+                *effect = Effect::DestroyAll {
+                    target: population,
+                    cant_regenerate: *cant_regenerate,
+                }
+            }
             _ => {}
         }
     }

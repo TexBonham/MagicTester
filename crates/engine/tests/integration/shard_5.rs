@@ -430,6 +430,7 @@ mod this_way_second_instruction_checks;
 mod thor_god_of_thunder;
 mod thorin_reflexive_attach;
 mod thorna_and_twigtooth_shared_x_relay_6956;
+mod those_creatures_are_destroyed;
 mod those_things_are_all_sacrificed;
 mod thought_distortion;
 mod thousand_moons_smithy;
