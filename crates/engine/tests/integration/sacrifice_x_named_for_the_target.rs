@@ -84,7 +84,7 @@ fn ruthless_technomancer_names_x_before_the_creature_card() {
     let WaitingFor::ChooseXValue { min, max, .. } = runner.state().waiting_for else {
         unreachable!("the prompt is open");
     };
-    assert_eq!((min, max), (1, 3), "X can't be 0");
+    assert_eq!((min, max), (2, 3), "the least power in the graveyard is 2");
     assert!(
         runner.act(GameAction::ChooseX { value: 1 }).is_err(),
         "nothing with power 1 or less"
