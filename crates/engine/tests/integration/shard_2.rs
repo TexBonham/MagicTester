@@ -350,6 +350,7 @@ mod chittering_rats;
 mod choco_optional_hand_keep;
 mod choice_presentation;
 mod choose_another_target_player;
+mod choose_any_number_of_modes;
 mod choose_flip_context_coverage;
 mod choose_from_zone_exiled_this_way_anaphor;
 mod chord_of_calling;

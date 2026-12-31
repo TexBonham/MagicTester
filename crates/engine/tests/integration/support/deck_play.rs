@@ -209,6 +209,10 @@ impl Answers {
                     indices: self.modes.clone(),
                 }
             }
+            // The modes of an ability, of which there may be none.
+            WaitingFor::AbilityModeChoice { .. } => GameAction::SelectModes {
+                indices: self.modes.clone(),
+            },
             WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect {
                 accept: self.accept,
             },
