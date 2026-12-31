@@ -443,21 +443,27 @@ pub(crate) enum LinkedExileReturnHost {
 ///   creating resolution's `Exiled`-caused members, pending creation-time
 ///   binding (#11123).
 ///
-/// `None` keeps the sentinel: with no prior publisher (the O-ring LTB shape
-/// `detect_etb_exile_ltb_return` pairs) or over a same-chain exile producer.
+/// With nothing before it on its resolution line (Angel of Serenity, Wormfang Drake,
+/// The Measure of a Man) the phrase names the same linked exile: the chain has
+/// published nothing it could mean instead. A return an effect creates keeps the
+/// sentinel there, because only its creation could bind it.
+///
+/// `None` keeps the sentinel: over a same-chain exile producer, too.
 pub(crate) fn linked_exile_return_binding(
     chain: ChainPriorPublishers,
     host: LinkedExileReturnHost,
 ) -> Option<TargetFilter> {
     match (chain, host) {
-        (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::PrintedOnSource) => {
-            Some(TargetFilter::ExiledBySource)
-        }
+        (
+            ChainPriorPublishers::Absent | ChainPriorPublishers::NonExileOnly,
+            LinkedExileReturnHost::PrintedOnSource,
+        ) => Some(TargetFilter::ExiledBySource),
         (ChainPriorPublishers::NonExileOnly, LinkedExileReturnHost::CreatedByEffect) => {
             Some(exiled_caused_tracked_set())
         }
-        (
-            ChainPriorPublishers::Absent | ChainPriorPublishers::IncludesExile,
+        (ChainPriorPublishers::Absent, LinkedExileReturnHost::CreatedByEffect)
+        | (
+            ChainPriorPublishers::IncludesExile,
             LinkedExileReturnHost::PrintedOnSource | LinkedExileReturnHost::CreatedByEffect,
         ) => None,
     }
@@ -15415,7 +15421,10 @@ mod tests {
             ] {
                 assert_eq!(
                     linked_exile_return_binding(chain, host),
-                    (chain == ChainPriorPublishers::NonExileOnly).then_some(bound),
+                    (chain == ChainPriorPublishers::NonExileOnly
+                        || (chain == ChainPriorPublishers::Absent
+                            && host == LinkedExileReturnHost::PrintedOnSource))
+                        .then_some(bound),
                     "{chain:?} × {host:?}"
                 );
             }

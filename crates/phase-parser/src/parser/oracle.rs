@@ -5840,14 +5840,14 @@ fn target_filter_has_not_attacked_this_turn(filter: &TargetFilter) -> bool {
 
 // --- CR 607.1 + CR 607.2a: ETB exile → LTB return two-trigger pair -------------
 
-/// Only an unmodified return is rewritten.
-fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
+/// Only a return without a rider the emitted return drops is rewritten. "Tapped"
+/// (Realm Razer) is carried along.
+fn change_zone_return_has_no_dropped_entry_modifiers(effect: &Effect) -> bool {
     match effect {
         Effect::ChangeZone {
             owner_library: false,
             enter_transformed: false,
             enters_under: None,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters,
             conditional_enter_with_counters,
@@ -5863,7 +5863,7 @@ fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
 /// no entry-modifier gate: mode `LeavesBattlefield` whose execute is a
 /// `ChangeZone` of a `TrackedSet` back to the battlefield. This is the raw
 /// pairing signal; whether the emitted linked return can carry the printed
-/// return is decided by `change_zone_return_has_no_entry_modifiers`
+/// return is decided by `change_zone_return_has_no_dropped_entry_modifiers`
 /// (see `trigger_is_ltb_return` / `trigger_is_ltb_return_with_entry_modifier`).
 fn trigger_is_ltb_return_shape(def: &TriggerDefinition) -> bool {
     def.mode == TriggerMode::LeavesBattlefield
@@ -5888,12 +5888,12 @@ fn trigger_is_ltb_return(def: &TriggerDefinition) -> bool {
         && def
             .execute
             .as_deref()
-            .is_some_and(|ex| change_zone_return_has_no_entry_modifiers(&ex.effect))
+            .is_some_and(|ex| change_zone_return_has_no_dropped_entry_modifiers(&ex.effect))
 }
 
 /// CR 607.2a: Whether a trigger is the LTB return side whose shape matches but
 /// whose return carries an entry modifier the emitted return can't carry
-/// (Realm Razer's "return the exiled cards to the battlefield tapped"). This is
+/// ("return the exiled cards to the battlefield transformed"). This is
 /// exactly the class that shape-matched yet the modifier check rejected — the
 /// surviving signal that distinguishes "shape matched, modifier rejected it"
 /// from "no LTB-return shape at all", so coverage can flag the unsupported
@@ -5903,7 +5903,7 @@ fn trigger_is_ltb_return_with_entry_modifier(def: &TriggerDefinition) -> bool {
         && def
             .execute
             .as_deref()
-            .is_some_and(|ex| !change_zone_return_has_no_entry_modifiers(&ex.effect))
+            .is_some_and(|ex| !change_zone_return_has_no_dropped_entry_modifiers(&ex.effect))
 }
 
 /// CR 607.2a: Whether a trigger is the ETB "exile ..." side of the linked pair:
@@ -5935,7 +5935,7 @@ fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
 /// other permanents you control" — Worldgorger Dragon). When an unmodified
 /// LTB-return side exists, emit `ReturnsExiledBySource` relations. Otherwise,
 /// if a shape-matching LTB return carries an entry modifier the emitted return
-/// can't carry (Realm Razer), emit `ModifierUnsupported` relations so the
+/// can't carry, emit `ModifierUnsupported` relations so the
 /// unsupported return is marked visible to coverage. When neither side exists,
 /// no relation is emitted and ordinary cards are untouched. The diagnostic
 /// fragment is captured here, while `items` is in scope, because the relation
@@ -6287,6 +6287,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         actor,
         destination: Zone::Battlefield,
         target: TargetFilter::TrackedSet { .. },
+        enter_tapped,
         ..
     } = effect
     else {
@@ -6301,7 +6302,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         // CR 110.2a: the printed "under its/their owner's control" overrides the
         // instructing-player default; enters_under: None resolves to the owner.
         enters_under: None,
-        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enter_tapped: *enter_tapped,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
         conditional_enter_with_counters: Vec::new(),
@@ -11194,8 +11195,8 @@ fn stays_on_resolution_line(def: &AbilityDefinition) -> bool {
 /// `line` is `Some(prior)` while every definition before `def` on its chain is on the
 /// resolution line (`stays_on_resolution_line`), `prior` folding their instructions in
 /// the order written; it is `None` once one of them left it. A definition on the line
-/// settles against `prior`. Every other definition settles against
-/// `ChainPriorPublishers::Absent`, which keeps the bare sentinel.
+/// settles against `prior`. Every other definition drops its mark and keeps the bare
+/// sentinel.
 ///
 /// A same-resolution branch (a coin flip's win and lose, a vote, a die result, a pile, a
 /// "choose one", a declined reveal), a mode and an `else_ability` are walked off the
@@ -11216,7 +11217,10 @@ fn bind_linked_exile_returns_on_line(
 ) {
     use crate::types::ability::NestedDefinitionEdge;
     let here = line.filter(|_| stays_on_resolution_line(def));
-    settle_linked_exile_return(def, here.unwrap_or(ChainPriorPublishers::Absent), host);
+    match here {
+        Some(prior) => settle_linked_exile_return(def, prior, host),
+        None => def.linked_exile_return = None,
+    }
     let own = if crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect) {
         ChainPriorPublishers::IncludesExile
     } else {
@@ -16735,13 +16739,13 @@ mod linked_exile_return_line_tests {
     }
 
     #[test]
-    fn u7b_line_keeps_the_sentinel_after_an_exile_or_with_nothing_before() {
+    fn u7b_line_keeps_the_sentinel_after_an_exile_only() {
         let t = walk(marked(chain(&format!("Exile target creature. {RETURN}"))));
         assert_bare(last(&t), "after an exile");
         let t = walk(marked(chain(
             "Return the exiled cards to the battlefield under your control.",
         )));
-        assert_bare(&t, "nothing before");
+        assert_printed(&t, "nothing before");
     }
 
     #[test]

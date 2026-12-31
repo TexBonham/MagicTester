@@ -754,7 +754,6 @@ face = [
   { key = "hunting wilds", class = "dropped_qualifier", clauses = ["If this spell was kicked, untap all Forests put onto the battlefield this way.", "They become 3/3 green creatures with haste that are still lands."] },
   { key = "hurkyl's recall", class = "dropped_qualifier", clauses = ["Return all artifacts target player owns to their hand."] },
   { key = "hymn of the wilds", class = "dropped_qualifier", clauses = ["You can't cast instant or sorcery spells."] },
-  { key = "hypnox", class = "wrong_zone", clauses = ["When this creature enters, if you cast it from your hand, exile all cards from target opponent's hand."] },
   { key = "i am untouchable", class = "missing_effect", clauses = ["You and permanents you control have hexproof.", "When combat damage is dealt to you, create a 4/4 colorless Scarecrow artifact creature token with vigilance, then abandon this scheme."] },
   { key = "i call for slaughter", class = "missing_effect", clauses = ["They gain haste until end of turn."] },
   { key = "i call on the ancient magics", class = "wrong_object", clauses = ["When you set this scheme in motion, each other player searches their library for a card, reveals it, and puts it into their hand."] },

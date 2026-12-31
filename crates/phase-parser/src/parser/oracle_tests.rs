@@ -33170,8 +33170,8 @@ fn definite_exile_copy_preserves_independent_operands_and_copy_modifiers() {
 
 #[test]
 fn linked_exile_return_with_an_entry_rider_preserves_the_unsupported_marker() {
-    let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
-    let parsed = parse(text, "Realm Razer", &[], &["Creature"], &[]);
+    let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield transformed under their owners' control.";
+    let parsed = parse(text, "Synthetic Razer", &[], &["Creature"], &[]);
     let ltb = parsed
         .triggers
         .iter()
