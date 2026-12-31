@@ -39,6 +39,7 @@ use crate::types::ability::{
     TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypedFilter,
 };
 use crate::types::game_state_kinds::TargetSelectionConstraint;
+use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
 
 use super::conditions::{ability_condition_to_static_condition, no_token_created_this_way};
@@ -1915,6 +1916,39 @@ fn bind_count_of_own_discard_or_sacrifice(
             antecedent = discarded.clone();
         }
         clause = def.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c: "Each player sacrifices a creature. If you sacrificed a creature this way, you may
+/// return another permanent card from your graveyard" (Rise of the Witch-king, Deadly Brew):
+/// "another" is a card other than the one sacrificed this way, which the source exclusion that
+/// "another" reads as elsewhere would offer. A sacrifice paid as a cost is no instruction of the
+/// chain and has no such set.
+fn bind_another_card_to_prior_sacrifice(def: &mut AbilityDefinition, prior: &[AbilityDefinition]) {
+    let behind_sacrifice = matches!(
+        def.condition,
+        Some(AbilityCondition::CostPaidObjectMatchesFilter { .. })
+    ) && prior
+        .last()
+        .is_some_and(|instruction| matches!(&*instruction.effect, Effect::Sacrifice { .. }));
+    if !behind_sacrifice {
+        return;
+    }
+    if let Effect::ChangeZone {
+        origin: Some(Zone::Graveyard),
+        target: TargetFilter::Typed(card),
+        ..
+    } = def.effect.as_mut()
+    {
+        for property in &mut card.properties {
+            if matches!(property, FilterProp::Another) {
+                *property = FilterProp::Not {
+                    prop: Box::new(FilterProp::InTrackedSet {
+                        id: TrackedSetId(0),
+                    }),
+                };
+            }
+        }
     }
 }
 
@@ -5439,6 +5473,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         for mut current in current_defs {
             // CR 608.2c: "discard up to two cards. If you do, draw that many cards" (Fable).
             bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
+            // CR 608.2c: "if you sacrificed a permanent this way, … another … card" (Deadly Brew).
+            bind_another_card_to_prior_sacrifice(&mut current, &defs);
             defs.push(current);
         }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);

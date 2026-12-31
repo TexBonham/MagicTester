@@ -46954,10 +46954,12 @@ fn deadly_brew_sacrifice_planeswalker_return_condition() {
                     }
                 )
             }));
-            assert!(typed
-                .properties
-                .iter()
-                .any(|p| matches!(p, FilterProp::Another)));
+            // "Another" card than the one sacrificed this way.
+            assert!(typed.properties.contains(&FilterProp::Not {
+                prop: Box::new(FilterProp::InTrackedSet {
+                    id: TrackedSetId(0)
+                })
+            }));
         }
         other => panic!("expected graveyard-to-hand ChangeZone, got {other:?}"),
     }

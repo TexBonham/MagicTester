@@ -1391,7 +1391,6 @@ face = [
   { key = "rip, spawn hunter", class = "dropped_qualifier", clauses = ["Put any number of creature and/or Vehicle cards with different powers from among them into your hand."] },
   { key = "riptide chronologist", class = "dropped_qualifier", clauses = ["{U}, Sacrifice this creature: Untap all creatures of the creature type of your choice."] },
   { key = "riptide replicator", class = "missing_effect", clauses = ["As this artifact enters, choose a color and a creature type.", "{4}, {T}: Create an X/X creature token of the chosen color and type, where X is the number of charge counters on this artifact."] },
-  { key = "rise of the witch-king", class = "condition_wrong", clauses = ["If you sacrificed a creature this way"] },
   { key = "rising chicane", class = "condition_wrong", clauses = ["If you were the starting player, this land enters tapped."] },
   { key = "river song's diary", class = "wrong_object", clauses = ["At the beginning of your upkeep, if there are four or more cards exiled with this artifact, choose one of them at random."] },
   { key = "riveteers ascendancy", class = "wrong_object", clauses = ["Whenever you sacrifice a creature, you may return target creature card with lesser mana value from your graveyard to the battlefield tapped."] },
