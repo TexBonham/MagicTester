@@ -121,7 +121,7 @@ fn an_enters_trigger_fires_at_every_table() {
 fn a_counterspell_finds_a_spell_at_the_hostile_table() {
     let game = play("Cancel", TableKind::Hostile);
     assert!(game.cast);
-    assert_logged(&game, "TargetSelection -> Hill Giant (Foe)");
+    assert_logged(&game, "Hill Giant is targeted by *Cancel*");
     assert_eq!(game.zone_at_end, "Graveyard");
     assert!(
         lines(&game, "Hill Giant moves from Stack to Battlefield").is_empty(),
@@ -305,7 +305,9 @@ fn an_unknown_card_is_a_result_and_a_missing_helper_an_error() {
         .err()
         .expect("the tables can't be set");
     assert!(problem.contains("Hill Giant"), "{problem}");
-    assert!(!problem.contains("Plains,"), "{problem}");
+    let missing: Vec<&str> = problem.split([',', ':']).map(str::trim).collect();
+    assert!(missing.contains(&"Snow-Covered Plains"), "{problem}");
+    assert!(!missing.contains(&"Plains"), "{problem}");
 }
 
 /// Plays the list with the program itself, as somebody at the screen would.
