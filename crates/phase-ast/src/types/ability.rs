@@ -30741,6 +30741,8 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
+        // CR 701.15a + CR 115.1: "goad each creature target player controls" (Geode Rager).
+        | Effect::GoadAll { target }
         // CR 701.19a + CR 115.10a: mass regeneration reads its population at
         // resolution; "each creature target player controls" still needs the
         // companion player slot.

@@ -383,6 +383,7 @@ mod gix_yawgmoth_praetor_play_cast_6963;
 mod glen_elendras_answer_counter_all_conjunction;
 mod gluntch_choose_player_chain;
 mod goad_badge_defender_gated_anchor;
+mod goads_each_creature_of_a_player;
 mod goblin_charbelcher;
 mod goblin_furrier_snow_damage;
 mod goblin_ringleader;
