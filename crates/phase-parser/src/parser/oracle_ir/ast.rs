@@ -2581,6 +2581,20 @@ pub(crate) enum CostResourceImperativeAst {
     },
 }
 
+/// CR 115.6: whether "counter target ..." must have its target or may be announced
+/// without one ("up to one target spell").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum CounterTargetSlot {
+    Required,
+    Optional,
+}
+
+impl CounterTargetSlot {
+    fn is_required(&self) -> bool {
+        *self == Self::Required
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) enum ZoneCounterImperativeAst {
     Destroy {
@@ -2633,6 +2647,8 @@ pub(crate) enum ZoneCounterImperativeAst {
         /// `Destroy { all }` and `Exile { all }` flags above. Triggered by
         /// the "counter all "/"counter each " precheck in `parse_counter_ast`.
         all: bool,
+        #[serde(skip_serializing_if = "CounterTargetSlot::is_required")]
+        slot: CounterTargetSlot,
     },
     PutCounter {
         counter_type: CounterType,

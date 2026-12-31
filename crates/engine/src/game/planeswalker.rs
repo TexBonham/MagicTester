@@ -11,8 +11,8 @@ use crate::types::player::PlayerId;
 
 use super::ability_utils::{
     assign_selected_slots_in_chain, auto_select_targets_for_ability,
-    begin_target_selection_for_ability, build_target_slots, declared_targets_in_chain,
-    random_select_targets_for_ability,
+    begin_target_selection_for_ability, build_target_slots_with_distribution_cap,
+    declared_targets_in_chain, random_select_targets_for_ability,
 };
 use super::casting::emit_targeting_events;
 use super::engine::EngineError;
@@ -346,7 +346,11 @@ pub fn handle_activate_loyalty_with_payment_mode(
 
     // CR 602.2b + CR 601.2c: Targets are announced before costs are paid.
     // If this ability requires targets, prompt for selection first.
-    let target_slots = build_target_slots(state, &resolved)?;
+    let target_slots = build_target_slots_with_distribution_cap(
+        state,
+        &resolved,
+        ability_def.distribute.as_ref(),
+    )?;
     if !target_slots.is_empty() {
         // CR 115.1 + CR 701.9b: Random-target loyalty abilities — game picks via
         // `state.rng`. Routes through finalize_loyalty_activation just like the
@@ -413,6 +417,9 @@ pub fn handle_activate_loyalty_with_payment_mode(
             payment_mode,
         );
         pending.target_constraints = target_constraints;
+        // CR 601.2d: damage "divided as you choose" is divided after the targets are
+        // chosen, as on the route of every other activated ability.
+        pending.distribute = ability_def.distribute.clone();
         // CR 606.4: Loyalty cost is paid after targets are chosen.
         // Stored here so handle_select_targets can call pay_ability_cost and
         // record the CR 606.3 activation only after target selection completes.

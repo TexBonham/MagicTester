@@ -13585,6 +13585,7 @@ fn effect_fields_read_filter_population(
                 comparator: _,
                 value,
             } => quantity_expr_counts_population_matching(value, leaf),
+            crate::types::ability::CastPermissionConstraint::Spell { filter } => has_filter(filter),
         };
     let has_face_down = |profile: &crate::types::ability::FaceDownProfile| {
         profile
@@ -14664,6 +14665,8 @@ fn protection_target_reads_filter_population(
         | ProtectionTarget::Everything
         | ProtectionTarget::FromPlayer(_)
         | ProtectionTarget::RingBearers
+        | ProtectionTarget::Spells(_)
+        | ProtectionTarget::PermanentsCastThisTurn
         // These color sets (CR 702.16i) carry no TargetFilter operand and do not read LastCreated.
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity

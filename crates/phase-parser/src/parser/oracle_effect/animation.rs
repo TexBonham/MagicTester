@@ -1053,6 +1053,12 @@ fn split_animation_keyword_clause(text: &str) -> (&str, Vec<AnimationGrant>) {
     // "indestructible that's still a planeswalker") and is dropped by
     // `map_token_keyword`.
     let keyword_text = strip_still_a_type_rider(keyword_text);
+    // The cut before a quoted ability leaves the word that joins the ability to
+    // the list ("with haste and \"...\""), which belongs to no keyword.
+    let keyword_text = keyword_text
+        .strip_suffix(" and")
+        .unwrap_or(keyword_text)
+        .trim_end_matches(',');
     let grants = split_token_keyword_list(keyword_text)
         .into_iter()
         .filter_map(classify_animation_grant)
@@ -1307,6 +1313,36 @@ mod test_den_bugbear {
                 )),
                 "{name}: crew {crew}: {modifications:?}"
             );
+        }
+    }
+
+    /// The keyword right before a quoted ability is granted like the others: "with haste and
+    /// \"...\"" (Druid Class), and at the end of a longer list.
+    #[test]
+    fn keyword_before_a_quoted_ability_is_granted() {
+        for (body, keywords) in [
+            (
+                "a creature with haste and \"This creature attacks each turn if able.\"",
+                vec![Keyword::Haste],
+            ),
+            (
+                "a 3/3 creature with trample and haste and \"This creature attacks each turn if able.\"",
+                vec![Keyword::Trample, Keyword::Haste],
+            ),
+            (
+                "a 3/3 creature with flying, trample, and \"This creature attacks each turn if able.\"",
+                vec![Keyword::Flying, Keyword::Trample],
+            ),
+        ] {
+            let spec = parse_animation_spec(body, &mut ParseContext::default()).expect(body);
+            let granted: Vec<_> = animation_modifications(&spec)
+                .into_iter()
+                .filter_map(|modification| match modification {
+                    ContinuousModification::AddKeyword { keyword } => Some(keyword),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(granted, keywords, "{body}");
         }
     }
 

@@ -594,6 +594,18 @@ pub(crate) fn resolution_chosen_color(
         .or_else(|| state.objects.get(&source_id)?.chosen_color())
 }
 
+/// CR 608.2d then CR 607.2d, in that order: the card type that a grant created by
+/// THIS resolution must use ("protection from the card type of your choice").
+pub(crate) fn resolution_chosen_card_type(
+    state: &GameState,
+    source_id: crate::types::identifiers::ObjectId,
+) -> Option<crate::types::card_type::CoreType> {
+    match &state.last_named_choice {
+        Some(ChoiceValue::CardType(card_type)) => Some(*card_type),
+        _ => state.objects.get(&source_id)?.chosen_card_type(),
+    }
+}
+
 /// CR 608.2d then CR 607.2d, in that order: the subtype (creature type or basic
 /// land type, per `kind`) a type change created by THIS resolution must use.
 ///

@@ -19870,6 +19870,8 @@ fn stage_spell_cost(
                 u32::MAX
             };
             let max = cost_max.map_or(mana_max, |cost_max| cost_max.min(mana_max));
+            let max = super::casting::announced_x_ceiling(state, &pending)
+                .map_or(max, |ceiling| max.min(ceiling));
             // CR 601.2b: the announced X's floor has one authority (ability and object floors).
             let min = super::casting::announced_x_floor(state, &pending);
             if min > max {
@@ -30935,6 +30937,8 @@ pub fn enter_payment_step(
                 .or(activation_counter_x_max)
                 .map_or(mana_max, |cost_max| mana_max.min(cost_max));
             let max = tap_x_max.map_or(max, |tap_max| max.min(tap_max));
+            let max = super::casting::announced_x_ceiling(state, pending)
+                .map_or(max, |ceiling| max.min(ceiling));
             let max =
                 tighten_activation_tap_x_max(state, player, pending, &excluded_sources, min, max);
             let ((min, max), searched) = graveyard_exile_x_range_once(

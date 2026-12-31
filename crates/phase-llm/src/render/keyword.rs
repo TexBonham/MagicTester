@@ -335,6 +335,15 @@ pub fn keyword_text(keyword: &Keyword) -> String {
             },
             ProtectionTarget::FromPlayer(_) | ProtectionTarget::EachColor(_) => name,
             ProtectionTarget::RingBearers => with_detail("from Ring-bearers".to_string()),
+            ProtectionTarget::Spells(quality) => with_detail(
+                match protection_filter_text(&TargetFilter::Typed(quality.clone())) {
+                    Some(quality) if !quality.is_empty() => format!("from {quality} spells"),
+                    _ => "from spells".to_string(),
+                },
+            ),
+            ProtectionTarget::PermanentsCastThisTurn => {
+                with_detail("from permanents that were cast this turn".to_string())
+            }
         },
         // The name already ends "hexproof from".
         Keyword::HexproofFrom(filter) => match filter {
@@ -343,6 +352,9 @@ pub fn keyword_text(keyword: &Keyword) -> String {
                 with_detail(quality.clone())
             }
             HexproofFilter::ChosenColor => with_detail("the chosen color".to_string()),
+            HexproofFilter::Abilities => {
+                with_detail("activated and triggered abilities".to_string())
+            }
         },
         Keyword::Enchant(filter) => with_detail(enchant_text(filter).unwrap_or_default()),
         Keyword::Gift(gift) => with_detail(

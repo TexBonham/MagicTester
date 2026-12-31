@@ -5591,8 +5591,17 @@ fn add_players(
     }
 }
 
+/// CR 115.1: what does the targeting. "Hexproof from activated and triggered
+/// abilities" and "protection from spells" tell the two apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetingMeans {
+    Spell,
+    Ability,
+}
+
 #[derive(Clone, Copy)]
 struct TargetingProtectionSource<'a> {
+    means: TargetingMeans,
     // CR 113.8: carried ability controller for announcement and stack-ability rechecks.
     stack_ability_controller: Option<PlayerId>,
     characteristics: ProtectionSourceRef<'a>,
@@ -5613,6 +5622,7 @@ impl<'a> TargetingProtectionSource<'a> {
         // boon's creator). It is not a source for CR 702.16b protection.
         if id == ObjectId(0) {
             return Self {
+                means: TargetingMeans::Ability,
                 stack_ability_controller: None,
                 characteristics: ProtectionSourceRef::NameOnly,
                 name: None,
@@ -5691,7 +5701,19 @@ impl<'a> TargetingProtectionSource<'a> {
             let (characteristics, name) = read_unpinned();
             (characteristics, name, None)
         };
+        // An ability that is not announced yet has no pinned source. A permanent
+        // targets through its abilities only (CR 113.7), a card elsewhere as the
+        // spell that it would be.
+        let means = if stack_ability_controller.is_some()
+            || characteristics.live().is_some_and(|object| {
+                object.zone == Zone::Battlefield && object.spell_announcement.is_none()
+            }) {
+            TargetingMeans::Ability
+        } else {
+            TargetingMeans::Spell
+        };
         Self {
+            means,
             stack_ability_controller,
             characteristics,
             name,
@@ -5748,6 +5770,7 @@ pub(crate) fn pinned_battlefield_target_is_legal(
 ) -> bool {
     let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
     let protection = TargetingProtectionSource {
+        means: TargetingMeans::Ability,
         stack_ability_controller: Some(controller),
         characteristics,
         name: None,
@@ -5908,10 +5931,16 @@ fn can_target_from(
     if !ignores_hexproof && super::players::is_opponent(state, obj.controller, source_controller) {
         for kw in &obj.keywords {
             if let Keyword::HexproofFrom(ref filter) = kw {
-                if crate::game::keywords::source_ref_matches_hexproof_filter(
-                    filter,
-                    source.protection.characteristics,
-                ) {
+                let covered = match filter {
+                    crate::types::keywords::HexproofFilter::Abilities => {
+                        source.protection.means == TargetingMeans::Ability
+                    }
+                    _ => crate::game::keywords::source_ref_matches_hexproof_filter(
+                        filter,
+                        source.protection.characteristics,
+                    ),
+                };
+                if covered {
                     return false;
                 }
             }
@@ -5924,7 +5953,12 @@ fn can_target_from(
         source.protection.characteristics,
         source.protection.name,
         source.protection.stack_ability_controller,
-    ) {
+    ) || (source.protection.means == TargetingMeans::Spell
+        && crate::game::keywords::protection_prevents_from_proposed_spell(
+            obj,
+            source.protection.characteristics,
+        ))
+    {
         return false;
     }
     // CR 702.18a / CR 702.11b / CR 109.5: A static "can't be the target of spells or abilities

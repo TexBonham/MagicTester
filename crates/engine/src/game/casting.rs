@@ -4812,6 +4812,26 @@ fn exile_object_castable_by_permission(
         && has_exile_cast_permission(state, obj, player, state.turn_number, None)
 }
 
+/// CR 601.2e: whether the spell that `obj` becomes, or is, has the printed quality `filter`.
+/// CR 406.3a: a card exiled face down has no characteristics there. It is cast face up, so it
+/// is asked face up (Discover the Impossible; Vivien, Champion of the Wilds).
+fn proposed_spell_matches(state: &GameState, obj: &GameObject, filter: &TargetFilter) -> bool {
+    let face_up = (obj.zone == Zone::Exile && obj.face_down).then(|| {
+        let mut turned = state.clone();
+        if let Some(card) = turned.objects.get_mut(&obj.id) {
+            card.face_down = false;
+        }
+        turned
+    });
+    super::filter::matches_target_filter_for_zone(
+        face_up.as_ref().unwrap_or(state),
+        obj.id,
+        obj.zone,
+        filter,
+        &super::filter::FilterContext::neutral(),
+    )
+}
+
 pub(super) fn cast_permission_constraint_allows_cast(
     state: &GameState,
     obj: &crate::game::game_object::GameObject,
@@ -4848,6 +4868,9 @@ pub(super) fn cast_permission_constraint_allows_cast(
             };
             let required = resolve_quantity(state, value, obj.controller, obj.id);
             comparator.evaluate(resulting_mv as i32, required)
+        }
+        Some(CastPermissionConstraint::Spell { filter }) => {
+            proposed_spell_matches(state, obj, filter)
         }
         None => true,
     }
@@ -6034,11 +6057,8 @@ fn play_from_exile_permission_source_at_index(
         play_from_exile_grant_at_index(state, obj, player, index, requested_mode)?;
     // CR 601.2a: A typed grant authorizes only cards matching its printed-card
     // filter, evaluated without source/controller context.
-    if let Some(filter) = card_filter {
-        let ctx = crate::game::filter::FilterContext::neutral();
-        if !crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx) {
-            return None;
-        }
+    if card_filter.is_some_and(|filter| !proposed_spell_matches(state, obj, filter)) {
+        return None;
     }
     Some((source, frequency))
 }
@@ -6493,11 +6513,11 @@ pub(crate) fn single_use_play_from_exile_group(
             if state.exile_play_single_use_consumed.contains(group) {
                 return None;
             }
-            if let Some(filter) = card_filter {
-                let ctx = crate::game::filter::FilterContext::neutral();
-                if !crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx) {
-                    return None;
-                }
+            if card_filter
+                .as_ref()
+                .is_some_and(|filter| !proposed_spell_matches(state, obj, filter))
+            {
+                return None;
             }
             Some(*group)
         }
@@ -15238,6 +15258,33 @@ pub(crate) fn announced_x_floor(state: &GameState, pending: &PendingCast) -> u32
         .max(borrowed_suspend_x_floor(state, pending).unwrap_or(0))
 }
 
+/// CR 601.2b + CR 107.3a: the highest X the caster may announce for the spell in
+/// `pending` ("X can't be greater than the number of players in the game."), or
+/// `None` where the spell names no such limit. Read once, as X is announced: what
+/// changes afterwards doesn't touch the announced X. CR 602.2b + CR 107.3k: an
+/// activated ability's X is its own, so the spell's limit never applies to it.
+pub(crate) fn announced_x_ceiling(state: &GameState, pending: &PendingCast) -> Option<u32> {
+    if pending.activation_ability_index.is_some() {
+        return None;
+    }
+    let object = state.objects.get(&pending.object_id)?;
+    super::extremum::least(
+        object
+            .casting_restrictions
+            .iter()
+            .filter_map(super::restrictions::restriction_announced_x_ceiling)
+            .map(|maximum| {
+                let maximum = super::quantity::resolve_quantity(
+                    state,
+                    maximum,
+                    pending.ability.controller,
+                    pending.object_id,
+                );
+                u32::try_from(maximum).unwrap_or(0)
+            }),
+    )
+}
+
 /// CR 601.2f: Recompute the FULL concrete pending cost for a known X. Floors
 /// run LAST so they lock in against the real total (CR 601.2f "locked in").
 /// Order: base (tax-inclusive) → concretize_x (CR 107.1b) → non-target
@@ -17087,7 +17134,10 @@ fn collect_battlefield_cost_modifiers(
             }) {
                 continue;
             }
-            if !modifier.caster_scope.admits(caster, tce.controller) {
+            // CR 109.5: "spells you cast" are those of the player who holds the
+            // static, who need not control the effect ("spells they cast this
+            // turn", Academy Loremaster).
+            if !modifier.caster_scope.admits(caster, grant.holder) {
                 continue;
             }
             let BoardWideCostModifier {
@@ -40485,7 +40535,7 @@ fn activation_verdict_inner(
         // collection sees `multi_target`, `target_choice_timing`, `player_scope`,
         // and the rest of the ability surface that affects legality. Mirrors the
         // spell-cast path fix from issue #310.
-        let resolved =
+        let mut resolved =
             build_activation_with_defined_x(state, &ability_def, source_id, player, defined_x);
 
         // CR 613.1: an object's characteristics are determined by starting with
@@ -40506,6 +40556,10 @@ fn activation_verdict_inner(
         } else {
             state
         };
+        // CR 601.2b + CR 602.2b: "where X is ... as you activate this ability" is known
+        // before targets are chosen, and their number can depend on it (Lukka, Bound to
+        // Ruin).
+        super::ability_utils::publish_announced_x(simulated, &mut resolved, player, source_id);
 
         if let Some(has_target) = simple_legal_target_assignment_exists_for_ability(
             simulated,

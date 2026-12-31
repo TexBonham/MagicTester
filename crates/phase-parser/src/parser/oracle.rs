@@ -14055,12 +14055,44 @@ fn parse_equip_target_filter(cost_text: &str) -> Option<TargetFilter> {
         ));
     }
 
+    if all_consuming(tag::<_, _, OracleError<'_>>("worthy"))
+        .parse(descriptor)
+        .is_ok()
+    {
+        return equip_target_filter_with_controller(worthy_creature());
+    }
+
     let (filter, rest) = super::oracle_target::parse_type_phrase_folding(descriptor);
     if !rest.trim().is_empty() {
         return None;
     }
 
     equip_target_filter_with_controller(filter)
+}
+
+/// What "worthy" means is printed on the card that uses the word (Mjölnir, Hammer of
+/// Thor): "a legendary non-Villain that's red and/or white".
+fn worthy_creature() -> TargetFilter {
+    use crate::types::ability::{FilterProp, TypeFilter};
+    use crate::types::card_type::Supertype;
+    use crate::types::mana::ManaColor;
+
+    TargetFilter::Typed(
+        TypedFilter::creature()
+            .with_type(TypeFilter::Non(Box::new(TypeFilter::Subtype(
+                "Villain".to_string(),
+            ))))
+            .properties(vec![
+                FilterProp::HasSupertype {
+                    value: Supertype::Legendary,
+                },
+                FilterProp::AnyOf {
+                    props: [ManaColor::Red, ManaColor::White]
+                        .map(|color| FilterProp::HasColor { color })
+                        .to_vec(),
+                },
+            ]),
+    )
 }
 
 fn equip_target_filter_with_controller(filter: TargetFilter) -> Option<TargetFilter> {

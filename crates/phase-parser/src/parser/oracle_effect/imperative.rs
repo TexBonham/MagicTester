@@ -16084,6 +16084,7 @@ pub(super) fn parse_counter_ast(
             source_rider: None,
             unless_pay,
             all: mass_consumed,
+            slot: counter_target_slot(rest),
         });
     }
 
@@ -16123,7 +16124,19 @@ pub(super) fn parse_counter_ast(
         source_rider: None,
         unless_pay,
         all: mass_consumed,
+        slot: counter_target_slot(rest),
     })
+}
+
+/// CR 115.6: whether the text after "counter " lets the controller choose no
+/// target ("up to one target spell", Repulsive Mutation).
+pub(super) fn counter_target_slot(rest: &str) -> CounterTargetSlot {
+    match super::strip_optional_target_prefix(rest) {
+        (_, Some(spec)) if spec == MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 }) => {
+            CounterTargetSlot::Optional
+        }
+        _ => CounterTargetSlot::Required,
+    }
 }
 
 /// Shared word-boundary guard for the `pay` residue tokens: the token just
@@ -20882,11 +20895,14 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
         // modifier-free `Effect::Counter`; runtime resolution flows through
         // the unified `ResolvedAbility.unless_pay` pipeline rather than a
         // counter-specific bespoke branch.
+        // CR 115.6: likewise an "up to one target" slot, which the bare effect
+        // can't state either.
         ImperativeFamilyAst::ZoneCounter(ZoneCounterImperativeAst::Counter {
             target,
             source_rider,
-            unless_pay: Some(unless_pay),
+            unless_pay,
             all,
+            slot,
         }) => {
             let effect = if all {
                 // CR 701.6 + CR 405.1: Mass counter drops both source_rider
@@ -20906,7 +20922,8 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             let mut clause = parsed_clause(effect);
             // For mass counter, unless_pay is meaningless — drop it.
             if !all {
-                clause.unless_pay = Some(unless_pay);
+                clause.unless_pay = unless_pay;
+                clause.optional_targeting = slot == CounterTargetSlot::Optional;
             }
             clause
         }
@@ -22783,6 +22800,8 @@ pub(super) fn lower_zone_counter_ast(ast: ZoneCounterImperativeAst) -> Effect {
             // directly without going through `lower_imperative_family_ast`.
             unless_pay: _,
             all,
+            // Consumed with `unless_pay` above.
+            slot: _,
         } => {
             if all {
                 // CR 701.6 + CR 405.1: Mass counter. Drops `source_rider` —

@@ -1161,6 +1161,8 @@ fn active_player_transient_effects(
 /// One static ability a player holds through a live transient effect.
 pub(crate) struct PlayerHeldGrant<'a> {
     pub(crate) effect: &'a TransientContinuousEffect,
+    /// The player who holds it, usually the effect's controller.
+    pub(crate) holder: PlayerId,
     /// Index of the grant in `effect.modifications`.
     pub(crate) ordinal: usize,
     pub(crate) definition: &'a StaticDefinition,
@@ -1183,8 +1185,12 @@ pub(crate) fn player_held_grants(
                 let ContinuousModification::GrantStaticAbility { definition } = modification else {
                     return None;
                 };
+                let TargetFilter::SpecificPlayer { id: holder } = effect.affected else {
+                    return None;
+                };
                 Some(PlayerHeldGrant {
                     effect,
+                    holder,
                     ordinal,
                     definition,
                 })
@@ -2555,6 +2561,8 @@ fn player_protection_from_source(
                 | ProtectionTarget::Filter(_)
                 | ProtectionTarget::FromPlayer(_)
                 | ProtectionTarget::RingBearers
+                | ProtectionTarget::Spells(_)
+                | ProtectionTarget::PermanentsCastThisTurn
                 | ProtectionTarget::EachColor(_) => protection_quality_matches(
                     state,
                     target,
@@ -2838,7 +2846,9 @@ fn all_matching_player_protections(
                 | ProtectionTarget::Multicolored
                 | ProtectionTarget::Quality(_)
                 | ProtectionTarget::CardType(_)
-                | ProtectionTarget::Filter(_) => None,
+                | ProtectionTarget::Filter(_)
+                | ProtectionTarget::Spells(_)
+                | ProtectionTarget::PermanentsCastThisTurn => None,
                 // CR 702.16i: no card grants a color-set protection to a player;
                 // inert like the arms above (no quality to resolve). Object-level
                 // sets expand through `keywords::resolve_granted_protection`.

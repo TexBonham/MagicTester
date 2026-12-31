@@ -15922,6 +15922,10 @@ fn protection_quality_label_tail(quality: MatchedProtectionQuality) -> String {
             )
         }
         MatchedProtectionQuality::RingBearers => "protection from Ring-bearers".to_string(),
+        MatchedProtectionQuality::Spells(_) => "protection from spells".to_string(),
+        MatchedProtectionQuality::PermanentsCastThisTurn => {
+            "protection from permanents that were cast this turn".to_string()
+        }
     }
 }
 

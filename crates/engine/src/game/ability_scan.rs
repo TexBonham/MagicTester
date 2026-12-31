@@ -3461,6 +3461,9 @@ fn scan_cast_permission_constraint(
             comparator: _,
             value,
         } => scan_quantity_expr(value, mode),
+        CastPermissionConstraint::Spell { filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
     }
 }
 
@@ -9108,6 +9111,10 @@ fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_>
         | ProtectionTarget::ChosenPlayer
         | ProtectionTarget::Everything
         | ProtectionTarget::RingBearers
+        // The grader (`TypedFilter::protection_source_read`) admits only what is
+        // read from the spell itself.
+        | ProtectionTarget::Spells(_)
+        | ProtectionTarget::PermanentsCastThisTurn
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
             | ProtectionColorSet::AmongPermanentsYouControl,
@@ -10498,6 +10505,7 @@ fn scan_casting_restriction(restriction: &CastingRestriction, mode: ScanMode) ->
                 scan_parsed_condition(condition, mode)
             })
         }
+        CastingRestriction::MaximumX { maximum } => scan_quantity_expr(maximum, mode),
         // Timing windows, mana-color allowances, zone pools and the announced-X
         // floor are leaf selectors.
         CastingRestriction::AsSorcery
@@ -10970,6 +10978,10 @@ fn scan_mana_spend_restriction(restriction: &crate::types::ability::ManaSpendRes
         ManaSpendRestriction::SpellOnly
         | ManaSpendRestriction::SpellType(_)
         | ManaSpendRestriction::ChosenCreatureType
+        | ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation {
+            card_type: _,
+            ability: _,
+        }
         | ManaSpendRestriction::SpellTypeOrAbilityActivation {
             spell_type: _,
             ability: _,

@@ -1254,6 +1254,15 @@ fn parse_greatest_among_prefix(
     .parse(input)
 }
 
+/// A quantity that takes up the rest of the text, in any of the forms the grammar knows.
+pub(crate) fn parse_whole_quantity(input: &str) -> OracleResult<'_, QuantityExpr> {
+    alt((
+        all_consuming(nom_quantity::parse_quantity),
+        map_opt(rest, parse_cda_quantity),
+    ))
+    .parse(input)
+}
+
 pub(crate) fn parse_toughness_cap(input: &str) -> OracleResult<'_, QuantityExpr> {
     let (input, (function, property)) =
         nom::combinator::verify(parse_greatest_among_prefix, |&(_, property)| {

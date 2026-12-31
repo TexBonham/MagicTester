@@ -277,7 +277,12 @@ fn discover_decline_keeps_the_card_unnamed() {
     for index in 0..4 {
         scenario.add_card_to_library_top(P0, &format!("Probe Deck {index}"));
     }
-    let found = scenario.add_card_to_library_top(P0, "Probe Discovered");
+    // Only a cheap instant is offered, and can be declined.
+    let found = scenario
+        .add_spell_to_library_top(P0, "Probe Discovered", true)
+        .from_oracle_text("Draw a card.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Probe Discover", false, DISCOVER)
         .id();

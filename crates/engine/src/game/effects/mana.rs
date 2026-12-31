@@ -731,6 +731,17 @@ fn chosen_mana_types_for_prompt(
     }
 }
 
+fn chosen_creature_type(
+    state: &GameState,
+    source_id: crate::types::identifiers::ObjectId,
+) -> Option<String> {
+    state
+        .objects
+        .get(&source_id)
+        .and_then(|source| source.chosen_creature_type())
+        .map(str::to_string)
+}
+
 /// Resolve parse-time restriction templates into concrete `ManaRestriction` values.
 /// CR 106.6: Some spells or abilities that produce mana restrict how that mana can be spent.
 pub(crate) fn resolve_restrictions(
@@ -745,15 +756,26 @@ pub(crate) fn resolve_restrictions(
             ManaSpendRestriction::SpellType(t) => {
                 Some(ManaRestriction::OnlyForSpellType(t.clone()))
             }
-            // Preserve the historical behavior of this older template: it is
-            // omitted when the source has no creature-type choice. The newer
-            // `SpellOfSourceChosenColor` below deliberately differs; its
-            // missing choice must make the produced mana unspendable.
-            ManaSpendRestriction::ChosenCreatureType => state
-                .objects
-                .get(&source_id)
-                .and_then(|obj| obj.chosen_creature_type())
-                .map(|ct| ManaRestriction::OnlyForCreatureType(ct.to_string())),
+            // CR 106.6: a creature type that was never chosen leaves the mana with
+            // nothing to pay for, not with everything (ruling on Secluded Courtyard).
+            ManaSpendRestriction::ChosenCreatureType => {
+                Some(chosen_creature_type(state, source_id).map_or(
+                    ManaRestriction::Impossible,
+                    ManaRestriction::OnlyForCreatureType,
+                ))
+            }
+            ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation { card_type, ability } => {
+                Some(chosen_creature_type(state, source_id).map_or(
+                    ManaRestriction::Impossible,
+                    |chosen| ManaRestriction::OnlyForTypeSpellsOrAbilities {
+                        spell_type: match card_type {
+                            Some(card_type) => format!("{chosen} {card_type}"),
+                            None => chosen,
+                        },
+                        ability: *ability,
+                    },
+                ))
+            }
             // CR 105.2 + CR 106.6: The spell's color must equal the mana
             // source's live chosen color. A missing source/choice is not an
             // omitted restriction; it makes this produced mana unspendable.
@@ -845,9 +867,8 @@ pub(crate) fn resolve_restrictions(
                     crate::types::mana::SpecialAction::TurnFaceUp,
                 ))
             }
-            // CR 106.6: Disjunction — recursively lower each branch. The
-            // chosen-color branch preserves its fail-closed `Impossible`; the
-            // legacy chosen-creature-type branch retains its historical drop.
+            // CR 106.6: Disjunction — recursively lower each branch. A branch
+            // whose source has made no choice stays as `Impossible`.
             ManaSpendRestriction::Any(subs) => {
                 let inner = resolve_restrictions(subs, state, source_id);
                 (!inner.is_empty()).then_some(ManaRestriction::OnlyForAny(inner))
@@ -3065,7 +3086,7 @@ mod tests {
     }
 
     #[test]
-    fn restriction_chosen_creature_type_drops_when_no_choice() {
+    fn restriction_chosen_creature_type_without_a_choice_pays_for_nothing() {
         let mut state = GameState::new_two_player(42);
         let mut events = Vec::new();
 
@@ -3087,9 +3108,10 @@ mod tests {
 
         resolve(&mut state, &ability, &mut events).unwrap();
 
-        // No source object → restriction can't resolve → mana is unrestricted
+        // Ruling on Secluded Courtyard: without a chosen type the mana can't be
+        // spent on anything.
         let unit = &state.players[0].mana_pool.unit_at(0).unwrap();
-        assert!(unit.restrictions.is_empty());
+        assert_eq!(unit.restrictions, vec![ManaRestriction::Impossible]);
     }
 
     #[test]

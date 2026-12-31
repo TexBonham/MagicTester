@@ -111,7 +111,7 @@ use super::oracle_nom::target as nom_target;
 use super::oracle_nom::target::{controller_phrase_among, ControllerPhrase, ControllerSubject};
 use super::oracle_quantity::{
     parse_for_each_clause, parse_for_each_clause_expr_with_context,
-    parse_for_each_object_filter_clause_with_context,
+    parse_for_each_object_filter_clause_with_context, parse_whole_quantity,
 };
 use super::oracle_target::{
     exiled_caused_tracked_set, exiled_caused_tracked_set_matching, history_clause_subject,
@@ -127,8 +127,8 @@ use super::oracle_target::{
 };
 use super::oracle_util::{
     contains_possessive, first_sentence, has_unconsumed_conditional, parse_count_expr,
-    parse_count_slot, parse_equal_to_count, parse_mana_symbols, parse_number, split_around,
-    starts_with_possessive, strip_after, CountSlot, TextPair,
+    parse_count_multiplier, parse_count_slot, parse_equal_to_count, parse_mana_symbols,
+    parse_number, split_around, starts_with_possessive, strip_after, CountSlot, TextPair,
 };
 use crate::parser::oracle_effect::subject::parse_subject_application;
 use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
@@ -169,6 +169,7 @@ use crate::types::ability::{
     UnlessPayModifier, UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry,
     ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
+use crate::types::ability::{Parity, ParitySource};
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
 // is the busiest merge point in this file, and a one-name addition inside it
@@ -8145,55 +8146,104 @@ fn try_parse_cast_only_from_zones_restriction(tp: TextPair<'_>) -> Option<Parsed
     })
 }
 
-/// CR 601.2f + CR 611.2c: A one-shot effect that creates a turn-duration spell
-/// cost-modification continuous effect — "Spells you cast this turn that are
+/// Whose spells a temporary cost change covers. The printed static's own sentence
+/// knows "you cast" and "your opponents cast" only, so a player named by a pronoun
+/// holds the static, whose "you" is that player (CR 109.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemporaryCostCaster {
+    /// "you cast" / "your opponents cast": the static of the controller.
+    Held(&'static str),
+    /// "they cast" / "that player casts": the static of the player so named.
+    HeldBy(&'static str),
+}
+
+/// "spells <caster> [this turn]", with whether the turn is stated here.
+fn parse_temporary_cost_caster(input: &str) -> OracleResult<'_, (TemporaryCostCaster, bool)> {
+    let (input, _) = tag("spells ").parse(input)?;
+    let (input, caster) = alt((
+        value(TemporaryCostCaster::Held("you cast"), tag("you cast")),
+        value(
+            TemporaryCostCaster::Held("your opponents cast"),
+            tag("your opponents cast"),
+        ),
+        value(TemporaryCostCaster::HeldBy("they"), tag("they cast")),
+        value(
+            TemporaryCostCaster::HeldBy("that player"),
+            tag("that player casts"),
+        ),
+    ))
+    .parse(input)?;
+    let (input, this_turn) = opt(tag(" this turn")).parse(input)?;
+    let (input, _) = peek(tag(" ")).parse(input)?;
+    Ok((input, (caster, this_turn.is_some())))
+}
+
+/// CR 601.2f + CR 611.2c: A one-shot effect that creates a continuous effect
+/// changing the cost of spells for a while: "Spells you cast this turn that are
 /// [colors] cost {X} less to cast, where X is the amount of life you [lost|
 /// gained] this turn." (Rowan, Scion of War; Will, Scion of Peace, activated as
 /// `{T}: ...`), "Artifact spells you cast this turn cost {1} less to cast."
-/// (Armor Wars). This is distinct from a *printed* cost-modification static
-/// (which is always on) because the subject's "this turn" duration marker makes
-/// it a continuous effect created by resolution (CR 611.2a) — it must expire at
-/// end of turn.
+/// (Armor Wars), "Noncreature spells your opponents cast cost {2} more to cast
+/// until your next turn." (Elspeth Conquers Death), "spells they cast this turn
+/// cost {2} more to cast" (Academy Loremaster). This is distinct from a *printed*
+/// cost-modification static (which is always on) because a stated duration makes
+/// it a continuous effect created by resolution (CR 611.2a), which must expire.
 ///
 /// The static-line authority (`parse_static_line`) already lowers the entire
 /// `ModifyCost` payload (spell-quality `spell_filter`, dynamic-X
 /// `LifeLost`/`LifeGained` `dynamic_count`); we delegate to it
 /// rather than re-implementing cost-modifier parsing. The resulting static is
-/// held by the player for the turn ([`player_held_static_grant`]) and read by the
+/// held by the player ([`player_held_static_grant`]) and read by the
 /// player-wide half of `collect_battlefield_cost_modifiers`.
-fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
-    // CR 611.2a: "this turn" is the duration of the effect, not part of the
-    // subject. Without it the line is the printed static's own sentence, which
-    // is the only form the static reader knows.
-    let (kind, rest) = super::oracle_nom::bridge::split_once_on_lower(
-        tp.original,
-        tp.lower,
-        "spells you cast this turn",
-    )?;
-    if !scan_contains_phrase(tp.lower, "less to cast")
-        && !scan_contains_phrase(tp.lower, "more to cast")
-    {
+fn try_parse_temporary_spell_cost_modification(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (kind, (caster, this_turn), rest) =
+        nom_primitives::scan_preceded(tp.lower, parse_temporary_cost_caster)?;
+    // CR 611.2a: a duration is part of the effect, not of the subject. Without one
+    // the line is the printed static's own sentence, which is no effect.
+    let duration = if this_turn {
+        Duration::UntilEndOfTurn
+    } else {
+        ctx.stated_clause_duration.clone()?
+    };
+    if !scan_contains_phrase(rest, "less to cast") && !scan_contains_phrase(rest, "more to cast") {
         return None;
     }
+    let (holder, caster) = match caster {
+        TemporaryCostCaster::Held(caster) => (TargetFilter::Controller, caster),
+        TemporaryCostCaster::HeldBy(pronoun) => {
+            let holder = parse_subject_application(pronoun, ctx)?.affected;
+            if !matches!(
+                holder,
+                TargetFilter::ScopedPlayer | TargetFilter::ParentTargetController
+            ) {
+                return None;
+            }
+            (holder, "you cast")
+        }
+    };
 
+    let kind = &tp.original[..kind.len()];
+    let rest = &tp.original[tp.original.len() - rest.len()..];
     let mut static_def =
-        super::oracle_static::parse_static_line(&format!("{kind}spells you cast{rest}"))?;
+        super::oracle_static::parse_static_line(&format!("{kind}spells {caster}{rest}"))?;
     let StaticMode::ModifyCost { spell_filter, .. } = &static_def.mode else {
         return None;
     };
     // CR 601.2f: fail closed. A quality the static authority could not read must
     // surface as unimplemented, never as a change to every spell.
-    let has_quality =
-        !kind.trim().is_empty() || tag::<_, _, OracleError<'_>>(" that ").parse(rest).is_ok();
+    let has_quality = !kind.trim().is_empty()
+        || tag_no_case::<_, _, OracleError<'_>>(" cost ")
+            .parse(rest)
+            .is_err();
     if has_quality && spell_filter.is_none() {
         return None;
     }
     static_def.description = Some(tp.original.to_string());
 
-    Some(player_held_static_grant(
-        static_def,
-        Some(Duration::UntilEndOfTurn),
-    ))
+    Some(static_grant_held_by(holder, static_def, Some(duration)))
 }
 
 /// A static ability that a resolving spell or ability gives to the player who
@@ -8210,6 +8260,16 @@ pub(super) fn player_held_static_grant(
     definition: StaticDefinition,
     duration: Option<Duration>,
 ) -> ParsedEffectClause {
+    static_grant_held_by(TargetFilter::Controller, definition, duration)
+}
+
+/// [`player_held_static_grant`] to the one player that `holder` names. "You" in the
+/// granted static is the holder where the static says whose spells it covers.
+fn static_grant_held_by(
+    holder: TargetFilter,
+    definition: StaticDefinition,
+    duration: Option<Duration>,
+) -> ParsedEffectClause {
     ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -8219,7 +8279,7 @@ pub(super) fn player_held_static_grant(
         linked_exile_return: None,
         effect: Effect::GenericEffect {
             static_abilities: vec![StaticDefinition::continuous()
-                .affected(TargetFilter::Controller)
+                .affected(holder)
                 .modifications(vec![ContinuousModification::GrantStaticAbility {
                     definition: Box::new(definition.resolution_installed()),
                 }])],
@@ -15432,10 +15492,10 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 601.2f + CR 611.2c: "Spells you cast this turn that are [colors] cost
     // {X} less to cast, where X is the amount of life you [lost|gained] this
-    // turn" — turn-duration spell cost-modification continuous effect
-    // (Rowan/Will, Scion of …). Tried after the "next spell" handlers since
+    // turn" — spell cost change with a duration (Rowan/Will, Scion of …; Elspeth
+    // Conquers Death). Tried after the "next spell" handlers since
     // those are the more specific one-spell forms.
-    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp) {
+    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp, ctx) {
         return clause;
     }
 
@@ -21327,6 +21387,7 @@ fn try_parse_turn_window_play_grant(
         PlayFromExileProvenance::Impulse,
         tracked_set_filter(),
         None,
+        None,
         Some(PlayWindow {
             condition,
             source_incarnation: None,
@@ -21359,6 +21420,18 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
     if let Some(clause) = try_parse_play_the_exiled_card_grant(tp) {
         return Some(clause);
     }
+
+    // CR 601.2a: "you may cast it if it's a creature spell" is a permission to cast it with
+    // a condition on each cast. The permission is read without its tail.
+    let whole_clause = tp.original;
+    let condition = proposed_spell_condition(tp.lower);
+    let tp = match split_proposed_spell_condition(tp.lower) {
+        Some((head, _)) => {
+            let head = head.trim_end().len();
+            TextPair::new(&tp.original[..head], &tp.lower[..head])
+        }
+        None => tp,
+    };
 
     // Parse the duration as part of this permission clause before classifying
     // the remaining grammar. Keeping the extracted typed duration lets
@@ -21398,6 +21471,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
                     duration,
                     PlayFromExileProvenance::GraveyardAdventure,
                     TargetFilter::SelfRef,
+                    None,
                     None,
                     None,
                 ));
@@ -21600,6 +21674,12 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             .unwrap_or(Duration::UntilEndOfTurn)
     };
     let has_source_invalidation = invalidation.is_some();
+    let Ok(card_filter) = condition.into_card_filter() else {
+        return Some(parsed_clause(Effect::unimplemented(
+            "proposed_spell_condition",
+            whole_clause,
+        )));
+    };
 
     let clause = object_play_permission_clause(
         mode,
@@ -21611,6 +21691,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             Some(_) => TargetFilter::SelfRef,
             None => tracked_set_filter(),
         },
+        card_filter,
         invalidation,
         None,
     );
@@ -21695,6 +21776,7 @@ fn object_play_permission_clause(
     duration: Duration,
     provenance: PlayFromExileProvenance,
     target: TargetFilter,
+    card_filter: Option<TargetFilter>,
     invalidation: Option<PlayPermissionInvalidation>,
     play_window: Option<PlayWindow>,
 ) -> ParsedEffectClause {
@@ -21712,7 +21794,7 @@ fn object_play_permission_clause(
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
-            card_filter: None,
+            card_filter,
             single_use_group: None,
             single_use: false,
             cast_cost_modifier: None,
@@ -27205,6 +27287,7 @@ fn try_parse_verb_and_target<'a>(
                 source_rider: None,
                 unless_pay,
                 all: true,
+                slot: imperative::counter_target_slot(rest_lower),
             })),
             rem,
         ));
@@ -27243,6 +27326,7 @@ fn try_parse_verb_and_target<'a>(
                 source_rider: None,
                 unless_pay,
                 all: false,
+                slot: imperative::counter_target_slot(rest_lower),
             })),
             rem,
         ));
@@ -44727,6 +44811,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             .ok()
         });
     if let Some((after_anaphor, (matched_anaphor, producer))) = anaphor_match {
+        // CR 601.2e: a condition on the spell that isn't understood gives no permission.
+        let constraint = match proposed_spell_condition(rest) {
+            ProposedSpellCondition::Absent => constraint,
+            ProposedSpellCondition::Read(condition) => Some(condition),
+            ProposedSpellCondition::Unread => {
+                return Some(Effect::unimplemented("proposed_spell_condition", lower));
+            }
+        };
         let linked_one_of_target = if matches!(matched_anaphor, CastAnaphor::OneOfLinked) {
             match ctx.plural_object_pronoun_ref.as_ref() {
                 Some(TargetFilter::ExiledBySource) => Some(TargetFilter::ExiledBySource),
@@ -45814,6 +45906,176 @@ fn cast_target_is_chosen_graveyard_card(rest: &str, target: &TargetFilter) -> bo
     }
     let names_a_target = strip_cast_target_prefix(rest).len() != rest.len();
     names_a_target && every_leaf_in_a_graveyard(target)
+}
+
+/// CR 601.2e: What stands behind "you may cast it" as a condition on that spell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProposedSpellCondition {
+    /// The clause has no "if".
+    Absent,
+    Read(CastPermissionConstraint),
+    /// There is an "if" that this grammar doesn't know. The permission must not be
+    /// given without it.
+    Unread,
+}
+
+impl ProposedSpellCondition {
+    /// CR 601.2a: The condition as a quality of the exiled card, for a permission that
+    /// lasts and is asked again for each cast. A bound that has to be read while the
+    /// ability resolves has no such form, and counts as not understood.
+    fn into_card_filter(self) -> Result<Option<TargetFilter>, ()> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Read(CastPermissionConstraint::Spell { filter }) => Ok(Some(filter)),
+            Self::Read(CastPermissionConstraint::ManaValue {
+                comparator,
+                value: value @ QuantityExpr::Fixed { .. },
+            }) => Ok(Some(TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::Cmc { comparator, value }]),
+            ))),
+            Self::Read(CastPermissionConstraint::ManaValue { .. }) | Self::Unread => Err(()),
+        }
+    }
+}
+
+fn proposed_spell_condition(clause: &str) -> ProposedSpellCondition {
+    let Some((_, tail)) = split_proposed_spell_condition(clause) else {
+        return ProposedSpellCondition::Absent;
+    };
+    parse_proposed_spell_condition(tail)
+        .map(|(_, constraint)| constraint)
+        .ok()
+        .or_else(|| parse_cast_permission_constraint(clause))
+        .map_or(ProposedSpellCondition::Unread, ProposedSpellCondition::Read)
+}
+
+/// The clause before its "if", and the rest from the "if" on.
+fn split_proposed_spell_condition(clause: &str) -> Option<(&str, &str)> {
+    nom_primitives::scan_split_at_phrase(clause, |input| {
+        tag::<_, _, OracleError<'_>>("if ").parse(input)
+    })
+}
+
+/// "if it's an instant or sorcery spell", "if its mana value is odd", "if the two spells
+/// have the same mana value", to the end of the clause.
+fn parse_proposed_spell_condition(input: &str) -> OracleResult<'_, CastPermissionConstraint> {
+    let (body, _) = tag("if ").parse(input)?;
+    let body = body.trim_end().trim_end_matches('.');
+    all_consuming(alt((
+        preceded(
+            (
+                alt((tag("its"), tag("that spell's"), tag("the spell's"))),
+                tag(" mana value is "),
+            ),
+            alt((
+                map(parse_parity_word, |parity| {
+                    CastPermissionConstraint::Spell {
+                        filter: TargetFilter::Typed(TypedFilter::card().properties(vec![
+                            FilterProp::ManaValueParity {
+                                parity: ParitySource::Fixed(parity),
+                            },
+                        ])),
+                    }
+                }),
+                parse_proposed_spell_mana_value_bound,
+            )),
+        ),
+        value(
+            triggering_spell_mana_value_bound(Comparator::EQ),
+            tag("the two spells have the same mana value"),
+        ),
+        preceded(
+            alt((tag("it's "), tag("that spell is "))),
+            alt((
+                value(
+                    triggering_spell_mana_value_bound(Comparator::LT),
+                    tag("a spell with lesser mana value"),
+                ),
+                preceded(
+                    tag("a spell with mana value "),
+                    parse_proposed_spell_mana_value_bound,
+                ),
+                parse_proposed_spell_quality,
+            )),
+        ),
+    )))
+    .parse(body)
+}
+
+fn parse_parity_word(input: &str) -> OracleResult<'_, Parity> {
+    alt((
+        value(Parity::Odd, tag("odd")),
+        value(Parity::Even, tag("even")),
+    ))
+    .parse(input)
+}
+
+/// CR 202.3: The spell to be cast is compared with the one that set off the ability.
+fn triggering_spell_mana_value_bound(comparator: Comparator) -> CastPermissionConstraint {
+    CastPermissionConstraint::ManaValue {
+        comparator,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            },
+        },
+    }
+}
+
+/// CR 202.3: "less than <quantity>", "equal to or less than <quantity>", "4 or less".
+fn parse_proposed_spell_mana_value_bound(
+    input: &str,
+) -> OracleResult<'_, CastPermissionConstraint> {
+    map(
+        alt((
+            pair(
+                alt((
+                    value(
+                        Comparator::LE,
+                        alt((tag("less than or equal to "), tag("equal to or less than "))),
+                    ),
+                    value(
+                        Comparator::GE,
+                        alt((
+                            tag("greater than or equal to "),
+                            tag("equal to or greater than "),
+                        )),
+                    ),
+                    value(Comparator::LT, tag("less than ")),
+                    value(Comparator::GT, tag("greater than ")),
+                    value(Comparator::EQ, tag("equal to ")),
+                )),
+                parse_whole_quantity,
+            ),
+            map(
+                pair(
+                    nom_quantity::parse_quantity_expr_number,
+                    alt((
+                        value(Comparator::LE, tag(" or less")),
+                        value(Comparator::GE, tag(" or greater")),
+                        value(Comparator::EQ, eof),
+                    )),
+                ),
+                |(quantity, comparator)| (comparator, quantity),
+            ),
+        )),
+        |(comparator, value)| CastPermissionConstraint::ManaValue { comparator, value },
+    )
+    .parse(input)
+}
+
+/// "an instant or sorcery spell", "a creature spell", "an instant spell with mana value 2 or
+/// less": a quality that the spell has to have.
+fn parse_proposed_spell_quality(input: &str) -> OracleResult<'_, CastPermissionConstraint> {
+    let (quality, _) = alt((tag("an "), tag("a "))).parse(input)?;
+    let (filter, rest) = parse_type_phrase_folding(quality);
+    let says_something = !matches!(filter, TargetFilter::Any)
+        && filter != TargetFilter::Typed(TypedFilter::card())
+        && filter != TargetFilter::Typed(TypedFilter::default());
+    if !says_something {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, CastPermissionConstraint::Spell { filter }))
 }
 
 fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstraint> {
@@ -52511,28 +52773,48 @@ fn choose_on_activation_as_any_one_color(effect: &mut Effect) {
 /// head onto the carrying clause's OWN node, which removes the decorated-head
 /// case rather than patching around it.
 fn wrap_in_color_choice(def: &mut AbilityDefinition) {
-    let displaced_effect = std::mem::replace(
-        &mut def.effect,
-        Box::new(Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
-            choice_type: ChoiceType::color(),
-            // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
-            // carries exact source authority into `WaitingFor::NamedChoice`;
-            // answering it then routes through `bind_named_choice`, which writes
-            // `ChosenAttribute::Color` onto the granting source and re-runs
-            // layers. A grant latches this resolution's answer
-            // (`choose::resolution_chosen_color`) and does not depend on
-            // persistence. An object filter's `FilterProp::IsChosenColor` does:
-            // it is a fail-closed read of the source's `ChosenAttribute::Color`,
-            // so without `persist: true` it matches nothing.
-            persist: true,
-            selection: crate::types::ability::TargetSelectionMode::Chosen,
-        }),
-    );
+    wrap_in_quality_choice(def, ChoiceType::color(), &ControllerRef::You);
+}
+
+/// [`wrap_in_color_choice`] for any quality and chooser. Where the controller of the
+/// target chooses, the target comes first, so that the choice can read it (CR 608.2c).
+fn wrap_in_quality_choice(
+    def: &mut AbilityDefinition,
+    choice_type: ChoiceType,
+    chooser: &ControllerRef,
+) {
+    let choose = Effect::Choose {
+        chooser: chooser.clone(),
+        choice_type,
+        // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
+        // carries exact source authority into `WaitingFor::NamedChoice`;
+        // answering it then routes through `bind_named_choice`, which writes
+        // `ChosenAttribute::Color` onto the granting source and re-runs
+        // layers. A grant latches this resolution's answer
+        // (`choose::resolution_chosen_color`) and does not depend on
+        // persistence. An object filter's `FilterProp::IsChosenColor` does:
+        // it is a fail-closed read of the source's `ChosenAttribute::Color`,
+        // so without `persist: true` it matches nothing.
+        persist: true,
+        selection: crate::types::ability::TargetSelectionMode::Chosen,
+    };
+    let mut displaced_effect = std::mem::replace(&mut def.effect, Box::new(choose));
+    let target = match (&mut *displaced_effect, chooser) {
+        (Effect::GenericEffect { target, .. }, ControllerRef::ParentTargetController) => {
+            target.take()
+        }
+        _ => None,
+    };
     let prior_sub = def.sub_ability.take();
     let mut displaced_ability = AbilityDefinition::new(AbilityKind::Spell, *displaced_effect);
     displaced_ability.sub_ability = prior_sub;
     def.sub_ability = Some(Box::new(displaced_ability));
+    if let Some(target) = target {
+        let choose = std::mem::replace(&mut def.effect, Box::new(Effect::TargetOnly { target }));
+        let mut chosen = AbilityDefinition::new(AbilityKind::Spell, *choose);
+        chosen.sub_ability = def.sub_ability.take();
+        def.sub_ability = Some(Box::new(chosen));
+    }
 }
 
 /// CR 608.2c: how the clause that PRINTED "of the color of your choice" sits
@@ -52801,9 +53083,10 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 
 /// CR 105.4 + CR 702.16 + CR 702.11d: supply the colour choice a
 /// `Protection`/`HexproofFrom(ChosenColor)` grant needs, so the grant has an
-/// answer to latch when it is applied (`choose::resolution_chosen_color`).
+/// answer to latch when it is applied (`choose::resolution_chosen_color`). The same
+/// goes for a chosen card type. `chooser` is who the clause says chooses.
 ///
-/// CR 607.2d: linkage is OBJECT-scoped, not chain-scoped. `parent_is_color_choice`
+/// CR 607.2d: linkage is OBJECT-scoped, not chain-scoped. `parent_is_choice`
 /// answers "a colour choice already stands in THIS chain"; `injected` answers the
 /// half this function cannot see — "a colour choice already stands on this
 /// OBJECT, made by a LINKED ability" (Floating Shield's as-enters choice, read
@@ -52827,8 +53110,9 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 /// independent grant on one object → 0 of 35,961 faces, reach-guard 110).
 fn inject_chosen_color_choice_grant(
     def: &mut AbilityDefinition,
-    parent_is_color_choice: bool,
+    parent_is_choice: bool,
     injected: InjectedColorChoice,
+    chooser: &ControllerRef,
 ) {
     // CR 607.2d: a linked ability elsewhere on this object already made the
     // choice this chain reads back. Withholding the injection is the whole fix —
@@ -52836,13 +53120,13 @@ fn inject_chosen_color_choice_grant(
     if matches!(injected, InjectedColorChoice::SuppressedByLinkedAbility) {
         return;
     }
-    if !parent_is_color_choice && effect_grants_chosen_color_keyword(&def.effect) {
-        wrap_in_color_choice(def);
+    if let Some(choice_type) = chosen_quality_of_grant(&def.effect).filter(|_| !parent_is_choice) {
+        wrap_in_quality_choice(def, choice_type, chooser);
         // The grant is now a leaf beneath the choice; recurse into it with the
         // parent flag set so it is not re-wrapped, while any prior downstream
         // chain it carries is still visited.
         if let Some(sub) = def.sub_ability.as_mut() {
-            inject_chosen_color_choice_grant(sub, true, injected);
+            inject_chosen_color_choice_grant(sub, true, injected, chooser);
         }
         return;
     }
@@ -52856,19 +53140,19 @@ fn inject_chosen_color_choice_grant(
     // not instead of — the sub_ability recursion below.
     if let Effect::ChooseOneOf { branches, .. } = &mut *def.effect {
         for branch in branches.iter_mut() {
-            inject_chosen_color_choice_grant(branch, false, injected);
+            inject_chosen_color_choice_grant(branch, false, injected, chooser);
         }
     }
 
-    let child_under_color_choice = matches!(
+    let child_under_choice = matches!(
         &*def.effect,
         Effect::Choose {
-            choice_type: ChoiceType::Color { .. },
+            choice_type: ChoiceType::Color { .. } | ChoiceType::CardType { .. },
             ..
         }
     );
     if let Some(sub) = def.sub_ability.as_mut() {
-        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected);
+        inject_chosen_color_choice_grant(sub, child_under_choice, injected, chooser);
     }
 }
 
@@ -52900,26 +53184,36 @@ pub(crate) fn ability_chain_grants_chosen_color_keyword(def: &AbilityDefinition)
 /// the chosen color via a continuous `AddKeyword` modification (CR 702.16 /
 /// CR 702.11d).
 fn effect_grants_chosen_color_keyword(effect: &Effect) -> bool {
+    matches!(
+        chosen_quality_of_grant(effect),
+        Some(ChoiceType::Color { .. })
+    )
+}
+
+/// The choice that a grant of protection or hexproof from a chosen quality reads:
+/// a color, or a card type (CR 702.16, Pippin, Guard of the Citadel).
+fn chosen_quality_of_grant(effect: &Effect) -> Option<ChoiceType> {
     use crate::types::keywords::{HexproofFilter, Keyword, ProtectionTarget};
     let Effect::GenericEffect {
         static_abilities, ..
     } = effect
     else {
-        return false;
+        return None;
     };
-    static_abilities.iter().any(|s| {
-        s.modifications.iter().any(|m| {
-            matches!(
-                m,
-                ContinuousModification::AddKeyword { keyword }
-                    if matches!(
-                        keyword,
-                        Keyword::Protection(ProtectionTarget::ChosenColor)
-                            | Keyword::HexproofFrom(HexproofFilter::ChosenColor)
-                    )
-            )
+    static_abilities
+        .iter()
+        .flat_map(|s| &s.modifications)
+        .find_map(|modification| match modification {
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::ChosenColor)
+                    | Keyword::HexproofFrom(HexproofFilter::ChosenColor),
+            } => Some(ChoiceType::color()),
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::ChosenCardType),
+            } => Some(ChoiceType::card_type()),
+            _ => None,
         })
-    })
 }
 
 fn parse_that_type_mana_count(text: &str) -> Option<QuantityExpr> {
@@ -66758,6 +67052,12 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
             });
         }
     }
+    if let Some(quantity) = parse_unless_mana_amount(cost_str) {
+        return Some(AbilityCost::ManaDynamic {
+            quantity,
+            printed: None,
+        });
+    }
     // Check for dynamic {X} with "where X is" clause
     if let Ok((after_cost, _)) = tag::<_, _, OracleError<'_>>("{x}").parse(cost_str) {
         if tag::<_, _, OracleError<'_>>("{")
@@ -66793,6 +67093,37 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
         return None;
     }
     parse_unless_mana_cost_tail(after_cost, &cost)
+}
+
+/// CR 118.12: an amount of generic mana that is stated in words: "mana equal to
+/// the greatest power among creatures you control" (Repulsive Mutation), "twice
+/// {X}" (Thassa's Intervention; CR 107.3a: the announced X).
+fn parse_unless_mana_amount(cost_str: &str) -> Option<QuantityExpr> {
+    let (_, amount) = all_consuming(terminated(
+        alt((
+            map(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("mana equal to "),
+                    nom_quantity::parse_quantity_ref,
+                ),
+                |qty| QuantityExpr::Ref { qty },
+            ),
+            map(terminated(parse_count_multiplier, tag("{x}")), |factor| {
+                QuantityExpr::Multiply {
+                    factor,
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    }),
+                }
+            }),
+        )),
+        opt(tag(".")),
+    ))
+    .parse(cost_str)
+    .ok()?;
+    Some(amount)
 }
 
 pub(crate) fn parse_unless_mana_cost_prefix(input: &str) -> Option<(ManaCost, &str)> {

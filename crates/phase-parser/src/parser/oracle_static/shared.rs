@@ -1684,6 +1684,10 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
             if fold_grant_cap_rider(segment, &mut defs) {
                 continue;
             }
+            if let Some(def) = spend_any_color_for_granted_abilities(segment, &defs) {
+                defs.push(def);
+                continue;
+            }
             // A non-static sentence (or one the static pipeline can't classify)
             // means this isn't a pure sibling-static line — defer the whole
             // line to the single-sentence fallback rather than emitting a

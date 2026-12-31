@@ -3533,8 +3533,10 @@ pub(crate) fn parse_static_line_inner(
     // - Inverse "anywhere other than" (Drannith Magistrate): "Your opponents
     //   can't cast spells from anywhere other than their hands." → prohibited =
     //   every cast-capable zone except the named allowed zone.
-    // The subject prefix rides the `who` scope axis via the shared building block.
-    if nom_primitives::scan_contains(tp.lower, "can't cast spells from") {
+    // The subject prefix rides the `who` scope axis via the shared building block, and a
+    // quality before "spells" (Soulless Jailer: "can't cast noncreature spells from
+    // graveyards or exile") narrows the spells that are meant.
+    if let Some(spells) = parse_spells_that_cant_be_cast_from(tp.lower) {
         let who = strip_casting_prohibition_subject(tp.lower)
             .map(|(scope, _)| scope)
             .unwrap_or(ProhibitionScope::AllPlayers);
@@ -3544,13 +3546,11 @@ pub(crate) fn parse_static_line_inner(
         let zones = parse_cast_from_anywhere_other_than_tp(&tp)
             .unwrap_or_else(|| parse_zone_names_from_tp(&tp));
         if !zones.is_empty() {
-            let affected = TargetFilter::Typed(TypedFilter {
-                properties: vec![FilterProp::InAnyZone { zones }],
-                ..TypedFilter::default()
-            });
+            let mut spells = spells;
+            spells.properties.push(FilterProp::InAnyZone { zones });
             return Some(
                 StaticDefinition::new(StaticMode::CantCastFrom { who })
-                    .affected(affected)
+                    .affected(TargetFilter::Typed(spells))
                     .description(text.to_string()),
             );
         }

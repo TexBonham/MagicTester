@@ -1211,8 +1211,14 @@ fn bind_transient_effect(
         // per-player iteration. `resolve_effect_player_ref` resolves it and, unlike
         // `effects::resolve_player_for_context_ref`, never falls back to the
         // controller, so an unbound scope names no one and installs nothing.
+        // `ParentTargetController` is "that player" after "target player draws two cards"
+        // (Will Kenrith).
         // CR 800.4a: a player who left the game is not bound.
-        Some(player_ref @ (TargetFilter::SpecificPlayer { .. } | TargetFilter::ScopedPlayer)) => {
+        Some(
+            player_ref @ (TargetFilter::SpecificPlayer { .. }
+            | TargetFilter::ScopedPlayer
+            | TargetFilter::ParentTargetController),
+        ) => {
             let bound =
                 crate::game::targeting::resolve_effect_player_ref(state, ability, player_ref)
                     .filter(|id| crate::game::players::is_alive(state, *id));
@@ -2108,6 +2114,25 @@ pub(crate) fn snapshot_transient_modifications(
                 },
                 // CR 609.3: neither this resolution nor the source's linked ability
                 // chose a colour; leave the payload for the live layer read.
+                None => modification.clone(),
+            },
+            ContinuousModification::AddKeyword {
+                keyword:
+                    crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::ChosenCardType,
+                    ),
+            } => match crate::game::effects::choose::resolution_chosen_card_type(
+                state,
+                ability.source_id,
+            )
+            .and_then(crate::types::card_type::CoreType::protection_quality_str)
+            {
+                Some(quality) => ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::CardType(quality.to_string()),
+                    ),
+                },
+                // CR 609.3: as in the color arm above.
                 None => modification.clone(),
             },
             ContinuousModification::AddKeyword {

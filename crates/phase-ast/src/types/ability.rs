@@ -4732,6 +4732,17 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only to cast a creature spell of the chosen type."
     /// Resolved at runtime from the source's `chosen_creature_type()`.
     ChosenCreatureType,
+    /// CR 106.6: "Spend this mana only to cast a [creature] spell of the chosen
+    /// type or activate an ability of a [creature] source of the chosen type"
+    /// (Secluded Courtyard; Eclipsed Realms without "creature"). The chosen-type
+    /// counterpart of [`Self::SpellTypeOrAbilityActivation`]: `card_type` is the
+    /// printed card type that the spell and the source must have beside the
+    /// creature type, resolved at runtime from the source's `chosen_creature_type()`.
+    ChosenTypeSpellOrAbilityActivation {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<CoreType>,
+        ability: AbilityActivationScope,
+    },
     /// CR 106.6: Allows spells of `spell_type` and non-spell payments described
     /// by `ability`. `AnyNonSpellPayment` represents a prohibition affecting casts only.
     SpellTypeOrAbilityActivation {
@@ -4885,6 +4896,7 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellOnly
             | ManaSpendRestriction::SpellType(_)
             | ManaSpendRestriction::ChosenCreatureType
+            | ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation { .. }
             | ManaSpendRestriction::SpellTypeOrAbilityActivation { .. }
             | ManaSpendRestriction::ActivateOnly
             | ManaSpendRestriction::ActivateTagged(_)
@@ -6461,6 +6473,10 @@ pub enum CastPermissionConstraint {
         comparator: Comparator,
         value: QuantityExpr,
     },
+    /// CR 601.2e: The spell itself must match `filter` ("if it's an instant or sorcery
+    /// spell", "if its mana value is odd"). It is the spell that is asked, not the
+    /// card: of a card with two faces, the one that would be cast.
+    Spell { filter: TargetFilter },
 }
 
 /// CR 712.8b-c / CR 709.3-3a: a modal double-faced card or split card elects
@@ -42017,7 +42033,8 @@ pub enum ActivationManaPaymentRestriction {
 
 /// Structured spell-casting restrictions parsed from Oracle text.
 /// These describe when — and, for `CantSpendMana`, how; for `OnlyFromZones`,
-/// from where — a spell may be cast; `MinimumX` bounds which X may be announced.
+/// from where — a spell may be cast; `MinimumX` and `MaximumX` bound which X may
+/// be announced.
 /// Runtime enforcement can be added independently of parsing/export support.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -42068,6 +42085,13 @@ pub enum CastingRestriction {
     /// the announcement, never the timing or origin.
     MinimumX {
         value: u32,
+    },
+    /// CR 601.2b + CR 107.3a: "X can't be greater than <quantity>." (Open the Way,
+    /// Winter's Chill): the highest value the caster may announce for the spell's X.
+    /// The counterpart of `MinimumX`. The quantity is read as the caster announces X
+    /// and never again (`casting::announced_x_ceiling`).
+    MaximumX {
+        maximum: QuantityExpr,
     },
     /// CR 601.3 + CR 113.6f: "You may cast this card from your graveyard, but
     /// not from anywhere else." (Haakon, Stromgald Scourge) — restricts WHERE

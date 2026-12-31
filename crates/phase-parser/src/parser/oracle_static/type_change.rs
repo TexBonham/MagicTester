@@ -1374,13 +1374,21 @@ pub(crate) fn parse_enchanted_is_type(
             }
         }
 
-        // CR 113.10 + CR 613.1f: "N/N ... creature with ..." grants the whole
+        // CR 113.10 + CR 613.1f: "N/N ... creature with ..." and "... with <keywords>
+        // and it loses all other card types" (Swift Reconfiguration) grant the whole
         // keyword list to the enchanted permanent. Decline an incomplete list.
         let mut inline_grants = Vec::new();
-        if inline_pt.is_some() && granted_core_types.contains(&CoreType::Creature) {
-            if let Ok((tail, _)) = tag::<_, _, VE>("with ").parse(extra) {
+        if let Ok((tail, _)) = tag::<_, _, VE>("with ").parse(extra) {
+            let list = if inline_pt.is_some() && granted_core_types.contains(&CoreType::Creature) {
+                Some(tail)
+            } else {
+                super::oracle_effect::become_copy_except::split_loss_of_other_card_types(tail)
+                    .map(|(list, _)| list)
+                    .filter(|list| not(tag::<_, _, VE>("\"")).parse(*list).is_ok())
+            };
+            if let Some(list) = list {
                 inline_grants =
-                    super::oracle_effect::animation::parse_animation_conjunct_keywords(tail)?;
+                    super::oracle_effect::animation::parse_animation_conjunct_keywords(list)?;
             }
         }
 

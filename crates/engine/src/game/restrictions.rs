@@ -2007,7 +2007,8 @@ fn casting_restriction_applies(
         // CR 601.2b + CR 107.3a: "X can't be 0" bounds the announced X, never when the
         // spell may be cast. Always satisfied here; enforced at the announcement
         // (`casting::announced_x_floor`).
-        CastingRestriction::MinimumX { .. } => true,
+        // The same holds for "X can't be greater than ..." (`casting::announced_x_ceiling`).
+        CastingRestriction::MinimumX { .. } | CastingRestriction::MaximumX { .. } => true,
         // CR 601.3 + CR 113.6f: the cast's ORIGIN zone must be one the object
         // may be cast from. Consulted at announcement, where the object still
         // occupies its origin — unless an in-flight pending cast (CR 601.2a has
@@ -2081,7 +2082,8 @@ fn restriction_permits_cast_origin(
         | CastingRestriction::RequiresCondition { .. }
         | CastingRestriction::CantSpendMana
         | CastingRestriction::SpendOnlyOnX { .. }
-        | CastingRestriction::MinimumX { .. } => true,
+        | CastingRestriction::MinimumX { .. }
+        | CastingRestriction::MaximumX { .. } => true,
     }
 }
 
@@ -2112,7 +2114,40 @@ pub(crate) fn restriction_announced_x_floor(restriction: &CastingRestriction) ->
         | CastingRestriction::RequiresCondition { .. }
         | CastingRestriction::CantSpendMana
         | CastingRestriction::SpendOnlyOnX { .. }
-        | CastingRestriction::OnlyFromZones { .. } => None,
+        | CastingRestriction::OnlyFromZones { .. }
+        | CastingRestriction::MaximumX { .. } => None,
+    }
+}
+
+/// CR 601.2b + CR 107.3a: the quantity `restriction` caps the announced X at. The
+/// counterpart of [`restriction_announced_x_floor`], and exhaustive for the same
+/// reason.
+pub(crate) fn restriction_announced_x_ceiling(
+    restriction: &CastingRestriction,
+) -> Option<&QuantityExpr> {
+    match restriction {
+        CastingRestriction::MaximumX { maximum } => Some(maximum),
+        CastingRestriction::AsSorcery
+        | CastingRestriction::DuringCombat
+        | CastingRestriction::DuringOpponentsTurn
+        | CastingRestriction::DuringYourTurn
+        | CastingRestriction::DuringYourUpkeep
+        | CastingRestriction::DuringOpponentsUpkeep
+        | CastingRestriction::DuringAnyUpkeep
+        | CastingRestriction::DuringYourEndStep
+        | CastingRestriction::DuringOpponentsEndStep
+        | CastingRestriction::DeclareAttackersStep
+        | CastingRestriction::DeclareBlockersStep
+        | CastingRestriction::BeforeAttackersDeclared
+        | CastingRestriction::BeforeBlockersDeclared
+        | CastingRestriction::AfterBlockersDeclared
+        | CastingRestriction::BeforeCombatDamage
+        | CastingRestriction::AfterCombat
+        | CastingRestriction::RequiresCondition { .. }
+        | CastingRestriction::CantSpendMana
+        | CastingRestriction::SpendOnlyOnX { .. }
+        | CastingRestriction::OnlyFromZones { .. }
+        | CastingRestriction::MinimumX { .. } => None,
     }
 }
 
