@@ -2213,19 +2213,12 @@ fn parse_shock_land(norm_lower: &str, original_text: &str) -> Option<Replacement
         )
     });
 
-    let decline = if has_basic_land_type_choice {
-        AbilityDefinition::new(
-            AbilityKind::Spell,
-            Effect::Choose {
-                chooser: crate::types::ability::ControllerRef::You,
-                choice_type: ChoiceType::BasicLandType,
-                persist: true,
-                selection: crate::types::ability::TargetSelectionMode::Chosen,
-            },
-        )
-        .sub_ability(tap_self)
-    } else {
-        tap_self
+    // CR 614.1c: the tap comes first, though the choice is printed first (Multiversal Passage):
+    // only the changes to the entry at the head of the chain are made as the land enters. Behind
+    // the choice it would enter untapped and be tapped afterwards.
+    let decline = match execute.clone() {
+        Some(choose) => tap_self.sub_ability(choose),
+        None => tap_self,
     };
 
     Some(
@@ -23213,19 +23206,20 @@ mod tests {
 
         if let ReplacementMode::MayCost { decline, .. } = &def.mode {
             let decline = decline.as_ref().unwrap();
+            // The tap is part of the entry, so it stands before the choice.
             assert!(matches!(
                 *decline.effect,
-                Effect::Choose {
-                    choice_type: ChoiceType::BasicLandType,
-                    ..
-                }
-            ));
-            assert!(matches!(
-                *decline.sub_ability.as_ref().unwrap().effect,
                 Effect::SetTapState {
                     target: TargetFilter::SelfRef,
                     scope: EffectScope::Single,
                     state: TapStateChange::Tap,
+                }
+            ));
+            assert!(matches!(
+                *decline.sub_ability.as_ref().unwrap().effect,
+                Effect::Choose {
+                    choice_type: ChoiceType::BasicLandType,
+                    ..
                 }
             ));
         }
