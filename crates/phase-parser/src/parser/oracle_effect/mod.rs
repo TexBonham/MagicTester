@@ -32750,7 +32750,17 @@ fn target_filter_has_explicit_object_constraints(target: &TargetFilter) -> bool 
 /// delayed trigger fires (CR 603.7c) — DEFERRED(phase 7); until then the
 /// honest outcome is refusal, not an over-broad resolution.
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
-    scan_contains_phrase(text_lower, "this way")
+    // `replace_target_with_parent` leaves the set of a counter instruction alone ("double the
+    // number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way").
+    let is_kept = matches!(
+        effect,
+        Effect::MultiplyCounter {
+            target: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        }
+    );
+    !is_kept
+        && scan_contains_phrase(text_lower, "this way")
         && effect
             .target_filter()
             .is_some_and(TargetFilter::references_tracked_set)
@@ -33383,7 +33393,12 @@ fn replace_target_with_parent(effect: &mut Effect) {
             ..
         }
         | Effect::MultiplyCounter { target, .. }
-            if !matches!(target, TargetFilter::LastCreated) =>
+            // "each creature that had a +1/+1 counter put on it this way" (Fangs of Kalonia)
+            // names its own set; its "it" is no reference to the target.
+            if !matches!(
+                target,
+                TargetFilter::LastCreated | TargetFilter::TrackedSetFiltered { .. }
+            ) =>
         {
             *target = TargetFilter::ParentTarget;
         }
@@ -43682,9 +43697,19 @@ fn apply_cast_target_suffixes(filter: &mut TargetFilter, rest: &str) {
         add_target_filter_properties(filter, &[FilterProp::InZone { zone }], None);
     }
 
-    if let Ok((after_take, _)) = take_until::<_, _, E>("with mana value ").parse(rest) {
+    // CR 202.3: "with mana value N or less", or a comparison with the object named before ("an
+    // instant or sorcery spell with equal or lesser mana value", Press the Enemy).
+    let bound = nom_primitives::scan_split_at_phrase(rest, |input| {
+        alt((
+            tag::<_, _, E>("with mana value "),
+            tag("with equal or lesser mana value"),
+            tag("with lesser mana value"),
+        ))
+        .parse(input)
+    });
+    if let Some((_, suffix)) = bound {
         if let Some((prop, _)) =
-            super::oracle_target::parse_mana_value_suffix(after_take, &mut ParseContext::default())
+            super::oracle_target::parse_mana_value_suffix(suffix, &mut ParseContext::default())
         {
             add_target_filter_properties(filter, &[prop], None);
         }
@@ -46009,11 +46034,22 @@ fn proposed_spell_condition(clause: &str) -> ProposedSpellCondition {
     let Some((_, tail)) = split_proposed_spell_condition(clause) else {
         return ProposedSpellCondition::Absent;
     };
+    // "The player casts it without paying its mana cost if able" (Omen Machine) says that the
+    // cast isn't optional; it asks nothing of the spell.
+    if is_bare_if_able(tail) {
+        return ProposedSpellCondition::Absent;
+    }
     parse_proposed_spell_condition(tail)
         .map(|(_, constraint)| constraint)
         .ok()
         .or_else(|| parse_cast_permission_constraint(clause))
         .map_or(ProposedSpellCondition::Unread, ProposedSpellCondition::Read)
+}
+
+fn is_bare_if_able(input: &str) -> bool {
+    all_consuming((tag::<_, _, OracleError<'_>>("if able"), opt(tag("."))))
+        .parse(input.trim_end())
+        .is_ok()
 }
 
 /// The clause before its "if", and the rest from the "if" on.

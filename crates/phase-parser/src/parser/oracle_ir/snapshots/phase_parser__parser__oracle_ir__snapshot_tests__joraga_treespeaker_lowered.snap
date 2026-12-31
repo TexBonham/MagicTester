@@ -106,7 +106,6 @@ expression: "&lowered"
       "affected": {
         "type": "Typed",
         "type_filters": [
-          "Creature",
           {
             "Subtype": "Elf"
           }

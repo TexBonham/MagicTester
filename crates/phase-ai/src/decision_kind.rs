@@ -502,6 +502,7 @@ mod tests {
             kind: engine::types::game_state::CastOfferKind::Madness {
                 object_id,
                 cost: engine::types::mana::ManaCost::generic(1),
+                other_cost: None,
             },
         };
         assert_eq!(

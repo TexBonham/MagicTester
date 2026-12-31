@@ -2442,7 +2442,9 @@ fn parse_chosen_type_clause(input: &str) -> Option<ManaSpendRestriction> {
     .parse(input)
     .ok()?;
     match (spell, activation) {
-        (Some(CoreType::Creature), None) => Some(ManaSpendRestriction::ChosenCreatureType),
+        // "Spells of the chosen type" (Echoing Cavern) are creature spells but for the rare
+        // kindred spell.
+        (Some(CoreType::Creature) | None, None) => Some(ManaSpendRestriction::ChosenCreatureType),
         (card_type, Some(source)) if source == card_type => {
             Some(ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation {
                 card_type,
@@ -3151,11 +3153,13 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
 }
 
 /// CR 903.8: "the number of times it's been cast from the command zone this game" in a trigger on
-/// mana spent to cast your commander, which is "it" (Study Hall). The trigger has no object to
-/// name that commander by, so all commanders of the player count.
+/// mana spent to cast your commander, which is "it" (Study Hall): the spell of the trigger's
+/// event, not every commander of the player.
 fn parse_paid_commander_cast_count(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
-        QuantityRef::CommanderCastFromCommandZoneCount { of: None },
+        QuantityRef::CommanderCastFromCommandZoneCount {
+            of: Some(ObjectScope::EventSource),
+        },
         preceded(
             tag("the number of "),
             nom_quantity::parse_times_it_was_cast_from_command_zone,
@@ -5332,7 +5336,9 @@ mod tests {
                 &*ability.effect,
                 Effect::Scry {
                     count: QuantityExpr::Ref {
-                        qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None }
+                        qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                            of: Some(ObjectScope::EventSource)
+                        }
                     },
                     ..
                 }

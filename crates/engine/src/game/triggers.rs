@@ -33063,7 +33063,10 @@ pub mod tests {
         let normal_card = make_creature(&mut state, PlayerId(0), "Grizzly Bears", 2, 2);
 
         if let Some(obj) = state.objects.get_mut(&madness_card) {
-            obj.keywords.push(Keyword::Madness(ManaCost::default()));
+            obj.keywords
+                .push(Keyword::Madness(crate::types::keywords::MadnessCost::Mana(
+                    ManaCost::default(),
+                )));
         }
 
         let condition = TriggerCondition::EventObjectMatchesFilter {

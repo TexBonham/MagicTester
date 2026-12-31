@@ -1939,15 +1939,13 @@ fn activation_and_prompted_declarations_keep_event_counts() {
 #[test]
 fn prompted_and_non_deferred_casts_keep_base_costs() {
     // A modal instant-speed Offering spell never takes the Offering before
-    // targets: offered once, paid or declined.
+    // targets. In the upkeep the sacrifice is what allows the cast, so it is
+    // no question that could be declined.
     for n in [1, 2] {
-        let modal = KeptBoard::new(Route::ModalOfferingInstant);
-        let (paid, paid_cast) = modal.cast(n, true);
-        assert_eq!(paid_cast.optional_offers, 1);
+        let (paid, paid_cast) = KeptBoard::new(Route::ModalOfferingInstant).cast(n, true);
+        assert_eq!(paid_cast.optional_offers, 0);
+        assert_eq!(zone(&paid.runner, paid.spell), Zone::Stack);
         assert_fodder_sacrificed_once(&paid);
-        let (declined, declined_cast) = modal.cast(n, false);
-        assert_eq!(declined_cast.optional_offers, 1);
-        assert_eq!(on_battlefield(&declined.runner, &declined.fodders), 2);
     }
     // A declined sorcery-speed Offering keeps both creatures.
     for n in [1, 2] {

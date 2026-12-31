@@ -2,7 +2,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till, take_till1, take_while1};
 use nom::character::complete::{multispace0, one_of, satisfy, space0, space1};
 use nom::combinator::{
-    all_consuming, cut, eof, map, map_opt, not, opt, peek, success, value, verify,
+    all_consuming, cut, eof, map, map_opt, not, opt, peek, recognize, success, value, verify,
 };
 use nom::multi::{many0, many_till, separated_list1};
 use nom::sequence::{delimited, pair, preceded, separated_pair, terminated};
@@ -5875,7 +5875,17 @@ fn parse_type_phrase_folding_unbound<'a>(
     let counters_offset = lower[pos..].len() - remaining_counters.len();
     if let Ok((rest, _)) = (
         tag::<_, _, OracleError<'_>>("that had "),
-        alt((tag("a counter"), tag("counters"))),
+        alt((
+            tag("a counter"),
+            tag("counters"),
+            // "that had a +1/+1 counter put on it this way" (Fangs of Kalonia,
+            // Spectacular Showdown)
+            recognize((
+                alt((tag("a "), tag("an "))),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counter"),
+            )),
+        )),
         tag(" put on "),
         alt((tag("it"), tag("them"))),
         tag(" this way"),

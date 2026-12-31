@@ -288,6 +288,32 @@ pub enum FlashbackCost {
     NonMana(AbilityCost),
 }
 
+/// CR 702.35a: Madness cost: a mana cost, or one that asks for something else as well
+/// ("Madness—{2}{B}, Pay 8 life."). Untagged, so that a mana cost is written as it always was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MadnessCost {
+    Mana(ManaCost),
+    NonMana(AbilityCost),
+}
+
+impl MadnessCost {
+    /// The mana in the cost: the whole of a mana cost, `{0}` when there is none.
+    pub fn mana_part(&self) -> ManaCost {
+        match self {
+            Self::Mana(cost) | Self::NonMana(AbilityCost::Mana { cost }) => cost.clone(),
+            Self::NonMana(AbilityCost::Composite { costs }) => costs
+                .iter()
+                .find_map(|cost| match cost {
+                    AbilityCost::Mana { cost } => Some(cost.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(ManaCost::zero),
+            Self::NonMana(_) => ManaCost::zero(),
+        }
+    }
+}
+
 /// CR 702.128a + CR 602.1a: Embalm cost — either a mana cost ("Embalm {3}{W}")
 /// or a non-mana/composite cost ("Embalm—{2}{W}{W}, Discard a card."). Mirrors
 /// `CyclingCost`/`FlashbackCost` so a composite non-mana cost composes through
@@ -816,7 +842,7 @@ impl CostBearingKeywordKind {
     pub fn with_cost(&self, cost: ManaCost) -> Keyword {
         match self {
             Self::Foretell => Keyword::Foretell(cost),
-            Self::Madness => Keyword::Madness(cost),
+            Self::Madness => Keyword::Madness(MadnessCost::Mana(cost)),
             Self::Disturb => Keyword::Disturb(cost),
             Self::Mayhem => Keyword::Mayhem(cost),
             Self::Dash => Keyword::Dash(cost),
@@ -1547,7 +1573,7 @@ pub enum Keyword {
     /// CR 702.187b: Mayhem {cost} — cast from graveyard if you discarded this
     /// card this turn, paying the mayhem cost rather than its mana cost.
     Mayhem(ManaCost),
-    Madness(ManaCost),
+    Madness(MadnessCost),
     /// CR 702.94a: Miracle {cost} — static ability linked (CR 603.11) to a
     /// triggered ability. Static: "You may reveal this card from your hand as
     /// you draw it if it's the first card you've drawn this turn." Linked
@@ -3440,7 +3466,7 @@ fn parse_parameterized(name: &str, p: &str) -> Option<Keyword> {
         "morph" => Keyword::Morph(MorphCost::Mana(parse_keyword_mana_cost(p)?)),
         "megamorph" => Keyword::Megamorph(parse_keyword_mana_cost(p)?),
         "mayhem" => Keyword::Mayhem(parse_keyword_mana_cost(p)?),
-        "madness" => Keyword::Madness(parse_keyword_mana_cost(p)?),
+        "madness" => Keyword::Madness(MadnessCost::Mana(parse_keyword_mana_cost(p)?)),
         "miracle" => Keyword::Miracle(parse_keyword_mana_cost(p)?),
         "dash" => Keyword::Dash(parse_keyword_mana_cost(p)?),
         // CR 702.119a: Bare Emerge defaults to sacrificing a creature.
@@ -4417,7 +4443,13 @@ fn keyword_from_tagged(variant: &str, data: &serde_json::Value) -> Result<Keywor
         // CR 702.187b: MTGJSON may provide bare "Mayhem"; the Oracle parser
         // overwrites with the real mana cost extracted from reminder text.
         "Mayhem" => Ok(Keyword::Mayhem(mana(data)?)),
-        "Madness" => Ok(Keyword::Madness(mana(data)?)),
+        "Madness" => {
+            if let Ok(cost) = serde_json::from_value::<MadnessCost>(data.clone()) {
+                Ok(Keyword::Madness(cost))
+            } else {
+                Ok(Keyword::Madness(MadnessCost::Mana(mana(data)?)))
+            }
+        }
         "Miracle" => Ok(Keyword::Miracle(mana(data)?)),
         "Dash" => Ok(Keyword::Dash(mana(data)?)),
         // CR 702.119a: Historic bare Emerge payloads use only the mana cost,
@@ -4890,7 +4922,7 @@ pub mod test_helpers {
             Keyword::morph(pay_life_cost()),
             Keyword::Megamorph(mc("{2}{R}")),
             Keyword::Mayhem(mc("{2}{R}")),
-            Keyword::Madness(mc("{2}{R}")),
+            Keyword::Madness(MadnessCost::Mana(mc("{2}{R}"))),
             Keyword::Miracle(mc("{2}{R}")),
             Keyword::Dash(mc("{2}{R}")),
             Keyword::Emerge(EmergeCost::from_quality(
@@ -5162,7 +5194,7 @@ mod tests {
             ("morph:", |cost| Keyword::Morph(MorphCost::Mana(cost))),
             ("megamorph:", Keyword::Megamorph),
             ("mayhem:", Keyword::Mayhem),
-            ("madness:", Keyword::Madness),
+            ("madness:", |cost| Keyword::Madness(MadnessCost::Mana(cost))),
             ("miracle:", Keyword::Miracle),
             ("dash:", Keyword::Dash),
             ("emerge:", |cost| {

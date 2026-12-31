@@ -13,7 +13,7 @@ use crate::types::game_state::{CastingVariant, GameState, WaitingFor};
 use crate::types::identifiers::{CardId, ObjectId};
 use crate::types::keywords::{
     BestowCost, BlitzCost, EmbalmCost, EmergeCost, EternalizeCost, EvokeCost, FlashbackCost,
-    GiftKind, Keyword, KeywordGrantPolicy, KeywordKind, MatchedProtectionQuality,
+    GiftKind, Keyword, KeywordGrantPolicy, KeywordKind, MadnessCost, MatchedProtectionQuality,
     ProtectionColorSet, ProtectionColorlessness, ProtectionPlayerScope, ProtectionTarget,
     SuspendCount,
 };
@@ -955,9 +955,9 @@ pub(crate) fn resolve_self_cost_spell_keyword(
         Keyword::Bestow(BestowCost::Mana(cost)) => Keyword::Bestow(BestowCost::Mana(
             resolve_keyword_mana_cost(state, object_id, cost),
         )),
-        Keyword::Madness(cost) => {
-            Keyword::Madness(resolve_keyword_mana_cost(state, object_id, cost))
-        }
+        Keyword::Madness(MadnessCost::Mana(cost)) => Keyword::Madness(MadnessCost::Mana(
+            resolve_keyword_mana_cost(state, object_id, cost),
+        )),
         Keyword::Miracle(cost) => {
             Keyword::Miracle(resolve_keyword_mana_cost(state, object_id, cost))
         }

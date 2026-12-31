@@ -1,0 +1,88 @@
+//! "Spend only black mana on X" limits the X that can be chosen to what black mana can pay.
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::ManaColor::{self, Black, Blue, White};
+use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::phase::Phase;
+
+use crate::support::deck_play::{cast, cast_until, Answers};
+
+const CONSUME_SPIRIT: &str =
+    "Spend only black mana on X.\nConsume Spirit deals X damage to any target and you gain X life.";
+const CABAL_COFFERS: &str = "{2}, {T}: Add {B} for each Swamp you control.";
+
+fn table(lands: &[(ManaColor, usize)]) -> GameScenario {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for &(color, count) in lands {
+        for _ in 0..count {
+            scenario.add_basic_land(P0, color);
+        }
+    }
+    scenario
+}
+
+/// The largest X that the game lets the player choose for this spell.
+fn offered_x(runner: &GameRunner, spell: ObjectId) -> u32 {
+    let mut trial = GameRunner::from_state(runner.state().clone());
+    let mut answers = Answers {
+        targets: vec![TargetRef::Player(P1)],
+        ..Answers::default()
+    };
+    cast_until(&mut trial, spell, "ChooseXValue", &mut answers);
+    let WaitingFor::ChooseXValue { max, .. } = trial.state().waiting_for else {
+        unreachable!("the prompt is open");
+    };
+    max
+}
+
+/// The largest X offered for a spell for {X}{1}{B}, and the damage it then deals.
+fn largest_x(scenario: GameScenario, spell: ObjectId) -> (u32, i32) {
+    let mut runner = scenario.build();
+    let max = offered_x(&runner, spell);
+    let mut answers = Answers {
+        targets: vec![TargetRef::Player(P1)],
+        x: max,
+        ..Answers::default()
+    };
+    cast(&mut runner, spell, &mut answers);
+    (max, 20 - runner.life(P1))
+}
+
+fn consume_spirit(scenario: &mut GameScenario, text: &str) -> ObjectId {
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Consume Spirit", false, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Black],
+            generic: 1,
+        })
+        .id()
+}
+
+#[test]
+fn only_black_mana_raises_the_x_of_consume_spirit() {
+    let lands = [(Black, 3), (White, 2), (Blue, 1)];
+    let mut scenario = table(&lands);
+    let spell = consume_spirit(&mut scenario, CONSUME_SPIRIT);
+    assert_eq!(largest_x(scenario, spell), (2, 2));
+
+    // Any mana will do without that sentence.
+    let mut scenario = table(&lands);
+    let blaze = consume_spirit(
+        &mut scenario,
+        "Consume Spirit deals X damage to any target.",
+    );
+    assert_eq!(largest_x(scenario, blaze), (4, 4));
+}
+
+#[test]
+fn cabal_coffers_raise_the_x_of_consume_spirit() {
+    // Two of the white lands pay for Cabal Coffers, which adds {B}{B}{B}; the last one for {1}.
+    let mut scenario = table(&[(Black, 3), (White, 3)]);
+    scenario.add_land_from_oracle(P0, "Cabal Coffers", CABAL_COFFERS);
+    let spell = consume_spirit(&mut scenario, CONSUME_SPIRIT);
+    assert_eq!(offered_x(&scenario.build(), spell), 5);
+}

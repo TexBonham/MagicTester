@@ -6,9 +6,10 @@ use crate::game::quantity::{
     resolve_quantity_with_targets, resolve_quantity_with_targets_and_recipient,
 };
 use crate::types::ability::{
-    quantity_expr_uses_recipient, ContinuousModification, ControllerRef, Duration, Effect,
-    EffectError, EffectKind, QuantityExpr, QuantityRef, ResolvedAbility, StaticCondition,
-    StaticDefinition, TargetFilter, TargetRef, TypedFilter, UnlessPayScaling,
+    quantity_expr_uses_recipient, rewrite_filter_props, ChoiceValue, ContinuousModification,
+    ControllerRef, Duration, Effect, EffectError, EffectKind, FilterProp, ParitySource,
+    QuantityExpr, QuantityRef, ResolvedAbility, StaticCondition, StaticDefinition, TargetFilter,
+    TargetRef, TypedFilter, UnlessPayScaling,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{EndEffectPermission, GameState, TransientContinuousEffectBindings};
@@ -281,6 +282,154 @@ pub(crate) fn is_live_object_rule_effect(modification: &ContinuousModification) 
                 | StaticMode::CantUntap,
         }
     )
+}
+
+/// CR 611.2c + CR 508.1 + CR 509.1: the rules for attacking and blocking that a resolved spell or
+/// ability can lay on creatures. They change no characteristics, so for a described group they
+/// reach every creature that fits the words when attackers or blockers are declared.
+pub(crate) fn is_combat_rule_modification(modification: &ContinuousModification) -> bool {
+    matches!(
+        modification,
+        ContinuousModification::AddStaticMode {
+            mode: StaticMode::CantAttack
+                | StaticMode::CantBlock
+                | StaticMode::CantAttackOrBlock
+                | StaticMode::CantBeBlocked
+                | StaticMode::CantBeBlockedBy { .. }
+                | StaticMode::CantBeBlockedExceptBy { .. }
+                | StaticMode::MustAttack
+                | StaticMode::MustBeBlocked { .. }
+                | StaticMode::CanAttackWithDefender,
+        }
+    )
+}
+
+/// CR 611.2c + CR 608.2h: the description of the creatures a combat rule is about, for as long as
+/// the rule lasts. Which creatures fit it is asked again and again; what else the words name is
+/// fixed here, while the ability that knows it resolves: the target player, "that player", the
+/// value of X, odd or even.
+///
+/// `None` when the words name particular objects, or something that can't be fixed. Then the rule
+/// is bound to the creatures that fit now.
+fn described_combat_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    affected: &TargetFilter,
+) -> Option<TargetFilter> {
+    if !affected.names_enumerable_population() || affected.contains_source_attachment_host() {
+        return None;
+    }
+    let mut filter = crate::game::effects::resolved_object_filter(state, ability, affected);
+    let players_fixed = std::cell::Cell::new(true);
+    let mut properties_fixed = true;
+    let mut complete = true;
+    rewrite_filter_props::<()>(
+        &mut filter,
+        &mut |node, _, _| {
+            let TargetFilter::Typed(TypedFilter {
+                controller: Some(controller),
+                ..
+            }) = node
+            else {
+                return;
+            };
+            // CR 109.5: "you" and "your opponents" are read from the player who controls the
+            // effect.
+            if matches!(controller, ControllerRef::You | ControllerRef::Opponent) {
+                return;
+            }
+            match filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                controller,
+            ) {
+                Some(id) => *controller = ControllerRef::SpecificPlayer { id },
+                None => players_fixed.set(false),
+            }
+        },
+        &mut |prop| properties_fixed &= fix_population_property(state, ability, prop),
+        &mut |_| {},
+        &mut complete,
+        false,
+        None,
+    );
+    (complete && properties_fixed && players_fixed.get()).then_some(filter)
+}
+
+/// Fixes what a property of a described group reads from the resolving ability. `false` for a
+/// property that isn't a quality of the creature itself.
+fn fix_population_property(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    prop: &mut FilterProp,
+) -> bool {
+    match prop {
+        FilterProp::Cmc { value, .. }
+        | FilterProp::PtComparison { value, .. }
+        | FilterProp::Counters { count: value, .. } => {
+            if quantity_expr_uses_recipient(value) {
+                return false;
+            }
+            // CR 608.2h: "with mana value X" is the X of the ability.
+            if !matches!(value, QuantityExpr::Fixed { .. }) {
+                *value = QuantityExpr::Fixed {
+                    value: resolve_quantity_with_targets(state, value, ability),
+                };
+            }
+            true
+        }
+        FilterProp::ManaValueParity { parity } => match parity {
+            ParitySource::Fixed(_) => true,
+            ParitySource::LastNamedChoice => match state.last_named_choice {
+                Some(ChoiceValue::OddOrEven(chosen)) => {
+                    *parity = ParitySource::Fixed(chosen);
+                    true
+                }
+                _ => false,
+            },
+            ParitySource::SourceChosen => false,
+        },
+        // "Other creatures that player controls": other than the target.
+        FilterProp::DistinctFrom { reference } => match reference.as_ref() {
+            TargetFilter::SpecificObject { .. } => true,
+            TargetFilter::ParentTarget => match ability.targets.as_slice() {
+                [TargetRef::Object(id)] => {
+                    **reference = TargetFilter::SpecificObject { id: *id };
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        },
+        FilterProp::AnyOf { .. }
+        | FilterProp::Not { .. }
+        | FilterProp::Another
+        | FilterProp::Token
+        | FilterProp::NonToken
+        | FilterProp::Named { .. }
+        | FilterProp::WithKeyword { .. }
+        | FilterProp::WithoutKeyword { .. }
+        | FilterProp::HasKeywordKind { .. }
+        | FilterProp::WithoutKeywordKind { .. }
+        | FilterProp::HasColor { .. }
+        | FilterProp::NotColor { .. }
+        | FilterProp::ColorCount { .. }
+        | FilterProp::HasSupertype { .. }
+        | FilterProp::NotSupertype { .. }
+        | FilterProp::ToughnessGTPower
+        | FilterProp::PowerExceedsBase
+        | FilterProp::Modified
+        | FilterProp::Historic
+        | FilterProp::NotHistoric
+        | FilterProp::Suspected
+        | FilterProp::Renowned
+        | FilterProp::FaceDown
+        | FilterProp::Transformed
+        | FilterProp::IsCommander => true,
+        _ => false,
+    }
 }
 
 /// CR 611.2c + CR 400.7: single admission authority for the resolved-rule arms of
@@ -692,88 +841,61 @@ fn bind_transient_effect(
         }
     }
 
-    // CR 611.2c + CR 509.1b: bare "can't be blocked" over a broadcast
-    // population (overloaded Teleportal: "Each creature you control ... can't
-    // be blocked this turn") modifies the rules of the game rather than any
-    // characteristic, so it can reach creatures that enter after resolution
-    // (the printed ruling: creatures controlled when blockers are chosen
-    // can't be blocked). Keep the affected filter INTACT on one TCE so the
-    // layer pass re-evaluates WHICH OBJECTS it matches every derivation,
-    // instead of letting the broadcast branch below freeze it to a
-    // resolution-time `SpecificObject` set. Mirrors the
-    // `MustAttackAwayFromSource` branch above; like it, this one IS grafted
-    // onto objects (bare `CantBeBlocked` is not in the layer skip list), so
-    // combat keeps reading the grafted statics and no combat change is
-    // needed.
+    // CR 611.2c + CR 613.11: "creatures without flying can't block this turn" changes no
+    // characteristic, so it modifies the rules of the game and reaches creatures that enter, or
+    // come to fit the words, after the resolution (rulings on Magmatic Chasm, Temur Charm,
+    // Droning Bureaucrats). The description stays on ONE effect, and
+    // `layers::apply_population_combat_rules` asks it anew. A rule for particular objects ("target
+    // creature can't block", "those creatures") goes on to the arms below, which bind them.
     //
-    // The admission is POSITIVE (`names_enumerable_population`): only a
-    // genuine broadcast population keeps its filter intact. Targeted
-    // (Distortion Strike, Invisible Woman: `affected: ParentTarget`) and
-    // self (Devourer of Memory, Aetherling, Ghostly Pilferer, Kappa
-    // Cannoneer, Lochmere Serpent, Prismari Apprentice: `affected:
-    // SelfRef`) grants name no enumerable population and fall through to
-    // their existing arms, as do the `CantBeBlockedBy` /
-    // `CantBeBlockedExceptBy` family (whose opponent-relative members keep
-    // their own live read in `combat.rs`). The positive form is
-    // load-bearing for SelfRef in particular: the inherited-targets guard
-    // does NOT list SelfRef, so a negated guard would install the self
-    // grant intact and bypass the dedicated self-reference installer
-    // below — whose `SpecificObject` binding is what zone-exit pruning
-    // removes (CR 400.7: a blinked Devourer is a new object), while the
-    // layer matcher would keep resolving an intact SelfRef by storage id.
-    if modifications.iter().any(|m| {
-        matches!(
-            m,
-            ContinuousModification::AddStaticMode {
-                mode: crate::types::statics::StaticMode::CantBeBlocked,
-            }
-        )
-    }) {
-        if let Some(affected) = static_def.affected.clone() {
-            if affected.names_enumerable_population() {
-                // CR 611.2c: a broadcast definition mixing bare evasion with
-                // characteristic/keyword grants (Glaring Spotlight: "Creatures
-                // you control gain hexproof until end of turn and can't be
-                // blocked this turn"; 2013-01-24 ruling: later creatures "won't
-                // have hexproof but they can't be blocked that turn") determines
-                // the two object sets independently. Only the evasion half keeps
-                // its filter intact for the live layer re-read; the remainder
-                // re-enters `bind_transient_effect` for resolution-time binding.
-                // Mirrors the rule/characteristic partition in the
-                // `is_live_object_rule_effect` branch below. A pure-evasion
-                // definition leaves `rest` empty and behaves as before.
-                let (live, rest): (Vec<_>, Vec<_>) = modifications.into_iter().partition(|m| {
-                    matches!(
-                        m,
-                        ContinuousModification::AddStaticMode {
-                            mode: crate::types::statics::StaticMode::CantBeBlocked,
-                        }
-                    )
-                });
-                install_transient(
+    // CR 611.2c: a definition that mixes such a rule with characteristics or keywords (Glaring
+    // Spotlight: "Creatures you control gain hexproof until end of turn and can't be blocked this
+    // turn"; 2013-01-24 ruling: later creatures "won't have hexproof but they can't be blocked
+    // that turn") determines the two object sets independently, so the remainder is bound on its
+    // own.
+    if modifications.iter().any(is_combat_rule_modification) {
+        // CR 303.4b + CR 301.5f + CR 608.2h: "equipped creature can't be blocked this turn" names
+        // the creature the source is attached to, or was when it was sacrificed as a cost (Wings
+        // of Hubris), and stays with that creature.
+        let host = static_def
+            .affected
+            .as_ref()
+            .filter(|affected| affected.contains_source_attachment_host())
+            .and_then(|_| crate::game::targeting::source_attachment_host(state, ability));
+        let population = match host {
+            Some(host) => Some(TargetFilter::SpecificObject { id: host.object_id }),
+            None => static_def
+                .affected
+                .as_ref()
+                .and_then(|affected| described_combat_population(state, ability, affected)),
+        };
+        if let Some(affected) = population {
+            let (rules, rest): (Vec<_>, Vec<_>) = modifications
+                .into_iter()
+                .partition(is_combat_rule_modification);
+            install_transient(
+                state,
+                end_permission,
+                ability,
+                duration.clone(),
+                affected,
+                rules,
+                static_def.condition.clone(),
+                bound_actor,
+                None,
+            );
+            if !rest.is_empty() {
+                bind_transient_effect(
                     state,
-                    end_permission,
                     ability,
-                    duration.clone(),
-                    affected,
-                    live,
-                    static_def.condition.clone(),
-                    bound_actor,
-                    None,
+                    static_def,
+                    target_filter,
+                    duration,
+                    end_permission,
+                    rest,
                 );
-                if !rest.is_empty() {
-                    bind_transient_effect(
-                        state,
-                        ability,
-                        static_def,
-                        target_filter,
-                        duration,
-                        end_permission,
-                        rest,
-                    );
-                }
-                return;
             }
+            return;
         }
     }
 
@@ -1212,14 +1334,8 @@ fn bind_transient_effect(
         // per-player iteration. `resolve_effect_player_ref` resolves it and, unlike
         // `effects::resolve_player_for_context_ref`, never falls back to the
         // controller, so an unbound scope names no one and installs nothing.
-        // `ParentTargetController` is "that player" after "target player draws two cards"
-        // (Will Kenrith).
         // CR 800.4a: a player who left the game is not bound.
-        Some(
-            player_ref @ (TargetFilter::SpecificPlayer { .. }
-            | TargetFilter::ScopedPlayer
-            | TargetFilter::ParentTargetController),
-        ) => {
+        Some(player_ref @ (TargetFilter::SpecificPlayer { .. } | TargetFilter::ScopedPlayer)) => {
             let bound =
                 crate::game::targeting::resolve_effect_player_ref(state, ability, player_ref)
                     .filter(|id| crate::game::players::is_alive(state, *id));

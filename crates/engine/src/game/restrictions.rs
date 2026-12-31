@@ -985,6 +985,35 @@ pub fn record_zone_change(
     turn_zone_change_index
 }
 
+/// CR 601.3 + CR 205.4a: a legendary instant or sorcery can be cast only by a player who controls
+/// a legendary creature or a legendary planeswalker. The cards say so only in reminder text, so
+/// the supertype carries the rule, whichever zone the card is cast from and whatever is paid.
+/// A copy that isn't cast never comes here.
+pub fn check_legendary_spell(
+    state: &crate::types::game_state::GameState,
+    player: PlayerId,
+    spell: &GameObject,
+) -> Result<(), EngineError> {
+    let types = &spell.card_types;
+    let is_legendary_spell = types.supertypes.contains(&Supertype::Legendary)
+        && (types.core_types.contains(&CoreType::Instant)
+            || types.core_types.contains(&CoreType::Sorcery));
+    let controls_a_legend = || {
+        controlled_objects_matching_count(state, player, |obj| {
+            obj.card_types.supertypes.contains(&Supertype::Legendary)
+                && (obj.card_types.core_types.contains(&CoreType::Creature)
+                    || obj.card_types.core_types.contains(&CoreType::Planeswalker))
+        }) >= 1
+    };
+    if is_legendary_spell && !controls_a_legend() {
+        return Err(EngineError::ActionNotAllowed(
+            "A legendary instant or sorcery needs a legendary creature or planeswalker you control"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// CR 601.3: Verify casting restrictions are satisfied before allowing a spell to be cast.
 pub fn check_casting_restrictions(
     state: &crate::types::game_state::GameState,

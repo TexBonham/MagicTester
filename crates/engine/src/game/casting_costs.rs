@@ -5947,12 +5947,10 @@ fn handle_decide_repeatable_additional_cost(
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
 
-    if queued_origin == Some(AdditionalCostOrigin::Replicate)
-        && !replicate_declaration_is_offerable(state, player, &pending, &cost)?
-    {
-        // CR 118.3 + CR 702.56a: Refuse an unaffordable Replicate election before recording payment.
+    if !repeatable_declaration_is_offerable(state, player, &pending, queued_origin, &cost)? {
+        // CR 118.3 + CR 702.56a: Refuse an unaffordable election before recording payment.
         return Err(EngineError::ActionNotAllowed(
-            "This replicate cost cannot be paid".into(),
+            "This additional cost cannot be paid again".into(),
         ));
     }
     if let Some(instance) = queued_instance.as_ref() {
@@ -6008,6 +6006,21 @@ fn next_repeatable_additional_cost(pending: &PendingCast) -> Option<AbilityCost>
     };
 
     Some(cost.clone())
+}
+
+/// CR 118.3 + CR 601.2b: whether one more payment of a cost that may be paid any number of times
+/// can be declared beside everything the cast already costs. Replicate also holds energy back.
+fn repeatable_declaration_is_offerable(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    origin: Option<AdditionalCostOrigin>,
+    cost: &AbilityCost,
+) -> Result<bool, EngineError> {
+    if origin == Some(AdditionalCostOrigin::Replicate) {
+        return replicate_declaration_is_offerable(state, player, pending, cost);
+    }
+    additional_cost_declaration_is_offerable(state, player, pending, cost.clone())
 }
 
 fn replicate_declaration_is_offerable(
@@ -6676,9 +6689,13 @@ fn finish_cost_declarations(
                 printed_additional_cost_ordinal,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
             } => {
-                if instance.origin == AdditionalCostOrigin::Replicate
-                    && !replicate_declaration_is_offerable(state, player, &pending, &cost)?
-                {
+                if !repeatable_declaration_is_offerable(
+                    state,
+                    player,
+                    &pending,
+                    Some(instance.origin),
+                    &cost,
+                )? {
                     // CR 601.2b + CR 702.56a + CR 702.56b: Exhausting this
                     // instance advances the queue.
                     pending.additional_cost_queue.remove(0);
@@ -6732,7 +6749,15 @@ fn finish_cost_declarations(
             ..
         })
     ) {
-        if let Some(current_cost) = next_repeatable_additional_cost(&pending) {
+        let offerable = match next_repeatable_additional_cost(&pending) {
+            Some(cost)
+                if repeatable_declaration_is_offerable(state, player, &pending, None, &cost)? =>
+            {
+                Some(cost)
+            }
+            _ => None,
+        };
+        if let Some(current_cost) = offerable {
             let times_kicked = pending.ability.context.additional_cost_payment_count;
             return Ok(make_optional_cost_choice(
                 state,
@@ -16426,8 +16451,8 @@ pub(super) fn bind_activation_tap_count(cost: &AbilityCost, chosen_x: u32) -> Ab
 }
 
 /// CR 107.3a + CR 601.2b via CR 602.2b: write the announced X into the legs of an
-/// activation cost whose later readers need a plain number: a tap count, or an
-/// exile from the graveyard whose number of cards or mana value is X. Every other
+/// activation cost whose later readers need a plain number: a tap count, or a
+/// sacrifice or an exile from the graveyard whose number or mana value is X. Every other
 /// X leg stays symbolic, since later steps classify it by its X
 /// (a `[−X]` loyalty cost, a counter removal).
 pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32) -> AbilityCost {
@@ -16438,7 +16463,9 @@ pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32
                 .map(|cost| bind_announced_x_activation_legs(cost, chosen_x))
                 .collect(),
         },
-        AbilityCost::Exile { .. } => concretize_chosen_x_cost(cost, chosen_x),
+        AbilityCost::Exile { .. } | AbilityCost::Sacrifice(_) => {
+            concretize_chosen_x_cost(cost, chosen_x)
+        }
         AbilityCost::TapCreatures { .. } => bind_activation_tap_count(cost, chosen_x),
         AbilityCost::OneOf { .. }
         | AbilityCost::PerCounter { .. }
@@ -16448,7 +16475,6 @@ pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32
         | AbilityCost::Untap
         | AbilityCost::SayPhrase { .. }
         | AbilityCost::Loyalty { .. }
-        | AbilityCost::Sacrifice(_)
         | AbilityCost::PayLife { .. }
         | AbilityCost::Discard { .. }
         | AbilityCost::ExileMaterials { .. }
@@ -16483,12 +16509,31 @@ fn graveyard_exile_announces_x(cost: &AbilityCost) -> bool {
 
 /// CR 601.2g-h + CR 602.2b: true when the activation has an X leg that is paid
 /// after its mana, whether or not that mana contains `{X}`.
-pub(super) fn activation_x_follows_mana(cost: &AbilityCost) -> bool {
+pub(super) fn activation_x_follows_mana(ability: &ResolvedAbility, cost: &AbilityCost) -> bool {
     let mut found = false;
     for_each_joint_cost_leg(cost, &mut |leg| {
-        found |= activation_has_announced_tap_count(leg) || graveyard_exile_announces_x(leg);
+        found |= activation_has_announced_tap_count(leg)
+            || graveyard_exile_announces_x(leg)
+            || matches!(leg, AbilityCost::Sacrifice(sacrifice)
+                if sacrifice_announces_x(ability, sacrifice));
     });
     found
+}
+
+/// CR 107.3a + CR 601.2b-c via CR 602.2b: true for a sacrifice whose X has to be named
+/// before the targets: the mana value of what is sacrificed, or the number of permanents
+/// where the targets read it. Where nothing reads the number that early, choosing the
+/// permanents names it.
+fn sacrifice_announces_x(ability: &ResolvedAbility, sacrifice: &SacrificeCost) -> bool {
+    match sacrifice.requirement {
+        SacrificeRequirement::Variable => {
+            super::ability_utils::ability_target_legality_needs_chosen_x(ability, None)
+        }
+        SacrificeRequirement::ObjectCount { .. } => {
+            super::cost_payability::target_filter_has_x_mana_value_constraint(&sacrifice.target)
+        }
+        SacrificeRequirement::Aggregate { .. } | SacrificeRequirement::All => false,
+    }
 }
 
 /// CR 118.3 + CR 601.2h: the least X, at or above `min_x`, whose exile from the
@@ -16609,6 +16654,17 @@ pub(super) fn concretize_chosen_x_cost(cost: &AbilityCost, chosen_x: u32) -> Abi
                 value: chosen_x as i32,
             },
         },
+        // CR 107.3a + CR 601.2b: likewise "sacrifice X artifacts" and "sacrifice a
+        // creature with mana value X".
+        AbilityCost::Sacrifice(sacrifice) => AbilityCost::Sacrifice(SacrificeCost::new(
+            super::cost_payability::bind_x_mana_value_constraint(&sacrifice.target, chosen_x),
+            match sacrifice.requirement {
+                SacrificeRequirement::Variable => SacrificeRequirement::count(chosen_x),
+                SacrificeRequirement::ObjectCount { .. }
+                | SacrificeRequirement::Aggregate { .. }
+                | SacrificeRequirement::All => sacrifice.requirement.clone(),
+            },
+        )),
         AbilityCost::Discard {
             count,
             filter,
@@ -18094,10 +18150,17 @@ fn check_additional_cost_or_pay_with_kept_cost(
             SpellCostSource::Other,
         )
     } else if let Some(offering) = offering_additional {
-        // CR 702.48a: Offering — optional sacrifice before target selection
-        // (becomes Required when cast via Offering instant-speed timing; that
-        // case is handled in the casting dispatch which routes to
-        // `begin_required_cost_before_targets` before this function is reached).
+        // CR 702.48a: Offering is an optional sacrifice, unless it is what lets the spell be cast
+        // now: "as though it had flash by sacrificing an artifact" (Blast-Furnace Hellkite). A
+        // spell with targets takes `begin_required_cost_before_targets` before this function.
+        let offering = match offering {
+            AdditionalCost::Optional { cost, .. }
+                if cast_timing_permission == Some(CastTimingRoute::Offering) =>
+            {
+                AdditionalCost::Required(cost)
+            }
+            offering => offering,
+        };
         (
             Some(offering),
             imposed_required_cost.clone().map(AdditionalCost::Required),
@@ -19326,6 +19389,7 @@ fn defiler_reduction_alongside(
 ///   evidence 6").
 /// - CR 702.152a: a compound blitz cost (Sabin, Master Monk's "Discard a card",
 ///   Tenacious Underdog's "Pay 2 life").
+/// - CR 702.35a: a compound madness cost (Shadowgrange Archfiend's "{2}{B}, Pay 8 life").
 /// - CR 702.138a: Escape's residual after its mana sub-cost ("Exile three other
 ///   cards from your graveyard"; possibly a Composite, Lunar Hatchling).
 ///
@@ -19342,7 +19406,7 @@ pub(super) fn alternative_cost_residual(
     casting_variant: CastingVariant,
     alternative_cost_keyword: Option<&crate::types::keywords::Keyword>,
 ) -> Result<Option<AbilityCost>, EngineError> {
-    use crate::types::keywords::Keyword;
+    use crate::types::keywords::{Keyword, MadnessCost};
     let keyword_residual = |split: fn(&Keyword) -> Option<Option<AbilityCost>>| {
         super::casting::effective_spell_keywords(state, player, object_id)
             .iter()
@@ -19377,6 +19441,13 @@ pub(super) fn alternative_cost_residual(
         }),
         CastingVariant::Blitz => keyword_residual(|keyword| match keyword {
             Keyword::Blitz(cost) => Some(super::casting::split_blitz_cost_components(cost).1),
+            _ => None,
+        }),
+        CastingVariant::Madness => keyword_residual(|keyword| match keyword {
+            Keyword::Madness(MadnessCost::NonMana(cost)) => {
+                Some(super::casting::split_alt_cost_components(cost).1)
+            }
+            Keyword::Madness(MadnessCost::Mana(_)) => Some(None),
             _ => None,
         }),
         _ => None,
@@ -22101,6 +22172,26 @@ fn additional_cost_x_max(
                     .unwrap_or(u32::MAX),
                 )
             }
+            // CR 202.3 + CR 601.2h: X read as the mana value of what is sacrificed
+            // (Nahiri's Sacrifice) is capped by the dearest permanent that can go.
+            SacrificeRequirement::ObjectCount { .. }
+                if super::cost_payability::target_filter_has_x_mana_value_constraint(
+                    &cost.target,
+                ) =>
+            {
+                let eligible = super::casting::find_eligible_sacrifice_targets(
+                    state,
+                    player,
+                    source_id,
+                    granting_object,
+                    &cost.target,
+                );
+                let mana_values = eligible
+                    .iter()
+                    .filter_map(|object_id| state.objects.get(object_id))
+                    .map(|object| object.effective_mana_value());
+                Some(super::extremum::greatest(mana_values).unwrap_or(0))
+            }
             SacrificeRequirement::ObjectCount { .. }
             | SacrificeRequirement::Aggregate { .. }
             | SacrificeRequirement::All => None,
@@ -22357,7 +22448,7 @@ pub(super) fn activation_cost_needs_x_choice(
     ability: &ResolvedAbility,
     cost: &AbilityCost,
 ) -> bool {
-    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(cost)
+    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(ability, cost)
 }
 
 /// True when an activated ability's cost carries a symbolic X that must be
@@ -22368,12 +22459,16 @@ pub(super) fn activation_cost_needs_x_choice(
 /// whose count is X (CR 107.3a, e.g. "Reveal X red cards from your hand" —
 /// Martyr cycle), or an exile from the graveyard whose count or mana-value
 /// filter reads X (CR 107.3a, e.g. "Exile X cards from your graveyard" —
-/// Necropolis Fiend). `AbilityCost::PayLife`/`PaySpeed` variable amounts
+/// Necropolis Fiend), or a sacrifice that [`sacrifice_announces_x`] (Ruthless
+/// Technomancer). `AbilityCost::PayLife`/`PaySpeed` variable amounts
 /// are handled by a separate, older path (`additional_cost_x_max`'s `PayLife`
 /// arm feeds `stage_spell_cost` directly; `PaySpeed` rides the
 /// mana-ability `PayAmountChoice` channel) so are intentionally not duplicated
 /// here.
-pub(super) fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
+pub(super) fn cost_needs_activation_x_announcement(
+    ability: &ResolvedAbility,
+    cost: &AbilityCost,
+) -> bool {
     match cost {
         AbilityCost::TapCreatures {
             requirement: crate::types::ability::TapCreaturesRequirement::AnnouncedX,
@@ -22393,16 +22488,46 @@ pub(super) fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
             shared_quality: _,
         } => is_bare_x_count(count),
         AbilityCost::Exile { .. } => graveyard_exile_announces_x(cost),
-        AbilityCost::Composite { costs } => costs.iter().any(cost_needs_activation_x_announcement),
+        AbilityCost::Sacrifice(sacrifice) => sacrifice_announces_x(ability, sacrifice),
+        AbilityCost::Composite { costs } => costs
+            .iter()
+            .any(|cost| cost_needs_activation_x_announcement(ability, cost)),
         _ => false,
     }
 }
 
-/// CR 107.3a + CR 601.2b: Once X is announced, a discard or graveyard-exile cost
-/// whose card filter references X must have enough matching cards before target
+/// CR 107.3a + CR 118.3: whether a spell's required cost still finds what it has to
+/// sacrifice at this X ("sacrifice an artifact or creature with mana value X").
+pub(super) fn required_sacrifice_is_payable_at_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    chosen_x: u32,
+) -> bool {
+    let Some(cost) = next_pending_required_cost(pending) else {
+        return true;
+    };
+    let cost = concretize_chosen_x_cost(cost, chosen_x);
+    let mut payable = true;
+    for_each_joint_cost_leg(&cost, &mut |leg| {
+        payable &= !matches!(leg, AbilityCost::Sacrifice(_))
+            || activation_cost_is_payable_after_x_choice(
+                state,
+                player,
+                pending.object_id,
+                leg,
+                &pending.ability,
+                &ManaCost::NoCost,
+            );
+    });
+    payable
+}
+
+/// CR 107.3a + CR 601.2b: Once X is announced, a discard, sacrifice or graveyard-exile
+/// cost whose filter references X must have enough matching cards before target
 /// selection can proceed. This preserves the all-or-nothing cast proposal when
-/// the chosen value is within the numeric maximum but absent from the hand or
-/// graveyard. A graveyard-exile leg arrives with X already bound
+/// the chosen value is within the numeric maximum but absent from the hand, the
+/// battlefield or the graveyard. The last two legs arrive with X already bound
 /// ([`bind_announced_x_activation_legs`]).
 /// CR 601.2g: `unpaid_mana` is what is still to be paid. If it is a real payment,
 /// a mana ability's cost can still put the needed cards into the graveyard.
@@ -22463,6 +22588,19 @@ pub(crate) fn activation_cost_is_payable_after_x_choice(
                     );
                     supply.present.len() + supply.arrivals.len() >= count
                 })
+        }
+        AbilityCost::Sacrifice(sacrifice) if !matches!(sacrifice.target, TargetFilter::SelfRef) => {
+            sacrifice.requirement.fixed_count().is_none_or(|count| {
+                super::casting::find_eligible_sacrifice_targets(
+                    state,
+                    player,
+                    source_id,
+                    ability.context.granting_object,
+                    &sacrifice.target,
+                )
+                .len()
+                    >= count as usize
+            })
         }
         AbilityCost::Composite { costs } => costs.iter().all(|cost| {
             activation_cost_is_payable_after_x_choice(
@@ -30602,8 +30740,13 @@ fn counted_max_x_value(
     // than for `{C}` (Forsaken Monument), or a color costs life that {X} would need, the
     // colored part of the cost decides as well. Then the payment itself is asked, for a
     // spell that nothing but mana helps to pay.
-    let colors_decide =
-        mana_sources::life_is_short_for_mana(state, player) || mana_from_taps.depends_on_the_type();
+    // CR 601.2b + CR 601.2h: "spend only black mana on X" lets only that mana raise X.
+    let x_colors = super::casting::spend_only_on_x_info(state, pending.object_id)
+        .0
+        .filter(|_| pending.activation_ability_index.is_none());
+    let colors_decide = x_colors.is_some()
+        || mana_sources::life_is_short_for_mana(state, player)
+        || mana_from_taps.depends_on_the_type();
     let only_mana_pays = tap_mode.is_none()
         && delve_capacity == 0
         && exile_reduction_capacity == 0
@@ -30612,15 +30755,47 @@ fn counted_max_x_value(
         return by_amount;
     }
     largest_x_satisfying_at_most(by_amount, |x| {
+        let mut total =
+            super::casting::recompute_pending_mana_total(state, player, pending, Some(x));
+        if let Some(colors) = &x_colors {
+            demand_colors_for_x(state, pending, x, &mut total, colors);
+        }
         super::casting::can_feasibly_pay_mana_cost_with_options(
             state,
             player,
             object_id,
-            &super::casting::recompute_pending_mana_total(state, player, pending, Some(x)),
+            &total,
             super::casting::PausedManaPayment::Resumable,
             mana_sources::CapacityUse::Castability,
         )
     })
+}
+
+/// CR 601.2h: a mana total in which the part that {X} stands for asks for one of `colors`, as
+/// colored symbols do, so that the ordinary check answers for "spend only black mana on X". How
+/// much of the total that part is, after the reductions, the payment itself counts.
+fn demand_colors_for_x(
+    state: &GameState,
+    pending: &PendingCast,
+    x: u32,
+    total: &mut ManaCost,
+    colors: &[crate::types::mana::ManaColor],
+) {
+    let (Some(shard), Some(object)) = (
+        ManaCostShard::for_colors(colors),
+        state.objects.get(&pending.object_id),
+    ) else {
+        return;
+    };
+    let mut at_x = pending.clone();
+    at_x.ability.set_chosen_x_recursive(x);
+    at_x.cost = total.clone();
+    let count = super::casting::compute_spend_only_on_x_generic_count(state, object, &at_x);
+    if let ManaCost::Cost { shards, generic } = total {
+        let count = count.min(*generic);
+        *generic -= count;
+        shards.extend(std::iter::repeat_n(shard, count as usize));
+    }
 }
 
 /// Largest `x` for which `predicate(x)` holds, given `predicate` is a monotone
@@ -31669,7 +31844,7 @@ fn finalize_mana_payment_with_resume(
                 } else {
                     excluded_sources
                 };
-                if graveyard_exile_depends_on_mana_payment(state, player, &pending) {
+                if later_leg_depends_on_mana_payment(state, player, &pending) {
                     // CR 601.2h: make this exact payment on a copy first. The
                     // cards have to be there once it is made, and a cost can't be
                     // paid in part.
@@ -31716,7 +31891,7 @@ fn finalize_mana_payment_with_resume(
                             });
                         }
                         return Err(EngineError::ActionNotAllowed(
-                            "Paying this mana leaves too few cards to exile".into(),
+                            "Paying this mana leaves too few cards for the rest of the cost".into(),
                         ));
                     }
                 }
@@ -32119,9 +32294,10 @@ pub(super) fn resume_phyrexian_mana_payment(
 }
 
 /// CR 601.2g + CR 601.2h: whether the mana payment about to be made can leave too
-/// few cards for the graveyard exile that follows it: the activation's announced X
-/// needs one, and mana abilities can still change the graveyard.
-fn graveyard_exile_depends_on_mana_payment(
+/// few cards for the graveyard exile or the sacrifice that follows it: the activation's
+/// announced X needs one, and mana abilities can still change the graveyard or
+/// sacrifice permanents (a Treasure).
+fn later_leg_depends_on_mana_payment(
     state: &GameState,
     player: PlayerId,
     pending: &PendingCast,
@@ -32150,6 +32326,8 @@ fn graveyard_exile_depends_on_mana_payment(
                 )
                 .depends_on_mana_window();
             }
+            depends |= matches!(leg, AbilityCost::Sacrifice(sacrifice)
+                if !matches!(sacrifice.target, TargetFilter::SelfRef));
         });
     }
     depends
@@ -44745,9 +44923,10 @@ many tokens that are copies of it.)";
         runner
             .act(GameAction::DecideOptionalCost { index: 0 })
             .expect("second squad payment must be accepted");
-        runner
-            .act(GameAction::DecideOptionalCost { index: 1 })
-            .expect("declining further squad payments must finish the cast");
+        assert!(
+            matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+            "no mana is left for a third payment, so the cast is finished"
+        );
         runner.advance_until_stack_empty();
 
         let assault_permanents = runner

@@ -21431,6 +21431,9 @@ pub enum CastOfferKind {
     Madness {
         object_id: ObjectId,
         cost: super::mana::ManaCost,
+        /// What the madness cost asks for besides mana ("Pay 8 life"), to be shown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other_cost: Option<Box<AbilityCost>>,
     },
     /// CR 702.xxx: Paradigm (Strixhaven) — turn-based offer to cast a copy.
     Paradigm { offers: Vec<ObjectId> },

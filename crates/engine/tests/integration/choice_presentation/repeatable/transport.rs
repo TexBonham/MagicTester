@@ -433,11 +433,14 @@ pub fn run(t: &mut impl Transport, db: &Arc<CardDatabase>) {
                 ));
                 for i in 0..=n {
                     let state = t.state();
-                    if budget == 5 && i == 1 {
-                        assert!(matches!(
-                            state.waiting_for,
-                            WaitingFor::TargetSelection { .. }
-                        ));
+                    // Once the mana is used up, nothing is asked.
+                    if (if pre { 2 } else { 3 }) + 2 * (i as usize + 1) > budget {
+                        assert_eq!(i, n);
+                        assert!(if pre {
+                            matches!(state.waiting_for, WaitingFor::TargetSelection { .. })
+                        } else {
+                            matches!(state.waiting_for, WaitingFor::Priority { .. })
+                        });
                         break;
                     }
                     let WaitingFor::OptionalCostChoice {
