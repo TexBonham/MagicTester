@@ -30942,7 +30942,8 @@ struct CompoundSubjectPrefix {
 /// the clause chunker (`remainder_trimmed_starts_with_compound_subject_each`) so
 /// its no-split guard and this distributor recognize the same forms: "that
 /// player", "that opponent", "target opponent", "the attacking player", "target
-/// player", "that creature", "[the] defending player" and "those players".
+/// player", "that creature", "[the] defending player", "those players", "the
+/// controller of those creatures" and "another target player".
 fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
@@ -30984,8 +30985,26 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
             },
             tag("those players each "),
         ),
+        // CR 603.2: "those creatures" of a combat damage head (Nelly Borca, Impulsive Accuser):
+        // one combat has one attacking player, so they have one controller.
+        value(
+            TargetFilter::TriggeringSourceController,
+            tag("the controller of those creatures each "),
+        ),
+        value(another_target_player(), tag("another target player each ")),
     ))
     .parse(lower)
+}
+
+/// CR 115.1: "you and another target player each draw a card" (Splinter, Aging Champion): any
+/// player but you.
+fn another_target_player() -> TargetFilter {
+    TargetFilter::PlayerMatching {
+        player: Box::new(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::Controller),
+            relation: PlayerRelation::All,
+        }),
+    }
 }
 
 fn parse_static_compound_subject_prefix(lower: &str) -> Option<CompoundSubjectPrefix> {
@@ -31338,9 +31357,13 @@ fn try_parse_compound_subject_each(
     }
 
     // CR 508.6: "those players" names a player SET; only the coordinated channel
-    // carries it. A conjunct the channel declined stays the unbound gap and never
-    // reaches the halves rewrite, which would bind the set as one recipient.
-    if matches!(second_filter, TargetFilter::PlayerMatching { .. }) {
+    // carries it, as it does the controller of an event's creatures. A conjunct the
+    // channel declined stays the unbound gap and never reaches the halves rewrite,
+    // which would bind the set as one recipient.
+    if matches!(
+        second_filter,
+        TargetFilter::PlayerMatching { .. } | TargetFilter::TriggeringSourceController
+    ) {
         return Some(parsed_clause(Effect::unimplemented(
             subject::UNBOUND_SUBJECT_GAP,
             text,
@@ -39841,6 +39864,11 @@ fn coordinated_player_member(second: &TargetFilter, ctx: &ParseContext) -> Optio
         TargetFilter::DefendingPlayer {
             reading: AttackRelationReading::AsDeclared,
         } => None,
+        // CR 603.2: "those creatures" are the sources of the event only in a
+        // trigger whose event is about creatures.
+        TargetFilter::TriggeringSourceController => (ctx.in_trigger
+            && !subject::trigger_subject_is_player(ctx))
+        .then_some(PlayerFilter::TriggeringSourceController),
         // CR 508.6: "those players" names the attacked players only inside an
         // attack trigger — the head's `DefendingPlayer { .. }` (either reading)
         // antecedent.
@@ -39870,11 +39898,11 @@ pub(super) fn declared_player_controller_ref(filter: &TargetFilter) -> Option<Co
     }
 }
 
-/// CR 115.1: True for the two conjuncts that declare their own player target
-/// ("target player", "target opponent"). Shared by the member mapping and the
-/// `TargetOnly` head rule so both read one decision.
+/// CR 115.1: True for the conjuncts that declare their own player target
+/// ("target player", "target opponent", "another target player"). Shared by the
+/// member mapping and the `TargetOnly` head rule so both read one decision.
 fn is_targeted_player_conjunct(second: &TargetFilter) -> bool {
-    declared_player_controller_ref(second).is_some()
+    declared_player_controller_ref(second).is_some() || *second == another_target_player()
 }
 
 /// CR 101.4 + CR 101.4a + CR 101.4b + CR 608.2e: True when a coordinated body may

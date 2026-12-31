@@ -690,6 +690,7 @@ mod yare_extra_blockers;
 mod yavimaya_enchantress_dynamic_pump;
 mod yenna_aura_token_copy;
 mod yidaro_cycle_publication;
+mod you_and_a_second_player_each;
 mod you_attack_head_tails;
 mod you_have_been_caught_stealing_any_damage;
 mod you_tap_triggers;
