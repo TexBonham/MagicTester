@@ -31,6 +31,7 @@ STEPS = {
     "EndCombat": "end of combat", "End": "end step", "Upkeep": "upkeep", "Draw": "draw",
     "Untap": "untap", "Cleanup": "cleanup",
 }
+SYMBOLS = {"White": "W", "Blue": "U", "Black": "B", "Red": "R", "Green": "G", "Colorless": "C"}
 LINE = re.compile(r"^T(\d+) (\w+): (.*)$")
 # Said twice by the engine, or by the line before.
 ECHOES = re.compile(
@@ -170,8 +171,9 @@ def value(number):
 def mana(cost):
     if cost.get("type") != "Cost":
         return "no mana cost"
-    parts = [str(cost["generic"])] if cost.get("generic") or not cost.get("shards") else []
-    return "{" + "}{".join(parts + [str(shard) for shard in cost.get("shards", [])]) + "}"
+    shards = [SYMBOLS.get(str(shard), str(shard)) for shard in cost.get("shards", [])]
+    generic = [str(cost["generic"])] if cost.get("generic") or not shards else []
+    return "{" + "}{".join(generic + shards) + "}"
 
 
 def sheet(record, face, read, rank, common):
