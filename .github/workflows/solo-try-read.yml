@@ -1,0 +1,66 @@
+name: Solo try read
+
+# Reads every card with the engine of one commit and leaves the reading on the branch
+# check/read-X, for work on a branch named check/try-X: which cards read differently now?
+# Only when the last commit's message has the line
+#   Try-read: all
+on:
+  push:
+    branches: ['check/try-**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: solo-try-read-${{ github.ref }}-${{ contains(github.event.head_commit.message, 'Try-read:') }}
+  cancel-in-progress: true
+
+jobs:
+  read:
+    if: contains(github.event.head_commit.message, 'Try-read:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_SERVER_RELEASE_LTO: "off"
+      CARGO_PROFILE_SERVER_RELEASE_CODEGEN_UNITS: "64"
+      RUST_MIN_STACK: "268435456"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: check/card-file-data
+          path: file
+      - name: Add swap for the compiler
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache-shared-key: rust-solo-play
+          cache-save-if: "false"
+          rustflags: ""
+      - run: ./scripts/annotate_failure.py "Card reader" cargo build --locked --profile server-release -p phase-engine --features cli --bin oracle-gen --bin coverage-report
+      - name: Read the cards
+        run: |
+          mkdir -p all/mtgjson out && gunzip -c file/AtomicCards.json.gz > all/mtgjson/AtomicCards.json
+          export GATED_SETS_AS_OF="$(date -u +%Y-%m-%d)"
+          target/server-release/oracle-gen all --output all/card-data.json --provenance-out all/card-data.provenance.json
+          target/server-release/coverage-report all --all > out/coverage.json
+          mv all/card-data.json out/
+      - name: Put the reading on its branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          echo "${GITHUB_SHA} ${GITHUB_REF_NAME}" > commit.txt
+          xz -T0 -6 card-data.json coverage.json
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "All cards read: ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "data:refs/heads/check/read-${GITHUB_REF_NAME#check/try-}"
