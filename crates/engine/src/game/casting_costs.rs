@@ -30593,7 +30593,8 @@ fn counted_max_x_value(
     // than for `{C}` (Forsaken Monument), or a color costs life that {X} would need, the
     // colored part of the cost decides as well. Then the payment itself is asked, for a
     // spell that nothing but mana helps to pay.
-    let colors_decide = funding.mana_can_take_all_life() || mana_from_taps.depends_on_the_type();
+    let colors_decide = mana_sources::life_is_short_for_mana(state, player)
+        || mana_from_taps.depends_on_the_type();
     let only_mana_pays = tap_mode.is_none()
         && delve_capacity == 0
         && exile_reduction_capacity == 0
