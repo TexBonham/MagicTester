@@ -406,6 +406,7 @@ mod terra_magical_adept_milled_enchantment;
 mod terror_of_the_peaks_issue_2911;
 mod text_substitution_cr612;
 mod teysa_wojek_investigate_per_opponent;
+mod that_many_is_what_the_condition_measured;
 mod that_many_of_own_discard_or_sacrifice;
 mod that_player_is_the_one_chosen;
 mod that_player_of_a_trigger_is_not_a_target;
