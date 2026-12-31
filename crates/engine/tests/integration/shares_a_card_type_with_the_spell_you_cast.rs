@@ -64,13 +64,7 @@ fn play(cheaper: bool, accept: bool) -> (bool, Vec<&'static str>, usize) {
 
 #[test]
 fn baral_and_kari_zev_cast_a_cheaper_spell_of_the_same_type() {
-    let (was_cast, offered, ragavans) = play(true, true);
-    assert!(was_cast);
-    assert!(
-        offered.is_empty() || offered == ["Night's Whisper"],
-        "{offered:?}"
-    );
-    assert_eq!(ragavans, 0);
+    assert_eq!(play(true, true), (true, vec!["Night's Whisper"], 0));
 }
 
 #[test]

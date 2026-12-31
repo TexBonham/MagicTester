@@ -2734,6 +2734,28 @@ fn freeze_resolution_filter_prop(
             }),
             relation,
         },
+        // The same with the spell that triggered the ability (Baral and Kari Zev).
+        FilterProp::SharesQuality {
+            quality,
+            reference: Some(reference),
+            relation,
+        } if matches!(*reference, TargetFilter::TriggeringSource) => FilterProp::SharesQuality {
+            quality,
+            reference: Some(
+                crate::game::targeting::resolve_event_context_targets(
+                    state,
+                    &reference,
+                    ability.source_id,
+                )
+                .into_iter()
+                .find_map(|target| match target {
+                    TargetRef::Object(id) => Some(Box::new(TargetFilter::SpecificObject { id })),
+                    TargetRef::Player(_) => None,
+                })
+                .unwrap_or(reference),
+            ),
+            relation,
+        },
         prop => prop,
     }
 }
