@@ -40634,6 +40634,10 @@ fn activation_verdict_inner(
         // spell-cast path fix from issue #310.
         let mut resolved =
             build_activation_with_defined_x(state, &ability_def, source_id, player, defined_x);
+        // CR 113.7a: pinned as `handle_activate_ability` pins it, so that an ability of a card
+        // in hand or in the graveyard (Colossal Skyturtle) isn't taken for the spell that the
+        // card would be, when a permanent has protection from spells.
+        resolved.set_departure_pin_recursive(source_id, obj.incarnation);
 
         // CR 613.1: an object's characteristics are determined by starting with
         // the actual object, so when `layers_dirty` is clean the live state IS
