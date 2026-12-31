@@ -17,8 +17,6 @@ face = [
   { key = "acererak the archlich", class = "wrong_player", clauses = ["Whenever Acererak attacks, for each opponent, you create a 2/2 black Zombie creature token unless that player sacrifices a creature of their choice."] },
   { key = "acquire", class = "wrong_object", clauses = ["Search target opponent's library for an artifact card and put that card onto the battlefield under your control."] },
   { key = "acquisitions expert", class = "wrong_zone", clauses = ["You choose one of those cards."] },
-  # “Second main phase” still matches every postcombat main phase, including later ones.
-  { key = "acrobatic cheerleader", class = "trigger_wrong", clauses = ["Survival — At the beginning of your second main phase, if this creature is tapped, put a flying counter on it."] },
   { key = "adarkar valkyrie", class = "target_wrong", clauses = ["{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control."] },
   { key = "addle", class = "missing_effect", clauses = ["Target player reveals their hand and you choose a card of that color from it."] },
   { key = "admiral's order", class = "cost_wrong", clauses = ["Raid — If you attacked this turn, you may pay {U} rather than pay this spell's mana cost.", "Counter target spell."] },
