@@ -22,11 +22,11 @@ pub(crate) use search::parse_search_name_reference_suffix;
 
 pub(crate) use lower::{
     capitalize, convert_terminal_attachment_host_reference, lower_effect_chain_ir,
-    parse_controls_permanent_object, parse_counter_suffix_body_combinator,
-    parse_countless_counter_element, parse_with_counters_suffix,
-    parse_with_counters_suffix_spanned, player_lookback_relative_clause_owns_suffix,
-    publishes_chain_created_referent, strip_trailing_duration, strip_trailing_where_x,
-    PrintedTargetWord,
+    parse_controls_permanent_object, parse_copy_gains_haste_and_quoted_grant,
+    parse_counter_suffix_body_combinator, parse_countless_counter_element,
+    parse_with_counters_suffix, parse_with_counters_suffix_spanned,
+    player_lookback_relative_clause_owns_suffix, publishes_chain_created_referent,
+    strip_trailing_duration, strip_trailing_where_x, PrintedTargetWord,
 };
 // pub(super) re-exports used by sibling submodules via `super::fn_name()`.
 pub(super) use lower::{
@@ -44073,7 +44073,7 @@ fn parse_free_cast_zone_word(input: &str) -> OracleResult<'_, Zone> {
 /// CR 614.1a: "If those spells would be put into your graveyard, exile them
 /// instead" is not a standalone effect. It modifies the preceding free-cast
 /// window so each spell cast through that window receives the replacement rider.
-fn is_free_cast_exile_instead_rider(input: &str) -> bool {
+pub(super) fn is_free_cast_exile_instead_rider(input: &str) -> bool {
     type E<'a> = OracleError<'a>;
 
     all_consuming((

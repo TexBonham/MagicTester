@@ -2974,7 +2974,9 @@ pub(super) fn fold_copy_spell_gains_haste_and_quoted_grant(def: &mut AbilityDefi
 /// trigger), reusing the shared keyword-list and quoted-ability classifiers.
 /// Returns `None` unless the text has BOTH a keyword grant and a quoted-ability
 /// grant, so an unrelated "the copy ..." Unimplemented is never mis-folded.
-fn parse_copy_gains_haste_and_quoted_grant(desc: &str) -> Option<Vec<ContinuousModification>> {
+pub(crate) fn parse_copy_gains_haste_and_quoted_grant(
+    desc: &str,
+) -> Option<Vec<ContinuousModification>> {
     let lower = desc.to_lowercase();
     let tp = TextPair::new(desc, &lower);
     // Strip the "the copy " subject (case-insensitive), leaving "gains <...>" so
@@ -2983,9 +2985,15 @@ fn parse_copy_gains_haste_and_quoted_grant(desc: &str) -> Option<Vec<ContinuousM
     let rest = tp.strip_prefix("the copy ")?.original;
     let mut mods = crate::parser::oracle_static::parse_continuous_modifications(rest);
     let quoted = crate::parser::oracle_static::parse_quoted_ability_modifications(rest);
-    if mods.is_empty() || quoted.is_empty() {
+    if quoted.is_empty()
+        || mods
+            .iter()
+            .all(|modification| quoted.contains(modification))
+    {
         return None;
     }
+    // The keyword-clause extractor may read the quoted ability, too: the copy gains it once.
+    mods.retain(|modification| !quoted.contains(modification));
     mods.extend(quoted);
     Some(mods)
 }
@@ -18746,6 +18754,11 @@ mod tests {
                         Some(Effect::Sacrifice { .. }))
             )),
             "expected GrantTrigger wrapping an end-step Sacrifice; got {mods:?}"
+        );
+        assert_eq!(
+            mods.len(),
+            2,
+            "the copy gains the quoted ability once, not once per reader; got {mods:?}"
         );
     }
 

@@ -27,7 +27,8 @@ use super::oracle_effect::become_copy_except::{
 };
 use super::oracle_effect::gap_diagnosis::{swallowed_clause_gap, GuardWord, SwallowedAxis};
 use super::oracle_effect::{
-    parse_copy_cast_head_connector, parse_spell_graveyard_replacement_rider,
+    is_free_cast_exile_instead_rider, parse_copy_cast_head_connector,
+    parse_copy_gains_haste_and_quoted_grant, parse_spell_graveyard_replacement_rider,
     player_lookback_relative_clause_owns_suffix,
 };
 use super::oracle_ir::context::ParseContext;
@@ -39,8 +40,8 @@ use super::oracle_ir::feature::{
 use super::oracle_nom::condition::parse_inner_condition;
 use super::oracle_nom::error::OracleError;
 use super::oracle_nom::primitives::{
-    parse_loyalty_symbol_delta, scan_at_word_boundaries, scan_at_word_boundaries_with_offset,
-    scan_contains, scan_preceded, split_sentence_units,
+    parse_counter_type_typed, parse_loyalty_symbol_delta, scan_at_word_boundaries,
+    scan_at_word_boundaries_with_offset, scan_contains, scan_preceded, split_sentence_units,
 };
 use super::oracle_nom::quantity::parse_using_mana_produced_by_head;
 use super::oracle_nom::target::parse_supertype_word;
@@ -57,15 +58,17 @@ use super::swallow_evidence::UnitEvidence;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, CastManaObjectScope,
-    CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipRun,
+    CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipCall, CoinFlipRun,
     CombatRelationSubject, Comparator, ContinuousModification, CopyManaValueLimit,
     CopyRetargetPermission, DamageAssignmentBasis, DamageModification, DelayedTriggerCondition,
     Duration, Effect, FilterProp, ManaModification, ManaProduction, ModalSelectionConstraint,
-    OpponentMayScope, ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef,
-    ReplacementCondition, ReplacementDefinition, ReplacementMode, RestrictionExpiry,
-    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, TargetFilter,
-    TargetReadOrigin, ThisWayCause, TieResolution, TriggerCondition, TriggerConstraint,
-    TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally, ZoneOwner,
+    OpponentMayScope, ParsedCondition, PerPlayerScope, PermissionGrantee, PlayerFilter,
+    PlayerScope, QuantityExpr, QuantityModification, QuantityRef, ReplacementCondition,
+    ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellCastingOptionKind,
+    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
+    TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution, TriggerCondition,
+    TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally,
+    VoterScope, ZoneOwner,
 };
 use crate::types::ability::{HistoryWindow, TurnWindow};
 use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
@@ -88,7 +91,7 @@ use nom::{
     branch::alt,
     bytes::complete::{tag, take_until, take_while1},
     character::complete::{digit1, multispace0},
-    combinator::{all_consuming, eof, map, opt, peek, value, verify},
+    combinator::{all_consuming, eof, map, opt, peek, recognize, value, verify},
     sequence::{preceded, terminated},
     Parser,
 };
@@ -295,7 +298,7 @@ pub(crate) fn check_swallowed_clauses(
         detect_combat_pairing_relation(&cleaned, fragment, &evidence, &mut found);
         detect_cast_mana_source_qualifier(&cleaned, fragment, &evidence, &mut found);
         detect_duration_next_turn(&cleaned, fragment, &evidence, &mut found);
-        detect_optional_may_have(&cleaned, fragment, &evidence, &mut found);
+        detect_optional_may_have(&cleaned, fragment, &scoped, &evidence, &mut found);
         detect_apnap(&cleaned, fragment, &scoped, &mut found);
         detect_modal_dynamic_max_dropped(&cleaned, fragment, &evidence, &mut found);
         detect_damage_subject_conjunction(&cleaned, fragment, &scoped, &mut found);
@@ -807,6 +810,10 @@ fn countered_spell_zone_redirect_is_only_instead_marker(
 
 /// CR 614.1a + CR 608.2c: Discharge the one rider sentence with a matching
 /// grant. Ambiguous units retain their sentences for the normal guard checks.
+///
+/// CR 608.2g: the plural rider "If those spells would be put into your graveyard, exile
+/// them instead" (Invoke Calamity) is the `graveyard_replacement` of the free-cast window
+/// that casts them.
 fn strip_represented_cast_grant_redirect<'a>(
     cleaned: &'a str,
     evidence: &UnitEvidence,
@@ -817,6 +824,10 @@ fn strip_represented_cast_grant_redirect<'a>(
         .enumerate()
         .filter_map(|(index, sentence)| {
             parse_spell_graveyard_replacement_rider(sentence)
+                .or_else(|| {
+                    is_free_cast_exile_instead_rider(sentence)
+                        .then_some(SpellStackToGraveyardReplacement::Exile)
+                })
                 .map(|destination| (index, destination))
         });
     let Some((index, destination)) = riders.next() else {
@@ -828,6 +839,8 @@ fn strip_represented_cast_grant_redirect<'a>(
                 permission: CastingPermission::PlayFromExile {
                     graveyard_replacement: Some(actual), ..
                 }, ..
+            } | Effect::FreeCastFromZones {
+                graveyard_replacement: Some(actual), ..
             } if *actual == destination)
         })
     {
@@ -1153,6 +1166,11 @@ fn detect_optional_you_may(
     if any_ability_is_optional(parsed) {
         return;
     }
+    // CR 707.10c + CR 614.1a: "You may choose new targets for the additional copy"
+    // (Twinning Staff) belongs to the `CopySpell` replacement that adds the copy.
+    if additional_copy_retarget_is_only_you_may_marker(cleaned, parsed) {
+        return;
+    }
     // CR 700.2a / CR 601.2b: "you may choose both instead" grants a modal
     // choice range, not an optional effect during resolution.
     if parsed_has_conditional_modal_override(parsed, ConditionalModalOverride::Count) {
@@ -1209,6 +1227,32 @@ fn detect_optional_you_may(
         truncate(original, 140),
         None,
     ));
+}
+
+/// CR 707.10c + CR 614.1a: true when every "you may " of the unit opens "choose new
+/// targets for the additional copy" and a `CopySpell` replacement of the unit adds copies.
+/// The runtime offers new targets for each added copy, whatever the copying effect itself
+/// allows (Twinning Staff ruling), so the replacement is the whole of that sentence.
+fn additional_copy_retarget_is_only_you_may_marker(
+    cleaned: &str,
+    parsed: &ParsedAbilities,
+) -> bool {
+    parsed.replacements.iter().any(|replacement| {
+        matches!(replacement.event, ReplacementEvent::CopySpell)
+            && matches!(
+                replacement.quantity_modification,
+                Some(QuantityModification::Plus { .. })
+            )
+    }) && cleaned
+        .match_indices("you may ") // allow-noncombinator: swallow detector marker scan on classified text
+        .all(|(idx, marker)| {
+            (
+                tag::<_, _, OracleError<'_>>("choose new targets for the additional "),
+                alt((tag("copy"), tag("copies"))),
+            )
+                .parse(&cleaned[idx + marker.len()..])
+                .is_ok()
+        })
 }
 
 // ── AST predicates ──────────────────────────────────────────────────────
@@ -3417,79 +3461,272 @@ fn distinct_card_type_constraint_count(scoped: &ParsedAbilities) -> usize {
 /// take its max over the trigger roots and over the replacement roots — see
 /// [`distinct_card_type_constraint_count`] for why split trigger and replacement
 /// roots of one printed ability count once.
-fn root_aware_count(scoped: &ParsedAbilities, per_def: fn(&AbilityDefinition) -> usize) -> usize {
-    scoped.abilities.iter().map(per_def).sum::<usize>()
+fn root_aware_count(
+    scoped: &ParsedAbilities,
+    per_def: impl Fn(&AbilityDefinition) -> usize,
+) -> usize {
+    scoped.abilities.iter().map(&per_def).sum::<usize>()
         + scoped
             .triggers
             .iter()
             .filter_map(|t| t.execute.as_deref())
-            .map(per_def)
+            .map(&per_def)
             .max()
             .unwrap_or(0)
         + scoped
             .replacements
             .iter()
             .filter_map(|r| r.execute.as_deref())
-            .map(per_def)
+            .map(&per_def)
             .max()
             .unwrap_or(0)
 }
 
-/// CR 102.2 + CR 608.2c: the number of per-opponent choices `def`'s tree
-/// represents, one per `ChooseFromZone { zone_owner: Each(Opponents) }`.
+/// What a printed "for each ..." clause repeats or distributes, when the parse keeps
+/// that in the shape of an effect. There is no `QuantityExpr` for the generic probes to
+/// see: the population, the ballots or the flips ARE the amount.
 ///
-/// "For each opponent, choose an artifact or land that player controls"
-/// (Ultimate Magic: Meteor) realizes its per-opponent iteration as the
-/// choice's population, not as a `QuantityExpr`, so the generic quantity probes
-/// cannot see it.
-fn def_tree_per_opponent_choice_count(def: &AbilityDefinition) -> usize {
-    let mut count = 0usize;
-    let _ = visit_ability_def(def, &mut |effect| {
-        if matches!(
-            effect,
-            Effect::ChooseFromZone {
-                zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
-                ..
-            }
-        ) {
-            count += 1;
-        }
-        ControlFlow::Continue(())
-    });
-    count
+/// Each variant names one head and the one effect shape that represents it
+/// ([`def_carries_for_each`]); a head without its shape stays reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ForEachCarrier<'a> {
+    /// CR 102.2 + CR 608.2c: "For each opponent, choose an artifact or land that player
+    /// controls" (Ultimate Magic: Meteor), "For each player, choose a creature card in
+    /// that player's graveyard" (Ghouls' Night Out): the choice's own population.
+    Choice(PerPlayerScope),
+    /// CR 700.3: "For each opponent, you choose one of their piles" (Make an Example).
+    PileChoice,
+    /// CR 701.38d: "For each time vote, take an extra turn" (Expropriate): the body is
+    /// that choice's slot of a vote that resolves once per ballot.
+    Vote(&'a str),
+    /// CR 705.2: "For each flip you won, create a token" (Mirror March), "for each coin
+    /// that comes up heads" (Ral Zarek): the reward is the run's branch.
+    WonFlip(CoinFlipCall),
+    /// CR 608.2c: "Choose up to two target creatures. For each of those creatures,
+    /// create a token that's a copy of that creature" (Hate Mirage, Twinflame): one copy
+    /// for each announced target.
+    AnnouncedTargetCopy,
+    /// CR 108.3 + CR 611.2a: "For each of those cards, its owner may play it" (Suspend
+    /// Aggression): one permission per exiled card, each bound to that card's owner.
+    OwnerPlayPermission,
+    /// CR 606.3: "For each planeswalker you control, you may activate one of its loyalty
+    /// abilities once this turn" (The Chain Veil): the raised limit covers each of them.
+    LoyaltyPermission,
 }
 
-/// CR 102.2 + CR 608.2c: true when every `"for each "` occurrence the line
-/// raises opens a "for each opponent, choose …" clause and each is represented
-/// by its own per-opponent `ChooseFromZone`. Occurrence-counted like
-/// [`for_each_card_type_constraints_cover_all_for_each_markers`]: a second,
-/// unrepresented `"for each "` in the unit still warns, and a raised occurrence
-/// with any other continuation belongs to a clause this carrier does not
-/// represent.
-fn per_opponent_choices_cover_all_for_each_markers(
+/// The carrier a "for each ..." clause asks for, or an error for a clause that has none
+/// (its amount must then be a `QuantityExpr`, or was lost).
+fn parse_for_each_carrier(input: &str) -> nom::IResult<&str, ForEachCarrier<'_>, OracleError<'_>> {
+    preceded(
+        tag("for each "),
+        alt((
+            value(
+                ForEachCarrier::PileChoice,
+                tag("opponent, you choose one of their piles"),
+            ),
+            map(
+                terminated(
+                    alt((
+                        value(PerPlayerScope::Opponents, tag("opponent")),
+                        value(PerPlayerScope::AllPlayers, tag("player")),
+                    )),
+                    (opt(tag(",")), opt(tag(" you")), tag(" choose ")),
+                ),
+                ForEachCarrier::Choice,
+            ),
+            value(
+                ForEachCarrier::WonFlip(CoinFlipCall::Called),
+                (tag("flip you "), alt((tag("won"), tag("win")))),
+            ),
+            value(
+                ForEachCarrier::WonFlip(CoinFlipCall::FaceOnly),
+                (
+                    tag("coin that "),
+                    alt((tag("comes"), tag("came"))),
+                    tag(" up heads"),
+                ),
+            ),
+            value(
+                ForEachCarrier::AnnouncedTargetCopy,
+                (
+                    tag("of "),
+                    alt((tag("them"), tag("those creatures"), tag("those permanents"))),
+                    tag(", create a token that's a copy of "),
+                    alt((tag("it"), tag("that creature"), tag("that permanent"))),
+                ),
+            ),
+            value(
+                ForEachCarrier::OwnerPlayPermission,
+                (
+                    tag("of those cards, its owner may "),
+                    alt((tag("play"), tag("cast"))),
+                    tag(" it "),
+                ),
+            ),
+            value(
+                ForEachCarrier::LoyaltyPermission,
+                (
+                    tag("planeswalker you control, "),
+                    tag("you may activate one of its loyalty abilities once this turn"),
+                ),
+            ),
+            map(
+                terminated(
+                    take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-'),
+                    tag(" vote"),
+                ),
+                ForEachCarrier::Vote,
+            ),
+        )),
+    )
+    .parse(input)
+}
+
+/// CR 608.2c + CR 705.2: whether following `reward` once per won flip is what "for each
+/// flip you won, <reward>" says. The runtime makes one token or counter instruction of all
+/// wins (`flip_coin::count_paid_per_win`), and extra turns are taken one after another
+/// anyway. Any other reward (damage, life) would be split into one event per win, so its
+/// quantifier stays reported.
+fn flip_reward_pays_every_win(reward: &AbilityDefinition) -> bool {
+    matches!(
+        &*reward.effect,
+        Effect::Token {
+            count: QuantityExpr::Fixed { .. },
+            ..
+        } | Effect::CopyTokenOf {
+            count: QuantityExpr::Fixed { .. },
+            ..
+        } | Effect::PutCounter {
+            count: QuantityExpr::Fixed { .. },
+            ..
+        } | Effect::ExtraTurn { .. }
+    )
+}
+
+/// Whether `def` itself is the effect shape that represents `carrier`.
+fn def_carries_for_each(def: &AbilityDefinition, carrier: ForEachCarrier<'_>) -> bool {
+    match (carrier, &*def.effect) {
+        (
+            ForEachCarrier::Choice(scope),
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(found),
+                ..
+            },
+        ) => *found == scope,
+        (
+            ForEachCarrier::PileChoice,
+            Effect::SeparateIntoPiles {
+                partition_subject: VoterScope::EachOpponent,
+                chooser: PlayerScope::Controller,
+                ..
+            },
+        ) => true,
+        (
+            ForEachCarrier::Vote(choice),
+            Effect::Vote {
+                choices,
+                per_choice_effect,
+                tally_mode: VoteTally::PerVote,
+                subject: VoteSubject::Named,
+                ..
+            },
+        ) => choices
+            .iter()
+            .zip(per_choice_effect)
+            .any(|(word, _)| word == choice),
+        (
+            ForEachCarrier::WonFlip(call),
+            Effect::FlipCoins {
+                flips,
+                win_effect: Some(reward),
+                lose_effect: None,
+                ..
+            },
+        ) => {
+            let run_call = match flips {
+                CoinFlipRun::Exactly { call, .. } => *call,
+                CoinFlipRun::UntilLoss => CoinFlipCall::Called,
+            };
+            run_call == call && flip_reward_pays_every_win(reward)
+        }
+        (ForEachCarrier::AnnouncedTargetCopy, Effect::TargetOnly { .. }) => {
+            def.multi_target.is_some()
+                && def.sub_ability.as_deref().is_some_and(|sub| {
+                    matches!(
+                        &*sub.effect,
+                        Effect::CopyTokenOf {
+                            target: TargetFilter::ParentTarget,
+                            ..
+                        }
+                    )
+                })
+        }
+        (
+            ForEachCarrier::OwnerPlayPermission,
+            Effect::GrantCastingPermission {
+                target: TargetFilter::TrackedSet { .. },
+                grantee: PermissionGrantee::ObjectOwner,
+                ..
+            },
+        ) => true,
+        (
+            ForEachCarrier::LoyaltyPermission,
+            Effect::GrantExtraLoyaltyActivations {
+                target: TargetFilter::Controller,
+                ..
+            },
+        ) => true,
+        _ => false,
+    }
+}
+
+/// How many printed clauses with `carrier` the unit's parse represents.
+fn represented_for_each_carriers(scoped: &ParsedAbilities, carrier: ForEachCarrier<'_>) -> usize {
+    root_aware_count(scoped, |root| {
+        let mut count = 0usize;
+        let _ = visit_ability_def_nodes(root, &mut |node| {
+            if let DefinitionNode::Ability(def) = node {
+                count += usize::from(def_carries_for_each(def, carrier));
+            }
+            ControlFlow::Continue(())
+        });
+        count
+    })
+}
+
+/// CR 608.2c: true when every `"for each "` occurrence the line raises opens a clause that
+/// an effect shape of the parse represents ([`ForEachCarrier`]).
+///
+/// Occurrence-counted like [`for_each_card_type_constraints_cover_all_for_each_markers`]:
+/// each printed clause consumes one represented carrier of its own kind, so a second clause
+/// the parse dropped still warns, and so does a clause with any other continuation.
+fn for_each_carriers_cover_all_for_each_markers(
     cleaned: &str,
     markers: &[&'static str],
     scoped: &ParsedAbilities,
 ) -> bool {
-    if markers.len() != 1 || markers[0] != "for each " {
+    if markers != ["for each "] {
         return false;
     }
-    let mut raised = 0usize;
-    // allow-noncombinator: swallow detector marker scan on classified text
-    for (idx, _) in cleaned.match_indices("for each ") {
-        let rest = &cleaned[idx + "for each ".len()..];
-        let opens_choice = alt((
-            tag::<_, _, nom::error::Error<&str>>("opponent, choose "),
-            tag("opponent choose "),
-        ))
-        .parse(rest)
-        .is_ok();
-        if !opens_choice {
-            return false;
-        }
-        raised += 1;
-    }
-    raised > 0 && root_aware_count(scoped, def_tree_per_opponent_choice_count) >= raised
+    let printed: Option<Vec<ForEachCarrier<'_>>> = cleaned
+        .match_indices("for each ") // allow-noncombinator: swallow detector marker scan on classified text
+        .map(|(idx, _)| {
+            let (_, carrier) = parse_for_each_carrier(&cleaned[idx..]).ok()?;
+            // CR 115.1: the copies are made for announced targets only. "Choose any number
+            // of tokens you control with different names" (Battle for Bretagard) announces
+            // none, so a parse that made targets of them doesn't represent it.
+            (carrier != ForEachCarrier::AnnouncedTargetCopy
+                || scan_contains(&cleaned[..idx], "target"))
+            .then_some(carrier)
+        })
+        .collect();
+    printed.is_some_and(|printed| {
+        !printed.is_empty()
+            && printed.iter().all(|carrier| {
+                printed.iter().filter(|other| *other == carrier).count()
+                    <= represented_for_each_carriers(scoped, *carrier)
+            })
+    })
 }
 
 /// CR 205.2 + CR 608.2c/d: true when every `"for each "` occurrence the line
@@ -3523,6 +3760,37 @@ fn for_each_card_type_constraints_cover_all_for_each_markers(
     let raised = cleaned.matches("for each ").count();
     let represented = distinct_card_type_constraint_count(scoped);
     raised > 0 && represented >= raised
+}
+
+/// CR 614.1a: true when every dynamic-quantity marker the line raises is an `" equal to "`
+/// that opens "~'s power instead", each discharged by its own
+/// `DamageModification::SetToSourcePower`: "that source deals damage equal to Ojer
+/// Axonil's power instead". The amount is read from the replacement's source when the
+/// damage would be dealt, so the parse holds no `QuantityExpr`.
+///
+/// Occurrence-counted (as [`copy_mana_value_limits_cover_all_equal_to_markers`]): any
+/// other `" equal to "` in the unit still warns.
+fn source_power_damage_covers_all_equal_to_markers(
+    name_normalized: NameNormalized<'_>,
+    markers: &[&'static str],
+    evidence: &UnitEvidence,
+) -> bool {
+    if markers != [" equal to "] {
+        return false;
+    }
+    let raised: Vec<bool> = name_normalized
+        .0
+        .match_indices(" equal to ") // allow-noncombinator: swallow detector marker scan on classified text
+        .map(|(idx, marker)| {
+            tag::<_, _, OracleError<'_>>("~'s power instead")
+                .parse(&name_normalized.0[idx + marker.len()..])
+                .is_ok()
+        })
+        .collect();
+    let represented = evidence.count::<DamageModification>(|modification| {
+        matches!(modification, DamageModification::SetToSourcePower)
+    });
+    !raised.is_empty() && raised.iter().all(|opens| *opens) && raised.len() <= represented
 }
 
 /// A unit's text with the card's own name collapsed to its self-reference
@@ -3918,20 +4186,17 @@ fn detect_dynamic_qty(
     if for_each_card_type_constraints_cover_all_for_each_markers(cleaned, &markers, scoped) {
         return;
     }
-    // CR 102.2 + CR 608.2c: "For each opponent, choose …" (Ultimate Magic:
-    // Meteor) realizes its iteration as a per-opponent `ChooseFromZone`
-    // population; one choice discharges one raised "for each " occurrence.
-    if per_opponent_choices_cover_all_for_each_markers(cleaned, &markers, scoped) {
+    // CR 608.2c: a "for each …" whose population, ballots, flips, targets or permissions
+    // are the effect's own shape (`ForEachCarrier`). A carrier discharges one raised
+    // "for each " occurrence of its own kind.
+    if for_each_carriers_cover_all_for_each_markers(cleaned, &markers, scoped) {
         return;
     }
-    // CR 705.2: "For each flip you won, …" (Crazed Firecat, Mirror March, Goblin
-    // Traprunner) is deliberately NOT exempted. `FlipCoins` runs its count-one
-    // `win_effect` once per won flip, so the reward is not one batched addition
-    // (CR 614.1a, Hardened Scales), the copies do not enter together (CR 603.6a),
-    // the attacking token is not offered its defender choice (CR 508.4), and a
-    // replacement prompt drops the rest of the run (CR 608.2c). The quantifier
-    // stays a reported gap until the reward uses the aggregate win count; the
-    // fence test is `per_win_coin_flip_quantifiers_stay_reported`.
+    // CR 614.1a: "that source deals damage equal to ~'s power instead" (Ojer Axonil) is
+    // the replacement's own modification, `DamageModification::SetToSourcePower`.
+    if source_power_damage_covers_all_equal_to_markers(name_normalized, &markers, evidence) {
+        return;
+    }
 
     // CR 406.3a + CR 611.2a: "For each card exiled this way, the player who
     // exiled it may play it" (Vulcan Mind-Meld) distributes one grant per
@@ -4328,15 +4593,24 @@ fn player_iterations_cover_all_for_each_markers(
         })
 }
 
-/// The counter-multiplier phrases whose ×2 is carried intrinsically by the
-/// resolver: the "+1/+1 counters" form (`Effect::MultiplyCounter`) and the
-/// "each kind of counter" form (`Effect::Double { DoubleTarget::Counters }`,
-/// counter.rs). Each phrase CONTAINS the marker "the number of ", which is why
-/// it accounts for one occurrence of it.
-const COUNTER_MULTIPLIER_PHRASES: &[&str] = &[
-    "double the number of +1/+1 counters",
-    "double the number of each kind of counter",
-];
+/// CR 701.10e: a counter-multiplier phrase, whose ×2 is carried intrinsically by the
+/// resolver: "double the number of +1/+1 counters" or "... of time counters"
+/// (`Effect::MultiplyCounter`) and the "each kind of counter" form
+/// (`Effect::Double { DoubleTarget::Counters }`, counter.rs). The phrase CONTAINS the
+/// marker "the number of ", which is why it accounts for one occurrence of it.
+fn parse_counter_multiplier_phrase(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+    value(
+        (),
+        (
+            tag("double the number of "),
+            alt((
+                value((), tag("each kind of counter")),
+                value((), (parse_counter_type_typed, tag(" counters"))),
+            )),
+        ),
+    )
+    .parse(input)
+}
 
 /// CR 701.10e: True when the ONLY dynamic-quantity marker in `cleaned` is the
 /// one a counter-multiplier phrase carries intrinsically.
@@ -4357,20 +4631,21 @@ const COUNTER_MULTIPLIER_PHRASES: &[&str] = &[
 /// [`multiplier_phrase_is_only_dynamic_marker`] already uses, and it
 /// makes the accounting positional instead of type-level.
 fn cleaned_has_only_counter_multiplier_dynamic(cleaned: &str) -> bool {
-    let has_counter_multiplier = COUNTER_MULTIPLIER_PHRASES
-        .iter()
-        // allow-noncombinator: swallow detector phrase scan on classified text
-        .any(|phrase| cleaned.contains(phrase));
+    // Strip every accepted phrase (all occurrences — two multipliers account for
+    // two markers), then require NO dynamic marker to remain.
+    let mut residual = String::with_capacity(cleaned.len());
+    let mut rest = cleaned;
+    let mut has_counter_multiplier = false;
+    while let Some((before, (), after)) = scan_preceded(rest, parse_counter_multiplier_phrase) {
+        has_counter_multiplier = true;
+        residual.push_str(before);
+        residual.push(' ');
+        rest = after;
+    }
     if !has_counter_multiplier {
         return false;
     }
-    // Strip every accepted phrase (all occurrences — two multipliers account for
-    // two markers), then require NO dynamic marker to remain.
-    let residual = COUNTER_MULTIPLIER_PHRASES
-        .iter()
-        .fold(cleaned.to_string(), |text, phrase| {
-            text.replace(phrase, " ")
-        });
+    residual.push_str(rest);
     // allow-noncombinator: swallow detector marker scan on classified text
     !(residual.contains(" twice ") || OTHER_DYNAMIC_MARKERS.iter().any(|m| residual.contains(m)))
 }
@@ -5372,6 +5647,157 @@ fn strip_copy_or_counter_guard<'a>(cleaned: &'a str, parsed: &ParsedAbilities) -
     }
 }
 
+/// CR 106.6: drops each "If that mana is spent on an instant or sorcery spell, that spell
+/// can't be countered" sentence (Boseiju, Who Shelters All) whose own grant a mana effect
+/// of the unit carries. The sentence is read by the grant's parser, so a sentence with
+/// another filter, or one the parse dropped, stays for the detector.
+fn strip_represented_uncounterable_mana_riders<'a>(
+    cleaned: &'a str,
+    evidence: &UnitEvidence,
+) -> Cow<'a, str> {
+    let is_represented = |sentence: &str| {
+        crate::parser::oracle_effect::mana::parse_mana_spell_grant(sentence).is_some_and(|riders| {
+            matches!(riders[..], [ManaSpellGrant::CantBeCountered { .. }])
+                && evidence.any_effect(|effect| {
+                    matches!(effect, Effect::Mana { grants, .. } if grants.contains(&riders[0]))
+                })
+        })
+    };
+    let sentences = split_sentence_units(cleaned);
+    // A text without such a sentence stays as it is: rejoining the sentences would move
+    // their spaces, and the detector reads " if " with its spaces.
+    if !sentences.iter().copied().any(is_represented) {
+        return Cow::Borrowed(cleaned);
+    }
+    // A dropped sentence leaves its separator, so an "if" that now opens the text still
+    // reads as " if ".
+    Cow::Owned(
+        sentences
+            .into_iter()
+            .map(|sentence| {
+                if is_represented(sentence) {
+                    ""
+                } else {
+                    sentence
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// CR 707.10f + CR 608.3f: drops "If it's a permanent spell, the copy gains haste and
+/// "…"" (Nalfeshnee) when a spell copy of the unit carries those grants. They are stamped
+/// on every copy, and only a copy that becomes a permanent can use them, so the guard needs
+/// no slot of its own (see `fold_copy_spell_gains_haste_and_quoted_grant`).
+fn strip_represented_permanent_copy_grant<'a>(
+    cleaned: &'a str,
+    evidence: &UnitEvidence,
+) -> Cow<'a, str> {
+    let guarded_grant = |input: &'a str| {
+        preceded(
+            tag::<_, _, OracleError<'a>>("if it's a permanent spell, "),
+            recognize((take_until("\""), tag("\""), take_until("\""), tag("\""))),
+        )
+        .parse(input)
+    };
+    let Some((before, grant, after)) = scan_preceded(cleaned, guarded_grant) else {
+        return Cow::Borrowed(cleaned);
+    };
+    let Some(expected) = parse_copy_gains_haste_and_quoted_grant(grant) else {
+        return Cow::Borrowed(cleaned);
+    };
+    // The unit's text is lower case, so descriptions differ; what is granted doesn't.
+    let same_grant = |carried: &ContinuousModification, printed: &ContinuousModification| match (
+        carried, printed,
+    ) {
+        (
+            ContinuousModification::GrantTrigger { trigger: carried },
+            ContinuousModification::GrantTrigger { trigger: printed },
+        ) => {
+            carried.mode == printed.mode
+                && carried.phase == printed.phase
+                && carried.execute.as_deref().map(|def| &def.effect)
+                    == printed.execute.as_deref().map(|def| &def.effect)
+        }
+        _ => carried == printed,
+    };
+    let is_carried = evidence.any_effect(|effect| {
+        matches!(effect, Effect::CopySpell { additional_modifications, .. }
+        if expected.iter().all(|printed| {
+            additional_modifications
+                .iter()
+                .any(|carried| same_grant(carried, printed))
+        }))
+    });
+    if is_carried {
+        Cow::Owned(format!("{before}{after}"))
+    } else {
+        Cow::Borrowed(cleaned)
+    }
+}
+
+/// CR 608.2c + CR 701.17c: drops "If you do, you may put a creature card from among them
+/// into your hand." behind "you may mill that many cards" (Barrowgoyf) when the parse
+/// takes that card from what the optional mill put away. The step is part of the mill's
+/// instruction (`SubAbilityLink::ContinuationStep`): a player who declines the mill gets
+/// nothing to choose from.
+fn strip_represented_optional_mill_follow_up<'a>(
+    cleaned: &'a str,
+    parsed: &ParsedAbilities,
+) -> Cow<'a, str> {
+    let is_follow_up = |sentence: &str| {
+        (
+            tag::<_, _, OracleError<'_>>("if you do, "),
+            take_until(" from among them "),
+        )
+            .parse(sentence)
+            .is_ok()
+    };
+    let sentences = split_sentence_units(cleaned);
+    let Some(index) = sentences
+        .windows(2)
+        .position(|pair| scan_contains(pair[0], "you may mill ") && is_follow_up(pair[1]))
+    else {
+        return Cow::Borrowed(cleaned);
+    };
+    let is_carried = root_aware_count(parsed, |root| {
+        let mut count = 0usize;
+        let _ = visit_ability_def_nodes(root, &mut |node| {
+            if let DefinitionNode::Ability(def) = node {
+                let takes_milled_cards = def.sub_ability.as_deref().is_some_and(|sub| {
+                    sub.sub_link == SubAbilityLink::ContinuationStep
+                        && matches!(
+                            sub.effect.target_filter(),
+                            Some(
+                                TargetFilter::TrackedSet { .. }
+                                    | TargetFilter::TrackedSetFiltered { .. }
+                            )
+                        )
+                });
+                count += usize::from(
+                    def.optional
+                        && matches!(&*def.effect, Effect::Mill { .. })
+                        && takes_milled_cards,
+                );
+            }
+            ControlFlow::Continue(())
+        });
+        count
+    }) > 0;
+    if !is_carried {
+        return Cow::Borrowed(cleaned);
+    }
+    Cow::Owned(
+        sentences[..=index]
+            .iter()
+            .chain(&sentences[index + 2..])
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// CR 608.2c: "if [condition], [effect]" — conditional gate. Must be
 /// represented as a `condition` / `constraint` field on the parsed ability,
 /// or as an `unless_pay` / `unless_filter` for the inverse form.
@@ -5456,6 +5882,13 @@ fn detect_condition_if(
     // CR 608.2h: the "if it has <quality>" of a recipient-qualified grant list is
     // each definition's affected filter, not a swallowed condition.
     let stripped = strip_represented_recipient_qualified_grants(&stripped, parsed, evidence);
+    // CR 106.6: "if that mana is spent on …, that spell can't be countered" is the grant the
+    // produced mana carries.
+    let stripped = strip_represented_uncounterable_mana_riders(&stripped, evidence);
+    // CR 707.10f: "if it's a permanent spell, the copy gains …" rides on the copy.
+    let stripped = strip_represented_permanent_copy_grant(&stripped, evidence);
+    // CR 608.2c: "if you do, … from among them" continues the optional mill before it.
+    let stripped = strip_represented_optional_mill_follow_up(&stripped, parsed);
     // CR 608.2c: "if a player is dealt damage this way, they discard" — the ParentTarget
     // discard rider is structurally represented (Effect::Discard{target:ParentTarget}); the
     // leading "if" is the CR 608.2c back-reference, not a swallowed game-state condition.
@@ -7062,6 +7495,7 @@ fn detect_duration_next_turn(
 fn detect_optional_may_have(
     cleaned: &str,
     original: &str,
+    scoped: &ParsedAbilities,
     evidence: &UnitEvidence,
     diagnostics: &mut Vec<OracleDiagnostic>,
 ) {
@@ -7077,6 +7511,11 @@ fn detect_optional_may_have(
     // half its evidence list could never have matched anything. Its real evidence is only
     // the three carriers below.
     if evidence.any::<AbilityDefinition>(|d| d.optional) {
+        return;
+    }
+    // CR 118.9: "rather than pay this spell's mana cost, you may have an opponent gain 3
+    // life" (Invigorate, Reverent Silence): the choice is the alternative cost itself.
+    if effect_alternative_cost_is_only_may_have_marker(cleaned, scoped) {
         return;
     }
     // CR 614.1a: "you may have this creature enter as a copy ..." — the optional choice
@@ -7099,6 +7538,26 @@ fn detect_optional_may_have(
         truncate(original, 140),
         None,
     ));
+}
+
+/// CR 118.9: true when every "may have " of the unit follows "rather than pay this spell's
+/// mana cost, you " and the unit's casting options hold an alternative cost that is paid by
+/// an effect (`AbilityCost::EffectCost`): a player who doesn't want it pays the mana cost.
+fn effect_alternative_cost_is_only_may_have_marker(
+    cleaned: &str,
+    scoped: &ParsedAbilities,
+) -> bool {
+    let is_effect_alternative = scoped.casting_options.iter().any(|option| {
+        option.kind == SpellCastingOptionKind::AlternativeCost
+            && matches!(option.cost, Some(AbilityCost::EffectCost { .. }))
+    });
+    // allow-noncombinator: swallow detector marker scan on classified text
+    let raised = cleaned.matches("may have ").count();
+    let as_alternative = cleaned
+        // allow-noncombinator: swallow detector marker scan on classified text
+        .matches("rather than pay this spell's mana cost, you may have ")
+        .count();
+    is_effect_alternative && as_alternative > 0 && raised == as_alternative
 }
 
 // ── Detector M: APNAP ───────────────────────────────────────────────────
@@ -13710,8 +14169,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// controller declines — every cast is optional, so the printed "you may"
     /// needs no def-level flag. Both cards in the class are pinned together:
     /// Plargg and Nassari's window is its "you may cast up to two spells", and
-    /// Invoke Calamity's window clears while its two genuine residual gaps
-    /// (`Replacement_Instead`, `Condition_If`) stay red-honest.
+    /// Invoke Calamity's window carries its "you may" and its exile rider.
     ///
     /// Every negative is preceded by the positive reach guard on the same
     /// fixture: zero `Effect::Unimplemented` in the unit and the named
@@ -13768,12 +14226,47 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "Invoke Calamity's cast window accounts for its 'you may'; warnings: {:?}",
             invoke.parse_warnings
         );
+        // CR 614.1a: "if those spells would be put into your graveyard, exile them
+        // instead" is the window's own `graveyard_replacement`.
         assert!(
-            has_swallowed_detector(&invoke, "Replacement_Instead")
-                && has_swallowed_detector(&invoke, "Condition_If"),
-            "Invoke Calamity's residual 'instead'/'if' gaps must stay red-honest; warnings: {:?}",
+            !has_swallowed_detector(&invoke, "Replacement_Instead")
+                && !has_swallowed_detector(&invoke, "Condition_If"),
+            "Invoke Calamity's rider is carried by the cast window; warnings: {:?}",
             invoke.parse_warnings
         );
+    }
+
+    /// CR 614.1a + CR 608.2g: the plural rider is discharged only by the free-cast window
+    /// that carries it: a window without the rider, or one with another destination, still
+    /// reports the sentence.
+    #[test]
+    fn free_cast_exile_rider_needs_the_windows_own_replacement() {
+        let text = "you may cast up to two instant and/or sorcery spells from your graveyard \
+                    without paying their mana costs. if those spells would be put into your \
+                    graveyard, exile them instead.";
+        let window = |graveyard_replacement| {
+            parsed_with_ability(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::FreeCastFromZones {
+                    count: Some(2),
+                    max_total_mv: None,
+                    filter: TargetFilter::Any,
+                    zones: vec![Zone::Graveyard],
+                    graveyard_replacement,
+                },
+            ))
+        };
+        let reports = |parsed: &crate::parser::oracle::ParsedAbilities| {
+            super::strip_represented_cast_grant_redirect(text, &UnitEvidence::of(parsed))
+                .contains("instead")
+        };
+        assert!(!reports(&window(Some(
+            SpellStackToGraveyardReplacement::Exile
+        ))));
+        assert!(reports(&window(None)));
+        assert!(reports(&window(Some(
+            SpellStackToGraveyardReplacement::Hand
+        ))));
     }
 
     /// Atraxa, Grand Unifier's VERBATIM Oracle text, shared by the two
@@ -17509,30 +18002,6 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// Make an Example's "For each opponent, you choose one of their piles" is
-    /// not a co-scoped reveal iteration; it still raises exactly one `DynamicQty`.
-    #[test]
-    fn make_an_example_verbatim_still_raises_one_dynamic_qty() {
-        let parsed = parse_named(
-            "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)",
-            "Make an Example",
-            &["Sorcery"],
-        );
-        assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 1);
-    }
-
-    /// Breach the Multiverse's "For each player, choose …" has no co-scoped
-    /// referent consumer; it still raises exactly one `DynamicQty`.
-    #[test]
-    fn breach_the_multiverse_verbatim_still_raises_one_dynamic_qty() {
-        let parsed = parse_named(
-            "Each player mills ten cards. For each player, choose a creature or planeswalker card in that player's graveyard. Put those cards onto the battlefield under your control. Then each creature you control becomes a Phyrexian in addition to its other types.",
-            "Breach the Multiverse",
-            &["Sorcery"],
-        );
-        assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 1);
-    }
-
     /// CR 102.2 + CR 608.2c: Ultimate Magic: Meteor's "for each opponent,
     /// choose …" is represented by its per-opponent `ChooseFromZone`, so it
     /// raises no `DynamicQty`.
@@ -17548,9 +18017,11 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         // Reach: the parse the detector saw is the full per-opponent chain, not
         // a gap the card-wide `Unimplemented` guard would have excused.
         assert_eq!(
-            crate::parser::swallow_check::root_aware_count(
+            crate::parser::swallow_check::represented_for_each_carriers(
                 &parsed,
-                crate::parser::swallow_check::def_tree_per_opponent_choice_count,
+                crate::parser::swallow_check::ForEachCarrier::Choice(
+                    crate::types::ability::PerPlayerScope::Opponents,
+                ),
             ),
             1,
             "exactly one ChooseFromZone {{ Each(Opponents) }}: {:#?}",
@@ -17580,7 +18051,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
         let markers = ["for each "];
         assert!(
-            crate::parser::swallow_check::per_opponent_choices_cover_all_for_each_markers(
+            crate::parser::swallow_check::for_each_carriers_cover_all_for_each_markers(
                 "for each opponent, choose a creature that player controls.",
                 &markers,
                 &one_choice,
@@ -17588,7 +18059,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "reach: one raised occurrence, one represented choice"
         );
         assert!(
-            !crate::parser::swallow_check::per_opponent_choices_cover_all_for_each_markers(
+            !crate::parser::swallow_check::for_each_carriers_cover_all_for_each_markers(
                 "for each opponent, choose a creature that player controls. for each opponent, choose a land that player controls.",
                 &markers,
                 &one_choice,
@@ -17596,7 +18067,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "two raised occurrences, one represented choice"
         );
         assert!(
-            !crate::parser::swallow_check::per_opponent_choices_cover_all_for_each_markers(
+            !crate::parser::swallow_check::for_each_carriers_cover_all_for_each_markers(
                 "for each opponent, choose a creature that player controls. you gain 1 life for each creature you control.",
                 &markers,
                 &one_choice,
@@ -21167,8 +21638,8 @@ mod typed_carrier_tests {
 
 /// The two swallow-detector exemptions for printed cards that already resolve
 /// as printed (a dynamic word inside the card's own name, and the threshold
-/// sentences of a scope-free top-tally vote) and the fence that keeps the
-/// per-win coin-flip quantifier reported. Each positive parses the verbatim
+/// sentences of a scope-free top-tally vote) and for the per-win coin-flip
+/// quantifier. Each positive parses the verbatim
 /// MTGJSON Oracle text with the printed type line through `parse_oracle_text`
 /// and reads the audit's own `parse_warnings`; each hostile is a printed card
 /// that must keep warning, with a reach guard that shows the parse got as far
@@ -21555,7 +22026,7 @@ mod name_flip_vote_exemption_tests {
     }
 
     /// The number of `Effect::FlipCoins` in `parsed` whose `win_effect` slot is
-    /// filled (the reach guard of the fence below).
+    /// filled (the reach guard of the tests below).
     fn flip_win_effect_count(parsed: &ParsedAbilities) -> usize {
         fn per_def(def: &AbilityDefinition) -> usize {
             let mut count = 0usize;
@@ -21576,18 +22047,14 @@ mod name_flip_vote_exemption_tests {
         root_aware_count(parsed, per_def)
     }
 
-    /// The fence: `FlipCoins` runs its count-one reward once per won flip, so
-    /// these printed cards still resolve wrongly (Crazed Firecat with Hardened
-    /// Scales gets six counters, not four; Mirror March's copies enter one at a
-    /// time; Goblin Traprunner's token is not offered its defender choice and a
-    /// replacement prompt drops the rest of its run). The detector must keep
-    /// reporting their per-win quantifier until the reward uses the aggregate
-    /// win count; adding an exemption back fails this test. Reach guard: the
-    /// audit ran and the parse holds the `FlipCoins` carrier that an exemption
-    /// would have trusted.
+    /// CR 705.2 + CR 608.2c: "for each flip you won, <reward>" is the run's `win_effect`.
+    /// `flip_coin::count_paid_per_win` pays all wins with one token or counter instruction
+    /// (Crazed Firecat with Hardened Scales gets one extra counter for the whole run), and
+    /// Ral Zarek's extra turns are taken one after another. Reach guard: the audit ran and
+    /// the parse holds the `FlipCoins` carrier.
     #[test]
-    fn per_win_coin_flip_quantifiers_stay_reported() {
-        for card in [GOBLIN_TRAPRUNNER, MIRROR_MARCH, CRAZED_FIRECAT] {
+    fn per_win_coin_flip_quantifiers_are_carried_by_the_run() {
+        for card in [GOBLIN_TRAPRUNNER, MIRROR_MARCH, CRAZED_FIRECAT, RAL_ZAREK] {
             let parsed = parse(&card);
             assert!(audit_ran(&parsed), "{}", card.name);
             assert_eq!(
@@ -21597,23 +22064,66 @@ mod name_flip_vote_exemption_tests {
                 card.name
             );
             assert!(
-                warns(&parsed, "DynamicQty"),
-                "{}: the per-win quantifier must stay reported",
-                card.name
+                !warns(&parsed, "DynamicQty"),
+                "{}: {:?}",
+                card.name,
+                parsed.parse_warnings
             );
         }
     }
 
-    /// Mutalith Vortex Beast ("for each flip you lose") and Ral Zarek ("for each
-    /// coin that comes up heads") are not per-win quantifiers: they report today
-    /// and must keep doing so if the per-win shape is ever exempted again.
+    /// Mutalith Vortex Beast's rewards were read as plain following instructions, not as
+    /// the run's branches, so both of its quantifiers are lost and stay reported.
     #[test]
-    fn other_for_each_flip_clauses_keep_warning() {
-        for card in [MUTALITH_VORTEX_BEAST, RAL_ZAREK] {
-            let parsed = parse(&card);
-            assert!(audit_ran(&parsed), "{}", card.name);
-            assert!(warns(&parsed, "DynamicQty"), "{}", card.name);
-        }
+    fn a_flip_reward_outside_the_run_keeps_warning() {
+        let parsed = parse(&MUTALITH_VORTEX_BEAST);
+        assert!(audit_ran(&parsed));
+        assert_eq!(flip_win_effect_count(&parsed), 0);
+        assert!(warns(&parsed, "DynamicQty"));
+    }
+
+    /// A reward that the runtime follows once per win, but that the card pays at once
+    /// (damage), and a run whose coins only show a face are not "for each flip you won".
+    #[test]
+    fn only_rewards_paid_for_every_win_carry_the_flip_quantifier() {
+        let text = "flip three coins. for each flip you win, put a +1/+1 counter on it.";
+        let markers = ["for each "];
+        let run = |call, reward: Effect| {
+            let mut parsed = parse(&CRAZED_FIRECAT);
+            parsed.triggers[0].execute = Some(Box::new(AbilityDefinition::new(
+                crate::types::ability::AbilityKind::Spell,
+                Effect::FlipCoins {
+                    flips: CoinFlipRun::Exactly {
+                        count: QuantityExpr::Fixed { value: 3 },
+                        call,
+                    },
+                    win_effect: Some(Box::new(AbilityDefinition::new(
+                        crate::types::ability::AbilityKind::Spell,
+                        reward,
+                    ))),
+                    lose_effect: None,
+                    flipper: TargetFilter::Controller,
+                },
+            )));
+            parsed
+        };
+        let counter = || Effect::PutCounter {
+            counter_type: crate::types::counter::CounterType::Plus1Plus1,
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::SelfRef,
+        };
+        let damage = Effect::DealDamage {
+            amount: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Any,
+            damage_source: None,
+            excess: None,
+        };
+        let covered = |parsed: &ParsedAbilities| {
+            for_each_carriers_cover_all_for_each_markers(text, &markers, parsed)
+        };
+        assert!(covered(&run(CoinFlipCall::Called, counter())));
+        assert!(!covered(&run(CoinFlipCall::FaceOnly, counter())));
+        assert!(!covered(&run(CoinFlipCall::Called, damage)));
     }
 
     #[test]
@@ -21757,5 +22267,583 @@ mod functional_zone_gate_tests {
             ),
             &[Zone::Graveyard]
         ));
+    }
+}
+
+/// Printed cards whose amount, guard or "you may" is the shape of an effect, a
+/// replacement or a cost, not a slot the generic probes read. Each positive parses the
+/// verbatim MTGJSON text and reads the audit's own `parse_warnings`; each hostile is a
+/// printed card that really loses its amount, or the same text beside a parse without the
+/// carrier, or with a second clause the carrier doesn't stand for.
+#[cfg(test)]
+mod built_in_carrier_tests {
+    use super::*;
+    use crate::parser::oracle::parse_oracle_text;
+
+    /// A printed card as MTGJSON lists it: name, Oracle text, types, subtypes
+    /// and keyword names.
+    struct Printed {
+        name: &'static str,
+        text: &'static str,
+        types: &'static [&'static str],
+        subtypes: &'static [&'static str],
+        keywords: &'static [&'static str],
+    }
+
+    const BREACH_THE_MULTIVERSE: Printed = Printed {
+        name: "Breach the Multiverse",
+        text: "Each player mills ten cards. For each player, choose a creature or planeswalker card in that player's graveyard. Put those cards onto the battlefield under your control. Then each creature you control becomes a Phyrexian in addition to its other types.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Mill"],
+    };
+    const GHOULS_NIGHT_OUT: Printed = Printed {
+        name: "Ghouls' Night Out",
+        text: "For each player, choose a creature card in that player's graveyard. Put those cards onto the battlefield under your control. They're black Zombies in addition to their other colors and types and they gain decayed. (A creature with decayed can't block. When it attacks, sacrifice it at end of combat.)",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const MAKE_AN_EXAMPLE: Printed = Printed {
+        name: "Make an Example",
+        text: "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const EXPROPRIATE: Printed = Printed {
+        name: "Expropriate",
+        text: "Council's dilemma — Starting with you, each player votes for time or money. For each time vote, take an extra turn after this one. For each money vote, choose a permanent owned by the voter and gain control of it. Exile Expropriate.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Council's dilemma"],
+    };
+    const TIVIT: Printed = Printed {
+        name: "Tivit, Seller of Secrets",
+        text: "Flying, ward {3}\nCouncil's dilemma — Whenever Tivit enters or deals combat damage to a player, starting with you, each player votes for evidence or bribery. For each evidence vote, investigate. For each bribery vote, create a Treasure token.\nWhile voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)",
+        types: &["Creature"],
+        subtypes: &["Sphinx", "Rogue"],
+        keywords: &["Council's dilemma", "Flying", "Investigate", "Treasure", "Ward"],
+    };
+    const TWINFLAME: Printed = Printed {
+        name: "Twinflame",
+        text: "Strive — This spell costs {2}{R} more to cast for each target beyond the first.\nChoose any number of target creatures you control. For each of them, create a token that's a copy of that creature, except it has haste. Exile those tokens at the beginning of the next end step.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const HATE_MIRAGE: Printed = Printed {
+        name: "Hate Mirage",
+        text: "Choose up to two target creatures you don't control. For each of those creatures, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const SUSPEND_AGGRESSION: Printed = Printed {
+        name: "Suspend Aggression",
+        text: "Exile target nonland permanent and the top card of your library. For each of those cards, its owner may play it until the end of their next turn.",
+        types: &["Instant"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const THE_CHAIN_VEIL: Printed = Printed {
+        name: "The Chain Veil",
+        text: "At the beginning of your end step, if you didn't activate a loyalty ability of a planeswalker this turn, you lose 2 life.\n{4}, {T}: For each planeswalker you control, you may activate one of its loyalty abilities once this turn as though none of its loyalty abilities have been activated this turn.",
+        types: &["Artifact"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const OJER_AXONIL: Printed = Printed {
+        name: "Ojer Axonil, Deepest Might",
+        text: "Trample\nIf a red source you control would deal an amount of noncombat damage less than Ojer Axonil's power to an opponent, that source deals damage equal to Ojer Axonil's power instead.\nWhen Ojer Axonil dies, return it to the battlefield tapped and transformed under its owner's control.",
+        types: &["Creature"],
+        subtypes: &["God"],
+        keywords: &["Trample", "Transform"],
+    };
+    const THE_MILLENNIUM_CALENDAR: Printed = Printed {
+        name: "The Millennium Calendar",
+        text: "Whenever you untap one or more permanents during your untap step, put that many time counters on The Millennium Calendar.\n{2}, {T}: Double the number of time counters on The Millennium Calendar.\nWhen there are 1,000 or more time counters on The Millennium Calendar, sacrifice it and each opponent loses 1,000 life.",
+        types: &["Artifact"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const KAMBAL: Printed = Printed {
+        name: "Kambal, Profiteering Mayor",
+        text: "Whenever one or more tokens your opponents control enter, for each of them, create a tapped token that's a copy of it. This ability triggers only once each turn.\nWhenever one or more tokens you control enter, each opponent loses 1 life and you gain 1 life.",
+        types: &["Creature"],
+        subtypes: &["Human", "Advisor"],
+        keywords: &[],
+    };
+    const MIRRORWING_DRAGON: Printed = Printed {
+        name: "Mirrorwing Dragon",
+        text: "Flying\nWhenever a player casts an instant or sorcery spell that targets only this creature, that player copies that spell for each other creature they control that the spell could target. Each copy targets a different one of those creatures.",
+        types: &["Creature"],
+        subtypes: &["Dragon"],
+        keywords: &["Flying"],
+    };
+    const PHYRESIS_OUTBREAK: Printed = Printed {
+        name: "Phyresis Outbreak",
+        text: "Each opponent gets a poison counter. Then each creature your opponents control gets -1/-1 until end of turn for each poison counter its controller has.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const WIDESPREAD_BRUTALITY: Printed = Printed {
+        name: "Widespread Brutality",
+        text: "Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature. (To amass Zombies 2, put two +1/+1 counters on an Army you control. It's also a Zombie. If you don't control an Army, create a 0/0 black Zombie Army creature token first.)",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &["Amass"],
+    };
+    const BATTLE_FOR_BRETAGARD: Printed = Printed {
+        name: "Battle for Bretagard",
+        text: "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Create a 1/1 white Human Warrior creature token.\nII — Create a 1/1 green Elf Warrior creature token.\nIII — Choose any number of artifact tokens and/or creature tokens you control with different names. For each of them, create a token that's a copy of it.",
+        types: &["Enchantment"],
+        subtypes: &["Saga"],
+        keywords: &[],
+    };
+    const INVOKE_THE_ANCIENTS: Printed = Printed {
+        name: "Invoke the Ancients",
+        text: "Create two 4/5 green Spirit creature tokens. For each of them, put your choice of a reach counter, a vigilance counter, or a trample counter on it.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const VIGOR: Printed = Printed {
+        name: "Vigor",
+        text: "Trample\nIf damage would be dealt to another creature you control, prevent that damage. Put a +1/+1 counter on that creature for each 1 damage prevented this way.\nWhen Vigor is put into a graveyard from anywhere, shuffle it into its owner's library.",
+        types: &["Creature"],
+        subtypes: &["Elemental", "Incarnation"],
+        keywords: &["Trample"],
+    };
+    const TWINFLAME_TRAVELERS: Printed = Printed {
+        name: "Twinflame Travelers",
+        text: "Flying\nIf a triggered ability of another Elemental you control triggers, it triggers an additional time.",
+        types: &["Creature"],
+        subtypes: &["Elemental", "Sorcerer"],
+        keywords: &["Flying"],
+    };
+    const BLIGHTSTEEL_COLOSSUS: Printed = Printed {
+        name: "Blightsteel Colossus",
+        text: "Trample, infect, indestructible\nIf Blightsteel Colossus would be put into a graveyard from anywhere, reveal Blightsteel Colossus and shuffle it into its owner's library instead.",
+        types: &["Artifact", "Creature"],
+        subtypes: &["Phyrexian", "Golem"],
+        keywords: &["Indestructible", "Infect", "Trample"],
+    };
+    const BOSEIJU: Printed = Printed {
+        name: "Boseiju, Who Shelters All",
+        text: "Boseiju enters tapped.\n{T}, Pay 2 life: Add {C}. If that mana is spent on an instant or sorcery spell, that spell can't be countered.",
+        types: &["Land"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const NALFESHNEE: Printed = Printed {
+        name: "Nalfeshnee",
+        text: "Flying\nWhenever you cast a spell from exile, copy it. You may choose new targets for the copy. If it's a permanent spell, the copy gains haste and \"At the beginning of the end step, sacrifice this permanent.\" (A copy of a permanent spell becomes a token.)",
+        types: &["Creature"],
+        subtypes: &["Beast", "Demon"],
+        keywords: &["Flying"],
+    };
+    const BARROWGOYF: Printed = Printed {
+        name: "Barrowgoyf",
+        text: "Deathtouch, lifelink\nBarrowgoyf's power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1.\nWhenever this creature deals combat damage to a player, you may mill that many cards. If you do, you may put a creature card from among them into your hand.",
+        types: &["Creature"],
+        subtypes: &["Lhurgoyf"],
+        keywords: &["Deathtouch", "Lifelink", "Mill"],
+    };
+    const INVIGORATE: Printed = Printed {
+        name: "Invigorate",
+        text: "If you control a Forest, rather than pay this spell's mana cost, you may have an opponent gain 3 life.\nTarget creature gets +4/+4 until end of turn.",
+        types: &["Instant"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const REVERENT_SILENCE: Printed = Printed {
+        name: "Reverent Silence",
+        text: "If you control a Forest, rather than pay this spell's mana cost, you may have each other player gain 6 life.\nDestroy all enchantments.",
+        types: &["Sorcery"],
+        subtypes: &[],
+        keywords: &[],
+    };
+    const SKYSHROUD_CUTTER: Printed = Printed {
+        name: "Skyshroud Cutter",
+        text: "If you control a Forest, rather than pay this spell's mana cost, you may have each other player gain 5 life.",
+        types: &["Creature"],
+        subtypes: &["Beast"],
+        keywords: &[],
+    };
+    const TWINNING_STAFF: Printed = Printed {
+        name: "Twinning Staff",
+        text: "If you would copy a spell one or more times, instead copy it that many times plus an additional time. You may choose new targets for the additional copy.\n{7}, {T}: Copy target instant or sorcery spell you control. You may choose new targets for the copy.",
+        types: &["Artifact"],
+        subtypes: &[],
+        keywords: &[],
+    };
+
+    fn parse(card: &Printed) -> ParsedAbilities {
+        let to_strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let parsed = parse_oracle_text(
+            card.text,
+            card.name,
+            &to_strings(card.keywords),
+            &to_strings(card.types),
+            &to_strings(card.subtypes),
+        );
+        // Reach guard: the audit ran, so a missing warning is a verdict.
+        assert!(!any_ability_has_unimplemented(&parsed), "{}", card.name);
+        parsed
+    }
+
+    fn warns(parsed: &ParsedAbilities, detector: &str) -> bool {
+        warned(&parsed.parse_warnings, detector)
+    }
+
+    fn warned(warnings: &[OracleDiagnostic], detector: &str) -> bool {
+        warnings.iter().any(|warning| {
+            matches!(warning,
+                OracleDiagnostic::SwallowedClause { detector: found, .. } if found == detector)
+        })
+    }
+
+    /// Whether the amount detector reports `text` beside the parse `parsed`.
+    fn dynamic_reports(text: &str, parsed: &ParsedAbilities) -> bool {
+        let text = strip_parens(&text.to_ascii_lowercase());
+        let mut found = Vec::new();
+        detect_dynamic_qty(
+            &text,
+            NameNormalized(&text),
+            &text,
+            parsed,
+            &UnitEvidence::of(parsed),
+            &mut found,
+        );
+        warned(&found, "DynamicQty")
+    }
+
+    fn condition_reports(text: &str, parsed: &ParsedAbilities) -> bool {
+        let text = strip_parens(&text.to_ascii_lowercase());
+        let mut found = Vec::new();
+        detect_condition_if(&text, &text, &UnitEvidence::of(parsed), parsed, &mut found);
+        warned(&found, "Condition_If")
+    }
+
+    fn may_have_reports(text: &str, parsed: &ParsedAbilities) -> bool {
+        let text = text.to_ascii_lowercase();
+        let mut found = Vec::new();
+        detect_optional_may_have(&text, &text, parsed, &UnitEvidence::of(parsed), &mut found);
+        warned(&found, "Optional_MayHave")
+    }
+
+    fn you_may_reports(text: &str, parsed: &ParsedAbilities) -> bool {
+        let text = text.to_ascii_lowercase();
+        let mut found = Vec::new();
+        detect_optional_you_may(&text, &text, parsed, &mut found);
+        warned(&found, "Optional_YouMay")
+    }
+
+    #[test]
+    fn amounts_in_the_shape_of_the_effect_are_represented() {
+        for card in [
+            BREACH_THE_MULTIVERSE,
+            GHOULS_NIGHT_OUT,
+            MAKE_AN_EXAMPLE,
+            EXPROPRIATE,
+            TWINFLAME,
+            HATE_MIRAGE,
+            SUSPEND_AGGRESSION,
+            THE_CHAIN_VEIL,
+            OJER_AXONIL,
+            THE_MILLENNIUM_CALENDAR,
+        ] {
+            let parsed = parse(&card);
+            assert!(
+                parsed.parse_warnings.is_empty(),
+                "{}: {:?}",
+                card.name,
+                parsed.parse_warnings
+            );
+        }
+    }
+
+    /// Tivit's votes are counted one by one; that its controller may decline the
+    /// additional vote is still not represented (the runtime asks for every vote).
+    #[test]
+    fn tivit_keeps_only_the_additional_vote_reported() {
+        let parsed = parse(&TIVIT);
+        assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
+        assert!(warns(&parsed, "Optional_YouMay"));
+    }
+
+    /// Cards that really lose their amount, close to the carriers above.
+    #[test]
+    fn a_lost_amount_keeps_warning() {
+        for card in [
+            KAMBAL,
+            MIRRORWING_DRAGON,
+            PHYRESIS_OUTBREAK,
+            WIDESPREAD_BRUTALITY,
+            BATTLE_FOR_BRETAGARD,
+            INVOKE_THE_ANCIENTS,
+        ] {
+            let parsed = parse(&card);
+            assert!(warns(&parsed, "DynamicQty"), "{}", card.name);
+        }
+    }
+
+    /// One carrier stands for one printed clause of its own kind.
+    #[test]
+    fn a_carrier_covers_no_second_clause() {
+        for card in [
+            BREACH_THE_MULTIVERSE,
+            MAKE_AN_EXAMPLE,
+            EXPROPRIATE,
+            TWINFLAME,
+            SUSPEND_AGGRESSION,
+        ] {
+            let mut parsed = parse(&card);
+            // Twinflame's strive line is a unit of its own.
+            parsed.strive_cost = None;
+            let line = card.text.lines().last().unwrap();
+            assert!(!dynamic_reports(line, &parsed), "reach: {}", card.name);
+            for second in [
+                "For each creature you control, draw a card.",
+                "You gain life equal to its power.",
+            ] {
+                assert!(
+                    dynamic_reports(&format!("{line} {second}"), &parsed),
+                    "{}: {second}",
+                    card.name
+                );
+            }
+        }
+        let expropriate = parse(&EXPROPRIATE);
+        for twice in [
+            "For each time vote, draw a card.",
+            "For each peace vote, draw a card.",
+        ] {
+            assert!(
+                dynamic_reports(&format!("{} {twice}", EXPROPRIATE.text), &expropriate),
+                "{twice}"
+            );
+        }
+    }
+
+    /// The same words beside a parse without their carrier are a lost clause.
+    #[test]
+    fn a_head_without_its_carrier_keeps_warning() {
+        let chain_veil = parse(&THE_CHAIN_VEIL);
+        let twinflame = parse(&TWINFLAME);
+        for (text, parsed) in [
+            (HATE_MIRAGE.text, &chain_veil),
+            (GHOULS_NIGHT_OUT.text, &chain_veil),
+            (EXPROPRIATE.text, &chain_veil),
+            (SUSPEND_AGGRESSION.text, &chain_veil),
+            (MAKE_AN_EXAMPLE.text, &chain_veil),
+            (THE_CHAIN_VEIL.text, &twinflame),
+        ] {
+            let mut parsed = parsed.clone();
+            parsed.strive_cost = None;
+            parsed.triggers.clear();
+            assert!(dynamic_reports(text, &parsed), "{text}");
+        }
+        // One announced target gives one copy: nothing is distributed.
+        let mut single = parse(&HATE_MIRAGE);
+        single.abilities[0].multi_target = None;
+        assert!(dynamic_reports(HATE_MIRAGE.text, &single));
+        // A choice in another population than the printed one.
+        let mut opponents = parse(&GHOULS_NIGHT_OUT);
+        let Effect::ChooseFromZone { zone_owner, .. } = &mut *opponents.abilities[0].effect else {
+            panic!("Ghouls' Night Out opens with its choice");
+        };
+        *zone_owner = ZoneOwner::Each(PerPlayerScope::Opponents);
+        assert!(dynamic_reports(GHOULS_NIGHT_OUT.text, &opponents));
+    }
+
+    /// CR 614.1a: only `SetToSourcePower` says "equal to ~'s power instead", once.
+    #[test]
+    fn source_power_damage_covers_its_own_clause_only() {
+        let text = "if a red source you control would deal an amount of noncombat damage less \
+                    than ~'s power to an opponent, that source deals damage equal to ~'s power \
+                    instead.";
+        let mut parsed = parse(&OJER_AXONIL);
+        parsed.triggers.clear();
+        assert!(!dynamic_reports(text, &parsed));
+        assert!(dynamic_reports(
+            &format!("{text} you gain life equal to ~'s toughness."),
+            &parsed
+        ));
+        assert!(dynamic_reports(&format!("{text} {text}"), &parsed));
+        parsed.replacements[0].damage_modification = Some(DamageModification::Plus {
+            value: QuantityExpr::Fixed { value: 1 },
+        });
+        assert!(dynamic_reports(text, &parsed));
+    }
+
+    /// CR 701.10e: any kind of counter can be doubled; a second amount still warns.
+    #[test]
+    fn a_counter_multiplier_covers_its_own_phrase_only() {
+        for doubled in [
+            "double the number of time counters on ~.",
+            "double the number of +1/+1 counters on it.",
+            "double the number of each kind of counter on target permanent.",
+        ] {
+            assert!(
+                cleaned_has_only_counter_multiplier_dynamic(doubled),
+                "{doubled}"
+            );
+            assert!(!cleaned_has_only_counter_multiplier_dynamic(&format!(
+                "{doubled} draw cards equal to the number of time counters on ~."
+            )));
+        }
+        assert!(!cleaned_has_only_counter_multiplier_dynamic(
+            "double the number of tokens you control."
+        ));
+    }
+
+    #[test]
+    fn guards_carried_by_a_grant_or_a_continuation_are_represented() {
+        for card in [BOSEIJU, NALFESHNEE, BARROWGOYF] {
+            let parsed = parse(&card);
+            assert!(
+                parsed.parse_warnings.is_empty(),
+                "{}: {:?}",
+                card.name,
+                parsed.parse_warnings
+            );
+        }
+    }
+
+    /// CR 106.6: the rider is Boseiju's grant with Boseiju's filter; another filter, a
+    /// parse without the grant, and a second condition are reported.
+    #[test]
+    fn the_uncounterable_rider_needs_its_own_grant() {
+        let parsed = parse(&BOSEIJU);
+        let line = BOSEIJU.text.lines().last().unwrap();
+        assert!(!condition_reports(line, &parsed));
+        assert!(condition_reports(
+            &line.replace("an instant or sorcery spell", "a creature spell"),
+            &parsed
+        ));
+        assert!(condition_reports(
+            &format!("{line} Draw a card if you control a creature."),
+            &parsed
+        ));
+        // An "if" that opens the rest of the text is still one.
+        let rider = line.split_once(". ").unwrap().1;
+        assert!(condition_reports(
+            &format!("{rider} If you control a creature, draw a card."),
+            &parsed
+        ));
+        let mut plain = parsed.clone();
+        let Effect::Mana { grants, .. } = &mut *plain.abilities[0].effect else {
+            panic!("Boseiju has one mana ability");
+        };
+        grants.clear();
+        assert!(condition_reports(line, &plain));
+    }
+
+    /// CR 707.10f: the grants ride on Nalfeshnee's copy.
+    #[test]
+    fn the_permanent_copy_guard_needs_the_grants_on_the_copy() {
+        let parsed = parse(&NALFESHNEE);
+        let line = NALFESHNEE.text.lines().last().unwrap();
+        assert!(!condition_reports(line, &parsed));
+        assert!(condition_reports(&line.replace("haste", "flying"), &parsed));
+        assert!(condition_reports(
+            &format!("{line} Draw a card if you control a creature."),
+            &parsed
+        ));
+        let mut plain = parsed.clone();
+        let copy = plain.triggers[0].execute.as_deref_mut().unwrap();
+        let Effect::CopySpell {
+            additional_modifications,
+            ..
+        } = &mut *copy.effect
+        else {
+            panic!("Nalfeshnee copies the spell");
+        };
+        additional_modifications.clear();
+        assert!(condition_reports(line, &plain));
+    }
+
+    /// CR 608.2c: "if you do" is the optional mill's own continuation.
+    #[test]
+    fn the_mill_follow_up_needs_the_optional_mill() {
+        let parsed = parse(&BARROWGOYF);
+        let line = BARROWGOYF.text.lines().last().unwrap();
+        assert!(!condition_reports(line, &parsed));
+        assert!(condition_reports(
+            &format!("{line} Draw a card if you control a creature."),
+            &parsed
+        ));
+        let mut mandatory = parsed.clone();
+        mandatory.triggers[0]
+            .execute
+            .as_deref_mut()
+            .unwrap()
+            .optional = false;
+        assert!(condition_reports(line, &mandatory));
+        let mut cut = parsed.clone();
+        cut.triggers[0].execute.as_deref_mut().unwrap().sub_ability = None;
+        assert!(condition_reports(line, &cut));
+    }
+
+    /// The riders are taken out of a text that holds one; every other text reaches the
+    /// detector as it is, also where its represented "if" opens a line.
+    #[test]
+    fn a_text_without_a_rider_is_not_rewritten() {
+        for card in [VIGOR, TWINFLAME_TRAVELERS, BLIGHTSTEEL_COLOSSUS] {
+            let parsed = parse(&card);
+            assert!(
+                parsed.parse_warnings.is_empty(),
+                "{}: {:?}",
+                card.name,
+                parsed.parse_warnings
+            );
+        }
+    }
+
+    /// CR 118.9: "you may have …" is the alternative cost.
+    #[test]
+    fn an_effect_cost_is_the_choice_of_the_alternative_cost() {
+        for card in [INVIGORATE, REVERENT_SILENCE, SKYSHROUD_CUTTER] {
+            let parsed = parse(&card);
+            assert!(
+                parsed.parse_warnings.is_empty(),
+                "{}: {:?}",
+                card.name,
+                parsed.parse_warnings
+            );
+            let line = card.text.lines().next().unwrap();
+            assert!(!may_have_reports(line, &parsed), "{}", card.name);
+            assert!(may_have_reports(
+                &format!("{line} You may have target creature gain flying."),
+                &parsed
+            ));
+            let mut plain = parsed.clone();
+            plain.casting_options.clear();
+            assert!(may_have_reports(line, &plain));
+        }
+    }
+
+    /// CR 707.10c: the added copy's new targets belong to the replacement that adds it.
+    #[test]
+    fn the_additional_copy_brings_its_own_new_targets() {
+        let parsed = parse(&TWINNING_STAFF);
+        assert!(
+            parsed.parse_warnings.is_empty(),
+            "{:?}",
+            parsed.parse_warnings
+        );
+        let mut unit = parsed.clone();
+        unit.abilities.clear();
+        let line = TWINNING_STAFF.text.lines().next().unwrap();
+        assert!(!you_may_reports(line, &unit));
+        assert!(you_may_reports(
+            &format!("{line} You may draw a card."),
+            &unit
+        ));
+        unit.replacements[0].quantity_modification = None;
+        assert!(you_may_reports(line, &unit));
     }
 }
