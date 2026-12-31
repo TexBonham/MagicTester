@@ -16289,6 +16289,13 @@ pub(super) fn handle_choose_x(
                 "X={value} cannot pay the activation cost"
             )));
         }
+        if trial.activation_ability_index.is_none()
+            && !casting_costs::required_sacrifice_is_payable_at_x(state, player, &trial, value)
+        {
+            return Err(EngineError::InvalidAction(format!(
+                "X={value} leaves nothing to sacrifice for this spell"
+            )));
+        }
         // CR 601.6 + CR 601.2b + CR 202.3e: X is announced as part of
         // the spell's proposal, and the announced spell must still be
         // one its caster may cast. The proposal check let the cast

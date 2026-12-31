@@ -104,6 +104,8 @@ mod sacrifice_cost_context_identity;
 mod sacrifice_cost_selection_validation;
 mod sacrifice_subject_declared_player;
 mod sacrifice_them_whole_set;
+mod sacrifice_with_mana_value_x;
+mod sacrifice_x_named_for_the_target;
 mod sacrificial_mana_choice;
 mod saddle_become_effect;
 mod saddle_state_model;

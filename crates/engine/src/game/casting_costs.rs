@@ -16451,8 +16451,8 @@ pub(super) fn bind_activation_tap_count(cost: &AbilityCost, chosen_x: u32) -> Ab
 }
 
 /// CR 107.3a + CR 601.2b via CR 602.2b: write the announced X into the legs of an
-/// activation cost whose later readers need a plain number: a tap count, or an
-/// exile from the graveyard whose number of cards or mana value is X. Every other
+/// activation cost whose later readers need a plain number: a tap count, or a
+/// sacrifice or an exile from the graveyard whose number or mana value is X. Every other
 /// X leg stays symbolic, since later steps classify it by its X
 /// (a `[−X]` loyalty cost, a counter removal).
 pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32) -> AbilityCost {
@@ -16463,7 +16463,9 @@ pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32
                 .map(|cost| bind_announced_x_activation_legs(cost, chosen_x))
                 .collect(),
         },
-        AbilityCost::Exile { .. } => concretize_chosen_x_cost(cost, chosen_x),
+        AbilityCost::Exile { .. } | AbilityCost::Sacrifice(_) => {
+            concretize_chosen_x_cost(cost, chosen_x)
+        }
         AbilityCost::TapCreatures { .. } => bind_activation_tap_count(cost, chosen_x),
         AbilityCost::OneOf { .. }
         | AbilityCost::PerCounter { .. }
@@ -16473,7 +16475,6 @@ pub(super) fn bind_announced_x_activation_legs(cost: &AbilityCost, chosen_x: u32
         | AbilityCost::Untap
         | AbilityCost::SayPhrase { .. }
         | AbilityCost::Loyalty { .. }
-        | AbilityCost::Sacrifice(_)
         | AbilityCost::PayLife { .. }
         | AbilityCost::Discard { .. }
         | AbilityCost::ExileMaterials { .. }
@@ -16508,12 +16509,31 @@ fn graveyard_exile_announces_x(cost: &AbilityCost) -> bool {
 
 /// CR 601.2g-h + CR 602.2b: true when the activation has an X leg that is paid
 /// after its mana, whether or not that mana contains `{X}`.
-pub(super) fn activation_x_follows_mana(cost: &AbilityCost) -> bool {
+pub(super) fn activation_x_follows_mana(ability: &ResolvedAbility, cost: &AbilityCost) -> bool {
     let mut found = false;
     for_each_joint_cost_leg(cost, &mut |leg| {
-        found |= activation_has_announced_tap_count(leg) || graveyard_exile_announces_x(leg);
+        found |= activation_has_announced_tap_count(leg)
+            || graveyard_exile_announces_x(leg)
+            || matches!(leg, AbilityCost::Sacrifice(sacrifice)
+                if sacrifice_announces_x(ability, sacrifice));
     });
     found
+}
+
+/// CR 107.3a + CR 601.2b-c via CR 602.2b: true for a sacrifice whose X has to be named
+/// before the targets: the mana value of what is sacrificed, or the number of permanents
+/// where the targets read it. Where nothing reads the number that early, choosing the
+/// permanents names it.
+fn sacrifice_announces_x(ability: &ResolvedAbility, sacrifice: &SacrificeCost) -> bool {
+    match sacrifice.requirement {
+        SacrificeRequirement::Variable => {
+            super::ability_utils::ability_target_legality_needs_chosen_x(ability, None)
+        }
+        SacrificeRequirement::ObjectCount { .. } => {
+            super::cost_payability::target_filter_has_x_mana_value_constraint(&sacrifice.target)
+        }
+        SacrificeRequirement::Aggregate { .. } | SacrificeRequirement::All => false,
+    }
 }
 
 /// CR 118.3 + CR 601.2h: the least X, at or above `min_x`, whose exile from the
@@ -16634,6 +16654,17 @@ pub(super) fn concretize_chosen_x_cost(cost: &AbilityCost, chosen_x: u32) -> Abi
                 value: chosen_x as i32,
             },
         },
+        // CR 107.3a + CR 601.2b: likewise "sacrifice X artifacts" and "sacrifice a
+        // creature with mana value X".
+        AbilityCost::Sacrifice(sacrifice) => AbilityCost::Sacrifice(SacrificeCost::new(
+            super::cost_payability::bind_x_mana_value_constraint(&sacrifice.target, chosen_x),
+            match sacrifice.requirement {
+                SacrificeRequirement::Variable => SacrificeRequirement::count(chosen_x),
+                SacrificeRequirement::ObjectCount { .. }
+                | SacrificeRequirement::Aggregate { .. }
+                | SacrificeRequirement::All => sacrifice.requirement.clone(),
+            },
+        )),
         AbilityCost::Discard {
             count,
             filter,
@@ -22126,6 +22157,26 @@ fn additional_cost_x_max(
                     .unwrap_or(u32::MAX),
                 )
             }
+            // CR 202.3 + CR 601.2h: X read as the mana value of what is sacrificed
+            // (Nahiri's Sacrifice) is capped by the dearest permanent that can go.
+            SacrificeRequirement::ObjectCount { .. }
+                if super::cost_payability::target_filter_has_x_mana_value_constraint(
+                    &cost.target,
+                ) =>
+            {
+                let eligible = super::casting::find_eligible_sacrifice_targets(
+                    state,
+                    player,
+                    source_id,
+                    granting_object,
+                    &cost.target,
+                );
+                let mana_values = eligible
+                    .iter()
+                    .filter_map(|object_id| state.objects.get(object_id))
+                    .map(|object| object.effective_mana_value());
+                Some(super::extremum::greatest(mana_values).unwrap_or(0))
+            }
             SacrificeRequirement::ObjectCount { .. }
             | SacrificeRequirement::Aggregate { .. }
             | SacrificeRequirement::All => None,
@@ -22382,7 +22433,7 @@ pub(super) fn activation_cost_needs_x_choice(
     ability: &ResolvedAbility,
     cost: &AbilityCost,
 ) -> bool {
-    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(cost)
+    ability.chosen_x.is_none() && cost_needs_activation_x_announcement(ability, cost)
 }
 
 /// True when an activated ability's cost carries a symbolic X that must be
@@ -22393,12 +22444,13 @@ pub(super) fn activation_cost_needs_x_choice(
 /// whose count is X (CR 107.3a, e.g. "Reveal X red cards from your hand" —
 /// Martyr cycle), or an exile from the graveyard whose count or mana-value
 /// filter reads X (CR 107.3a, e.g. "Exile X cards from your graveyard" —
-/// Necropolis Fiend). `AbilityCost::PayLife`/`PaySpeed` variable amounts
+/// Necropolis Fiend), or a sacrifice that [`sacrifice_announces_x`] (Ruthless
+/// Technomancer). `AbilityCost::PayLife`/`PaySpeed` variable amounts
 /// are handled by a separate, older path (`additional_cost_x_max`'s `PayLife`
 /// arm feeds `stage_spell_cost` directly; `PaySpeed` rides the
 /// mana-ability `PayAmountChoice` channel) so are intentionally not duplicated
 /// here.
-fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
+fn cost_needs_activation_x_announcement(ability: &ResolvedAbility, cost: &AbilityCost) -> bool {
     match cost {
         AbilityCost::TapCreatures {
             requirement: crate::types::ability::TapCreaturesRequirement::AnnouncedX,
@@ -22418,16 +22470,46 @@ fn cost_needs_activation_x_announcement(cost: &AbilityCost) -> bool {
             shared_quality: _,
         } => is_bare_x_count(count),
         AbilityCost::Exile { .. } => graveyard_exile_announces_x(cost),
-        AbilityCost::Composite { costs } => costs.iter().any(cost_needs_activation_x_announcement),
+        AbilityCost::Sacrifice(sacrifice) => sacrifice_announces_x(ability, sacrifice),
+        AbilityCost::Composite { costs } => costs
+            .iter()
+            .any(|cost| cost_needs_activation_x_announcement(ability, cost)),
         _ => false,
     }
 }
 
-/// CR 107.3a + CR 601.2b: Once X is announced, a discard or graveyard-exile cost
-/// whose card filter references X must have enough matching cards before target
+/// CR 107.3a + CR 118.3: whether a spell's required cost still finds what it has to
+/// sacrifice at this X ("sacrifice an artifact or creature with mana value X").
+pub(super) fn required_sacrifice_is_payable_at_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    chosen_x: u32,
+) -> bool {
+    let Some(cost) = next_pending_required_cost(pending) else {
+        return true;
+    };
+    let cost = concretize_chosen_x_cost(cost, chosen_x);
+    let mut payable = true;
+    for_each_joint_cost_leg(&cost, &mut |leg| {
+        payable &= !matches!(leg, AbilityCost::Sacrifice(_))
+            || activation_cost_is_payable_after_x_choice(
+                state,
+                player,
+                pending.object_id,
+                leg,
+                &pending.ability,
+                &ManaCost::NoCost,
+            );
+    });
+    payable
+}
+
+/// CR 107.3a + CR 601.2b: Once X is announced, a discard, sacrifice or graveyard-exile
+/// cost whose filter references X must have enough matching cards before target
 /// selection can proceed. This preserves the all-or-nothing cast proposal when
-/// the chosen value is within the numeric maximum but absent from the hand or
-/// graveyard. A graveyard-exile leg arrives with X already bound
+/// the chosen value is within the numeric maximum but absent from the hand, the
+/// battlefield or the graveyard. The last two legs arrive with X already bound
 /// ([`bind_announced_x_activation_legs`]).
 /// CR 601.2g: `unpaid_mana` is what is still to be paid. If it is a real payment,
 /// a mana ability's cost can still put the needed cards into the graveyard.
@@ -22488,6 +22570,19 @@ pub(crate) fn activation_cost_is_payable_after_x_choice(
                     );
                     supply.present.len() + supply.arrivals.len() >= count
                 })
+        }
+        AbilityCost::Sacrifice(sacrifice) if !matches!(sacrifice.target, TargetFilter::SelfRef) => {
+            sacrifice.requirement.fixed_count().is_none_or(|count| {
+                super::casting::find_eligible_sacrifice_targets(
+                    state,
+                    player,
+                    source_id,
+                    ability.context.granting_object,
+                    &sacrifice.target,
+                )
+                .len()
+                    >= count as usize
+            })
         }
         AbilityCost::Composite { costs } => costs.iter().all(|cost| {
             activation_cost_is_payable_after_x_choice(
@@ -31672,7 +31767,7 @@ fn finalize_mana_payment_with_resume(
                 } else {
                     excluded_sources
                 };
-                if graveyard_exile_depends_on_mana_payment(state, player, &pending) {
+                if later_leg_depends_on_mana_payment(state, player, &pending) {
                     // CR 601.2h: make this exact payment on a copy first. The
                     // cards have to be there once it is made, and a cost can't be
                     // paid in part.
@@ -31719,7 +31814,7 @@ fn finalize_mana_payment_with_resume(
                             });
                         }
                         return Err(EngineError::ActionNotAllowed(
-                            "Paying this mana leaves too few cards to exile".into(),
+                            "Paying this mana leaves too few cards for the rest of the cost".into(),
                         ));
                     }
                 }
@@ -32122,9 +32217,10 @@ pub(super) fn resume_phyrexian_mana_payment(
 }
 
 /// CR 601.2g + CR 601.2h: whether the mana payment about to be made can leave too
-/// few cards for the graveyard exile that follows it: the activation's announced X
-/// needs one, and mana abilities can still change the graveyard.
-fn graveyard_exile_depends_on_mana_payment(
+/// few cards for the graveyard exile or the sacrifice that follows it: the activation's
+/// announced X needs one, and mana abilities can still change the graveyard or
+/// sacrifice permanents (a Treasure).
+fn later_leg_depends_on_mana_payment(
     state: &GameState,
     player: PlayerId,
     pending: &PendingCast,
@@ -32153,6 +32249,8 @@ fn graveyard_exile_depends_on_mana_payment(
                 )
                 .depends_on_mana_window();
             }
+            depends |= matches!(leg, AbilityCost::Sacrifice(sacrifice)
+                if !matches!(sacrifice.target, TargetFilter::SelfRef));
         });
     }
     depends

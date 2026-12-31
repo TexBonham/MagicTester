@@ -13,7 +13,8 @@ use nom::Parser;
 
 use super::error::OracleResult;
 use super::primitives::{
-    parse_article, parse_property_keyword, parse_pt_modifier, parse_superlative_adjective,
+    parse_article, parse_number, parse_property_keyword, parse_pt_modifier,
+    parse_superlative_adjective,
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
@@ -457,6 +458,23 @@ pub fn parse_relative_pt_comparison(input: &str) -> OracleResult<'_, (PtStat, Co
     ))
 }
 
+/// CR 107.3a: a number or X, with the constant that is added to it ("X plus 1": Sidisi, Regent
+/// of the Mire).
+fn parse_quantity_expr_number_with_offset(input: &str) -> OracleResult<'_, QuantityExpr> {
+    let (rest, value) = parse_quantity_expr_number(input)?;
+    let (rest, offset) = opt(preceded(tag(" plus "), parse_number)).parse(rest)?;
+    Ok((
+        rest,
+        match offset.and_then(|offset| i32::try_from(offset).ok()) {
+            Some(offset) => QuantityExpr::Offset {
+                inner: Box::new(value),
+                offset,
+            },
+            None => value,
+        },
+    ))
+}
+
 /// CR 202.3: Parse the numeric mana-value comparison tail after the shared
 /// `mana value ` / `converted mana cost ` head. This is deliberately limited to
 /// literal/X numeric grammar; contextual and superlative mana-value phrases
@@ -473,7 +491,20 @@ pub(crate) fn parse_mana_value_comparison_tail(input: &str) -> OracleResult<'_, 
         return Ok((after, FilterProp::AnyOf { props }));
     }
 
-    let (after_num_raw, value) = parse_quantity_expr_number(input)?;
+    // "less than X" (Scrap Welder), "greater than 4".
+    if let Ok((after, (comparator, value))) = (
+        alt((
+            value(Comparator::LT, tag("less than ")),
+            value(Comparator::GT, tag("greater than ")),
+        )),
+        terminated(parse_quantity_expr_number, not(alphanumeric1)),
+    )
+        .parse(input)
+    {
+        return Ok((after, FilterProp::Cmc { comparator, value }));
+    }
+
+    let (after_num_raw, value) = parse_quantity_expr_number_with_offset(input)?;
     let after_num = after_num_raw.trim_start();
     let (after, (comparator, value)) = alt((
         map(terminated(tag("or greater"), not(alphanumeric1)), {
@@ -1929,6 +1960,34 @@ mod tests {
                             value: fixed(6),
                         },
                     ],
+                },
+            ))
+        );
+        let x = || QuantityExpr::Ref {
+            qty: crate::types::ability::QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        };
+        assert_eq!(
+            parse_mana_value_comparison_tail("less than x from"),
+            Ok((
+                " from",
+                FilterProp::Cmc {
+                    comparator: Comparator::LT,
+                    value: x(),
+                },
+            ))
+        );
+        assert_eq!(
+            parse_mana_value_comparison_tail("x plus 1 from"),
+            Ok((
+                "from",
+                FilterProp::Cmc {
+                    comparator: Comparator::EQ,
+                    value: QuantityExpr::Offset {
+                        inner: Box::new(x()),
+                        offset: 1,
+                    },
                 },
             ))
         );

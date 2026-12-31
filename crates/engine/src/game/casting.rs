@@ -36761,12 +36761,14 @@ pub(crate) fn find_eligible_sacrifice_targets_for_scope(
     filter: &TargetFilter,
     scope: Option<&super::costs::PaymentScope>,
 ) -> Vec<ObjectId> {
+    // CR 107.3a: until X is announced, "with mana value X" excludes nothing.
+    let filter = super::cost_payability::relax_x_mana_value_constraint(filter);
     state
         .battlefield
         .iter()
         .copied()
         .filter(|&id| {
-            is_sacrifice_cost_candidate(state, player, source_id, granting_object, filter, id)
+            is_sacrifice_cost_candidate(state, player, source_id, granting_object, &filter, id)
                 && may_sacrifice_for_cost(state, player, id, scope)
         })
         .collect()
@@ -43149,7 +43151,9 @@ fn activate_with_cost_carrier_inner(
             // fall-through `pay_ability_cost_for_activation` no-op — the same
             // class of bug the `XMana` residual gate already documents for
             // the mana-{X} case).
-            if pending_x.cost.has_x() || casting_costs::activation_x_follows_mana(cost) {
+            if pending_x.cost.has_x()
+                || casting_costs::activation_x_follows_mana(&pending_x.ability, cost)
+            {
                 pending_x.activation_residual = ActivationResidual::XMana;
             } else if pending_x
                 .activation_cost
