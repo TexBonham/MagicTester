@@ -5376,9 +5376,9 @@ fn assert_minus_counter_node(
             let tf = typed_leg(target).expect("counter target should be typed");
             assert!(has_type(tf, TypeFilter::Creature));
             assert_eq!(
-                tf.properties.contains(&FilterProp::Another),
+                tf.properties.contains(&FilterProp::OtherThanEarlierTargets),
                 another,
-                "unexpected Another property on {tf:?}",
+                "other than the targets before: {tf:?}",
             );
         }
         other => panic!("expected PutCounter, got {other:?}"),
@@ -5402,9 +5402,9 @@ fn assert_plus_counter_node(
             let tf = typed_leg(target).expect("counter target should be typed");
             assert!(has_type(tf, TypeFilter::Creature));
             assert_eq!(
-                tf.properties.contains(&FilterProp::Another),
+                tf.properties.contains(&FilterProp::OtherThanEarlierTargets),
                 another,
-                "unexpected Another property on {tf:?}",
+                "other than the targets before: {tf:?}",
             );
         }
         other => panic!("expected PutCounter, got {other:?}"),
@@ -8892,7 +8892,7 @@ fn target_subject_damage_inherited_self_leg_binds_root_slot() {
                 target: TargetFilter::Typed(TypedFilter { properties, .. }),
                 damage_source: Some(DamageSource::Target),
                 ..
-            } if properties.iter().any(|property| matches!(property, FilterProp::Another))
+            } if properties.contains(&FilterProp::OtherThanEarlierTargets)
         ),
         "expected target-source first damage leg, got {first:#?}"
     );
@@ -59564,7 +59564,9 @@ fn venom_blast_put_counters_then_optional_other_target_damage_shape() {
     let TargetFilter::Typed(filter) = target else {
         panic!("expected typed other-creature recipient, got {target:?}");
     };
-    assert!(filter.properties.contains(&FilterProp::Another));
+    assert!(filter
+        .properties
+        .contains(&FilterProp::OtherThanEarlierTargets));
     assert_eq!(*damage_source, Some(DamageSource::Target));
     assert_eq!(
         *amount,

@@ -33,11 +33,12 @@ use crate::types::ability::{
     AbilityDefinition, AbilityKind, AggregateFunction, CastFromZoneDriver, CastingPermission,
     ChoiceType, ChosenGroupId, Comparator, ControllerRef, DamageChannel, DelayedTriggerCondition,
     DigRestOrder, DigRestRemainder, DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope,
-    FilterProp, InstructionJoin, LibraryPosition, MultiTargetSpec, PlayerFilter, PlayerScope,
-    QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection,
+    FilterProp, InstructionJoin, LibraryPosition, MultiTargetSpec, ObjectScope, PlayerFilter,
+    PlayerScope, QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection,
     SharedQuality, SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink,
-    TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypedFilter,
+    TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypeFilter, TypedFilter,
 };
+use crate::types::card_type::CoreType;
 use crate::types::game_state_kinds::TargetSelectionConstraint;
 use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
@@ -1949,6 +1950,106 @@ fn bind_another_card_to_prior_sacrifice(def: &mut AbilityDefinition, prior: &[Ab
                 };
             }
         }
+    }
+}
+
+/// CR 115.3 + CR 608.2c: "target creature you control fights another target creature": behind an
+/// earlier target, "another target" is another than that one, not another than the source, which
+/// may be chosen itself (Ulvenwald Tracker, Itzquinth). As the first target it stays another than
+/// the source (Stiltzkin), and also behind a target of another kind: in "destroy target artifact
+/// or land. … up to three other target creatures" (Rhino, Terrible Trampler) the other creature is
+/// the source. A pair named together ("two other target creatures") keeps the source exclusion in
+/// both.
+fn bind_another_target_to_earlier_targets(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    let names_object =
+        |filter: &TargetFilter| !filter.is_context_ref() && !filter.denotes_player_target();
+    // The kinds of card each earlier target names; `None` for one that names no kind.
+    let earlier = std::cell::RefCell::new(Vec::new());
+    for link in prior.iter().flat_map(|instruction| {
+        std::iter::successors(Some(instruction), |link| link.sub_ability.as_deref())
+    }) {
+        if link.target_choice_timing == TargetChoiceTiming::Stack {
+            crate::types::ability::effect_stack_target_declaration_matching(
+                &link.effect,
+                || false,
+                || false,
+                &|filter| {
+                    if names_object(filter) {
+                        earlier.borrow_mut().push(named_card_types(filter));
+                    }
+                    false
+                },
+            );
+        }
+    }
+    let mut earlier = earlier.into_inner();
+    let mut link = Some(def);
+    while let Some(current) = link {
+        if current.target_choice_timing == TargetChoiceTiming::Stack {
+            let slots = match current.effect.as_mut() {
+                Effect::Fight {
+                    subject, target, ..
+                } => vec![subject, target],
+                Effect::MoveCounters { source, target, .. } => vec![source, target],
+                Effect::Sacrifice { .. } => vec![],
+                effect => effect.target_filter_mut().into_iter().collect(),
+            };
+            for filter in slots {
+                let named = named_card_types(filter);
+                if earlier
+                    .iter()
+                    .any(|kinds| same_kind_of_target(kinds, &named))
+                {
+                    crate::parser::oracle_target::exclude_earlier_targets_from_others(filter);
+                }
+                if names_object(&*filter) {
+                    earlier.push(named);
+                }
+            }
+        }
+        link = current.sub_ability.as_deref_mut();
+    }
+}
+
+/// The card types that the noun of a target names ("artifact or land", "Dinosaur"), `None` where
+/// it names none ("any target", "permanent").
+fn named_card_types(filter: &TargetFilter) -> Option<Vec<CoreType>> {
+    fn of_type(filter: &TypeFilter) -> Option<Vec<CoreType>> {
+        match filter {
+            TypeFilter::AnyOf(any) => any
+                .iter()
+                .map(of_type)
+                .collect::<Option<Vec<_>>>()
+                .map(|kinds| kinds.concat()),
+            TypeFilter::Subtype(name) => {
+                crate::parser::oracle_util::infer_core_type_for_subtype(name).map(|kind| vec![kind])
+            }
+            filter => filter.named_card_type().map(|kind| vec![kind]),
+        }
+    }
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let named: Vec<_> = typed.type_filters.iter().filter_map(of_type).collect();
+            (!named.is_empty()).then(|| named.concat())
+        }
+        TargetFilter::Or { filters } => filters
+            .iter()
+            .map(named_card_types)
+            .collect::<Option<Vec<_>>>()
+            .map(|kinds| kinds.concat()),
+        TargetFilter::And { filters } => filters.iter().find_map(named_card_types),
+        _ => None,
+    }
+}
+
+/// Whether "another target X" may mean another than an earlier target with these kinds.
+fn same_kind_of_target(earlier: &Option<Vec<CoreType>>, other: &Option<Vec<CoreType>>) -> bool {
+    match (earlier, other) {
+        (Some(earlier), Some(other)) => earlier.iter().any(|kind| other.contains(kind)),
+        _ => true,
     }
 }
 
@@ -5475,6 +5576,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
             // CR 608.2c: "if you sacrificed a permanent this way, … another … card" (Deadly Brew).
             bind_another_card_to_prior_sacrifice(&mut current, &defs);
+            // CR 115.3: "target Dinosaur … to another target creature" (Itzquinth).
+            bind_another_target_to_earlier_targets(&mut current, &defs);
             defs.push(current);
         }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);

@@ -104,6 +104,7 @@ mod another_card_than_the_one_sacrificed;
 mod another_players_untap_step;
 mod another_round_repeat;
 mod another_target_imperative_subject_strip;
+mod another_target_may_be_the_source;
 mod anya_merciless_angel_5920;
 mod appended_token_batch_replacement_order;
 mod appetite_for_brains_reveal_choice;

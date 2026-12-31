@@ -48,7 +48,7 @@ fn assert_plus_counter_node(
                 .iter()
                 .any(|t| matches!(t, TypeFilter::Creature)),);
             assert_eq!(
-                tf.properties.contains(&FilterProp::Another),
+                tf.properties.contains(&FilterProp::OtherThanEarlierTargets),
                 another,
                 "unexpected Another property on {tf:?}",
             );

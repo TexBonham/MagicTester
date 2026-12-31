@@ -54389,7 +54389,7 @@ fn covenant_threshold_does_not_bind_departure_after_an_intervening_draw() {
     };
     assert!(filter_contains_filter_prop(target, &|prop| matches!(
         prop,
-        FilterProp::Another
+        FilterProp::OtherThanEarlierTargets
     )));
     assert!(!filter_contains_filter_prop(target, &|prop| matches!(
         prop,

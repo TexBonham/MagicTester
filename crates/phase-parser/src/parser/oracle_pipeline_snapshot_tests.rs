@@ -382,7 +382,7 @@ fn pipeline_relic_crush_compound_destroy_up_to() {
         Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 1 })),
         "sub-ability must carry up-to-one multi_target",
     );
-    // CR 608.2c: "other" must appear as FilterProp::Another in the sub-effect target.
+    // CR 608.2c: "one other target artifact or enchantment" is other than the first target.
     match sub.effect.as_ref() {
         Effect::Destroy { target, .. } => {
             // Target may be Typed or Or { filters: [Typed, Typed] } for
@@ -401,8 +401,8 @@ fn pipeline_relic_crush_compound_destroy_up_to() {
             assert!(
                 typed_filters
                     .iter()
-                    .all(|tf| tf.properties.contains(&FilterProp::Another)),
-                "all sub-clause target filters must have Another property, got {:?}",
+                    .all(|tf| tf.properties.contains(&FilterProp::OtherThanEarlierTargets)),
+                "every type of the second target is other than the first, got {:?}",
                 typed_filters,
             );
         }

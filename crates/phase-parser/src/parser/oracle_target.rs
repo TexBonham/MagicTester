@@ -4121,30 +4121,45 @@ pub(crate) fn exclude_last_created_from_others(filter: &mut TargetFilter) {
     rewrite_other_as_exclusion(filter, &TargetFilter::LastCreated, &|_| true);
 }
 
+/// CR 115.3: rewrite every typed leg's "other" (`Another`) to "other than the targets chosen
+/// before".
+pub(crate) fn exclude_earlier_targets_from_others(filter: &mut TargetFilter) {
+    rewrite_other(filter, &FilterProp::OtherThanEarlierTargets, &|_| true);
+}
+
 fn rewrite_other_as_exclusion(
     filter: &mut TargetFilter,
     excluded: &TargetFilter,
+    applies: &dyn Fn(&TypedFilter) -> bool,
+) {
+    let exclusion = FilterProp::DistinctFrom {
+        reference: Box::new(excluded.clone()),
+    };
+    rewrite_other(filter, &exclusion, applies);
+}
+
+fn rewrite_other(
+    filter: &mut TargetFilter,
+    exclusion: &FilterProp,
     applies: &dyn Fn(&TypedFilter) -> bool,
 ) {
     match filter {
         TargetFilter::Typed(typed) if applies(typed) => {
             for prop in &mut typed.properties {
                 if matches!(prop, FilterProp::Another) {
-                    *prop = FilterProp::DistinctFrom {
-                        reference: Box::new(excluded.clone()),
-                    };
+                    *prop = exclusion.clone();
                 }
             }
         }
         TargetFilter::Or { filters } | TargetFilter::And { filters } => filters
             .iter_mut()
-            .for_each(|leg| rewrite_other_as_exclusion(leg, excluded, applies)),
+            .for_each(|leg| rewrite_other(leg, exclusion, applies)),
         // CR 608.2c: the sweep's member filter nests inside the tracked-set
         // wrapper ("all other cards revealed this way" — the Marionette
         // sweep), so descend through it (and through negation) to reach the
         // typed legs.
         TargetFilter::TrackedSetFiltered { filter, .. } | TargetFilter::Not { filter } => {
-            rewrite_other_as_exclusion(filter, excluded, applies)
+            rewrite_other(filter, exclusion, applies)
         }
         _ => {}
     }
