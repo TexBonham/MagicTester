@@ -1,0 +1,52 @@
+name: Solo try
+
+# A quick answer for work in progress: on a branch named check/try-..., only the tests that
+# the last commit names, in its message:
+#   Try: some_module other_module      (files of crates/engine/tests/integration, without .rs)
+#   Try-parser: part_of_a_test_name    (unit tests of the parser)
+#   Try-engine: part_of_a_test_name    (unit tests of the engine; slower)
+on:
+  push:
+    branches: ['check/try-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: solo-try-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  try:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [Try, Try-parser, Try-engine]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: named
+        run: ./scripts/solo-try.sh named "${{ matrix.part }}" >> "$GITHUB_OUTPUT"
+      - name: Add swap for the compiler
+        if: steps.named.outputs.any == 'yes'
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        if: steps.named.outputs.any == 'yes'
+        with:
+          cache-shared-key: rust-solo-engine
+          cache-save-if: "false"
+      - name: ${{ matrix.part }}
+        if: steps.named.outputs.any == 'yes'
+        run: ./scripts/annotate_failure.py "${{ matrix.part }}" ./scripts/solo-try.sh run "${{ matrix.part }}"
