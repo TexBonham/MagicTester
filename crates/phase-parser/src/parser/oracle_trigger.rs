@@ -244,6 +244,25 @@ fn parse_target_source_controller_tail(rest: &str) -> (Option<ControllerRef>, &s
     }
 }
 
+/// CR 115.1: A spell as the targeting source, with the controller and the kind of spell the
+/// text asks for. `StackSpell` alone matches every spell; each restriction is a leg of its own.
+fn becomes_target_spell_filter(
+    controller: Option<ControllerRef>,
+    qualifier: Option<TargetFilter>,
+) -> TargetFilter {
+    let restrictions = controller
+        .map(|controller| TargetFilter::Typed(TypedFilter::default().controller(controller)))
+        .into_iter()
+        .chain(qualifier);
+    let mut filters: Vec<_> = std::iter::once(TargetFilter::StackSpell)
+        .chain(restrictions)
+        .collect();
+    match filters.len() {
+        1 => filters.remove(0),
+        _ => TargetFilter::And { filters },
+    }
+}
+
 /// CR 115.1: The targeting source of such a trigger is a stack spell OR a stack
 /// ability controlled by `controller`. Mirrors the spell/ability split the
 /// stack-entry matcher (`stack_entry_matches_filter`) enforces at runtime: the
@@ -252,12 +271,7 @@ fn parse_target_source_controller_tail(rest: &str) -> (Option<ControllerRef>, &s
 fn becomes_target_source_filter(controller: ControllerRef) -> TargetFilter {
     TargetFilter::Or {
         filters: vec![
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::StackSpell,
-                    TargetFilter::Typed(TypedFilter::default().controller(controller.clone())),
-                ],
-            },
+            becomes_target_spell_filter(Some(controller.clone()), None),
             TargetFilter::StackAbility {
                 controller: Some(controller),
                 tag: None,
@@ -20678,15 +20692,16 @@ fn try_parse_event(
             // CR 115.1a + CR 115.1b: "target" spell text defines targeted spells,
             // and Aura spells are always targeted via enchant.
             SimpleEvent::BecomesTargetSpell { qualifier } => {
+                // "a spell you control" / "a spell an opponent controls" (Stormchaser
+                // Drake, Reality Smasher). A tail that isn't read leaves the trigger
+                // unknown: without its restriction it would answer every spell.
+                let (controller, tail) = parse_target_source_controller_tail(remaining);
+                if !tail.trim().is_empty() {
+                    return None;
+                }
                 def.mode = TriggerMode::BecomesTarget;
                 set_trigger_subject(&mut def, subject);
-                def.valid_source = Some(if let Some(extra_filter) = qualifier {
-                    TargetFilter::And {
-                        filters: vec![TargetFilter::StackSpell, extra_filter],
-                    }
-                } else {
-                    TargetFilter::StackSpell
-                });
+                def.valid_source = Some(becomes_target_spell_filter(controller, qualifier));
             }
             // CR 702.165a + CR 115.1: the targeting source must be a Backup
             // keyword ability on the stack — filtered by `AbilityTag::Backup`.
