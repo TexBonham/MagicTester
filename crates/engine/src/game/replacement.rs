@@ -17573,6 +17573,9 @@ fn extract_etb_counters_from_effect(
                 } => Some(*object_id),
                 ProposedEvent::TokenEntry { entry_ref, .. } => Some(*entry_ref),
                 ProposedEvent::OutsideGameCardEntry { entry_ref, .. } => Some(*entry_ref),
+                ProposedEvent::CreateToken { .. } => {
+                    Some(crate::game::quantity::TOKEN_BEING_CREATED)
+                }
                 _ => None,
             };
             let ctx = crate::game::quantity::QuantityContext {

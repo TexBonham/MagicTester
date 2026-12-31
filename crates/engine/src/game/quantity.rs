@@ -68,8 +68,8 @@ use crate::types::zones::Zone;
 /// replacement pipeline threads a richer context via `resolve_quantity_with_ctx`.
 #[derive(Debug, Clone)]
 pub struct QuantityContext<'a> {
-    /// The object entering the battlefield, when in an ETB-scoped replacement.
-    /// `None` outside that context.
+    /// The object entering the battlefield, when in an ETB-scoped replacement
+    /// ([`TOKEN_BEING_CREATED`] while it has no object). `None` outside that context.
     pub entering: Option<ObjectId>,
     /// The static ability source (always set).
     pub source: ObjectId,
@@ -125,6 +125,12 @@ pub struct QuantityContext<'a> {
     /// everywhere else (including all payment-affordability checks).
     pub pre_choice_life: Option<&'a [crate::types::game_state::PreChoicePlayerLife]>,
 }
+
+/// CR 111.1 + CR 614.12: the [`QuantityContext::entering`] of a token that is still being created.
+/// It has no object yet, and it was never cast, so a self-scoped fact of a spell ("for each mana
+/// from an artifact source spent to cast it") is 0 for it, never the fact of the permanent whose
+/// replacement effect asks.
+pub(crate) const TOKEN_BEING_CREATED: ObjectId = ObjectId(0);
 
 impl<'a> QuantityContext<'a> {
     /// A context naming only its source; every other binding is absent.
@@ -820,12 +826,6 @@ fn visit_characteristic_leaf<'s>(
                         continue;
                     }
                 }
-                for object_id in crate::game::targeting::extract_sources_from_event(event) {
-                    let view = characteristic_view_for_object(state, object_id);
-                    if let Some(view) = view {
-                        visit(CharacteristicMember::Object(object_id), view, false);
-                    }
-                }
                 // CR 603.10a + CR 608.2h: a permanent that left the battlefield is read as it
                 // last existed there, not as the card that it became.
                 if let GameEvent::ZoneChanged {
@@ -842,6 +842,12 @@ fn visit_characteristic_leaf<'s>(
                         false,
                     );
                     continue;
+                }
+                for object_id in crate::game::targeting::extract_sources_from_event(event) {
+                    let view = characteristic_view_for_object(state, object_id);
+                    if let Some(view) = view {
+                        visit(CharacteristicMember::Object(object_id), view, false);
+                    }
                 }
             }
             let _ = caused_by;
@@ -2730,13 +2736,13 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::ObjectCount { .. }
         | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. }
         | QuantityRef::PlayerCount { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::CountersOnObjects { .. }
@@ -3107,13 +3113,13 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -3456,13 +3462,13 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::Variable { .. }
         // Digital-only Alchemy counter-like value; no layer writes it.
         | QuantityRef::Intensity { .. }
@@ -3762,13 +3768,13 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
-        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -6236,12 +6242,6 @@ fn resolve_ref_exact(
         // scries more than once queues one trigger per scry, and each must
         // expose ITS scry's look count, not the last one recorded. 0 outside
         // a scry-trigger context.
-        QuantityRef::TriggeringScryLookCount => state
-            .current_trigger_event
-            .as_ref()
-            .cloned()
-            .or_else(detection_trigger_event)
-            .and_then(|event| match event {
         // CR 120.10 + CR 608.2c: the damage event that triggered the ability, read as a whole or
         // beyond what was lethal.
         QuantityRef::TriggeringDamage { channel } => state
@@ -6259,6 +6259,12 @@ fn resolve_ref_exact(
                 _ => None,
             })
             .map_or(0, u32_to_i32_saturating),
+        QuantityRef::TriggeringScryLookCount => state
+            .current_trigger_event
+            .as_ref()
+            .cloned()
+            .or_else(detection_trigger_event)
+            .and_then(|event| match event {
                 crate::types::events::GameEvent::PlayerPerformedAction {
                     action: crate::types::events::PlayerActionKind::Scry,
                     look_count,

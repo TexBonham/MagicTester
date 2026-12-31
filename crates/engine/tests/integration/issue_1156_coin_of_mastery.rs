@@ -201,3 +201,75 @@ fn coin_of_mastery_ignores_non_artifact_mana_sources() {
 
     outcome.assert_counters(creature, CounterType::Plus1Plus1, 1);
 }
+
+const KALAIN: &str = "When Kalain enters, create a Treasure token. (It's an artifact with \
+\"{T}, Sacrifice this token: Add one mana of any color.\")\n\
+Other creatures you control enter with an additional +1/+1 counter on them for each mana from a \
+Treasure spent to cast them.";
+
+/// Casts `payer` with two mana from a Treasure, then Raise the Alarm; the +1/+1 counters on the
+/// Soldiers.
+fn soldiers_after(payer: &str, text: &str, creature: bool) -> Vec<u32> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let payer = if creature {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, payer, 1, 2, text)
+            .with_mana_cost(ManaCost::generic(2))
+            .id()
+    } else {
+        scenario
+            .add_artifact_to_hand_from_oracle(P0, payer, text)
+            .with_mana_cost(ManaCost::generic(2))
+            .id()
+    };
+    let alarm = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raise the Alarm",
+            true,
+            "Create two 1/1 white Soldier creature tokens.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let treasure = make_treasure(runner.state_mut(), 9001, P0);
+    let paid = [(ManaType::Colorless, treasure); 2];
+    add_pool_mana(&mut runner, P0, &paid);
+    runner.cast(payer).resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&payer]
+            .mana_spent_source_snapshots
+            .len(),
+        2,
+        "the permanent itself was paid with artifact mana"
+    );
+    runner.cast(alarm).resolve();
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|object| object.is_token && object.name == "Soldier")
+        .map(|object| {
+            object
+                .counters(engine::game::object_reads::Reader::Outside)
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+/// A token was never cast: the mana that paid for the Coin or for Kalain doesn't count for it.
+#[test]
+fn a_created_token_gets_no_counter_for_the_mana_spent_on_the_source() {
+    assert_eq!(
+        soldiers_after("Coin of Mastery", COIN_OF_MASTERY, false),
+        [0, 0]
+    );
+    assert_eq!(
+        soldiers_after("Kalain, Reclusive Painter", KALAIN, true),
+        [0, 0]
+    );
+}
