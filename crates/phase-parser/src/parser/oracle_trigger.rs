@@ -23852,7 +23852,9 @@ fn try_parse_one_or_more_combat_damage_to_player(
             (TargetFilter::Player, DamageReceivedGrouping::PerEvent)
         }
         Recipient::Other(filter, grouping) => (filter, grouping),
-        Recipient::OneOrMorePlayers => return None,
+        // CR 603.2c: "one or more players" is one occurrence for all damaged players
+        // (Contaminant Grafter), "a player" one for each.
+        Recipient::OneOrMorePlayers => (TargetFilter::Player, DamageReceivedGrouping::WholeBatch),
     };
     let mut def = make_base();
     def.mode = TriggerMode::DamageDoneOnceByController;

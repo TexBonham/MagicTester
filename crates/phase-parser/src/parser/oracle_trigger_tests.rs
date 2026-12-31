@@ -52774,10 +52774,20 @@ fn delayed_player_damage_head_preserves_recipient_and_remainder() {
     let (_, parsed) = parse_batched_damage_head(with_flying).unwrap();
     assert_eq!(parsed.recipient, Recipient::APlayer);
     assert_eq!(parsed.source_remainder.trim(), "and an unknown ability");
-    assert!(try_parse_one_or_more_combat_damage_to_player(
-        "whenever one or more creatures you control deal combat damage to one or more players"
-    )
-    .is_none());
+    // CR 603.2c: Contaminant Grafter triggers once however many players were hit, so the
+    // recipients are one batch; "a player" is one occurrence for each.
+    for (recipient, grouping) in [
+        ("one or more players", DamageReceivedGrouping::WholeBatch),
+        ("a player", DamageReceivedGrouping::PerEvent),
+    ] {
+        let (_, printed) = try_parse_one_or_more_combat_damage_to_player(&format!(
+            "whenever one or more creatures you control deal combat damage to {recipient}"
+        ))
+        .expect("printed batched damage trigger");
+        assert_eq!(printed.valid_target, Some(TargetFilter::Player));
+        assert_eq!(printed.damage_received_grouping, grouping, "{recipient}");
+        assert!(printed.batched);
+    }
 }
 #[test]
 fn opponent_attack_destination_keeps_the_union_in_one_trigger() {

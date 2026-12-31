@@ -111914,8 +111914,8 @@ fn singular_attack_head_binds_those_players_to_the_event_attackers() {
 }
 
 /// P-4. Preservation: the plural damage heads keep their base parse — one
-/// batched `DamageDone` trigger on creatures you control, with no player set on
-/// any link. Contaminant Grafter's body is `Proliferate`. The Destined Thief's
+/// batched trigger on creatures you control for all the damage dealt at once,
+/// with no player set on any link. Contaminant Grafter's body is `Proliferate`. The Destined Thief's
 /// body is not asserted: its "instead" branch is a pre-existing suspicion this
 /// change does not touch.
 #[test]
@@ -111931,7 +111931,11 @@ fn plural_damage_heads_keep_their_parse() {
         ),
     ] {
         let trigger = only_trigger(text);
-        assert_eq!(trigger.mode, TriggerMode::DamageDone, "{text:?}");
+        assert_eq!(
+            trigger.mode,
+            TriggerMode::DamageDoneOnceByController,
+            "{text:?}"
+        );
         assert!(trigger.batched, "{text:?}");
         assert_eq!(
             trigger.valid_source,
