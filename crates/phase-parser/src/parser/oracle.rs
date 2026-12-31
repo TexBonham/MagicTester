@@ -11216,7 +11216,7 @@ fn bind_linked_exile_returns_on_line(
 ) {
     use crate::types::ability::NestedDefinitionEdge;
     let here = line.filter(|_| stays_on_resolution_line(def));
-    settle_linked_exile_return(def, here.unwrap_or(ChainPriorPublishers::Absent), host);
+    settle_linked_exile_return(def, here, host);
     let own = if crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect) {
         ChainPriorPublishers::IncludesExile
     } else {
@@ -11315,14 +11315,28 @@ pub(crate) fn refresh_die_row_exile_demand(
 /// each exiled card (CR 607.3), as the set-wide promotion `ltb_return_of_exiled_by_source`
 /// makes for the O-ring class. Created by an effect (`CreatedByEffect`, CR 607.1d): the
 /// move keeps its shape and names the narrowed chain set.
+///
+/// `here` is the chain's prior publishers, `None` off the resolution line. A printed return to
+/// the hands with nothing before it in its chain ("When this creature leaves the battlefield,
+/// return the exiled cards to their owners' hands", Angel of Serenity) can only name the linked
+/// exile: the pairing that a return to the battlefield keeps its sentinel for doesn't read it.
 fn settle_linked_exile_return(
     def: &mut AbilityDefinition,
-    prior: crate::parser::oracle_ir::context::ChainPriorPublishers,
+    here: Option<crate::parser::oracle_ir::context::ChainPriorPublishers>,
     host: LinkedExileReturnHost,
 ) {
+    use crate::parser::oracle_ir::context::ChainPriorPublishers;
     use crate::types::ability::LinkedExileReturn;
     let Some(mark) = def.linked_exile_return.take() else {
         return;
+    };
+    let prior = match (here, host, &*def.effect) {
+        (
+            Some(ChainPriorPublishers::Absent),
+            LinkedExileReturnHost::PrintedOnSource,
+            Effect::Bounce { .. },
+        ) => ChainPriorPublishers::NonExileOnly,
+        _ => here.unwrap_or(ChainPriorPublishers::Absent),
     };
     let Some(bound) = crate::parser::oracle_target::linked_exile_return_binding(prior, host) else {
         return;

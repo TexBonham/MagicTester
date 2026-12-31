@@ -15767,6 +15767,12 @@ pub(super) fn parse_exile_ast(
         ctx,
         EffectScope::Single,
     );
+    // CR 400.7: targets of two zones ("one other target creature from the battlefield or creature
+    // card from a graveyard") have no common origin; the legs of the filter name the zones.
+    let origin = match &target {
+        TargetFilter::Or { .. } if target.extract_zones().len() > 1 => None,
+        _ => origin,
+    };
     // CR 607.1: a singular reference to a linked ability's remembered object
     // ("the Borg assimilated with this Saga") refers to each object the paired
     // ability recorded (several when it was copied), so the exile moves the whole
