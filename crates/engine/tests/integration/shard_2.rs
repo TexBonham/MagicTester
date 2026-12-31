@@ -303,6 +303,7 @@ mod cast_origin_zone_owner;
 mod cast_this_way_riders;
 mod cast_undo_sparse_record;
 mod cast_using_source_mana;
+mod cast_when_two_spells_share_a_mana_value;
 mod caught_in_a_parallel_universe_departure;
 mod cavern_hoard_dragon_cost_reduction;
 mod cda_counted_quantities_pt;
