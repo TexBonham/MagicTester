@@ -388,6 +388,32 @@ pub(super) fn inherited_search_delivery_counters(
     Some(counters)
 }
 
+/// CR 701.23a + CR 122.6: the counters the found card enters with, printed right
+/// behind the search's own delivery ("put that card onto the battlefield with an
+/// additional +1/+1 counter on it", Neoform). Only the first delivery after the
+/// search is read, so a later sentence's counters are never taken for it. A third
+/// person's delivery ("puts it …") goes through `inherited_search_delivery_counters`.
+fn own_search_delivery_counters(from_search: &str) -> Vec<(CounterType, QuantityExpr)> {
+    nom_primitives::scan_at_word_boundaries(from_search, |input| {
+        let (after, (agreement, _, _)) =
+            parse_search_result_put_onto_battlefield_restatement(input)?;
+        Ok((after, (agreement, after)))
+    })
+    .filter(|(agreement, _)| matches!(agreement, PutAgreement::Bare))
+    .and_then(|(_, after)| {
+        preceded(
+            (
+                opt(tag::<_, _, OracleError<'_>>(" under your control")),
+                tag(" "),
+            ),
+            super::lower::parse_enter_counters_clause_body,
+        )
+        .parse(after)
+        .ok()
+    })
+    .map_or_else(Vec::new, |(_, counters)| counters)
+}
+
 /// CR 701.23a + CR 701.18a: Bare "put it onto the battlefield" restatement
 /// after a search compound. Shared by the bare-`and` split suppressor and the
 /// SearchDestination follow-up absorber.
@@ -9587,7 +9613,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
                 reveal: *reveal,
                 attach_host,
                 actor: Default::default(),
-                entry_counters: Vec::new(),
+                entry_counters: own_search_delivery_counters(from_search),
             })
         }
         _ => None,

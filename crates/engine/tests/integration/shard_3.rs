@@ -326,6 +326,7 @@ mod foretell_pipeline;
 mod forge_anew_equip_timing;
 mod forge_of_heroes_commander_target;
 mod forgotten_cellar_9467;
+mod found_card_enters_with_counters;
 mod fra_bloodline_recollector;
 mod fractalize;
 mod frameless_discard_pause_records_discard;
