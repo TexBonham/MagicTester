@@ -78,6 +78,7 @@ mod departure_pin_narrowed;
 mod departure_refreshes_open_zone_choice;
 mod derived_display_sharing;
 mod descendants_path_shared_creature_type_gate;
+mod described_permanent_is_chosen_on_resolution;
 mod desperate_futurescribe_instead;
 mod destroy_and_change_zone_batch;
 mod destroy_redirect_to_battlefield_delivery_tail;

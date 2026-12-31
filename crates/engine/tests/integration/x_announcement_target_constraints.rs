@@ -300,7 +300,10 @@ fn targets_come_from_a_single_graveyard(route: Route, text: &str) {
 fn x_without_a_single_graveyard_assignment_is_refused(route: Route, text: &str) {
     let mut board = board(route, text, 1);
     let (_, max) = begin(&mut board, route);
-    assert_eq!(max, 1, "X = 2 has no legal target assignment, so it isn't offered");
+    assert_eq!(
+        max, 1,
+        "X = 2 has no legal target assignment, so it isn't offered"
+    );
     assert!(
         board.runner.act(GameAction::ChooseX { value: 2 }).is_err(),
         "no single graveyard holds two cards"

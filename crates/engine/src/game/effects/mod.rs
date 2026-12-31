@@ -10496,7 +10496,8 @@ fn resolve_optional_effect_decision_step(
             || optional_payment_is_unaffordable(state, &ability)
             || life::optional_loss_is_infeasible(state, &ability, None)
             || become_copy::linked_copy_is_infeasible(state, &ability, None)
-            || copy_spell::specified_copy_is_infeasible(state, &ability, None))
+            || copy_spell::specified_copy_is_infeasible(state, &ability, None)
+            || described_object_candidates(state, &ability).is_some_and(|pool| pool.is_empty()))
     {
         return resolve_optional_effect_decision_step(
             state,
@@ -19637,11 +19638,65 @@ pub(crate) fn awaits_resolution_object_choice(ability: &ResolvedAbility) -> bool
                     .iter()
                     .any(|target| matches!(target, TargetRef::Object(_)))
         }
-        _ => false,
+        effect => described_object(effect).is_some_and(|target| {
+            ability.multi_target.is_none()
+                && !target.is_context_ref()
+                && !target.contains_source_attachment_host()
+                && !ability
+                    .targets
+                    .iter()
+                    .any(|target| matches!(target, TargetRef::Object(_)))
+        }),
     };
     ability.target_choice_timing == TargetChoiceTiming::Resolution
         && needs_resolution_object_choice
         && ability.distribution.is_none()
+}
+
+/// CR 115.10a + CR 608.2d: the single permanent that an instruction describes without the
+/// word "target" and that is chosen as it is carried out: "untap a creature you control",
+/// "create a token that's a copy of a nonlegendary enchantment you control", "remove a
+/// counter from a creature you control".
+fn described_object(effect: &Effect) -> Option<&TargetFilter> {
+    match effect {
+        Effect::SetTapState {
+            target,
+            scope: EffectScope::Single,
+            ..
+        }
+        | Effect::RemoveCounter {
+            target,
+            scope: crate::types::ability::CounterRemovalScope::Single,
+            ..
+        }
+        | Effect::CopyTokenOf {
+            target,
+            source_filter: None,
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
+/// CR 608.2d: the permanents that the [`described_object`] of this instruction can be now: a
+/// player can't choose one with which the instruction can't be carried out (a tapped permanent
+/// to tap, one without such a counter). `None` when the instruction leaves no such choice open.
+pub(crate) fn described_object_candidates(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<Vec<ObjectId>> {
+    let target = described_object(&ability.effect)?;
+    awaits_resolution_object_choice(ability).then(|| {
+        resolution_choice_candidates(state, ability, target, |id| match &ability.effect {
+            Effect::SetTapState { state: change, .. } => {
+                tap_untap::tap_state_can_change(state, id, *change)
+            }
+            Effect::RemoveCounter { counter_type, .. } => {
+                counters::has_removable_counter(state, id, counter_type.as_ref())
+            }
+            _ => true,
+        })
+    })
 }
 
 /// CR 608.2c + CR 608.2d: a later repetition re-asks the resolution-time object
@@ -19874,7 +19929,7 @@ pub(crate) fn open_resolution_object_choice_candidates(
         Effect::TurnFaceUp { target } => Some(turn_face_up::resolution_choice_candidates(
             state, chain, target,
         )),
-        _ => None,
+        _ => described_object_candidates(state, chain),
     })
 }
 
@@ -19932,6 +19987,7 @@ fn open_resolution_object_choice(state: &GameState) -> Option<&ResolvedAbility> 
         | Effect::BecomeCopy { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::CopySpell { .. } => awaits_resolution_object_choice(chain),
+        effect if described_object(effect).is_some() => awaits_resolution_object_choice(chain),
         Effect::PutCounter { .. } => counters::awaits_resolution_recipient_choice(chain),
         _ => false,
     };
@@ -25388,6 +25444,12 @@ fn optional_instruction_is_infeasible(
         Effect::RemoveCounter { .. } => {
             let effective = hydrate_event_context_targets(state, ability);
             counters::remove_counter_optional_is_infeasible(state, effective.as_ref())
+        }
+        // CR 608.2d: "you may tap an untapped artifact you control. If you do, …" with no such
+        // artifact, "you may create a token that's a copy of an enchantment you control" with
+        // no enchantment.
+        Effect::SetTapState { .. } | Effect::CopyTokenOf { .. } => {
+            described_object_candidates(state, ability).is_some_and(|pool| pool.is_empty())
         }
         // CR 122.5 + CR 608.2d: hydrate event-context targets before asking the
         // move resolver's feasibility authority, exactly as resolution does.
@@ -36745,7 +36807,7 @@ fn resolve_chain_body(
                         })
                 }))
             }
-            _ => None,
+            _ => described_object_candidates(state, ability),
         };
         if let Some(legal) = object_choices {
             match legal.len() {

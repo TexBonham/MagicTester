@@ -362,6 +362,23 @@ pub(crate) fn process_one_untap(
     }
 }
 
+/// CR 701.26a + CR 701.26b + CR 101.2: whether an instruction can tap (untap) this permanent:
+/// it isn't already, and nothing forbids it.
+pub(super) fn tap_state_can_change(
+    state: &GameState,
+    id: ObjectId,
+    change: TapStateChange,
+) -> bool {
+    state.objects.get(&id).is_some_and(|obj| match change {
+        TapStateChange::Untap => {
+            obj.tapped && !crate::game::replacement::untap_would_be_prevented(state, id)
+        }
+        TapStateChange::Tap => {
+            !obj.tapped && !crate::game::restrictions::object_cant_tap(state, id)
+        }
+    })
+}
+
 fn prompt_resolution_tap_untap_choice(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -392,16 +409,10 @@ fn prompt_resolution_tap_untap_choice(
         // player's tapped lands. CR 101.2: a permanent that can't become
         // tapped, or can't become untapped (Blossombind), is no legal pick
         // either, so it is left out of the pool and the bounds alike.
-        .filter(|id| {
-            state.objects.get(id).is_some_and(|obj| match effect_kind {
-                EffectKind::Untap => {
-                    obj.tapped && !crate::game::replacement::untap_would_be_prevented(state, *id)
-                }
-                EffectKind::Tap => {
-                    !obj.tapped && !crate::game::restrictions::object_cant_tap(state, *id)
-                }
-                _ => true,
-            })
+        .filter(|id| match effect_kind {
+            EffectKind::Untap => tap_state_can_change(state, *id, TapStateChange::Untap),
+            EffectKind::Tap => tap_state_can_change(state, *id, TapStateChange::Tap),
+            _ => true,
         })
         .collect();
     let bounds = match crate::game::ability_utils::resolve_multi_target_bounds(

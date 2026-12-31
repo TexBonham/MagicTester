@@ -74,7 +74,10 @@ fn an_ooze_as_big_as_the_countered_spell() {
     let [ooze] = tokens(&runner, "Ooze")[..] else {
         panic!("one Ooze");
     };
-    assert_eq!(runner.state().objects[&ooze].power(Reader::Outside), Some(4));
+    assert_eq!(
+        runner.state().objects[&ooze].power(Reader::Outside),
+        Some(4)
+    );
 }
 
 #[test]

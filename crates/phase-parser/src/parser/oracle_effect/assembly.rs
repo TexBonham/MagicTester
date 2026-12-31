@@ -5624,6 +5624,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
             // CR 608.2c: "if you sacrificed a permanent this way, … another … card" (Deadly Brew).
             bind_another_card_to_prior_sacrifice(&mut current, &defs);
+            // CR 608.2d: "At the beginning of the next end step, untap up to two lands."
+            super::lower::time_delayed_payload(&mut current, clause_ir);
             // CR 608.2c: "Counter target spell. Create X …, where X is that spell's mana value."
             bind_that_spell_to_targeted_spell(&mut current, &defs);
             // CR 115.3: "target Dinosaur … to another target creature" (Itzquinth).
