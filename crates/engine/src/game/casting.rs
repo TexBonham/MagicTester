@@ -7822,6 +7822,27 @@ pub(crate) fn elected_exile_permission_source(
     }
 }
 
+/// CR 601.2a + CR 601.2b: the static that lends its exile zone to a cast with a cost of its own
+/// (face down; free through Dracogenesis). That cast uses the permission up like a paid one. A
+/// card with a permission of its own is taken to be cast through that.
+pub(super) fn exile_rider_permission_authority(
+    state: &GameState,
+    player: PlayerId,
+    exiled_id: ObjectId,
+) -> Option<CastingVariant> {
+    let object = state.objects.get(&exiled_id)?;
+    if !object.casting_permissions.is_empty() {
+        return None;
+    }
+    exile_cast_permission_source_matching(
+        state,
+        player,
+        exiled_id,
+        static_source_is_normal_cost_authority,
+    )
+    .map(|(source, frequency, _)| CastingVariant::ExilePermission { source, frequency })
+}
+
 fn graveyard_permission_sources(
     state: &GameState,
     player: PlayerId,
@@ -9680,52 +9701,28 @@ fn cast_free_origin_admits_object(
 /// a graveyard for its mana cost, whoever owns it. "You may cast Dragon spells without paying
 /// their mana costs" (Dracogenesis) names no zone, so it can stand in for that cost there, too.
 /// It can't where the permission is an alternative cost itself (flashback, another "without
-/// paying", life instead of mana): only one can be applied. A cost with {X} is left as it is,
-/// because no choice is offered there and X would have to be 0.
+/// paying", life instead of mana): only one can be applied. That is the question every method
+/// with a cost of its own asks (`CastingVariant::is_independent_alternative_cost_rider`).
 fn castable_there_for_its_mana_cost(
     state: &GameState,
     player: PlayerId,
     obj: &crate::game::game_object::GameObject,
 ) -> bool {
-    use crate::types::statics::{CastCostMode, CastExtraCost, ExileCastCost};
-    if casting_costs::cost_has_x(&obj.mana_cost) {
-        return false;
-    }
-    let replaces_mana = |extra: &Option<CastExtraCost>| {
-        matches!(
-            extra,
-            Some(CastExtraCost {
-                mode: CastCostMode::Alternative,
-                ..
-            })
-        )
+    let free = CastingVariant::HandPermission {
+        source: obj.id,
+        frequency: CastFrequency::Unlimited,
     };
     let by_a_grant_on_the_card = || {
-        play_from_exile_permission_source(
-            state,
-            obj,
-            player,
-            state.turn_number,
-            Some(CardPlayMode::Cast),
-        )
-        .is_some()
+        play_from_exile_object_in_cast_path(obj)
+            && has_exile_cast_permission(state, obj, player, state.turn_number, Some(free))
     };
     match obj.zone {
-        Zone::Exile => {
-            by_a_grant_on_the_card()
-                || exile_cast_permission_source_full(state, player, obj.id, None).is_some_and(
-                    |source| {
-                        source.cost == ExileCastCost::PayNormalCost
-                            && !replaces_mana(source.extra_cost)
-                    },
-                )
-        }
+        Zone::Exile => by_a_grant_on_the_card(),
         Zone::Library => top_of_library_grant_for_object(state, player, obj.id, CardPlayMode::Cast)
             .is_some_and(|grant| grant.alt_cost.is_none()),
         Zone::Graveyard => {
             by_a_grant_on_the_card()
-                || graveyard_permission_source(state, player, obj.id)
-                    .is_some_and(|source| !replaces_mana(source.extra_cost))
+                || !graveyard_authority_announcements(state, player, obj.id, Some(free)).is_empty()
         }
         _ => false,
     }
@@ -11747,14 +11744,33 @@ fn casting_candidates(
         // makes that choice and shows the alternative's non-mana cost. The
         // printed option then stands for both, and castability judges it by
         // either route (`graveyard_permission_option_folds_rider`).
-        let printed: Vec<_> = graveyard_authority_announcements(state, player, object_id, None)
+        let mut printed: Vec<_> = graveyard_authority_announcements(state, player, object_id, None)
             .into_iter()
             .map(|authority| CastingCandidate::announced(authority.variant, authority.announcement))
             .collect();
         let riders = graveyard_rider_candidates(state, player, object_id, obj);
+        // CR 118.9 + CR 601.2b: the free cast of a static that names no zone (Dracogenesis),
+        // under each permission that lends it the graveyard.
+        let free: Vec<_> = unlimited_hand_cast_free_source(state, player, obj)
+            .map(|source| CastingVariant::HandPermission {
+                source,
+                frequency: CastFrequency::Unlimited,
+            })
+            .into_iter()
+            .flat_map(|free| {
+                graveyard_authority_announcements(state, player, object_id, Some(free))
+                    .into_iter()
+                    .map(move |authority| CastingCandidate::announced(free, authority.announcement))
+            })
+            .collect();
+        // CR 118.6: a mana cost that a card doesn't have is no way to pay beside the free cast.
+        if !free.is_empty() && matches!(obj.mana_cost, ManaCost::NoCost) {
+            printed.clear();
+        }
         let fold_rider = match (printed.as_slice(), riders.as_slice()) {
             ([printed], [rider]) => {
                 candidates.is_empty()
+                    && free.is_empty()
                     && object_grants.is_empty()
                     && printed
                         .announcement
@@ -11774,6 +11790,7 @@ fn casting_candidates(
         if !fold_rider {
             announced_permission_options.extend(riders);
         }
+        announced_permission_options.extend(free);
     }
 
     if obj.zone == Zone::Library {
@@ -12097,6 +12114,31 @@ fn casting_candidates(
                 && (candidates.len() >= 2 || candidates.contains(&CastingVariant::Warp))
             {
                 candidates.insert(0, CastingVariant::Normal);
+            }
+        }
+    } else if obj.zone != Zone::Graveyard {
+        // CR 118.9 + CR 601.2b: a static that names no zone (Dracogenesis) offers its free cast
+        // beside the paid one from exile, the top of a library and the command zone, too. The
+        // graveyard's options name their permission and are listed above.
+        if let Some(source) = unlimited_hand_cast_free_source(state, player, obj) {
+            let pays_the_mana_cost = |variant: CastingVariant| {
+                matches!(
+                    variant,
+                    CastingVariant::Normal | CastingVariant::ExilePermission { .. }
+                )
+            };
+            let paid_is_listed = candidates.iter().copied().any(pays_the_mana_cost)
+                || announced_permission_options
+                    .iter()
+                    .chain(&object_grants)
+                    .any(|candidate| pays_the_mana_cost(candidate.variant));
+            candidates.push(CastingVariant::HandPermission {
+                source,
+                frequency: CastFrequency::Unlimited,
+            });
+            // CR 118.6: a mana cost that the card doesn't have can't be paid.
+            if !paid_is_listed && !matches!(obj.mana_cost, ManaCost::NoCost) {
+                candidates.push(CastingVariant::Normal);
             }
         }
     }

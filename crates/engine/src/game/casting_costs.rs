@@ -25401,6 +25401,12 @@ fn finalize_cast_with_phyrexian_choices_inner(
         && matches!(casting_variant, CastingVariant::GraveyardPermission { .. })
     {
         recorded_graveyard_authority.unwrap_or(casting_variant)
+    } else if source_zone == Zone::Exile
+        && casting_permission_index.is_none()
+        && casting_variant.is_independent_alternative_cost_rider()
+    {
+        super::casting::exile_rider_permission_authority(state, player, object_id)
+            .unwrap_or(casting_variant)
     } else {
         casting_variant
     };
