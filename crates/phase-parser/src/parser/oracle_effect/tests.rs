@@ -20235,10 +20235,10 @@ fn parser_turn_face_up_described_forms_are_resolution_timed() {
             })
         })
         .expect("reach: the emitted TurnFaceUp body lives on a parsed trigger");
-    assert!(
-        matches!(ugin_turn_trigger.mode, TriggerMode::Unknown(_)),
-        "Ugin's Mastery attack trigger head remains an honest unsupported parse disposition, got {:?}",
-        ugin_turn_trigger.mode
+    assert_eq!(
+        ugin_turn_trigger.mode,
+        TriggerMode::YouAttack,
+        "\"attack with creatures with total power 6 or greater\""
     );
 
     let zimone = parse_oracle_text(

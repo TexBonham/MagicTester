@@ -48,8 +48,8 @@ use super::oracle_nom::condition::{
     parse_elided_subject_state_condition, parse_havent,
 };
 use super::oracle_nom::condition::{
-    parse_current_phase_condition, parse_it_copula, parse_source_counters_exist,
-    parse_source_has_counters,
+    parse_creatures_with_total_power_or_greater, parse_current_phase_condition, parse_it_copula,
+    parse_source_counters_exist, parse_source_has_counters,
 };
 use super::oracle_nom::condition::{
     parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
@@ -23754,6 +23754,25 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
     let (after_with, ()) = value((), tag::<_, _, OracleError<'_>>(" with "))
         .parse(after_target)
         .ok()?;
+
+    // CR 508.1a + CR 603.2c: "with creatures with total power N or greater" sums the
+    // declared batch instead of counting it (Ugin's Mastery, Desert Were-Worm). Like the
+    // count below it is a head fact, read once as the attackers are declared.
+    if let Ok(("", total)) = parse_creatures_with_total_power_or_greater(after_with) {
+        if attacks_you || matches!(actor, ControllerRef::TriggeringPlayer) {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::YouAttack;
+        def.batched = true;
+        def.valid_target = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(actor),
+        ));
+        def.condition = Some(TriggerCondition::EventTime {
+            condition: Box::new(static_condition_to_trigger_condition(&total)?),
+        });
+        return Some((TriggerMode::YouAttack, def));
+    }
 
     // CR 508.1 + CR 603.2c: a leading "exactly " flags an EQ attacker-count
     // constraint (Love on the Battlefield's "attack with exactly two creatures").
