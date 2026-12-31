@@ -13495,6 +13495,7 @@ fn prepare_spell_cast_announced_inner(
             object_id,
             &obj.casting_restrictions,
         )?;
+        restrictions::check_legendary_spell(state, player, obj)?;
     }
 
     // CR 408.3 + CR 903.8: Commanders cast from the command zone incur a tax.

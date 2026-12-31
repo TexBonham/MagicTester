@@ -328,6 +328,7 @@ mod legacy_replacement_shapes;
 mod legacy_spell_exile;
 mod legal_actions_flat_list;
 mod legend_rule_scope;
+mod legendary_sorcery_needs_a_legend;
 mod level_up_keywords;
 mod leyline_taps_for_mana_repro;
 mod liberated_livestock_token_run;
