@@ -871,6 +871,11 @@ pub enum PerPlayerScope {
     /// ability. CR 601.2c: an "up to N" selection may be empty, which disposes
     /// the iteration immediately.
     TargetedPlayers,
+    /// CR 608.2c: every player who chose `choices[choice_index]` in the vote or
+    /// choice this instruction belongs to: the population of "for each player who
+    /// chose fame" (Seize the Spotlight). Reads the same ledger as
+    /// [`PlayerFilter::VotedFor`].
+    VotedFor { choice_index: u32 },
 }
 
 /// CR 400.1 + CR 608.2c: Which player's zone supplies cards for a direct

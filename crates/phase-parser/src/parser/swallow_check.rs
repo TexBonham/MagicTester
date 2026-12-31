@@ -92,7 +92,7 @@ use nom::{
     bytes::complete::{tag, take_until, take_while1},
     character::complete::{digit1, multispace0},
     combinator::{all_consuming, eof, map, opt, peek, recognize, value, verify},
-    sequence::{preceded, terminated},
+    sequence::{delimited, preceded, terminated},
     Parser,
 };
 use std::borrow::Cow;
@@ -3574,6 +3574,14 @@ fn parse_for_each_carrier(input: &str) -> nom::IResult<&str, ForEachCarrier<'_>,
                 terminated(
                     take_while1(|c: char| c.is_alphanumeric() || c == '\'' || c == '-'),
                     tag(" vote"),
+                ),
+                ForEachCarrier::Vote,
+            ),
+            map(
+                delimited(
+                    (alt((tag("player"), tag("opponent"))), tag(" who chose ")),
+                    take_while1(char::is_alphanumeric),
+                    tag(","),
                 ),
                 ForEachCarrier::Vote,
             ),

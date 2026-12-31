@@ -17578,14 +17578,6 @@ mod tests {
                  permanent of your choice controlled by the player to their right.",
             ),
             (
-                "Seize the Spotlight",
-                "Sorcery",
-                "Each opponent chooses fame or fortune. For each player who chose fame, gain \
-                 control of a creature that player controls until end of turn. Untap those \
-                 creatures and they gain haste until end of turn. For each player who chose \
-                 fortune, you draw a card and create a Treasure token.",
-            ),
-            (
                 "Aminatou, the Fateshifter",
                 "Planeswalker",
                 "+1: Draw a card, then put a card from your hand on top of your library.\n\

@@ -21,19 +21,23 @@
 
 use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use crate::parser::oracle_nom::primitives::{
-    parse_number, parse_period_sentence, parse_verb, scan_preceded, scan_split_at_phrase,
+    parse_number, parse_period_sentence, parse_verb, scan_contains, scan_preceded,
+    scan_split_at_phrase,
 };
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_while1};
-use nom::combinator::{map, opt, success, value};
+use nom::combinator::{map, not, opt, success, value};
+use nom::sequence::preceded;
 use nom::Parser;
 
 use crate::types::ability::{
-    effect_bound_filter_matches, AbilityDefinition, AbilityKind, CardTypeSetSource, ChoiceType,
-    ContinuousModification, ControllerRef, Duration, Effect, PlayerFilter, QuantityExpr,
-    QuantityRef, StaticDefinition, SubAbilityLink, TargetFilter, TieResolution,
-    TrackedAnaphorSource, VoteSubject, VoteTally, VoteVisibility, VoterScope,
+    effect_bound_filter_matches, AbilityDefinition, AbilityKind, CardSelectionMode,
+    CardTypeSetSource, ChoiceType, Chooser, ContinuousModification, ControllerRef, Duration,
+    Effect, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, StaticDefinition,
+    SubAbilityLink, TargetFilter, TieResolution, TrackedAnaphorSource, TypedFilter, VoteSubject,
+    VoteTally, VoteVisibility, VoterScope, ZoneChoiceCandidateSource, ZoneOwner,
 };
+use crate::types::identifiers::TrackedSetId;
 use crate::types::keywords::Keyword;
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -223,12 +227,21 @@ pub(crate) fn parse_vote_block_ir(
             parse_for_each_vote_clause(walk, &choices)
         {
             let idx = choices.iter().position(|c| c == &choice)?;
-            let parsed = parse_per_choice_body(
+            let mut parsed = parse_per_choice_body(
                 effect_text,
                 kind,
                 who_chose.then_some(ControllerRef::ScopedPlayer),
             );
-            (rest, idx, parsed, who_chose)
+            // CR 109.5: "for each player who chose fortune, you draw a card" is done by you, once
+            // for each such ballot; only a body that the voters follow fans out over them.
+            let mut fans_out = who_chose && !is_done_by_you(effect_text);
+            if fans_out && !scan_contains(&effect_text.to_lowercase(), "target ") {
+                if let Some(taken) = permanent_taken_from_each_voter(&parsed.value) {
+                    parsed = take_one_from_each_voter(parsed, taken, idx as u32);
+                    fans_out = false;
+                }
+            }
+            (rest, idx, parsed, fans_out)
         } else if let Some((rest, idx, parsed_def, setup)) =
             parse_vote_for_each_suffix_clause(walk, &choices, kind)
         {
@@ -1460,6 +1473,107 @@ fn parse_per_choice_body(
     }
 }
 
+/// What "gain control of a creature that player controls" takes, when the rest of the body names
+/// only the permanents taken ("Untap those creatures and they gain haste"). A rest that names the
+/// player ("then they draw a card") is followed once for each of them.
+fn permanent_taken_from_each_voter(body: &AbilityDefinition) -> Option<TypedFilter> {
+    let Effect::GainControl {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &*body.effect
+    else {
+        return None;
+    };
+    let names_the_taken = |instruction: &AbilityDefinition| match &*instruction.effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => static_abilities
+            .iter()
+            .all(|granted| granted.affected == Some(TargetFilter::ParentTarget)),
+        effect => matches!(
+            effect.target_filter(),
+            Some(TargetFilter::TrackedSet { .. })
+        ),
+    };
+    let mut rest = std::iter::successors(body.sub_ability.as_deref(), |instruction| {
+        instruction.sub_ability.as_deref()
+    });
+    (filter.controller == Some(ControllerRef::ScopedPlayer) && rest.all(names_the_taken)).then(
+        || TypedFilter {
+            controller: None,
+            ..filter.clone()
+        },
+    )
+}
+
+/// CR 608.2c + CR 608.2d + CR 608.2e: "For each player who chose <choice>, gain control of a
+/// creature that player controls until end of turn. Untap those creatures and they gain haste"
+/// (Seize the Spotlight). You choose one permanent of each such player, then all of them change
+/// control at the same time, and the rest of the body names all of them. The answer is the body in
+/// that form, followed once.
+fn take_one_from_each_voter(
+    mut body: Lowered<AbilityDefinition>,
+    taken: TypedFilter,
+    choice_index: u32,
+) -> Lowered<AbilityDefinition> {
+    let chosen = || TargetFilter::TrackedSet {
+        id: TrackedSetId(0),
+    };
+    *body.value.effect = Effect::GainControlAll { target: chosen() };
+    body.value.sub_link = SubAbilityLink::SequentialSibling;
+    let mut next = body.value.sub_ability.as_deref_mut();
+    while let Some(instruction) = next {
+        if let Effect::GenericEffect {
+            static_abilities, ..
+        } = &mut *instruction.effect
+        {
+            for granted in static_abilities {
+                if granted.affected == Some(TargetFilter::ParentTarget) {
+                    granted.affected = Some(chosen());
+                }
+            }
+        }
+        next = instruction.sub_ability.as_deref_mut();
+    }
+    let mut choice = AbilityDefinition::new(
+        body.value.kind,
+        Effect::ChooseFromZone {
+            count: 1,
+            zone: Zone::Battlefield,
+            additional_zones: Vec::new(),
+            zone_owner: ZoneOwner::Each(PerPlayerScope::VotedFor { choice_index }),
+            filter: Some(TargetFilter::Typed(taken)),
+            chooser: Chooser::Controller.into(),
+            candidate_source: ZoneChoiceCandidateSource::Direct,
+            reciprocal_role: None,
+            gather_role: None,
+            up_to: false,
+            selection: CardSelectionMode::Chosen,
+            constraint: None,
+        },
+    );
+    choice.sub_ability = Some(Box::new(body.value));
+    let mut history = body.history;
+    for record in &mut history {
+        record.prepend(InstructionStep::SubAbility);
+    }
+    Lowered {
+        value: choice,
+        history,
+    }
+}
+
+/// CR 109.5: whether the body's subject is "you" alone ("you draw a card and create a Treasure
+/// token"), not "you and that player each".
+fn is_done_by_you(body: &str) -> bool {
+    preceded(
+        tag_no_case::<_, _, OracleError<'_>>("you "),
+        not(tag_no_case("and ")),
+    )
+    .parse(body)
+    .is_ok()
+}
+
 /// Parse the "who chose" sub-shape of a `for each ...` clause:
 ///
 ///   `"<player-noun> who chose <choice>, "`
@@ -2173,10 +2287,10 @@ mod tests {
     fn vote_middle_body_keeps_its_follower_sentence() {
         let def = parse_vote_block(SEIZE_THE_SPOTLIGHT, AbilityKind::Spell).expect("vote parses");
         let fame = chain(&per_choice(&def)[0]);
-        assert!(matches!(*fame[0].effect, Effect::GainControl { .. }));
+        assert!(matches!(*fame[0].effect, Effect::ChooseFromZone { .. }));
         assert!(
             matches!(
-                fame.get(1).map(|d| &*d.effect),
+                fame.get(2).map(|d| &*d.effect),
                 Some(Effect::SetTapState { .. })
             ),
             "the untap sentence stays in the fame body, got {fame:?}"
@@ -2903,28 +3017,39 @@ mod tests {
         *fame
     }
 
-    /// CR 608.2c + CR 611.2c: in a fan-out body, "they" right after "Untap those
-    /// creatures" is the affected object of the haste grant, so it names those
-    /// creatures (`ParentTarget`), not the iterated player.
+    /// CR 608.2c + CR 611.2c: "they" right after "Untap those creatures" is the affected object of
+    /// the haste grant, so it names those creatures, not the players who chose. You choose one
+    /// creature of each of these players, and take all of them together.
     #[test]
-    fn fan_out_continuous_grant_they_keeps_its_object_antecedent() {
-        let fame = fame_body(SEIZE_THE_SPOTLIGHT);
-        let Effect::GainControl {
-            target: TargetFilter::Typed(ref stolen),
-        } = *fame.effect
-        else {
-            panic!("reach-guard: expected GainControl, got {:?}", fame.effect);
+    fn one_creature_of_each_voter_is_taken_and_they_gain_haste() {
+        let def = parse_vote_block(SEIZE_THE_SPOTLIGHT, AbilityKind::Spell).expect("vote parses");
+        let body = &per_choice(&def)[0];
+        assert_eq!(body.player_scope, None);
+        let fame = chain(body);
+        let those_creatures = TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
         };
-        assert_eq!(
-            stolen.controller,
-            Some(ControllerRef::ScopedPlayer),
-            "reach-guard: the per-choice seed reached the body"
+        let [choose, take, untap, grant] = fame[..] else {
+            panic!("choose, take, untap, grant: {fame:?}");
+        };
+        assert!(
+            matches!(
+                &*choose.effect,
+                Effect::ChooseFromZone {
+                    zone: Zone::Battlefield,
+                    zone_owner: ZoneOwner::Each(PerPlayerScope::VotedFor { choice_index: 0 }),
+                    count: 1,
+                    ..
+                }
+            ),
+            "one creature of each player who chose fame: {:?}",
+            choose.effect
         );
-        let grant = fame
-            .sub_ability
-            .as_deref()
-            .and_then(|untap| untap.sub_ability.as_deref())
-            .expect("the haste grant follows the untap");
+        assert!(matches!(
+            &*take.effect,
+            Effect::GainControlAll { target } if *target == those_creatures
+        ));
+        assert_eq!(untap.effect.target_filter(), Some(&those_creatures));
         let Effect::GenericEffect {
             ref static_abilities,
             ..
@@ -2938,8 +3063,7 @@ mod tests {
             .contains(&ContinuousModification::AddKeyword {
                 keyword: Keyword::Haste
             }));
-        assert_ne!(haste.affected, Some(TargetFilter::ScopedPlayer));
-        assert_eq!(haste.affected, Some(TargetFilter::ParentTarget));
+        assert_eq!(haste.affected, Some(those_creatures));
     }
 
     /// CR 608.2c: under the same seed and right after the same object-set clause,
