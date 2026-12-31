@@ -18119,10 +18119,17 @@ fn check_additional_cost_or_pay_with_kept_cost(
             SpellCostSource::Other,
         )
     } else if let Some(offering) = offering_additional {
-        // CR 702.48a: Offering — optional sacrifice before target selection
-        // (becomes Required when cast via Offering instant-speed timing; that
-        // case is handled in the casting dispatch which routes to
-        // `begin_required_cost_before_targets` before this function is reached).
+        // CR 702.48a: Offering is an optional sacrifice, unless it is what lets the spell be cast
+        // now: "as though it had flash by sacrificing an artifact" (Blast-Furnace Hellkite). A
+        // spell with targets takes `begin_required_cost_before_targets` before this function.
+        let offering = match offering {
+            AdditionalCost::Optional { cost, .. }
+                if cast_timing_permission == Some(CastTimingRoute::Offering) =>
+            {
+                AdditionalCost::Required(cost)
+            }
+            offering => offering,
+        };
         (
             Some(offering),
             imposed_required_cost.clone().map(AdditionalCost::Required),

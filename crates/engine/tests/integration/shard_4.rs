@@ -593,6 +593,7 @@ mod obliterate_regression;
 mod oblivions_hunger_conditional_draw;
 mod off_zone_keyword_instances;
 mod offer_side_auto_payment;
+mod offering_at_instant_speed;
 mod offers_end_in_a_payable_cost;
 mod officious_interrogation_bare_strive_surcharge;
 mod ogre_geargrabber_lose_control_unattach;
