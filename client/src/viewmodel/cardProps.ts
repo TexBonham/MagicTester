@@ -1,14 +1,17 @@
 import type { ParseKeys } from "i18next";
-import type { AttachTarget, CardType, GameObject, Keyword, ManaColor, ObjectId } from "../adapter/types";
+import { HIDDEN_CARD_NAME, type AttachTarget, type CardType, type GameObject, type Keyword, type ManaColor, type ObjectId } from "../adapter/types";
 import type { GameMode } from "../stores/gameStore";
 import { isChangeling } from "./keywordProps";
 
 const ROMAN = ["", "I", "II", "III", "IV", "V"] as const;
 export const FACE_DOWN_CARD_NAME = "Face-down card";
 
-/** A hand card its watcher may not see shows a back, as every other player's does. A seated player's own hand never does. */
-export function isWatchedCardBack(obj: Pick<GameObject, "display_visible_to_viewer">, gameMode: GameMode | null): boolean {
-  return gameMode === "spectate" && obj.display_visible_to_viewer !== true;
+/**
+ * A hand card its watcher may not see shows a back, as every other player's does. A seated player's own hand never does.
+ * Nor does a replay's: the engine hands out its whole board, where no card is hidden and none is marked as visible.
+ */
+export function isWatchedCardBack(obj: Pick<GameObject, "display_visible_to_viewer" | "name">, gameMode: GameMode | null): boolean {
+  return gameMode === "spectate" && obj.display_visible_to_viewer !== true && obj.name === HIDDEN_CARD_NAME;
 }
 
 /**

@@ -44,7 +44,7 @@ describe("LogTimeline", () => {
     render(<LogTimeline rows={timelineRows([entry(1, { segments: [{ type: "CardName", value: { name: "Forest", object_id: 12 } }] })], false)} />);
     fireEvent.click(screen.getByRole("button", { name: "Forest" }));
 
-    expect(inspect.mock.calls[0].slice(0, 4)).toEqual([12, 0, "cursor", "Forest"]);
+    expect(inspect.mock.calls[0].slice(0, 4)).toEqual([12, "Forest", "cursor", "Forest"]);
   });
 
   it("says each entry's category to a screen reader, and shows it only when asked", () => {

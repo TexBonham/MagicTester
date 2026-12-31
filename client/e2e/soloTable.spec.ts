@@ -373,7 +373,7 @@ async function playUntil(page: Page, done: (now: GameState) => boolean, turns: "
       } else {
         const decision = (now.title === "Choose your attackers" ? offers(/^Attack with everything$/) : undefined)
           ?? offers(/^(Confirm attack|Resolve|Choose attackers)$/) ?? (main ? offers(/^Attack$/) : undefined)
-          ?? offers(/^End turn$/) ?? now.buttons.at(0);
+          ?? offers(/^(End turn|Pass All)$/) ?? now.buttons.at(0);
         if (decision) {
           diary.push(`${now.title}: ${decision.name}`);
           next = button(decision.at);

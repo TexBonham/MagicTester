@@ -192,6 +192,21 @@ describe("useActionDecision: attack", () => {
     expect(as(result, "attack").picker).toBeNull();
   });
 
+  it("drops a creature that the engine no longer lists, and keeps the others with their target", () => {
+    game(attackPrompt([ONE, TWO]));
+    const result = mount();
+    act(() => as(result, "attack").all.press());
+    expect(as(result, "attack").attackers).toEqual([100, 101]);
+
+    // Its owner has conceded, say: the same prompt comes again without it.
+    const again = attackPrompt([ONE, TWO]);
+    if (again.type === "DeclareAttackers") again.data.valid_attacker_ids = [101];
+    act(() => game(again));
+    expect(as(result, "attack").attackers).toEqual([101]);
+    act(() => as(result, "attack").confirm(new Map([[101, TWO]])));
+    expect(sent()).toEqual([{ type: "DeclareAttackers", data: { attacks: [[101, TWO]] } }]);
+  });
+
   it("declares given targets without asking, for the selected creatures only", () => {
     game(attackPrompt([ONE, TWO]));
     const result = mount();
@@ -276,7 +291,10 @@ describe("useActionDecision: priority", () => {
       active_player: 1,
       derived: { ...toCombat, turn: { owner: { type: "Individual", data: 1 } } },
     });
-    expect(as(mount(), "priority").pass).toMatchObject({ label: "Pass Priority", leadsTo: { type: "Unknown" } });
+    const theirs = as(mount(), "priority");
+    expect(theirs.pass).toMatchObject({ label: "Pass Priority", leadsTo: { type: "Unknown" } });
+    // Their turn is not this player's to end.
+    expect(theirs.turn).toMatchObject({ label: "Pass All", action: "endTurn" });
   });
 
   it("offers Resolve and Resolve all while something is on the stack", () => {
