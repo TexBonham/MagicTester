@@ -28246,6 +28246,7 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
         AttackTargetFilter::Owner,
         AttackTargetFilter::OwnerOrPlaneswalker,
         AttackTargetFilter::PlayerOrPermanents,
+        AttackTargetFilter::OpponentOrPlaneswalker,
         AttackTargetFilter::Monarch,
         AttackTargetFilter::PlayerAttackedBySourceThisTurn,
     ];
@@ -28259,6 +28260,7 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker
             | AttackTargetFilter::PlayerAttackedBySourceThisTurn => false,
         };
         assert_eq!(

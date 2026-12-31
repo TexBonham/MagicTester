@@ -15436,6 +15436,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CanAttackWithDefender
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage

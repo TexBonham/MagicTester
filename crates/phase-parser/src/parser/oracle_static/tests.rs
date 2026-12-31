@@ -22989,27 +22989,41 @@ fn static_enchanted_creature_dynamic_where_x() {
     );
 }
 
+/// CR 302.6 + CR 508.1a: a permission to attack, no haste.
 #[test]
-fn static_enchanted_creature_can_attack_as_though_haste() {
-    // Non-standard keyword: "enchanted creature can attack as though it had haste"
-    // CR 702.10: Haste-equivalent for aura-granted attack permission.
-    let def = parse_static_line("Enchanted creature can attack as though it had haste.")
-        .expect("should parse 'can attack as though it had haste'");
-    assert_eq!(def.mode, StaticMode::Continuous);
-    assert_eq!(
-        def.affected,
-        Some(TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
-        ))
-    );
-    assert!(
-        def.modifications
-            .contains(&ContinuousModification::AddKeyword {
-                keyword: Keyword::Haste,
-            }),
-        "Expected AddKeyword(Haste), got {:?}",
-        def.modifications
-    );
+fn can_attack_as_though_haste_is_its_own_mode() {
+    let enchanted = TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]);
+    let opponents = crate::types::triggers::AttackTargetFilter::OpponentOrPlaneswalker;
+    for (line, affected, defended, conditional) in [
+        (
+            "Enchanted creature can attack as though it had haste.",
+            TargetFilter::Typed(enchanted),
+            None,
+            false,
+        ),
+        (
+            "All creatures can attack your opponents and planeswalkers your opponents control as though those creatures had haste.",
+            TargetFilter::Typed(TypedFilter::creature()),
+            Some(opponents),
+            false,
+        ),
+        (
+            "This creature can attack as though it had haste unless it entered this turn.",
+            TargetFilter::SelfRef,
+            None,
+            true,
+        ),
+    ] {
+        let def = parse_static_line(line).expect(line);
+        assert_eq!(def.mode, StaticMode::CanAttackAsThoughHaste, "{line}");
+        assert_eq!(def.affected, Some(affected), "{line}");
+        assert_eq!(def.attack_defended, defended, "{line}");
+        assert!(def.modifications.is_empty(), "{line}");
+        let condition = conditional.then(|| StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceEnteredThisTurn),
+        });
+        assert_eq!(def.condition, condition, "{line}");
+    }
 }
 
 #[test]

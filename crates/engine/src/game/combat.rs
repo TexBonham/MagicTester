@@ -2718,7 +2718,7 @@ fn validate_attackers_with_cap(
 
         // CR 302.6: Summoning sickness — delegate to the canonical query
         // (folds in Haste + non-creature short-circuits).
-        if has_summoning_sickness(obj) {
+        if too_new_to_attack(state, obj, None) {
             return Err(format!("{:?} has summoning sickness", id));
         }
 
@@ -8939,7 +8939,7 @@ fn creature_must_attack_with_attackable_targets_gated(
         return false;
     }
     // CR 302.6: Summoning sickness — reuse existing helper.
-    if has_summoning_sickness(obj) {
+    if too_new_to_attack(state, obj, None) {
         return false;
     }
     // CR 508.1c beats CR 508.1d: a "can't attack" restriction overrides an
@@ -9413,6 +9413,11 @@ fn attacker_can_attack_target(
     // Non-Defender creatures short-circuit inside the helper.
     if let Some(obj) = state.objects.get(&attacker_id) {
         if !creature_can_attack_despite_defender(state, obj, gates, Some(target)) {
+            return false;
+        }
+        // CR 302.6: "can attack your opponents ... as though it had haste" is a permission for
+        // those defenders only.
+        if too_new_to_attack(state, obj, Some(target)) {
             return false;
         }
     }
@@ -9905,7 +9910,7 @@ fn team_attacker_eligible(
         // second caller reappears.
         && creature_can_attack_despite_defender(state, obj, gates, None)
         && !creature_cant_attack_gated(state, obj.id, gates)
-        && !has_summoning_sickness(obj)
+        && !too_new_to_attack(state, obj, None)
         && passes_attacker_restriction(state, restriction, obj.id)
 }
 
@@ -12732,6 +12737,23 @@ pub fn has_summoning_sickness(obj: &GameObject) -> bool {
     obj.summoning_sick
 }
 
+/// CR 302.6 + CR 508.1a: whether summoning sickness keeps this creature from attacking `target`,
+/// or with `None` from attacking at all. "Can attack as though it had haste" (Instill Energy)
+/// lifts that, and only that: the creature's `{T}` abilities still wait
+/// ([`super::restrictions::summoning_sick_for_tap_ability`] is the question for those).
+fn too_new_to_attack(state: &GameState, obj: &GameObject, target: Option<AttackTarget>) -> bool {
+    has_summoning_sickness(obj)
+        && !crate::game::static_abilities::check_static_ability(
+            state,
+            StaticMode::CanAttackAsThoughHaste,
+            &crate::game::static_abilities::StaticCheckContext {
+                target_id: Some(obj.id),
+                attack_target: target,
+                ..Default::default()
+            },
+        )
+}
+
 /// CR 508.1a / CR 302.6: Untapped creature controlled since turn started, without Defender.
 /// CR 702.26b: Phased-out creatures can't attack.
 pub fn get_valid_attacker_ids(state: &GameState) -> Vec<ObjectId> {
@@ -15068,7 +15090,8 @@ pub fn has_potential_attackers(state: &GameState) -> bool {
                     // enforcement.
                     && !creature_cant_attack_gated(state, *id, &gates)
                     && (obj.has_keyword(&Keyword::Haste)
-                        || obj.entered_battlefield_turn.is_some_and(|etb| etb < turn))
+                        || obj.entered_battlefield_turn.is_some_and(|etb| etb < turn)
+                        || (obj.summoning_sick && !too_new_to_attack(state, obj, None)))
             })
             .unwrap_or(false)
     })

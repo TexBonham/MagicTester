@@ -2159,6 +2159,11 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 302.6 + CR 508.1a: "<subject> can attack ... as though it had haste".
+    if let Some(def) = parse_can_attack_as_though_haste(&tp, &text) {
+        return Some(def);
+    }
+
     // --- "Each creature you control [with condition] assigns combat damage equal to its toughness" ---
     // CR 510.1a + CR 101.1: Doran-class effects that cause creatures to use toughness for combat damage.
     if let Some(rest_tp) = nom_tag_tp(&tp, "during your turn, ") {

@@ -1475,6 +1475,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustAttackDefender { .. }
                     | StaticMode::MustAttackAwayFromSource
                     | StaticMode::CanAttackWithDefender
+                    | StaticMode::CanAttackAsThoughHaste
                     | StaticMode::MaxAttackersEachCombat { .. }
                     | StaticMode::CombatAlone { .. }
             ) || crate::game::combat::static_designates_goad(def)

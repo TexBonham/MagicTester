@@ -366,6 +366,9 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
         StaticMode::CanActivateAbilitiesAsThoughHaste,
         handle_rule_mod,
     );
+    // CR 302.6 + CR 508.1a: CanAttackAsThoughHaste (Instill Energy, Frenzied Saddlebrute).
+    // Runtime enforcement is in combat.rs::too_new_to_attack().
+    registry.insert(StaticMode::CanAttackAsThoughHaste, handle_rule_mod);
     // CR 509.1b + CR 609.4 + CR 702.28b: CanBlockShadow — per-source permission to
     // block shadow attackers despite not having shadow (Heartwood Dryad, Wall of
     // Diffusion). Runtime enforcement is in combat.rs via `can_block_shadow_attacker`,
@@ -1079,6 +1082,26 @@ pub(crate) fn static_ability_match_applies(
             ) {
                 return false;
             }
+        }
+    }
+
+    // CR 508.1b + CR 609.4: a permission that names whom the creature may attack ("can attack your
+    // opponents ... as though it had haste") covers the pairings it names. Asked without a target,
+    // it leaves the creature offered, and the pairing decides, as for the anchored condition above.
+    if let (StaticMode::CanAttackAsThoughHaste, Some(defended), Some(target)) = (
+        mode,
+        def.attack_defended.as_ref(),
+        context.attack_target.as_ref(),
+    ) {
+        if !super::restrictions::attack_target_matches_defended_scope(
+            state,
+            obj.id,
+            Some(target),
+            defended,
+            def.source_controller.unwrap_or(obj.controller),
+            obj.owner,
+        ) {
+            return false;
         }
     }
 

@@ -8873,8 +8873,8 @@ pub(crate) fn attack_intervening_if_anaphor_is_attacked_player(def: &TriggerDefi
 ///
 /// `Planeswalker` and `Battle` name no player noun at all — the correct anaphor
 /// for a battle would be "its protector" (CR 310.9d), a different reference.
-/// `Owner`, `OwnerOrPlaneswalker` and `PlayerOrPermanents` are attack-RESTRICTION
-/// scopes with no arm in `attack_target_type_matches`, so a trigger carrying one
+/// `Owner`, `OwnerOrPlaneswalker`, `PlayerOrPermanents` and `OpponentOrPlaneswalker` are
+/// attack-RULE scopes with no arm in `attack_target_type_matches`, so a trigger carrying one
 /// never fires at all. Exhaustive — a future attack scope must decide here.
 fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
     match def.attack_target_filter.as_ref() {
@@ -8888,6 +8888,7 @@ fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker
             | AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         )
         | None => false,
@@ -17022,7 +17023,8 @@ fn trigger_condition_objects(
             | AttackTargetFilter::PlayerOrPlaneswalker
             | AttackTargetFilter::Battle
             | AttackTargetFilter::OwnerOrPlaneswalker
-            | AttackTargetFilter::PlayerOrPermanents,
+            | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker,
         ) => false,
     };
     // CR 109.1: an object noun ("a creature", "a Vehicle", "a spell", "a

@@ -6046,6 +6046,9 @@ fn fmt_attack_target_filter(filter: &crate::types::triggers::AttackTargetFilter)
         // CR 310.5 + CR 506.2: battles may be attacked, so this scope covers them
         // as well as planeswalkers — unlike `PlayerOrPlaneswalker`.
         ATF::PlayerOrPermanents => "a player or permanents they control".to_string(),
+        ATF::OpponentOrPlaneswalker => {
+            "your opponents and planeswalkers your opponents control".to_string()
+        }
         // CR 726.1: the monarch is a player designation, and no player is the
         // monarch until an effect creates one.
         ATF::Monarch => "the monarch".to_string(),
@@ -15550,6 +15553,12 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                 effective_lower.contains("as though those creatures had haste")
                     || effective_lower.contains("as though that creature had haste")
             }
+            // CR 508.1a + CR 609.4: "can attack [...] as though it / those creatures had haste".
+            StaticMode::CanAttackAsThoughHaste => {
+                effective_lower.contains("can attack")
+                    && effective_lower.contains("as though")
+                    && effective_lower.contains("had haste")
+            }
             // CR 509.1b + CR 609.4 + CR 702.28b: both printed phrasings of the
             // shadow block permission ("as though they didn't have shadow" /
             // "as though it had shadow"). Anchor on the "block creatures with
@@ -20268,6 +20277,7 @@ mod tests {
             AttackTargetFilter::Owner,
             AttackTargetFilter::OwnerOrPlaneswalker,
             AttackTargetFilter::PlayerOrPermanents,
+            AttackTargetFilter::OpponentOrPlaneswalker,
             AttackTargetFilter::Monarch,
             AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         ]
@@ -20276,7 +20286,7 @@ mod tests {
         .collect();
         assert_eq!(
             labels.len(),
-            10,
+            11,
             "every AttackTargetFilter variant must map to a distinct label: {labels:?}"
         );
     }

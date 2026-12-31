@@ -10116,6 +10116,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CanAttackWithDefender
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage
@@ -10193,6 +10194,7 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker
             | AttackTargetFilter::Monarch,
         ) => HistoryReads::NONE,
     }

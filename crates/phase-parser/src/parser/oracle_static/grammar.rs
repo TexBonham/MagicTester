@@ -1,7 +1,7 @@
 // CR 604 / CR 613 - shared static parser grammar utilities.
 
 use super::anthem::PrintedSubject;
-use super::evasion::combine_conditions;
+use super::evasion::{combine_conditions, parse_attack_as_though_haste_predicate};
 use super::oracle_trigger::{
     parse_post_spell_modifier, parse_shared_spell_subtype, spell_subtype_reach_is_unclear,
     with_card_qualifier, NthEventTimingKind,
@@ -1037,14 +1037,15 @@ pub(crate) fn parse_enchanted_equipped_predicate(
 
     // --- Non-standard keyword phrasings (check before continuous grants) ---
 
-    // CR 702.10: "can attack as though it had haste" → AddKeyword(Haste)
-    if nom_primitives::scan_contains(&pred_lower, "can attack as though it had haste") {
-        return vec![StaticDefinition::continuous()
-            .affected(affected)
-            .modifications(vec![ContinuousModification::AddKeyword {
-                keyword: Keyword::Haste,
-            }])
-            .description(description.to_string())];
+    // CR 302.6 + CR 508.1a: "can attack as though it had haste" (Instill Energy) is no haste: the
+    // creature's {T} abilities still wait.
+    if let Ok((rest, defended)) = parse_attack_as_though_haste_predicate(pred_lower.trim()) {
+        if rest.trim_end_matches('.').is_empty() {
+            return vec![StaticDefinition::new(StaticMode::CanAttackAsThoughHaste)
+                .affected(affected)
+                .attack_defended(defended)
+                .description(description.to_string())];
+        }
     }
 
     // CR 509.1b: "can't be blocked" on enchanted/equipped creature

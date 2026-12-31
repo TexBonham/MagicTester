@@ -3557,6 +3557,58 @@ pub(crate) fn parse_activate_abilities_as_though_haste(
     )
 }
 
+/// CR 508.1b + CR 609.4: "can attack [your opponents and planeswalkers your opponents control]
+/// as though <the creature> had haste". Returns whom it may attack that way, `None` for anybody.
+pub(crate) fn parse_attack_as_though_haste_predicate(
+    input: &str,
+) -> OracleResult<'_, Option<crate::types::triggers::AttackTargetFilter>> {
+    use crate::types::triggers::AttackTargetFilter;
+    let (input, _) = tag("can attack ").parse(input)?;
+    let (input, defended) = opt(value(
+        AttackTargetFilter::OpponentOrPlaneswalker,
+        tag("your opponents and planeswalkers your opponents control "),
+    ))
+    .parse(input)?;
+    let (input, _) = tag("as though ").parse(input)?;
+    let (input, _) = alt((
+        tag("it"),
+        tag("they"),
+        tag("that creature"),
+        tag("those creatures"),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" had haste").parse(input)?;
+    Ok((input, defended))
+}
+
+/// CR 302.6 + CR 508.1a + CR 609.4: "<subject> can attack [<defenders>] as though it had haste
+/// [unless <condition>]" (Frenzied Saddlebrute, Chaos Lord). The enchanted or equipped subject is
+/// read by `parse_enchanted_equipped_predicate`, with the same predicate.
+pub(crate) fn parse_can_attack_as_though_haste(
+    tp: &TextPair<'_>,
+    description: &str,
+) -> Option<StaticDefinition> {
+    let (subject, predicate) =
+        nom_primitives::scan_split_at_phrase(tp.lower, parse_attack_as_though_haste_predicate)?;
+    let (rest, defended) = parse_attack_as_though_haste_predicate(predicate).ok()?;
+    let subject_original = tp.original[..subject.len()].trim();
+    // structural: not dispatch — slice-contains over a finite constant list
+    let affected = if subject_original == "~" || SELF_REF_TYPE_PHRASES.contains(&subject.trim()) {
+        TargetFilter::SelfRef
+    } else {
+        parse_continuous_subject_filter(subject_original)?
+    };
+    let mut def = StaticDefinition::new(StaticMode::CanAttackAsThoughHaste)
+        .affected(affected.clone())
+        .attack_defended(defended)
+        .description(description.to_string());
+    if !rest.trim().trim_end_matches('.').is_empty() {
+        tag::<_, _, OracleError<'_>>(" unless ").parse(rest).ok()?;
+        def = def.condition(parse_unless_static_condition(tp, Some(&affected))?);
+    }
+    Some(def)
+}
+
 /// CR 509.1b + CR 609.4 + CR 702.28b: parse "<subject> can block creatures with
 /// shadow as though <they didn't have shadow | it had shadow>" into a
 /// `StaticMode::CanBlockShadow` on `affected`.

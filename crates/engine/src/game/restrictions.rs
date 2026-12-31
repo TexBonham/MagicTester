@@ -3495,6 +3495,15 @@ pub(crate) fn attack_target_matches_defended_scope(
         (AttackTargetFilter::PlayerOrPermanents, AttackTarget::Battle(b_id)) => {
             permanent_controller(*b_id) == Some(source_controller)
         }
+        // CR 102.2 + CR 109.4: an opponent of the source's controller, or a planeswalker that one
+        // controls.
+        (AttackTargetFilter::OpponentOrPlaneswalker, AttackTarget::Player(p)) => {
+            super::players::is_opponent(state, source_controller, *p)
+        }
+        (AttackTargetFilter::OpponentOrPlaneswalker, AttackTarget::Planeswalker(pw_id)) => {
+            permanent_controller(*pw_id)
+                .is_some_and(|p| super::players::is_opponent(state, source_controller, p))
+        }
         // CR 508.1c + CR 508.6: "a player it has already attacked this turn" —
         // match only a PLAYER the source has already attacked this turn, read from
         // `creature_attacked_defenders_this_turn` (the single per-creature attack
