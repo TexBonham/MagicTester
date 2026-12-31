@@ -25194,6 +25194,20 @@ fn push_keyword_action(
         },
         events,
     );
+    // CR 602.2b + CR 601.2i: crew, saddle, station and equip are activated abilities (CR
+    // 702.122a), so an activation trigger (Harsh Mentor, Rings of Brighthearth) sees them. The
+    // keyword has no cost definition to bind; none of them has {X} in it, the one thing a
+    // trigger asks of the cost.
+    super::casting_targets::emit_ability_activated(
+        state,
+        player,
+        source_id,
+        crate::types::events::ActivatedAbilityKind::Normal,
+        crate::types::events::BoundActivationCost::Unknown,
+        Some(entry_id),
+        Zone::Battlefield,
+        events,
+    );
     priority::clear_priority_passes(state);
     WaitingFor::Priority { player }
 }
