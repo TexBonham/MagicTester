@@ -34,27 +34,27 @@ pub fn compare(
         if left.is_none() && right.is_none() {
             break;
         }
-        for (record, own, other, is_old) in [
-            (left, &mut waiting_old, &mut waiting_new, true),
-            (right, &mut waiting_new, &mut waiting_old, false),
-        ] {
-            let Some(record) = record else { continue };
-            match other.remove(&record.card) {
+        waiting_old.extend(left.map(|record| (record.card.clone(), record)));
+        let pairs = [
+            right.and_then(|new| match waiting_old.remove(&new.card) {
+                Some(old) => Some((old, new)),
                 None => {
-                    own.insert(record.card.clone(), record);
+                    waiting_new.insert(new.card.clone(), new);
+                    None
                 }
-                Some(partner) => {
-                    cards += 1;
-                    let (old, new) = if is_old {
-                        (&record, &partner)
-                    } else {
-                        (&partner, &record)
-                    };
-                    if let Some(block) = difference(old, new) {
-                        different += 1;
-                        print(&block);
-                    }
-                }
+            }),
+            // The old card of this round, if its partner came earlier.
+            waiting_old
+                .keys()
+                .find(|card| waiting_new.contains_key(*card))
+                .cloned()
+                .and_then(|card| waiting_old.remove(&card).zip(waiting_new.remove(&card))),
+        ];
+        for (old, new) in pairs.into_iter().flatten() {
+            cards += 1;
+            if let Some(block) = difference(&old, &new) {
+                different += 1;
+                print(&block);
             }
         }
     }
