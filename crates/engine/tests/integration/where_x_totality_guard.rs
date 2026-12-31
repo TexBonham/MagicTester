@@ -169,11 +169,9 @@ fn constraint_tail_placeholder_bind_survives_the_totality_guard() {
 /// `oracle_effect/tests.rs::exile_from_top_until_with_an_unrepresentable_x_is_a_gap` and
 /// `oracle_effect/reveal_this_way_tests.rs::kami_war_o_kagachi_where_x_has_no_proven_producer`.
 ///
-/// HISTORY, so this pin is not misread: it originally asserted that `Effect::Surveil` was
-/// one of the unenumerated `QuantityExpr` carriers, and that the red came from the
-/// `_ => {}` wildcard. Task #95 enumerated Surveil, so that premise is now false — yet the
-/// face still reds, for a DIFFERENT reason: "the number of opponents being attacked" has no
-/// `QuantityRef`, so `parse_where_x_quantity_expression` returns `None` and the bind fails.
+/// The witness was Dimir Strandcatcher ("the number of opponents being attacked") until that
+/// number got a `QuantityRef`. The number of cards "with the same name as that spell" has
+/// none, so the bind fails.
 ///
 /// The invariant being pinned is therefore "an unrepresentable where-X reds", NOT "an
 /// unenumerated variant reds" — enumeration is necessary but not sufficient for green, and
@@ -184,17 +182,18 @@ fn constraint_tail_placeholder_bind_survives_the_totality_guard() {
 #[test]
 fn unrepresentable_where_x_expression_reds_instead_of_fabricating() {
     let parsed = parse(
-        "Flying\nWhenever you attack, surveil X, where X is the number of opponents being \
-         attacked.",
-        "Dimir Strandcatcher",
-        &["Creature"],
+        "Whenever a player casts a spell, that player gains X life, where X is the number of \
+         cards in all graveyards with the same name as that spell.",
+        "Aven Shrine",
+        &["Enchantment"],
     );
 
     assert!(
         parsed.trigger_effect_is_gap,
-        "CR 107.3c: 'the number of opponents being attacked' is not a representable quantity, \
-         so the where-X slot cannot be bound and the attack trigger's effect must be a gap. \
-         Leaving Variable(\"X\") here surveils 0 at runtime while rendering as fully supported \
+        "CR 107.3c: 'the number of cards … with the same name as that spell' is not a \
+         representable quantity, so the where-X slot cannot be bound and the trigger's effect \
+         must be a gap. \
+         Leaving Variable(\"X\") here gains 0 at runtime while rendering as fully supported \
          — a fabrication invisible to both the red-count ledger and the zero-raw-text \
          invariant. Tree: {:?}",
         parsed.tree
@@ -208,7 +207,7 @@ fn unrepresentable_where_x_expression_reds_instead_of_fabricating() {
     );
 
     // NON-VACUITY: the red must be EXPRESSION-specific, not the guard redding every where-X
-    // face it sees. The same effect with a representable expression must come out green.
+    // face it sees. A trigger with a representable expression must come out green.
     //
     // Scope of what this proves, stated precisely so it is not over-read: it discriminates a
     // blanket-red guard, and nothing more. It does NOT prove the effect-level enumeration is
@@ -224,7 +223,7 @@ fn unrepresentable_where_x_expression_reds_instead_of_fabricating() {
     );
     assert!(
         !representable.has_where_x_gap && !representable.trigger_effect_is_gap,
-        "control: a REPRESENTABLE where-X expression on the same effect must bind green. A gap \
+        "control: a REPRESENTABLE where-X expression must bind green. A gap \
          here means the guard is redding every where-X face wholesale, so the red above proves \
          nothing about expression coverage. Tree: {:?}",
         representable.tree
