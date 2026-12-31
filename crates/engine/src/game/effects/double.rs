@@ -1,3 +1,4 @@
+use super::player_counter::PlayerCounterSource;
 use crate::game::mana_sources::mana_color_to_type;
 use crate::game::object_reads::Reader;
 use crate::types::ability::{
@@ -44,6 +45,10 @@ fn resolve_double_counters(
     target: &TargetFilter,
     counter_type: Option<&CounterType>,
 ) -> Result<(), EffectError> {
+    // CR 122.1: "each kind of counter you have" names a player, not a permanent.
+    if matches!((target, counter_type), (TargetFilter::Controller, None)) {
+        return resolve_double_player_counters(state, ability, events, ability.controller);
+    }
     // CR 608.2c + CR 603.7c: the ordinary dispatch first — SelfRef,
     // context anaphors and chosen targets all bind here, through
     // `targeting::resolved_targets`' unified 3-tier dispatch, so a chained
@@ -106,44 +111,57 @@ fn resolve_double_counters(
         }
     }
 
+    double_through_additions(state, ability, additions, events);
+    Ok(())
+}
+
+/// CR 122.1 + CR 701.10e: double the number of each kind of counter `player` has: energy, poison,
+/// experience, rad and ticket counters.
+fn resolve_double_player_counters(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    player: PlayerId,
+) -> Result<(), EffectError> {
+    let additions = {
+        let player = state
+            .players
+            .iter()
+            .find(|candidate| candidate.id == player)
+            .ok_or(EffectError::PlayerNotFound)?;
+        PlayerCounterSource::present_on(player)
+            .into_iter()
+            .map(|kind| kind.addition(ability.controller, player.id, kind.count_on(player)))
+            .collect()
+    };
+    double_through_additions(state, ability, additions, events);
+    Ok(())
+}
+
+/// CR 614.1 + CR 616.1: place the doubling's `additions` one after the other through the
+/// replacement pipeline; the rest waits while a replacement asks something.
+fn double_through_additions(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    additions: Vec<PendingCounterAddition>,
+    events: &mut Vec<GameEvent>,
+) {
     let completion = PendingEffectResolved::new(EffectKind::Double, ability.source_id);
     for (index, addition) in additions.iter().cloned().enumerate() {
-        let PendingCounterAddition::Object {
-            actor,
-            object_id,
-            counter_type,
-            count,
-            cause,
-            ability_tag: _,
-        } = addition
-        else {
-            continue;
-        };
-        if !super::counters::add_counter_with_replacement(
-            state,
-            actor,
-            object_id,
-            counter_type,
-            count,
-            cause,
-            events,
-        ) {
+        if !super::counters::apply_counter_addition_plan_item(state, addition, None, events) {
             super::counters::stash_pending_counter_additions(
                 state,
                 additions[index + 1..].to_vec(),
                 completion,
             );
-            return Ok(());
+            return;
         }
     }
-
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::Double,
         source_id: ability.source_id,
         subject: None,
     });
-
-    Ok(())
 }
 
 /// CR 701.10d: Double a player's life total.

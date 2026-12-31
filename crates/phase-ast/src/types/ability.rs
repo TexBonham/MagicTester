@@ -3724,7 +3724,8 @@ impl ZoneRef {
 #[serde(tag = "type", content = "data")]
 pub enum DoubleTarget {
     /// CR 701.10e: Double the number of a kind of counter on a permanent.
-    /// None = all counter types on the permanent.
+    /// None = all counter types on the permanent. With `TargetFilter::Controller` as the
+    /// effect's target: all kinds of counters that player has (CR 122.1).
     Counters { counter_type: Option<CounterType> },
     /// CR 701.10d: Double a player's life total.
     LifeTotal,

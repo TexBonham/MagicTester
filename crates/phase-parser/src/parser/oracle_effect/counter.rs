@@ -1957,6 +1957,19 @@ pub(super) fn try_parse_double_effect(lower: &str, ctx: &mut ParseContext) -> Op
             _ => Effect::unimplemented("double_value_of_x_without_triggering_spell", lower),
         });
     }
+    // CR 122.1 + CR 701.10e: "double the number of each kind of counter you have" names the
+    // counters on the player: energy, poison, experience and so on.
+    if all_consuming(tag::<_, _, OracleError<'_>>(
+        "double the number of each kind of counter you have",
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(Effect::Double {
+            target_kind: DoubleTarget::Counters { counter_type: None },
+            target: TargetFilter::Controller,
+        });
+    }
     // CR 701.10e: "double the number of each kind of counter on ..." → all counter
     // kinds. The doubled amount is intrinsic to the resolver ("give as many of
     // those counters as already present"), never a `QuantityExpr` carrier.
