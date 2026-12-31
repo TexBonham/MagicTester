@@ -48,11 +48,12 @@ use super::oracle_nom::condition::{
     parse_elided_subject_state_condition, parse_havent,
 };
 use super::oracle_nom::condition::{
-    parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
-    source_attacked_or_blocked_this_turn_filter,
+    parse_current_phase_condition, parse_it_copula, parse_source_counters_exist,
+    parse_source_has_counters,
 };
 use super::oracle_nom::condition::{
-    parse_it_copula, parse_source_counters_exist, parse_source_has_counters,
+    parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
+    source_attacked_or_blocked_this_turn_filter,
 };
 use super::oracle_nom::duration::parse_self_reference_subject;
 use super::oracle_nom::error::{oracle_err, OracleResult};
@@ -10069,6 +10070,25 @@ fn extract_if_condition_with_card_name(
     )
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = loyalty_threshold {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
+    // CR 603.4 + CR 505.1: "When this enchantment enters, if it's your main phase, ..."
+    // (All-Out Assault): outside that phase the ability doesn't trigger, so the
+    // sentences behind the first one don't happen, either.
+    let current_phase = delimited(
+        tag("if "),
+        map_opt(parse_current_phase_condition, |condition| {
+            static_condition_to_trigger_condition(&condition)
+        }),
+        peek(tag(",")),
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = current_phase {
         let consumed = lower.len() - leading_if_start - rest.len();
         return IfExtraction::hoisted(
             strip_condition_clause(text, leading_if_start, consumed),

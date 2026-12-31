@@ -499,6 +499,7 @@ mod ichneumon_druid;
 mod ichormoon_gauntlet_counter_kind;
 mod identity_crisis_multi_zone_exile;
 mod idol_of_false_gods_counter_animation;
+mod if_its_your_main_phase_trigger;
 mod if_you_do_declined_gate_later_instruction_p7;
 mod illuminated_folio_reveal_cost;
 mod illusionists_gambit;
