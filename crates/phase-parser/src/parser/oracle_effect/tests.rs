@@ -28023,14 +28023,10 @@ fn excluded_transform_clauses_keep_base_behavior() {
 }
 
 #[test]
-fn razorgrass_invoker_subject_pump_keeps_base_behavior() {
-    // Residual (labelled, not a spec claim): the subject-compound lowering
-    // gives the `Pump` the untyped `TargetFilter::Any`, so an announced count
-    // would be inert (the slot would offer every target while the effect still
-    // reads the subject's referent). The write-side guard declines it and the
-    // ability keeps base behavior. Follow-up: lower the subject conjunct's
-    // "other target creature" into the Pump's typed filter, then lift the
-    // `Any` guard.
+fn razorgrass_invoker_subject_pump_is_a_gap() {
+    // Residual: the subject conjunct "this creature and up to one other target creature" isn't
+    // read, so nothing says who gets +3/+3. Follow-up: lower its "other target creature" into the
+    // Pump's typed filter.
     let parsed = parse_card(
         "Vigilance (Attacking doesn't cause this creature to tap.)\n{8}: This creature and up to one other target creature each get +3/+3 until end of turn.",
         "Razorgrass Invoker",

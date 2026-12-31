@@ -51899,10 +51899,29 @@ pub(super) fn reject_unbound_life_loss_in_effect(effect: &mut Effect) -> std::op
     std::ops::ControlFlow::Continue(())
 }
 
-pub(crate) fn reject_unbound_life_loss_difference(parsed: &mut super::oracle::ParsedAbilities) {
+/// CR 613.4c: "+N/+M" belongs to the creatures that its subject names. The predicate is read
+/// without the subject, which the clause then supplies; where that wasn't read ("creatures of the
+/// creature type of your choice", "the blocking creature") the pump would hit nothing at all.
+fn reject_pump_without_subject(effect: &mut Effect) {
+    if matches!(
+        effect,
+        Effect::Pump {
+            target: TargetFilter::Any,
+            ..
+        }
+    ) {
+        *effect = Effect::unimplemented("get", "power and toughness for a subject that isn't read");
+    }
+}
+
+/// The last look at the finished abilities: an amount or a subject that no later step supplied.
+pub(crate) fn reject_unsupplied_operands(parsed: &mut super::oracle::ParsedAbilities) {
     use crate::types::ability_visit::effects_mut;
 
-    let mut reject = reject_unbound_life_loss_in_effect;
+    let mut reject = |effect: &mut Effect| {
+        reject_pump_without_subject(effect);
+        reject_unbound_life_loss_in_effect(effect)
+    };
     for ability in &mut parsed.abilities {
         let _ = effects_mut::visit_ability_def(ability, &mut reject);
     }
@@ -62292,6 +62311,7 @@ fn parse_effect_chain_ir_body(
             chain_parent_target_owner_recipient_scope = None;
         }
         let leading_subject_application = subject::parse_leading_subject_application(&text, ctx);
+            excess_damage: ctx.excess_damage.clone(),
         let leading_optional_player_actor = leading_subject_application
             .as_ref()
             .and_then(optional_player_actor_from_subject);
@@ -62311,7 +62331,6 @@ fn parse_effect_chain_ir_body(
                 crate::parser::oracle_ir::context::ObjectPronounRole::SubjectAndObject;
             ctx.demonstrative_object_ref = Some(DemonstrativeObjectPin::object(object.clone()));
             ctx.condition_object_antecedent = None;
-            excess_damage: ctx.excess_damage.clone(),
         }
         let deferred_leading_owner_subject = leading_subject_application.is_none()
             && deferred_leading_condition_has_parent_target_owner_subject(&text, ctx);

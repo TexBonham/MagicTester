@@ -5116,6 +5116,21 @@ fn parse_subject_application_for(
         }
     }
 
+    // CR 608.2k: "Whenever equipped creature attacks, …. The creature gets +2/+2" (Slab Hammer):
+    // of the attached host, the definite article says what "that creature" says.
+    let of_attached_host = matches!(
+        &ctx.subject,
+        Some(subject)
+            if *subject == TargetFilter::AttachedTo || subject.contains_source_attachment_host()
+    );
+    if of_attached_host
+        && all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+            .parse(lower.as_str())
+            .is_ok()
+    {
+        return parse_subject_application_for("that creature", ctx, consumer);
+    }
+
     // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
     // previously mentioned object in the same effect sequence. Strip "that " and parse
     // the remainder as a type phrase. Covers all "that [type]" patterns generically.
@@ -9663,6 +9678,7 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             // read live off the transient effect by the counter resolvers, so
             // the TCE must carry the mode as a modification.
             | StaticMode::CantBeCountered
+            | StaticMode::CantBeCounteredBy { .. }
     )
 }
 
@@ -9678,7 +9694,6 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
 /// does NOT collapse to a CantBeAttached superset; Fortifications are
 /// excluded by the Oracle wording).
 fn parse_restriction_list_atom(input: &str) -> OracleResult<'_, Vec<StaticMode>> {
-            | StaticMode::CantBeCounteredBy { .. }
     alt((
         // CR 508.1d: attack restriction.
         value(vec![StaticMode::CantAttack], tag("attack")),
