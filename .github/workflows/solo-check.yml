@@ -6,7 +6,7 @@ name: Solo check
 # branch named check/all...: push there before work is merged for a download.
 on:
   push:
-    branches: ['check/**', '!check/try-**']
+    branches: ['check/**', '!check/try-**', '!check/play-**']
 
 permissions:
   contents: read

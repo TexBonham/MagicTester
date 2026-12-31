@@ -1,0 +1,151 @@
+name: Solo play cards
+
+# Reads every card and plays every one that is legal in Commander at the three tables of
+# `card_check`, in about half an hour, and leaves the results on the branch
+# check/play-data: what the engine reads (card-data), what it says it can't do
+# (coverage), and the games. For the comparison before and after a round of repairs.
+# Only by hand: push to a branch named check/play-...
+on:
+  push:
+    branches: ['check/play-**']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: solo-play-cards-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "3"
+  CARGO_PROFILE_SERVER_RELEASE_LTO: "off"
+  CARGO_PROFILE_SERVER_RELEASE_CODEGEN_UNITS: "64"
+  RUST_MIN_STACK: "268435456"
+
+jobs:
+  tools:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - name: Card reader
+            build: -p phase-engine --features cli --bin oracle-gen --bin coverage-report
+            programs: oracle-gen coverage-report
+            keep: reader
+          - name: Card checker
+            build: -p solo-bots --bin card_check
+            programs: card_check
+            keep: checker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Add swap for the compiler
+        continue-on-error: true
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache-shared-key: rust-solo-play
+          rustflags: ""
+      - run: ./scripts/annotate_failure.py "${{ matrix.name }}" cargo build --locked --profile server-release ${{ matrix.build }}
+      - run: mkdir programs && cd target/server-release && strip ${{ matrix.programs }} && mv ${{ matrix.programs }} ../../programs/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: play-${{ matrix.keep }}
+          path: programs
+          retention-days: 1
+
+  read:
+    name: Read all cards
+    needs: tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: check/card-file-data
+          path: file
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: play-reader
+      - name: Read them
+        run: |
+          chmod +x oracle-gen coverage-report
+          mkdir -p data/mtgjson && gunzip -c file/AtomicCards.json.gz > data/mtgjson/AtomicCards.json
+          export GATED_SETS_AS_OF="$(date -u +%Y-%m-%d)"
+          ./oracle-gen data --output data/card-data.json --provenance-out data/card-data.provenance.json
+          ./coverage-report data --all > data/coverage.json
+          python3 - <<'PY'
+          import json
+          cards = json.load(open("data/card-data.json"))
+          names = sorted(c["name"] for c in cards.values() if c.get("legalities", {}).get("commander") == "legal")
+          for part in range(16):
+              open(f"data/names-{part:02}.txt", "w").write("\n".join(names[part::16]) + "\n")
+          print(len(names), "cards")
+          PY
+          rm -r data/mtgjson
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: play-cards
+          path: data
+          retention-days: 1
+
+  play:
+    name: Play part ${{ matrix.part }}
+    needs: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['00', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15']
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: play-c*
+          merge-multiple: true
+      - run: |
+          chmod +x card_check
+          ./card_check play card-data.json names-${{ matrix.part }}.txt games-${{ matrix.part }}.jsonl --threads 4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: games-${{ matrix.part }}
+          path: games-${{ matrix.part }}.jsonl
+          retention-days: 1
+
+  keep:
+    name: Keep the results
+    needs: play
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: play-cards
+          path: out
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: games-*
+          merge-multiple: true
+      - name: Put them on their branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          rm out/names-*.txt
+          cat games-*.jsonl | LC_ALL=C sort > out/games.jsonl
+          wc -l out/games.jsonl
+          cd out
+          echo "${GITHUB_SHA} ${GITHUB_REF_NAME}" > commit.txt
+          xz -T0 -6 card-data.json coverage.json games.jsonl
+          split -b 90M -d games.jsonl.xz games.jsonl.xz. && rm games.jsonl.xz
+          ls -la
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "All cards read and played: ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "data:refs/heads/check/data-${GITHUB_REF_NAME#check/play-}"
