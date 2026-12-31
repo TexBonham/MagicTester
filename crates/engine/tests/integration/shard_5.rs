@@ -332,6 +332,7 @@ mod suspect_printed_menace_701_60c;
 mod suspend_begin_to_cast;
 mod swallow_carrier_witnesses;
 mod swallow_exemption_witnesses;
+mod swallow_shape_witnesses;
 mod swans_prevention_followup;
 mod swarm_combat_witness;
 mod swashbuckler_extraordinaire_declined_sacrifice_3179;
