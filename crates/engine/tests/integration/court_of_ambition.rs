@@ -252,6 +252,11 @@ fn court_of_ambition_opponent_monarch_uses_non_monarch_branch() {
         .expect("declining must be accepted");
     runner.advance_until_stack_empty();
 
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "the \"instead\" sentence asks nobody once more: {:?}",
+        runner.state().waiting_for
+    );
     assert_eq!(
         life(&runner, P1),
         17,
@@ -262,6 +267,31 @@ fn court_of_ambition_opponent_monarch_uses_non_monarch_branch() {
         3,
         "a declined cost discards nothing"
     );
+}
+
+/// CR 608.2c: the "instead" sentence replaces the instruction or does nothing. An opponent who is
+/// the monarch and pays is asked once.
+#[test]
+fn court_of_ambition_opponent_monarch_pays_once() {
+    for (players, monarch) in [(2, P1), (3, P1), (3, P2)] {
+        let mut runner = build_runner(players, Some(monarch), 4);
+        fire_upkeep(&mut runner);
+        for seat in 1..players {
+            expect_discard_prompt(&runner, PlayerId(seat), 1);
+            pay_discard(&mut runner);
+        }
+        runner.advance_until_stack_empty();
+        assert!(
+            matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+            "{monarch:?} is the monarch: {:?}",
+            runner.state().waiting_for
+        );
+        for seat in 1..players {
+            let player = PlayerId(seat);
+            assert_eq!(life(&runner, player), 20);
+            assert_eq!(hand_size(&runner, player), 3);
+        }
+    }
 }
 
 /// CR 614.15 + CR 701.9: paying the monarch branch costs exactly two cards.
