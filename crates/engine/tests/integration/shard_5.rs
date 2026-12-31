@@ -683,6 +683,7 @@ mod x_in_mana_cost_filter;
 mod x_is_offered_for_a_target_that_is_there;
 mod x_mana_graveyard_exile_cost;
 mod x_mana_sacrifice_residual;
+mod x_one_above_the_only_creature;
 mod x_paid_with_one_color;
 mod x_prevention_amount;
 mod x_tap_activation;

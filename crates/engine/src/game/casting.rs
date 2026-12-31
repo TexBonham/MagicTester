@@ -40828,9 +40828,10 @@ fn activation_cost_announces_x(ability: &ResolvedAbility, cost: &AbilityCost) ->
         || casting_costs::cost_needs_activation_x_announcement(ability, cost)
 }
 
-/// CR 601.2c: how far to look for an X that gives a legal target: the greatest mana
-/// value, power or toughness a target can have. A target that doesn't ask for one of
-/// these exactly ("X target creatures", "power X or less") has a small X, too.
+/// CR 601.2c: how far to look for an X that gives a legal target: one more than the greatest
+/// mana value, power or toughness a target can have ("mana value less than X"). A target that
+/// doesn't ask for one of these exactly ("X target creatures", "power X or less") has a small X,
+/// too.
 fn greatest_x_a_target_asks_for(state: &GameState, floor: u32) -> u32 {
     state
         .objects
@@ -40843,6 +40844,7 @@ fn greatest_x_a_target_asks_for(state: &GameState, floor: u32) -> u32 {
                 .max(stat(object.power(Reader::Ability)))
                 .max(stat(object.toughness(Reader::Ability)))
         })
+        .saturating_add(1)
         .min(floor.saturating_add(100))
 }
 
