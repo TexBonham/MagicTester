@@ -41665,20 +41665,26 @@ pub(crate) enum InsteadDeclined<'a> {
 /// corpus member is From Father to Son, whose from-hand shuffle is
 /// supplied by SearchLibrary's auto-shuffle).
 /// GUARDS: (1) `SequentialSibling` only — a `ContinuationStep` sub is part
-/// of the REPLACED clause and must NOT run when the swap didn't fire;
+/// of the REPLACED clause and must NOT run when the swap didn't fire. The
+/// sentence can hang below such steps ("instead shuffle your graveyard into your
+/// library, draw seven cards, and you have no maximum hand size …. Exile Spirit
+/// Water Revival."), so the walk passes them. It ends at a step with a guard of its
+/// own ("instead draw two cards if you control three or more creatures, then gain
+/// 1 life"): what follows is independent of that guard, not of the "instead";
 /// (2) never run an `Unimplemented` tail — no speculative semantics
 /// (Increasing Vengeance's "copy with new targets").
 pub(crate) fn instead_declined_continuation(sub: &ResolvedAbility) -> Option<InsteadDeclined<'_>> {
     if let Some(base_chain) = sub.else_ability.as_deref() {
         return Some(InsteadDeclined::Else(base_chain));
     }
-    sub.sub_ability
-        .as_deref()
-        .filter(|tail| {
-            tail.sub_link == SubAbilityLink::SequentialSibling
-                && !matches!(tail.effect, Effect::Unimplemented { .. })
-        })
-        .map(InsteadDeclined::Tail)
+    std::iter::successors(sub.sub_ability.as_deref(), |step| {
+        step.sub_ability.as_deref()
+    })
+    .find(|step| starts_independent_instruction(step) || step.condition.is_some())
+    .filter(|tail| {
+        starts_independent_instruction(tail) && !matches!(tail.effect, Effect::Unimplemented { .. })
+    })
+    .map(InsteadDeclined::Tail)
 }
 
 /// CR 608.2c: a node that replaces its parent's effect when its condition
