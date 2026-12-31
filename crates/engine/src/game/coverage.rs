@@ -132,6 +132,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // sacrifice-effect choice and the sacrifice-cost authority.
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantBeTargeted { .. }
+            // Enforced by effects/counter.rs, beside `CantBeCountered`.
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
@@ -15385,7 +15387,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         && effective_lower.contains("life to activate")
                 }
             },
-            StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
+            StaticMode::CantBeCountered | StaticMode::CantBeCounteredBy { .. } => {
+                effective_lower.contains("can't be countered")
+            }
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"
             // (All in Good Time).

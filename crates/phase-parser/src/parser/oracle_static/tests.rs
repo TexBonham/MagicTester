@@ -5,9 +5,7 @@ use super::restriction::*;
 use super::support::*;
 use super::test_helpers::P3_SEG;
 use super::*;
-use crate::parser::oracle_keyword::{
-    classify_cant_be_targeted, is_source_qualified_cant_be_targeted, CantBeTargetedScope,
-};
+use crate::parser::oracle_keyword::{classify_cant_be_targeted, is_unread_cant_be_targeted};
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
@@ -24,7 +22,7 @@ use crate::types::keywords::{Keyword, ProtectionColorSet, ProtectionTarget, Ward
 use crate::types::mana::{ManaColor, ManaCost};
 use crate::types::statics::{
     AdditionalCostTaxAction, CostModifyMode, CrewAction, CrewContributionKind,
-    RuleModExemptionAction,
+    RuleModExemptionAction, SpellOrAbilityScope, TargetingMeans,
 };
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
@@ -3849,30 +3847,26 @@ fn cant_be_attached_static_splits_both_prohibitions() {
 }
 
 /// CR 115.1a + CR 115.1c: Spectral Shield — "Enchanted creature gets +0/+2 and
-/// can't be the target of spells." prohibits only SPELLS. `CantBeTargeted { who }`
-/// cannot name the prohibited sources, so the clause fails closed: the +0/+2 grant
-/// is preserved and the targeting clause surfaces as an inert `StaticMode::Other`
-/// carrying the printed text, never a blanket `CantBeTargeted` (which would stop
-/// Royal Assassin's activated ability from targeting the enchanted creature).
+/// can't be the target of spells." prohibits only SPELLS: the +0/+2 grant and a
+/// prohibition that leaves abilities (Royal Assassin's) alone.
 #[test]
-fn spectral_shield_spells_only_targeting_fails_closed() {
+fn spectral_shield_prohibits_spells_only() {
     let defs =
         parse_static_line_multi("Enchanted creature gets +0/+2 and can't be the target of spells.");
-    assert!(
-        !defs
-            .iter()
-            .any(|d| matches!(d.mode, StaticMode::CantBeTargeted { .. })),
-        "a spells-only restriction must not become a blanket CantBeTargeted, got {:?}",
-        defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
-    );
-    let gap = defs
+    let prohibition = defs
         .iter()
-        .find(|d| matches!(&d.mode, StaticMode::Other(text) if text.contains("can't be the target of spells")))
-        .expect("expected an honest unsupported StaticMode::Other for the qualified clause");
-    assert!(
-        gap.affected.is_some(),
-        "the unsupported clause keeps the enchanted-creature affected set"
-    );
+        .find(|d| {
+            d.mode
+                == StaticMode::CantBeTargeted {
+                    who: ProhibitionScope::AllPlayers,
+                    by: SpellOrAbilityScope {
+                        means: Some(TargetingMeans::Spell),
+                        source: None,
+                    },
+                }
+        })
+        .unwrap_or_else(|| panic!("spells are prohibited: {defs:?}"));
+    assert!(prohibition.affected.is_some());
     assert!(
         defs.iter().any(|d| matches!(d.mode, StaticMode::Continuous)
             && d.modifications
@@ -3895,7 +3889,8 @@ fn cant_be_targeted_unqualified_spells_or_abilities_splits_from_grant() {
             matches!(
                 d.mode,
                 StaticMode::CantBeTargeted {
-                    who: ProhibitionScope::AllPlayers
+                    who: ProhibitionScope::AllPlayers,
+                    ..
                 }
             )
         })
@@ -3928,79 +3923,104 @@ fn cant_be_targeted_opponents_scope_splits_as_opponents_restriction() {
         defs.iter().any(|d| matches!(
             d.mode,
             StaticMode::CantBeTargeted {
-                who: ProhibitionScope::Opponents
+                who: ProhibitionScope::Opponents,
+                ..
             }
         )),
         "expected a CantBeTargeted(Opponents) static companion"
     );
 }
 
-/// CR 115.1: every source-kind / source-quality qualifier fails closed on the
-/// standalone self-referential route — Fiendslayer Paladin (black or red spells
-/// your opponents control) and Shanna, Sisay's Legacy (abilities your opponents
-/// control). Neither may become a blanket `CantBeTargeted`.
+/// CR 115.1 + CR 109.5: whose spells and abilities, spells or abilities alone, and of which
+/// quality, each on its own axis. Printed lines, one of each kind.
 #[test]
-fn source_qualified_self_targeting_prohibitions_fail_closed() {
-    for text in [
-        "Fiendslayer Paladin can't be the target of black or red spells your opponents control.",
-        "Shanna can't be the target of abilities your opponents control.",
-        "~ can't be the target of spells or abilities from nongreen sources.",
+fn a_targeting_prohibition_names_spells_and_abilities() {
+    type Scope = SpellOrAbilityScope;
+    let colors = |props: Vec<FilterProp>| Some(TypedFilter::default().properties(props));
+    let color = |color| FilterProp::HasColor { color };
+    let kind = |kind| Some(TypedFilter::default().with_type(kind));
+    let artifact = || kind(TypeFilter::Artifact);
+    let (spell, ability) = (Some(TargetingMeans::Spell), Some(TargetingMeans::Ability));
+    let nongreen = || {
+        colors(vec![FilterProp::NotColor {
+            color: ManaColor::Green,
+        }])
+    };
+    let black_or_red = colors(vec![FilterProp::AnyOf {
+        props: vec![color(ManaColor::Black), color(ManaColor::Red)],
+    }]);
+    let red = colors(vec![color(ManaColor::Red)]);
+    let aura = kind(TypeFilter::Subtype("Aura".to_string()));
+    for (text, opponents, means, source) in [
+        ("Creatures can't be the targets of spells.", false, spell, None),
+        ("~ can't be the target of abilities your opponents control.", true, ability, None),
+        ("~ can't be the target of black or red spells your opponents control.", true, spell, black_or_red),
+        ("~ can't be the target of nongreen spells or abilities from nongreen sources.", false, None, nongreen()),
+        ("~ can't be the target of nongreen spells your opponents control or abilities from nongreen sources your opponents control.", true, None, nongreen()),
+        ("~ can't be the target of red spells or abilities from red sources.", false, None, red),
+        ("~ can't be the target of Aura spells.", false, spell, aura),
+        ("~ can't be the target of abilities from artifact sources your opponents control.", true, ability, artifact()),
+        ("Enchanted creature can't be the target of abilities from artifact sources.", false, ability, artifact()),
+        ("~ can't be the target of spells or abilities your opponents control.", true, None, None),
     ] {
+        let who = if opponents {
+            ProhibitionScope::Opponents
+        } else {
+            ProhibitionScope::AllPlayers
+        };
+        let expected = StaticMode::CantBeTargeted {
+            who,
+            by: Scope { means, source },
+        };
         let defs = parse_static_line_multi(text);
-        assert!(
-            !defs
-                .iter()
-                .any(|d| matches!(d.mode, StaticMode::CantBeTargeted { .. })),
-            "{text}: must not emit CantBeTargeted, got {:?}",
-            defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
-        );
-        assert!(
-            defs.iter().any(
-                |d| matches!(&d.mode, StaticMode::Other(t) if t.contains("can't be the target"))
-            ),
-            "{text}: must surface an unsupported StaticMode::Other, got {:?}",
-            defs.iter().map(|d| &d.mode).collect::<Vec<_>>()
+        assert_eq!(
+            defs.iter().map(|d| &d.mode).collect::<Vec<_>>(),
+            vec![&expected],
+            "{text}"
         );
     }
 }
 
-/// CR 115.1: the qualifier detection is a typed grammar, not a phrase list.
+/// CR 115.1: what isn't read fails closed, never as a prohibition of everything: Wall of Shadows,
+/// Lurker, Peace Talks, and two qualities that differ.
 #[test]
-fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
-    assert_eq!(
-        classify_cant_be_targeted("can't be the target of spells or abilities"),
-        Some(CantBeTargetedScope::AnyPlayer)
-    );
-    assert_eq!(
-        classify_cant_be_targeted(
-            "can't be the target of spells or abilities your opponents control."
-        ),
-        Some(CantBeTargetedScope::OpponentsOnly)
-    );
-    assert_eq!(
-        classify_cant_be_targeted(
-            "creatures you control can't be the targets of spells or abilities your opponents control this turn"
-        ),
-        Some(CantBeTargetedScope::OpponentsOnly)
-    );
-    assert_eq!(
-        classify_cant_be_targeted("can't be targeted"),
-        Some(CantBeTargetedScope::AnyPlayer)
-    );
-    for qualified in [
-        "can't be the target of spells",
-        "can't be the target of abilities",
-        "can't be the target of spells your opponents control",
-        "can't be the target of black or red spells your opponents control",
-        "can't be the target of spells or abilities from nongreen sources",
+fn an_unread_targeting_prohibition_fails_closed() {
+    for text in [
+        "~ can't be the target of spells that can target only Walls or of abilities that can target only Walls.",
+        "~ can't be the target of spells unless it attacked or blocked this turn.",
+        "~ can't be the target of spells or activated abilities.",
+        "~ can't be the target of blue spells or abilities from red sources.",
     ] {
-        assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
+        assert_eq!(classify_cant_be_targeted(&text.to_lowercase()), None, "{text}");
+        assert!(is_unread_cant_be_targeted(&text.to_lowercase()), "{text}");
+        let defs = parse_static_line_multi(text);
         assert!(
-            is_source_qualified_cant_be_targeted(qualified),
-            "{qualified}"
+            defs.iter().any(
+                |d| matches!(&d.mode, StaticMode::Other(t) if t.contains("can't be the target"))
+            ),
+            "{text}: must surface an unsupported StaticMode::Other, got {defs:?}"
         );
     }
-    assert!(!is_source_qualified_cant_be_targeted("flying"));
+    assert!(!is_unread_cant_be_targeted("flying"));
+}
+
+/// The duration, the plural and the bare form leave the reading alone.
+#[test]
+fn classify_cant_be_targeted_reads_the_unqualified_forms() {
+    for (text, who) in [
+        ("can't be the target of spells or abilities", ProhibitionScope::AllPlayers),
+        ("creatures you control can't be the targets of spells or abilities your opponents control this turn", ProhibitionScope::Opponents),
+        ("can't be targeted", ProhibitionScope::AllPlayers),
+    ] {
+        assert_eq!(
+            classify_cant_be_targeted(text),
+            Some(StaticMode::CantBeTargeted {
+                who,
+                by: SpellOrAbilityScope::default(),
+            }),
+            "{text}"
+        );
+    }
 }
 
 /// CR 602.5: Viper's Kiss — "Enchanted creature gets -1/-1, and its activated
@@ -10769,7 +10789,8 @@ fn static_cant_be_the_target() {
     assert_eq!(
         def.mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::Opponents
+            who: ProhibitionScope::Opponents,
+            by: SpellOrAbilityScope::default(),
         }
     );
     assert_eq!(def.affected, Some(TargetFilter::SelfRef));
@@ -10787,7 +10808,8 @@ fn static_enchanted_creature_cant_be_targeted_by_opponents() {
     assert_eq!(
         def.mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::Opponents
+            who: ProhibitionScope::Opponents,
+            by: SpellOrAbilityScope::default(),
         }
     );
     let expected_filter =
@@ -10815,7 +10837,8 @@ fn static_enchanted_creature_gets_pt_and_cant_be_targeted_by_opponents() {
     assert_eq!(
         defs[1].mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::Opponents
+            who: ProhibitionScope::Opponents,
+            by: SpellOrAbilityScope::default(),
         }
     );
     assert_eq!(defs[1].affected, Some(expected_filter));
@@ -10831,7 +10854,8 @@ fn static_cant_be_targeted_blanket_is_shroud_static() {
     assert_eq!(
         def.mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::AllPlayers
+            who: ProhibitionScope::AllPlayers,
+            by: SpellOrAbilityScope::default(),
         }
     );
 }
@@ -10856,7 +10880,8 @@ fn attached_targeting_restrictions_retain_conditions_and_companions() {
         assert_eq!(
             plain.mode,
             StaticMode::CantBeTargeted {
-                who: ProhibitionScope::Opponents
+                who: ProhibitionScope::Opponents,
+                by: SpellOrAbilityScope::default(),
             }
         );
         assert_eq!(plain.affected, Some(affected.clone()));
@@ -48748,7 +48773,8 @@ fn cant_be_targeted_non_self_subject_uses_parsed_filter() {
     assert_eq!(
         def.mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::Opponents
+            who: ProhibitionScope::Opponents,
+            by: SpellOrAbilityScope::default(),
         }
     );
     assert_eq!(
@@ -48770,7 +48796,8 @@ fn cant_be_targeted_self_subject_stays_self_ref() {
         assert_eq!(
             def.mode,
             StaticMode::CantBeTargeted {
-                who: ProhibitionScope::Opponents
+                who: ProhibitionScope::Opponents,
+                by: SpellOrAbilityScope::default(),
             },
             "{line}"
         );

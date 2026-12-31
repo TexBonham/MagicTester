@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 
-use crate::parser::oracle_nom::error::{OracleError, OracleResult};
+use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
 use nom::character::complete::{alpha1, alphanumeric1, space0, space1};
-use nom::combinator::{all_consuming, eof, map, not, opt, peek, recognize, value};
-use nom::sequence::{delimited, preceded, terminated};
+use nom::combinator::{all_consuming, eof, map, map_opt, not, opt, peek, recognize, value};
+use nom::multi::separated_list1;
+use nom::sequence::{delimited, pair, preceded, separated_pair, terminated};
 use nom::Parser;
 
 use super::oracle_cost::{
@@ -17,11 +18,14 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::{scan_at_word_boundaries, scan_contains, split_once_on};
 use super::oracle_quantity::parse_cda_quantity;
 use super::oracle_target::parse_type_phrase_folding;
-use super::oracle_util::{canonicalize_subtype_name, strip_reminder_text, strip_where_x_is_clause};
+use super::oracle_util::{
+    canonicalize_subtype_name, parse_subtype, strip_reminder_text, strip_where_x_is_clause,
+};
 use crate::types::ability::{
     AbilityCost, ActivationRestriction, AdditionalCost, BlightCount, CostObjectCount,
-    CostReduction, DiscardSelfScope, Effect, EffectScope, QuantityExpr, SacrificeRequirement,
-    TapCreaturesRequirement, TapStateChange, TargetFilter, TypeFilter, TypedFilter,
+    CostReduction, DiscardSelfScope, Effect, EffectScope, FilterProp, QuantityExpr,
+    SacrificeRequirement, TapCreaturesRequirement, TapStateChange, TargetFilter, TypeFilter,
+    TypedFilter,
 };
 use crate::types::keywords::{
     normalize_bands_with_other_quality, BloodthirstValue, BuybackCost, CompanionCondition,
@@ -30,6 +34,7 @@ use crate::types::keywords::{
     WardCost,
 };
 use crate::types::mana::{ManaCost, ManaCostShard};
+use crate::types::statics::{ProhibitionScope, SpellOrAbilityScope, StaticMode, TargetingMeans};
 use crate::types::text_grammar::{
     craft_materials_from_typed_filter, parse_companion_creature_restriction, parse_dash_separator,
     parse_typecycling_card_type_phrase,
@@ -1474,95 +1479,177 @@ fn parse_craft_material_count(input: &str) -> Option<(&str, CostObjectCount)> {
     Some((input, CostObjectCount::exactly(1)))
 }
 
-/// CR 702.18a / 702.11a: the CR keyword that a descriptive "can't be the target
-/// [of ...]" prohibition corresponds to. These phrasings ARE Shroud / Hexproof
-/// (CR 702.18a: "Shroud" means "can't be the target of spells or abilities";
-/// CR 702.11a: Hexproof restricts only opponents' spells/abilities), so callers
-/// map them onto the existing keyword targeting checks rather than a bespoke rule
-/// static, getting the correct controller scope for free.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CantBeTargetedScope {
-    /// CR 702.18a: blanket — can't be targeted by ANY player (Shroud).
-    AnyPlayer,
-    /// CR 702.11a: only spells/abilities an opponent controls (Hexproof).
-    OpponentsOnly,
-}
-
-/// How a "can't be the target[ed]" prohibition's source qualifier reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a "can't be the target[ed]" prohibition reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum CantBeTargetedShape {
-    /// The prohibition covers every spell and ability, optionally limited to those
-    /// an opponent controls: the only shape `StaticMode::CantBeTargeted { who }`
-    /// can express.
-    Supported(CantBeTargetedScope),
-    /// The prohibition carries a source-kind or source-quality qualifier
-    /// ("of spells", "of abilities", "of black or red spells your opponents
-    /// control", "... from nongreen sources"). `CantBeTargeted` has no axis for the
-    /// prohibited sources, so modeling it would over-block (CR 115.1a spells vs.
-    /// CR 115.1c activated abilities); the caller must decline instead.
-    SourceQualified,
+    Read(StaticMode),
+    /// The prohibition names its spells or abilities in a way that isn't read ("spells that can
+    /// target only Walls", "activated abilities"). The caller must decline instead of
+    /// prohibiting all of them.
+    Unread,
 }
 
-/// CR 115.1 + CR 702.18a: parse what follows a targeting-prohibition phrase.
-/// Only the bare form and the unqualified "spells or abilities [your opponents
-/// control]" form are supported; any other source qualifier is `SourceQualified`.
-fn parse_cant_be_targeted_shape(input: &str) -> OracleResult<'_, CantBeTargetedShape> {
-    // The clause ends here: end of text, punctuation, or a duration / condition /
-    // conjunction that continues the sentence rather than the source phrase.
-    fn clause_end(i: &str) -> OracleResult<'_, ()> {
+/// The clause ends here: end of text, punctuation, or a duration / condition / conjunction that
+/// continues the sentence rather than the source phrase. "Unless" isn't among them: the callers
+/// don't read it (Lurker), so the prohibition stays unread.
+fn prohibition_clause_end(i: &str) -> OracleResult<'_, ()> {
+    alt((
+        value((), eof),
+        value((), peek(alt((tag("."), tag(","), tag(";"), tag(":"))))),
+        value(
+            (),
+            peek(alt((
+                tag(" this turn"),
+                tag(" until "),
+                tag(" as long as "),
+                tag(" and "),
+            ))),
+        ),
+    ))
+    .parse(i)
+}
+
+/// CR 109.5: "[spells] your opponents control" anchors to the controller of the prohibited
+/// spells and abilities; without it they are everybody's.
+fn parse_prohibited_controller(i: &str) -> OracleResult<'_, ProhibitionScope> {
+    map(
+        opt(alt((
+            tag(" your opponents control"),
+            tag(" an opponent controls"),
+            tag(" opponents control"),
+        ))),
+        |opponents| match opponents {
+            Some(_) => ProhibitionScope::Opponents,
+            None => ProhibitionScope::AllPlayers,
+        },
+    )
+    .parse(i)
+}
+
+/// CR 105.2 + CR 205.2a + CR 205.3: the quality in front of "spells" or "sources": colors
+/// ("nongreen", "blue or black"), a card type ("artifact") or a subtype ("Aura").
+fn parse_spell_or_source_quality(i: &str) -> OracleResult<'_, TypedFilter> {
+    fn color(i: &str) -> OracleResult<'_, FilterProp> {
         alt((
-            value((), eof),
-            value((), peek(alt((tag("."), tag(","), tag(";"), tag(":"))))),
-            value(
-                (),
-                peek(alt((
-                    tag(" this turn"),
-                    tag(" until "),
-                    tag(" as long as "),
-                    tag(" unless "),
-                    tag(" if "),
-                    tag(" and "),
-                ))),
-            ),
+            map(preceded(tag("non"), nom_primitives::parse_color), |color| {
+                FilterProp::NotColor { color }
+            }),
+            map(nom_primitives::parse_color, |color| FilterProp::HasColor {
+                color,
+            }),
         ))
         .parse(i)
     }
-    alt((
-        // "... of / by spells or abilities [your opponents control]"
-        preceded(
-            alt((tag(" of "), tag(" by "))),
-            terminated(
-                (
-                    alt((
-                        tag("spells or abilities"),
-                        tag("spell or ability"),
-                        tag("spells and abilities"),
-                    )),
-                    // CR 109.5: "your opponents control" anchors to the controller
-                    // of the prohibited source.
-                    opt(alt((
-                        tag(" your opponents control"),
-                        tag(" an opponent controls"),
-                        tag(" opponents control"),
-                    ))),
-                ),
-                clause_end,
-            ),
+    fn card_type(i: &str) -> OracleResult<'_, TypeFilter> {
+        map(
+            nom_primitives::parse_core_type,
+            crate::parser::oracle_effect::conditions::core_type_to_type_filter,
         )
-        .map(|(_, opponents)| {
-            CantBeTargetedShape::Supported(if opponents.is_some() {
-                CantBeTargetedScope::OpponentsOnly
+        .parse(i)
+    }
+    fn subtype(i: &str) -> OracleResult<'_, TypeFilter> {
+        map_opt(alpha1, |word: &str| {
+            parse_subtype(word)
+                .filter(|(_, consumed)| *consumed == word.len())
+                .map(|(subtype, _)| TypeFilter::Subtype(subtype))
+        })
+        .parse(i)
+    }
+    alt((
+        map(separated_list1(tag(" or "), color), |mut colors| {
+            let quality = if colors.len() == 1 {
+                colors.remove(0)
             } else {
-                CantBeTargetedScope::AnyPlayer
-            })
+                FilterProp::AnyOf { props: colors }
+            };
+            TypedFilter::default().properties(vec![quality])
         }),
+        map(alt((card_type, subtype)), |kind| {
+            TypedFilter::default().with_type(kind)
+        }),
+    ))
+    .parse(i)
+}
+
+/// CR 115.1 + CR 101.2: the spells and abilities that a prohibition names, and whose they are:
+/// "[quality] spells [your opponents control]", "abilities [from <quality> sources] [your
+/// opponents control]", or both with one quality and one controller.
+pub(crate) fn parse_prohibited_spells_or_abilities(
+    i: &str,
+) -> OracleResult<'_, (ProhibitionScope, SpellOrAbilityScope)> {
+    let spells = |i| {
+        pair(
+            terminated(
+                opt(terminated(parse_spell_or_source_quality, tag(" "))),
+                alt((tag("spells"), tag("spell"))),
+            ),
+            parse_prohibited_controller,
+        )
+        .parse(i)
+    };
+    let abilities = |i| {
+        pair(
+            preceded(
+                alt((tag("abilities"), tag("ability"))),
+                opt(delimited(
+                    tag(" from "),
+                    parse_spell_or_source_quality,
+                    tag(" sources"),
+                )),
+            ),
+            parse_prohibited_controller,
+        )
+        .parse(i)
+    };
+    let (rest, (spells, abilities)) = alt((
+        map(
+            separated_pair(spells, alt((tag(" or "), tag(" and "))), abilities),
+            |(spells, abilities)| (Some(spells), Some(abilities)),
+        ),
+        map(spells, |spells| (Some(spells), None)),
+        map(abilities, |abilities| (None, Some(abilities))),
+    ))
+    .parse(i)?;
+    let scope = |means, source| SpellOrAbilityScope { means, source };
+    let read = match (spells, abilities) {
+        // "spells or abilities your opponents control": the controller stands once, behind both.
+        (Some((None, ProhibitionScope::AllPlayers)), Some((None, who))) => (who, scope(None, None)),
+        (Some((quality, who)), Some((of_sources, whose)))
+            if quality == of_sources && who == whose =>
+        {
+            (who, scope(None, quality))
+        }
+        (Some((quality, who)), None) => (who, scope(Some(TargetingMeans::Spell), quality)),
+        (None, Some((quality, who))) => (who, scope(Some(TargetingMeans::Ability), quality)),
+        // Two qualities or two controllers are two prohibitions.
+        (Some(_), Some(_)) | (None, None) => return Err(oracle_err(i)),
+    };
+    Ok((rest, read))
+}
+
+/// CR 115.1 + CR 702.18a: parse what follows a targeting-prohibition phrase: nothing ("can't be
+/// targeted") or "of / by <spells or abilities>".
+fn parse_cant_be_targeted_shape(input: &str) -> OracleResult<'_, CantBeTargetedShape> {
+    alt((
+        map(
+            terminated(
+                preceded(
+                    alt((tag(" of "), tag(" by "))),
+                    parse_prohibited_spells_or_abilities,
+                ),
+                prohibition_clause_end,
+            ),
+            |(who, by)| CantBeTargetedShape::Read(StaticMode::CantBeTargeted { who, by }),
+        ),
         // Bare form: "~ can't be targeted" / "~ can't be the target".
         value(
-            CantBeTargetedShape::Supported(CantBeTargetedScope::AnyPlayer),
-            clause_end,
+            CantBeTargetedShape::Read(StaticMode::CantBeTargeted {
+                who: ProhibitionScope::AllPlayers,
+                by: SpellOrAbilityScope::default(),
+            }),
+            prohibition_clause_end,
         ),
-        // Anything else names a source kind or quality.
-        value(CantBeTargetedShape::SourceQualified, nom::combinator::rest),
+        value(CantBeTargetedShape::Unread, nom::combinator::rest),
     ))
     .parse(input)
 }
@@ -1589,24 +1676,23 @@ fn analyze_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedShape
         .map(|(_, shape)| shape)
 }
 
-/// Classify a predicate carrying a "can't be the target[ed]" prohibition.
+/// CR 702.18a / CR 702.11b / CR 109.5: the `StaticMode::CantBeTargeted` that a predicate with a
+/// "can't be the target[ed]" prohibition states.
 ///
-/// Returns `None` when no such prohibition is present, or when its source
-/// qualifier is one `StaticMode::CantBeTargeted { who }` cannot express (a
-/// specific spell kind, abilities only, a source quality). A caller therefore
-/// never collapses a qualified restriction into a blanket one; it consults
-/// [`is_source_qualified_cant_be_targeted`] to fail closed instead.
-pub(crate) fn classify_cant_be_targeted(predicate_lower: &str) -> Option<CantBeTargetedScope> {
+/// Returns `None` when no such prohibition is present, or when what it names isn't read. A caller
+/// therefore never collapses a qualified restriction into a blanket one; it consults
+/// [`is_unread_cant_be_targeted`] to fail closed instead.
+pub(crate) fn classify_cant_be_targeted(predicate_lower: &str) -> Option<StaticMode> {
     match analyze_cant_be_targeted(predicate_lower)? {
-        CantBeTargetedShape::Supported(scope) => Some(scope),
-        CantBeTargetedShape::SourceQualified => None,
+        CantBeTargetedShape::Read(mode) => Some(mode),
+        CantBeTargetedShape::Unread => None,
     }
 }
 
-/// True when the predicate is a targeting prohibition whose source-kind or
-/// source-quality qualifier the engine cannot model (see [`CantBeTargetedShape`]).
-pub(crate) fn is_source_qualified_cant_be_targeted(predicate_lower: &str) -> bool {
-    analyze_cant_be_targeted(predicate_lower) == Some(CantBeTargetedShape::SourceQualified)
+/// True when the predicate is a targeting prohibition whose spells and abilities aren't read
+/// (see [`CantBeTargetedShape`]).
+pub(crate) fn is_unread_cant_be_targeted(predicate_lower: &str) -> bool {
+    analyze_cant_be_targeted(predicate_lower) == Some(CantBeTargetedShape::Unread)
 }
 
 /// CR 702.168d + CR 118.7a: Parse a disguise line with a trailing generic

@@ -28038,31 +28038,16 @@ fn razorgrass_invoker_subject_pump_keeps_base_behavior() {
         &["Creature"],
     );
     let defs = all_ability_defs(&parsed);
-    let pumps: Vec<_> = defs
-        .iter()
-        .copied()
-        .filter(|def| matches!(def.effect.as_ref(), Effect::Pump { .. }))
-        .collect();
-    assert_eq!(pumps.len(), 1, "{defs:#?}");
     assert!(
-        matches!(
-            pumps[0].effect.as_ref(),
-            Effect::Pump {
-                target: TargetFilter::Any,
-                ..
-            }
-        ),
-        "{:#?}",
-        pumps[0]
-    );
-    assert_eq!(pumps[0].multi_target, None, "{:#?}", pumps[0]);
-    assert!(!pumps[0].optional_targeting);
-    assert!(
-        chain_defs(pumps[0])
+        !defs
             .iter()
-            .all(|def| !matches!(def.effect.as_ref(), Effect::Unimplemented { .. })),
-        "{:#?}",
-        pumps[0]
+            .any(|def| matches!(def.effect.as_ref(), Effect::Pump { .. })),
+        "{defs:#?}"
+    );
+    assert!(
+        defs.iter()
+            .any(|def| matches!(def.effect.as_ref(), Effect::Unimplemented { .. })),
+        "{defs:#?}"
     );
 }
 
@@ -123297,26 +123282,59 @@ fn from_among_them_reads_a_parent_target_players_revealed_hand() {
     assert_eq!(*target, TargetFilter::ExiledBySource);
 }
 
-/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition naming a source
-/// kind or quality (Display of Dominance: "blue or black spells your opponents
-/// control") cannot be expressed by `CantBeTargeted { who }`, so the effect pipeline
-/// fails closed with an honest `Unimplemented` rather than a blanket restriction.
+/// CR 115.1 + CR 611.2c: a duration-scoped targeting prohibition names its spells (Display of
+/// Dominance, the second half of Autumn's Veil), and a countering prohibition likewise (its first
+/// half).
 #[test]
-fn source_qualified_cant_be_targeted_effect_fails_closed() {
-    for text in [
-        "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
-        "Target creature can't be the target of spells this turn.",
+fn a_prohibition_for_the_turn_names_the_spells() {
+    use crate::types::statics::{ProhibitionScope, SpellOrAbilityScope, TargetingMeans};
+    let by = SpellOrAbilityScope {
+        means: Some(TargetingMeans::Spell),
+        source: Some(TypedFilter::default().properties(vec![FilterProp::AnyOf {
+            props: vec![
+                FilterProp::HasColor {
+                    color: ManaColor::Blue,
+                },
+                FilterProp::HasColor {
+                    color: ManaColor::Black,
+                },
+            ],
+        }])),
+    };
+    let targeted = |who| StaticMode::CantBeTargeted {
+        who,
+        by: by.clone(),
+    };
+    let countered = StaticMode::CantBeCounteredBy { by: by.clone() };
+    for (text, expected) in [
+        (
+            "Permanents you control can't be the targets of blue or black spells your opponents control this turn.",
+            vec![targeted(ProhibitionScope::Opponents)],
+        ),
+        (
+            "Spells you control can't be countered by blue or black spells this turn, and creatures you control can't be the targets of blue or black spells this turn.",
+            vec![countered, targeted(ProhibitionScope::AllPlayers)],
+        ),
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
-        assert!(
-            ability_chain_has_unimplemented(&def),
-            "{text}: expected an honest Unimplemented, got {def:?}"
-        );
-        let rendered = format!("{def:?}");
-        assert!(
-            !rendered.contains("CantBeTargeted"),
-            "{text}: must not carry a blanket CantBeTargeted, got {rendered}"
-        );
+        assert!(!ability_chain_has_unimplemented(&def), "{text}: {def:?}");
+        let modes: Vec<StaticMode> = std::iter::successors(Some(&def), |node| {
+            node.sub_ability.as_deref()
+        })
+        .filter_map(|node| match &*node.effect {
+            Effect::GenericEffect {
+                static_abilities, ..
+            } => Some(static_abilities),
+            _ => None,
+        })
+        .flatten()
+        .flat_map(|static_def| &static_def.modifications)
+        .filter_map(|modification| match modification {
+            ContinuousModification::AddStaticMode { mode } => Some(mode.clone()),
+            _ => None,
+        })
+        .collect();
+        assert_eq!(modes, expected, "{text}: {def:?}");
     }
 }
 

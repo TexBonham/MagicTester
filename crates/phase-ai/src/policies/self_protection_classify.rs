@@ -484,10 +484,14 @@ fn static_definition_affects_self_grant(
 
 fn grant_from_static_mode(mode: &StaticMode, anchor: PlayerId) -> Vec<DefensiveGrant> {
     match mode {
-        StaticMode::CantBeTargeted { who } => vec![DefensiveGrant::CantBeTargeted {
-            who: who.clone(),
-            anchor,
-        }],
+        // A prohibition that names only some spells or abilities ("of blue or black
+        // spells") answers no threat by itself.
+        StaticMode::CantBeTargeted { who, by } if by.is_everything() => {
+            vec![DefensiveGrant::CantBeTargeted {
+                who: who.clone(),
+                anchor,
+            }]
+        }
         StaticMode::Shroud => vec![shroud_grant(anchor)],
         StaticMode::Hexproof => vec![hexproof_grant(anchor)],
         StaticMode::Protection => Vec::new(),
@@ -2652,6 +2656,7 @@ mod tests {
         let grant = grant_from_static_mode(
             &StaticMode::CantBeTargeted {
                 who: ProhibitionScope::Opponents,
+                by: Default::default(),
             },
             PlayerId(0),
         );

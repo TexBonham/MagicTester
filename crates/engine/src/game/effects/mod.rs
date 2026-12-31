@@ -15370,6 +15370,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -52563,6 +52564,7 @@ mod tests {
                 r#"{"type":"TriggeringPlayer"}"#,
                 Some(TargetFilter::TriggeringPlayer),
             ),
+                by: Default::default(),
             (
                 r#"{"type":"TargetedPlayer","data":{"type":"Player"}}"#,
                 Some(TargetFilter::Player),

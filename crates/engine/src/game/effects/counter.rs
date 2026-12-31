@@ -22,7 +22,12 @@ use crate::types::zones::Zone;
 
 /// CR 101.2: intrinsic, permanent-granted and resolution-created prohibitions
 /// all prevent countering through the same guard, without making targeting illegal.
-fn spell_cant_be_countered(state: &GameState, object_id: ObjectId) -> bool {
+/// `ability` is the one that would counter it.
+fn spell_cant_be_countered(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    object_id: ObjectId,
+) -> bool {
     let ctx = StaticCheckContext {
         source_id: Some(object_id),
         target_id: Some(object_id),
@@ -34,6 +39,11 @@ fn spell_cant_be_countered(state: &GameState, object_id: ObjectId) -> bool {
                 .any(|sd| sd.mode == StaticMode::CantBeCountered)
         })
         || crate::game::static_abilities::transient_cant_be_countered_prohibits(state, object_id)
+        || crate::game::static_abilities::transient_cant_be_countered_by_prohibits(
+            state,
+            object_id,
+            |by| targeting::resolving_ability_is_named_by(state, ability, by),
+        )
 }
 
 /// Counter target spells or abilities on the stack.
@@ -349,7 +359,7 @@ fn admit_counter(
 ) -> Option<AdmittedCounter> {
     // CR 101.2: a counter prohibition is checked before any of the other
     // entries affected by this instruction are removed.
-    if spell_cant_be_countered(state, entry.id) {
+    if spell_cant_be_countered(state, ability, entry.id) {
         return None;
     }
     let spell = if let StackEntryKind::Spell {

@@ -1592,6 +1592,16 @@ pub fn source_matches_hexproof_filter(
     source_ref_matches_hexproof_filter(filter, ProtectionSourceRef::Live(source))
 }
 
+/// CR 115.1: whether the source of a spell or ability has a quality that a prohibition names
+/// ("nongreen", "artifact"). Only what the source itself says is read; a source without known
+/// characteristics has none.
+pub(crate) fn source_ref_matches_typed_quality(
+    quality: &crate::types::ability::TypedFilter,
+    source: ProtectionSourceRef<'_>,
+) -> bool {
+    quality.controller.is_none() && typed_quality_matches(&source, quality)
+}
+
 pub(crate) fn source_ref_matches_hexproof_filter(
     filter: &crate::types::keywords::HexproofFilter,
     source: ProtectionSourceRef<'_>,
@@ -1858,6 +1868,19 @@ fn protection_filter_matches(
     source: &ProtectionSourceRef<'_>,
     filter: &crate::types::ability::TypedFilter,
 ) -> bool {
+    // Only `You` is source-intrinsic; the grader rejects every other
+    // controller axis. CR 108.4a: an uncontrolled card uses its owner.
+    if filter.controller.is_some() && source.controller() != Some(bearer.controller()) {
+        return false;
+    }
+    typed_quality_matches(source, filter)
+}
+
+/// The type and property half of [`protection_filter_matches`]: it reads the source alone.
+fn typed_quality_matches(
+    source: &ProtectionSourceRef<'_>,
+    filter: &crate::types::ability::TypedFilter,
+) -> bool {
     use crate::types::ability::{FilterProp, ProtectionSourceRead, QuantityExpr};
 
     // A source without known characteristics cannot satisfy a negated
@@ -1865,11 +1888,6 @@ fn protection_filter_matches(
     if matches!(source, ProtectionSourceRef::NameOnly)
         || filter.protection_source_read() != ProtectionSourceRead::SourceIntrinsic
     {
-        return false;
-    }
-    // Only `You` is source-intrinsic; the grader rejects every other
-    // controller axis. CR 108.4a: an uncontrolled card uses its owner.
-    if filter.controller.is_some() && source.controller() != Some(bearer.controller()) {
         return false;
     }
     filter

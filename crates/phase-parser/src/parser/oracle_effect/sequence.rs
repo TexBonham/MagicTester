@@ -3573,7 +3573,7 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         if starts_clause_text_or_conjugated(after_and) || starts_with_damage_clause(after_and) {
             return Some((ClauseBoundary::Comma, whitespace_len));
         }
-        // CR 608.2c: ", and <permanents> you control gain …" after a complete clause is a new
+        // CR 608.2c: ", and <permanents> you control gain / can't …" after a complete clause is a new
         // instruction; a comma inside the head means a serial subject list ("Auras, Equipment,
         // and … you control"). A mana-spent-gated head is owned by `starts_mana_spent_conjunct`.
         if starts_you_control_subject_predicate(after_and)
@@ -4024,6 +4024,7 @@ fn starts_you_control_subject_predicate(s: &str) -> bool {
         tag("gains "),
         tag("have "),
         tag("has "),
+        tag("can't "),
     ))
     .parse(predicate)
     .is_ok()

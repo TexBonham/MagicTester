@@ -1383,6 +1383,33 @@ pub enum DamageResultKeyword {
     Infect,
 }
 
+/// CR 115.1: what aims at a target or counters a spell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TargetingMeans {
+    Spell,
+    Ability,
+}
+
+/// CR 115.1 + CR 101.2: the spells and abilities that a prohibition names: "spells", "abilities
+/// from artifact sources", "nongreen spells or abilities from nongreen sources". Each part that
+/// isn't given doesn't restrict; the default is every spell and ability.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpellOrAbilityScope {
+    /// Spells or abilities alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub means: Option<TargetingMeans>,
+    /// The quality of the spell or of the ability's source, held to
+    /// `TypedFilter::protection_source_read`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TypedFilter>,
+}
+
+impl SpellOrAbilityScope {
+    pub fn is_everything(&self) -> bool {
+        self.means.is_none() && self.source.is_none()
+    }
+}
+
 /// All static ability modes from Forge's static ability registry.
 /// Matched case-sensitively against Forge mode strings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1472,6 +1499,10 @@ pub enum StaticMode {
         // regenerated card data, not by this default.
         #[serde(default = "default_prohibition_all_players")]
         who: ProhibitionScope,
+        /// Which spells and abilities `who` can't aim at it ("of blue or black spells",
+        /// "of abilities from artifact sources"); the default is all of them.
+        #[serde(default, skip_serializing_if = "SpellOrAbilityScope::is_everything")]
+        by: SpellOrAbilityScope,
     },
     /// CR 101.2: Blanket casting prohibition — prevents the scoped player(s) from casting spells.
     /// E.g., Steel Golem: "You can't cast creature spells." (Controller scope + creature filter)
@@ -2277,6 +2308,12 @@ pub enum StaticMode {
     },
     /// CR 101.2: This spell/permanent can't be countered.
     CantBeCountered,
+    /// CR 101.2: "can't be countered by blue or black spells" (Autumn's Veil): `by` names the
+    /// spells and abilities whose instruction to counter does nothing. `CantBeCountered` is to
+    /// this what `CantBeBlocked` is to `CantBeBlockedBy`.
+    CantBeCounteredBy {
+        by: SpellOrAbilityScope,
+    },
     /// CR 101.2 + CR 707.10: This spell can't be copied by spells or abilities.
     /// Enforced in `copy_spell::resolve` when selecting the spell to copy.
     CantBeCopied,
@@ -2979,6 +3016,7 @@ pub enum StaticModeKind {
     LinkedCollectionCounterPlayPermission,
     CountersPersistAcrossZones,
     CantBeCountered,
+    CantBeCounteredBy,
     CantBeCopied,
     CantEnterBattlefieldFrom,
     CantCastFrom,
@@ -3160,6 +3198,7 @@ impl StaticMode {
                 StaticModeKind::CountersPersistAcrossZones
             }
             StaticMode::CantBeCountered => StaticModeKind::CantBeCountered,
+            StaticMode::CantBeCounteredBy { .. } => StaticModeKind::CantBeCounteredBy,
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
@@ -3332,6 +3371,7 @@ impl StaticMode {
             | StaticMode::ExileCastPermission { .. }
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCopied
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -3754,6 +3794,7 @@ impl StaticMode {
             | StaticMode::ExileCastPermission { .. }
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCopied
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
@@ -3875,7 +3916,11 @@ impl fmt::Display for StaticMode {
             StaticMode::MaxBlockersEachCombat { max } => {
                 write!(f, "MaxBlockersEachCombat({max})")
             }
-            StaticMode::CantBeTargeted { who } => match who {
+            // The scoped form is one-way (mirrors CantBeBlockedBy): no from_str reconstruction.
+            StaticMode::CantBeTargeted { who, by } if !by.is_everything() => {
+                write!(f, "CantBeTargeted({who},{by:?})")
+            }
+            StaticMode::CantBeTargeted { who, by: _ } => match who {
                 ProhibitionScope::AllPlayers => write!(f, "CantBeTargeted"),
                 _ => write!(f, "CantBeTargeted({who})"),
             },
@@ -4156,6 +4201,7 @@ impl fmt::Display for StaticMode {
                 write!(f, "CountersPersistAcrossZones({})", zones.join("+"))
             }
             StaticMode::CantBeCountered => write!(f, "CantBeCountered"),
+            StaticMode::CantBeCounteredBy { by } => write!(f, "CantBeCounteredBy({by:?})"),
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
             StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
@@ -4417,6 +4463,7 @@ impl FromStr for StaticMode {
             "CantBeBlockedUnlessAllBlock" => StaticMode::CantBeBlockedUnlessAllBlock,
             "CantBeTargeted" => StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
+                by: SpellOrAbilityScope::default(),
             },
             "CantBeCast" => StaticMode::CantBeCast {
                 who: ProhibitionScope::Controller,
@@ -4933,7 +4980,10 @@ impl FromStr for StaticMode {
                     // An unknown scope is preserved as `Other` rather than
                     // widened to the strongest (`AllPlayers`) rule.
                     if let Ok(who) = ProhibitionScope::from_str(inner) {
-                        return Ok(StaticMode::CantBeTargeted { who });
+                        return Ok(StaticMode::CantBeTargeted {
+                            who,
+                            by: SpellOrAbilityScope::default(),
+                        });
                     }
                     return Ok(StaticMode::Other(other.to_string()));
                 } else if let Some(inner) = other
@@ -5287,6 +5337,7 @@ where
             if s == "CantBeTargeted" {
                 return Ok(StaticMode::CantBeTargeted {
                     who: ProhibitionScope::AllPlayers,
+                    by: SpellOrAbilityScope::default(),
                 });
             }
             // Legacy definitions/saves persisted the two SBA-exemption modes as bare
@@ -5688,6 +5739,7 @@ mod tests {
             def.mode,
             StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
+                by: SpellOrAbilityScope::default(),
             }
         );
         assert_eq!(def.affected, Some(TargetFilter::SelfRef));
@@ -6137,14 +6189,18 @@ mod tests {
             ProhibitionScope::Controller,
             ProhibitionScope::EnchantedCreatureController,
         ] {
-            let mode = StaticMode::CantBeTargeted { who };
+            let mode = StaticMode::CantBeTargeted {
+                who,
+                by: SpellOrAbilityScope::default(),
+            };
             assert_eq!(StaticMode::from_str(&mode.to_string()).unwrap(), mode);
         }
         // Bare form stays the explicit AllPlayers rule.
         assert_eq!(
             StaticMode::from_str("CantBeTargeted").unwrap(),
             StaticMode::CantBeTargeted {
-                who: ProhibitionScope::AllPlayers
+                who: ProhibitionScope::AllPlayers,
+                by: SpellOrAbilityScope::default(),
             }
         );
         // An unknown scope must not be widened to AllPlayers.
@@ -6160,9 +6216,11 @@ mod tests {
             StaticMode::Continuous,
             StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
+                by: SpellOrAbilityScope::default(),
             },
             StaticMode::CantBeTargeted {
                 who: ProhibitionScope::Opponents,
+                by: SpellOrAbilityScope::default(),
             },
             StaticMode::CantBeBlocked,
             StaticMode::Flying,

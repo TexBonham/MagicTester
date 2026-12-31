@@ -284,6 +284,7 @@ mod call_to_the_kindred;
 mod canker_abomination_enters_with_counters;
 mod cannibalize_the_other;
 mod cant_be_countered_this_turn;
+mod cant_be_the_target_of_some_spells;
 mod cant_block_source_restriction;
 mod cant_cast_quality_from_zones;
 mod cant_draw_blocks_draw_replacement;

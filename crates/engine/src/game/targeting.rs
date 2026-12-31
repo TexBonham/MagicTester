@@ -18,6 +18,7 @@ use crate::types::identifiers::{
 use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::resolution::CapturedDeclarationPayload;
+use crate::types::statics::TargetingMeans;
 use crate::types::zones::Zone;
 use std::collections::HashSet;
 
@@ -788,12 +789,7 @@ fn find_legal_targets_with_context(
                                 Some(o) => o,
                                 None => continue,
                             };
-                            if can_target_off_battlefield(
-                                obj,
-                                source_controller,
-                                &source.cant_be_targeted,
-                                state,
-                            ) {
+                            if can_target_off_battlefield(obj, &source, state) {
                                 targets.push(TargetRef::Object(obj_id));
                             }
                         }
@@ -805,15 +801,7 @@ fn find_legal_targets_with_context(
     } else {
         // No explicit zone: default behavior (battlefield + stack for Card type)
         if filter_targets_stack_spells(filter) {
-            add_stack_spells(
-                state,
-                filter,
-                source_id,
-                source_controller,
-                &source.cant_be_targeted,
-                target_ctx,
-                &mut targets,
-            );
+            add_stack_spells(state, filter, source_id, &source, target_ctx, &mut targets);
         }
 
         for &obj_id in &state.battlefield {
@@ -5254,7 +5242,7 @@ fn add_zone_targets(
                 Some(o) => o,
                 None => continue,
             };
-            if can_target_off_battlefield(obj, source.controller, &source.cant_be_targeted, state) {
+            if can_target_off_battlefield(obj, source, state) {
                 targets.push(TargetRef::Object(obj_id));
             }
         }
@@ -5265,8 +5253,7 @@ fn add_stack_spells(
     state: &GameState,
     filter: &TargetFilter,
     source_id: ObjectId,
-    source_controller: PlayerId,
-    grants: &[CantBeTargetedGrant<'_>],
+    source: &BattlefieldTargetingSource<'_>,
     target_ctx: &super::filter::FilterContext,
     targets: &mut Vec<TargetRef>,
 ) {
@@ -5279,7 +5266,7 @@ fn add_stack_spells(
             Some(o) => o,
             None => continue,
         };
-        if can_target_off_battlefield(obj, source_controller, grants, state) {
+        if can_target_off_battlefield(obj, source, state) {
             targets.push(TargetRef::Object(entry.id));
         }
     }
@@ -5369,12 +5356,16 @@ impl TargetingStackObjects {
 /// graveyards can't be the targets of spells or abilities".
 fn can_target_off_battlefield(
     obj: &crate::game::game_object::GameObject,
-    source_controller: PlayerId,
-    grants: &[CantBeTargetedGrant<'_>],
+    source: &BattlefieldTargetingSource<'_>,
     state: &GameState,
 ) -> bool {
-    !own_cant_be_targeted_prohibits_within(obj, source_controller, grants, state)
-        && !functioning_static_cant_be_targeted_prohibits(obj, source_controller, state)
+    !own_cant_be_targeted_prohibits_within(
+        obj,
+        source.controller,
+        &source.cant_be_targeted,
+        state,
+        &|by| source.protection.is_named_by(by),
+    ) && !functioning_static_cant_be_targeted_prohibits(obj, source, state)
 }
 
 /// CR 702.18a + CR 702.11b + CR 109.5 + CR 113.6b: whether a
@@ -5390,7 +5381,8 @@ fn can_target_off_battlefield(
 /// printed ability of `obj`, or the granting source's controller for one
 /// grafted onto it (`StaticDefinition::source_controller`). The one read of `obj`'s own targeting
 /// prohibition for both the permanent check ([`can_target_from`])
-/// and the off-battlefield check ([`can_target_off_battlefield`]).
+/// and the off-battlefield check ([`can_target_off_battlefield`]). The spell or ability isn't
+/// known here, so a prohibition that names only some of them ("of blue spells") doesn't count.
 pub fn own_cant_be_targeted_prohibits(
     obj: &crate::game::game_object::GameObject,
     source_controller: PlayerId,
@@ -5401,23 +5393,30 @@ pub fn own_cant_be_targeted_prohibits(
         source_controller,
         &cant_be_targeted_grants(state),
         state,
+        &crate::types::statics::SpellOrAbilityScope::is_everything,
     )
 }
 
-/// [`own_cant_be_targeted_prohibits`] over the transient grants its enumeration collected.
+/// [`own_cant_be_targeted_prohibits`] over the transient grants its enumeration collected;
+/// `aims` answers whether a prohibition names the spell or ability that chooses the target.
 fn own_cant_be_targeted_prohibits_within(
     obj: &crate::game::game_object::GameObject,
     source_controller: PlayerId,
     grants: &[CantBeTargetedGrant<'_>],
     state: &GameState,
+    aims: &impl Fn(&crate::types::statics::SpellOrAbilityScope) -> bool,
 ) -> bool {
     // CR 611.2c + CR 613.11: a resolution-created prohibition is read straight off
     // its transient effect, never from `obj`'s abilities.
-    transient_cant_be_targeted_prohibits(state, grants, obj, source_controller)
+    transient_cant_be_targeted_prohibits(state, grants, obj, source_controller, aims)
         || super::functioning_abilities::active_static_definitions(state, obj).any(|def| {
-            let crate::types::statics::StaticMode::CantBeTargeted { ref who } = def.mode else {
+            let crate::types::statics::StaticMode::CantBeTargeted { ref who, ref by } = def.mode
+            else {
                 return false;
             };
+            if !aims(by) {
+                return false;
+            }
             let applies = match def.affected {
                 None | Some(TargetFilter::SelfRef) => true,
                 Some(ref filter) => {
@@ -5592,14 +5591,6 @@ fn add_players(
     }
 }
 
-/// CR 115.1: what does the targeting. "Hexproof from activated and triggered
-/// abilities" and "protection from spells" tell the two apart.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TargetingMeans {
-    Spell,
-    Ability,
-}
-
 #[derive(Clone, Copy)]
 struct TargetingProtectionSource<'a> {
     means: TargetingMeans,
@@ -5610,6 +5601,18 @@ struct TargetingProtectionSource<'a> {
 }
 
 impl<'a> TargetingProtectionSource<'a> {
+    /// CR 115.1 + CR 101.2: whether a prohibition on "blue or black spells", "abilities from
+    /// artifact sources" names this spell or ability.
+    fn is_named_by(&self, by: &crate::types::statics::SpellOrAbilityScope) -> bool {
+        by.means.is_none_or(|means| means == self.means)
+            && by.source.as_ref().is_none_or(|quality| {
+                crate::game::keywords::source_ref_matches_typed_quality(
+                    quality,
+                    self.characteristics,
+                )
+            })
+    }
+
     fn from_context(
         state: &'a GameState,
         controller: PlayerId,
@@ -5720,6 +5723,18 @@ impl<'a> TargetingProtectionSource<'a> {
             name,
         }
     }
+}
+
+/// CR 101.2 + CR 608.2h: whether the resolving `ability`, as the spell or ability that it is, is
+/// one of those that the prohibition names ("can't be countered by blue or black spells").
+pub(crate) fn resolving_ability_is_named_by(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    by: &crate::types::statics::SpellOrAbilityScope,
+) -> bool {
+    let context = super::filter::FilterContext::from_ability(ability);
+    TargetingProtectionSource::from_context(state, ability.controller, ability.source_id, &context)
+        .is_named_by(by)
 }
 
 struct BattlefieldTargetingSource<'a> {
@@ -5836,7 +5851,7 @@ fn can_target(
 /// explicitly names `obj`'s current zone ("cards in graveyards").
 fn functioning_static_cant_be_targeted_prohibits(
     obj: &crate::game::game_object::GameObject,
-    source_controller: PlayerId,
+    source: &BattlefieldTargetingSource<'_>,
     state: &GameState,
 ) -> bool {
     if !super::functioning_abilities::static_kind_present(
@@ -5846,12 +5861,15 @@ fn functioning_static_cant_be_targeted_prohibits(
         return false;
     }
     super::functioning_abilities::game_functioning_statics(state).any(|(source_obj, def)| {
-        let crate::types::statics::StaticMode::CantBeTargeted { ref who } = def.mode else {
+        let crate::types::statics::StaticMode::CantBeTargeted { ref who, ref by } = def.mode else {
             return false;
         };
         let Some(ref filter) = def.affected else {
             return false;
         };
+        if !source.protection.is_named_by(by) {
+            return false;
+        }
         // CR 109.2 + CR 109.2a: off the battlefield, `obj` can match only a
         // conjunctive clause of the filter that positively names its zone; a bare
         // clause means battlefield permanents, whatever its siblings say. A static
@@ -5885,7 +5903,7 @@ fn functioning_static_cant_be_targeted_prohibits(
             )
             && super::static_abilities::prohibition_scope_matches_player_anchored(
                 who,
-                source_controller,
+                source.controller,
                 source_obj,
                 def.source_controller.unwrap_or(source_obj.controller),
                 state,
@@ -5971,12 +5989,13 @@ fn can_target_from(
         source_controller,
         &source.cant_be_targeted,
         state,
+        &|by| source.protection.is_named_by(by),
     ) {
         return false;
     }
 
     // 2. Statics of other battlefield objects (e.g. Shielding Plax on an enchanted creature).
-    if functioning_static_cant_be_targeted_prohibits(obj, source_controller, state) {
+    if functioning_static_cant_be_targeted_prohibits(obj, source, state) {
         return false;
     }
     // CR 702.21a: Ward is a triggered ability, not a targeting restriction.
@@ -7924,11 +7943,19 @@ mod tests {
             obj.static_definitions = vec![StaticDefinition::new(StaticMode::CantBeTargeted {
                 who: ProhibitionScope::AllPlayers,
             })
+                by: Default::default(),
             .affected(affected)]
             .into();
         };
         let prohibits = |state: &GameState, id: ObjectId| {
-            functioning_static_cant_be_targeted_prohibits(&state.objects[&id], PlayerId(0), state)
+            let context = crate::game::filter::FilterContext::from_source_with_controller(
+                ObjectId(0),
+                PlayerId(0),
+            );
+            let protection =
+                TargetingProtectionSource::from_context(state, PlayerId(0), ObjectId(0), &context);
+            let source = BattlefieldTargetingSource::new(state, PlayerId(0), protection);
+            functioning_static_cant_be_targeted_prohibits(&state.objects[&id], &source, state)
         };
 
         // "land cards in graveyards or creatures" (bare arm listed first).
@@ -8004,6 +8031,7 @@ mod tests {
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::AllPlayers,
                 },
+                    by: Default::default(),
             )
             .affected(crate::types::ability::TargetFilter::SelfRef),
         );
@@ -8042,6 +8070,7 @@ mod tests {
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::Opponents,
                 },
+                    by: Default::default(),
             )
             .affected(crate::types::ability::TargetFilter::Typed(
                 crate::types::ability::TypedFilter::creature()
@@ -8112,6 +8141,7 @@ mod tests {
                 crate::types::statics::StaticMode::CantBeTargeted {
                     who: crate::types::statics::ProhibitionScope::Opponents,
                 },
+                    by: Default::default(),
             )
             .affected(crate::types::ability::TargetFilter::Typed(
                 crate::types::ability::TypedFilter::creature()
@@ -9261,6 +9291,7 @@ mod tests {
                         crate::types::statics::StaticMode::CantBeTargeted {
                             who: crate::types::statics::ProhibitionScope::AllPlayers,
                         },
+                            by: Default::default(),
                     )
                     .affected(TargetFilter::SelfRef)
                     .active_zones(active_zones.clone()),

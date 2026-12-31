@@ -10036,7 +10036,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::MaxBlockersEachCombat { .. }
         | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeCast { .. }
+        // `by` reads the targeting (countering) source alone, no other object.
         | StaticMode::CantSearchLibrary { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::RestrictLibrarySearchToTop { .. }
         | StaticMode::ControlPlayersDuringOwnLibrarySearch { .. }
         | StaticMode::CantCauseSacrificeOrExile { .. }

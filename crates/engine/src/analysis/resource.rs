@@ -4114,6 +4114,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CountersCantBeRemoved { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -9097,6 +9098,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         // a board read — so its cost surface is read-free.
         | StaticMode::CountersCantBeRemoved { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }

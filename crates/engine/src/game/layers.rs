@@ -14250,6 +14250,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
@@ -39451,6 +39452,7 @@ mod tests {
                 who: crate::types::statics::ProhibitionScope::AllPlayers,
             })]
             .into();
+                by: Default::default(),
         // Phased-out permanent carrying a Shroud static — CR 702.26b excludes it from
         // game_functioning_statics, so its kind must NOT appear in presence.
         let phased = make_creature(&mut state, "Phased Shroud Source", 1, 1, PlayerId(0));
