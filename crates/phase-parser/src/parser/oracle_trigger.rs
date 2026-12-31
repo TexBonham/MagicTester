@@ -5058,6 +5058,12 @@ fn rebind_immediate_parent_target_to_event_target(ability: &mut AbilityDefinitio
 }
 
 fn rebind_parent_target_to_event_target_in_effect(effect: &mut Effect) {
+    // CR 701.6a: only a spell or ability is countered. "Counter that spell or ability"
+    // names the one that targeted, never the object that became the target (Frost Titan,
+    // Reality Smasher, Shimmering Glasskite).
+    if matches!(effect, Effect::Counter { .. }) {
+        return;
+    }
     crate::parser::oracle_effect::each_target_filter_mut(effect, &mut |filter| {
         rebind_parent_target_to_event_target_in_filter(filter);
     });
