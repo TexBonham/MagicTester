@@ -3798,8 +3798,12 @@ pub(crate) fn capture_combat_status(
     state: &GameState,
     object_id: ObjectId,
 ) -> ZoneChangeCombatStatus {
+    let goaded = !super::combat::goading_players_for_creature(state, object_id).is_empty();
     let Some(combat) = &state.combat else {
-        return ZoneChangeCombatStatus::default();
+        return ZoneChangeCombatStatus {
+            goaded,
+            ..ZoneChangeCombatStatus::default()
+        };
     };
     let attacker = combat
         .attackers
@@ -3821,6 +3825,7 @@ pub(crate) fn capture_combat_status(
         // including its explicit absence, independently of the original defender.
         attack_target: active_target.map(|(target, _)| target),
         attack_target_identity: active_target.and_then(|(_, pin)| pin),
+        goaded,
     }
 }
 
