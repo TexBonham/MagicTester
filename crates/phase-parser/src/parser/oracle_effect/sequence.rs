@@ -7939,8 +7939,18 @@ pub(super) fn apply_clause_continuation(
                         ));
                     }
                     PutCount::AnyNumber | PutCount::Up(_) | PutCount::Exactly(_) => {
-                        let is_any_number = matches!(quantity, PutCount::AnyNumber);
                         let is_up_to = matches!(quantity, PutCount::AnyNumber | PutCount::Up(_));
+                        // CR 608.2d: how many of the milled cards are chosen as the
+                        // instruction is followed. A single card needs no bounds.
+                        let bounds = match quantity {
+                            PutCount::All | PutCount::AnyNumber => {
+                                Some(MultiTargetSpec::unlimited(0))
+                            }
+                            PutCount::Up(QuantityExpr::Fixed { value: 1 })
+                            | PutCount::Exactly(QuantityExpr::Fixed { value: 1 }) => None,
+                            PutCount::Up(max) => Some(MultiTargetSpec::up_to(max)),
+                            PutCount::Exactly(count) => Some(MultiTargetSpec::exact(count)),
+                        };
                         let mut def = AbilityDefinition::new(
                             kind,
                             Effect::ChangeZone {
@@ -7977,9 +7987,9 @@ pub(super) fn apply_clause_continuation(
                                 enters_modified_if: None,
                             },
                         );
-                        if is_any_number {
+                        if let Some(bounds) = bounds {
                             def = def
-                                .multi_target(MultiTargetSpec::unlimited(0))
+                                .multi_target(bounds)
                                 .target_choice_timing(TargetChoiceTiming::Resolution);
                         }
                         defs.push(def);

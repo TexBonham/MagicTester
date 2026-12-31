@@ -562,6 +562,7 @@ mod until_self_cast_land_grant;
 mod until_source_leaves_cr610_3a;
 mod until_source_leaves_cr610_3b;
 mod up_to_one_later_target_spells;
+mod up_to_two_milled_cards;
 mod urborg_scavengers_source_exiled_keyword_grant;
 mod urge_to_feed_regression;
 mod urianger_augurelt;
