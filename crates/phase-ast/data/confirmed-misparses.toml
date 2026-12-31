@@ -389,7 +389,6 @@ face = [
   { key = "dream cache", class = "missing_effect", clauses = ["then put two cards from your hand both on top of your library or both on the bottom of your library."] },
   { key = "dream coat", class = "wrong_count", clauses = ["{0}: Enchanted creature becomes the color or colors of your choice."] },
   { key = "dream-thief's bandana", class = "missing_effect", clauses = ["Whenever equipped creature deals combat damage to a player, look at the top card of their library"] },
-  { key = "dredging claw", class = "dropped_qualifier", clauses = ["Whenever a creature enters from your graveyard, you may attach this Equipment to it."] },
   { key = "dromar, the banisher", class = "dropped_qualifier", clauses = ["then return all creatures of that color to their owners' hands."] },
   { key = "drop of honey", class = "wrong_object", clauses = ["At the beginning of your upkeep, destroy the creature with the least power.", "If two or more creatures are tied for least power, you choose one of them."] },
   { key = "drop tower", class = "wrong_duration", clauses = ["Visit — Target creature gains flying until end of turn, or until any player rolls a 1, whichever comes first."] },
