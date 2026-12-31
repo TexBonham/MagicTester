@@ -10347,7 +10347,27 @@ pub(super) fn parse_utility_imperative_ast(
                 AttachSelection::AtResolution { count: cardinality }
             };
             let (attachment, _attachment_rem) = parse_attachment_anaphor(&attachment_text, ctx);
-            let (target, _target_rem) = parse_attach_recipient(&target_text, ctx);
+            let (mut target, _target_rem) = parse_attach_recipient(&target_text, ctx);
+            // CR 608.2c: "attach target Aura attached to a creature to another creature"
+            // (Autumn-Tail, Kitsune Sage) names a creature other than the one the Aura is on. The
+            // source may well be the new host, so the source exclusion "another" reads as
+            // elsewhere doesn't stand here.
+            let on_described_host =
+                crate::types::ability::filter_contains_filter_prop(&attachment, &|prop| {
+                    matches!(
+                        prop,
+                        FilterProp::AttachedTo {
+                            to: AttachmentReferent::Host { .. }
+                        }
+                    )
+                });
+            if on_described_host {
+                if let TargetFilter::Typed(recipient) = &mut target {
+                    recipient
+                        .properties
+                        .retain(|prop| !matches!(prop, FilterProp::Another));
+                }
+            }
             // CR 400.7j + CR 701.3a: after a battlefield move, "attach ~ to it" makes the moved card the host; `OriginalSource` keeps the source as the attachment through the forward_result rebind.
             let attachment = match (attachment, &target) {
                 (TargetFilter::SelfRef, TargetFilter::ParentTarget)
@@ -10492,7 +10512,8 @@ fn parse_explicit_targeted_attach(
 {
     let (input, _) = tag("attach ").parse(input)?;
     let (input, (multi_target, cardinality)) = parse_attach_target_quantifier(input)?;
-    let (input, attachment) = take_until(" to ").parse(input)?;
+    let (input, attachment) =
+        alt((parse_attachment_on_described_host, take_until(" to "))).parse(input)?;
     let (input, _) = tag(" to ").parse(input)?;
     let (input, target) = rest.parse(input)?;
     Ok((
@@ -10504,6 +10525,22 @@ fn parse_explicit_targeted_attach(
             cardinality,
         ),
     ))
+}
+
+/// CR 303.4b + CR 701.3a: an attachment operand that names what it is on ("target Aura or
+/// Equipment attached to a creature you control", Halvar, God of Battle), up to the " to " that
+/// leads to the new host. The " to " of "attached to" belongs to the operand.
+fn parse_attachment_on_described_host(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
+    recognize((
+        verify(take_until(" attached to "), |noun: &str| {
+            take_until::<_, _, OracleError<'_>>(" to ")
+                .parse(noun)
+                .is_err()
+        }),
+        tag(" attached to "),
+        take_until(" to "),
+    ))
+    .parse(input)
 }
 
 /// CR 115.1d + CR 115.10a: Parse the optional cardinality prefix of an attach

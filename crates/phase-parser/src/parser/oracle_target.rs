@@ -1001,22 +1001,46 @@ fn parse_target_not_named_suffix(filter: TargetFilter, rest: &str) -> (TargetFil
 /// Seedling Charm) describes the target by the object it is on, so the host is
 /// part of the target's own filter. "Attached to it" and "attached to that
 /// creature" name one particular object and stay in the remainder for the
-/// effect layer.
+/// effect layer. "Aura or Equipment attached to a creature you control" (Halvar, God of Battle)
+/// says it of both kinds.
 fn parse_target_attachment_host_suffix<'a>(
     mut filter: TargetFilter,
     rest: &'a str,
     ctx: &ParseContext,
 ) -> (TargetFilter, &'a str) {
-    let lower = rest.to_lowercase();
-    if let TargetFilter::Typed(typed) = &mut filter {
-        if let Some((prop, after)) = nom_on_lower(rest, &lower, |input| {
-            preceded(space1, |i| parse_descriptive_attachment_tail(i, ctx)).parse(input)
-        }) {
-            typed.properties.push(prop);
-            return (filter, after);
+    let attached = match &mut filter {
+        TargetFilter::Typed(typed) => vec![typed],
+        TargetFilter::Or { filters } => {
+            let kinds: Option<Vec<&mut TypedFilter>> = filters
+                .iter_mut()
+                .map(|leg| match leg {
+                    TargetFilter::Typed(typed) if is_attachment_kind(typed) => Some(typed),
+                    _ => None,
+                })
+                .collect();
+            kinds.unwrap_or_default()
         }
+        _ => Vec::new(),
+    };
+    if attached.is_empty() {
+        return (filter, rest);
     }
-    (filter, rest)
+    let lower = rest.to_lowercase();
+    let Some((prop, after)) = nom_on_lower(rest, &lower, |input| {
+        preceded(space1, |i| parse_descriptive_attachment_tail(i, ctx)).parse(input)
+    }) else {
+        return (filter, rest);
+    };
+    for typed in attached {
+        typed.properties.push(prop.clone());
+    }
+    (filter, after)
+}
+
+fn is_attachment_kind(typed: &TypedFilter) -> bool {
+    typed.type_filters.iter().any(
+        |kind| matches!(kind, TypeFilter::Subtype(name) if name == "Aura" || name == "Equipment"),
+    )
 }
 
 /// CR 115.2 + CR 205.4c: Keep the declared graveyard scope and exclude the
