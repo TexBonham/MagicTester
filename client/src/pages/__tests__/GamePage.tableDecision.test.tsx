@@ -283,7 +283,8 @@ describe("a prompt in the box", () => {
 const ZONE_QUESTION = asks({
   type: "ChooseOneOfBranch",
   data: {
-    player: 0, controller: 0, source_id: 10, branches: [{}, {}, {}],
+    player: 0, controller: 0, source_id: 10,
+    branches: [["Library", "Graveyard"], ["Library"], ["Graveyard"]].map((source_zones) => ({ kind: "Spell", effect: { type: "SearchLibrary", source_zones } })),
     branch_descriptions: ["Search library and graveyard", "Search library", "Search graveyard"],
   },
 });
@@ -293,7 +294,7 @@ describe("the question which zones to search", () => {
   const search = (data: object) => asks({ type: "SearchChoice", data: { player: 0, cards: [70], count: 1, other_zones: ["Graveyard"], ...data } });
   // Taking nothing is an answer now, so a press too many would end the search.
   const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
-  const openLibrary = () => button("Search library and graveyard");
+  const openLibrary = () => button("Search Library and Graveyard");
 
   it("takes one click, and the next click of a double click answers nothing", () => {
     open(ZONE_QUESTION);
@@ -301,7 +302,7 @@ describe("the question which zones to search", () => {
     expect(sent()).toEqual([BOTH_ZONES]);
 
     next(OPENED);
-    expect(within(box()).queryByRole("button", { name: /Search library and/ })).toBeNull();
+    expect(within(box()).queryByRole("button", { name: /Search Library and/ })).toBeNull();
     click(button("Take nothing"), 2);
     expect(sent()).toEqual([BOTH_ZONES]);
     click(button("Take nothing"), 1);
@@ -345,7 +346,7 @@ describe.each(["table", "classic"] as const)("a press that began before the sear
   const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
   const MAY = asks({ type: "OptionalEffectChoice", data: { player: 0, source_id: 10, description: "You may search your library and/or graveyard." } });
   const YES = { type: "DecideOptionalEffect", data: { accept: true } };
-  const openLibrary = () => screen.getByRole("button", { name: "Search library and graveyard" });
+  const openLibrary = () => screen.getByRole("button", { name: "Search Library and Graveyard" });
   beforeEach(() => act(() => usePreferencesStore.getState().setSoloView(view)));
 
   it("does not open the library with the second click on a yes", () => {

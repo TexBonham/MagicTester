@@ -2,8 +2,8 @@
 //!
 //! A payment without a payment window is made automatically: one inside a resolving effect
 //! ("you may pay {5}{R}{R}", "unless you pay {2}"), a tax on attacking, a special action
-//! (foretelling). It takes the last life if nothing else pays. So the player is told before
-//! the answer, and a bot doesn't give it.
+//! (foretelling, "suspend X"). It takes the last life if nothing else pays. So the player is
+//! told before the answer, and a bot doesn't give it.
 //!
 //! The payment itself is asked, with the last life held back and then as it is
 //! ([`only_with_the_last_life`]). Its cost is only read for a first question that tries nothing
@@ -15,12 +15,13 @@
 //! hand ([`casting::cast_takes_the_last_life`]).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::types::ability::{AbilityCost, Effect, ReplacementMode, ResolvedAbility};
 use crate::types::actions::{GameAction, UnlessCostBranch};
 use crate::types::game_state::{
-    AutoMayChoice, GameState, PayableResource, PhyrexianShard, ResolutionPaymentOrigin,
-    ShardChoice, WaitingFor,
+    AutoMayChoice, GameState, PayableResource, PendingCast, PhyrexianShard,
+    ResolutionPaymentOrigin, ShardChoice, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::{ManaCost, SpecialAction};
@@ -46,8 +47,24 @@ pub fn answers_for_the_last_life(state: &GameState) -> Vec<GameAction> {
     let Some(player) = state.waiting_for.acting_player() else {
         return Vec::new();
     };
-    if let WaitingFor::PayAmountChoice { min, max, .. } = state.waiting_for {
-        return amounts_for_the_last_life(state, player, min, max);
+    match &state.waiting_for {
+        WaitingFor::PayAmountChoice { min, max, .. } => {
+            let answer = |amount| GameAction::SubmitPayAmount { amount };
+            return amounts_for_the_last_life(state, player, *min, *max, answer);
+        }
+        WaitingFor::ChooseXValue {
+            min,
+            max,
+            pending_cast,
+            ..
+        } => {
+            if !x_is_paid_without_a_window(pending_cast, player) {
+                return Vec::new();
+            }
+            let answer = |value| GameAction::ChooseX { value };
+            return amounts_for_the_last_life(state, player, *min, *max, answer);
+        }
+        _ => {}
     }
     paid_answers(state, player)
         .into_iter()
@@ -75,15 +92,24 @@ pub(super) fn offer_takes_the_last_life(state: &GameState, ability: &ResolvedAbi
     })
 }
 
-/// CR 107.1c + CR 107.3f: the amounts from `min` to `max` that take the last life. A larger
-/// amount never costs less, so they stand together at the end, and halving finds the first.
+/// CR 116.2f: whether the mana for `pending`, whose X is asked for, is paid without a payment
+/// window. "Suspend X" is a special action, whose automatic payment takes the last life too;
+/// that of a spell or an ability leaves it to the player.
+fn x_is_paid_without_a_window(pending: &PendingCast, player: PlayerId) -> bool {
+    casting::pending_suspend(pending, player).is_some()
+        && !casting::payment_mode_pays_mana_manually(pending.payment_mode)
+}
+
+/// CR 107.1c + CR 107.3f: the amounts from `min` to `max`, each given by `answer`, that take the
+/// last life. A larger amount never costs less, so they stand together at the end, and halving
+/// finds the first.
 fn amounts_for_the_last_life(
     state: &GameState,
     player: PlayerId,
     min: u32,
     max: u32,
+    answer: impl Fn(u32) -> GameAction,
 ) -> Vec<GameAction> {
-    let answer = |amount| GameAction::SubmitPayAmount { amount };
     let own = life_in_answer(state, player, &answer(max));
     if !life_is_short_for(state, player, own) {
         return Vec::new();
@@ -108,7 +134,7 @@ fn amounts_for_the_last_life(
     if first > max {
         return Vec::new();
     }
-    (first..end_of_the_payable(first)).map(answer).collect()
+    (first..end_of_the_payable(first)).map(&answer).collect()
 }
 
 /// The answers to the standing question that may cost life, payable or not.
@@ -329,6 +355,9 @@ fn life_in_answer(state: &GameState, player: PlayerId, answer: &GameAction) -> O
                 | PayableResource::Speed => Some(0),
             }
         }
+        (WaitingFor::ChooseXValue { pending_cast, .. }, GameAction::ChooseX { value }) => mana(
+            &casting::announced_mana_for_x(state, player, pending_cast, *value),
+        ),
         (WaitingFor::PhyrexianPayment { .. }, GameAction::SubmitPhyrexianChoices { choices }) => {
             Some(life_of_pips(paid_with_life(choices)))
         }
@@ -459,6 +488,16 @@ fn can_be_paid(state: &GameState, player: PlayerId, answer: &GameAction) -> bool
             },
             GameAction::SubmitPayAmount { amount },
         ) => amount_can_be_paid(state, player, *source_id, resource, *amount),
+        (WaitingFor::ChooseXValue { pending_cast, .. }, GameAction::ChooseX { value }) => {
+            x_is_paid_without_a_window(pending_cast, player)
+                && casting::announced_x_mana_is_payable(
+                    state,
+                    player,
+                    pending_cast,
+                    *value,
+                    &HashSet::new(),
+                )
+        }
         // CR 118.13a: a pip that is only announced isn't paid yet. The payment asks again.
         (
             WaitingFor::PhyrexianPayment {

@@ -20,7 +20,6 @@ export interface StackPile {
   choiceObjectId?: ObjectId;
   /** All members of a group. */
   groupedObjectIds?: ObjectId[];
-  groupCount: number;
 }
 
 function ownerArtKey(details: StackEntryDisplay | undefined): string {
@@ -44,11 +43,9 @@ export function shouldSplitStackGroup(
 }
 
 /**
- * The stack as it is drawn, in the engine's order (the last resolves next), and for every entry the
- * one that is drawn for it.
+ * The stack as it is drawn, in the engine's order (the last resolves next).
  *
- * Engine groups remain authoritative. One display-only split decision governs
- * both the drawn entries and the DOM representatives used by target arcs.
+ * Engine groups remain authoritative; only `shouldSplitStackGroup` draws the members of one apart.
  */
 export function stackPiles(
   stack: readonly StackEntry[],
@@ -56,36 +53,28 @@ export function stackPiles(
   detailsByEntry: Readonly<Record<string, StackEntryDisplay>>,
   choiceObjectIds: ReadonlySet<ObjectId>,
   showOwnerPrintings: boolean,
-): { piles: StackPile[]; representatives: Map<ObjectId, ObjectId> } {
-  const representatives = new Map(stack.map(({ id }) => [id, id] as const));
-  if (!groups.some((g) => g.count > 1)) {
-    return { piles: stack.map((entry) => ({ entry, groupCount: 1 })), representatives };
-  }
+): StackPile[] {
+  if (!groups.some((g) => g.count > 1)) return stack.map((entry) => ({ entry }));
   const entryById = new Map(stack.map((e) => [e.id, e] as const));
   const piles: StackPile[] = [];
   for (const group of groups) {
     const legalMemberIds = group.member_ids.filter((id) => choiceObjectIds.has(id));
-    const split = shouldSplitStackGroup(group, legalMemberIds, detailsByEntry, showOwnerPrintings);
-    for (const memberId of group.member_ids) {
-      representatives.set(memberId, split ? memberId : group.representative);
-    }
     const representative = entryById.get(group.representative);
     if (!representative) continue;
-    if (split) {
+    if (shouldSplitStackGroup(group, legalMemberIds, detailsByEntry, showOwnerPrintings)) {
       for (const memberId of group.member_ids) {
         const entry = entryById.get(memberId);
-        if (entry) piles.push({ entry, groupCount: 1 });
+        if (entry) piles.push({ entry });
       }
     } else {
       piles.push({
         entry: representative,
         choiceObjectId: legalMemberIds[0],
         groupedObjectIds: group.member_ids,
-        groupCount: group.count,
       });
     }
   }
-  return { piles, representatives };
+  return piles;
 }
 
 /** The name a triggered ability carries for its source, which may have left the game by now. */

@@ -149,49 +149,6 @@ describe("useActionDecision: attack", () => {
     expect(useUiStore.getState().combatMode).toBe("attackers");
   });
 
-  it("declares the attackers at the only target there is", () => {
-    game(attackPrompt());
-    const result = mount();
-    act(() => as(result, "attack").all.press());
-    act(() => as(result, "attack").confirm());
-
-    expect(as(result, "attack").picker).toBeNull();
-    expect(sent()).toEqual([{ type: "DeclareAttackers", data: { attacks: [[100, ONE], [101, ONE]] } }]);
-  });
-
-  it("asks for the targets where there is more than one, and declares the answer", () => {
-    game(attackPrompt([ONE, TWO]));
-    const result = mount();
-    act(() => as(result, "attack").all.press());
-    act(() => as(result, "attack").confirm());
-
-    expect(sent()).toEqual([]);
-    expect(as(result, "attack").picker).toMatchObject({
-      requests: 1, validTargets: [ONE, TWO], validTargetsByAttacker: { "100": [ONE, TWO], "101": [ONE, TWO] },
-    });
-    // Asked again (its dialog can be moved aside), then taken back.
-    act(() => as(result, "attack").confirm());
-    expect(as(result, "attack").picker?.requests).toBe(2);
-    act(() => as(result, "attack").picker?.cancel());
-    expect(as(result, "attack").picker).toBeNull();
-
-    act(() => as(result, "attack").confirm());
-    act(() => as(result, "attack").picker?.confirm([[100, TWO], [101, ONE]]));
-    expect(as(result, "attack").picker).toBeNull();
-    expect(sent()).toEqual([{ type: "DeclareAttackers", data: { attacks: [[100, TWO], [101, ONE]] } }]);
-  });
-
-  it("closes the question about targets with the last attacker", () => {
-    game(attackPrompt([ONE, TWO]));
-    const result = mount();
-    act(() => as(result, "attack").all.press());
-    act(() => as(result, "attack").confirm());
-    act(() => useUiStore.setState({ selectedAttackers: [] }));
-    expect(as(result, "attack").picker).toBeNull();
-    act(() => as(result, "attack").all.press());
-    expect(as(result, "attack").picker).toBeNull();
-  });
-
   it("drops a creature that the engine no longer lists, and keeps the others with their target", () => {
     game(attackPrompt([ONE, TWO]));
     const result = mount();
@@ -213,7 +170,6 @@ describe("useActionDecision: attack", () => {
     act(() => as(result, "attack").all.press());
     act(() => as(result, "attack").confirm(new Map([[101, ONE], [100, TWO], [999, ONE]])));
 
-    expect(as(result, "attack").picker).toBeNull();
     expect(sent()).toEqual([{ type: "DeclareAttackers", data: { attacks: [[100, TWO], [101, ONE]] } }]);
   });
 
@@ -225,7 +181,6 @@ describe("useActionDecision: attack", () => {
     act(() => as(result, "attack").confirm(new Map([[100, TWO]])));
 
     expect(sent()).toEqual([]);
-    expect(as(result, "attack").picker).toBeNull();
   });
 });
 

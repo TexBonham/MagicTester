@@ -1,8 +1,9 @@
 /** "Search your library and/or graveyard": the player says which of them to search, and one window shows the cards of all of them. */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WaitingFor, Zone } from "../../../adapter/types.ts";
+import i18n from "../../../i18n";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
@@ -25,11 +26,13 @@ const CARDS: Record<number, [string, Zone]> = {
 };
 const GRAVEYARD: Partial<Search> = { cards: [42], other_zones: ["Graveyard"] };
 const BOTH: Partial<Search> = { cards: [42, 44], other_zones: ["Graveyard"], library_owner: 0, allows_partial_find: true };
-/** The engine names the zones that can be searched, all of them first. */
+/** An option as the engine sends it: a whole ability, whose zones are left out for the library alone. */
+const option = (source_zones?: Zone[]) => ({ kind: "Spell", effect: { type: "SearchLibrary", count: 1, ...(source_zones && { source_zones }) } });
+/** All zones that can be searched come first. The descriptions are the engine's, in English. */
 const ZONE_QUESTION: WaitingFor = {
   type: "ChooseOneOfBranch",
   data: {
-    player: 0, controller: 0, source_id: 1, branches: [{}, {}, {}],
+    player: 0, controller: 0, source_id: 1, branches: [option(["Library", "Graveyard"]), option(), option(["Graveyard"])],
     branch_descriptions: ["Search library and graveyard", "Search library", "Search graveyard"],
   },
 };
@@ -60,7 +63,7 @@ function open(asked: Parameters<typeof show>[0], surface: DialogSurface = "overl
 
 const title = () => screen.getByRole("dialog").getAttribute("aria-labelledby");
 const heading = () => document.getElementById(title()!)?.textContent;
-const searchBoth = () => screen.queryByRole("button", { name: "Search library and graveyard" });
+const searchBoth = () => screen.queryByRole("button", { name: "Search Library and Graveyard" });
 const card = (name: string) => screen.getByLabelText(new RegExp(name)).closest("button")!;
 
 let restoreWindow = () => {};
@@ -90,7 +93,7 @@ describe.each<DialogSurface>(["overlay", "box"])("the search window as %s", (sur
   it("asks first which zones to search, and goes on with both", () => {
     const { rerender } = open(ZONE_QUESTION, surface);
     expect(screen.getAllByRole("button", { name: /^Search/ }).map((button) => button.textContent))
-      .toEqual(["Search library and graveyard", "Search library", "Search graveyard"]);
+      .toEqual(["Search Library and Graveyard", "Search Library", "Search Graveyard"]);
     fireEvent.click(searchBoth()!);
     expect(dispatchMock.mock.calls).toEqual([[SEARCH_BOTH]]);
 
@@ -163,6 +166,21 @@ it("marks each card where graveyard and hand are searched together", () => {
   open({ cards: [42, 43], other_zones: ["Graveyard", "Hand"] });
   expect(card("Grizzly Bears")).toHaveTextContent("Graveyard");
   expect(card("Rune of Might")).toHaveTextContent("Hand");
+});
+
+it("asks in the player's language", async () => {
+  await i18n.changeLanguage("de");
+  open(ZONE_QUESTION);
+  expect(screen.getAllByRole("button", { name: /durchsuchen$/ }).map((button) => button.textContent))
+    .toEqual(["Bibliothek und Friedhof durchsuchen", "Bibliothek durchsuchen", "Friedhof durchsuchen"]);
+  await act(() => i18n.changeLanguage("en"));
+});
+
+it("shows the engine's own words for options that aren't zones", () => {
+  const options = { ...ZONE_QUESTION.data, branches: [{}, {}], branch_descriptions: ["create a Food token", "draw a card"] };
+  open({ type: "ChooseOneOfBranch", data: options } as typeof ZONE_QUESTION);
+  expect(screen.getByRole("button", { name: "Create a Food token" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Draw a card" })).toBeInTheDocument();
 });
 
 it("asks, and names the zones, on a short screen too", () => {

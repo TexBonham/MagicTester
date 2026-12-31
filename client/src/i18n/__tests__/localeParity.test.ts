@@ -219,6 +219,8 @@ const FOUR_FORM_STEMS: ReadonlyArray<{ ns: string; stem: string }> = [
   { ns: "game.json", stem: "optionalCost.cast.player.oneLife" },
   { ns: "game.json", stem: "optionalCost.cast.player.twoLife" },
   { ns: "game.json", stem: "lifeTotal.creaturesLeft" },
+  { ns: "game.json", stem: "cardChoice.dig.subtitleMatchUpTo" },
+  { ns: "game.json", stem: "boardChoice.prompt.putCounters" },
   { ns: "game.json", stem: "solo.cardCheck.unsupported" },
   { ns: "game.json", stem: "solo.cardCheck.unknown" },
   { ns: "draft.json", stem: "intro.quantity.packsOpened" },

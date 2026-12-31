@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { manaCostToShards } from "../../viewmodel/costLabel.ts";
+import { LastLifeWarning } from "../modal/LastLifeWarning.tsx";
 import { PromptActions, PromptStrip, PromptTitle } from "../modal/PromptStrip.tsx";
 import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { AmountInput, parseAmount } from "./AmountInput.tsx";
@@ -26,6 +28,8 @@ export function ChooseXValueUI() {
   const gameState = useGameStore((s) => s.gameState);
   const dispatch = useGameDispatch();
   const canAct = useCanActForWaitingState();
+  const lastLifeWarning = useLastLifeWarning();
+  const warningId = useId();
 
   const isChooseX = waitingFor?.type === "ChooseXValue";
   const min = isChooseX ? (waitingFor.data.min ?? 0) : 0;
@@ -88,6 +92,10 @@ export function ChooseXValueUI() {
   // this panel; opponents observe via the stack ghost entry, not an interactive panel.
   if (!isChooseX || !canAct || !hasValidBounds) return null;
 
+  const warning = amount === null
+    ? undefined
+    : lastLifeWarning({ type: "ChooseX", data: { value: amount } });
+
   return (
     // `pointer-events-auto` re-enables events on the panel: when DialogHost is click-through
     // (peeked convoke payment) or `pointer-events: none`, the strip must
@@ -125,8 +133,13 @@ export function ChooseXValueUI() {
         }}
       />
 
+      <div className="mb-3 text-center empty:hidden" aria-live="polite">
+        <LastLifeWarning id={warningId} text={warning} />
+      </div>
+
       <PromptActions>
         <button
+          aria-describedby={warning ? warningId : undefined}
           onClick={handleCommit}
           disabled={amount === null}
           className={gameButtonClass({

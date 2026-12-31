@@ -38,6 +38,7 @@ describe("isUndoable", () => {
     "SetMayTriggerAutoChoice",
     "SetReplacementAutoChoice",
     "SetTriggerOrderTemplate",
+    "SetLoopRecordingKey",
     "ReorderHand",
     "SayPhrase",
     "CancelCast",

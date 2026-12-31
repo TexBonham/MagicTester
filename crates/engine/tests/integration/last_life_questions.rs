@@ -17,7 +17,9 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
 use engine::types::actions::{GameAction, ResolutionOptionalPaymentChoice};
-use engine::types::game_state::{AutoMayChoice, GameState, ShardChoice, WaitingFor};
+use engine::types::game_state::{
+    AutoMayChoice, CastPaymentMode, GameState, ShardChoice, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
@@ -725,6 +727,166 @@ fn the_amounts_that_take_the_last_life_are_named() {
     }
 }
 
+/// `card` with "Suspend X" in hand and `field` in play, up to the question for X.
+fn suspend_x(
+    db: &CardDatabase,
+    life: i32,
+    card: &str,
+    field: &[&str],
+    payment_mode: CastPaymentMode,
+) -> Table {
+    let mut table = table(
+        db,
+        life,
+        Cards {
+            field,
+            hand: &[card],
+            ..NOTHING
+        },
+    );
+    let suspend = legal_actions(table.state())
+        .into_iter()
+        .find_map(|action| match action {
+            GameAction::ActivateAbility {
+                source_id,
+                ability_index,
+                ..
+            } if source_id == table.hand[0] => Some(GameAction::ActivateAbility {
+                source_id,
+                ability_index,
+                payment_mode,
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{card} can be suspended"));
+    table.act(suspend);
+    table
+}
+
+fn largest_x(table: &Table) -> u32 {
+    let WaitingFor::ChooseXValue { min: 1, max, .. } = table.state().waiting_for else {
+        panic!("X is asked: {:?}", table.state().waiting_for);
+    };
+    max
+}
+
+fn x(value: u32) -> GameAction {
+    GameAction::ChooseX { value }
+}
+
+/// Detritivore, "Suspend X—{X}{3}{R}. X can't be 0.": its mana is paid without a payment window,
+/// so each X that only the last life pays for is named, and no other.
+#[test]
+fn the_x_of_a_suspended_card_is_named_where_it_takes_the_last_life() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    // The life, what stands beside five Mountains, the largest X, the named ones, and the life
+    // that the largest leaves.
+    let rows: [(i32, &str, u32, &[u32], i32); 6] = [
+        (1, "Mana Confluence", 2, &[2], 0),
+        (2, "Mana Confluence", 2, &[], 1),
+        (1, "Ancient Tomb", 3, &[2, 3], -1),
+        (2, "Ancient Tomb", 3, &[2, 3], 0),
+        (3, "Ancient Tomb", 3, &[], 1),
+        (1, "Wastes", 2, &[], 1),
+    ];
+    for (life, beside, largest, named, left) in rows {
+        let row = format!("{beside} at {life} life");
+        let mut field = vec!["Mountain"; 5];
+        field.push(beside);
+        let table = suspend_x(db, life, "Detritivore", &field, CastPaymentMode::Auto);
+        assert_eq!(largest_x(&table), largest, "{row}");
+        let said: Vec<Value> = named.iter().map(|&value| wire(&x(value))).collect();
+        assert_eq!(warned(table.state()), said, "{row}");
+        for value in 1..=largest {
+            let mut paid = GameRunner::from_state(table.state().clone());
+            paid.act(x(value)).expect("an X on offer");
+            let after = paid.state().players[0].life;
+            assert_eq!(after <= 0, named.contains(&value), "{row}, X = {value}");
+            if value == largest {
+                assert_eq!(after, left, "{row}, X = {value}");
+            }
+        }
+    }
+}
+
+/// K'rrik, Son of Yawgmoth: each {B} can be paid with 2 life. For Roiling Horror, "Suspend
+/// X—{X}{B}{B}{B}", four lands pay for X = 1, and for X = 2 beside one {B} paid so.
+#[test]
+fn the_x_of_a_suspended_card_counts_the_life_for_its_symbols() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let field = [
+        "K'rrik, Son of Yawgmoth",
+        "Swamp",
+        "Swamp",
+        "Swamp",
+        "Wastes",
+    ];
+    for (life, named) in [(2, vec![wire(&x(2))]), (3, vec![])] {
+        let mut table = suspend_x(db, life, "Roiling Horror", &field, CastPaymentMode::Auto);
+        assert_eq!(largest_x(&table), 2, "at {life} life");
+        assert_eq!(warned(table.state()), named, "at {life} life");
+        table.act(x(2));
+        table.act(GameAction::SubmitPhyrexianChoices {
+            choices: vec![
+                ShardChoice::PayLife,
+                ShardChoice::PayMana,
+                ShardChoice::PayMana,
+            ],
+        });
+        assert_eq!(table.life(), life - 2);
+    }
+}
+
+/// Where the player pays by hand, the lands say what they cost: for a spell, and for a card
+/// that is suspended so.
+#[test]
+fn an_x_that_is_paid_by_hand_is_not_named() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let asked_to_pay = |table: &Table| {
+        matches!(table.state().waiting_for, WaitingFor::ManaPayment { .. }) && table.life() == 1
+    };
+
+    let mut field = vec!["Mountain"; 5];
+    field.push("Mana Confluence");
+    let mut table = suspend_x(db, 1, "Detritivore", &field, CastPaymentMode::Manual);
+    assert_eq!(largest_x(&table), 2);
+    assert!(warned(table.state()).is_empty());
+    table.act(x(2));
+    assert!(asked_to_pay(&table), "{:?}", table.state().waiting_for);
+
+    // Chalice of the Void, {X}{X}.
+    let mut table = self::table(
+        db,
+        1,
+        Cards {
+            field: &["Wastes", "Mana Confluence"],
+            hand: &["Chalice of the Void"],
+            ..NOTHING
+        },
+    );
+    let object_id = table.hand[0];
+    let card_id = table.state().objects[&object_id].card_id;
+    table.act(GameAction::CastSpell {
+        object_id,
+        card_id,
+        targets: vec![],
+        payment_mode: CastPaymentMode::Auto,
+    });
+    assert!(matches!(
+        table.state().waiting_for,
+        WaitingFor::ChooseXValue { max: 1, .. }
+    ));
+    assert!(warned(table.state()).is_empty());
+    table.act(x(1));
+    assert!(asked_to_pay(&table), "{:?}", table.state().waiting_for);
+}
+
 /// CR 603.5: "yes, always" isn't a yes to the last life: the question comes again.
 #[test]
 fn a_remembered_yes_does_not_take_the_last_life() {
@@ -1030,6 +1192,12 @@ fn the_check_tries_no_payment_while_life_is_long() {
     };
     let (named, tried) = trials(amounts(40).state());
     assert_eq!((named.len(), tried), (0, 0), "sixty amounts at 40 life");
+    let mut lands = vec!["Mountain", "Mana Confluence"];
+    lands.extend(["Wastes"; 60]);
+    let suspended = |life| suspend_x(db, life, "Detritivore", &lands, CastPaymentMode::Auto);
+    let (named, tried) = trials(suspended(40).state());
+    assert_eq!((named.len(), tried), (0, 0), "an X up to 58 at 40 life");
+    assert_eq!(trials(suspended(1).state()).0, [x(58)]);
     let table = amounts(1);
     let (named, tried) = trials(table.state());
     assert_eq!(named, [GameAction::SubmitPayAmount { amount: 61 }]);

@@ -1,21 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AttackTarget, ManaCost, ObjectId, PassDestination, WaitingFor } from "../../adapter/types.ts";
+import type { ManaCost, ObjectId, PassDestination, WaitingFor } from "../../adapter/types.ts";
 import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { blockerAssignmentPairs, useUiStore } from "../../stores/uiStore.ts";
-import {
-  aimedAttacks,
-  type AttackAssignments,
-  buildAttacks,
-  getValidAttackTargets,
-  getValidAttackTargetsByAttacker,
-  hasMultipleAttackTargets,
-} from "../../utils/combat.ts";
+import { aimedAttacks, type AttackAssignments } from "../../utils/combat.ts";
 import { isOpponentsStackTop } from "../../viewmodel/gameStateView.ts";
 import { isPassWithheld } from "../../viewmodel/passAdmission.ts";
 import { offeredAttackers } from "../board/offeredAttackers.ts";
@@ -36,16 +29,6 @@ export interface TwoPressButton extends DecisionButton {
   stage: "ask" | "confirm";
 }
 
-/** The player asked to confirm an attack whose targets are still open: what `AttackTargetPicker` needs. */
-export interface AttackTargetRequest {
-  /** How often it was asked for since it last closed. Asking again brings back a dialog that was moved aside. */
-  requests: number;
-  validTargets: AttackTarget[];
-  validTargetsByAttacker: Record<string, AttackTarget[]> | undefined;
-  confirm: (attacks: [ObjectId, AttackTarget][]) => void;
-  cancel: () => void;
-}
-
 export interface AttackDecision {
   type: "attack";
   /** The selected attackers. */
@@ -53,16 +36,11 @@ export interface AttackDecision {
   /** Holds for every button here: an answer is on its way. */
   disabled: boolean;
   confirmLabel: string;
-  /**
-   * Declares the selected attackers. With `assignments` each goes to its target there; nothing is
-   * sent while one of them has none. Without, each goes to its only target, and where there are more
-   * `picker` asks for them.
-   */
-  confirm: (assignments?: AttackAssignments) => void;
+  /** Declares the selected attackers, each at its target in `assignments`. Nothing is sent while one of them has none. */
+  confirm: (assignments: AttackAssignments) => void;
   clear: DecisionButton;
   none: TwoPressButton;
   all: DecisionButton;
-  picker: AttackTargetRequest | null;
 }
 
 export interface BlockDecision {
@@ -233,16 +211,6 @@ export function useActionDecision(): ActionDecision {
   const [skipArmed, setSkipArmed] = useState<"attackers" | "blockers" | null>(null);
   const skipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Attack target picker (multiplayer): how often it was asked for since it last closed, 0 while
-  // it is closed. Asking again brings back a dialog that the player moved aside.
-  const [targetPickerRequests, setTargetPickerRequests] = useState(0);
-  // With no attacker left to aim it closes: brought back, it would offer to declare none, and
-  // attackers selected later would open it by themselves.
-  if (targetPickerRequests > 0 && selectedAttackers.length === 0) setTargetPickerRequests(0);
-  const isMultiTarget = hasMultipleAttackTargets(gameState);
-  const validAttackTargets = getValidAttackTargets(gameState);
-  const validAttackTargetsByAttacker = getValidAttackTargetsByAttacker(gameState);
-
   // A chosen creature the engine no longer lists as a possible attacker leaves the selection: one that
   // left with a conceding owner (CR 800.4a) could otherwise be neither aimed nor deselected. The others
   // keep their targets.
@@ -353,39 +321,9 @@ export function useActionDecision(): ActionDecision {
     }
   }
 
-  function declareAttackers(attacks: [ObjectId, AttackTarget][]) {
-    dispatchAction({ type: "DeclareAttackers", data: { attacks } });
-  }
-
-  function handleConfirmAttackers(assignments?: AttackAssignments) {
-    if (assignments !== undefined) {
-      const aimed = aimedAttacks(selectedAttackers, assignments);
-      if (aimed != null) declareAttackers(aimed);
-      return;
-    }
-    if (isMultiTarget) {
-      setTargetPickerRequests((requests) => requests + 1);
-      return;
-    }
-    const attacks = buildAttacks(
-      selectedAttackers,
-      validAttackTargetsByAttacker,
-      validAttackTargets,
-    );
-    if (attacks == null) {
-      // A present support map can authoritatively give a selected candidate no
-      // selectable targets. Keep the complete selection in the picker rather
-      // than silently sending a shortened declaration; only the engine decides
-      // whether an eventual full declaration is accepted.
-      setTargetPickerRequests((requests) => requests + 1);
-      return;
-    }
-    declareAttackers(attacks);
-  }
-
-  function handleTargetPickerConfirm(attacks: [ObjectId, AttackTarget][]) {
-    setTargetPickerRequests(0);
-    declareAttackers(attacks);
+  function handleConfirmAttackers(assignments: AttackAssignments) {
+    const attacks = aimedAttacks(selectedAttackers, assignments);
+    if (attacks != null) dispatchAction({ type: "DeclareAttackers", data: { attacks } });
   }
 
   function handleConfirmBlockers() {
@@ -428,13 +366,6 @@ export function useActionDecision(): ActionDecision {
         stage: armed ? "confirm" : "ask",
       },
       all: button(t("actionButton.attackWithAll"), () => selectAllAttackers([...offered])),
-      picker: targetPickerRequests > 0 ? {
-        requests: targetPickerRequests,
-        validTargets: validAttackTargets,
-        validTargetsByAttacker: validAttackTargetsByAttacker,
-        confirm: handleTargetPickerConfirm,
-        cancel: () => setTargetPickerRequests(0),
-      } : null,
     };
   }
 

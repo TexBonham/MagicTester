@@ -14,6 +14,7 @@ import { cpus } from "node:os";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { GameState, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
 import { createCards, createTokens, field, inDebugPanel, openForm } from "./soloDebugPanel";
+import { restOnHandCard } from "./soloGame";
 import { installProbe, setupCalls, timeAction, untilQuiet, type Goal } from "./soloSpeedProbe";
 import { profile } from "./soloSpeedProfile";
 import { measure, type Measured, type Results } from "./soloSpeedTable";
@@ -220,14 +221,8 @@ async function playFromHand(page: Page, id: number): Promise<[act: () => Promise
     await page.waitForTimeout(500);
     return [() => card.click(), "click"];
   }
-  const card = page.locator(`[data-hand-card][data-object-id="${id}"]`);
-  // In a full hand the next card lies over the middle of this one.
-  const { width, height } = (await card.boundingBox())!;
-  const position = { x: width * 0.2, y: height / 2 };
-  // Rest on the card first, as a player does: it lifts under the pointer.
-  await card.hover({ position });
-  await page.waitForTimeout(500);
-  return [() => card.dblclick({ position }), "dblclick"];
+  const { x, y } = await restOnHandCard(page, page.locator(`[data-hand-card][data-object-id="${id}"]`), 500);
+  return [() => page.mouse.dblclick(x, y), "dblclick"];
 }
 
 /** A button of the corner panel. It drops a press while its words are still changing, which a player waits out. */

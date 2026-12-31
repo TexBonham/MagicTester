@@ -77,7 +77,7 @@ export function useDisplayStack(): DisplayStackEntry[] {
   useMultiplayerStore((s) => s.playerNames);
 
   const choiceIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
-  const { piles } = stackPiles(stack, groups, detailsByEntry, choiceIds, showOwnerPrintings);
+  const piles = stackPiles(stack, groups, detailsByEntry, choiceIds, showOwnerPrintings);
   return piles.map(({ entry, choiceObjectId = entry.id, groupedObjectIds }): DisplayStackEntry => {
     const details = detailsByEntry[String(entry.id)];
     const sourceName = stackEntrySourceName(entry, objects?.[entry.source_id], details);

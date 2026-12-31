@@ -25,6 +25,7 @@ const NOT_A_PLAY: ReadonlySet<string> = new Set<GameAction["type"]>([
   "SetMayTriggerAutoChoice",
   "SetReplacementAutoChoice",
   "SetTriggerOrderTemplate",
+  "SetLoopRecordingKey",
   "ReorderHand",
 ]);
 
@@ -33,7 +34,7 @@ const LIBRARY_LOOKS: ReadonlySet<PlayerActionKind> = new Set<PlayerActionKind>([
 
 /**
  * Whether undo can take back an action of this type by the local player. `type` is an action's, or
- * the name of an engine-authored answer that carries no action ("PassTurnInteraction", "Interaction").
+ * the name of an engine-authored answer that carries no action ("PassTurnInteraction", "PromptInteraction").
  */
 export function isUndoable(type: string, solo: boolean): boolean {
   return solo ? !NOT_A_PLAY.has(type) : UNDOABLE_ACTIONS.has(type);

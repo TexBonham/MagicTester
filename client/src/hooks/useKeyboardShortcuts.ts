@@ -291,8 +291,6 @@ export function useKeyboardShortcuts({
           if (waitingFor?.type === "Priority" && getCanActForWaitingState()) {
             // Space stays claimed so it cannot activate a focused button instead.
             e.preventDefault();
-            // One pass for one press: a held key would pass on every board as it comes.
-            if (e.repeat) break;
             // Same one answer as the pass buttons: nothing is sent while the pass is withheld.
             // A held key passes once: it counts again after it has been let go.
             if (!e.repeat && !isPassWithheld(useGameStore.getState())) {

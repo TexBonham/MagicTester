@@ -32302,7 +32302,7 @@ pub(super) fn tap_creatures_cost_excludes_source(
                         && object.tapped
                         && !super::replacement::untap_would_be_prevented(state, source)
                         && !object
-                            .counters(Reader::Outside)
+                            .counters(Reader::Rule)
                             .get(&CounterType::Stun)
                             .is_some_and(|count| *count > 0)
                 })
@@ -36787,6 +36787,24 @@ pub(super) fn can_pay_suspend_mana(
     )
 }
 
+/// CR 601.2b + CR 601.2f: the mana that `pending`, a spell or activation still announcing X,
+/// costs with X chosen as `x`.
+pub(super) fn announced_mana_for_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    x: u32,
+) -> ManaCost {
+    if pending.activation_ability_index.is_none() {
+        return recompute_pending_mana_total(state, player, pending, Some(x));
+    }
+    deferred_activation_mana_for_x(pending, x).unwrap_or_else(|| {
+        let mut mana = pending.cost.clone();
+        mana.concretize_x(x);
+        mana
+    })
+}
+
 /// CR 118.3 + CR 601.2f: whether the automatic payer can pay the mana of `pending`, a spell
 /// or activation still announcing X, with X chosen as `x`. A probe that stops at a
 /// replacement choice (CR 616.1) says nothing about the amount, so it doesn't count.
@@ -36801,15 +36819,7 @@ pub(super) fn announced_x_mana_is_payable(
 ) -> bool {
     let object_id = pending.object_id;
     let activated = pending.activation_ability_index.is_some();
-    let mana = if activated {
-        deferred_activation_mana_for_x(pending, x).unwrap_or_else(|| {
-            let mut mana = pending.cost.clone();
-            mana.concretize_x(x);
-            mana
-        })
-    } else {
-        recompute_pending_mana_total(state, player, pending, Some(x))
-    };
+    let mana = announced_mana_for_x(state, player, pending, x);
     // The object being announced can't also be spent on the mana (a suspended card stays in
     // hand until the rest of its cost exiles it).
     let held = [(object_id, ReservedUse::Present)];
@@ -38561,7 +38571,7 @@ impl UntapWitnessGoal<'_> {
         // that one tap can also make it a permanent the cost untaps.
         let source_counts_twice = state.objects.get(&self.source_id).is_some_and(|source| {
             source
-                .counters(Reader::Outside)
+                .counters(Reader::Rule)
                 .get(&CounterType::Stun)
                 .is_some_and(|&count| count > 0)
         }) && self.untap_leg_permanents(state).contains(&self.source_id);

@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { GameState, PhaseStop, TrustedGameStateEnvelope } from "../src/adapter/types.ts";
+import { visibleHandCardPoint } from "./handCardClick.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -251,6 +252,22 @@ export const playable = (page: Page, start: string) =>
   tablePart(page, "Your hand").getByRole("button", { name: new RegExp(`^${literally(start)}\\b(?!.*, Can't be played now$)`) });
 
 /**
+ * Rest on a hand card of the classic board as a player does, and give the place of the pointer for a double-click. In a full
+ * hand the next card lies over the middle of this one, and the player's bar over its lower half: the pointer goes where the
+ * card shows. There it lifts, upright and over the others, and without animations it does so at once: the second click of
+ * a double-click that arrives together with the pointer would miss it.
+ */
+export async function restOnHandCard(page: Page, card: Locator, ms = 400): Promise<{ x: number; y: number }> {
+  let place = { x: 0, y: 0 };
+  for (const wait of [ms, 0]) {
+    place = await visibleHandCardPoint(card, [0.5, 0.4, 0.3, 0.2, 0.1]);
+    await page.mouse.move(place.x, place.y);
+    await page.waitForTimeout(wait);
+  }
+  return place;
+}
+
+/**
  * Play a land, in a game whose hand holds nothing else. On every turn, too: a player who never plays one has a card to
  * discard at the end of the turn.
  */
@@ -264,11 +281,8 @@ export async function playLand(page: Page) {
   }
   const card = page.locator("[data-hand-card]").first();
   for (let attempt = 1; ; attempt += 1) {
-    // Rest on the card first, as a player does. It lifts under the pointer, and without animations it does so at once:
-    // the second click of a double-click that arrives together with the pointer would miss it.
-    await card.hover();
-    await page.waitForTimeout(400);
-    await card.dblclick();
+    const { x, y } = await restOnHandCard(page, card);
+    await page.mouse.dblclick(x, y);
     try {
       await landed(10_000);
       return;
