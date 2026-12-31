@@ -1655,6 +1655,43 @@ pub enum ManaCostShard {
 }
 
 impl ManaCostShard {
+    /// CR 107.4e: the symbol that asks for mana of one of `colors`: the colored symbol for one
+    /// color, the hybrid symbol for two. There is none for more.
+    pub fn for_colors(colors: &[ManaColor]) -> Option<Self> {
+        let colored = |color: ManaColor| match color {
+            ManaColor::White => Self::White,
+            ManaColor::Blue => Self::Blue,
+            ManaColor::Black => Self::Black,
+            ManaColor::Red => Self::Red,
+            ManaColor::Green => Self::Green,
+        };
+        match colors {
+            [color] => Some(colored(*color)),
+            [first, second] => {
+                let (first, second) = (colored(*first), colored(*second));
+                [
+                    Self::WhiteBlue,
+                    Self::WhiteBlack,
+                    Self::BlueBlack,
+                    Self::BlueRed,
+                    Self::BlackRed,
+                    Self::BlackGreen,
+                    Self::RedWhite,
+                    Self::RedGreen,
+                    Self::GreenWhite,
+                    Self::GreenBlue,
+                ]
+                .into_iter()
+                .find(|hybrid| {
+                    hybrid.announceable_halves().is_some_and(|halves| {
+                        halves == [first, second] || halves == [second, first]
+                    })
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Canonical printed symbol for this mana-cost component.
     pub const fn symbol(self) -> &'static str {
         match self {

@@ -310,6 +310,7 @@ pub(crate) fn handle_select_modes(
         pending_sel.casting_variant = pending.casting_variant;
         pending_sel.alternative_cost_keyword = pending.alternative_cost_keyword.clone();
         pending_sel.casting_permission_index = pending.casting_permission_index;
+        pending_sel.cast_timing_permission = pending.cast_timing_permission;
         pending_sel.origin_zone = pending.origin_zone;
         pending_sel.linked_exile = pending.linked_exile;
         pending_sel.additional_cost_flow = pending.additional_cost_flow;

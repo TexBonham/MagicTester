@@ -2704,6 +2704,7 @@ mod tests {
             CastOfferKind::Madness {
                 object_id: CANDIDATE,
                 cost: zero_cost.clone(),
+                other_cost: None,
             },
             CastOfferKind::Paradigm {
                 offers: vec![other, CANDIDATE],
@@ -2744,6 +2745,7 @@ mod tests {
             CastOfferKind::Madness {
                 object_id: other,
                 cost: zero_cost,
+                other_cost: None,
             },
             CastOfferKind::Paradigm {
                 offers: vec![other],

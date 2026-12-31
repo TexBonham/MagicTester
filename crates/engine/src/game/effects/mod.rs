@@ -10841,6 +10841,19 @@ pub(crate) fn optional_decline_branch<'a>(
         }
         Cow::Borrowed(sub)
     };
+    // CR 608.2c: "if that card is still on top of your library" (Commander Spock) asks about the
+    // object of the declined instruction, as it does after an accepted one.
+    if matches!(
+        branch.condition,
+        Some(AbilityCondition::TargetMatchesFilter {
+            subject: ObjectScope::Target,
+            subject_slot: None,
+            ..
+        })
+    ) && should_propagate_parent_targets(ability, &branch)
+    {
+        branch.to_mut().mirror_targets_from(ability);
+    }
     // CR 608.2c + CR 609.3 + CR 701.23a: a declined search produced no found
     // object. Select surviving instructions before any result gate or fallback
     // reads the source. Runtime and search-ordering consume this same branch.
@@ -15538,7 +15551,7 @@ fn keyword_reads_filter_population(
 ) -> bool {
     use crate::types::keywords::{
         BestowCost, BlitzCost, BuybackCost, CyclingCost, DisguiseCost, EchoCost, EmbalmCost,
-        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword,
+        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword, MadnessCost,
     };
     let has_filter = |filter: &TargetFilter| filter::filter_operands_contain(filter, leaf);
     let has_quantity =
@@ -15587,6 +15600,10 @@ fn keyword_reads_filter_population(
         Keyword::Flashback(inner0) => match inner0 {
             FlashbackCost::Mana(_) => false,
             FlashbackCost::NonMana(cost) => has_cost(cost),
+        },
+        Keyword::Madness(inner0) => match inner0 {
+            MadnessCost::Mana(_) => false,
+            MadnessCost::NonMana(cost) => has_cost(cost),
         },
         Keyword::Ward(inner0) => has_ward(inner0),
         Keyword::Crew { once_per_turn, .. } => {
@@ -15704,7 +15721,6 @@ fn keyword_reads_filter_population(
         | Keyword::Morph(..)
         | Keyword::Megamorph(..)
         | Keyword::Mayhem(..)
-        | Keyword::Madness(..)
         | Keyword::Miracle(..)
         | Keyword::Dash(..)
         | Keyword::Harmonize(..)
@@ -19352,6 +19368,16 @@ fn resolve_legacy_effect(
                 kind: CastOfferKind::Madness {
                     object_id: ability.source_id,
                     cost: cost.clone(),
+                    other_cost: crate::game::casting_costs::alternative_cost_residual(
+                        state,
+                        ability.controller,
+                        ability.source_id,
+                        crate::types::game_state::CastingVariant::Madness,
+                        None,
+                    )
+                    .ok()
+                    .flatten()
+                    .map(Box::new),
                 },
             });
             Ok(())
@@ -25586,6 +25612,9 @@ fn optional_instruction_is_infeasible(
                 *origin,
             )
         }
+        // CR 702.116a + CR 608.2d: myriad has nothing to offer when the defending player is the
+        // only opponent.
+        Effect::Myriad => myriad::opponents_to_attack(state, ability).is_empty(),
         // CR 118.12 + CR 118.3 + CR 608.2d: "Then you may exile an artifact or
         // creature card from your hand. If you do, …" (Nexus of Becoming) is
         // impossible when the zone it picks from at resolution holds no eligible
@@ -25727,6 +25756,7 @@ fn optional_instruction_is_infeasible(
                 let mut bound_objects: Vec<_> = ability
                     .targets
                     .iter()
+                    .filter(|_| !cast_from_zone::picks_card_from_hand(ability))
                     .filter_map(|target| match target {
                         TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,
@@ -25812,17 +25842,19 @@ fn optional_instruction_is_infeasible(
                         // CR 305.9: a land is never cast.
                         return false;
                     }
-                    // CR 608.2d + CR 709.3a + CR 712.8c: a capped free cast of an
-                    // exiled card made while this ability resolves is offered
+                    // CR 608.2d + CR 709.3a + CR 712.8c: a free cast with a condition
+                    // made while this ability resolves is offered
                     // only if the exact resolution cast could happen now, judged
                     // per castable face with the cap frozen as the cast will see
                     // it. The card's off-stack characteristics (a split card's
-                    // combined mana value) and an unresolved dynamic cap do not
+                    // combined mana value, a creature card with an instant
+                    // Adventure on top of the library: Galvanoth) and an
+                    // unresolved dynamic cap do not
                     // decide it. Private looked-at picks keep the dry run below.
                     if driver.is_during_resolution()
                         && *without_paying_mana_cost
                         && constraint.is_some()
-                        && object.zone == Zone::Exile
+                        && !(object.zone == Zone::Library && target.references_exiled_by_source())
                     {
                         return cast_from_zone::immediate_resolution_cast_is_possible(
                             state, ability, id,

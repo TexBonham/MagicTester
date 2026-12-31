@@ -507,6 +507,7 @@ fn drastic_revelation_madness_redirect_keeps_its_own_tinybones_occurrence() {
                     shards: vec![],
                     generic: 0
                 },
+                other_cost: None
             },
         }
     );
@@ -1088,6 +1089,7 @@ fn tourachs_canticle_madness_redirect_keeps_the_selected_discard_its_own_rielle_
                     shards: vec![],
                     generic: 0
                 },
+                other_cost: None
             },
         }
     );

@@ -3704,6 +3704,25 @@ fn parse_target_entered_this_turn_condition(input: &str) -> OracleResult<'_, Abi
     ))
 }
 
+/// CR 400.7 + CR 608.2c: "if that card is still on top of your library" (Commander Spock): the
+/// revealed card wasn't cast or put anywhere by the instructions before. Nothing in between
+/// moves the other cards of the library, so the zone alone answers.
+fn parse_target_still_on_library_top(input: &str) -> OracleResult<'_, AbilityCondition> {
+    let (rest, _) = (
+        parse_target_anaphoric_subject,
+        alt((tag(" is"), tag("'s"))),
+        tag(" still on top of your library"),
+    )
+        .parse(input)?;
+    let filter = TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::InZone {
+        zone: Zone::Library,
+    }]));
+    Ok((
+        rest,
+        referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None),
+    ))
+}
+
 fn parse_target_entered_this_turn_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.trim().trim_end_matches('.').to_ascii_lowercase();
     let parsed = all_consuming(parse_target_entered_this_turn_condition)
@@ -10090,6 +10109,11 @@ fn try_routed_nom_condition_in_scope(
     // source-referential "~ entered this turn" (SourceEnteredThisTurn) forms, so
     // those still reach their own recognizers.
     if let Some(condition) = parse_target_entered_this_turn_condition_text(lower.as_str()) {
+        return Some((condition, LeadingConditionRoute::General));
+    }
+    if let Ok((_, condition)) =
+        all_consuming(parse_target_still_on_library_top).parse(lower.trim_end_matches('.'))
+    {
         return Some((condition, LeadingConditionRoute::General));
     }
 

@@ -275,7 +275,6 @@ expression: "&ir"
             "affected": {
               "type": "Typed",
               "type_filters": [
-                "Creature",
                 {
                   "Subtype": "Elf"
                 }

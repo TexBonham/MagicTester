@@ -612,27 +612,29 @@ pub(crate) fn parse_additive_type_clause(
     .parse(clause_lower)
     .ok()?;
     let after_verb_original = &clause_original[clause_original.len() - after_verb_lower.len()..];
-    let (after_suffix_lower, type_words_lower) = terminated(
+    let (after_suffix_lower, (type_words_lower, keeps_colors)) = (
         take_until::<_, _, VE>(" in addition to "),
-        (
-            tag::<_, _, VE>(" in addition to "),
-            alt((tag::<_, _, VE>("its"), tag::<_, _, VE>("their"))),
-            tag::<_, _, VE>(" other "),
+        preceded(
+            (
+                tag::<_, _, VE>(" in addition to "),
+                alt((tag::<_, _, VE>("its"), tag::<_, _, VE>("their"))),
+                tag::<_, _, VE>(" other "),
+            ),
             // CR 105.2 + CR 205.1a: "colors and types" forms add a color (CR
             // 613.1e, layer 5) alongside the type/subtype additions. Longer
             // phrases first so "colors and types" wins over bare "types".
             alt((
-                tag::<_, _, VE>("colors and creature types"),
-                tag::<_, _, VE>("colors and types"),
-                tag::<_, _, VE>("creature types"),
-                tag::<_, _, VE>("land types"),
-                tag::<_, _, VE>("types"),
-                tag::<_, _, VE>("colors"),
+                value(true, tag::<_, _, VE>("colors and creature types")),
+                value(true, tag::<_, _, VE>("colors and types")),
+                value(false, tag::<_, _, VE>("creature types")),
+                value(false, tag::<_, _, VE>("land types")),
+                value(false, tag::<_, _, VE>("types")),
+                value(true, tag::<_, _, VE>("colors")),
             )),
         ),
     )
-    .parse(after_verb_lower)
-    .ok()?;
+        .parse(after_verb_lower)
+        .ok()?;
     let type_words = &after_verb_original[..type_words_lower.len()];
     let normalized_type_words = type_words_lower.trim();
     // Placeholders owned by other specialized extractors (basic-land-type copies,
@@ -670,6 +672,13 @@ pub(crate) fn parse_additive_type_clause(
         }
     }
 
+    // CR 105.3: a new color replaces the others unless the text keeps "its other colors":
+    // "is black and is a Nightmare in addition to its other creature types" (Chainer,
+    // Dementia Master) is black only.
+    if !keeps_colors {
+        set_added_colors(&mut modifications);
+    }
+
     // CR 613.4b (Layer 7b) + CR 613.1f (Layer 6): then recover the base P/T and
     // the pre-marker keyword tail, which word-classification silently swallows.
     // Additive only — a span with no leading `N/M` contributes nothing here and
@@ -694,6 +703,25 @@ pub(crate) fn core_type_from_additive_word(word: &str) -> Option<CoreType> {
         "battle" | "battles" => Some(CoreType::Battle),
         _ => None,
     }
+}
+
+/// CR 105.3: the colors that were read as added become the only ones, where the first stood.
+fn set_added_colors(modifications: &mut Vec<ContinuousModification>) {
+    let mut colors = Vec::new();
+    let mut place = None;
+    let mut kept = Vec::with_capacity(modifications.len());
+    for modification in modifications.drain(..) {
+        if let ContinuousModification::AddColor { color } = modification {
+            place.get_or_insert(kept.len());
+            colors.push(color);
+        } else {
+            kept.push(modification);
+        }
+    }
+    if let Some(place) = place {
+        kept.insert(place, ContinuousModification::SetColor { colors });
+    }
+    *modifications = kept;
 }
 
 /// Classify one word (already lowercased) of an additive "<...> in addition to
@@ -2385,7 +2413,9 @@ pub(crate) fn parse_all_subject_are_color(
     let (colors, extra_mods) = parse_color_and_trailing_modifications(predicate)?;
 
     let affected = match type_filter {
-        TypeFilter::Subtype(s) => TargetFilter::Typed(typed_filter_for_subtype(&s)),
+        TypeFilter::Subtype(s) => {
+            permanents_of_the_type(TargetFilter::Typed(typed_filter_for_subtype(&s)))
+        }
         other => TargetFilter::Typed(TypedFilter::new(other)),
     };
     let mut modifications = vec![ContinuousModification::SetColor { colors }];

@@ -2249,6 +2249,20 @@ pub(crate) fn strip_enclosing_sentence_comma(text: &str) -> &str {
     text.trim().trim_end_matches(',').trim()
 }
 
+/// Whether a replacement about the permanent itself can do anything on a permanent that gains it:
+/// damage to it, or its death ("If this creature would die, exile it instead", Can't Stay Away).
+/// One about entering ("enters tapped", Boareskyr Tollkeeper) comes too late.
+fn is_granted_self_replacement(replacement: &crate::types::ability::ReplacementDefinition) -> bool {
+    use crate::types::replacements::ReplacementEvent;
+
+    let applies_later = match replacement.event {
+        ReplacementEvent::DamageDone => true,
+        ReplacementEvent::Moved => replacement.destination_zone == Some(Zone::Graveyard),
+        _ => false,
+    };
+    applies_later && replacement.valid_card == Some(TargetFilter::SelfRef)
+}
+
 /// CR 604.1: Classify already-stripped inner-quote text into the appropriate
 /// `ContinuousModification` variant. Extracted from
 /// `parse_quoted_ability_modifications` so callers that already have the
@@ -2371,8 +2385,24 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
 
     // Fallback: no static/trigger/keyword/replacement shape matched above —
     // parse the remaining text as an ability body and wrap it in GrantAbility.
+    let definition = parse_quoted_ability(&ability_text);
+
+    // CR 614.1a + CR 615.1a: text without a cost that isn't a trigger is a static ability, so
+    // "Prevent all damage that would be dealt to this creature" (Caduceus, Staff of Hermes; the
+    // token of The Girl in the Fireplace) is the same replacement on the creature that gains it
+    // as the printed line on Cho-Manno, Revolutionary, and one parser reads both.
+    if definition.kind == AbilityKind::Spell {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(is_granted_self_replacement)
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
     vec![ContinuousModification::GrantAbility {
-        definition: Box::new(parse_quoted_ability(&ability_text)),
+        definition: Box::new(definition),
     }]
 }
 

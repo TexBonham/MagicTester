@@ -14,6 +14,8 @@
 
 pub mod support;
 
+mod a_bare_type_names_permanents;
+mod a_new_color_replaces_the_others;
 mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
 
@@ -425,6 +427,7 @@ mod combat_damage_to_one_or_more_players;
 mod combat_history_mass_effects;
 mod combat_hit_bookkeeping_follows_delivery;
 mod combat_ready_view;
+mod combat_rules_reach_later_creatures;
 mod combat_state_of_the_affected_creature;
 mod combat_target_support;
 mod combined_creature_coverage_honesty;

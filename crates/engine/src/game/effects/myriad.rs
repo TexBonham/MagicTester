@@ -24,19 +24,7 @@ pub fn resolve(
         return Err(EffectError::MissingParam("Myriad".to_string()));
     }
 
-    let Some(defending_player) = defending_player_for_myriad(state, ability) else {
-        events.push(GameEvent::EffectResolved {
-            kind: crate::types::ability::EffectKind::Myriad,
-            source_id: ability.source_id,
-            subject: None,
-        });
-        return Ok(());
-    };
-
-    let opponents: Vec<PlayerId> = players::opponents(state, ability.controller)
-        .into_iter()
-        .filter(|opponent| *opponent != defending_player)
-        .collect();
+    let opponents = opponents_to_attack(state, ability);
     let mut created = Vec::new();
 
     for opponent in opponents {
@@ -116,6 +104,19 @@ pub fn resolve(
         subject: None,
     });
     Ok(())
+}
+
+/// CR 702.116a: the opponents other than the defending player, each of whom a copy may attack.
+/// There are none when the defending player is the only opponent, and then there is nothing to
+/// be asked either (CR 608.2d).
+pub(crate) fn opponents_to_attack(state: &GameState, ability: &ResolvedAbility) -> Vec<PlayerId> {
+    let Some(defending_player) = defending_player_for_myriad(state, ability) else {
+        return Vec::new();
+    };
+    players::opponents(state, ability.controller)
+        .into_iter()
+        .filter(|opponent| *opponent != defending_player)
+        .collect()
 }
 
 fn defending_player_for_myriad(state: &GameState, ability: &ResolvedAbility) -> Option<PlayerId> {

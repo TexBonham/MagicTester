@@ -17,7 +17,7 @@ use crate::game::conditions::{
     eval_source_is_tapped_on_battlefield,
 };
 use crate::game::devotion::count_devotion;
-use crate::game::effects::effect::is_live_object_rule_effect;
+use crate::game::effects::effect::{is_combat_rule_modification, is_live_object_rule_effect};
 use crate::game::filter::{
     attachment_relation_rejects, matches_target_filter,
     source_relative_filter_characteristic_reads, target_filter_characteristic_reads,
@@ -4970,6 +4970,7 @@ fn finish_layer_evaluation(
     // characteristics are determined. These flags feed CR 510.1 combat damage
     // assignment and must observe final post-layer characteristics.
     apply_combat_assignment_rule_effects(state);
+    apply_population_combat_rules(state, None);
     apply_additional_activation_costs(state, None);
     super::exile_links::latch_new_controllers(state, &prev_controllers);
 
@@ -9015,6 +9016,7 @@ fn apply_layers_incremental(
     // CR 613.11: Combat-assignment rule effects and additional costs of abilities,
     // restricted to recipient objects.
     apply_combat_assignment_rule_effects_filtered(state, Some(&recipient_ids));
+    apply_population_combat_rules(state, Some(&recipient_ids));
     apply_additional_activation_costs(state, Some(&recipient_ids));
 
     // Rebuild the TriggerIndex so the next event scan
@@ -10998,7 +11000,9 @@ fn gather_transient_continuous_effects_with(
         };
 
         for (mod_index, modification) in tce.modifications.iter().enumerate() {
-            if is_combat_assignment_rule_modification(modification) {
+            if is_combat_assignment_rule_modification(modification)
+                || is_population_combat_rule(tce, modification)
+            {
                 continue;
             }
             // CR 708.5: A `MayLookAtFaceDown` look permission (Lumbering Laundry's
@@ -11075,29 +11079,8 @@ fn gather_transient_continuous_effects_with(
             if !pass.admission().reaches_admitted(modification) {
                 continue;
             }
-            let effect = ActiveContinuousEffect {
-                source_id: tce.source_id,
-                controller: tce.controller,
-                def_index: None,
-                transient_id: Some(tce.id),
-                trigger_producer_origin: Some(TriggerProducerOrigin::Transient {
-                    continuous_effect_id: tce.id,
-                    modification_index: mod_index,
-                }),
-                expanded_trigger_provider: None,
-                mod_index,
-                layer: modification.layer(),
-                timestamp: tce.timestamp,
-                modification: modification.clone(),
-                affected_filter: tce.affected.clone(),
-                condition: retained_condition.clone(),
-                mode: StaticMode::Continuous,
-                characteristic_defining: false,
-                granter: tce.granting_object,
-                bound_actor: tce.bound_actor,
-                protection_rider: None,
-                fixed_affected_set: tce.fixed_affected_set.clone(),
-            };
+            let effect =
+                transient_active_effect(tce, mod_index, modification, retained_condition.clone());
             // CR 113.3d + CR 604.1 + CR 611.2c: Mirror the printed-static gather
             // path — a transient `GrantStaticAbility` must expand its inner
             // modifications to recipients during the same layer pass (Roar of the
@@ -11125,6 +11108,52 @@ fn gather_transient_continuous_effects_with(
             }
         }
     }
+}
+
+/// One modification of a stored transient effect, as the applier reads it.
+fn transient_active_effect(
+    tce: &TransientContinuousEffect,
+    mod_index: usize,
+    modification: &ContinuousModification,
+    condition: Option<StaticCondition>,
+) -> ActiveContinuousEffect {
+    ActiveContinuousEffect {
+        source_id: tce.source_id,
+        controller: tce.controller,
+        def_index: None,
+        transient_id: Some(tce.id),
+        trigger_producer_origin: Some(TriggerProducerOrigin::Transient {
+            continuous_effect_id: tce.id,
+            modification_index: mod_index,
+        }),
+        expanded_trigger_provider: None,
+        mod_index,
+        layer: modification.layer(),
+        timestamp: tce.timestamp,
+        modification: modification.clone(),
+        affected_filter: tce.affected.clone(),
+        condition,
+        mode: StaticMode::Continuous,
+        characteristic_defining: false,
+        granter: tce.granting_object,
+        bound_actor: tce.bound_actor,
+        protection_rider: None,
+        fixed_affected_set: tce.fixed_affected_set.clone(),
+    }
+}
+
+/// CR 611.2c + CR 613.11: whether this part of a resolved effect is a combat rule for whatever
+/// fits a description ("creatures with power 3 or less can't block this turn"), which
+/// `apply_population_combat_rules` applies after the layers. A rule bound to one object at
+/// resolution is no such rule.
+fn is_population_combat_rule(
+    tce: &TransientContinuousEffect,
+    modification: &ContinuousModification,
+) -> bool {
+    is_combat_rule_modification(modification)
+        && transient_relative_blocker_filter(modification).is_none()
+        && tce.fixed_affected_set.is_none()
+        && tce.affected.names_enumerable_population()
 }
 
 /// CR 611.2b: the enabling condition a `"for as long as …"` DURATION carries.
@@ -11578,6 +11607,44 @@ fn apply_combat_assignment_rule_effects_filtered(
                 }
             }
         }
+    }
+}
+
+/// CR 613.11 + CR 611.2c: combat rules that a resolved spell or ability made for whatever fits
+/// a description are applied when the characteristics of all objects are determined, to the
+/// objects that fit it now. Temur Charm's "creatures with power 3 or less can't block" reaches a
+/// creature that entered or shrank later, and lets one go that has grown.
+fn apply_population_combat_rules(state: &mut GameState, restrict_to: Option<&BTreeSet<ObjectId>>) {
+    let mut effects: Vec<ActiveContinuousEffect> = Vec::new();
+    for tce in &state.transient_continuous_effects {
+        let mut rules = tce
+            .modifications
+            .iter()
+            .enumerate()
+            .filter(|(_, modification)| is_population_combat_rule(tce, modification))
+            .peekable();
+        if rules.peek().is_none() || !transient_effect_is_live(state, tce) {
+            continue;
+        }
+        let condition = tce
+            .condition
+            .as_ref()
+            .filter(|condition| condition_uses_recipient_context(condition));
+        effects.extend(rules.map(|(mod_index, modification)| {
+            transient_active_effect(tce, mod_index, modification, condition.cloned())
+        }));
+    }
+    effects.sort_by_key(|effect| (effect.timestamp, effect.transient_id, effect.mod_index));
+    let mut zone_cache = LayerZoneObjectCache::default();
+    for effect in &effects {
+        apply_continuous_effect_filtered(
+            state,
+            effect,
+            restrict_to,
+            &mut HashSet::new(),
+            &mut zone_cache,
+            &mut StartedContinuousEffectSets::default(),
+        );
     }
 }
 

@@ -33,8 +33,8 @@ use engine::types::ability::{
 use engine::types::keywords::{
     BestowCost, BlitzCost, BloodthirstValue, BuybackCost, CyclingCost, DisguiseCost, EchoCost,
     EmbalmCost, EmergeCost, EntwineCost, EscapeCost, EternalizeCost, EvokeCost, FlashbackCost,
-    GiftKind, HexproofFilter, Keyword, MorphCost, ProtectionTarget, ReplicateCost, SuspendCount,
-    WardCost,
+    GiftKind, HexproofFilter, Keyword, MadnessCost, MorphCost, ProtectionTarget, ReplicateCost,
+    SuspendCount, WardCost,
 };
 use engine::types::mana::{ManaColor, ManaCost};
 
@@ -80,7 +80,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         | Keyword::Prowl(cost)
         | Keyword::Megamorph(cost)
         | Keyword::Mayhem(cost)
-        | Keyword::Madness(cost)
+        | Keyword::Madness(MadnessCost::Mana(cost))
         | Keyword::Miracle(cost)
         | Keyword::Dash(cost)
         | Keyword::Harmonize(cost)
@@ -487,6 +487,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
         // which the permanent's rules text states in full (see the module
         // doc).
         Keyword::Cycling(CyclingCost::NonMana(_))
+        | Keyword::Madness(MadnessCost::NonMana(_))
         | Keyword::Flashback(FlashbackCost::NonMana(_))
         | Keyword::Bestow(BestowCost::NonMana(_))
         | Keyword::Embalm(EmbalmCost::NonMana(_))

@@ -3555,7 +3555,8 @@ pub fn synthesize_entwine(face: &mut CardFace) {
 /// for its madness cost or put it into their graveyard.
 pub fn synthesize_madness_intrinsics(face: &mut CardFace) {
     let Some(cost) = face.keywords.iter().find_map(|kw| match kw {
-        Keyword::Madness(cost) => Some(cost.clone()),
+        // What the cost asks for besides mana is paid with the cast.
+        Keyword::Madness(cost) => Some(cost.mana_part()),
         _ => None,
     }) else {
         return;
@@ -13919,10 +13920,13 @@ mod madness_synthesis_tests {
 
     fn madness_face() -> CardFace {
         let mut face = CardFace::default();
-        face.keywords.push(Keyword::Madness(ManaCost::Cost {
-            shards: vec![crate::types::mana::ManaCostShard::Red],
-            generic: 0,
-        }));
+        face.keywords
+            .push(Keyword::Madness(crate::types::keywords::MadnessCost::Mana(
+                ManaCost::Cost {
+                    shards: vec![crate::types::mana::ManaCostShard::Red],
+                    generic: 0,
+                },
+            )));
         face
     }
 
@@ -18907,8 +18911,12 @@ mod myriad_runtime_tests {
         declare_attack(&mut state, attacker_id, PlayerId(1));
         assert_eq!(state.stack.len(), 1, "Myriad still triggers in two-player");
 
-        resolve_myriad_trigger(&mut state);
+        crate::game::stack::resolve_top(&mut state, &mut Vec::new());
 
+        assert!(
+            !matches!(state.waiting_for, WaitingFor::OptionalEffectChoice { .. }),
+            "with no other opponent there is nothing to ask"
+        );
         assert!(myriad_tokens(&state, &face.name).is_empty());
         assert!(
             state.delayed_triggers.is_empty(),

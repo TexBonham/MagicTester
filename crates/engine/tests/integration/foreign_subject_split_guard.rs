@@ -47,11 +47,10 @@ fn the_swarmweaver_compound_subject_anthem_is_not_split() {
                     filters.iter().any(|filter| matches!(
                         filter,
                         TargetFilter::Typed(tf)
-                            if tf.type_filters.contains(&TypeFilter::Creature)
-                                && tf.type_filters.contains(&TypeFilter::Subtype(subtype.to_string()))
+                            if tf.type_filters == [TypeFilter::Subtype(subtype.to_string())]
                                 && tf.controller == Some(ControllerRef::You)
                     )),
-                    "expected a Creature+Subtype({subtype:?}) filter scoped to You, got {filters:?}"
+                    "expected a Subtype({subtype:?}) filter scoped to You, got {filters:?}"
                 );
             }
         }

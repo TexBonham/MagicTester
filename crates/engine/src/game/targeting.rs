@@ -2907,7 +2907,12 @@ fn captured_source_ref(
 ) -> Option<ObjectIncarnationRef> {
     match &ability.trigger_source {
         Some(source) => Some(source.identity.reference),
-        None => ability.source_ref(state),
+        // CR 113.7a + CR 608.2h: a source sacrificed as a cost (Wings of Hubris) is the object
+        // it was when the ability was announced; `source_ref` is what it became.
+        None => ability.announced_source_incarnation.map_or_else(
+            || ability.source_ref(state),
+            |incarnation| Some(ObjectIncarnationRef::of(ability.source_id, incarnation)),
+        ),
     }
 }
 

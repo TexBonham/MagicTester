@@ -228,6 +228,7 @@ fn ai_declines_a_madness_offer_it_cancelled() {
         kind: CastOfferKind::Madness {
             object_id: card,
             cost: cost(vec![ManaCostShard::Black], 0),
+            other_cost: None,
         },
     };
     assert_eq!(state.waiting_for, offer);

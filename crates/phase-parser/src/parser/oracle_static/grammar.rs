@@ -407,6 +407,30 @@ pub(crate) fn typed_filter_for_subtype(subtype: &str) -> TypedFilter {
     }
 }
 
+/// CR 109.2: "all Slivers" and "other Faeries you control", without the word "creatures", are
+/// all permanents of that type, a kindred enchantment (Bitterblossom) among them. Takes the
+/// reading of the type as a creature and lets go of what the text doesn't say.
+pub(crate) fn permanents_of_the_type(filter: TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(mut typed) => {
+            let names_a_creature_type = typed.type_filters.iter().any(|type_filter| {
+                matches!(type_filter, TypeFilter::Subtype(subtype)
+                    if infer_core_type_for_subtype(subtype).is_none())
+            });
+            if names_a_creature_type {
+                typed
+                    .type_filters
+                    .retain(|type_filter| *type_filter != TypeFilter::Creature);
+            }
+            TargetFilter::Typed(typed)
+        }
+        TargetFilter::Or { filters } => TargetFilter::Or {
+            filters: filters.into_iter().map(permanents_of_the_type).collect(),
+        },
+        other => other,
+    }
+}
+
 /// CR 110.5a + CR 506.3: Recognize a bare battlefield descriptor ("untapped",
 /// "tapped", "attacking", "blocking", "transformed", "suspected") used as a whole
 /// creature descriptor and resolve it to a creature filter carrying the matching
