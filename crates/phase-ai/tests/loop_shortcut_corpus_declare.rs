@@ -25,7 +25,8 @@ use rand::SeedableRng;
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-/// Every AI difficulty, each named by `every_difficulty_is_listed`'s wildcard-free match.
+/// Every AI difficulty that plays, each named by `every_difficulty_is_listed`'s wildcard-free
+/// match. The idle seat (`Passive`) casts and activates nothing, so it proposes no loop.
 const EVERY_DIFFICULTY: [AiDifficulty; 6] = [
     AiDifficulty::VeryEasy,
     AiDifficulty::Easy,
@@ -45,6 +46,7 @@ fn every_difficulty_is_listed() {
             AiDifficulty::Hard => 3,
             AiDifficulty::VeryHard => 4,
             AiDifficulty::CEDH => 5,
+            AiDifficulty::Passive => unreachable!("the idle seat proposes no loop"),
         };
         assert_eq!(at, rank, "{difficulty:?}");
     }
