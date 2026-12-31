@@ -624,6 +624,7 @@ mod optional_replacement_decline_keeps_resident_drain;
 mod optional_replacement_decline_unreplaced_event;
 mod oracle_of_the_alpha_conjure_power_nine;
 mod orzhov_advokist;
+mod other_enchantments_than_the_aura;
 mod other_than_attached_host_exclusion;
 mod other_than_the_permanent_that_entered;
 mod otherwise_conditional_effects;
