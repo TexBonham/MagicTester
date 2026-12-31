@@ -92,6 +92,7 @@ mod amass_the_components;
 mod ambitious_augmenter;
 mod ambuscade_one_sided_fight_anaphoric;
 mod amphin_mutineer_regression;
+mod an_enchanted_creature_dies;
 mod an_opponent_controls_n_or_more;
 mod anax_instead_branch_not_chain;
 mod anchor_to_reality;

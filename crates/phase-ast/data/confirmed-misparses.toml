@@ -800,7 +800,6 @@ face = [
   { key = "keldon firebombers", class = "wrong_count", clauses = ["When this creature enters, each player sacrifices all lands they control except for three."] },
   { key = "keldon twilight", class = "dropped_qualifier", clauses = ["At the beginning of each player's end step, if no creatures attacked this turn, that player sacrifices a creature of their choice that they controlled since the beginning of the turn."] },
   { key = "kessig", class = "wrong_object", clauses = ["Whenever chaos ensues, each creature you control gets +2/+2, gains trample, and becomes a Werewolf in addition to its other types until end of turn."] },
-  { key = "kestia, the cultivator", class = "condition_wrong", clauses = ["Whenever an enchanted creature or enchantment creature you control attacks, draw a card."] },
   { key = "kethis, the hidden hand", class = "missing_effect", clauses = ["Exile two legendary cards from your graveyard: Until end of turn, each legendary card in your graveyard gains \"You may play this card from your graveyard.\""] },
   { key = "ketria", class = "missing_effect", clauses = ["Put that card onto the battlefield or into your hand."] },
   { key = "kevin, questing dragon", class = "missing_effect", clauses = ["devour 2"] },
