@@ -242,8 +242,10 @@ impl<'a> SlotChain<'a> {
         // "It" and "that player", when only one target can be meant.
         let parent_target = || {
             let binds = match target {
-                TargetRef::Object(_) => true,
-                // After a reveal the same reference names the revealed card.
+                // After a reveal the same reference names the revealed card (Chaos Warp).
+                TargetRef::Object(_) => !self.nodes[self.declaring_node()..index]
+                    .iter()
+                    .any(|earlier| matches!(earlier.effect, Effect::RevealTop { .. })),
                 TargetRef::Player(_) => matches!(
                     node.effect,
                     Effect::Draw { .. }
@@ -893,7 +895,7 @@ mod tests {
     // --- T1: rewards for the target's controller ---
 
     #[test]
-    fn path_to_exile_charges_for_the_ais_own_creature() {
+    fn path_to_exile_spares_the_ais_own_creature() {
         let mut sc = board(2);
         let own = sc.add_creature(P0, "Colossal Dreadmaw", 6, 6).id();
         let opposing = sc.add_creature(P1, "Rumbling Baloth", 4, 4).id();
@@ -904,13 +906,13 @@ mod tests {
             cost(0, &[ManaCostShard::White]),
         );
         let state = cast(sc, path);
-        assert_charged(score(&state, &object(own)));
+        assert_rejected(score(&state, &object(own)));
         assert_helped(score(&state, &object(opposing)));
         assert_eq!(reading(&state, &object(own)), SlotReading::Hurts);
     }
 
     #[test]
-    fn ghost_quarter_charges_for_the_ais_own_land() {
+    fn ghost_quarter_spares_the_ais_own_land() {
         let mut sc = board(2);
         let own = sc.add_basic_land(P0, ManaColor::Green);
         let opposing = sc.add_basic_land(P1, ManaColor::Red);
@@ -918,7 +920,7 @@ mod tests {
             .add_land_from_oracle(P0, "Ghost Quarter", GHOST_QUARTER)
             .id();
         let state = activate(sc, quarter, 1);
-        assert_charged(score(&state, &object(own)));
+        assert_rejected(score(&state, &object(own)));
         assert_helped(score(&state, &object(opposing)));
     }
 
@@ -1600,7 +1602,7 @@ mod tests {
         let state = cast(sc, wildfire);
         let own_citadel = score(&state, &object(own_citadel));
         assert_helped(own_citadel);
-        assert_charged(score(&state, &object(own_land)));
+        assert_rejected(score(&state, &object(own_land)));
         assert_charged(score(&state, &object(opposing_citadel)));
         assert!(score(&state, &object(opposing_land)) > own_citadel);
     }

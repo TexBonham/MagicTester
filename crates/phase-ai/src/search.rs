@@ -17339,7 +17339,7 @@ mod tests {
     /// value X or less". The bot looks everywhere and takes the best card, wherever it lies, with
     /// one answer for each step.
     #[test]
-    fn an_and_or_search_opens_the_library_and_takes_the_best_card_of_both_zones() {
+    fn an_and_or_search_looks_everywhere_and_takes_the_best_card_of_both_zones() {
         let db = shared_integration_card_db();
         for (difficulty, best_in) in [
             (AiDifficulty::VeryEasy, Zone::Library),
@@ -17361,7 +17361,7 @@ mod tests {
 
             let config = create_config(difficulty, Platform::Native);
             let mut answers = Vec::new();
-            while matches!(runner.state().waiting_for, WaitingFor::SearchChoice { .. }) {
+            while !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
                 assert!(answers.len() < 2, "the search never ends: {answers:?}");
                 let mut rng = SmallRng::seed_from_u64(3);
                 let answer = choose_action(runner.state(), P0, &config, &mut rng)
@@ -17372,7 +17372,7 @@ mod tests {
             assert_eq!(
                 answers,
                 vec![
-                    GameAction::DecideOptionalEffect { accept: true },
+                    GameAction::ChooseBranch { index: 0 },
                     GameAction::SelectCards { cards: vec![best] },
                 ],
                 "{difficulty:?}, {best_in:?}"
