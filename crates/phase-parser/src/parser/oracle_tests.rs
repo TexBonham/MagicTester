@@ -47278,7 +47278,7 @@ fn printed_draw_exclusions_reach_the_intended_optional_node() {
             "Controller",
             "Fixed",
             1,
-            "ParentObjectTargetController",
+            "TriggeringSourceController",
         ),
         (
             "Harbor Guardian",

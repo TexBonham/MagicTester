@@ -45,30 +45,20 @@ pub fn resolve(
         // of the game." ("Becomes" effects inject Duration::Permanent at parse time;
         // a leading/trailing stated duration arrives here on `ability.duration`.)
         //
-        // KNOWN DEVIATION (task #129): by CR 611.2a this `UntilEndOfTurn` default is
-        // WRONG. A grant that states no duration — Waystone's Guidance ("that spell
-        // gains mobilize 1") — must last until the game ends, i.e. for as long as
-        // the affected object exists: CR 611.2c freezes the affected set when the
-        // effect begins, and CR 400.7a carries a characteristic-changing grant made to
-        // a permanent spell on the stack onto the permanent that spell becomes (CR
-        // 109.3: abilities are characteristics). Today such grants are instead pruned
-        // at cleanup. Clauses that set characteristics are stamped `Permanent` by the
-        // parser; the deviation remains for keyword, quoted-ability and rule grants.
+        // Here `None` means "the card states a duration that the parser dropped", so the grant
+        // must expire. `with_clause_duration` (parser/oracle_ir/ast.rs) stamps only the
+        // top-level clause and does not recurse into chained conjuncts, so the second conjunct
+        // of Besmirch's "Until end of turn, gain control of target creature and it gains haste"
+        // is born duration-less and is rescued *only* by this default. A grant whose ability
+        // states no duration at all arrives as `Permanent`
+        // (`oracle.rs::keep_grants_without_stated_duration`).
         //
-        // The default is retained for now because `None` is OVERLOADED at this seam.
-        // It means both "the card states no duration" (CR 611.2a ⇒ permanent) and "the
-        // card states a duration the parser dropped" (⇒ must expire), and the engine
-        // cannot tell them apart — the information is destroyed at parse time.
-        // `with_clause_duration` (parser/oracle_ir/ast.rs) stamps only the top-level
-        // clause and does not recurse into chained conjuncts, so the second conjunct of
-        // Besmirch's "Until end of turn, gain control of target creature and it gains
-        // haste" is born duration-less and is rescued *only* by this default. Flipping
-        // it here before the parser propagates stated durations across conjuncts would
-        // grant permanent haste. That parser-side distribution of a stated duration
-        // across a sentence's continuous conjuncts is BLOCKED on task #138: the IR
-        // mints whole-line item spans, with no sub-line or sentence addressing to scope
-        // the distribution to. Task #144 tracks the remaining work: that distribution
-        // plus the CR 611.2a default flip to Duration::Permanent.
+        // KNOWN DEVIATION (task #129): a grant without a duration in an ability that states one
+        // somewhere else still ends with the turn, as does a grant to a described group. That
+        // the parser distributes a stated duration across a sentence's continuous conjuncts is
+        // BLOCKED on task #138: the IR mints whole-line item spans, with no sub-line or sentence
+        // addressing to scope the distribution to. Task #144 tracks the remaining work: that
+        // distribution plus the CR 611.2a default flip to Duration::Permanent.
         let dur = ability
             .duration
             .clone()
@@ -1484,14 +1474,21 @@ fn bind_transient_effect(
         // TriggeringSource is handled via early short-circuit to avoid target propagation bugs.
         // CR 731.3c: the parent's chain set as its finder reads it: the members,
         // then the components this reader finds (D2, D7).
+        // CR 509.3 + CR 608.2k: without one, "that creature" behind "tap that creature" in a block
+        // trigger (Vertigo Spawn) is the other creature of the block.
         Some(TargetFilter::ParentTarget) if ability.targets.is_empty() => {
-            let tracked = state
-                .chain_tracked_set_id
-                .map(|id| {
+            let named = match state.chain_tracked_set_id {
+                Some(id) => {
                     crate::game::merge::tracked_set_found_objects(state, id, Some(ability), None)
-                })
-                .unwrap_or_default();
-            for obj_id in tracked {
+                }
+                None if target_filter == Some(&TargetFilter::ParentTarget) => {
+                    crate::game::targeting::block_event_referent(state, ability)
+                        .into_iter()
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+            for obj_id in named {
                 install_transient(
                     state,
                     end_permission,

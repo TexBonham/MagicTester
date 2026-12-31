@@ -2131,6 +2131,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::ChoseOtherRingBearer
         | TriggerCondition::ChoseRingBearer
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         // CR 726.1: no `legacy_player_scope` classifier exists, and both scopes
         // the parser can emit (`Controller`, `ScopedPlayer`) have non-legacy
@@ -8240,6 +8241,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsInitiative
         | TriggerCondition::NoMonarch

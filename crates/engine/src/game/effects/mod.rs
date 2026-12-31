@@ -10732,6 +10732,11 @@ fn resolve_optional_effect_decision_step(
                 }
                 resolved.context = ability.context.clone();
                 inherit_missing_parent_referent(&mut resolved, &ability);
+                if resolved.targets.is_empty() && move_picks_its_object_on_resolution(&ability) {
+                    resolved
+                        .parent_target_missing_reason
+                        .get_or_insert(ParentTargetMissingReason::ChooseFromZone);
+                }
                 // CR 608.2c: This optional effect was DECLINED — the decline
                 // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
                 // relative to *this* decision, not a stale `true` inherited
@@ -10758,6 +10763,19 @@ fn resolve_optional_effect_decision_step(
         }
     }
     Ok(ResolutionProgress::Complete)
+}
+
+/// CR 608.2c + CR 609.3: "you may put a creature card from your hand onto the battlefield" picks
+/// its card as it resolves. Declined, or with no card to pick, it names none, so "it" / "that
+/// creature" in the next sentence is nothing: neither the ability's source nor the object of the
+/// trigger event stands in for it (Hellkite Courser, Ilharg).
+fn move_picks_its_object_on_resolution(ability: &ResolvedAbility) -> bool {
+    matches!(&ability.effect, Effect::ChangeZone { target, .. } if !target.is_context_ref())
+        && ability.target_choice_timing == TargetChoiceTiming::Resolution
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
 }
 
 /// CR 608.2c + CR 118.12: an unconditional `ContinuationStep` is a resolution
@@ -14761,6 +14779,7 @@ fn trigger_matchers_read_filter_population(
         unless_pay,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         expend_threshold: _,
         attack_target_filter: _,
@@ -15108,6 +15127,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::LifeTotalGE { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
@@ -25528,6 +25548,15 @@ fn optional_instruction_is_infeasible(
             target: TargetFilter::SelfRef,
             ..
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
+        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
+        Effect::SetTapState {
+            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
+        }
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the

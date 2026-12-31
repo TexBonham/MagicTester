@@ -48,11 +48,12 @@ use super::oracle_nom::condition::{
     parse_elided_subject_state_condition, parse_havent,
 };
 use super::oracle_nom::condition::{
-    parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
-    source_attacked_or_blocked_this_turn_filter,
+    parse_current_phase_condition, parse_it_copula, parse_source_counters_exist,
+    parse_source_has_counters,
 };
 use super::oracle_nom::condition::{
-    parse_it_copula, parse_source_counters_exist, parse_source_has_counters,
+    parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
+    source_attacked_or_blocked_this_turn_filter,
 };
 use super::oracle_nom::duration::parse_self_reference_subject;
 use super::oracle_nom::error::{oracle_err, OracleResult};
@@ -109,19 +110,19 @@ use crate::types::ability::{
     AttackDefenderMatch, AttackersDeclaredCountSubject, BlockPairDirection, BlockerCountThreshold,
     CardSelectionMode, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
     CastVariantPaid, CoAttackerScope, CoinFlipResult, CombatRelation, CombatRelationSubject,
-    Comparator, ControllerRef, CountScope, CounterTriggerFilter, DamageAmountScope,
-    DamageAmountThreshold, DamageChannel, DamageKindFilter, DamageReceivedGrouping,
-    DelayedTriggerCondition, DestinationConstraint, DieResultFilter, Duration, Effect, EffectScope,
-    EventOccurrence, FilterProp, GameRestriction, IllegalTargetsDisposition,
-    LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope, OriginConstraint,
-    ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter, PlayerRelation,
-    PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope, QuantityExpr,
-    QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope, SacrificeAggregateStat,
-    SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion, SpentColor,
-    StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter, TargetChoiceTiming,
-    TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend,
-    TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneChoiceCandidateSource,
-    ZoneRef,
+    Comparator, ControllerRef, CountScope, CounterOccurrence, CounterTriggerFilter,
+    DamageAmountScope, DamageAmountThreshold, DamageChannel, DamageKindFilter,
+    DamageReceivedGrouping, DelayedTriggerCondition, DestinationConstraint, DieResultFilter,
+    Duration, Effect, EffectScope, EventOccurrence, FilterProp, GameRestriction,
+    IllegalTargetsDisposition, LibraryInstructionActor, ManaAbilityProducedFilter, ObjectScope,
+    OriginConstraint, ParsedCondition, PermissionGrantee, PlayOriginQualifier, PlayerFilter,
+    PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
+    QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
+    SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
+    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
+    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
+    ZoneChoiceCandidateSource, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -4319,6 +4320,27 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
 
+    // CR 509.3 + CR 608.2c: "Whenever ~ blocks a creature, that creature ..." is about the other
+    // creature. The event's source is the blocker (or the attacker, where the trigger looks at
+    // "becomes blocked by a creature").
+    if matches!(
+        def.mode,
+        TriggerMode::Blocks | TriggerMode::BlocksOrBecomesBlocked
+    ) && def.valid_target.is_some()
+    {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            rebind_grants_to_other_creature_of_block(execute);
+        }
+    }
+
+    // CR 603.2 + CR 608.2k: with no target before it, "that creature's controller may ..." names
+    // the creature that died or entered (Fecundity, Pandemonium).
+    if def.mode == TriggerMode::ChangesZone {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            rebind_actor_to_event_object_controller(execute, &ir.source_text);
+        }
+    }
+
     // CR 120.1 + CR 109.4 + CR 608.2c: A damage trigger with an OBJECT
     // recipient makes "that creature's controller" / "its controller"
     // the controller of the damage RECIPIENT. Both `ParentTargetController` and
@@ -5301,6 +5323,55 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
     }
 }
 
+/// CR 608.2c: points the grants of a block trigger that name "that creature" at the parent anaphor,
+/// which the engine reads as the other creature of the block (`blocked_attacker_from_event`), as
+/// every other instruction there does ("tap that creature", "destroy that creature").
+fn rebind_grants_to_other_creature_of_block(ability: &mut AbilityDefinition) {
+    let mut node = Some(ability);
+    while let Some(link) = node {
+        if let Effect::GenericEffect {
+            target: Some(target @ TargetFilter::TriggeringSource),
+            static_abilities,
+            ..
+        } = link.effect.as_mut()
+        {
+            if static_abilities
+                .iter()
+                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget))
+            {
+                *target = TargetFilter::ParentTarget;
+            }
+        }
+        node = link.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 603.2 + CR 608.2k: the first instruction of a trigger can't refer to a target, so the player
+/// it names by "that creature's controller" is the controller of the event's creature.
+/// CR 603.3d: "any target of their choice" (Pandemonium) lets that player announce the target.
+fn rebind_actor_to_event_object_controller(first: &mut AbilityDefinition, trigger_text: &str) {
+    if first.player_scope != Some(PlayerFilter::ParentObjectTargetController) {
+        return;
+    }
+    first.player_scope = Some(PlayerFilter::TriggeringSourceController);
+    let chooses_target =
+        nom_primitives::scan_at_word_boundaries(&trigger_text.to_lowercase(), |input| {
+            value(
+                (),
+                (
+                    tag::<_, _, OracleError<'_>>("target "),
+                    opt(tag("creature ")),
+                    tag("of their choice"),
+                ),
+            )
+            .parse(input)
+        })
+        .is_some();
+    if chooses_target {
+        first.target_chooser = Some(TargetFilter::TriggeringSourceController);
+    }
+}
+
 /// CR 509.3a + CR 603.7b + CR 608.2c: In a delayed "whenever a creature
 /// blocks this turn" payload, the possessive "its controller" names the
 /// creature that caused the firing, not the spell's destroyed target. The
@@ -6160,6 +6231,12 @@ fn lower_first_time_event(
             attach_event_window(def, Some(TriggerCondition::FirstTimeObjectTappedThisTurn));
         }
         _ if limit != FirstTimeLimit::Turn => return Err(()),
+        // The turn's record of these tells whether it happened before. The firing count that
+        // `lowered_trigger_constraint` adds takes care of two events at once ("investigate
+        // twice"), and is all there is for the other events.
+        _ if first_occurrence_is_on_record(def) => {
+            def.event_occurrence = Some(EventOccurrence::FirstEachTurn);
+        }
         _ => return Ok(()),
     }
     if limit == FirstTimeLimit::OwnTurn {
@@ -6171,6 +6248,19 @@ fn lower_first_time_event(
         }
     }
     Ok(())
+}
+
+/// Events with an own record of the turn, as far as it answers what the trigger asks: counters
+/// put on the source, any cards discarded, surveils, investigations, any tokens created.
+fn first_occurrence_is_on_record(def: &TriggerDefinition) -> bool {
+    match def.mode {
+        TriggerMode::CounterAdded => def.valid_card == Some(TargetFilter::SelfRef),
+        TriggerMode::Discarded | TriggerMode::DiscardedAll | TriggerMode::TokenCreated => {
+            def.valid_card.is_none()
+        }
+        TriggerMode::Surveil | TriggerMode::Investigated => true,
+        _ => false,
+    }
 }
 
 /// CR 603.2: the one constraint a definition can hold, and the turn window that
@@ -6186,7 +6276,8 @@ fn lowered_trigger_constraint(
     def: &TriggerDefinition,
 ) -> Result<(Option<TriggerConstraint>, Option<TriggerCondition>), ()> {
     let first_time_limit = if attack_declaration_ordinal(modifiers, &def.mode).is_some()
-        || def.event_occurrence == Some(EventOccurrence::FirstEachTurn)
+        || (def.event_occurrence == Some(EventOccurrence::FirstEachTurn)
+            && !first_occurrence_is_on_record(def))
     {
         None
     } else {
@@ -10156,6 +10247,25 @@ fn extract_if_condition_with_card_name(
     )
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = loyalty_threshold {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
+    // CR 603.4 + CR 505.1: "When this enchantment enters, if it's your main phase, ..."
+    // (All-Out Assault): outside that phase the ability doesn't trigger, so the
+    // sentences behind the first one don't happen, either.
+    let current_phase = delimited(
+        tag("if "),
+        map_opt(parse_current_phase_condition, |condition| {
+            static_condition_to_trigger_condition(&condition)
+        }),
+        peek(tag(",")),
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = current_phase {
         let consumed = lower.len() - leading_if_start - rest.len();
         return IfExtraction::hoisted(
             strip_condition_clause(text, leading_if_start, consumed),
@@ -16979,6 +17089,7 @@ fn trigger_condition_objects(
         unless_pay: _,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         expend_threshold: _,
         player_actions: _,
@@ -17463,6 +17574,7 @@ fn condition_names_source(condition: &TriggerCondition) -> bool {
         | TriggerCondition::ControlsNone { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::QuantityComparison { .. }
         | TriggerCondition::QuantityQuality { .. }
@@ -19323,8 +19435,15 @@ fn try_parse_event(
         // (game/triggers.rs) inspects `obj.tapped` on the object named by the
         // triggering zone-change event, which by then reflects the
         // post-replacement state.
+        // CR 603.4: the rider is part of the trigger event, no intervening "if": tapping
+        // the permanent with the ability on the stack takes nothing away from it.
         if let Some(cond) = parse_enters_tapped_state_rider(after_enter) {
-            def.condition = Some(append_trigger_condition(def.condition.take(), cond));
+            def.condition = Some(append_trigger_condition(
+                def.condition.take(),
+                TriggerCondition::EventTime {
+                    condition: Box::new(cond),
+                },
+            ));
         }
 
         // CR 702.138c + CR 603.11: "enters this way" — the linked triggered
@@ -19465,6 +19584,9 @@ fn try_parse_event(
                 // Ordinary player recipient ("to a player" / "to an opponent" /
                 // …) — unchanged from the pre-Taii behavior.
                 def.valid_target = Some(filter);
+            } else if after_damage.trim().is_empty() {
+                // CR 603.2c: "deals combat damage" to whomever: one occurrence.
+                def.damage_received_grouping = DamageReceivedGrouping::PerSource;
             }
             if has_unmodelled_damage_recipient_predicate(after_damage) {
                 return Some(unknown_trigger_definition(full_lower));
@@ -21928,6 +22050,10 @@ fn try_parse_source_deals_damage_trigger(lower: &str) -> Option<(TriggerMode, Tr
     if has_recipient_tail && valid_target.is_none() {
         return None;
     }
+    // CR 603.2c: "deals damage" to whomever: one occurrence.
+    if after_damage.trim().is_empty() {
+        def.damage_received_grouping = DamageReceivedGrouping::PerSource;
+    }
     def.valid_target = valid_target;
     attach_event_window(&mut def, window);
     Some((TriggerMode::DamageDone, def))
@@ -23315,15 +23441,23 @@ fn try_parse_n_or_more_attacks(lower: &str) -> Option<(TriggerMode, TriggerDefin
     // intervening-if binds alone — the Squall shape. Only above one does
     // the head emit its own count.
     if min_count > 1 {
-        if attacks_you {
-            // CR 508.1 + CR 508.5 + CR 603.2: the count names the
-            // controller defender through the purpose-built AttackTarget
-            // subject (a head fact — EventTime), mirroring the "attacks
-            // you with N or more" sibling below.
+        // CR 508.1 + CR 508.5 + CR 603.2: the count names the attacked player
+        // through the purpose-built AttackTarget subject (a head fact —
+        // EventTime): the controller in "attack you", mirroring the "attacks
+        // you with N or more" sibling below, and an opponent when creatures
+        // you control "attack a player". CR 508.3e: attackers of another player
+        // or of a planeswalker or battle don't count (Horn of the Mark).
+        let attacked_player = if attacks_you {
+            Some(ControllerRef::You)
+        } else {
+            (attacks_player && count_scope == Some(ControllerRef::You))
+                .then_some(ControllerRef::Opponent)
+        };
+        if let Some(controller) = attacked_player {
             def.condition = Some(TriggerCondition::EventTime {
                 condition: Box::new(TriggerCondition::AttackersDeclaredCount {
                     subject: AttackersDeclaredCountSubject::AttackTarget {
-                        controller: ControllerRef::You,
+                        controller,
                         attacked: AttackTargetFilter::Player,
                         filter: filter_narrows_beyond_creature(&filter).then_some(filter.clone()),
                     },
@@ -23766,26 +23900,40 @@ fn parse_bare_zone_token(input: &str) -> OracleResult<'_, Zone> {
     .parse(input)
 }
 
-/// Parse a single zone token: "your library" → Zone::Library, "your graveyard" → Zone::Graveyard.
-/// Returns the typed zone and the remaining input. Used by the disjunctive
-/// source-zone combinator below.
-fn parse_your_zone_token(input: &str) -> nom::IResult<&str, Zone, OracleError<'_>> {
+/// Parse a single source-zone token with its owner qualifier: "your library" →
+/// (Library, You), "graveyards" → (Graveyard, Unqualified). A bare zone ("[your
+/// library or] hand") has none and inherits the first one's
+/// ([`resolve_origin_union_qualifier`]). Used by the disjunctive source-zone
+/// combinator below.
+fn parse_source_zone_token(input: &str) -> OracleResult<'_, (Zone, Option<OriginOwnerQualifier>)> {
     alt((
-        value(Zone::Library, tag::<_, _, OracleError<'_>>("your library")),
-        value(Zone::Graveyard, tag("your graveyard")),
-        value(Zone::Hand, tag("your hand")),
+        map(
+            preceded(
+                tag("your "),
+                alt((
+                    value(Zone::Library, tag("library")),
+                    value(Zone::Graveyard, tag("graveyard")),
+                    value(Zone::Hand, tag("hand")),
+                )),
+            ),
+            |zone| (zone, Some(OriginOwnerQualifier::You)),
+        ),
         // CR 400.1: source zones expressed player-agnostically — bare plural
         // "graveyards"/"libraries" (any player's), "a graveyard", or "the
         // battlefield" (Ketramose, the New Dawn: "…from graveyards and/or the
-        // battlefield"). The batched trigger keys on the zone TYPE the exile
-        // came from, so these lower to the same `Zone` as the "your" forms.
-        value(Zone::Graveyard, tag("graveyards")),
-        value(Zone::Graveyard, tag("a graveyard")),
-        value(Zone::Library, tag("libraries")),
-        value(Zone::Battlefield, tag("the battlefield")),
+        // battlefield").
+        map(
+            alt((
+                value(Zone::Graveyard, tag("graveyards")),
+                value(Zone::Graveyard, tag("a graveyard")),
+                value(Zone::Library, tag("libraries")),
+                value(Zone::Battlefield, tag("the battlefield")),
+            )),
+            |zone| (zone, Some(OriginOwnerQualifier::Unqualified)),
+        ),
+        map(parse_bare_zone_token, |zone| (zone, None)),
     ))
     .parse(input)
-    .or_else(|_| parse_bare_zone_token(input))
 }
 
 /// Parse a one-or-two zone union ("<zone>" or "<zone> and/or|or|and <zone>")
@@ -23794,9 +23942,9 @@ fn parse_your_zone_token(input: &str) -> nom::IResult<&str, Zone, OracleError<'_
 ///
 /// Composable: one token invocation per alternative, joined by the shared
 /// "and/or" (canonical) / "or" / "and" disjunction combinator.
-fn parse_disjunctive_zone_pair<'a, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<Zone>>
+fn parse_disjunctive_zone_pair<'a, T, F>(input: &'a str, mut token: F) -> OracleResult<'a, Vec<T>>
 where
-    F: FnMut(&'a str) -> OracleResult<'a, Zone>,
+    F: FnMut(&'a str) -> OracleResult<'a, T>,
 {
     let (input, first) = token(input)?;
     // Optional second zone joined by "and/or" (canonical), "or", or "and".
@@ -23816,12 +23964,14 @@ where
 
 /// Parse a zone-set phrase such as "your library", "your graveyard",
 /// or "your library and/or your graveyard" / "your graveyard and/or your library".
-/// Returns the list of source zones in reading order.
+/// Returns the source zones in reading order, each with its owner qualifier.
 ///
 /// The exile-path instantiation of [`parse_disjunctive_zone_pair`] over
-/// [`parse_your_zone_token`].
-fn parse_disjunctive_zone_set(input: &str) -> nom::IResult<&str, Vec<Zone>, OracleError<'_>> {
-    parse_disjunctive_zone_pair(input, parse_your_zone_token)
+/// [`parse_source_zone_token`].
+fn parse_disjunctive_zone_set(
+    input: &str,
+) -> OracleResult<'_, Vec<(Zone, Option<OriginOwnerQualifier>)>> {
+    parse_disjunctive_zone_pair(input, parse_source_zone_token)
 }
 
 /// Parse "whenever one or more cards are put into exile from <zone-set>" — a batched
@@ -23862,7 +24012,22 @@ fn try_parse_one_or_more_put_into_exile_from(
 
         let mut def = make_base();
         def.mode = TriggerMode::ChangesZoneAll;
-        def.origin_zones = zones;
+        // CR 400.3: "your library and/or your graveyard" (Laelia) hold your cards alone,
+        // whoever exiles them; "graveyards" (Ketramose) are everybody's.
+        let head = zones.first().and_then(|(_, qualifier)| *qualifier);
+        let last = zones.last().and_then(|(_, qualifier)| *qualifier);
+        def.valid_card = match resolve_origin_union_qualifier(head, last) {
+            OriginUnionQualifier::You => Some(with_owner_scope(
+                TargetFilter::Typed(TypedFilter::card()),
+                ControllerRef::You,
+            )),
+            OriginUnionQualifier::Unqualified => None,
+            // No single owner reading: leave the line unread.
+            OriginUnionQualifier::Opponent
+            | OriginUnionQualifier::AnaphorTheir
+            | OriginUnionQualifier::Mixed => continue,
+        };
+        def.origin_zones = zones.into_iter().map(|(zone, _)| zone).collect();
         def.destination = Some(Zone::Exile);
         def.batched = true;
         if only_during_your_turn {
@@ -23873,7 +24038,7 @@ fn try_parse_one_or_more_put_into_exile_from(
         // (e.g. Laelia the Blade Reforged, Rakshasa Vizier) is on the battlefield, and
         // it doesn't state that it functions from any other zone — so it keeps
         // make_base()'s battlefield-only default. There is no self-referential subject
-        // here (valid_card is None), so no graveyard/exile look-back zones are needed.
+        // here, so no graveyard/exile look-back zones are needed.
         return Some((TriggerMode::ChangesZoneAll, def));
     }
 
@@ -24545,6 +24710,15 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         def.constraint = Some(TriggerConstraint::MaxTimesPerTurn { max: 1 });
     }
     // "each player's upkeep" / "each upkeep" / "the end step" → no constraint (fires every turn)
+
+    // CR 505.1a: "your second main phase" is one phase of the turn; "each of your postcombat
+    // main phases" (Neheb) and "your postcombat main phase" are every one after combat.
+    if scan_contains(phase_text, "second main phase") {
+        attach_event_window(
+            &mut def,
+            Some(TriggerCondition::FirstPostcombatMainPhaseOfTurn),
+        );
+    }
 
     Some((TriggerMode::Phase, def))
 }
@@ -27199,6 +27373,10 @@ fn try_parse_counter_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         def.batched = true;
     }
 
+    if parse_single_counter_prefix(counter_prefix) {
+        def.counter_occurrence = CounterOccurrence::PerCounter;
+    }
+
     // CR 603.2c: "Whenever you put …" / "Whenever an opponent puts …" gates the
     // trigger on the player who placed the counters. The passive "counters are
     // put on ~" form matches no actor and leaves `valid_target` unset (fires
@@ -27245,6 +27423,11 @@ fn parse_counter_actor_prefix(prefix: &str) -> Option<TargetFilter> {
     )))
     .parse(prefix.trim_start())
     .ok()?;
+    parse_counter_actor(rest).ok().map(|(_, filter)| filter)
+}
+
+/// CR 603.2c: the player who puts the counters, with the verb.
+fn parse_counter_actor(input: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
             TargetFilter::Controller,
@@ -27263,9 +27446,26 @@ fn parse_counter_actor_prefix(prefix: &str) -> Option<TargetFilter> {
             )),
         ),
     ))
-    .parse(rest)
-    .ok()
-    .map(|(_, filter)| filter)
+    .parse(input)
+}
+
+/// CR 603.2c + CR 122.1: whether the text before "counter" names a single one, of a kind or of
+/// any: "whenever a +1/+1 ", "whenever you put a ". "One or more", "the twelfth hour" and a
+/// counter that isn't the event's subject ("a creature with a coin ") don't.
+fn parse_single_counter_prefix(prefix: &str) -> bool {
+    (
+        opt(alt((
+            tag::<_, _, OracleError<'_>>("whenever "),
+            tag("when "),
+        ))),
+        opt(parse_counter_actor),
+        alt((tag("another "), tag("an "), tag("a "))),
+    )
+        .parse(prefix.trim_start())
+        .is_ok_and(|(kind, _)| {
+            let kind = kind.trim();
+            kind.is_empty() || crate::types::counter::try_parse_counter_type(kind).is_some()
+        })
 }
 
 /// CR 608.2c: Map a counter-placement actor gate to the `ControllerRef` its
@@ -27431,8 +27631,9 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         }
         // CR 603.2c: "you remove one or more ... counters" is one occurrence
         // per recipient per simultaneous batch; "you remove a ... counter" is
-        // one occurrence per removal event (per-counter multiplicity: #10901).
+        // one occurrence per counter.
         def.batched = matches!(quantity, CounterRemovalQuantity::OneOrMore);
+        def.counter_occurrence = quantity.occurrence();
         return Some((TriggerMode::CounterRemoved, def));
     }
 
@@ -27528,6 +27729,7 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
     // simultaneous removal event, so it fires once per batch (per recipient at
     // runtime). The flag is the phrasing's granularity and is never re-gated.
     def.batched = matches!(quantity, CounterRemovalQuantity::OneOrMore);
+    def.counter_occurrence = quantity.occurrence();
     if let Some(zone) = zone_constraint {
         def.trigger_zones = vec![zone];
     }
@@ -27537,7 +27739,7 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
 
 /// Grammatical quantifier of a counter-removal trigger, shared by both voices:
 /// "a [type] counter is removed" / "you remove a [type] counter" (one
-/// occurrence per removal event; per-counter multiplicity is #10901), "one or more [type] counters are removed" /
+/// occurrence per counter), "one or more [type] counters are removed" /
 /// "you remove one or more [type] counters" (one occurrence per recipient per
 /// simultaneous batch), and the passive-only "the last [type] counter is
 /// removed" (one occurrence, only on the removal that leaves none of that
@@ -27547,6 +27749,15 @@ enum CounterRemovalQuantity {
     Singular,
     OneOrMore,
     Last,
+}
+
+impl CounterRemovalQuantity {
+    fn occurrence(self) -> CounterOccurrence {
+        match self {
+            Self::Singular => CounterOccurrence::PerCounter,
+            Self::OneOrMore | Self::Last => CounterOccurrence::PerChange,
+        }
+    }
 }
 
 /// CR 603.6c: Parse the source-zone tail of a "put into a graveyard" clause.
@@ -28407,28 +28618,11 @@ fn parse_qualified_graveyard_origin_zone_token(
 }
 
 /// CR 603.6c: qualified one-or-two member union over
-/// [`parse_qualified_graveyard_origin_zone_token`]. Mirrors
-/// [`parse_disjunctive_zone_pair`]'s separator grammar ("and/or" / "or" /
-/// "and") in a graveyard-private helper rather than genericizing the shared
-/// combinator, so the exile batched path that instantiates it stays
-/// byte-identical.
+/// [`parse_qualified_graveyard_origin_zone_token`].
 fn parse_qualified_graveyard_origin_pair(
     input: &str,
 ) -> OracleResult<'_, Vec<(Zone, Option<OriginOwnerQualifier>)>> {
-    let (input, first) = parse_qualified_graveyard_origin_zone_token(input)?;
-    // Optional second member joined by "and/or" (canonical), "or", or "and".
-    let second = alt((
-        tag::<_, _, OracleError<'_>>(" and/or "),
-        tag(" or "),
-        tag(" and "),
-    ))
-    .parse(input)
-    .ok()
-    .and_then(|(after_sep, _)| parse_qualified_graveyard_origin_zone_token(after_sep).ok());
-    match second {
-        Some((rest, second)) => Ok((rest, vec![first, second])),
-        None => Ok((input, vec![first])),
-    }
+    parse_disjunctive_zone_pair(input, parse_qualified_graveyard_origin_zone_token)
 }
 
 /// Resolve the two member qualifiers of an origin union to one

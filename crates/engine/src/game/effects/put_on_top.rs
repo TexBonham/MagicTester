@@ -117,10 +117,10 @@ pub fn resolve(
     // not follow a later object that reuses the source ID. This stays after
     // `resolved_targets`: an empty ParentTarget can instead resolve a real
     // event-context referent, which must not be mistaken for the source
-    // fallback. Triggered abilities retain the trigger-aware immediate-
-    // departure successor exceptions through `self_ref_is_current`.
+    // fallback. Triggered abilities retain the trigger-aware successor
+    // exceptions through `finds_source_successor`.
     let source_is_current = if ability.trigger_source.is_some() {
-        ability.self_ref_is_current(state)
+        ability.finds_source_successor(state)
     } else {
         ability.source_is_current(state)
     };
@@ -131,7 +131,7 @@ pub fn resolve(
                 TargetFilter::None | TargetFilter::ParentTarget
             ));
     // `resolved_targets` already returns EMPTY for a stale non-triggered
-    // `SelfRef` (`ResolvedAbility::self_ref_is_current`); the `[source]` shape is
+    // `SelfRef` (`ResolvedAbility::finds_source_successor`); the `[source]` shape is
     // the triggered and `None`/`ParentTarget` fallbacks.
     if resolves_to_source
         && (effective_targets.is_empty()

@@ -20,7 +20,7 @@
 //! this artifact: Add one mana of any color,' and it loses all other card types"
 //! lowers to a `GenericEffect` carrying `SetCardTypes{[Artifact]}`,
 //! `AddSubtype{Treasure}`, and a `GrantAbility`, bound to the returned object
-//! (`TriggeringSource`) as a `Duration::UntilHostLeavesPlay` continuous effect.
+//! (`TriggeringSource`) as a `Duration::Permanent` continuous effect.
 //! Parser round-trip and runtime binding tests below.
 //!
 //! Now supported (S25 P2e — Moonlit Meditation): "The first time you would create
@@ -442,11 +442,12 @@ fn vraska_reanimate_copula_parses_to_treasure_artifact_grant() {
 
     let (mods, duration, _target) =
         generic_effect_static_mods(copula).expect("copula GenericEffect has a static def");
-    // CR 611.2a + CR 400.7: indefinite, ends when the returned object leaves play.
+    // CR 611.2a: no duration is stated, so it lasts as long as the returned object, also when
+    // Vraska is gone.
     assert_eq!(
         duration,
-        &Some(Duration::UntilHostLeavesPlay),
-        "reanimate copula must be UntilHostLeavesPlay, not Permanent (C3)"
+        &Some(Duration::Permanent),
+        "the copula of the returned card doesn't end with its source"
     );
     // The copula binds to the RETURNED object (the triggering source), not Vraska.
     let affected = match copula {
@@ -617,8 +618,8 @@ fn brilliance_otherwise_animation_parses_to_robot_spec() {
         generic_effect_static_mods(anim).expect("animation GenericEffect has a static def");
     assert_eq!(
         duration,
-        &Some(Duration::UntilHostLeavesPlay),
-        "reanimate-then-animate else must be UntilHostLeavesPlay, not Permanent (C3)"
+        &Some(Duration::Permanent),
+        "the animation of the returned card doesn't end with its source"
     );
     let affected = match anim {
         Effect::GenericEffect {

@@ -1296,12 +1296,13 @@ fn grant_already_active(state: &GameState, obj_id: ObjectId, grant: &Grant) -> b
     }
 }
 
-/// True iff `obj_id` is affected by an active `UntilEndOfTurn` transient
-/// continuous effect that grants `mode` — **from any source**.
+/// True iff `obj_id` is affected by an active `UntilEndOfTurn` or `Permanent`
+/// transient continuous effect that grants `mode` — **from any source**.
 ///
 /// CR 514.2: "until end of turn" effects end at cleanup, so a UEOT grant found
 /// here is still in force for the remainder of this turn and re-granting the
-/// same mode changes nothing. Unlike `object_has_active_same_source_pump` this
+/// same mode changes nothing. CR 611.2a: a grant with no stated duration (Surge
+/// Engine) lasts longer still. Unlike `object_has_active_same_source_pump` this
 /// deliberately does not filter on the granting source: "this creature can't be
 /// blocked" is in force no matter which permanent said it, and a same-source
 /// filter would still let the AI pay to duplicate a mode another permanent
@@ -1315,7 +1316,7 @@ fn grant_already_active(state: &GameState, obj_id: ObjectId, grant: &Grant) -> b
 /// `combat::has_cant_be_blocked_static`.
 fn object_has_active_static_mode(state: &GameState, obj_id: ObjectId, mode: &StaticMode) -> bool {
     state.transient_continuous_effects.iter().any(|tce| {
-        matches!(tce.duration, Duration::UntilEndOfTurn)
+        matches!(tce.duration, Duration::UntilEndOfTurn | Duration::Permanent)
             && tce
                 .modifications
                 .iter()

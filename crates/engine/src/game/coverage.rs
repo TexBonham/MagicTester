@@ -5428,6 +5428,9 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
         crate::types::ability::DamageReceivedGrouping::WholeBatch => {
             d.push(("damage received grouping".into(), "whole batch".into()));
         }
+        crate::types::ability::DamageReceivedGrouping::PerSource => {
+            d.push(("damage received grouping".into(), "per source".into()));
+        }
     }
     if let Some(vt) = &trig.valid_target {
         d.push(("valid target".into(), fmt_target(vt)));
@@ -5457,7 +5460,8 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
     if trig.event_occurrence == Some(EventOccurrence::FirstEachTurn) {
         let label = match trig.mode {
             TriggerMode::LifeGained | TriggerMode::LifeLost => "life change occurrence",
-            _ => "zone change occurrence",
+            TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll => "zone change occurrence",
+            _ => "occurrence",
         };
         d.push((label.into(), "first each turn".into()));
     }
@@ -5810,6 +5814,7 @@ fn fmt_trigger_condition(
         TC::SourceAttackedThisCombat => "source attacked this combat".into(),
         TC::SourceBlockedThisCombat => "source blocked this combat".into(),
         TC::FirstCombatPhaseOfTurn => "first combat phase of the turn".into(),
+        TC::FirstPostcombatMainPhaseOfTurn => "second main phase of the turn".into(),
         TC::CastSpellThisTurn { filter } => match filter {
             Some(f) => format!("cast a {} spell this turn", fmt_target(f)),
             None => "cast a spell this turn".into(),
@@ -12833,6 +12838,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::ControlsNone { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
@@ -20177,13 +20183,16 @@ mod tests {
 
     #[test]
     fn damage_received_grouping_reaches_parse_details() {
-        use crate::types::ability::DamageReceivedGrouping::{PerEvent, PerRecipient, WholeBatch};
+        use crate::types::ability::DamageReceivedGrouping::{
+            PerEvent, PerRecipient, PerSource, WholeBatch,
+        };
 
         let mut trig = TriggerDefinition::new(TriggerMode::DamageReceived);
         for (grouping, expected) in [
             (PerEvent, None),
             (PerRecipient, Some("per recipient")),
             (WholeBatch, Some("whole batch")),
+            (PerSource, Some("per source")),
         ] {
             trig.damage_received_grouping = grouping;
             let details = trigger_details(&trig);

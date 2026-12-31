@@ -10239,8 +10239,32 @@ fn attach_host_enchant_filter(
         _ => return None,
     };
 
-    let filter = crate::game::effects::change_targets::aura_enchant_filter(state, attachment_id)?;
-    let controller = state.objects.get(&attachment_id)?.controller;
+    // CR 614.12 + CR 712.11a: an Aura that the instruction before puts onto the battlefield
+    // transformed is judged by the face it will have there ("return this card to the battlefield
+    // transformed under your control attached to target opponent", Radiant Grace).
+    let enters_transformed = spec
+        .path
+        .split_last()
+        .and_then(|(_, parent)| node_at(ability, parent))
+        .is_some_and(|parent| {
+            matches!(
+                parent.effect,
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    enter_transformed: true,
+                    ..
+                }
+            )
+        });
+    let attached = state.objects.get(&attachment_id)?;
+    let filter = if enters_transformed && !attached.transformed && attached.back_face.is_some() {
+        let mut entrant = attached.clone();
+        crate::game::printed_cards::swap_object_faces(&mut entrant);
+        crate::game::zone_pipeline::aura_enchant_filter_of(&entrant)?
+    } else {
+        crate::game::effects::change_targets::aura_enchant_filter(state, attachment_id)?
+    };
+    let controller = attached.controller;
     Some((filter, attachment_id, controller))
 }
 

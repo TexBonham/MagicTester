@@ -153,6 +153,25 @@ pub(super) fn tap_untap_target_ids(
     }
 }
 
+/// CR 608.2d + CR 701.26a: "you may tap it" / "they may tap that permanent" is no option when
+/// the permanent it names is tapped already, can't be tapped or is gone (Charismatic
+/// Conqueror, Gitaxian Anatomist): "if you do" and "if they don't" then read a declined offer.
+pub(super) fn optional_named_tap_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> bool {
+    !tap_untap_target_ids(state, ability, target)
+        .iter()
+        .any(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|object| object.zone == Zone::Battlefield && !object.tapped)
+                && !crate::game::restrictions::object_cant_tap(state, *id)
+        })
+}
+
 /// CR 701.26a (tap) / CR 701.26b (untap): Resolve `Effect::SetTapState`.
 ///
 /// The `scope` field is load-bearing and genuinely divergent:
