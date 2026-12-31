@@ -42061,6 +42061,18 @@ enum MissingParentReferent {
     HostObject,
 }
 
+impl MissingParentReferent {
+    /// Whether the missing referent is an "enchanted/equipped X" host. CR 608.2h: an
+    /// instruction that reads such a host as a number or as the source of its damage has
+    /// nothing to read; it must not read the Aura or Equipment itself instead.
+    fn is_host(self) -> bool {
+        match self {
+            Self::ForwardResult => false,
+            Self::HostObjectAndMetadata | Self::HostObject => true,
+        }
+    }
+}
+
 fn effect_chain_depends_on_missing_forward_result(
     effect: &Effect,
     missing: MissingParentReferent,
@@ -42084,11 +42096,20 @@ fn effect_chain_depends_on_missing_forward_result(
         MissingParentReferent::HostObject => effect_requires_parent_target_object(effect),
     };
     direct
-        || matches!(
-            effect,
-            Effect::CreateDelayedTrigger { effect: definition, .. }
-                if delayed_payload_depends_on_missing_parent_referent(definition, missing)
-        )
+        || match effect {
+            Effect::CreateDelayedTrigger {
+                effect: definition, ..
+            } => delayed_payload_depends_on_missing_parent_referent(definition, missing),
+            // CR 608.2d: a choice between instructions on the host ("you may tap or untap
+            // equipped creature") isn't offered without it.
+            Effect::ChooseOneOf { branches, .. } if missing.is_host() => branches
+                .iter()
+                .any(|branch| delayed_payload_depends_on_missing_parent_referent(branch, missing)),
+            _ => {
+                missing.is_host()
+                    && crate::types::ability::effect_reads_chain_target_beyond_slots(effect)
+            }
+        }
 }
 
 /// CR 603.7c + CR 608.2h: Whether a delayed trigger's payload (its effect,
@@ -42355,7 +42376,15 @@ fn without_missing_parent_referent_dependencies(
         }
     }
 
-    if effect_chain_depends_on_missing_forward_result(&remaining.effect, missing) {
+    // CR 608.2h: a condition that measures the missing host ("if its power is 4 or
+    // greater") can't be true.
+    let condition_reads_host = missing.is_host()
+        && ability.condition.as_ref().is_some_and(|condition| {
+            condition.any_quantity_expr(&crate::types::ability::quantity_reads_chain_target)
+        });
+    if condition_reads_host
+        || effect_chain_depends_on_missing_forward_result(&remaining.effect, missing)
+    {
         return first_independent_forward_result_sibling(ability.sub_ability.as_deref(), missing);
     }
 

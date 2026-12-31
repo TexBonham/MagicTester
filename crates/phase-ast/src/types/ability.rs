@@ -18406,6 +18406,71 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
     }
 }
+/// CR 120.1 + CR 608.2c + CR 608.2h: whether an instruction reads the object an earlier
+/// instruction of its chain acted on ("it", "its controller") some other way than through its
+/// object slots ([`effect_parent_ref_slots`]): as the source of the damage it deals ("It deals
+/// damage equal to its power to its controller"), or in a number ("where X is its mana value",
+/// "for each tapped creature its controller controls").
+pub fn effect_reads_chain_target_beyond_slots(effect: &Effect) -> bool {
+    if matches!(
+        effect,
+        Effect::DealDamage {
+            damage_source: Some(_),
+            ..
+        }
+    ) {
+        return true;
+    }
+    let mut reads = false;
+    effect.for_each_quantity_expr(&mut |quantity| {
+        reads |= quantity_reads_chain_target(quantity);
+    });
+    reads
+}
+
+/// Whether `quantity` reads an object that the chain's targets, or the object an earlier
+/// instruction handed the chain, can supply: through an object scope
+/// (`object_scope_reads_chain_target`), a target slot of its own, or a counted population
+/// described by that object or its controller or owner.
+pub fn quantity_reads_chain_target(quantity: &QuantityExpr) -> bool {
+    quantity.any_ref(&mut |qty| {
+        quantity_ref_target_slot_spec(qty).is_some()
+            || match quantity_ref_object_scope_read(qty) {
+                ObjectScopeRead::ObjectInformation(scope)
+                | ObjectScopeRead::CounterCount(scope) => object_scope_reads_chain_target(scope),
+                ObjectScopeRead::Unscoped => false,
+            }
+    }) || quantity_expr_grammar_any(quantity, &|node| match node {
+        FilterGrammarNode::Filter(filter) => filter_refs_parent_target(filter),
+        FilterGrammarNode::Prop(_) | FilterGrammarNode::Player(_) => false,
+    })
+}
+
+/// CR 115.1 + CR 608.2c: the object scopes that resolve to the ability's
+/// first object target, its recipient, its chain root's target or the object
+/// an earlier instruction referred to. The source, event, batch, exile-pile and
+/// fixed-object scopes name something else.
+fn object_scope_reads_chain_target(scope: ObjectScope) -> bool {
+    match scope {
+        ObjectScope::Target
+        | ObjectScope::Recipient
+        | ObjectScope::Anaphoric
+        | ObjectScope::Demonstrative
+        | ObjectScope::ChainRootTarget => true,
+        ObjectScope::Source
+        | ObjectScope::EventSource
+        | ObjectScope::EventTarget
+        | ObjectScope::CostPaidObject
+        | ObjectScope::AmassedArmy
+        | ObjectScope::OtherRevealedCard
+        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::BatchSource
+        | ObjectScope::RingBearer
+        | ObjectScope::GrantingObject
+        | ObjectScope::SpecificObject { .. } => false,
+    }
+}
+
 
 /// CR 120.1 + CR 608.2: True when `expr` references `scope` anywhere — including
 /// nested inside any composite wrapper (`Multiply`, `Offset`, `Sum`,

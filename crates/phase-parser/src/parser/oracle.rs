@@ -5258,15 +5258,13 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // single place a new node variant must declare whether it consumes a printed
     // slot, an obligation `finish()` used to carry.
     // CR 115.10a + CR 303.4b + CR 301.5f: candidates for an "enchanted/
-    // equipped X" instruction that names its host without targeting it, alone
-    // or followed only by instructions on that host ("it", "that land's
-    // controller"). Only the card's own spell/activated items and parsed
+    // equipped X" instruction that names its host without targeting it. Only
+    // the card's own spell/activated items and parsed
     // effect-chain triggers are candidates; each records its printed-clause
     // evidence here, and the conversion itself runs after every document
     // relation has composed the final abilities
-    // (`convert_terminal_attachment_host_references` below), so a candidate
-    // that composition gives any other follower, or folds into another
-    // ability, keeps its target.
+    // (`convert_candidate_host_references` below), so a candidate
+    // that composition folds into another ability keeps its target.
     //
     // CR 700.2: conservatively, a document that carries a modal choice
     // contributes no spell candidates at all — its `Spell` items are that
@@ -5597,7 +5595,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // before `demote_refused_granter_names`, the first pass that moves
     // definitions between categories without their id tracks (a demoted
     // definition is a residual, so its timing is moot).
-    convert_terminal_attachment_host_references(
+    convert_candidate_host_references(
         &mut result,
         &host_reference_candidates,
         &ability_ids,
@@ -5617,9 +5615,9 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     result
 }
 
-// --- CR 115.10a + CR 303.4b: lone host instruction → resolution-bound host ---
+// --- CR 115.10a + CR 303.4b: host instruction → resolution-bound host ---
 
-/// The card's own abilities and triggers that may be a lone host instruction,
+/// The card's own abilities and triggers that may hold a host instruction,
 /// by document item, with each one's printed-clause evidence.
 #[derive(Default)]
 struct HostReferenceCandidates {
@@ -5637,15 +5635,16 @@ struct HostReferenceCandidates {
 /// whole ability of the card after document composition. A candidate is
 /// resolved through its own category's id track only: one that a relation
 /// folded into another ability (a CR 614.15 self-replacement override) or moved
-/// elsewhere is no longer there and keeps its target, and one that composition
-/// gave a follower other than a host anaphor is refused by the converter.
-fn convert_terminal_attachment_host_references(
+/// elsewhere is no longer there and keeps its target.
+fn convert_candidate_host_references(
     result: &mut ParsedAbilities,
     candidates: &HostReferenceCandidates,
     ability_ids: &[OracleItemId],
     trigger_ids: &[OracleItemId],
 ) {
-    use crate::parser::oracle_effect::convert_terminal_attachment_host_reference;
+    use crate::parser::oracle_effect::{
+        convert_attachment_host_references, convert_mode_attachment_host_references,
+    };
     debug_assert_eq!(
         ability_ids.len(),
         result.abilities.len(),
@@ -5656,7 +5655,7 @@ fn convert_terminal_attachment_host_references(
         if let Some(def) =
             position_of(ability_ids, *id).and_then(|pos| result.abilities.get_mut(pos))
         {
-            convert_terminal_attachment_host_reference(def, *printed);
+            convert_attachment_host_references(def, *printed);
         }
     }
     for (id, printed) in &candidates.triggers {
@@ -5664,10 +5663,18 @@ fn convert_terminal_attachment_host_references(
             .and_then(|pos| result.triggers.get_mut(pos))
             .and_then(|trigger| trigger.execute.as_deref_mut())
         {
-            convert_terminal_attachment_host_reference(execute, *printed);
+            convert_attachment_host_references(execute, *printed);
         }
     }
 }
+    for def in result.abilities.iter_mut().chain(
+        result
+            .triggers
+            .iter_mut()
+            .filter_map(|trigger| trigger.execute.as_deref_mut()),
+    ) {
+        convert_mode_attachment_host_references(def);
+    }
 
 // --- CR 102.1 + CR 608.2c: active-player coerce → delayed punisher --
 

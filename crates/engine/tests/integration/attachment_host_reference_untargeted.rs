@@ -1878,15 +1878,12 @@ fn host_reference_timings(runner: &GameRunner, source: ObjectId) -> Vec<TargetCh
     timings
 }
 
-/// SHAPE (scope): a host instruction stops targeting its host when it is the
-/// whole ability, or when every instruction after it acts on that host or its
-/// controller through "it" / "that permanent" / "that land's controller"
-/// (CR 115.10a + CR 608.2c). A chain with an instruction that acts on its own
-/// subject, reads the host some other way (as a damage source or a count), or
-/// is a choice or a gap, and a donor shape, keep base's stack-time target; an
-/// instruction that was already untargeted at base keeps that.
+/// SHAPE (scope): a host instruction doesn't target its host, whether it is the
+/// whole ability or stands before, behind or between other instructions
+/// (CR 115.10a + CR 608.2c). Only a donor shape ("becomes a copy of equipped
+/// creature") keeps its stack-time target.
 #[test]
-fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
+fn host_instructions_stop_targeting_beside_any_other_instruction() {
     let lone = [
         ("Malfunction", MALFUNCTION, SourceKind::Aura),
         ("Claustrophobia", CLAUSTROPHOBIA, SourceKind::Aura),
@@ -1920,7 +1917,8 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
         ("Frenzied Fugue", FRENZIED_FUGUE, SourceKind::Aura),
         ("Airtight Alibi", AIRTIGHT_ALIBI, SourceKind::Aura),
     ];
-    let kept = [
+    let beside_other_instructions = [
+        ("Cocoon", COCOON, SourceKind::Aura),
         ("Bind the Monster", BIND_THE_MONSTER, SourceKind::Aura),
         ("Observed Stasis", OBSERVED_STASIS, SourceKind::Aura),
         ("Disappear", DISAPPEAR, SourceKind::Aura),
@@ -1949,9 +1947,15 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
             TAMIYOS_COMPLEATION,
             SourceKind::Aura,
         ),
-        ("Sword of the Paruns", SWORD_OF_THE_PARUNS, SourceKind::Equipment),
+        (
+            "Sword of the Paruns",
+            SWORD_OF_THE_PARUNS,
+            SourceKind::Equipment,
+        ),
         ("Marooned", MAROONED, SourceKind::Aura),
         ("Captivating Glance", CAPTIVATING_GLANCE, SourceKind::Aura),
+    ];
+    let kept = [
         (
             "Copy Rig",
             "{1}: This Equipment becomes a copy of equipped creature until end of turn.\nEquip {1}",
@@ -1968,11 +1972,10 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
         EPHARAS_ENLIGHTENMENT,
         SourceKind::Aura,
     )];
-    let cocoon = [("Cocoon", COCOON, SourceKind::Aura)];
     let mut sc = GameScenario::new();
     let lone = add_sources(&mut sc, &lone);
     let followed_by_host_anaphors = add_sources(&mut sc, &followed_by_host_anaphors);
-    let cocoon = add_sources(&mut sc, &cocoon);
+    let beside_other_instructions = add_sources(&mut sc, &beside_other_instructions);
     let kept = add_sources(&mut sc, &kept);
     let base_untargeted = add_sources(&mut sc, &base_untargeted);
     let runner = sc.build();
@@ -1988,14 +1991,9 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
     };
     expect(&lone, TargetChoiceTiming::Resolution);
     expect(&followed_by_host_anaphors, TargetChoiceTiming::Resolution);
+    expect(&beside_other_instructions, TargetChoiceTiming::Resolution);
     expect(&kept, TargetChoiceTiming::Stack);
     expect(&base_untargeted, TargetChoiceTiming::Resolution);
-    // Cocoon's upkeep rider is an honest gap in this PR, leaving only its enters target.
-    assert_eq!(
-        host_reference_timings(&runner, cocoon[0].1),
-        vec![TargetChoiceTiming::Stack],
-        "Cocoon: only the enters trigger keeps its target"
-    );
 }
 
 /// The target-choice timing of every node in `value` (parsed abilities as JSON)
@@ -2191,9 +2189,8 @@ fn a_host_instruction_with_a_self_replacement_paragraph_keeps_its_target() {
     );
 }
 
-/// The Reviewer's r5 probes, and two neighbours, as ETBs whose host instruction
-/// is followed by other instructions: not converted, so they keep base's
-/// stack-time target.
+/// ETBs whose host instruction is followed by other instructions, on the host and
+/// apart from it.
 #[derive(Clone, Copy)]
 enum ChainedEtb {
     /// P5-1: "tap enchanted creature. You may put a +1/+1 counter on it.
@@ -2254,13 +2251,7 @@ fn chained_etb(shape: ChainedEtb, fate: HostFate) -> EtbOutcome {
     let (mut runner, aura, host, _) = aura_etb_on_stack("Probe Charm", &text, 2, Bystander::Absent);
     runner.state_mut().objects.get_mut(&host).unwrap().mana_cost = ManaCost::generic(3);
     runner.state_mut().objects.get_mut(&aura).unwrap().mana_cost = ManaCost::generic(2);
-    let expected_timing = match shape {
-        ChainedEtb::BaseUntargetedCounter => TargetChoiceTiming::Resolution,
-        ChainedEtb::OptionalCounterOnIt
-        | ChainedEtb::LifeEqualToItsManaValue
-        | ChainedEtb::ConditionalLifeThenCounterOnIt
-        | ChainedEtb::DependentDamage => TargetChoiceTiming::Stack,
-    };
+    let expected_timing = TargetChoiceTiming::Resolution;
     assert!(
         runner.state().stack.iter().any(|e| matches!(
             &e.kind,
@@ -2317,8 +2308,8 @@ fn chained_etb(shape: ChainedEtb, fate: HostFate) -> EtbOutcome {
     }
 }
 
-/// P5-1, positive control: with the creature in place the targeted chain
-/// resolves fully against it, as at base: tapped, the optional counter is
+/// P5-1, positive control: with the creature in place the chain
+/// resolves fully against it: tapped, the optional counter is
 /// offered once and accepted, and the Treasure is created.
 #[test]
 fn optional_counter_chain_with_its_host_in_place() {
@@ -2334,16 +2325,18 @@ fn optional_counter_chain_with_its_host_in_place() {
     );
 }
 
-/// P5-1: the creature is blinked in response. The chain keeps base's target, so
-/// with that target gone the ETB does nothing at all — no prompt, no counter on
-/// the returned creature, no Treasure (CR 608.2b, as at base).
+/// P5-1: the creature is blinked in response. Nothing is enchanted any more, so
+/// nothing is tapped and there is no "it": no prompt, no counter on the returned
+/// creature. The ability had no target, so the Treasure is created all the same
+/// (ruling on Mechanized Production: without the artifact "the triggered ability
+/// creates no token, but you can still win the game").
 #[test]
-fn optional_counter_chain_with_its_host_blinked_does_nothing() {
+fn optional_counter_chain_with_its_host_blinked_only_makes_the_treasure() {
     assert_eq!(
         chained_etb(ChainedEtb::OptionalCounterOnIt, HostFate::BlinkedInResponse),
         EtbOutcome {
             life_change: 0,
-            treasures: 0,
+            treasures: 1,
             counters: 0,
             host_tapped: false,
             optional_prompts: 0,
@@ -2363,20 +2356,20 @@ fn life_equal_to_its_mana_value_with_its_host_in_place() {
     assert!(outcome.host_tapped);
 }
 
-/// P5-2: blinked in response, nothing happens; in particular no life from the
-/// Aura's or the returned creature's mana value.
+/// P5-2: blinked in response; no life from the Aura's or the returned
+/// creature's mana value, only the Treasure.
 #[test]
-fn life_equal_to_its_mana_value_with_its_host_blinked_does_nothing() {
+fn life_equal_to_its_mana_value_with_its_host_blinked_gains_none() {
     let outcome = chained_etb(
         ChainedEtb::LifeEqualToItsManaValue,
         HostFate::BlinkedInResponse,
     );
     assert_eq!(outcome.life_change, 0);
-    assert_eq!(outcome.treasures, 0);
+    assert_eq!(outcome.treasures, 1);
     assert!(!outcome.host_tapped);
 }
 
-/// P5-3, positive control: with the creature in place the targeted chain
+/// P5-3, positive control: with the creature in place the chain
 /// resolves against it; no artifact, so no life, and the Treasure is created.
 #[test]
 fn conditional_then_counter_chain_with_its_host_in_place() {
@@ -2390,9 +2383,9 @@ fn conditional_then_counter_chain_with_its_host_in_place() {
     assert_eq!(outcome.optional_prompts, 0);
 }
 
-/// P5-3: blinked in response, nothing happens.
+/// P5-3: blinked in response, only the Treasure is created.
 #[test]
-fn conditional_then_counter_chain_with_its_host_blinked_does_nothing() {
+fn conditional_then_counter_chain_with_its_host_blinked_only_makes_the_treasure() {
     assert_eq!(
         chained_etb(
             ChainedEtb::ConditionalLifeThenCounterOnIt,
@@ -2400,7 +2393,7 @@ fn conditional_then_counter_chain_with_its_host_blinked_does_nothing() {
         ),
         EtbOutcome {
             life_change: 0,
-            treasures: 0,
+            treasures: 1,
             counters: 0,
             host_tapped: false,
             optional_prompts: 0,
@@ -2408,12 +2401,13 @@ fn conditional_then_counter_chain_with_its_host_blinked_does_nothing() {
     );
 }
 
-/// "It deals 2 damage to you": blinked in response, nothing happens.
+/// "It deals 2 damage to you": blinked in response, no damage, in particular none
+/// from the Aura; the Treasure is created.
 #[test]
-fn dependent_damage_chain_with_its_host_blinked_does_nothing() {
+fn dependent_damage_chain_with_its_host_blinked_deals_none() {
     let outcome = chained_etb(ChainedEtb::DependentDamage, HostFate::BlinkedInResponse);
     assert_eq!(outcome.life_change, 0);
-    assert_eq!(outcome.treasures, 0);
+    assert_eq!(outcome.treasures, 1);
 }
 
 /// Base-untargeted (PutCounter) with the creature in place: same as base.
