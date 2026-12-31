@@ -10952,6 +10952,10 @@ fn scan_mana_spend_restriction(restriction: &crate::types::ability::ManaSpendRes
         ManaSpendRestriction::SpellOnly
         | ManaSpendRestriction::SpellType(_)
         | ManaSpendRestriction::ChosenCreatureType
+        | ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation {
+            card_type: _,
+            ability: _,
+        }
         | ManaSpendRestriction::SpellTypeOrAbilityActivation {
             spell_type: _,
             ability: _,

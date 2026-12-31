@@ -1774,7 +1774,6 @@ face = [
   { key = "the parting of the ways", class = "missing_effect", clauses = ["For each nonland card exiled this way, put a number of time counters on that card equal to its mana value.", "II — Time travel, then time travel.", "III — For each opponent, destroy up to one target artifact that player controls."] },
   { key = "the peregrine dynamo", class = "target_wrong", clauses = ["{1}, {T}: Copy target activated or triggered ability you control from another legendary source that's not a commander."] },
   { key = "the raven's warning", class = "missing_effect", clauses = ["III — You may put a card you own from outside the game on top of your library."] },
-  { key = "the ringhart crest", class = "condition_wrong", clauses = ["Spend this mana only to cast a creature spell of the chosen type or a legendary creature spell."] },
   { key = "the ruinous powers", class = "trigger_wrong", clauses = ["When you cast a spell this way, its owner loses life equal to its mana value."] },
   { key = "the savant", class = "wrong_duration", clauses = ["Those creatures don't untap during their controllers' next untap steps."] },
   { key = "the swamp kitten", class = "wrong_player", clauses = ["Land creatures and/or creatures you control with menace get +1/+1."] },

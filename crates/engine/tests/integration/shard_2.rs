@@ -359,6 +359,7 @@ mod chosen_number_opponent_restriction;
 mod chosen_number_spells;
 mod chosen_set_aggregate_constraints;
 mod chosen_target_groups_phase2;
+mod chosen_type_mana_spend;
 mod cinder_strike_additional_cost_instead;
 mod city_of_traitors_land_played_deferred;
 mod cityscape_leveler_powerstone;

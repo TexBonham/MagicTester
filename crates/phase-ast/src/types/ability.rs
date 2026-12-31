@@ -4698,6 +4698,17 @@ pub enum ManaSpendRestriction {
     /// "Spend this mana only to cast a creature spell of the chosen type."
     /// Resolved at runtime from the source's `chosen_creature_type()`.
     ChosenCreatureType,
+    /// CR 106.6: "Spend this mana only to cast a [creature] spell of the chosen
+    /// type or activate an ability of a [creature] source of the chosen type"
+    /// (Secluded Courtyard; Eclipsed Realms without "creature"). The chosen-type
+    /// counterpart of [`Self::SpellTypeOrAbilityActivation`]: `card_type` is the
+    /// printed card type that the spell and the source must have beside the
+    /// creature type, resolved at runtime from the source's `chosen_creature_type()`.
+    ChosenTypeSpellOrAbilityActivation {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_type: Option<CoreType>,
+        ability: AbilityActivationScope,
+    },
     /// CR 106.6: Allows spells of `spell_type` and non-spell payments described
     /// by `ability`. `AnyNonSpellPayment` represents a prohibition affecting casts only.
     SpellTypeOrAbilityActivation {
@@ -4851,6 +4862,7 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellOnly
             | ManaSpendRestriction::SpellType(_)
             | ManaSpendRestriction::ChosenCreatureType
+            | ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation { .. }
             | ManaSpendRestriction::SpellTypeOrAbilityActivation { .. }
             | ManaSpendRestriction::ActivateOnly
             | ManaSpendRestriction::ActivateTagged(_)

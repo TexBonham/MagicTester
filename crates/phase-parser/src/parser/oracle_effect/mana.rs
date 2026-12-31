@@ -18,6 +18,7 @@ use crate::types::ability::{
     ManaContribution, ManaProduction, ManaSpendRestriction, ManaTargetRole, ObjectScope,
     QuantityExpr, QuantityRef, TypeFilter, TypedFilter,
 };
+use crate::types::card_type::CoreType;
 use crate::types::keywords::KeywordKind;
 use crate::types::mana::{
     AbilityActivationScope, CouldProduceMeasure, ManaColor, ManaRestriction, ManaSpellGrant,
@@ -1926,6 +1927,8 @@ fn split_restricted_spell_and_activation(rest: &str) -> (&str, ActivationTail) {
 /// Handles patterns like:
 /// - "spend this mana only to cast creature spells" -> `SpellType("Creature")`
 /// - "spend this mana only to cast a creature spell of the chosen type" -> `ChosenCreatureType`
+/// - "... or activate an ability of a creature source of the chosen type" ->
+///   `ChosenTypeSpellOrAbilityActivation { Creature, OfSpellType }`
 /// - "spend this mana only to activate abilities" -> `ActivateOnly`
 /// - "spend this mana only to activate abilities of <quality> sources" ->
 ///   `[ActivateOnly, SpellTypeOrAbilityActivation { quality, OfSpellType }]`
@@ -2349,14 +2352,17 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         return Some(vec![restriction]);
     }
 
+    // CR 106.6: "a creature spell of the chosen type [or activate an ability of a
+    // creature source of the chosen type]". Checked before the generic activation
+    // suffix, which knows a printed type only.
+    if let Some(restriction) = parse_chosen_type_clause(&rest_lower) {
+        return Some(vec![restriction]);
+    }
+
     // CR 106.6: Check for an "or activate …" ability-activation suffix. If
     // present, emit a combined SpellTypeOrAbilityActivation restriction whose
     // `ability` scope is `OfSpellType` (typed suffix) or `Any` (generic suffix).
     let (spell_part, activation_tail) = split_restricted_spell_and_activation(rest);
-
-    if spell_part.contains("of the chosen type") {
-        return Some(vec![ManaSpendRestriction::ChosenCreatureType]);
-    }
 
     // "creature spells" / "a creature spell" / "artifact spells" etc.
     let spell_part_lower = spell_part.to_lowercase();
@@ -2392,6 +2398,51 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         ActivationTail::None => ManaSpendRestriction::SpellType(type_phrase),
     };
     Some(vec![restriction])
+}
+
+/// "[a] [creature] spell of the chosen type" / "[a] [creature] source of the
+/// chosen type": the printed card type, if there is one, of an object that must
+/// have the chosen creature type.
+fn parse_object_of_the_chosen_type<'a>(
+    input: &'a str,
+    noun: &'static str,
+) -> OracleResult<'a, Option<CoreType>> {
+    let (input, _) = opt(nom_primitives::parse_article).parse(input)?;
+    let (input, card_type) =
+        opt(terminated(nom_primitives::parse_core_type, tag(" "))).parse(input)?;
+    let (input, _) = (tag(noun), opt(tag("s")), tag(" of the chosen type")).parse(input)?;
+    Ok((input, card_type))
+}
+
+/// CR 106.6: a whole spend clause about the creature type that was chosen for the
+/// source. `None` when a word stays unread, or when the spell and the source of
+/// the ability are described by different card types.
+fn parse_chosen_type_clause(input: &str) -> Option<ManaSpendRestriction> {
+    let (_, (spell, activation)) = all_consuming((
+        |i| parse_object_of_the_chosen_type(i, "spell"),
+        opt(preceded(
+            (
+                tag(" or "),
+                opt(tag("to ")),
+                tag("activate "),
+                alt((tag("an ability"), tag("abilities"))),
+                tag(" of "),
+            ),
+            |i| parse_object_of_the_chosen_type(i, "source"),
+        )),
+    ))
+    .parse(input)
+    .ok()?;
+    match (spell, activation) {
+        (Some(CoreType::Creature), None) => Some(ManaSpendRestriction::ChosenCreatureType),
+        (card_type, Some(source)) if source == card_type => {
+            Some(ManaSpendRestriction::ChosenTypeSpellOrAbilityActivation {
+                card_type,
+                ability: AbilityActivationScope::OfSpellType,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// CR 106.6: Parse one clause of a disjunctive spend restriction. A clause is

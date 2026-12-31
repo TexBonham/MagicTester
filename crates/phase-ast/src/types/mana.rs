@@ -845,15 +845,22 @@ impl ManaRestriction {
             .flat_map(|clause| clause.split(" or "))
             .map(str::trim)
             .filter(|alternative| !alternative.is_empty())
-            .any(|alternative| {
-                qualities
-                    .iter()
-                    .any(|quality| quality.eq_ignore_ascii_case(alternative))
-                    || alternative.split_whitespace().all(|part| {
-                        qualities
-                            .iter()
-                            .any(|quality| quality.eq_ignore_ascii_case(part))
-                    })
+            .any(|alternative| Self::is_compound_of_qualities(alternative, &qualities))
+    }
+
+    /// Whether `phrase` can be cut at its spaces into qualities the object has:
+    /// "colorless eldrazi", "time lord" (one creature type of two words), and
+    /// "time lord creature", which is one of each.
+    fn is_compound_of_qualities(phrase: &str, qualities: &[&String]) -> bool {
+        let has = |words: &str| {
+            qualities
+                .iter()
+                .any(|quality| quality.eq_ignore_ascii_case(words))
+        };
+        has(phrase)
+            || phrase.match_indices(' ').any(|(space, _)| {
+                has(&phrase[..space])
+                    && Self::is_compound_of_qualities(phrase[space..].trim_start(), qualities)
             })
     }
 
