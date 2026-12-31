@@ -341,7 +341,7 @@ export const DIALOG_PROMPTS: DialogPrompt[] = [
   { name: "RippleBottomOrderModal", waitingFor: ask("RippleBottomOrder", { source_id: 10, cards: looked }), main: /confirm/i },
   { name: "RevealUntilBottomOrderModal", waitingFor: ask("RevealUntilBottomOrder", { source_id: 10, cards: looked }), main: /confirm/i },
   { name: "RevealUntilBottomOrderModal, dig", waitingFor: ask("DigBottomOrder", { source_id: 10, cards: looked }), main: /confirm/i },
-  { name: "CoinFlipKeepModal", waitingFor: ask("CoinFlipKeepChoice", { results: [true, false], keep_count: 1 }), main: /^Heads/ },
+  { name: "CoinFlipKeepModal", waitingFor: ask("CoinFlipKeepChoice", { sets: [["Won", "Lost"]] }), main: /^Heads/ },
   { name: "DieKeepModal", waitingFor: ask("DieKeepChoice", { results: [4, 17], ignorable_indices: [0, 1], ignore_count: 1 }), main: /confirm|ignore/i },
   { name: "DigModal", waitingFor: ask("DigChoice", { mode: "Select", cards: looked, keep_count: 1, kept_destination: "Hand", rest_destination: "Library" }), main: /confirm/i },
   { name: "DigRestSplitModal", waitingFor: ask("DigRestSplitChoice", { library_owner: 0, cards: looked, top_count: 2, bottom_count: 2, scope: "partition_and_order" }), main: /confirm/i },

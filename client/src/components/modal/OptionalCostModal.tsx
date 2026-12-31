@@ -39,6 +39,7 @@ function giftKindLabel(
 }
 
 const declarationIndex = { Accept: 0, Decline: 1 } satisfies Record<AutoMayChoice["type"], number>;
+const isDeclaration = (id: string): id is keyof typeof declarationIndex => id in declarationIndex;
 
 function symbols(cost: ManaCost) {
   return manaCostToShards(cost).map((s) => `{${s}}`).join("") || "{0}";
@@ -318,7 +319,9 @@ export function OptionalCostModalContent({
         {...prompt}
         options={prompt.options.map((option) => ({
           ...option,
-          warning: lastLifeWarning({ type: "DecideOptionalCost", data: { index: declarationIndex[option.id] } }),
+          warning: isDeclaration(option.id)
+            ? lastLifeWarning({ type: "DecideOptionalCost", data: { index: declarationIndex[option.id] } })
+            : undefined,
         }))}
         suppressHeldKeyRepeat
         trapFocus={false}
@@ -326,7 +329,7 @@ export function OptionalCostModalContent({
         previewCardName={source?.object_id == null ? undefined : source.name}
         previewObjectId={source?.object_id ?? undefined}
         onChoose={(id) => {
-          if (id === "Accept" || id === "Decline") {
+          if (isDeclaration(id)) {
             dispatch({ type: "DecideOptionalCost", data: { index: declarationIndex[id] } });
           }
         }}

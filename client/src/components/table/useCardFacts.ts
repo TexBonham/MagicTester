@@ -8,10 +8,11 @@ import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterD
 import { usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { buildGrantedKeywordSources, buildPTSources, formatPTDelta } from "../../viewmodel/attribution.ts";
+import { buildPTSources, formatPTDelta } from "../../viewmodel/attribution.ts";
 import { formatCounterType } from "../../viewmodel/cardProps.ts";
 import { emblemText } from "../../viewmodel/emblems.ts";
-import { getKeywordDisplayText, getKeywordName, isGrantedKeyword, sortKeywords } from "../../viewmodel/keywordProps.ts";
+import { compareKeywords, getKeywordDisplayText, getKeywordOriginText } from "../../viewmodel/keywordProps.ts";
+import { getKeywordRows } from "../../viewmodel/keywordRows.ts";
 import { useSeatNames, useTargetedName } from "./seatNames.ts";
 import { useTableMarks } from "./tableMarks.ts";
 import { tileStates } from "./tileState.ts";
@@ -39,11 +40,15 @@ function usePermanentFacts(card: GameObject | null): string[] {
   const counters = useCounterDisplay(card?.id ?? NO_CARD);
   const objects = useGameStore((s) => s.gameState?.objects);
   const transientContinuousEffects = useGameStore((s) => s.gameState?.transient_continuous_effects);
+  const derived = useGameStore((s) => s.gameState?.derived);
   const attribution = useGameStore((s) => (card ? s.gameState?.attribution?.[String(card.id)] : undefined));
   if (!card) return [];
 
   const deref = { objects, transientContinuousEffects };
-  const keywordSources = buildGrantedKeywordSources(attribution, card.id, deref);
+  const keywords = [
+    ...(getKeywordRows(derived, card.id) ?? []),
+    ...(getKeywordRows(derived, card.id, "preview_only_keywords") ?? []),
+  ].filter(({ origin }) => origin.kind !== "printed").sort((a, b) => compareKeywords(a.keyword, b.keyword));
   const { power, toughness, base_power, base_toughness } = card;
   const changed = base_power != null && base_toughness != null && (power !== base_power || toughness !== base_toughness);
   const outOfReach = marks.outOfReach(card.id);
@@ -64,9 +69,9 @@ function usePermanentFacts(card: GameObject | null): string[] {
     ...(carried.length > 0 ? [t("solo.table.facts.carries", { names: carried.join(", ") })] : []),
     ...buildPTSources(attribution, card.id, deref)
       .map((bonus) => t("preview.ptDeltaFrom", { delta: formatPTDelta(bonus), source: bonus.sourceName })),
-    ...sortKeywords(card.keywords).filter((keyword) => isGrantedKeyword(keyword, card.base_keywords)).map((keyword) => {
-      const source = keywordSources.get(getKeywordName(keyword));
-      return source ? `${getKeywordDisplayText(keyword)} ${t("preview.fromSource", { source })}` : getKeywordDisplayText(keyword);
+    ...keywords.map(({ keyword, origin }) => {
+      const nameless = origin.kind === "unknown" || (origin.kind === "granted" && !origin.source_name);
+      return nameless ? getKeywordDisplayText(keyword) : `${getKeywordDisplayText(keyword)} ${getKeywordOriginText(origin)}`;
     }),
   ];
 }

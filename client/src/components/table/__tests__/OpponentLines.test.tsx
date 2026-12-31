@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AttackTarget, GameObject, GameState, StackEntry } from "../../../adapter/types";
-import { useGameStore, type GameStore } from "../../../stores/gameStore";
+import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { useUiStore } from "../../../stores/uiStore";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
@@ -12,6 +12,9 @@ import {
 } from "../../../test/factories/gameStateFactory";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
 import { OpponentLines } from "../OpponentLines";
+
+const dispatch = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => dispatch }));
 
 const basic = (name: string, id: number, owner: number) => gameObjectFactory.land().named(name).ownedBy(owner).withId(id)
   .build({ card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: [name] } });
@@ -39,10 +42,9 @@ const player = (id: number): AttackTarget => ({ type: "Player", data: id });
 
 const onViewZone = vi.fn();
 const onOpenPiles = vi.fn();
-const dispatch = vi.fn<GameStore["dispatch"]>(async () => []);
 
 function show(gameState: GameState) {
-  setGameStoreForTest({ gameState, dispatch, gameMode: "ai", soloPractice: true });
+  setGameStoreForTest({ gameState, gameMode: "ai", soloPractice: true });
   return render(<OpponentLines onViewZone={onViewZone} onOpenPiles={onOpenPiles} />);
 }
 const line = (number: number) => screen.getByRole("button", { name: new RegExp(`^Opponent ${number}, `) });
@@ -122,7 +124,7 @@ describe("what an opponent's line says", () => {
     expect(line(2)).toHaveAccessibleName(expect.not.stringContaining("Casts"));
 
     const answered = TABLE.withStack(spell(70, 1), spell(71, 0)).build({ objects });
-    setGameStoreForTest({ gameState: answered, dispatch });
+    setGameStoreForTest({ gameState: answered });
     expect(line(1)).toHaveAccessibleName(expect.not.stringContaining("Casts"));
   });
 });
@@ -238,7 +240,7 @@ describe("an opponent's open row", () => {
     expect(permanentsOf(1)).not.toBeNull();
     expect(permanentsOf(2)).toBeNull();
 
-    setGameStoreForTest({ gameState: TABLE.build(), dispatch });
+    setGameStoreForTest({ gameState: TABLE.build() });
 
     expect(permanentsOf(1)).toBeNull();
   });
@@ -246,12 +248,12 @@ describe("an opponent's open row", () => {
   it.each([[false, "shut"], [true, "open"]])("goes back to how the player had it (%s), whatever is clicked meanwhile", async (had) => {
     show(TABLE.build());
     if (had) await userEvent.click(line(1));
-    setGameStoreForTest({ gameState: choosing(50), dispatch });
+    setGameStoreForTest({ gameState: choosing(50) });
 
     expect(line(1)).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(line(1));
     expect(permanentsOf(1)).not.toBeNull();
-    setGameStoreForTest({ gameState: TABLE.build(), dispatch });
+    setGameStoreForTest({ gameState: TABLE.build() });
 
     expect(permanentsOf(1) !== null).toBe(had);
     expect(line(1)).not.toHaveAttribute("aria-disabled");
@@ -302,13 +304,13 @@ describe("an opponent's open row", () => {
     expect(zones()).toEqual([]);
     expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100]]);
 
-    setGameStoreForTest({ gameState: choosing(50, 5), dispatch });
+    setGameStoreForTest({ gameState: choosing(50, 5) });
     expect(zones()).toEqual(["Graveyard 1"]);
     expect(onOpenPiles).toHaveBeenLastCalledWith([[142, 100, 100, 84]]);
 
-    setGameStoreForTest({ gameState: TABLE.build(), dispatch });
+    setGameStoreForTest({ gameState: TABLE.build() });
     await userEvent.click(line(1));
-    setGameStoreForTest({ gameState: choosing(50), dispatch });
+    setGameStoreForTest({ gameState: choosing(50) });
     expect(zones()).toEqual(["Library 2", "Graveyard 1", "Exile 0"]);
   });
 

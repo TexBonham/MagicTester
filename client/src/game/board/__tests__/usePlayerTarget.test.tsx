@@ -13,6 +13,9 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { usePlayerTarget } from "../usePlayerTarget.ts";
 
+const dispatch = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => dispatch }));
+
 /** The prompt "choose one of these players", asked of `forPlayer`. */
 function choosePlayers(players: number[], forPlayer = 0): WaitingFor {
   const targets = players.map((player) => ({ Player: player }));
@@ -26,13 +29,10 @@ function choosePlayers(players: number[], forPlayer = 0): WaitingFor {
 }
 
 describe("usePlayerTarget", () => {
-  const dispatch = vi.fn().mockResolvedValue([]);
-
   beforeEach(() => {
     dispatch.mockClear();
     useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
     useGameStore.setState({
-      dispatch,
       gameMode: null,
       gameState: buildGameState({ players: buildPlayers([0, 1, 2, 3]) }),
       waitingFor: null,

@@ -6,6 +6,7 @@ import { useGameStore, type GameStore } from "../../../stores/gameStore";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { useUiStore } from "../../../stores/uiStore";
+import { buildKeywordViews } from "../../../test/factories/keywordViews";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
 import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers";
@@ -42,7 +43,10 @@ const plain = () => GAME.build({
     id: 7, source_id: 99, source_name: "Overrun",
     modifications: [{ type: "AddPower", value: 3 }, { type: "AddToughness", value: 3 }, { type: "AddKeyword", keyword: "Trample" }],
   }] as never,
-  derived: { counter_display: { 2: { pills: [{ counter: "P1P1", count: 2 }, { counter: "stun", count: 1 }] } } },
+  derived: {
+    counter_display: { 2: { pills: [{ counter: "P1P1", count: 2 }, { counter: "stun", count: 1 }] } },
+    ...buildKeywordViews({ 2: [{ keyword: "Trample", origin: { kind: "granted", source_name: "Overrun" } }] }),
+  },
 });
 const stack = GAME.withObjects(SWORDS).withStack(buildStackEntry({ id: 5, source_id: 5, controller: 1 }));
 const aimed = () => stack.build({

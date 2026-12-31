@@ -13,6 +13,7 @@ import type { GameAction, GameEvent, GameState, InteractionSubmission } from "..
 import { persistedGameStateView } from "../../adapter/types";
 import { createGameLoopController, type GameLoopController } from "../../game/controllers/gameLoopController";
 import { abandonPendingDispatches, dispatchAction, dispatchInteraction, undoLastAction } from "../../game/dispatch";
+import { useGameDispatch } from "../../hooks/useGameDispatch";
 import { useGameplayPreferencesSync } from "../../hooks/useGameplayPreferencesSync";
 import {
   BEARS,
@@ -92,7 +93,7 @@ afterEach(() => {
 describe("taking back plays in solo practice", () => {
   it.each([
     ["the board", (action: GameAction) => dispatchAction(action)],
-    ["a dialog", (action: GameAction) => useGameStore.getState().dispatch(action)],
+    ["a dialog", (action: GameAction) => renderHook(() => useGameDispatch()).result.current(action)],
   ])("puts a spell cast from %s back in hand and untaps its lands", async (_from, send) => {
     await startGame();
     await send(CAST_BEARS);

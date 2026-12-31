@@ -17,10 +17,9 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { useTargetingPrompt, type TargetingPrompt } from "../useTargetingPrompt.ts";
 
-const cancelDispatch = vi.hoisted(() => vi.fn());
-vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => cancelDispatch }));
+const dispatch = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../hooks/useGameDispatch.ts", () => ({ useGameDispatch: () => dispatch }));
 
-const dispatch = vi.fn().mockResolvedValue([]);
 const bear = (id: number, power = 2) =>
   buildGameObjectWithCoreTypes(["Creature"], { id, name: `Bear ${id}`, power, toughness: 2, zone: "Battlefield", controller: 0 });
 
@@ -33,7 +32,6 @@ function ask(waitingFor: WaitingFor, extra: Partial<GameState> = {}, legalAction
       ...extra,
     }),
     waitingFor,
-    dispatch,
     legalActions: legalActions as never,
   }));
 }
@@ -48,7 +46,6 @@ const mount = () => renderHook(() => useTargetingPrompt()).result;
 
 beforeEach(() => {
   dispatch.mockClear();
-  cancelDispatch.mockClear();
   act(() => {
     useMultiplayerStore.setState({ playerNames: new Map(), isSpectator: false });
     useUiStore.setState({ selectedCardIds: [] });
@@ -125,7 +122,7 @@ describe("useTargetingPrompt", () => {
     expect(prompt.caption[0]).toEqual({ kind: "slot", text: "Target 2 of 2" });
     expect(prompt.cancel?.label).toBe("Cancel");
     prompt.cancel?.press();
-    expect(cancelDispatch).toHaveBeenCalledWith({ type: "CancelCast" });
+    expect(dispatch).toHaveBeenCalledWith({ type: "CancelCast" });
     cleanup();
 
     ask(waitingFor, {}, []);

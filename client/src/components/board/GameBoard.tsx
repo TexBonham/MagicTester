@@ -69,7 +69,6 @@ export const GameBoard = memo(function GameBoard({
   const stateDisplay = useStateDisplay();
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
-  const localPlayerId = usePlayerId();
   const myId = usePerspectivePlayerId();
 
   // Track which opponent is focused (expanded) in multiplayer

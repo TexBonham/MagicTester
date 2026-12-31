@@ -201,11 +201,10 @@ describe("what the box shows", () => {
   });
 
   it("lets a cost be paid with an opponent's permanents: they are picked in the open row, and confirmed here", async () => {
-    const dispatch = vi.fn<GameStore["dispatch"]>(async () => []);
     open(asks({
       type: "PayCost",
       data: { player: 0, kind: { type: "TapCreatures" }, choices: [20, 21], count: 2, min_count: 2, resume: { type: "Ability" } },
-    }), { dispatch });
+    }));
 
     expect(screen.getByRole("group", { name: "Opponent 1: Permanents" })).toBeInTheDocument();
     const confirm = () => within(box()).getByRole("button", { name: /^Tap \(\d\/2\)$|2\)$/ });
@@ -215,7 +214,7 @@ describe("what the box shows", () => {
       ui().toggleSelectedCard(21);
     });
     await userEvent.click(confirm());
-    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "SelectCards", data: { cards: [20, 21] } });
+    expect(sent()).toEqual([{ type: "SelectCards", data: { cards: [20, 21] } }]);
   });
 
   it("never opens the classic board's window for the targets of an attack", async () => {
@@ -233,8 +232,7 @@ describe("what the box shows", () => {
 
 describe("a prompt in the box", () => {
   it("keeps what is picked in it when the view changes and changes back", async () => {
-    const dispatch = vi.fn<GameStore["dispatch"]>(async () => []);
-    open(SEARCH, { dispatch });
+    open(SEARCH);
     await userEvent.click(button("Harrow"));
     const confirm = () => screen.getByRole("button", { name: /^Confirm/ });
 
@@ -245,8 +243,7 @@ describe("a prompt in the box", () => {
     }
     expect(box()).toContainElement(confirm());
     await userEvent.click(confirm());
-    const answers = [...sent(), ...dispatch.mock.calls.map(([action]) => action)];
-    expect(answers).toEqual([{ type: "SelectCards", data: { cards: [71] } }]);
+    expect(sent()).toEqual([{ type: "SelectCards", data: { cards: [71] } }]);
   });
 
   it("does not hand its answer on: the second click of a double click does nothing to what comes next", () => {
@@ -282,41 +279,48 @@ describe("a prompt in the box", () => {
   });
 });
 
-/** Finale of Devastation: "Search your library and/or graveyard …". Opening the library shuffles it in the end. */
-describe("opening the library in the middle of a search", () => {
+/** Finale of Devastation: "Search your library and/or graveyard …". The player says first which of them to search. */
+const ZONE_QUESTION = asks({
+  type: "ChooseOneOfBranch",
+  data: {
+    player: 0, controller: 0, source_id: 10, branches: [{}, {}, {}],
+    branch_descriptions: ["Search library and graveyard", "Search library", "Search graveyard"],
+  },
+});
+const BOTH_ZONES = { type: "ChooseBranch", data: { index: 0 } };
+
+describe("the question which zones to search", () => {
   const search = (data: object) => asks({ type: "SearchChoice", data: { player: 0, cards: [70], count: 1, other_zones: ["Graveyard"], ...data } });
-  const CLOSED = search({ unopened_library: { owner: 0 } });
   // Taking nothing is an answer now, so a press too many would end the search.
   const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
-  const OPEN = { type: "DecideOptionalEffect", data: { accept: true } };
-  const openLibrary = () => button("Search library too (shuffles it)");
+  const openLibrary = () => button("Search library and graveyard");
 
   it("takes one click, and the next click of a double click answers nothing", () => {
-    open(CLOSED);
+    open(ZONE_QUESTION);
     click(openLibrary(), 1);
-    expect(sent()).toEqual([OPEN]);
+    expect(sent()).toEqual([BOTH_ZONES]);
 
     next(OPENED);
-    expect(within(box()).queryByRole("button", { name: /Search library too/ })).toBeNull();
+    expect(within(box()).queryByRole("button", { name: /Search library and/ })).toBeNull();
     click(button("Take nothing"), 2);
-    expect(sent()).toEqual([OPEN]);
+    expect(sent()).toEqual([BOTH_ZONES]);
     click(button("Take nothing"), 1);
-    expect(sent()).toEqual([OPEN, { type: "SelectCards", data: { cards: [] } }]);
+    expect(sent()).toEqual([BOTH_ZONES, { type: "SelectCards", data: { cards: [] } }]);
   });
 
-  it("does not finish a press that began on the closed library", () => {
-    open(CLOSED);
+  it("does not finish a press that began on the question", () => {
+    open(ZONE_QUESTION);
     fireEvent.pointerDown(openLibrary());
     next(OPENED);
     fireEvent.click(button("Take nothing"), { detail: 1 });
     expect(sent()).toEqual([]);
   });
 
-  it("does not come from the click before: neither its double click nor a held key opens the library", () => {
+  it("is not answered by the click before: neither its double click nor a held key opens the library", () => {
     open(PRIORITY);
     click(button("Go to End Step"), 1);
     const answered = sent().length;
-    next(CLOSED);
+    next(ZONE_QUESTION);
     click(openLibrary(), 2);
     for (const key of ["Enter", " "]) {
       const event = createEvent.keyDown(openLibrary(), { key, repeat: true });
@@ -327,44 +331,43 @@ describe("opening the library in the middle of a search", () => {
   });
 
   it("is never what Enter or Space presses by itself", async () => {
-    open(CLOSED);
+    open(ZONE_QUESTION);
     expect(openLibrary()).not.toHaveFocus();
     await userEvent.keyboard("{Enter} ");
     // Enter is the shortcut for "to the end of my turn", at any question. It answers none.
-    expect(sent().map(({ type }) => type)).not.toContain("DecideOptionalEffect");
+    expect(sent().map(({ type }) => type)).not.toContain("ChooseBranch");
     expect(sent().map(({ type }) => type)).not.toContain("SelectCards");
   });
 });
 
 describe.each(["table", "classic"] as const)("a press that began before the search window was there (%s view)", (view) => {
   const search = (data: object) => asks({ type: "SearchChoice", data: { player: 0, cards: [70], count: 1, other_zones: ["Graveyard"], ...data } });
-  const CLOSED = search({ unopened_library: { owner: 0 } });
   const OPENED = search({ cards: [70, 71], library_owner: 0, allows_partial_find: true });
   const MAY = asks({ type: "OptionalEffectChoice", data: { player: 0, source_id: 10, description: "You may search your library and/or graveyard." } });
-  const OPEN = { type: "DecideOptionalEffect", data: { accept: true } };
-  const openLibrary = () => screen.getByRole("button", { name: "Search library too (shuffles it)" });
+  const YES = { type: "DecideOptionalEffect", data: { accept: true } };
+  const openLibrary = () => screen.getByRole("button", { name: "Search library and graveyard" });
   beforeEach(() => act(() => usePreferencesStore.getState().setSoloView(view)));
 
   it("does not open the library with the second click on a yes", () => {
     open(MAY);
     click(screen.getByRole("button", { name: /^Yes/ }), 1);
-    expect(sent()).toEqual([OPEN]);
-    next(CLOSED);
+    expect(sent()).toEqual([YES]);
+    next(ZONE_QUESTION);
     click(openLibrary(), 2);
-    expect(sent()).toEqual([OPEN]);
+    expect(sent()).toEqual([YES]);
     click(openLibrary(), 1);
-    expect(sent()).toEqual([OPEN, OPEN]);
+    expect(sent()).toEqual([YES, BOTH_ZONES]);
   });
 
   it("does not open it with the second click of a double click that began elsewhere", () => {
-    open(CLOSED);
+    open(ZONE_QUESTION);
     click(openLibrary(), 2);
     expect(sent()).toEqual([]);
   });
 
   it("does not open it with a key that is still held", () => {
     open(MAY);
-    next(CLOSED);
+    next(ZONE_QUESTION);
     for (const key of ["Enter", " "]) {
       const event = createEvent.keyDown(openLibrary(), { key, repeat: true });
       fireEvent(openLibrary(), event);
@@ -373,14 +376,14 @@ describe.each(["table", "classic"] as const)("a press that began before the sear
   });
 
   it("does not answer the opened library with the click that opened it", () => {
-    open(CLOSED);
+    open(ZONE_QUESTION);
     click(openLibrary(), 1);
     next(OPENED);
     const nothing = () => screen.getByRole("button", { name: "Take nothing" });
     click(nothing(), 2);
-    expect(sent()).toEqual([OPEN]);
+    expect(sent()).toEqual([BOTH_ZONES]);
     click(nothing(), 1);
-    expect(sent()).toEqual([OPEN, { type: "SelectCards", data: { cards: [] } }]);
+    expect(sent()).toEqual([BOTH_ZONES, { type: "SelectCards", data: { cards: [] } }]);
   });
 });
 

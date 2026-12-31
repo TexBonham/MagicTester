@@ -5,7 +5,7 @@
  * The games run on the path a solo game really takes: an owned local engine (`goldfishEngine`), the
  * store, the dispatch pipeline, the Director's clock, the automatic passes and the AI seat.
  */
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import type { GameAction, GameEvent, GameState, InteractionSubmission, ObjectAct
 import { audioManager } from "../../audio/AudioManager";
 import { defaultPacingMultipliers } from "../../animation/types";
 import { AnimationOverlay } from "../../components/animation/AnimationOverlay";
+import { useGameDispatch } from "../../hooks/useGameDispatch";
 import { useKeyboardShortcuts } from "../../hooks/useKeyboardShortcuts";
 import { useAnimationStore } from "../../stores/animationStore";
 import { useGameStore } from "../../stores/gameStore";
@@ -84,7 +85,7 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms).then(() =
 const sent = (action: GameAction) => engine.mutateLocal.mock.calls
   .filter(([{ command }]) => command.kind === "action" && JSON.stringify(command.action) === JSON.stringify(action)).length;
 const lifeLoss = (amount: number): GameEvent => ({ type: "LifeChanged", data: { player_id: OPPONENT, amount: -amount } });
-/** Each of these is a step of its own. */
+/** Cards that turn over right after one another share a step; after something else, one is a step of its own. */
 const turnedOver = (object_id: number): GameEvent => ({ type: "Transformed", data: { object_id } });
 
 /** The next action moves the game to turn `turn` and causes `events`. */
@@ -615,7 +616,7 @@ describe.each([
   });
 
   it.each([
-    ["the store", (action: GameAction) => useGameStore.getState().dispatch(action)],
+    ["the hook of the dialogs", (action: GameAction) => renderHook(() => useGameDispatch()).result.current(action)],
     ["an engine-authored prompt", () => dispatchInteraction(
       { interactionId: "prompt", response: { type: "number", data: { value: 1 } } } as InteractionSubmission,
     )],
@@ -647,11 +648,13 @@ describe.each([
 
   it("sends two answers from dialogs in the order they were given", async () => {
     await startGame({ solo });
+    // The answers wait in the one queue, where only what the new board offers is still sent.
+    engine.offer(USE_CRYSTAL_BALL, USE_CRYSTAL_BALL_AGAIN, PLAY_FOREST);
     plays(4, lifeLoss(1));
     void dispatchAction(USE_CRYSTAL_BALL);
     await wait(20);
 
-    const answers = [USE_CRYSTAL_BALL_AGAIN, PLAY_FOREST].map((action) => useGameStore.getState().dispatch(action));
+    const answers = [USE_CRYSTAL_BALL_AGAIN, PLAY_FOREST].map((action) => dispatchAction(action));
     await wait(0);
     await Promise.all(answers);
     expect(engine.mutateLocal.mock.calls.slice(-2).map(([{ command }]) => command.kind === "action" && command.action))
@@ -887,7 +890,7 @@ describe("what one action sets off in solo practice", () => {
   });
 
   it.each([
-    ["the store", (action: GameAction) => useGameStore.getState().dispatch(action)],
+    ["the hook of the dialogs", (action: GameAction) => renderHook(() => useGameDispatch()).result.current(action)],
     ["an engine-authored prompt", () => dispatchInteraction(
       { interactionId: "prompt", response: { type: "number", data: { value: 1 } } } as InteractionSubmission,
     )],
@@ -958,7 +961,7 @@ describe("what one action sets off in solo practice", () => {
   ])("keeps the lengths of a player who has made %s slower", async (_what, own, lengthMs) => {
     await startGame();
     usePreferencesStore.setState(own);
-    plays(4, lifeLoss(1), turnedOver(1), turnedOver(2), turnedOver(3), turnedOver(4), turnedOver(5));
+    plays(4, ...[1, 2, 3, 4].flatMap((id) => [lifeLoss(1), turnedOver(id)]));
     void dispatchAction(USE_CRYSTAL_BALL);
     const elapsed = await timeUntil(() => board().turn_number === 4);
     expect(elapsed).toBeGreaterThan(lengthMs);
