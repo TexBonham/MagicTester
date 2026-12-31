@@ -1,0 +1,33 @@
+name: Solo card file
+
+# Brings MTGJSON's card file (MIT) onto the branch check/card-file-data, for the check of every card.
+# Only by hand: push to check/card-file.
+on:
+  push:
+    branches: ["check/card-file"]
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download MTGJSON
+        run: |
+          mkdir out && cd out
+          for file in AtomicCards.json.gz Meta.json; do
+            curl -fsSL --retry 5 --retry-delay 10 -o "$file" "https://mtgjson.com/api/v5/$file"
+          done
+          ls -la && cat Meta.json
+      - name: Put it on its branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "MTGJSON card file"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data:refs/heads/check/card-file-data
