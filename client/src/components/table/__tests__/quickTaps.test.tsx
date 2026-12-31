@@ -195,7 +195,8 @@ describe("quick presses of Space", () => {
   const space = async () => {
     fireEvent.keyDown(document.body, { key: " ", code: "Space" });
     fireEvent.keyUp(document.body, { key: " ", code: "Space" });
-    await act(async () => vi.waitFor(() => expect(isDispatchIdle()).toBe(true)));
+    // Asked every millisecond: the presses of this test have to follow each other within 250 ms.
+    await act(async () => vi.waitFor(() => expect(isDispatchIdle()).toBe(true), { interval: 1 }));
   };
   beforeEach(async () => {
     forgetPassPresses();
