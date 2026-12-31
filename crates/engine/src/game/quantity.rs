@@ -10417,6 +10417,26 @@ pub(crate) fn hand_card_with_defined_pt<'a>(
     view
 }
 
+/// CR 400.7 + CR 602.2a + CR 608.2h: the incarnation of an activated ability's source
+/// that is read from last known information: the one the ability was announced for, or
+/// the one that was there after its costs were paid, whichever left the battlefield,
+/// exile or stack. `None` for a source that is still there, and for an ability used
+/// from the graveyard (Scavenge), which leaves no snapshot and reads the live card.
+fn departed_source_incarnation(
+    state: &GameState,
+    source: ObjectId,
+    ability: &ResolvedAbility,
+) -> Option<u64> {
+    let history = state.lki_by_incarnation.get(&source)?;
+    [
+        ability.announced_source_incarnation,
+        ability.source_incarnation,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|incarnation| history.contains_key(incarnation))
+}
+
 fn resolve_object_pt<F, G>(
     state: &GameState,
     scope: ObjectScope,
@@ -10481,23 +10501,13 @@ where
             let expects_battlefield = ability.is_none_or(|a| a.trigger_source.is_some());
             if expects_battlefield {
                 read_object_pt_by_id(state, ctx.source, &obj_extract, &lki_extract).unwrap_or(0)
-            } else if let Some(incarnation) = ability
-                .and_then(|a| a.source_incarnation)
-                // CR 400.7 + CR 602.2a: a snapshot at the captured incarnation
-                // proves the source LEFT that incarnation (a departure from the
-                // battlefield, exile or stack). A source that paid its own move
-                // cost has `source_incarnation` stamped AFTER the cost, so it
-                // has no snapshot there and keeps its live read — the Scavenge
-                // shape, a graveyard ability reading the live card.
-                .filter(|incarnation| {
-                    state
-                        .lki_by_incarnation
-                        .get(&ctx.source)
-                        .is_some_and(|history| history.contains_key(incarnation))
-                })
+            } else if let Some(incarnation) =
+                ability.and_then(|a| departed_source_incarnation(state, ctx.source, a))
             {
                 // CR 608.2h: an activated ability's source is read from the
-                // incarnation that activated it. Grenzo, Dungeon Warden's
+                // incarnation that activated it. Heartfire Immolator, sacrificed
+                // as the cost, deals the damage of the power it last had, and
+                // Grenzo, Dungeon Warden's
                 // "power less than or equal to Grenzo's power" is activated on
                 // the battlefield; if Grenzo leaves in response, the moved card
                 // is compared against the power it last had there, not the base
@@ -10803,6 +10813,20 @@ where
                     }
                     _ => None,
                 })
+            })
+            // CR 608.2h: "Sacrifice this creature: You gain life equal to its power"
+            // names nothing else, so "its" is the source that was the cost.
+            .or_else(|| {
+                let incarnation =
+                    ability.and_then(|a| departed_source_incarnation(state, ctx.source, a))?;
+                read_object_characteristic_for_incarnation(
+                    state,
+                    ctx.source,
+                    Some(incarnation),
+                    Zone::Battlefield,
+                    &obj_extract,
+                    &lki_extract,
+                )
             })
             .unwrap_or(0),
         // CR 608.2c: MV-only class today ({Parker Luck, Keen Duelist} reference

@@ -729,6 +729,7 @@ mod plus_token_replacement_count;
 mod ponder_decline_shuffle_regression;
 mod possessive_controller_object_anaphor;
 mod power_leak_dynamic_prevention;
+mod power_of_a_source_that_was_its_own_cost;
 mod power_up_keyword;
 mod pr65_growing_cascade_win;
 mod pr7_trigger_ordering;
