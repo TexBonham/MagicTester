@@ -472,6 +472,7 @@ mod consuming_vapors_life_gain_5925;
 mod consuming_vapors_rebound;
 mod context_ref_slot_hygiene;
 mod controlled_color_protection_from_oracle_text;
+mod controller_of_a_countered_ability;
 mod controls_commander_statics;
 mod converge_colors_spent_trigger_lifetime;
 mod convoke_cast_link_counters;

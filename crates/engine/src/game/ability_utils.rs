@@ -1208,6 +1208,15 @@ pub(crate) fn last_known_permanent_controller(state: &GameState, id: ObjectId) -
     if let Some(entry) = state.stack.iter().find(|entry| entry.id == id) {
         return Some(stack_object_controller(state, entry));
     }
+    // CR 608.2h: an ability that left the stack without resolving (it was countered) is no
+    // object any more, and its stack entry holds who controlled it.
+    if let Some(entry) = state
+        .departed_activated_abilities
+        .get(&id)
+        .or_else(|| state.departed_triggered_abilities.get(&id))
+    {
+        return Some(entry.controller);
+    }
     // CR 608.2h: off the battlefield and off the stack — last known
     // information from the battlefield, else the live (post-reset) row.
     state
