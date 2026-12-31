@@ -1861,7 +1861,6 @@ face = [
   { key = "urza's rage", class = "missing_effect", clauses = ["If this spell was kicked, instead it deals 10 damage to that permanent or player and the damage can't be prevented."] },
   { key = "urza's sylex", class = "wrong_object", clauses = ["{2}{W}{W}, {T}, Exile Urza's Sylex: Each player chooses six lands they control.", "Destroy all other permanents."] },
   { key = "v.a.t.s.", class = "dropped_qualifier", clauses = ["Choose any number of target creatures with equal toughness."] },
-  { key = "valgavoth, terror eater", class = "dropped_qualifier", clauses = ["If a card you didn't control would be put into an opponent's graveyard from anywhere, exile it instead."] },
   { key = "valiant changeling", class = "wrong_count", clauses = ["This spell costs {1} less to cast for each creature type among creatures you control.", "This effect can't reduce the amount of mana this spell costs by more than {5}."] },
   { key = "valiant farewell", class = "missing_effect", clauses = ["When that creature leaves the battlefield this turn, you get a boon with \"When you cast your next creature spell, it perpetually gets +2/+0.\""] },
   { key = "valkyrie's call", class = "missing_effect", clauses = ["It has flying and is an Angel in addition to its other types."] },

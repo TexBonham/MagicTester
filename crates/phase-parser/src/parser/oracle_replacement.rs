@@ -9250,6 +9250,26 @@ fn graveyard_replacement_subject_filter(subject: &str) -> Option<TargetFilter> {
     Some(filter)
 }
 
+/// CR 109.4: peel the relative clause "you didn't control" off the subject's noun ("a card you
+/// didn't control", Valgavoth, Terror Eater). The noun keeps its own axes (card or token, type),
+/// and the clause becomes a filter: the object as it last existed was not controlled by you. A
+/// card that nobody controls, such as a milled one, fits as well.
+fn split_uncontrolled_subject(subject: &str) -> (&str, Option<TargetFilter>) {
+    const CLAUSE: &str = " you didn't control";
+    all_consuming(terminated(
+        take_until::<_, _, OracleError<'_>>(CLAUSE),
+        tag(CLAUSE),
+    ))
+    .parse(subject)
+    .map_or((subject, None), |(_, noun)| {
+        let yours = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You));
+        let not_yours = TargetFilter::Not {
+            filter: Box::new(yours),
+        };
+        (noun, Some(not_yours))
+    })
+}
+
 /// CR 108.2b + CR 111.1: does this folded subject filter say anything the
 /// caller's own token axis does not?
 ///
@@ -9431,7 +9451,7 @@ fn parse_graveyard_redirect_replacement(
         TokenOnly,
     }
 
-    let ((scope, token_scope, outcome, subject, window, origin), consequent) =
+    let ((scope, token_scope, outcome, subject, uncontrolled, window, origin), consequent) =
         nom_on_lower(normalized, norm_lower, |i| {
             // Prefix: "if <subject> would be put into <scope> graveyard[ from <zone>][ <window>], "
             // This mandatory tag is the SOLE recognition authority for the
@@ -9442,6 +9462,7 @@ fn parse_graveyard_redirect_replacement(
             // — and classify its token axis (CR 108.2b + CR 111.1) from the captured slice.
             let (i, subject) =
                 take_until::<_, _, OracleError<'_>>(" would be put into ").parse(i)?;
+            let (subject, uncontrolled) = split_uncontrolled_subject(subject);
             // CR 108.2b + CR 111.1: a card-noun subject WITHOUT an "or token" rider
             // is token-excluding (Leyline of the Void: "a card"). The inclusive RIP
             // phrasing ("a card or token") names tokens explicitly and stays
@@ -9556,6 +9577,7 @@ fn parse_graveyard_redirect_replacement(
                     token_scope,
                     outcome,
                     subject.to_string(),
+                    uncontrolled,
                     window,
                     origin,
                 ),
@@ -9610,13 +9632,14 @@ fn parse_graveyard_redirect_replacement(
     let valid_card = if is_self_replacement {
         Some(TargetFilter::SelfRef)
     } else {
-        match (subject_filter, props_filter) {
-            // CR 614.1 + CR 400.3: both axes constrain, and both must hold.
-            (Some(subject), Some(props)) => Some(TargetFilter::And {
-                filters: vec![subject, props],
-            }),
-            (Some(only), None) | (None, Some(only)) => Some(only),
-            (None, None) => None,
+        // CR 614.1 + CR 400.3: every axis that constrains must hold.
+        let mut filters: Vec<_> = [subject_filter, props_filter, uncontrolled]
+            .into_iter()
+            .flatten()
+            .collect();
+        match filters.len() {
+            0 | 1 => filters.pop(),
+            _ => Some(TargetFilter::And { filters }),
         }
     };
     // CR 400.1 + CR 700.4: fold the stated origin in last, so it applies to
