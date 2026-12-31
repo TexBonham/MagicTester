@@ -256,8 +256,8 @@ mod tests {
         AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::SearchLibrary {
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
                 filter: TargetFilter::Any,
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -272,6 +272,7 @@ mod tests {
         AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::Token {
+                attack_requirement: None,
                 enters_blocking: None,
                 name: "Giant".into(),
                 power: PtValue::Fixed(4),

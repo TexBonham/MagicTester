@@ -92,14 +92,13 @@ export function ZoneViewer({
   const objects = useGameStore((s) => s.gameState?.objects);
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
+  const dispatch = useGameDispatch();
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   const openDebugContextMenu = useUiStore((s) => s.openDebugContextMenu);
   const debugInteractionMode = useUiStore((s) => s.debugInteractionMode);
   const debugMenuAnchorRef = useRef<HTMLElement | null>(null);
-  const dispatchAction = useGameDispatch();
   const canActForWaitingState = useCanActForWaitingState();
   const viewerId = usePlayerId();
   const zoneIds = useMemo(
@@ -115,6 +114,9 @@ export function ZoneViewer({
     if (zone === "library") {
       return resolved.filter((obj) => isLibraryCardRevealedToViewer(gameState, obj.id, viewerId));
     }
+    // CR 404.1: each card is put on top of the graveyard, which the engine stores
+    // last. Show the top first, so the most recent card leads.
+    if (zone === "graveyard") return resolved.reverse();
     return resolved;
   }, [objects, zoneIds, zone, gameState, viewerId, playerId]);
 
@@ -256,7 +258,7 @@ export function ZoneViewer({
         ) : (
           <ScrollableCardStrip stripClassName="zone-viewer-strip">
             {shownCards.map((obj) => {
-              // CR 702.81a + CR 702.143a + CR 715.3a + CR 702.62a + CR 702.170d + CR 702.185a:
+              // CR 702.81a + CR 702.143a + CR 716.3a + CR 702.62a + CR 702.170d + CR 702.185a:
               // Engine surfaces a CastSpell-family action for every legally
               // castable graveyard/exile card (Retrace, Adventure, Foretell,
               // Suspend, Plot, Warp, etc.), and an ActivateAbility for abilities
@@ -270,7 +272,7 @@ export function ZoneViewer({
               // permission (Fblthp, Lost on the Range) is active, so the playable
               // affordance naturally lands on the revealed top.
               //
-              // CR 715.3d / CR 400.7i: this includes opponent-OWNED cards in
+              // CR 716.3d / CR 400.7i: this includes opponent-OWNED cards in
               // exile the viewer was granted permission to play (Hostage Taker,
               // Gonti, Thief of Sanity). Those live in the owner's exile pile,
               // so castability must NOT be gated on the pile belonging to the
@@ -323,12 +325,12 @@ export function ZoneViewer({
                   onDelve={() => {
                     const auto = resolveSingleActionDispatch(delveActions, obj);
                     if (auto) {
-                      dispatchAction(auto);
+                      dispatch(auto);
                     } else {
                       setPendingAbilityChoice({ objectId: obj.id, actions: delveActions });
                     }
                   }}
-                  onTarget={() => dispatchAction({ type: "ChooseTarget", data: { target: { Object: obj.id } } })}
+                  onTarget={() => dispatch({ type: "ChooseTarget", data: { target: { Object: obj.id } } })}
                   onCast={() => handleCast(obj, castActions)}
                 />
               );

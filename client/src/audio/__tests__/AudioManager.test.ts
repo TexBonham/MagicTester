@@ -6,6 +6,7 @@ import { normalizeEvents } from "../../animation/eventNormalizer";
 import type { GameEvent } from "../../adapter/types";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
 import { buildGameState } from "../../test/factories/gameStateFactory";
+import { stepsOf } from "../../test/preventedDamageBatches.ts";
 
 // --- Web Audio API mocks ---
 
@@ -113,6 +114,7 @@ vi.stubGlobal(
 
 // Import after mocks are set up
 import { audioManager, initAudioOnInteraction } from "../AudioManager";
+import { PLANESWALKER_THEME } from "../planeswalkerTheme";
 
 describe("AudioManager", () => {
   beforeEach(() => {
@@ -442,6 +444,19 @@ describe("AudioManager", () => {
     expect(mockCreateBufferSource).toHaveBeenCalledTimes(2);
   });
 
+  it("playSfxForStep is silent for a hit that was prevented in full", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+
+    // Fog over a swarm with one blocked attacker: both halves of the exchange and the flurry.
+    const hits = stepsOf("fog_swarm").flat().flatMap(({ effects }) => effects).filter(({ prevented }) => prevented?.length);
+    expect(hits).toHaveLength(3);
+    audioManager.playSfxForStep(hits);
+
+    expect(mockCreateBufferSource).not.toHaveBeenCalled();
+  });
+
   it("playSfxForStep maps grouped flurry to DamageDealt and ignores displayOnly LifeChanged", async () => {
     audioManager.warmUp();
     await audioManager.preloadSfx();
@@ -505,6 +520,38 @@ describe("AudioManager", () => {
     const launches: number[] = [];
     audioManager.playSfxForStep(deal.effects, (delayMs) => launches.push(delayMs));
     expect(launches).toHaveLength(2);
+  });
+
+  it.each([
+    ["one draw", 1, 1],
+    ["three draws at once", 3, 1.45],
+  ])("plays %s at the theme's draw level", async (_, count, boost) => {
+    const { volume } = PLANESWALKER_THEME.sfx.find((entry) => entry.eventType === "CardDrawn")!;
+    expect(volume).toBe(0.3);
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateGain.mockClear();
+
+    audioManager.playDraws(count);
+
+    expect(mockCreateGain).toHaveBeenCalledTimes(1);
+    const gain = mockCreateGain.mock.results[0].value;
+    expect(gain.gain.value).toBeCloseTo(volume! * boost);
+    const source = mockCreateBufferSource.mock.results.at(-1)!.value;
+    expect(source.connect).toHaveBeenCalledWith(gain);
+    expect(source.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a sound with no volume of its own at the file's level", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateGain.mockClear();
+    mockCreateBufferSource.mockClear();
+
+    audioManager.playSfx("CreatureDestroyed");
+
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
+    expect(mockCreateGain).not.toHaveBeenCalled();
   });
 
   // --- startMusic / setContext ---

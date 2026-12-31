@@ -15,9 +15,13 @@ import {
   buildStackEntry,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ActionButton } from "../ActionButton";
+import { forgetPassPresses } from "../../../game/passPressState.ts";
+
+// Each test starts with no press behind it.
+afterEach(forgetPassPresses);
 
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: vi.fn(),
+  dispatchAction: vi.fn(async () => undefined),
   dispatchResolveAll: vi.fn(),
 }));
 
@@ -87,6 +91,15 @@ const rows = (container: HTMLElement) =>
     return parts.map((part) => part.textContent?.trim());
   });
 
+/** The crossfade's fade-in on a button's new words, as the browser runs it (jsdom has no animations): the old words show until half time. */
+const fadeIn = (name: string, progress: number) => {
+  const face = screen.getByRole("button", { name }).querySelector<HTMLElement>("[data-corner-label]")!;
+  return Object.assign(face, { getAnimations: () => [{
+    playState: "running",
+    effect: { getComputedTiming: () => ({ progress }), getKeyframes: () => [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }] },
+  }] });
+};
+
 beforeEach(() => {
   vi.mocked(dispatchAction).mockClear();
 });
@@ -103,13 +116,15 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
       expect(labels()).toEqual(["Go to Combat", "End turn"]);
     });
 
-    it("keeps a one-time pass beside End turn in the last step, as main does", () => {
+    it("keeps a one-time pass beside End turn in the last step, as main does", async () => {
       const { container } = mount({ seats, owner: seat(0), derived: toNextTurn });
       expect(rows(container)).toHaveLength(2);
       expect(labels()).toEqual(["Go to Next Turn", "End turn"]);
       fireEvent.click(screen.getByRole("button", { name: "Go to Next Turn" }));
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
       vi.mocked(dispatchAction).mockClear();
+      // While that pass is on its way End turn takes nothing; it is answered here, and the window is still this one.
+      await act(async () => {});
       fireEvent.click(screen.getByRole("button", { name: "End turn" }));
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "SetAutoPass", data: { mode: PASS_REST } });
     });
@@ -151,7 +166,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
       ["an unknown place", buildPassOffer({ type: "Unknown" })],
     ])("says Pass Priority when the pass leads to %s, and passes priority", (_name, derived) => {
       mount({ seats, owner: seat(other), derived });
-      expect(labels()).toEqual(["Pass Priority", "End turn"]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All"]);
 
       fireEvent.click(screen.getByRole("button", { name: "Pass Priority" }));
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
@@ -159,7 +174,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
 
     it("says Pass Priority over an object of your own too, and still passes priority", () => {
       mount({ seats, owner: seat(other), stack: true, controller: 0 });
-      expect(labels()).toEqual(["Pass Priority", "End turn", "Resolve all"]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All", "Resolve all"]);
       const main = screen.getByRole("button", { name: "Pass Priority" });
       expect(main).toHaveClass("bg-blue-600");
 
@@ -169,7 +184,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
 
     it("says Resolve, in its own colour, over an opponent's spell, and still passes priority", () => {
       mount({ seats, owner: seat(other), stack: true });
-      expect(labels()).toEqual(["Resolve", "End turn", "Resolve all"]);
+      expect(labels()).toEqual(["Resolve", "Pass All", "Resolve all"]);
       const main = screen.getByRole("button", { name: "Resolve" });
       expect(main).toHaveClass("bg-[#006b48]");
       expect(main).not.toHaveClass("bg-blue-600");
@@ -186,9 +201,9 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
       expect(labels()[0]).toBe("Resolve");
     });
 
-    it("End turn on another player's turn sends the same request it does on yours: the end of the current turn", () => {
+    it("Pass All on another player's turn sends the same request it does on yours: the end of the current turn", () => {
       mount({ seats, owner: seat(other) });
-      fireEvent.click(screen.getByRole("button", { name: "End turn" }));
+      fireEvent.click(screen.getByRole("button", { name: "Pass All" }));
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "SetAutoPass", data: { mode: PASS_REST } });
     });
 
@@ -210,7 +225,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
 
     it("a refused pass keeps its honest label, disabled, and sends nothing", () => {
       mount({ seats, owner: seat(other), derived: { pass_destination: null, pass_submission: null, auto_pass_refusal: "ShortenedShortcut" } as never });
-      for (const name of ["Pass Priority", "End turn"]) {
+      for (const name of ["Pass Priority", "Pass All"]) {
         const button = screen.getByRole("button", { name });
         expect(button).toBeDisabled();
         fireEvent.click(button);
@@ -220,8 +235,8 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
 
     it("idle reads Waiting, with nothing to press", () => {
       mount({ seats, owner: seat(other), holder: other });
-      expect(labels()).toEqual(["Waiting", "End turn"]);
-      for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
+      expect(labels()).toEqual(["Waiting", "Pass All"]);
+      for (const button of screen.getAllByRole("button")) expect(button.matches(':disabled, [aria-disabled="true"]')).toBe(true);
     });
 
     it("a press while Waiting still fades out is dropped when priority arrives; a press after it passes", () => {
@@ -232,20 +247,14 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
         gameState: { ...useGameStore.getState().gameState!, priority_player: 0, waiting_for: mine },
       }));
       expect(labels()[0]).toBe("Pass Priority");
-      const face = () => screen.getByRole("button", { name: "Pass Priority" }).querySelector<HTMLElement>("[data-corner-label]")!;
-      // The crossfade's fade-in on the new words, as the browser runs it (jsdom has no animations): Waiting still shows
-      // over the button until half time.
-      const fadeIn = (progress: number) => Object.assign(face(), { getAnimations: () => [{
-        playState: "running",
-        effect: { getComputedTiming: () => ({ progress }), getKeyframes: () => [{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }] },
-      }] });
-      fadeIn(0.49);
-      fireEvent.pointerDown(face());
-      fireEvent.click(face(), { detail: 1 });
+      const press = (progress: number) => {
+        const face = fadeIn("Pass Priority", progress);
+        fireEvent.pointerDown(face);
+        fireEvent.click(face, { detail: 1 });
+      };
+      press(0.49);
       expect(dispatchAction).not.toHaveBeenCalled();
-      fadeIn(0.5);
-      fireEvent.pointerDown(face());
-      fireEvent.click(face(), { detail: 1 });
+      press(0.5);
       expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "PassPriority" });
     });
 
@@ -255,7 +264,7 @@ describe.each([2, 4])("the pass buttons with %i seats", (seats) => {
         derived: { ...toResolve, stack_run_pause: "FullControl" },
         extra: { auto_pass: { 0: { type: "UntilStackEmpty", initial_stack_len: 1, policy: "Committed" } } } as Partial<GameState>,
       });
-      expect(labels()).toEqual(["Pass Priority", "End turn", "Resolving Stack..."]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All", "Resolving Stack..."]);
     });
 
     it("blocking is named as before", () => {
@@ -284,7 +293,7 @@ describe("whose turn it is comes from the engine's turn view", () => {
 
   it.each([2, 3])("the other team's turn is not yours when seat %i is active", (active) => {
     mount({ seats: 4, owner: { type: "Team", data: [2, 3] }, active });
-    expect(labels()).toEqual(["Pass Priority", "End turn"]);
+    expect(labels()).toEqual(["Pass Priority", "Pass All"]);
   });
 
   it.each([
@@ -315,12 +324,12 @@ describe("whose turn it is comes from the engine's turn view", () => {
       derived: { ...toCombat, unique_authorized_submitter: 0 },
     });
     expect(labels()).toEqual(["Waiting", "End turn"]);
-    for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
+    for (const button of screen.getAllByRole("button")) expect(button.matches(':disabled, [aria-disabled="true"]')).toBe(true);
   });
 
   it("a turn whose player left the game is nobody's: a pass is only a pass", () => {
     mount({ seats: 4, owner: null, active: 2 });
-    expect(labels()).toEqual(["Pass Priority", "End turn"]);
+    expect(labels()).toEqual(["Pass Priority", "Pass All"]);
   });
 
   it("follows the engine when the turn changes hands", () => {
@@ -329,8 +338,30 @@ describe("whose turn it is comes from the engine's turn view", () => {
       const state = useGameStore.getState().gameState!;
       useGameStore.setState({ gameState: { ...state, active_player: 1, derived: { ...state.derived, turn: { owner: seat(1) } } } as GameState });
     });
-    expect(labels()).toEqual(["Pass Priority", "End turn"]);
+    expect(labels()).toEqual(["Pass Priority", "Pass All"]);
   });
+});
+
+it("a press that began on End turn, or while its words still show, does not pass the next player's turn; a press on Pass All does", () => {
+  mount({ seats: 4, owner: seat(0) });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "End turn" }));
+  act(() => {
+    const state = useGameStore.getState().gameState!;
+    useGameStore.setState({ gameState: { ...state, active_player: 1, derived: { ...state.derived, turn: { owner: seat(1) } } } as GameState });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Pass All" }), { detail: 1 });
+  expect(dispatchAction).not.toHaveBeenCalled();
+  for (const [progress, sent] of [[0.49, 0], [0.5, 1]]) {
+    const face = fadeIn("Pass All", progress);
+    vi.mocked(dispatchAction).mockClear();
+    fireEvent.pointerDown(face);
+    fireEvent.click(face, { detail: 1 });
+    expect(dispatchAction).toHaveBeenCalledTimes(sent);
+    // A focused button's own Enter or Space clicks without a pointer.
+    fireEvent.click(face, { detail: 0 });
+    expect(dispatchAction).toHaveBeenCalledTimes(sent * 2);
+  }
+  expect(dispatchAction).toHaveBeenCalledWith({ type: "SetAutoPass", data: { mode: PASS_REST } });
 });
 
 describe("what goes with the label", () => {
@@ -367,17 +398,24 @@ describe("what goes with the label", () => {
     expect(labels()[0]).toBe(name);
   });
 
-  it("the tooltips describe the press: what a pass does, and that End turn runs to the turn's end", () => {
-    mount({ owner: seat(1), stack: true });
+  it("the tooltips describe the press: what a pass does, and that Pass All runs to the turn's end", () => {
+    const otherTurn = mount({ owner: seat(1), stack: true });
     expect(screen.getByRole("button", { name: "Resolve" })).toHaveAccessibleDescription(/^Pass priority so the top stack item can resolve if every player also passes/);
-    expect(screen.getByRole("button", { name: "End turn" })).toHaveAccessibleDescription(/^Keep passing priority until this turn ends/);
+    const passAll = screen.getByRole("button", { name: "Pass All" });
+    expect(passAll).toHaveAccessibleDescription(/^Keep passing priority until this turn ends/);
+    const description = document.getElementById(passAll.getAttribute("aria-describedby") ?? "")?.textContent ?? "";
+    otherTurn.unmount();
+    mount({ owner: seat(0), stack: true });
+    const endTurn = screen.getByRole("button", { name: "End turn" });
+    expect(endTurn).toHaveAccessibleDescription(/^Keep passing priority until this turn ends/);
+    expect(document.getElementById(endTurn.getAttribute("aria-describedby") ?? "")?.textContent ?? "").toBe(description);
   });
 
   it.each(["de", "en", "es", "fr", "it", "ja", "pl", "pt", "zh"])("%s has its own words for each button", (locale) => {
     const { actionButton, advance } = JSON.parse(readFileSync(`src/i18n/locales/${locale}/game.json`, "utf8"));
     const words = [
       advance.passPriority, advance.toNextTurn, ...Object.values<string>(advance.goTo),
-      actionButton.endTurn, actionButton.resolveAll, actionButton.stopPassing, actionButton.passing,
+      actionButton.endTurn, actionButton.passAll, actionButton.resolveAll, actionButton.stopPassing, actionButton.passing,
     ];
     expect(Object.keys(advance.goTo)).toHaveLength(12);
     expect(words.every((word) => typeof word === "string" && word.length > 0)).toBe(true);
@@ -387,7 +425,7 @@ describe("what goes with the label", () => {
 
 // Howard, 2026-12-18: "Turn labels need to be clear and concise. We need to stop changing these constantly." The set below
 // is frozen: a change to any of these words, or to which button shows them, needs his word first. This test fails loudly on
-// any such change, so it is the place to update once he has given it.
+// any such change, so it is the place to update once he has given it. On 2026-12-22 he chose Pass All for another player's turn.
 describe("the frozen label table", () => {
   const STEPS = [
     ["Untap", "Go to Untap"], ["Upkeep", "Go to Upkeep"], ["Draw", "Go to Draw"], ["PreCombatMain", "Go to Main Phase 1"],
@@ -399,28 +437,28 @@ describe("the frozen label table", () => {
   it("keeps the English words", () => {
     const { actionButton, advance } = JSON.parse(readFileSync("src/i18n/locales/en/game.json", "utf8"));
     expect({
-      passPriority: advance.passPriority, endTurn: actionButton.endTurn, resolve: actionButton.resolve, resolveAll: actionButton.resolveAll,
+      passPriority: advance.passPriority, endTurn: actionButton.endTurn, passAll: actionButton.passAll, resolve: actionButton.resolve, resolveAll: actionButton.resolveAll,
       goTo: advance.goTo, toNextTurn: advance.toNextTurn, passing: actionButton.passing, stopPassing: actionButton.stopPassing,
       resolvingStack: actionButton.resolvingStack,
     }).toEqual({
-      passPriority: "Pass Priority", endTurn: "End turn", resolve: "Resolve", resolveAll: "Resolve all",
+      passPriority: "Pass Priority", endTurn: "End turn", passAll: "Pass All", resolve: "Resolve", resolveAll: "Resolve all",
       goTo: Object.fromEntries(STEPS), toNextTurn: "Go to Next Turn", passing: "Passing…", stopPassing: "Stop passing",
       resolvingStack: "Resolving Stack...",
     });
   });
 
   describe.each([2, 4])("with %i seats", (seats) => {
-    it("another player's turn: Pass Priority, then End turn", () => {
+    it("another player's turn: Pass Priority, then Pass All", () => {
       mount({ seats, owner: seat(1) });
-      expect(labels()).toEqual(["Pass Priority", "End turn"]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All"]);
     });
 
-    it("another player's turn with a stack: Pass Priority, or Resolve over an opponent's object, then End turn and Resolve all", () => {
+    it("another player's turn with a stack: Pass Priority, or Resolve over an opponent's object, then Pass All and Resolve all", () => {
       const own = mount({ seats, owner: seat(1), stack: true, controller: 0 });
-      expect(labels()).toEqual(["Pass Priority", "End turn", "Resolve all"]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All", "Resolve all"]);
       own.unmount();
       mount({ seats, owner: seat(1), stack: true });
-      expect(labels()).toEqual(["Resolve", "End turn", "Resolve all"]);
+      expect(labels()).toEqual(["Resolve", "Pass All", "Resolve all"]);
     });
 
     it.each(STEPS)("your turn, passing to %s: the step's name, then End turn", (step, main) => {
@@ -449,9 +487,9 @@ describe("the frozen label table", () => {
       expect(labels()).toEqual(["Pass Priority", "End turn"]);
     });
 
-    it("without priority: Waiting, then End turn", () => {
+    it("without priority: Waiting, then Pass All", () => {
       mount({ seats, owner: seat(1), holder: 1 });
-      expect(labels()).toEqual(["Waiting", "End turn"]);
+      expect(labels()).toEqual(["Waiting", "Pass All"]);
     });
 
     it("while End turn is armed: Passing… over Stop passing", () => {
@@ -467,13 +505,13 @@ describe("the frozen label table", () => {
       expect(labels()).toEqual(["Resolve", "Stop passing", "Resolve all"]);
     });
 
-    it("a paused Resolve all run: Pass Priority, then End turn and Resolving Stack...", () => {
+    it("a paused Resolve all run: Pass Priority, then Pass All and Resolving Stack...", () => {
       mount({
         seats, owner: seat(1), stack: true, controller: 0,
         derived: { ...toResolve, stack_run_pause: "FullControl" },
         extra: { auto_pass: { 0: { type: "UntilStackEmpty", initial_stack_len: 1, policy: "Committed" } } } as Partial<GameState>,
       });
-      expect(labels()).toEqual(["Pass Priority", "End turn", "Resolving Stack..."]);
+      expect(labels()).toEqual(["Pass Priority", "Pass All", "Resolving Stack..."]);
     });
   });
 });

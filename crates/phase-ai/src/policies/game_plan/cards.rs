@@ -260,7 +260,6 @@ fn cards_to_take(state: &GameState, player: PlayerId) -> Option<&[ObjectId]> {
         WaitingFor::SearchChoice {
             player: chooser,
             library_owner,
-            unopened_library: None,
             split,
             cards,
             ..

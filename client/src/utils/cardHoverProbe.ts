@@ -9,6 +9,17 @@ export function hoveredCard(): Element | null {
   return document.querySelector("[data-card-hover]:hover");
 }
 
+/** Carried by the stack's bubble until its place and its entrance have come to rest. */
+export const MOVING_CALLOUT_ATTRIBUTE = "data-stack-callout-moving";
+
+/** Carried by the stack's bubble once the mouse on it has itself moved there, until it leaves. */
+export const MOUSE_MOVED_ON_CALLOUT_ATTRIBUTE = "data-stack-callout-mouse-moved";
+
+/** Whether the stack's bubble is sliding over a mouse that stays still: that has not left its card. */
+export function calloutPassesStillMouse(): boolean {
+  return document.querySelector(`[${MOVING_CALLOUT_ATTRIBUTE}]:not([${MOUSE_MOVED_ON_CALLOUT_ATTRIBUTE}]):hover`) != null;
+}
+
 /**
  * Whether the pointer is over an inspectable card (or its info panel), by the browser's own
  * `:hover` hit-test, and not on a control inside it marked `data-card-hover-exempt`.

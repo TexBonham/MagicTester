@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import type { BoardInteractionState } from "../../components/board/BoardInteractionContext.tsx";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -12,6 +13,7 @@ import {
   getWaitingForObjectChoiceIds,
 } from "../../viewmodel/gameStateView.ts";
 import { blockEditTargets, useBlockDraft } from "../choiceDraft.ts";
+import { offeredAttackers } from "./offeredAttackers.ts";
 
 /** What the permanents of a board can be used for right now: the value a board
  *  gives its `BoardInteractionContext.Provider`. Call it once per board. */
@@ -21,6 +23,7 @@ export function useBoardInteractionValue(): BoardInteractionState {
   const stateDisplay = useStateDisplay();
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const { offer: blockOffer, assignments: draftAssignments, canAct: canActForWaitingState } = useBlockDraft();
+  const localPlayerId = usePlayerId();
   const pendingBlocker = useUiStore((s) => (blockOffer ? s.pendingBlocker : null));
 
   return useMemo(() => {
@@ -65,10 +68,9 @@ export function useBoardInteractionValue(): BoardInteractionState {
       undoableTapObjectIds.add(objectId);
     }
 
-    if (waitingFor?.type === "DeclareAttackers") {
-      for (const objectId of waitingFor.data.valid_attacker_ids ?? []) {
-        validAttackerIds.add(objectId);
-      }
+    // The same list as Attack with All (see ActionButton).
+    for (const objectId of offeredAttackers(gameState, waitingFor, localPlayerId)) {
+      validAttackerIds.add(objectId);
     }
 
     // CR 509.1a: combat.rs::get_valid_block_targets_for_player keeps only
@@ -155,6 +157,7 @@ export function useBoardInteractionValue(): BoardInteractionState {
     draftAssignments,
     gameState,
     legalActionsByObject,
+    localPlayerId,
     pendingBlocker,
     stateDisplay.priorityPauseLit,
     waitingFor,

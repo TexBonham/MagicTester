@@ -52,6 +52,8 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
   // Such a view calls the player "You", which this sentence can't say.
   const ownLabel = viewName !== undefined && data.player === playerId;
   const isObjectVote = data.candidate_objects.length > 0;
+  // The engine names the candidates that can no longer be voted for.
+  const isWithdrawn = (index: number) => data.withdrawn_candidates?.includes(index) ?? false;
 
   const handleConfirm = useCallback(() => {
     if (selected === null) return;
@@ -80,7 +82,7 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
       subtitle={subtitle}
       widthClassName="w-fit max-w-full"
       maxWidthClassName="max-w-3xl"
-      footer={<ConfirmButton onClick={handleConfirm} disabled={selected === null} />}
+      footer={<ConfirmButton onClick={handleConfirm} disabled={selected === null || isWithdrawn(selected)} />}
     >
       <div className="mx-auto mb-4 flex w-fit max-w-3xl flex-wrap items-center justify-center gap-3 sm:mb-6">
         {data.options.map((option, index) => {
@@ -90,7 +92,8 @@ export function VoteChoiceModal({ data }: { data: VoteChoice["data"] }) {
           return (
             <motion.button
               key={index}
-              className={`min-h-11 rounded-lg border-2 px-4 py-3 text-sm font-semibold transition sm:px-5 sm:text-base ${
+              disabled={isWithdrawn(index)}
+              className={`min-h-11 rounded-lg border-2 px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 sm:px-5 sm:text-base ${
                 isSelected
                   ? "border-emerald-400 bg-emerald-500/30 text-white"
                   : "border-gray-600 bg-gray-800/80 text-gray-300 hover:border-gray-400 hover:text-white"

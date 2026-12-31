@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EngineSnapshot, GameLogEntry } from "../../../adapter/types.ts";
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { GAME_Z } from "../../../constants/ui.ts";
@@ -15,6 +16,12 @@ import {
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { GameLogPanel } from "../GameLogPanel.tsx";
+
+const { dispatchActionMock } = vi.hoisted(() => ({ dispatchActionMock: vi.fn() }));
+vi.mock("../../../game/dispatch.ts", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, dispatchAction: dispatchActionMock };
+});
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: () => ({ src: "card-back.png", isLoading: false }),
@@ -595,7 +602,64 @@ describe("GameLogPanel", () => {
     });
   });
 
-  function renderDoubleFacedLogCard() {
+  describe("a name whose card has changed since", () => {
+    const BEARS = { id: 42, name: "Grizzly Bears", power: 2, toughness: 2 };
+    function openName(name: string, object: Parameters<typeof buildGameObject>[0]) {
+      useGameStore.setState({
+        gameState: buildGameState({ objects: buildObjectMap(buildGameObject(object)) }),
+        logHistory: [entry(0, "", { segments: [{ type: "CardName", value: { object_id: 42, name } }] })],
+      });
+      render(<><GameLogPanel /><GameCardPreview /></>);
+      fireEvent.click(name ? screen.getByRole("button", { name }) : screen.getAllByRole("button", { name: "" }).at(-1)!);
+    }
+
+    it.each([
+      ["lies face down on the battlefield", { ...BEARS, name: "Manifest", zone: "Battlefield", face_down: true, display_visible_to_viewer: false }],
+      ["lies face down and only the viewer may look at it", { ...BEARS, zone: "Battlefield", face_down: true, display_visible_to_viewer: true }],
+      ["is in a library", { ...BEARS, name: "Hidden Card", zone: "Library" }],
+      ["is a copy of another card now", { ...BEARS, name: "Serra Angel", zone: "Battlefield" }],
+    ] as const)("opens the named card when its object %s", (_, object) => {
+      openName("Grizzly Bears", object as Parameters<typeof buildGameObject>[0]);
+      expect(useUiStore.getState()).toMatchObject({ inspectedObjectId: null, inspectedCardName: "Grizzly Bears", previewSticky: true });
+      const preview = document.querySelector<HTMLElement>("[data-card-preview]")!;
+      expect(within(preview).getByRole("img", { name: "Grizzly Bears" })).toBeInTheDocument();
+      expect(within(preview).getAllByRole("img")).toHaveLength(1);
+    });
+
+    it("goes on showing the named card when its object is hidden or turned face down under the open preview", () => {
+      openName("Grizzly Bears", { ...BEARS, zone: "Battlefield" });
+      const shown = () => within(document.querySelector<HTMLElement>("[data-card-preview]")!).getAllByRole("img").map((image) => image.getAttribute("alt"));
+      expect(shown()).toEqual(["Grizzly Bears"]);
+      for (const object of [
+        { ...BEARS, name: "Hidden Card", zone: "Library" },
+        { ...BEARS, name: "Manifest", zone: "Battlefield", face_down: true, display_visible_to_viewer: false },
+      ] as const) {
+        act(() => useGameStore.setState({ gameState: buildGameState({ objects: buildObjectMap(buildGameObject(object)) }) }));
+        expect(shown()).toEqual(["Grizzly Bears"]);
+      }
+    });
+
+    it("opens the object while it is still that card in the open", () => {
+      openName("Grizzly Bears", { ...BEARS, zone: "Battlefield" });
+      expect(useUiStore.getState()).toMatchObject({ inspectedObjectId: 42, inspectedCardName: "Grizzly Bears", previewSticky: true });
+    });
+
+    it("opens the face-down object itself for an entry that had no name to give", () => {
+      openName("", { ...BEARS, name: "", zone: "Battlefield", face_down: true, display_visible_to_viewer: false });
+      expect(useUiStore.getState()).toMatchObject({ inspectedObjectId: 42, inspectedCardName: null, previewSticky: true });
+      expect(document.querySelector("[data-card-preview]")).toBeInTheDocument();
+    });
+
+    it("keeps the object and its Flip control for a transformed card's earlier name", () => {
+      const { land } = renderDoubleFacedLogCard("Bala Ged Recovery");
+      fireEvent.click(screen.getByRole("button", { name: "Bala Ged Recovery" }));
+      expect(useUiStore.getState()).toMatchObject({ inspectedObjectId: land.id, inspectedCardName: "Bala Ged Recovery" });
+      const preview = document.querySelector<HTMLElement>("[data-card-preview]")!;
+      expect(within(preview).getByRole("img", { name: land.name })).toBeInTheDocument();
+    });
+  });
+
+  function renderDoubleFacedLogCard(loggedName = "Bala Ged Sanctuary") {
     setViewportWidth(1440);
     usePreferencesStore.setState({ cardPreviewMode: "follow", showCardPreviewFooter: true });
     const land = buildGameObject({
@@ -625,13 +689,13 @@ describe("GameLogPanel", () => {
         segments: [
           { type: "PlayerName", value: { player_id: 0, name: "Player 1" } },
           { type: "Text", value: " plays " },
-          { type: "CardName", value: { object_id: land.id, name: land.name } },
+          { type: "CardName", value: { object_id: land.id, name: loggedName } },
         ],
       })],
     });
     render(<><GameLogPanel /><GameCardPreview /></>);
 
-    return { land, link: screen.getByRole("button", { name: land.name }) };
+    return { land, link: screen.getByRole("button", { name: loggedName }) };
   }
 
   it("reveals Flip for a touch on a log card during a refusal", () => {
@@ -681,6 +745,55 @@ describe("GameLogPanel", () => {
     await waitFor(() => expect(useUiStore.getState().inspectedObjectId).toBeNull());
     expect(hitTest).toHaveBeenCalledWith(1300, 30);
     expect(useUiStore.getState().logPanelOpen).toBe(false);
+  });
+
+  function LogPanelWithShortcuts() {
+    useKeyboardShortcuts();
+    return <GameLogPanel />;
+  }
+
+  it("keeps Enter and Space on focused log controls out of the game shortcuts", () => {
+    const gameState = buildGameState({ waiting_for: buildPriorityWaitingFor() });
+    useGameStore.setState({
+      gameState,
+      waitingFor: gameState.waiting_for,
+      gameMode: "ai",
+      logHistory: [entry(0, "", {
+        segments: [{ type: "CardName", value: { object_id: 42, name: "Aetherling" } }],
+      })],
+    });
+    render(<LogPanelWithShortcuts />);
+    dispatchActionMock.mockClear();
+
+    for (const control of [
+      screen.getByRole("button", { name: "Aetherling" }),
+      screen.getByRole("button", { name: "Details" }),
+    ]) {
+      for (const key of ["Enter", " "]) {
+        control.focus();
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        fireEvent(control, event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(dispatchActionMock).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("activates a clicked log control once while Enter is held", async () => {
+    const user = userEvent.setup();
+    const gameState = buildGameState({ waiting_for: buildPriorityWaitingFor() });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai", logHistory: [] });
+    render(<LogPanelWithShortcuts />);
+    const details = screen.getByRole("button", { name: "Details" });
+    await user.click(details);
+    expect(details).toHaveFocus();
+
+    // The browser clicks the button for every Enter keydown that isn't prevented.
+    const press = (repeat: boolean) => fireEvent.keyDown(details, { key: "Enter", code: "Enter", repeat });
+    expect(press(false)).toBe(true);
+    expect(press(true)).toBe(false);
+    fireEvent.keyUp(details, { key: "Enter", code: "Enter" });
+    expect(press(false)).toBe(true);
   });
 
   it("copies filtered entries with their translated context and announces success", async () => {

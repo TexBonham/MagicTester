@@ -40,6 +40,8 @@ import {
   type Aim,
   type CardPose,
   battlefieldSummary,
+  createDrawRaiseFollower,
+  createHandSettleTracker,
   exileGhostNode,
   isDrawerHandCard,
   measureCardPose,
@@ -67,6 +69,7 @@ import type {
   DamageStrikeSpec,
   ExileDissolveSpec,
   LifeChangeSpec,
+  PileCardSpec,
 } from "./cardVfxSpecs.ts";
 import type { LinkAim } from "./exileDissolve.ts";
 import { drawSurface, measureSurfaceLayout } from "./surfaceTexture.ts";
@@ -213,13 +216,15 @@ class CardVfxController {
   private sceneModule: typeof CardVfxSceneModule | null = null;
   /** `undefined` until the back loader settles; `null` when no back loaded. */
   private backImage: HTMLImageElement | null | undefined = undefined;
-  private initScheduled = false;
-  private initFrame = 0;
-  private initTask: ReturnType<typeof setTimeout> | undefined;
+  /** Whether an effect ran Classic because the scene was not ready. */
+  private effectMissed = false;
+  private stopScene?: () => void;
   private scene: CardVfxScene | null = null;
   private stopSleeveWatch?: () => void;
   private lastStackPose: CardPose | null = null;
   private nextToken = 0;
+  /** Below every object id, so no permanent's effect shares a pile card's slot. */
+  private nextPileCard = -1;
   private readonly faceRequests = new Map<number, FaceRequest>();
   private readonly pending = new Map<ObjectId, PendingStart>();
   /** Board effects waiting for their face, each with the covered events' Classics. */
@@ -259,14 +264,12 @@ class CardVfxController {
       }
     });
     this.setState("idle");
-    this.initScheduled = false;
-    // Prefetch: fetch, parse and evaluate the scene module now, so the first
-    // init pays none of it. Loading it creates no renderer.
+    this.effectMissed = false;
     import("./cardVfxScene.ts").then(
       (module) => {
         if (lifecycle.disposed) return;
         this.sceneModule = module;
-        this.scheduleInit();
+        this.startScene();
       },
       () => {
         if (!lifecycle.disposed) this.setState("failed");
@@ -278,11 +281,10 @@ class CardVfxController {
     this.lifecycle.disposed = true;
     this.stopSleeveWatch?.();
     this.stopSleeveWatch = undefined;
-    cancelAnimationFrame(this.initFrame);
-    clearTimeout(this.initTask);
     // The scene first: disposing a strike that has not landed lands it, and
     // releasing then drops the veil that landing takes.
-    this.scene?.dispose();
+    this.stopScene?.();
+    this.stopScene = undefined;
     this.scene = null;
     this.releaseAll();
     this.canvas = null;
@@ -299,25 +301,23 @@ class CardVfxController {
   private setState(state: LayerState) {
     this.state = state;
     useAnimationStore.getState().setCardVfxReady(state === "ready");
+    // Lets a browser test tell a canvas that can draw from one that fell back to Classic.
+    this.canvas?.setAttribute("data-card-vfx-state", state);
   }
 
   readonly backSettled = (image: HTMLImageElement | null) => {
     if (this.backImage !== undefined) return;
     this.backImage = image;
-    this.scheduleInit();
+    this.startScene();
   };
 
   present(spec: CardVfxSpec, classic: () => void, onImpact: () => void = () => {}) {
     switch (this.state) {
       case "idle":
-        // The first effect of a mount presents Classic and starts init.
-        classic();
-        this.setState("initializing");
-        this.scheduleInit();
-        return;
       case "initializing":
       case "lost":
       case "failed":
+        this.effectMissed = true;
         classic();
         return;
       case "ready":
@@ -351,6 +351,9 @@ class CardVfxController {
             return;
           case "covered":
             this.presentCovered(spec.objectId, classic);
+            return;
+          case "pileCard":
+            this.presentPileCard(spec, classic);
             return;
         }
     }
@@ -405,34 +408,31 @@ class CardVfxController {
     runAll(pending.classics);
   }
 
-  private scheduleInit() {
+  /** Starts the scene once its module and the card back have settled. The
+   *  scene picks its own quiet moments; no effect starts it. */
+  private startScene() {
     const { canvas, sceneModule, backImage } = this;
-    if (this.state !== "initializing" || this.initScheduled) return;
-    if (!canvas || !sceneModule || backImage === undefined) return;
-    this.initScheduled = true;
-    const callbacks = this.sceneCallbacks(backImage);
-    // After the next paint: a task posted straight from `present` would run
-    // before the Classic presentation's first frame paints.
-    this.initFrame = requestAnimationFrame(() => {
-      this.initTask = setTimeout(sceneModule.initCardVfxScene, 0, canvas, callbacks);
-    });
+    if (this.state !== "idle" || !canvas || !sceneModule || backImage === undefined) return;
+    this.setState("initializing");
+    this.stopScene = sceneModule.initCardVfxScene(canvas, this.sceneCallbacks(backImage));
   }
 
   private sceneCallbacks(backImage: HTMLImageElement | null): CardVfxSceneCallbacks {
     const { lifecycle } = this;
     return {
       backImage,
+      effectMissed: () => this.effectMissed,
       onReady: (scene) => {
-        if (lifecycle.disposed) {
-          scene.dispose();
-          return;
-        }
         this.scene = scene;
+        this.effectMissed = false;
         scene.setPixelRatio(pixelRatioFor(this.tier));
         this.setState("ready");
       },
       onFailed: () => {
-        if (!lifecycle.disposed) this.setState("failed");
+        if (lifecycle.disposed) return;
+        // It has already ended itself.
+        this.stopScene = undefined;
+        this.setState("failed");
       },
       onContextLost: () => {
         if (lifecycle.disposed) return;
@@ -521,8 +521,12 @@ class CardVfxController {
       face,
       "normal",
       spec.board ? boardFlightMs(spec.board.mode) * spec.pace : spec.owningStepMs,
-      (image) => this.finishPending(objectId, token, image),
-      () => this.fallBack(objectId, token),
+      (image) => {
+        this.finishPending(objectId, token, image);
+      },
+      () => {
+        this.fallBack(objectId, token);
+      },
     );
     // A card waiting to leave the battlefield rests as its tile until it goes.
     const tile = !spec.board && spec.route.from === "Battlefield" && spec.delayMs > 0 ? ownPermanentSurface(objectId) : null;
@@ -679,6 +683,32 @@ class CardVfxController {
     );
   }
 
+  // The card slides as a DOM copy while its face loads here; its owner then
+  // starts the break where the slide ended. It stands for no permanent, so it
+  // veils nothing and replaces no other card's effect.
+  private presentPileCard({ look, source, face, pace, owningStepMs, ready }: PileCardSpec, classic: () => void) {
+    this.withBoardSurface(source, face, owningStepMs, (loaded, { surface, pose: at, radius }) => {
+      ready((pose, { keepClear, onDone, ...hooks }) => {
+        const { canvas } = this;
+        // The context can be lost, or the layer unmounted, during the slide.
+        if (this.state !== "ready" || this.scene !== loaded || !canvas) {
+          surface.dispose();
+          return false;
+        }
+        const origin = canvas.getBoundingClientRect();
+        const card = {
+          objectId: this.nextPileCard--,
+          pose: { ...pose, x: pose.x - origin.left, y: pose.y - origin.top },
+          surface, radius: radius * (pose.w / at.w), tier: this.tier, pace, ...hooks,
+          ...(keepClear && { keepClear: { boxes: keepClear, canvas } }),
+        };
+        if (look === "shatter") loaded.startShatter({ ...card, impact: shatterImpact(), startMs: null, onDone });
+        else loaded.startDissolve({ ...card, look, link: null, onArrive: onDone });
+        return true;
+      }, () => surface.dispose());
+    }, classic);
+  }
+
   // A covered event's move is still loading: its Classic runs if the move
   // falls back. A move that is running holds the object's veil. With neither,
   // the move presented Classic, and so does the covered event.
@@ -722,8 +752,9 @@ class CardVfxController {
       tier: this.tier,
       pace: spec.pace,
       awaited: spec.awaited,
+      caught: spec.caught && target.kind,
     };
-    if (target.kind === "player") {
+    if (target.kind === "player" || spec.caught) {
       scene.startDamageStrike({ ...strike, hit: null, onImpact });
       return;
     }
@@ -1015,6 +1046,8 @@ class CardVfxController {
       return;
     }
     const projection = draw && { objectId, snapshotSeq, projectionEpoch: draw.projectionEpoch };
+    const fan = draw && createHandSettleTracker(route.ownerId);
+    const raiseNow = draw ? createDrawRaiseFollower(route.ownerId) : undefined;
     const holder = this.nextToken++;
     const spectator = useMultiplayerStore.getState().isSpectator || useGameStore.getState().gameMode === "spectate";
     const viewer = spectator ? null : getPlayerId();
@@ -1067,7 +1100,7 @@ class CardVfxController {
             return pose ? { kind: "provisional", el: null, pose: { ...pose, x: pose.x - origin.left, y: pose.y - origin.top } }
               : { kind: "hold" };
           }
-          if (draw) return resolveDrawAim(route, objectId, origin, committed(snapshotSeq), draw.anchors.to);
+          if (draw) return resolveDrawAim(route, objectId, origin, committed(snapshotSeq), draw.anchors.to, fan, raiseNow?.());
           return drain ? this.quietGraveyardAim(route, objectId, origin) : this.aim(route, objectId, origin);
         },
         committed: () => committed(snapshotSeq),

@@ -1,4 +1,4 @@
-import type { GameState, LegalActionsResult } from "../adapter/types";
+import type { GameEvent, GameState, LegalActionsResult } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -19,6 +19,12 @@ export interface PlayLimit {
   /** When it is ended, as by `finish()`, although a slow page has not shown it all. */
   endMs?: number;
 }
+/** Synchronous presentation callback for batches with no timed steps. */
+export type ImmediatePresenter = (
+  steps: readonly AnimationStep[],
+  snapshotSeq: number,
+  pace: number,
+) => void;
 
 /** One action's presentation, as the dispatcher hands it to the Director. */
 export interface DirectorInput {
@@ -28,6 +34,7 @@ export interface DirectorInput {
   snapshotSeq: number;
   /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
   state: GameState;
+  events?: readonly GameEvent[];
   legalActionsByObject?: LegalActionsResult["legalActionsByObject"];
   /** Without one it takes the time that the speed preference and the stack's pressure give it. */
   limit?: PlayLimit;
@@ -64,6 +71,15 @@ export interface Director {
    * promotes it. Returns the detach function.
    */
   attachPresenter(): () => void;
+  /**
+   * Register the overlay's synchronous sink for report-only batches. Such a
+   * batch has no timed presentation of its own, so it is shown before the
+   * snapshot commits without queueing a step or waiting on the clock. Returns
+   * the detach function.
+   */
+  attachImmediatePresenter(presenter: ImmediatePresenter): () => void;
+  /** Present a report-only batch through the attached overlay now. */
+  presentImmediately(input: Pick<DirectorInput, "steps" | "snapshotSeq" | "state">): void;
   /** The presenter has scheduled `step`'s own cues: start the beat's clock now.
    *  `drawWaitMs` is how long the draws it actually showed take (default: the
    *  step's); `nonDrawWaitMs` is the non-draw time it actually showed (default:
@@ -110,6 +126,7 @@ export function directorPace(
 export const PRESENT_GRACE_MS = 1000;
 
 let presenters = 0;
+let immediatePresenter: ImmediatePresenter | null = null;
 let runSeq = 0;
 let scheduledGeneration = -1;
 let stepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -282,6 +299,24 @@ function attachPresenter(): () => void {
   };
 }
 
+function attachImmediatePresenter(presenter: ImmediatePresenter): () => void {
+  immediatePresenter = presenter;
+  return () => {
+    if (immediatePresenter === presenter) immediatePresenter = null;
+  };
+}
+
+/** Show report-only steps through the overlay now, without queueing or waiting. */
+function presentImmediately({ steps, snapshotSeq, state }: Pick<DirectorInput, "steps" | "snapshotSeq" | "state">): void {
+  if (!immediatePresenter || steps.length === 0 || isDocumentHidden()) return;
+  const pace = directorPace(
+    usePreferencesStore.getState().animationSpeedMultiplier,
+    state.stack.length,
+  );
+  if (pace <= 0) return;
+  immediatePresenter(steps, snapshotSeq, pace);
+}
+
 /**
  * The presenter's cue timers exist by now, so a cue due exactly at the beat's
  * end fires before the step advances, and a slow render cannot eat into the
@@ -450,7 +485,7 @@ async function play(input: DirectorInput): Promise<void> {
 
   // Publish the pace before the first beat is promoted, so its timer arms at it.
   setPace(pace);
-  useAnimationStore.getState().setAnimationNewState(state, input.legalActionsByObject);
+  useAnimationStore.getState().setAnimationNewState(state, input.legalActionsByObject, input.events);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
   const end = limit?.endMs === undefined ? undefined : setTimeout(() => {
@@ -497,4 +532,7 @@ function abandon(): void {
   store.clearQueue({ keepFlightVeils: true });
 }
 
-export const director: Director = { play, skip, finish, setPace, attachPresenter, presented, quietCuesEnded, abandon };
+export const director: Director = {
+  play, skip, finish, setPace, attachPresenter, attachImmediatePresenter, presentImmediately,
+  presented, quietCuesEnded, abandon,
+};

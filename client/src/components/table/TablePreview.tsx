@@ -12,7 +12,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { hoveredCard } from "../../utils/cardHoverProbe.ts";
-import { formatTypeLine } from "../../viewmodel/cardProps.ts";
+import { formatTypeLine, isOpenlyNamed, namedOtherFace } from "../../viewmodel/cardProps.ts";
 import { emblemText } from "../../viewmodel/emblems.ts";
 import { CardPreview } from "../card/CardPreview.tsx";
 import { previewNames } from "../card/previewNames.ts";
@@ -125,9 +125,18 @@ function useSubject(pointedAt: ObjectId | string | null): Subject {
   }, [objects, pointedAt, top, viewer]);
 }
 
-/** The card under the pointer or the keyboard's focus: an object of the game, or a name where only that is known. */
+/** The card under the pointer or the keyboard's focus: an object of the game, or a name where only that is known. One that
+ *  was opened by its name (from the log) stays the object only while that is openly this card: it can go into a library or
+ *  come back face down meanwhile. */
 function usePointedAt(): ObjectId | string | null {
-  return useUiStore((s) => s.inspectedObjectId ?? s.inspectedCardName);
+  const id = useUiStore((s) => s.inspectedObjectId);
+  const name = useUiStore((s) => s.inspectedCardName);
+  const isObject = useGameStore((s) => {
+    if (id === null || name === null) return id !== null;
+    const object = s.gameState?.objects[id];
+    return object !== undefined && isOpenlyNamed(object, name);
+  });
+  return isObject ? id : name;
 }
 
 function useLingering<T>(value: T | null, ms: number): T | null {
@@ -201,12 +210,12 @@ interface LargeCardProps {
 function LargeCard({ card, name, beside, entered, pointedAt }: LargeCardProps) {
   const { t } = useTranslation("game");
   const altHeld = useUiStore((s) => s.altHeld);
-  const faceIndex = useUiStore((s) => s.inspectedFaceIndex);
+  const faceName = useUiStore((s) => s.inspectedFaceName);
   const dockSide = usePreferencesStore((s) => s.cardPreviewMode === "side");
   const waitsForShift = useUiStore((s) => !s.shiftHeld && !s.previewSticky);
   const onShift = usePreferencesStore((s) => s.cardPreviewMode === "shift");
   const inWindow = useMemo(() => pointedAt !== null && isInWindow(hoveredCard()), [pointedAt]);
-  const names = card ? previewNames(card, faceIndex, t("card.faceDownName")) : { cardName: name, otherFaceName: null };
+  const names = card ? previewNames(card, t("card.faceDownName")) : { cardName: name, otherFaceName: null };
 
   const shown = entered || (pointedAt !== null && (altHeld || (inWindow && !(onShift && waitsForShift))));
   const place = shown && !inWindow ? beside.current?.getBoundingClientRect() : undefined;
@@ -215,6 +224,7 @@ function LargeCard({ card, name, beside, entered, pointedAt }: LargeCardProps) {
       cardName={shown ? names.cardName : null}
       objectId={card?.id ?? null}
       backFaceName={names.otherFaceName}
+      showsOtherFace={card !== null && namedOtherFace(card, faceName) !== null}
       position={place && { x: place.left, y: place.top + place.height / 2 }}
       dockSide={inWindow && dockSide}
       mobileLayout="hover"

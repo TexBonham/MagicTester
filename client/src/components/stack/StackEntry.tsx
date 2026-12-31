@@ -1,7 +1,7 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { CARD_HOVER_EXEMPT_ATTRIBUTE, elementInCardHover, elementInCardPreview } from "../../utils/cardHoverProbe.ts";
 import {
-  useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode,
+  useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactNode,
 } from "react";
 import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
 
@@ -11,32 +11,37 @@ import { useTranslation } from "react-i18next";
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { UnimplementedMechanicsBadge } from "../card/UnimplementedMechanicsBadge.tsx";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { stackEntryPicture, stackEntrySourceName } from "./stackEntryPicture.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useLocalizedCardContent } from "../../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../card/CardTextReference.tsx";
-import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useTriggerContext } from "../../hooks/useTriggerContext.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
+import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
-import { formatPaidFact, stackAbilityLabel, stackController, stackSourceName, stackTargetLabels } from "../../game/decision/stackView.ts";
+import { formatPaidFact, stackAbilityLabel, stackController, stackTargetLabels } from "../../game/decision/stackView.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
+import { useCopyPeel } from "./useCopyPeel.ts";
 import { triggerArrival } from "./triggerArrival.ts";
+import { getTargetsIllegalCuesSnapshot, subscribeTargetsIllegalCues } from "../../animation/targetsIllegalCues.ts";
 import { StackCallout } from "./StackCallout.tsx";
+import { TargetsIllegalMark } from "./TargetsIllegalMark.tsx";
 import { tabbableElements, tabStopAfter } from "../ui/focusTarget.ts";
 import {
   stackCalloutFontPx, stackCalloutWidthPx, stackFanStepPx, stackNameTagFontPx, stackNameTagHitHeightPx, stackNameTagHitTopPx,
-  stackNameTagMaxWidthStyle, stackNameTagPadXPx, stackNameTagPillHeightPx, stackNameTagPillOffsetPx,
-  stackNameTitleFontPx, stackTargetsChipHeightPx, stackChipFontPx, stackCornerBadgeStyle,
-  stackCalloutToggleBox, stackCalloutToggleHitBox, stackNameTagLeftPx, stackSpellTargetsLeftPx, stackSpellTargetsRightInsetPx, stackToggleClearRightPx, STACK_NAME_TAG_LEFT_PX,
+  stackNameTagMaxWidthInRowPx, stackNameTagMaxWidthStyle, stackNameTagPadXPx, stackNameTagPillHeightPx, stackNameTagPillOffsetPx,
+  stackNameTitleFontPx, stackTargetsChipHeightPx, stackChipFontPx, stackCopyTagTopPx, stackCornerBadgeStyle, stackCopyBadgeColumnBottomPx,
+  stackCalloutToggleBox, stackCalloutToggleHitBox, stackNameTagLeftPx, stackSpellTargetsLeftPx, stackSpellTargetsRightInsetPx, stackToggleClearRightPx, STACK_NAME_TAG_LEFT_PX, STACK_TIGHT_PAD_X_PX,
 } from "./stackLayout.ts";
+import { flightVeilCovers, useAnimationStore } from "../../stores/animationStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { CastingBadge } from "./CastingBadge.tsx";
@@ -47,6 +52,7 @@ import { YieldMuteIcon } from "./YieldMuteIcon.tsx";
 import { TriggerContextLabel } from "./TriggerContextLabel.tsx";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import type {
+  GameState,
   ObjectId,
   StackEntry as StackEntryType,
   StackEntryDisplay,
@@ -55,7 +61,14 @@ import type {
 interface StackEntryProps {
   entry: StackEntryType;
   index: number;
+  /** Laid out as the card drawn last in the pile; the Next badge also needs it live. */
   isTop: boolean;
+  /** Set on a held picture: read its face from this state, and behave as departed. */
+  heldState?: GameState;
+  /** True while the held picture is drawn with an empty live stack (the panel stays for the hold). */
+  heldStackEmpty?: boolean;
+  /** Failed members of this live group entry, which shows the mark for them. */
+  failedMemberIds?: readonly ObjectId[];
   isPending?: boolean;
   /** An ability whose text and controls show in the callout beside the panel (the active entry). */
   calloutOpen?: boolean;
@@ -79,6 +92,8 @@ interface StackEntryProps {
    * plumbed pressure keep the prior behavior.
    */
   pacingMultiplier?: number;
+  /** Whether a new copy may fly in: the pile's decision, from the true stack depth. */
+  copyFlights?: boolean;
   /**
    * Engine-authored coalesce count (from `stack_display_groups`). When > 1,
    * renders a ×N badge on the representative card. Defaults to 1 so callers
@@ -86,12 +101,19 @@ interface StackEntryProps {
    */
   groupCount?: number;
   /**
+   * A temporary row for a copy that is about to join its group: it leaves in
+   * place, with no exit slide or fade, while the pile's layout motion closes its slot.
+   */
+  joinsGroup?: boolean;
+  /**
    * The engine-selected object identity for a compact coalesced group. The
    * visible card remains `entry`; choice membership and dispatch use this id.
    */
   choiceObjectId?: ObjectId;
   /** All object identities represented by a compact group. */
   groupedObjectIds?: ObjectId[];
+  /** Entries whose targets were all illegal, which `groupCount` already leaves out. */
+  failedIds?: ReadonlySet<ObjectId>;
   details?: StackEntryDisplay;
   /** Touch/pen inspection pins this entry's target arcs, independently of hover. */
   onTap?: () => void;
@@ -136,10 +158,27 @@ function releaseStackPreview(owner: string) {
  *  cross the card to its bolt tab without opening it. */
 const STACK_HOVER_PREVIEW_DELAY_MS = 250;
 
-export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, index, isTop, isPending, calloutOpen = false, calloutSide = "left", cardSize, style, onHoverChange, onHoverRestCancel, onFocusChange, pacingMultiplier = 1, groupCount = 1, details, onTap, onDismissCallout, onAskCallout, onClaimCallout, toggleRoom = false, coveredToggles = [] }: StackEntryProps) {
+const NO_MEMBERS: readonly ObjectId[] = [];
+
+/** The newest slot cue naming one of these objects. */
+function useTargetsIllegalSlotCue(objectIds: readonly ObjectId[]): string | null {
+  const cues = useSyncExternalStore(
+    subscribeTargetsIllegalCues,
+    getTargetsIllegalCuesSnapshot,
+    getTargetsIllegalCuesSnapshot,
+  );
+  let key: string | null = null;
+  for (const cue of cues) {
+    if (cue.mode === "slot" && objectIds.includes(cue.objectId)) key = cue.key;
+  }
+  return key;
+}
+
+export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds, failedMemberIds = NO_MEMBERS, failedIds, heldState, heldStackEmpty = false, index, isTop, isPending, calloutOpen = false, calloutSide = "left", cardSize, style, onHoverChange, onHoverRestCancel, onFocusChange, pacingMultiplier = 1, copyFlights = true, groupCount = 1, joinsGroup = false, details, onTap, onDismissCallout, onAskCallout, onClaimCallout, toggleRoom = false, coveredToggles = [] }: StackEntryProps) {
   const { t } = useTranslation(["game", "common"]);
+  const held = heldState !== undefined;
   const isMobile = useIsMobile();
-  const playerId = usePlayerId();
+  const { ownSeat, contextLabels: formatContexts } = useTriggerContext(t);
   const click = useClickPointerType();
   const calloutOpenAtPointerDown = useRef(false);
   /** Set by a touch or pen press, spent by the focus that press gives the card. */
@@ -154,14 +193,19 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const cancelHoverRest = useRef<() => void>(() => {});
   const calloutId = useId();
   const [showControllerName, setShowControllerName] = useState(false);
-  const objects = useGameStore((s) => s.gameState?.objects);
+  const liveObjects = useGameStore((s) => s.gameState?.objects);
+  const objects = heldState ? heldState.objects : liveObjects;
   const waitingFor = useGameStore((s) => s.waitingFor);
   const canActForWaitingState = useCanActForWaitingState();
-  const pendingCast = useGameStore((s) => s.gameState?.pending_cast);
+  const livePendingCast = useGameStore((s) => s.gameState?.pending_cast);
+  const pendingCast = heldState ? heldState.pending_cast : livePendingCast;
   // CR 701.20a: engine-authored names of the cards this entry keeps revealed.
-  const revealedCards = useGameStore(
+  const liveRevealedCards = useGameStore(
     (s) => s.gameState?.derived?.stack_revealed_cards?.[entry.id],
   );
+  const revealedCards = heldState
+    ? heldState.derived?.stack_revealed_cards?.[entry.id]
+    : liveRevealedCards;
   const inspectObject = useUiStore((s) => s.inspectObject);
   const inspectObjectSticky = useUiStore((s) => s.inspectObjectSticky);
   // Live while the entry is on the stack. It is not once it has left (its own exit plays under
@@ -169,12 +213,25 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // panel, whose exit its own presence never sees). A card that is not live is inert: nothing
   // reaches it, focus leaves it, and it closes the preview it opened.
   const panelLeaving = useContext(StackPanelLeavingContext);
+  // The slot cue is subscribed to rather than passed in: a card kept under the
+  // panel's exit retains its old props but must still stop ignoring the veil
+  // the moment its cue ends. Which cues count is the panel's answer: a held
+  // picture's own, or those of a live group's failed members. A cue alone never
+  // greys a live card.
+  const targetsIllegalCue = useTargetsIllegalSlotCue(
+    held ? [entry.id, ...(groupedObjectIds ?? NO_MEMBERS)] : failedMemberIds,
+  );
   // A spell's stack entry id is its object id, so a card flight veils the
   // entry by that id. The row leaves with its panel too, and its veil stays
-  // latched through that exit.
-  const flightHidden = useFlightVeil(entry.id, "Stack", panelLeaving);
+  // latched through that exit. While the card is held grey for its illegal
+  // targets the flight waits, so the veil must not hide it.
+  const flightVeil = useFlightVeil(entry.id, "Stack", panelLeaving);
+  const flightHidden = targetsIllegalCue !== null ? false : flightVeil;
+  // A member that joins this group counts once its own flight lands on it. A failed one is already out of the count.
+  const landedCount = groupCount - useAnimationStore((s) =>
+    groupedObjectIds?.filter((id) => id !== entry.id && !failedIds?.has(id) && flightVeilCovers(s, id, "Stack")).length ?? 0);
   const isPresent = useIsPresent();
-  const isLive = isPresent && !panelLeaving;
+  const isLive = isPresent && !panelLeaving && !held;
   const isLiveRef = useRef(isLive);
   const askCalloutRef = useRef(onAskCallout);
   useLayoutEffect(() => {
@@ -186,17 +243,20 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // (the final entry goes with the panel's exit), and only its own: never another entry's
   // preview, nor one of the same card opened elsewhere (a trigger's source on the battlefield).
   const previewOwner = stackPreviewOwnerKey(entry.id);
+  // A trigger keeps the name its source had: the source can turn over while it waits.
+  const triggerSourceName =
+    entry.kind.type === "TriggeredAbility" ? entry.kind.data.source_name : undefined;
   const openPreview = useCallback(() => {
     // Defence behind inertness: a card that is not live opens nothing.
     if (!isLiveRef.current) return;
-    inspectObject(entry.source_id, undefined, undefined, undefined, "stack", previewOwner);
-  }, [inspectObject, entry.source_id, previewOwner]);
+    inspectObject(entry.source_id, triggerSourceName, undefined, undefined, "stack", previewOwner);
+  }, [inspectObject, entry.source_id, triggerSourceName, previewOwner]);
   // A long press, or a click while a card's release is still being decided, is a deliberate
   // request: it waits out a refusal instead of being dropped.
   const openStickyPreview = useCallback((pointerType?: string) => {
     if (!isLiveRef.current) return;
-    inspectObjectSticky(entry.source_id, undefined, "cursor", undefined, "stack", previewOwner, pointerType);
-  }, [inspectObjectSticky, entry.source_id, previewOwner]);
+    inspectObjectSticky(entry.source_id, triggerSourceName, "cursor", undefined, "stack", previewOwner, pointerType);
+  }, [inspectObjectSticky, entry.source_id, triggerSourceName, previewOwner]);
   // Every other close this entry makes (the pointer leaving its card, focus leaving it, a menu
   // of its bubble opening) closes only a preview it still owns: the stack's latest request,
   // shown or still waiting out the hover delay, and not since replaced by another surface's.
@@ -239,7 +299,12 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // auto-pass) close with it and hand focus to the panel, so nothing stale stays open to act on
   // a departed entry. When the whole stack empties they stay readable and closable through the
   // panel's exit (#11537), and closing one then lets focus leave.
-  const entryDeparted = !isPresent;
+  const heldEmptyLive = held && heldStackEmpty;
+  // Live stack empty during a hold behaves like the panel leaving (#11537): read-only
+  // dialogs stay readable, menus close. With live entries left, the held card is a
+  // departed entry.
+  const entryDeparted = !isPresent || (held && !heldEmptyLive);
+  const dialogPanelLeaving = panelLeaving || heldEmptyLive;
   // Ceasing to be live: close the preview it opened, and move focus off it (to its panel, which
   // takes focus without opening any card's preview or bubble), before inertness drops focus to
   // the page. With the panel leaving too, focus just leaves. Focus in one of its menus was
@@ -318,7 +383,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
     };
   }, [isMobile, isLive, closeOwnPreview, openPreview, previewOwner]);
 
-  const priorityYields = useGameStore((s) => s.gameState?.priority_yields);
+  const livePriorityYields = useGameStore((s) => s.gameState?.priority_yields);
+  const priorityYields = heldState ? heldState.priority_yields : livePriorityYields;
   // CR 117.3d: a triggered ability can be pre-committed to auto-pass priority via
   // the always-visible yield pill rendered below (the menu it opens dispatches
   // SetPriorityYield through PopoverMenu). Long-press stays uniformly bound to
@@ -336,30 +402,37 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   });
 
   const sourceObj = objects?.[entry.source_id];
-  const sourceName = stackSourceName(entry, details, sourceObj);
+  // Prefer the engine-pre-resolved source name on triggered abilities (so the
+  // display layer doesn't dereference ObjectId -> GameObject -> name itself).
+  // Fall back to the objects map for spells/activated entries that don't carry
+  // a captured name.
+  //
+  // There is deliberately NO last-resort literal here. This line used to end in
+  // `|| "Unknown"` for the rule-defined sourceless abilities this engine
+  // constructs (CR 726.2 monarch, CR 727.2 initiative, CR 729.1 rad counters,
+  // and CR 702.179d speed). CR 113.7 defines an ability's source; CR 113.8
+  // instead defines its controller. (CR 901.8 separately gives Planechase's
+  // planeswalking ability no source.) "Unknown" is game-facing text no rule
+  // ever produced, invented by the display layer because the wire carried
+  // nothing. The engine names those abilities now, so the invention has nothing
+  // left to cover; if a name is ever missing again, an empty label is the honest
+  // answer and the engine-side guard is what should fail.
+  const sourceName = stackEntrySourceName(entry, sourceObj, details);
   const localized = useLocalizedCardContent(sourceName);
   const displaySourceName = localized?.name || sourceName;
-  const imageProps = sourceObj ? objectImageProps(sourceObj) : null;
-  const sourceIsToken = sourceObj?.display_source === "Token" || Boolean(details?.token_image_ref);
-  const sourceTokenImageRef =
-    sourceObj?.display_source === "Token" ? sourceObj.token_image_ref : details?.token_image_ref;
-  const rowOwnerRef = details?.printed_ref ?? undefined;
+  const picture = stackEntryPicture(sourceObj, details, sourceName);
 
-  const { src, isLoading, rungs, advanceFailedSource, ownerFace } = useCardImage(
-    imageProps?.cardName ?? sourceName,
-    {
+  const { src, isLoading, rungs, advanceFailedSource, ownerFace } = useCardImage(picture.cardName, {
     size: "normal",
-    faceIndex: imageProps?.faceIndex ?? 0,
-    isToken: sourceIsToken,
-    tokenFilters: imageProps?.tokenFilters,
-    tokenImageRef: sourceTokenImageRef,
-    oracleId: imageProps?.oracleId,
-    faceName: imageProps?.faceName,
-    // A present row owns both printing and identity; never borrow a stale live identity.
-    ownerPrinting: details ? (rowOwnerRef ? details.printing : undefined) : imageProps?.ownerPrinting,
-    ownerPrintedRef: rowOwnerRef,
-    },
-  );
+    faceIndex: picture.faceIndex,
+    isToken: picture.isToken,
+    tokenFilters: picture.tokenFilters,
+    tokenImageRef: picture.tokenImageRef,
+    oracleId: picture.oracleId,
+    faceName: picture.faceName,
+    ownerPrinting: picture.ownerPrinting,
+    ownerPrintedRef: picture.ownerPrintedRef,
+  });
 
   const isSpell = entry.kind.type === "Spell";
   const displayManaCost =
@@ -370,6 +443,15 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const reduced = useReducedMotion();
   const instantArrival = isSpell && (animationSpeed <= 0 || reduced);
+  const markedAsCopy = details?.is_copy === true;
+  // The row can be gone before its card has faded; the tag stays on that card.
+  const [wasSpellCopy, setWasSpellCopy] = useState(markedAsCopy);
+  if (details && markedAsCopy !== wasSpellCopy) setWasSpellCopy(markedAsCopy);
+  const isSpellCopy = details ? markedAsCopy : wasSpellCopy;
+  const copyArrival = useCopyPeel(isSpell ? entry.id : null, cardRef, instantArrival ? 0 : animationSpeed, copyFlights && !held);
+  const targetsIllegal = reduced === true ? null : targetsIllegalCue;
+  const groupedTargetsIllegal = targetsIllegal !== null && (!held || groupCount > 1);
+  const singleTargetsIllegal = targetsIllegal !== null && !groupedTargetsIllegal;
   // CR 400.7 + CR 704.5d: the card identity an `AllCopies` yield matches on.
   // Prefer the engine-stamped `source_card_id` (set on triggered abilities so it
   // survives the source ceasing — a token that left the battlefield is gone from
@@ -398,7 +480,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // Ability descriptions below remain in their original text.
   const abilityLabel = stackAbilityLabel(entry, details, displaySourceName, t);
   const triggerDescription = stackEntryDescription(entry, details, sourceName);
-  const targetLabels = stackTargetLabels(details, playerId);
+  const targetLabels = stackTargetLabels(details, ownSeat);
   const hiddenTargetCount = Math.max(0, targetLabels.length - 2);
   const selectedModeLabels = isSpell ? details?.selected_mode_labels ?? [] : [];
   // The chosen {X} is a resolved value (like a chosen color), not just a cost —
@@ -407,18 +489,26 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const xValueFact = details?.paid?.find((fact) => fact.type === "XValue");
   const xValue = xValueFact?.type === "XValue" ? xValueFact.data.value : undefined;
   const manaSpentFact = details?.paid?.find((fact) => fact.type === "ManaSpent");
-  // "X=4 \u00B7 8 mana" needs about 160px of card width; narrower cards keep "8 mana" as its own chip.
-  const manaInXChip = xValue !== undefined && manaSpentFact !== undefined && cardSize.width >= 160;
+  // A card with others on it shows only its top strip, so the tag moves up there, into the name's row.
+  const copyTagInRow = isSpellCopy && !isTop;
+  // "X=4 \u00B7 8 mana" needs about 160px of card width, or 200 beside a copy's tag; narrower cards keep "8 mana" as its own chip.
+  const manaInXChip = xValue !== undefined && manaSpentFact !== undefined && cardSize.width >= (copyTagInRow ? 200 : 160);
   // On a narrower X spell the mana spent moves into the targets list, so the card keeps two rows.
   const manaInTargetsList = xValue !== undefined && manaSpentFact !== undefined && !manaInXChip
     && isSpell && (details?.targets?.length ?? 0) > 0;
   const manaOffChipRow = manaInXChip || manaInTargetsList;
+  // The engine's X and mana spent through the existing paid-fact templates; the joint label is a template too.
+  const xChipText = xValueFact === undefined
+    ? ""
+    : manaInXChip && manaSpentFact
+      ? t("stack.paidXValueWithMana", { x: formatPaidFact(xValueFact, t), mana: formatPaidFact(manaSpentFact, t) })
+      : formatPaidFact(xValueFact, t);
   const paidLabels =
     details?.paid
       ?.filter((fact) => fact.type !== "XValue" && !(manaOffChipRow && fact.type === "ManaSpent"))
       .map((fact) => formatPaidFact(fact, t)) ??
     [];
-  const contextLabels = details?.trigger_context?.map((context) => context.label) ?? [];
+  const contextLabels = formatContexts(details?.trigger_context);
   const stormCopyCount = details?.provenance?.type === "Storm"
     ? details.provenance.data.copy_count
     : undefined;
@@ -428,9 +518,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       : undefined;
   const liveController = stackController(entry, details);
   const seatColor = useSeatColor(liveController);
-  // Subscribe for lobby-name updates; the store helper owns display-name fallback.
-  useMultiplayerStore((s) => s.playerNames);
-  const controllerName = getPlayerDisplayName(liveController, playerId);
+  const controllerName = getPlayerDisplayName(liveController, ownSeat, ownSeat === undefined ? "seat" : "opponent");
 
   // Targeting: whether the engine is currently asking THIS seat to choose an
   // object and this stack entry is one of the choices. `getWaitingForObjectChoiceIds`
@@ -448,8 +536,12 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
     ? "ring-4 ring-cyan-300 shadow-[0_0_18px_5px_rgba(103,232,249,0.85)]"
     : "ring-1 ring-white/10";
 
+  // A covered copy's X chip lives inside the controller button (aria-label names
+  // only the controller), so its value is announced on the entry instead.
+  const copyLabel = isSpellCopy ? t("cardChoice.legend.identityCopy") : "";
   const accessibleEntryName =
-    [displaySourceName, isSpell ? "" : abilityLabel].filter(Boolean).join(", ") || t("stack.title");
+    [displaySourceName, copyLabel, isSpell ? "" : abilityLabel, copyTagInRow ? xChipText : ""].filter(Boolean).join(", ")
+    || t("stack.title");
   // `pointerType` is the input of the click that activated the card; keyboard activation has none.
   const performEntryAction = (pointerType?: string) => {
     if (isValidTarget) {
@@ -505,7 +597,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // until the panel is gone. With one of its dialogs open it stays, so the dialog stays readable
   // and closable through the panel's exit like the stack's other dialogs (#11537); closing it
   // lets the bubble fade.
-  const showCallout = calloutOpen && !isSpell && (!panelLeaving || calloutMenuOpen);
+  const showCallout = calloutOpen && !isSpell && !flightHidden && (!panelLeaving || calloutMenuOpen);
   // The bolt tab shut the bubble: it shrinks back into its card (StackCallout's exit) rather
   // than only fading. Any later opening clears it.
   const [shrinkExit, setShrinkExit] = useState(false);
@@ -535,6 +627,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // The callout's circles: visible at the chip text's size plus room, inside 44px buttons.
   const calloutIconPx = Math.min(34, stackCalloutFontPx(cardSize.height) + 15);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Keys from a menu portaled out of the held card's bubble still bubble through React.
+    if (held) return;
     if (dismissCallout(event)) return;
     // The callout is portaled, so the browser's tab order would skip it: Tab from the card's
     // last control continues into the callout's first.
@@ -584,6 +678,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
     next.focus();
   };
   const handleEntryFocus = (event: FocusEvent<HTMLDivElement>) => {
+    // Focus in a dialog portaled out of the held card's bubble still bubbles through React.
+    if (held) return;
     // React also bubbles focus from body portals. Panel controls raise the entry, and so do
     // its callout's, which keep the callout open; other portals (menus, dialogs) do not.
     if (!event.currentTarget.contains(event.target)) {
@@ -630,12 +726,6 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const targetsControlLabel = hiddenTargetCount > 0
     ? t("stack.moreTargets", { count: hiddenTargetCount })
     : t("stack.allTargets");
-  // The engine's X and mana spent through the existing paid-fact templates; the joint label is a template too.
-  const xChipText = xValueFact === undefined
-    ? ""
-    : manaInXChip && manaSpentFact
-      ? t("stack.paidXValueWithMana", { x: formatPaidFact(xValueFact, t), mana: formatPaidFact(manaSpentFact, t) })
-      : formatPaidFact(xValueFact, t);
   // "\u2192 You, Vraska +2": the first two targets, then a count of the rest. Only the names
   // truncate, so a long name never hides the count.
   const targetsChipNames = `\u2192 ${targetLabels.slice(0, 2).join(", ")}`;
@@ -798,7 +888,45 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
     </div>
   );
 
-  // The name tag's button. Alone it is positioned on the card; beside the X chip it is a flex item of that row.
+  // On a narrow covered copy the row has no room for the X chip, a 44px button and the tag side
+  // by side: the chip goes into the button in the smaller chip text, the tag gives up half its side
+  // padding, and on the narrowest cards the name is its glyph alone; a tap on the button still tells it.
+  const copyChipInRow = copyTagInRow && xValue !== undefined && cardSize.width < 160;
+  // No card represents a copy: say so for as long as it is on the stack.
+  const copyTag = isSpellCopy && (
+    <span
+      data-testid="stack-copy-badge"
+      className={`pointer-events-none z-20 rounded-full bg-indigo-600/95 ${copyChipInRow ? "px-1" : "px-2"} py-0.5 font-bold leading-none text-white shadow-md ${isTop ? "absolute bottom-1 left-1/2 -translate-x-1/2" : "ml-auto shrink-0"}`}
+      style={{
+        fontSize: stackChipFontPx(cardSize.height),
+        marginTop: isTop ? undefined : stackCopyTagTopPx(cardSize.width, cardSize.height) - stackNameTagHitTopPx(cardSize.height),
+      }}
+    >
+      {t("cardChoice.legend.identityCopy")}
+    </span>
+  );
+
+  // The X chip: on its own in the name row, or inside the covered copy's button
+  // (which already carries the pill's top offset as padding).
+  const xChip = (insideButton: boolean) => xValue !== undefined && (
+    <span
+      data-testid="stack-x-badge"
+      className="shrink-0 rounded-full bg-purple-600 text-center font-bold text-white shadow"
+      style={{
+        marginTop: insideButton ? 0 : stackNameTagPillOffsetPx(cardSize.height),
+        height: stackNameTagPillHeightPx(cardSize.height),
+        minWidth: stackNameTagPillHeightPx(cardSize.height),
+        paddingInline: insideButton ? STACK_TIGHT_PAD_X_PX : stackNameTagPadXPx(cardSize.height),
+        fontSize: insideButton ? stackChipFontPx(cardSize.height) : stackNameTagFontPx(cardSize.height),
+        lineHeight: `${stackNameTagPillHeightPx(cardSize.height)}px`,
+      }}
+      title={xChipText}
+    >
+      {xChipText}
+    </span>
+  );
+
+  // The name tag's button. Alone it is positioned on the card; on a copy or beside the X chip it is a flex item of that row.
   const nameTagButton = (inRow: boolean) => (
     <button
       type="button"
@@ -814,9 +942,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         setShowControllerName((shown) => !shown);
       }}
       onBlur={() => setShowControllerName(false)}
-      className={`group z-20 flex items-start bg-transparent p-0 outline-none ${inRow ? "pointer-events-auto relative min-w-0" : "absolute"}`}
+      className={`group z-20 flex items-start bg-transparent p-0 outline-none ${copyChipInRow && inRow ? "gap-0.5" : ""} ${inRow ? `${held ? "pointer-events-none" : "pointer-events-auto"} relative min-w-0` : "absolute"}`}
       style={{
-        ...(inRow ? {} : {
+        ...(inRow ? (isSpellCopy && !copyChipInRow ? { maxWidth: stackNameTagMaxWidthInRowPx(cardSize.width, cardSize.height) } : {}) : {
           left: nameTagLeft,
           top: stackNameTagHitTopPx(cardSize.height),
           maxWidth: nameRowClearRight === STACK_NAME_TAG_LEFT_PX
@@ -828,16 +956,16 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         paddingTop: stackNameTagPillOffsetPx(cardSize.height),
       }}
     >
-      <ControllerNamePill cardSize={cardSize} seatColor={seatColor} name={controllerName} />
+      {copyChipInRow && inRow && xChip(true)}
+      <ControllerNamePill cardSize={cardSize} seatColor={seatColor} name={controllerName} tight={copyChipInRow && inRow} />
     </button>
   );
-
   return (
     <motion.div
       layout
-      initial={flightHidden || instantArrival ? false : { opacity: 0, x: 30, scale: 0.9 }}
+      initial={flightHidden || instantArrival || copyArrival ? false : { opacity: 0, x: 30, scale: 0.9 }}
       animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={flightHidden || instantArrival ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: 30, scale: 0.9 }}
+      exit={joinsGroup || flightHidden || instantArrival ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: 30, scale: 0.9 }}
       transition={
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
@@ -881,6 +1009,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       // opens it. Moving from the card onto the tab keeps a hover the card has taken; a covered
       // card's rest still waiting stops there, so its closed bubble stays closed.
       onMouseOver={isMobile ? undefined : (event) => {
+        // Pointer movement over a portaled dialog still bubbles through React.
+        if (held) return;
         // The card's surface or its own bubble (portaled, but this card's in React's tree), so
         // reaching the bubble keeps the hover through its leave grace; the bolt alone does not.
         const target = event.target instanceof Element ? event.target : null;
@@ -913,17 +1043,29 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       />
       {/* Card image with explicit inline dimensions (Tailwind can't handle dynamic values) */}
       <div
-        style={{ width: cardSize.width, height: cardSize.height }}
+        style={{
+          width: cardSize.width,
+          height: cardSize.height,
+          ...(singleTargetsIllegal
+            ? {
+                filter: "grayscale(1) brightness(0.72)",
+                transform: "translateY(6px)",
+                transition: "filter 120ms ease-out, transform 120ms ease-out",
+              }
+            : {}),
+        }}
         className={`relative overflow-hidden rounded-lg shadow-lg ${ringClass}`}
+        data-stack-art-label={displaySourceName}
       >
         {isLoading ? (
           <div
+            data-stack-art-loading=""
             className="animate-pulse rounded-lg bg-gray-700 border border-gray-600"
             style={{ width: cardSize.width, height: cardSize.height }}
           />
         ) : !src ? (
           // Issue #6156 on the stack: this path is explicitly token-aware
-          // (`sourceIsToken` / `sourceTokenImageRef` above), so an artless
+          // (`stackEntryPicture`), so an artless
           // token's triggered or activated ability landed here and pulsed
           // forever — worse than a blank square, since it implies the art is
           // still coming. Name the source instead.
@@ -963,14 +1105,16 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           same badge is shown here from the same engine-provided projection. */}
       <UnimplementedMechanicsBadge mechanics={sourceObj?.unimplemented_mechanics} variant="corner" />
 
+      {isTop && copyTag}
+
       {/* Badge: ×N coalesce count for engine-grouped mass triggers. */}
-      {groupCount > 1 && (
+      {landedCount > 1 && (
         <span
           data-testid="stack-group-count"
           className="pointer-events-none absolute -left-1.5 -top-2 z-30 rounded-full bg-purple-600 px-2 py-0.5 text-[10px] font-bold leading-none text-white shadow-md"
           style={{ fontSize: stackChipFontPx(cardSize.height) }}
         >
-          ×{groupCount}
+          ×{landedCount}
         </span>
       )}
 
@@ -978,7 +1122,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           card; on a small card its line height tightens so it never reaches the printed cost. */}
       {isPending ? (
         <CastingBadge cardSize={cardSize} passThrough={badgePassThrough} />
-      ) : isTop && (
+      ) : isTop && !held && (
         <span data-testid="stack-next-badge" className={`absolute -right-1 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-black shadow-md${badgePassThrough}`} style={cornerBadgeStyle}>
           {t("stack.next")}
         </span>
@@ -1059,9 +1203,14 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
         // Scrolling the modes never slides the button under the name row.
         <div
           data-testid="stack-spell-column"
-          className="absolute bottom-0 right-1 isolate flex flex-col"
+          className="absolute right-1 isolate flex flex-col"
           // In line with the name tag's usual place; the stand-ins inside it are placed from here.
-          style={{ left: STACK_NAME_TAG_LEFT_PX, top: stackFanStepPx(cardSize.height) }}
+          // On a top copy the column ends above the Copy badge so the details never scroll under it.
+          style={{
+            left: STACK_NAME_TAG_LEFT_PX,
+            top: stackFanStepPx(cardSize.height),
+            bottom: isTop && isSpellCopy ? stackCopyBadgeColumnBottomPx(cardSize.height) : 0,
+          }}
         >
           {targetsPopover && (
             // On touch screens, clear of the next row's bolt: moved in when that is on the left,
@@ -1099,10 +1248,11 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           a gutter above the fan step; the visible tag is the flat pill inside it. Player names
           remain engine/lobby data. When X was chosen, its chip sits to the left of the pill on the
           same row, the same height and text size, so it never covers the card's printed name,
-          the cost pips or the pill. */}
-      {xValue === undefined ? nameTagButton(false) : (
+          the cost pips or the pill. A covered copy's tag ends the row: the name gives way to it.
+          A copy's name stays in the row when nothing covers it, so its button keeps the focus. */}
+      {xValue === undefined && !isSpellCopy ? nameTagButton(false) : (
         <div
-          className="pointer-events-none absolute z-20 flex items-start gap-1"
+          className={`pointer-events-none absolute z-20 flex items-start ${copyChipInRow ? "gap-0.5" : "gap-1"}`}
           style={{
             left: nameTagLeft,
             top: stackNameTagHitTopPx(cardSize.height),
@@ -1110,25 +1260,29 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
             // The X chip never shrinks; the name truncates only past the card's width less both
             // margins. Only a spell has an X chip (the paid snapshot is a cast's), and a spell's
             // row has no bolt to clear, so this is main's calc(100% - 14px).
-            maxWidth: nameRowMaxWidth,
+            // The copy tag stands 4px from the card's right edge, 2px in the crowded row.
+            ...(copyTagInRow ? { width: `calc(100% - ${nameTagLeft + (copyChipInRow ? 2 : 4)}px)` } : { maxWidth: nameRowMaxWidth }),
           }}
         >
-          <span
-            data-testid="stack-x-badge"
-            className="shrink-0 rounded-full bg-purple-600 text-center font-bold text-white shadow"
-            style={{
-              marginTop: stackNameTagPillOffsetPx(cardSize.height),
-              height: stackNameTagPillHeightPx(cardSize.height),
-              minWidth: stackNameTagPillHeightPx(cardSize.height),
-              paddingInline: stackNameTagPadXPx(cardSize.height),
-              fontSize: stackNameTagFontPx(cardSize.height),
-              lineHeight: `${stackNameTagPillHeightPx(cardSize.height)}px`,
-            }}
-            title={xChipText}
-          >
-            {xChipText}
-          </span>
+          {xValue !== undefined && !copyChipInRow && xChip(false)}
           {nameTagButton(true)}
+          {copyTagInRow && copyTag}
+        </div>
+      )}
+      {singleTargetsIllegal && (
+        <motion.div
+          key={targetsIllegal}
+          className="pointer-events-none absolute inset-0 z-40"
+          initial={{ opacity: 0, y: 0 }}
+          animate={{ opacity: 1, y: 6 }}
+          transition={{ duration: 0.12, ease: "easeOut" }}
+        >
+          <TargetsIllegalMark outline cardSize={cardSize} />
+        </motion.div>
+      )}
+      {groupedTargetsIllegal && (
+        <div className="pointer-events-none absolute inset-0 z-40">
+          <TargetsIllegalMark cardSize={cardSize} />
         </div>
       )}
       {/* An ability's text and controls: a bubble beside the panel, so nothing covers its card.
@@ -1147,8 +1301,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
           preferredWidthPx={stackCalloutWidthPx(cardSize.height)}
           ariaLabel={accessibleEntryName}
           calloutRef={calloutRef}
-          onKeyDown={handleCalloutKeyDown}
-          onFocus={handleCalloutFocus}
+          picture={held}
+          onKeyDown={held ? undefined : handleCalloutKeyDown}
+          onFocus={held ? undefined : handleCalloutFocus}
         >
           <div className="px-3 pb-1.5 pt-2.5" style={{ fontSize: stackCalloutFontPx(cardSize.height) }}>
             <RichLabel text={abilityLabel} size="xs" className="block font-semibold leading-tight text-purple-300" />
@@ -1224,7 +1379,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
                 dismisses on outside-click/Escape (the bespoke in-card menu did none of
                 these). Each option dispatches SetPriorityYield; the frontend only names
                 the source + scope (Add) or echoes a stored YieldTarget (Remove). */}
-            {isTriggered && (
+            {isTriggered && ownSeat !== undefined && (
               <PopoverMenu
                 ariaLabel={matchingYield ? t("priorityYield.menuButtonActive") : t("priorityYield.menuButton")}
                 ownsActivationKeys
@@ -1233,7 +1388,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
                 onOpenChange={handleCalloutMenuChange}
                 // Its options act on the ability, so it closes once the ability has left, with
                 // the whole stack too; only the read-only dialogs stay through the panel's exit.
-                dismissed={entryDeparted || panelLeaving}
+                dismissed={entryDeparted || dialogPanelLeaving}
                 returnFocus={moveFocusToPanel}
                 renderTrigger={({ ref, open, toggle }) => {
                   // A standing yield turns the circle amber.

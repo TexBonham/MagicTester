@@ -237,9 +237,10 @@ class AudioManager {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
 
-    if (volume !== 1.0) {
+    const level = volume * (this.activeTheme.sfxVolumes[eventType] ?? 1);
+    if (level !== 1.0) {
       const gain = this.ctx.createGain();
-      gain.gain.value = volume;
+      gain.gain.value = level;
       source.connect(gain);
       gain.connect(this.sfxGain);
     } else {
@@ -313,6 +314,9 @@ class AudioManager {
     for (const effect of effects) {
       if (effect.displayOnly) continue;
       const { event } = effect;
+      // A hit that was prevented in full still plays, but hurts nothing.
+      if ((event.type === "DamageDealt" && event.data.amount === 0)
+          || (event.type === "GroupedDamageFlurry" && event.data.total_damage === 0)) continue;
       if (effect.drawSound || event.type === "CardDrawn") {
         if (scheduleDraw) scheduleDraw(effect.drawFlight?.delayMs ?? 0);
         else draws++;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ManaCost, ObjectId, PassDestination, WaitingFor } from "../../adapter/types.ts";
@@ -18,9 +18,11 @@ import {
 } from "../../utils/combat.ts";
 import { isOpponentsStackTop } from "../../viewmodel/gameStateView.ts";
 import { isPassWithheld } from "../../viewmodel/passAdmission.ts";
+import { offeredAttackers } from "../board/offeredAttackers.ts";
 import {
   applyBlockClick,
   canSubmitBlockDraft,
+  declarationKey,
   useBindBlockOffer,
   useBlockDraft,
 } from "../choiceDraft.ts";
@@ -81,7 +83,7 @@ export type PassingRequest =
   /** To the end of a turn. `stop` is `null` where the request isn't this player's to take back. */
   | { type: "turn"; label: string; stop: DecisionButton | null };
 
-/** End turn, or in its place the button that takes back a Pass turn held for this response. */
+/** End turn (Pass All on another player's turn), or in its place the button that takes back a Pass turn held for this response. */
 export interface TurnButton extends DecisionButton {
   action: "endTurn" | "stopPassing";
 }
@@ -176,7 +178,7 @@ export function useActionDecision(): ActionDecision {
   const waitingFor = useGameStore((s) => s.waitingFor);
   const stackLength = useGameStore((s) => s.gameState?.stack.length ?? 0);
   const opponentsObjectOnTop = useGameStore((s) => isOpponentsStackTop(s.gameState, playerId));
-  // CR 723.5: the engine names the seats whose turn-boundary request this
+  // CR 724.5: the engine names the seats whose turn-boundary request this
   // viewer's CancelAutoPass would withdraw (null while no interaction is
   // published). The viewer's own `auto_pass` entry cannot say: a controlled seat
   // keeps an entry it cannot cancel, and a controller holds none for the seat
@@ -241,9 +243,30 @@ export function useActionDecision(): ActionDecision {
   const validAttackTargets = getValidAttackTargets(gameState);
   const validAttackTargetsByAttacker = getValidAttackTargetsByAttacker(gameState);
 
+  // A chosen creature the engine no longer lists as a possible attacker leaves the selection: one that
+  // left with a conceding owner (CR 800.4a) could otherwise be neither aimed nor deselected. The others
+  // keep their targets.
+  const offered = useMemo(() => offeredAttackers(gameState, waitingFor, playerId), [gameState, playerId, waitingFor]);
+  const listedAttackers = mode === "combat-attackers" ? offered : null;
+  useLayoutEffect(() => {
+    if (!listedAttackers) return;
+    const { selectedAttackers: selected, selectAllAttackers } = useUiStore.getState();
+    const listed = selected.filter((id) => listedAttackers.includes(id));
+    if (listed.length < selected.length) selectAllAttackers(listed);
+  }, [listedAttackers]);
+
   // Reset skip-confirm when mode changes, or when the declaration decision it was armed
-  // on is replaced (a restored or re-minted blocker prompt keeps the mode but is a new
-  // decision, so the first tap must not carry over to it).
+  // on is replaced (a restored, re-minted, or handed-off attacker/blocker prompt keeps the
+  // mode but is a new decision, so the first tap must not carry over to it).
+  const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
+  const viewerInteraction = useGameStore((s) => s.viewerInteraction);
+  const rewindCount = useGameStore((s) => s.rewindCount);
+  const attackOfferKey = useMemo(
+    () => (waitingFor?.type === "DeclareAttackers"
+      ? declarationKey(waitingFor, gameSessionGeneration, viewerInteraction, rewindCount)
+      : null),
+    [waitingFor, gameSessionGeneration, viewerInteraction, rewindCount],
+  );
   const blockOfferKey = offer?.key ?? null;
   useEffect(() => {
     setSkipArmed(null);
@@ -251,7 +274,7 @@ export function useActionDecision(): ActionDecision {
       clearTimeout(skipTimerRef.current);
       skipTimerRef.current = null;
     }
-  }, [mode, blockOfferKey]);
+  }, [mode, blockOfferKey, attackOfferKey]);
 
   // Set combat mode and register click handlers
   useEffect(() => {
@@ -384,14 +407,11 @@ export function useActionDecision(): ActionDecision {
   }
 
   const button = (label: string, press: () => void) => decisionButton(label, press, actionBlocked);
-  const cancelAutoPass = (label: string) => button(label, () => dispatchAction({ type: "CancelAutoPass" }));
+  // What runs can be stopped at any time, also while an answer is on its way.
+  const cancelAutoPass = (label: string) =>
+    decisionButton(label, () => void dispatchAction({ type: "CancelAutoPass" }).catch(() => undefined), false);
 
   if (mode === "combat-attackers") {
-    // Valid attacker IDs from engine
-    const validAttackerIds =
-      waitingFor?.type === "DeclareAttackers"
-        ? (waitingFor.data.valid_attacker_ids ?? [])
-        : [];
     const armed = skipArmed === "attackers";
     return {
       type: "attack",
@@ -407,7 +427,7 @@ export function useActionDecision(): ActionDecision {
         ),
         stage: armed ? "confirm" : "ask",
       },
-      all: button(t("actionButton.attackWithAll"), () => selectAllAttackers(validAttackerIds)),
+      all: button(t("actionButton.attackWithAll"), () => selectAllAttackers([...offered])),
       picker: targetPickerRequests > 0 ? {
         requests: targetPickerRequests,
         validTargets: validAttackTargets,
@@ -476,8 +496,9 @@ export function useActionDecision(): ActionDecision {
 
   // While a Pass turn is held for a response the row stays an ordinary priority
   // window; its stop cancels the armed request (Enter does the same).
-  // Otherwise the request ends when the current turn does, whoever's turn it is, and reads End turn on every turn
-  // (Howard 2026-12-18).
+  // Otherwise the request ends when the current turn does, whoever's turn it is; a turn that is not yours is not yours to
+  // end, so there it reads Pass All.
+  const otherTurn = stateDisplay.turn === "theirs" || stateDisplay.turn === "none";
   const turn: TurnButton | null = showStackPanel && heldForResponse
     ? (cancelSeatCount ?? 0) > 0
       ? { ...cancelAutoPass(t("actionButton.stopPassing")), action: "stopPassing" }
@@ -486,7 +507,7 @@ export function useActionDecision(): ActionDecision {
       ? null
       : {
           ...decisionButton(
-            t("actionButton.endTurn"), () => void dispatchPassTurn(), idle || actionBlocked || autoPassRefused,
+            t(otherTurn ? "actionButton.passAll" : "actionButton.endTurn"), () => void dispatchPassTurn(), idle || actionBlocked || autoPassRefused,
           ),
           action: "endTurn",
         };
@@ -502,10 +523,9 @@ export function useActionDecision(): ActionDecision {
   // pass in succession the top of the stack resolves or, if the stack is empty, the step
   // ends, on any player's turn (CR 117.4). Whose turn it is comes from
   // the engine's published owner (a shared team's turn is every member's, CR 805.4a;
-  // a controlled seat's turn is the controller's to play, CR 723.5). With no published
+  // a controlled seat's turn is the controller's to play, CR 724.5). With no published
   // owner view the engine's destination still reads as published. One window differs: while an opponent's spell
   // or ability is the next to resolve, the button says Resolve, so that it does not look like an empty window.
-  const otherTurn = stateDisplay.turn === "theirs" || stateDisplay.turn === "none";
   const leadsTo: PassDestination = showStackPanel && (!otherTurn || opponentsObjectOnTop)
     ? { type: "Resolve" }
     : !otherTurn && (destination?.type === "Step" || destination?.type === "NextTurn")

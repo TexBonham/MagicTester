@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -10,6 +11,10 @@ use super::bracket_lists::{BracketLists, BracketSignals};
 use super::legality::{normalize_legalities, CardLegalities, LegalityFormat, LegalityStatus};
 use super::mtgjson::Ruling;
 use crate::game::bracket_estimate::BracketAxis;
+use crate::types::ability::Effect;
+use crate::types::ability_visit::{
+    effects_mut, visit_ability_def, visit_replacement, visit_static, visit_trigger,
+};
 use crate::types::card::{CardFace, CardRules, LayoutKind, PrintedCardRef};
 use crate::types::card_type::{is_valid_subtype_spelling, CardType, CoreType};
 use crate::types::text_grammar::creature_subtypes;
@@ -78,6 +83,9 @@ pub(crate) struct RawFace {
     // Validation sees the full grammar before discarding it. Deferred test
     // loaders conservatively leave every record eligible for indexing.
     may_read_damage: bool,
+    /// CR 709.4a: Combined off-stack half names for `LayoutKind::Split` cards,
+    /// stamped at load/decode time without eagerly typing `face`.
+    off_stack_names: Vec<String>,
     face: OnceLock<Box<CardFace>>,
 }
 
@@ -89,7 +97,7 @@ impl FaceSlot {
             // this panic is an invariant violation. Under the test-only `OnFirstRead` it is the
             // deferred input error.
             FaceSlot::Raw(raw) => raw.face.get_or_init(|| {
-                Box::new(
+                let mut face = with_bound_spellbook(
                     serde_json::from_str::<CardExportEntry>(&raw.text[raw.record.clone()])
                         .unwrap_or_else(|error| {
                             panic!(
@@ -98,8 +106,25 @@ impl FaceSlot {
                             )
                         })
                         .face,
-                )
+                );
+                if !raw.off_stack_names.is_empty() {
+                    face.metadata.off_stack_names = raw.off_stack_names.clone();
+                }
+                Box::new(face)
             }),
+        }
+    }
+
+    pub(crate) fn set_off_stack_names(&mut self, names: Vec<String>) {
+        match self {
+            FaceSlot::Typed(face) => face.metadata.off_stack_names = names,
+            FaceSlot::Raw(raw) => {
+                debug_assert!(
+                    raw.face.get().is_none(),
+                    "off_stack_names must be stamped before lazy init"
+                );
+                raw.off_stack_names = names;
+            }
         }
     }
 
@@ -109,6 +134,102 @@ impl FaceSlot {
             FaceSlot::Typed(face) => FaceHeaderView::of_face(face),
             FaceSlot::Raw(raw) => raw.header.view(),
         }
+    }
+}
+
+/// CR 709.4a: Stamp every `LayoutKind::Split` card's combined half names (in
+/// face order, e.g. `["Fire", "Ice"]`) onto each of its `FaceSlot`s without
+/// eagerly typing lazy `RawFace`s.
+pub(crate) fn stamp_split_off_stack_names(
+    face_index: &mut HashMap<String, FaceSlot>,
+    oracle_id_index: &HashMap<String, Vec<String>>,
+    layout_index: &HashMap<String, LayoutKind>,
+) {
+    for (oracle_id, layout_kind) in layout_index {
+        if *layout_kind != LayoutKind::Split {
+            continue;
+        }
+        let Some(keys) = oracle_id_index.get(oracle_id) else {
+            continue;
+        };
+        let mut names: Vec<String> = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Some(slot) = face_index.get(key) else {
+                continue;
+            };
+            let name = slot.header().name;
+            if !names
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(name))
+            {
+                names.push(name.to_string());
+            }
+        }
+        if names.len() > 1 {
+            for key in keys {
+                if let Some(slot) = face_index.get_mut(key) {
+                    slot.set_off_stack_names(names.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Alchemy: gives each spellbook instruction of a face read from the card data that face's
+/// list, so the instruction keeps it wherever it is copied, granted or waiting.
+fn with_bound_spellbook(mut face: CardFace) -> CardFace {
+    let list = Arc::new(face.metadata.spellbook.clone());
+    let mut bind = |effect: &mut Effect| {
+        if let Effect::DraftFromSpellbook { book, .. } = effect {
+            book.get_or_insert_with(|| Arc::clone(&list));
+        }
+        ControlFlow::<()>::Continue(())
+    };
+    for ability in &mut face.abilities {
+        let _ = effects_mut::visit_ability_def(ability, &mut bind);
+    }
+    for trigger in &mut face.triggers {
+        let _ = effects_mut::visit_trigger(trigger, &mut bind);
+    }
+    for static_ability in &mut face.static_abilities {
+        let _ = effects_mut::visit_static(static_ability, &mut bind);
+    }
+    for replacement in &mut face.replacements {
+        let _ = effects_mut::visit_replacement(replacement, &mut bind);
+    }
+    face
+}
+
+/// `face` with its list on each spellbook instruction, for a face that can come from elsewhere.
+/// A face without a list is hand-built, and its instructions use the source object's.
+pub(crate) fn with_spellbook_lists(face: &CardFace) -> Cow<'_, CardFace> {
+    if face.metadata.spellbook.is_empty() {
+        return Cow::Borrowed(face);
+    }
+    let mut lacks_list = |effect: &Effect| match effect {
+        Effect::DraftFromSpellbook { book: None, .. } => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(()),
+    };
+    let lacking = face
+        .abilities
+        .iter()
+        .any(|ability| visit_ability_def(ability, &mut lacks_list).is_break())
+        || face
+            .triggers
+            .iter()
+            .any(|trigger| visit_trigger(trigger, &mut lacks_list).is_break())
+        || face
+            .static_abilities
+            .iter()
+            .any(|definition| visit_static(definition, &mut lacks_list).is_break())
+        || face
+            .replacements
+            .iter()
+            .any(|replacement| visit_replacement(replacement, &mut lacks_list).is_break());
+    if lacking {
+        Cow::Owned(with_bound_spellbook(face.clone()))
+    } else {
+        Cow::Borrowed(face)
     }
 }
 
@@ -231,14 +352,23 @@ pub struct CardDatabase {
     pub(crate) rulings_index: HashMap<String, Vec<Ruling>>,
     pub(crate) errors: Vec<(PathBuf, String)>,
     /// Non-MTGJSON bracket-axis name lists, attached by `with_bracket_lists`.
-    /// A database loaded from an export holds only the engine's compiled-in
-    /// list revision (`BracketLists::bundled_revision`) and reads its signals
-    /// from each entry's stamps; that function says when the two can differ.
+    /// A database loaded from an export that predates the Permanent Fast Mana
+    /// field entirely holds the full compiled-in lists
+    /// (`BracketLists::bundled_lists`); otherwise it holds only the engine's
+    /// compiled-in list revision (`BracketLists::bundled_revision`); that
+    /// function says when the two can differ.
     pub(crate) bracket_lists: BracketLists,
     /// Stamped during `from_export_entries` from each `CardExportEntry`'s
     /// `bracket_signals` field. Keyed by lowercased card name. Read by
-    /// `bracket_signals_for` at runtime.
+    /// `bracket_signals_for` at runtime, unless `ignore_stamps` is set.
     pub(crate) bracket_signals_by_name: HashMap<String, BracketSignals>,
+    /// True when the export predates the Permanent Fast Mana field entirely:
+    /// its older stamps cannot be unioned with the current lists (a union
+    /// cannot express the removals between revisions), so the bundled lists
+    /// are the authority and the stamps are not read. Attaching lists
+    /// explicitly with `with_bracket_lists` resets this to false, restoring
+    /// the documented union for callers that control both sides.
+    pub(crate) ignore_stamps: bool,
     /// CR 205.3m: creature subtype vocabulary, as built by
     /// `collect_creature_type_vocabulary`. Sorted and deduplicated. Seeds
     /// `GameState::all_creature_types` at game start so consumers like
@@ -356,6 +486,7 @@ impl CardDatabase {
                                     &entry.face,
                                 ),
                             header: FaceHeader::from_face(entry.face),
+                            off_stack_names: Vec::new(),
                             face: OnceLock::new(),
                         })),
                         legalities: entry.legalities,
@@ -382,6 +513,7 @@ impl CardDatabase {
                             record: range,
                             header,
                             may_read_damage: true,
+                            off_stack_names: Vec::new(),
                             face: OnceLock::new(),
                         })),
                         legalities: aux.legalities,
@@ -404,7 +536,7 @@ impl CardDatabase {
             (
                 key,
                 ExportRecord {
-                    face: FaceSlot::Typed(Box::new(entry.face)),
+                    face: FaceSlot::Typed(Box::new(with_bound_spellbook(entry.face))),
                     legalities: entry.legalities,
                     layout: entry.layout,
                     face_order: entry.face_index,
@@ -478,6 +610,7 @@ impl CardDatabase {
                 face_order(a).cmp(&face_order(b)).then_with(|| a.cmp(b))
             });
         }
+        stamp_split_off_stack_names(&mut face_index, &oracle_id_index, &layout_index);
         let face_index = FaceIndex(face_index);
         let search_face_keys = build_search_face_keys(&face_index, &face_order_index);
         let name_alias_index =
@@ -485,6 +618,17 @@ impl CardDatabase {
         let creature_type_vocabulary = collect_creature_type_vocabulary(
             face_index.headers().map(|(_, header)| header.card_type),
         );
+
+        // An export that stamps no record with Permanent Fast Mana predates the
+        // field, so its silence is absence of data, not absence of fast mana:
+        // backfill the category (and every other curated axis) from the
+        // compiled-in lists. An export that stamps the field keeps its stamps
+        // alone, exactly as before.
+        let export_has_permanent_fast_mana = bracket_signals_by_name
+            .values()
+            .any(|signals| signals.permanent_fast_mana);
+        let bracket_lists = BracketLists::for_export_stamps(export_has_permanent_fast_mana);
+        let ignore_stamps = !export_has_permanent_fast_mana;
 
         Self {
             cards: HashMap::new(),
@@ -499,8 +643,9 @@ impl CardDatabase {
             alternate_names_index,
             rulings_index,
             errors: Vec::new(),
-            bracket_lists: BracketLists::bundled_revision(),
+            bracket_lists,
             bracket_signals_by_name,
+            ignore_stamps,
             creature_type_vocabulary,
             valid_subtypes: OnceLock::new(),
             card_names: OnceLock::new(),
@@ -625,6 +770,11 @@ impl CardDatabase {
     /// order and are fronts by definition.
     pub fn is_front_face_key(&self, key: &str) -> bool {
         self.face_order_index.get(key).copied().unwrap_or(0) == 0
+    }
+
+    /// The position of a face in its card's printed order, if the card data records one.
+    pub(crate) fn printed_face_order(&self, name: &str) -> Option<usize> {
+        self.face_order_index.get(&self.lookup_key(name)).copied()
     }
 
     /// Set codes recorded for a `face_iter` key, without the name normalization
@@ -814,8 +964,10 @@ impl CardDatabase {
             .filter_map(|key| self.face_index.get(key).map(|face| (key.as_str(), face)))
     }
 
-    /// Coverage subtype lexicon: every subtype printed on a loaded face, the same
-    /// set `analyze_coverage` uses. Computed once per database and cached.
+    /// CR 205.3: Coverage subtype lexicon — every subtype printed on a loaded
+    /// face unioned with [`crate::game::coverage::default_valid_subtypes()`], the
+    /// same set `analyze_coverage` uses. Reads face headers only (types no face
+    /// on a lazily loaded database), computed once per database and cached.
     pub fn valid_subtypes(&self) -> &HashSet<String> {
         self.valid_subtypes
             .get_or_init(|| crate::game::coverage::collect_valid_subtypes(self))
@@ -897,9 +1049,13 @@ impl CardDatabase {
     }
 
     /// Attach loaded `BracketLists` to the database. Returns `Self` so it can
-    /// be chained off `from_export` / `from_json_str` builders.
+    /// be chained off `from_export` / `from_json_str` builders. Attaching
+    /// lists explicitly restores the union of stamps and lists even when the
+    /// export predates the Permanent Fast Mana field: the caller controls
+    /// both sides.
     pub fn with_bracket_lists(mut self, lists: BracketLists) -> Self {
         self.bracket_lists = lists;
+        self.ignore_stamps = false;
         self
     }
 
@@ -907,7 +1063,9 @@ impl CardDatabase {
     /// are unioned, so when lists are attached with `with_bracket_lists`, a
     /// stale export cannot suppress a newly curated Game Changer. Other axes
     /// likewise retain signals from either source. An export-loaded database
-    /// attaches no lists and reads the export's stamps alone.
+    /// attaches no lists and reads the export's stamps alone, unless no
+    /// record stamps Permanent Fast Mana — then the export predates the
+    /// field, and the compiled-in bundled lists are attached as a backfill.
     /// Returns all-false `BracketSignals` when the name is unknown to both.
     ///
     /// Multi-face combined names (`"A // B"` — partner pairs, MDFCs, split,
@@ -970,11 +1128,83 @@ impl CardDatabase {
         &self.bracket_lists.version
     }
 
+    /// Printed names to query the bundled lists under for a submitted name.
+    /// WotC lists name the card by its front face (CR 712.6a: a double-faced
+    /// card outside the game has only its front face's characteristics), so a
+    /// back-face spelling ("Tergrid's Lantern") must query as its front face
+    /// ("Tergrid, God of Fright"). Uses the first face in oracle-index order,
+    /// whose tiebreak sorts by recorded face order — but only when the export
+    /// records the order for every face of the card. Without recorded order
+    /// there is no front face to pick (older exports predate the face-order
+    /// index), so every face of the card is queried instead, except a face
+    /// whose name belongs to a different card. The order check
+    /// runs on sibling storage keys: a hidden multiface face lives under a
+    /// `"name [oracle]"` key, and its order entry lives there too, so a
+    /// face-name check would misdetect ordered exports as unordered. Empty
+    /// when `name` does not resolve to a face at all.
+    fn bundled_lookup_names(&self, name: &str) -> Vec<String> {
+        let resolved = match self.resolve_name(name) {
+            Some(resolved) => resolved,
+            None => return Vec::new(),
+        };
+        let face = match self.face_index.get(&resolved.key) {
+            Some(face) => face,
+            None => return Vec::new(),
+        };
+        let faces = self.faces_of_card(face);
+        let ordered = face
+            .scryfall_oracle_id
+            .as_deref()
+            .and_then(|oracle_id| self.oracle_id_index.get(oracle_id))
+            .is_none_or(|keys| {
+                keys.iter()
+                    .all(|key| self.face_order_index.contains_key(key))
+            });
+        if ordered {
+            // Every face, including a lone face, has recorded order: the
+            // first one is the front face.
+            return faces
+                .into_iter()
+                .next()
+                .map(|front| front.name.clone())
+                .into_iter()
+                .collect();
+        }
+        // A listed name means the card printed under it. When that name's own
+        // storage key holds a different card, the face only shares the name
+        // (Emeritus of Woe's preparation spell is named Demonic Tutor), so the
+        // listing is not about this card.
+        faces
+            .into_iter()
+            .filter(|card| {
+                self.face_index
+                    .get(&card.name.to_lowercase())
+                    .is_none_or(|named| named.scryfall_oracle_id == card.scryfall_oracle_id)
+            })
+            .map(|card| card.name.clone())
+            .collect()
+    }
+
     fn signals_for_single_face(&self, name: &str) -> BracketSignals {
         let key = self.lookup_key(name);
-        let mut axes: BTreeSet<BracketAxis> = self.bracket_lists.signals_for(name).axes();
-        if let Some(card_signals) = self.bracket_signals_by_name.get(&key) {
-            axes.extend(card_signals.axes());
+        // Query the bundled lists under the card's front-face spelling(s) so
+        // supported short names ("One Ring") match the curated spelling
+        // ("The One Ring") and back-face spellings ("Tergrid's Lantern")
+        // match the curated front-face spelling ("Tergrid, God of Fright").
+        // Names the database cannot resolve keep the submitted spelling: a
+        // card from a set the export does not know yet can still be curated.
+        let mut list_names = self.bundled_lookup_names(name);
+        if list_names.is_empty() {
+            list_names.push(name.to_string());
+        }
+        let mut axes: BTreeSet<BracketAxis> = BTreeSet::new();
+        for list_name in &list_names {
+            axes.extend(self.bracket_lists.signals_for(list_name).axes());
+        }
+        if !self.ignore_stamps {
+            if let Some(card_signals) = self.bracket_signals_by_name.get(&key) {
+                axes.extend(card_signals.axes());
+            }
         }
         BracketSignals::from_axes(&axes)
     }
@@ -1101,7 +1331,7 @@ impl CardDatabase {
     /// Other printed faces for display, in face order. CR 709.4c: both halves
     /// of a split card contribute types and abilities. Keep each face separate
     /// for reference: alternate characteristics don't apply in the pool for
-    /// flip (CR 710.2), double-faced (CR 712.8a) or adventurer (CR 715.4) cards.
+    /// flip (CR 710.2), double-faced (CR 712.6a) or adventurer (CR 716.4) cards.
     ///
     /// The export can hold one printed face under two keys (Marang River Regent
     /// is also `marang river regent [<oracle id>]`), so faces are compared by
@@ -1530,7 +1760,8 @@ fn map_layout_str(s: &str) -> Option<LayoutKind> {
         "transform" => Some(LayoutKind::Transform),
         "adventure" => Some(LayoutKind::Adventure),
         "meld" => Some(LayoutKind::Meld),
-        "split" => Some(LayoutKind::Split),
+        // CR 702.127a: aftermath is found on split cards.
+        "split" | "aftermath" => Some(LayoutKind::Split),
         "flip" => Some(LayoutKind::Flip),
         "omen" => Some(LayoutKind::Omen),
         // CR 702.xxx: Prepare (Strixhaven) — Adventure-family frame. Assign
@@ -1678,6 +1909,47 @@ mod tests {
         ] {
             assert_same_database(&eager, db);
             assert!(expected == walk(db), "{label}: whole walks differ");
+        }
+    }
+
+    #[test]
+    fn a_loaded_face_puts_its_spellbook_on_its_instructions() {
+        use crate::database::integration_fixture;
+
+        fn books<'a>(value: &'a serde_json::Value, out: &mut Vec<Option<&'a serde_json::Value>>) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    if fields.get("type").and_then(|tag| tag.as_str()) == Some("DraftFromSpellbook")
+                    {
+                        out.push(fields.get("book"));
+                    }
+                    fields.values().for_each(|field| books(field, out));
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|item| books(item, out)),
+                _ => {}
+            }
+        }
+
+        let export = integration_fixture::json().unwrap();
+        let mut in_export = Vec::new();
+        let export_value = serde_json::from_str(&export).unwrap();
+        books(&export_value, &mut in_export);
+        assert!(!in_export.is_empty() && in_export.iter().all(Option::is_none));
+
+        for db in [
+            CardDatabase::from_integration_fixture().unwrap(),
+            CardDatabase::from_export_bytes(export.into_bytes()).unwrap(),
+        ] {
+            let mut bound = 0;
+            for (key, face) in db.face_iter() {
+                let list = serde_json::json!(face.metadata.spellbook);
+                let face = serde_json::to_value(face).unwrap();
+                let mut found = Vec::new();
+                books(&face, &mut found);
+                assert!(found.iter().all(|book| *book == Some(&list)), "{key}");
+                bound += found.len();
+            }
+            assert_eq!(bound, in_export.len());
         }
     }
 
@@ -2633,11 +2905,13 @@ mod tests {
     }
 
     #[test]
-    fn export_database_names_the_bundled_list_revision_but_reads_only_stamped_signals() {
+    fn export_database_names_the_bundled_list_revision_and_backfills_fieldless_exports() {
         use crate::database::bracket_lists::BracketLists;
-        // Rhystic Study is on the tracked Game Changers list, but this export
-        // stamped it clean: the export, not the bundled lists, is the authority.
-        let json = r#"{
+        // Rhystic Study is on the tracked Game Changers list. In an export
+        // that predates the Permanent Fast Mana field, its clean stamp is
+        // absence of data, so the bundled lists backfill it; once any record
+        // stamps the field, the export's stamps are the authority again.
+        let fieldless = r#"{
             "rhystic study": {
                 "name": "Rhystic Study",
                 "mana_cost": { "type": "NoCost" },
@@ -2651,7 +2925,10 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let stamped = fieldless.replace(
+            "\"efficient_tutor\": false",
+            "\"efficient_tutor\": false, \"permanent_fast_mana\": true",
+        );
 
         let tracked = BracketLists::from_json_path(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/bracket_lists.json"),
@@ -2659,19 +2936,34 @@ mod tests {
         .expect("tracked bracket list data must parse");
         assert!(
             tracked.signals_for("Rhystic Study").game_changer,
-            "the clean stamp below proves nothing unless the tracked list curates this card"
+            "the backfill below proves nothing unless the tracked list curates this card"
         );
         let bundled = BracketLists::bundled_revision();
         assert!(!bundled.version.is_empty());
-        assert_eq!(db.bracket_lists_version(), bundled.version);
-        assert!(db.bracket_signals_for("Rhystic Study").is_clean());
+
+        let backfilled = CardDatabase::from_json_str(fieldless).unwrap();
+        assert_eq!(backfilled.bracket_lists_version(), bundled.version);
+        assert!(
+            backfilled.bracket_signals_for("Rhystic Study").game_changer,
+            "a field-less export backfills curated signals from the bundled lists"
+        );
+
+        let current = CardDatabase::from_json_str(&stamped).unwrap();
+        assert_eq!(current.bracket_lists_version(), bundled.version);
+        let stamped_signals = current.bracket_signals_for("Rhystic Study");
+        assert!(
+            !stamped_signals.game_changer && stamped_signals.permanent_fast_mana,
+            "an export that stamps the field reads its stamps alone"
+        );
     }
 
     #[test]
     fn bracket_signals_for_partner_pair_picks_up_back_face_only_signal() {
+        use crate::database::bracket_lists::BracketLists;
         // Regression: lookup_key("A // B") collapses to the front face's key,
         // so a back-face-only signal must be picked up by the pre-split
-        // aggregation, not the single-face fast path.
+        // aggregation, not the single-face fast path. Explicit empty lists:
+        // the synthetic export carries no curated world of its own.
         let json = r#"{
             "halana, kessig ranger": {
                 "name": "Halana, Kessig Ranger",
@@ -2698,7 +2990,9 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let db = CardDatabase::from_json_str(json)
+            .unwrap()
+            .with_bracket_lists(BracketLists::default());
         let sig = db.bracket_signals_for("Halana, Kessig Ranger // Alena, Trapper Founder");
         assert!(
             sig.axes().contains(&BracketAxis::GameChangers),
@@ -2708,12 +3002,14 @@ mod tests {
 
     #[test]
     fn bracket_signals_for_glued_combined_name_picks_up_back_face_signal() {
+        use crate::database::bracket_lists::BracketLists;
         // Regression: the pre-split accepted only the spaced " // " form, so a
         // hand-typed glued composite name ("Front//Back") fell through to the
         // single-face fast path, where lookup_key collapses it to the front
         // face — silently dropping a back-face Game Changer signal from
         // Commander bracket classification. The split must accept every
-        // composite form lookup_key resolves.
+        // composite form lookup_key resolves. Explicit empty lists: the
+        // synthetic export carries no curated world of its own.
         let json = r#"{
             "halana, kessig ranger": {
                 "name": "Halana, Kessig Ranger",
@@ -2740,7 +3036,9 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let db = CardDatabase::from_json_str(json)
+            .unwrap()
+            .with_bracket_lists(BracketLists::default());
         assert!(
             db.bracket_signals_for("Halana, Kessig Ranger//Alena, Trapper Founder")
                 .axes()
@@ -2751,10 +3049,12 @@ mod tests {
 
     #[test]
     fn bracket_signals_for_single_face_name_containing_double_slash_is_not_split() {
+        use crate::database::bracket_lists::BracketLists;
         // The false-positive guard (issue #4790) applied to bracket signals:
         // "SP//dr, Piloted by Peni" is ONE indexed card whose printed name
         // contains "//". Splitting it would look up two nonexistent faces and
-        // report all-false, losing its real signal.
+        // report all-false, losing its real signal. Explicit empty lists: the
+        // synthetic export carries no curated world of its own.
         let json = r#"{
             "sp//dr, piloted by peni": {
                 "name": "SP//dr, Piloted by Peni",
@@ -2769,7 +3069,9 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let db = CardDatabase::from_json_str(json)
+            .unwrap()
+            .with_bracket_lists(BracketLists::default());
         assert!(
             db.bracket_signals_for("SP//dr, Piloted by Peni")
                 .axes()
@@ -3205,6 +3507,9 @@ mod tests {
 
     #[test]
     fn bracket_signals_for_single_slash_combined_name_picks_up_back_face_signal() {
+        use crate::database::bracket_lists::BracketLists;
+        // Explicit empty lists: the synthetic export carries no curated world
+        // of its own.
         let json = r#"{
             "halana, kessig ranger": {
                 "name": "Halana, Kessig Ranger",
@@ -3231,7 +3536,9 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let db = CardDatabase::from_json_str(json)
+            .unwrap()
+            .with_bracket_lists(BracketLists::default());
         assert!(
             db.bracket_signals_for("Halana, Kessig Ranger/Alena, Trapper Founder")
                 .game_changer,
@@ -3241,6 +3548,9 @@ mod tests {
 
     #[test]
     fn bracket_signals_for_single_face_name_containing_slash_is_not_split() {
+        use crate::database::bracket_lists::BracketLists;
+        // Explicit empty lists: the synthetic export carries no curated world
+        // of its own.
         let json = r#"{
             "summon: choco/mog": {
                 "name": "Summon: Choco/Mog",
@@ -3255,7 +3565,9 @@ mod tests {
                 }
             }
         }"#;
-        let db = CardDatabase::from_json_str(json).unwrap();
+        let db = CardDatabase::from_json_str(json)
+            .unwrap()
+            .with_bracket_lists(BracketLists::default());
         assert!(
             db.bracket_signals_for("Summon: Choco/Mog").game_changer,
             "a single-face name containing a bare slash must not be split"
@@ -3329,6 +3641,47 @@ mod tests {
             ),
         ]))
         .unwrap()
+    }
+
+    /// Faces sharing an oracle id at one face order (the Marang River Regent
+    /// pair in the committed fixture) must index identically however the
+    /// export is loaded: eager and lazy loads iterate independent HashMaps,
+    /// so the per-id sort breaks ties on the key itself. Without the tiebreak
+    /// each load orders the pair at random and the loaders observably
+    /// disagree.
+    #[test]
+    fn oracle_id_index_breaks_face_order_ties_on_the_key() {
+        let json = export_json(&[
+            (
+                "marang river regent",
+                "Marang River Regent",
+                Some("o-mr"),
+                Some(0),
+            ),
+            (
+                "marang river regent [o-mr]",
+                "Marang River Regent",
+                Some("o-mr"),
+                Some(0),
+            ),
+            ("coil and catch", "Coil and Catch", Some("o-mr"), Some(1)),
+        ]);
+        let expected = vec![
+            "marang river regent".to_string(),
+            "marang river regent [o-mr]".to_string(),
+            "coil and catch".to_string(),
+        ];
+        for _ in 0..25 {
+            let eager = CardDatabase::from_json_str(&json).unwrap();
+            let lazy = CardDatabase::from_export_text_typing_faces_on_read(json.clone()).unwrap();
+            for db in [&eager, &lazy] {
+                assert_eq!(
+                    db.oracle_id_index.get("o-mr"),
+                    Some(&expected),
+                    "tied faces index in key order on every loader"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3828,5 +4181,83 @@ mod tests {
         let axes = sig.axes();
         assert!(axes.contains(&BracketAxis::EfficientTutors));
         assert!(axes.contains(&BracketAxis::GameChangers));
+    }
+
+    /// CR 709.4a: Loading a split card (`Fire // Ice`) lazily must stamp
+    /// `metadata.off_stack_names = ["Fire", "Ice"]` onto both halves without
+    /// eagerly typing `RawFace`s, while single-faced cards keep it empty.
+    #[test]
+    fn split_card_stamps_off_stack_names_without_eager_typing() {
+        let json = r#"{
+            "fire": {
+                "name": "Fire",
+                "mana_cost": { "type": "Cost", "shards": ["Red"], "generic": 1 },
+                "card_type": { "supertypes": [], "core_types": ["Instant"], "subtypes": [] },
+                "power": null, "toughness": null, "loyalty": null, "defense": null,
+                "oracle_text": "Fire deals 2 damage divided as you choose among one or two targets.",
+                "abilities": [], "triggers": [], "static_abilities": [], "replacements": [],
+                "keywords": [],
+                "scryfall_oracle_id": "ae92942b-919c-4ea9-b693-85fcef765d5a",
+                "layout": "split",
+                "face_index": 0
+            },
+            "ice": {
+                "name": "Ice",
+                "mana_cost": { "type": "Cost", "shards": ["Blue"], "generic": 1 },
+                "card_type": { "supertypes": [], "core_types": ["Instant"], "subtypes": [] },
+                "power": null, "toughness": null, "loyalty": null, "defense": null,
+                "oracle_text": "Tap target permanent.\nDraw a card.",
+                "abilities": [], "triggers": [], "static_abilities": [], "replacements": [],
+                "keywords": [],
+                "scryfall_oracle_id": "ae92942b-919c-4ea9-b693-85fcef765d5a",
+                "layout": "split",
+                "face_index": 1
+            },
+            "grizzly bears": {
+                "name": "Grizzly Bears",
+                "mana_cost": { "type": "Cost", "shards": ["Green"], "generic": 1 },
+                "card_type": { "supertypes": [], "core_types": ["Creature"], "subtypes": ["Bear"] },
+                "power": { "type": "Fixed", "value": 2 },
+                "toughness": { "type": "Fixed", "value": 2 },
+                "loyalty": null, "defense": null,
+                "oracle_text": "",
+                "abilities": [], "triggers": [], "static_abilities": [], "replacements": [],
+                "keywords": [],
+                "scryfall_oracle_id": "2c8b0f0a-1111-2222-3333-444455556666",
+                "layout": "normal",
+                "face_index": 0
+            }
+        }"#;
+        let db = CardDatabase::from_export_bytes(json.as_bytes().to_vec())
+            .expect("lazy split fixture must load");
+        assert_eq!(
+            db.typed_face_count(),
+            0,
+            "stamping split off_stack_names must not eagerly type RawFace slots"
+        );
+        let fire = db.get_face_by_name("Fire").expect("Fire must exist");
+        let ice = db.get_face_by_name("Ice").expect("Ice must exist");
+        let bears = db
+            .get_face_by_name("Grizzly Bears")
+            .expect("Grizzly Bears must exist");
+        assert_eq!(
+            fire.metadata.off_stack_names,
+            vec!["Fire".to_string(), "Ice".to_string()]
+        );
+        assert_eq!(
+            ice.metadata.off_stack_names,
+            vec!["Fire".to_string(), "Ice".to_string()]
+        );
+        assert!(bears.metadata.off_stack_names.is_empty());
+
+        let eager = CardDatabase::from_json_str(json).expect("eager split fixture must load");
+        assert_eq!(
+            eager
+                .get_face_by_name("Fire")
+                .expect("Fire must exist")
+                .metadata
+                .off_stack_names,
+            vec!["Fire".to_string(), "Ice".to_string()]
+        );
     }
 }

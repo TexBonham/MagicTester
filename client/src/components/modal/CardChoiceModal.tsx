@@ -11,6 +11,7 @@ import { formatStackAbilityKind } from "../../utils/formatStackAbilityKind.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useTriggerContext } from "../../hooks/useTriggerContext.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { useLastLifeWarning } from "../../hooks/useLastLifeWarning.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
@@ -18,6 +19,7 @@ import { useSelectionPreview } from "../../hooks/useSelectionPreview.ts";
 import type {
   CounterType,
   ExileCostSourceZone,
+  LibraryPosition,
   ManaType,
   ObjectId,
   OutsideGameChoiceEntry,
@@ -150,10 +152,11 @@ function useAllowsCancelCast(): boolean | undefined {
 
 function selectionInteractionId(
   interaction: ViewerInteraction | null,
+  specType: "select" | "groupedSequence" = "select",
 ): InteractionId | null {
   for (const opportunity of interaction?.opportunities ?? []) {
     if (opportunity.response.type !== "schema") continue;
-    if (opportunity.response.data.spec.type === "select") {
+    if (opportunity.response.data.spec.type === specType) {
       return opportunity.interactionId;
     }
   }
@@ -196,6 +199,9 @@ export function CardChoiceModal() {
   const objects = useGameStore((s) => s.gameState?.objects);
   const activeSelectInteractionId = useGameStore((s) =>
     selectionInteractionId(s.viewerInteraction),
+  );
+  const activeGroupedInteractionId = useGameStore((s) =>
+    selectionInteractionId(s.viewerInteraction, "groupedSequence"),
   );
   const scryPromptId = useGameStore((s) => s.gameState?.derived?.scry_prompt_id);
   const promptIdentity = useGameStore((s) => s.gameState?.derived?.waiting_for_identity);
@@ -258,7 +264,15 @@ export function CardChoiceModal() {
       );
     case "CoinFlipKeepChoice":
       if (!canActForWaitingState) return null;
-      return <CoinFlipKeepModal data={waitingFor.data} />;
+      // The modal seeds its picks from `data` at mount, and two prompts in a row can
+      // offer the same coins, so the key names this occurrence. `promptIdentity` is a
+      // digest of the prompt's contents and cannot tell the two apart.
+      return (
+        <CoinFlipKeepModal
+          key={activeGroupedInteractionId ?? promptIdentity ?? JSON.stringify(waitingFor.data)}
+          data={waitingFor.data}
+        />
+      );
     case "DieKeepChoice":
       if (!canActForWaitingState) return null;
       return <DieKeepModal data={waitingFor.data} />;
@@ -272,7 +286,7 @@ export function CardChoiceModal() {
       // over overlapping piles still differ.
       return (
         <DigModal
-          key={`${waitingFor.data.player}:${waitingFor.data.kept_destination}:${waitingFor.data.keep_count}:${waitingFor.data.cards.join(",")}`}
+          key={`${waitingFor.data.player}:${waitingFor.data.source_id}:${waitingFor.data.kept_destination}:${waitingFor.data.keep_count}:${waitingFor.data.cards.join(",")}`}
           data={waitingFor.data}
         />
       );
@@ -478,16 +492,19 @@ export function CardChoiceModal() {
       const heroEventKey = `${waitingFor.data.event_id}:${waitingFor.data.player}:${waitingFor.data.copies_pending}:${waitingFor.data.answers?.length ?? 0}:${waitingFor.data.cards.join(",")}`;
       return <HeroEventModal key={heroEventKey} data={waitingFor.data} />;
     }
-    case "WardDiscardChoice":
+    case "WardDiscardChoice": {
       if (!canActForWaitingState) return null;
+      // A server that doesn't send the origin keeps the Ward title it always had.
+      const isWard = waitingFor.data.pending_effect.payment_kind !== "unless";
       return (
         <DiscardModal
           key={waitingFor.data.cards.join(",")}
           data={{ ...waitingFor.data, count: 1 }}
-          title={t("cardChoice.discard.titleWard")}
-          reason={t("cardChoice.discard.reason.ward")}
+          title={t(isWard ? "cardChoice.discard.titleWard" : "cardChoice.discard.titleUnless")}
+          reason={t(isWard ? "cardChoice.discard.reason.ward" : "cardChoice.discard.reason.unless")}
         />
       );
+    }
     case "WardSacrificeChoice":
       if (!canActForWaitingState) return null;
       return null;
@@ -517,9 +534,12 @@ export function CardChoiceModal() {
     case "RetargetChoice":
       if (!canActForWaitingState) return null;
       // CR 115.7: Single-target retargets are picked directly on the board via
-      // TargetingOverlay; only multi-target (`All`-scope) retargets need the dialog.
+      // TargetingOverlay. "Choose new targets" (`All`) and "change a target to this
+      // creature" (`ForcedTo`) are answered per target and need the dialog.
       if (waitingFor.data.scope.type === "Single") return null;
-      return <RetargetChoiceModal data={waitingFor.data} />;
+      // CR 800.4a: a player leaving can change the offer while it is open, so a
+      // choice made for the earlier prompt is not carried over.
+      return <RetargetChoiceModal key={promptIdentity} data={waitingFor.data} />;
     case "ProliferateChoice":
       if (!canActForWaitingState) return null;
       return <ProliferateModal data={waitingFor.data} />;
@@ -712,7 +732,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     ? t("cardChoice.search.nothingFits")
     : searchChoiceSubtitle(data, t);
   const confirmLabel =
-    selectedOrder.length === 0 && countValid && (data.unopened_library || data.other_zones?.length)
+    selectedOrder.length === 0 && countValid && data.other_zones?.length
       ? t("cardChoice.search.takeNothing")
       : undefined;
 
@@ -744,13 +764,6 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
       });
     }
   }, [countValid, dispatch, selectedOrder]);
-
-  // Looking into the library costs its order: it is shuffled afterwards. So it has a button of its
-  // own, which goes away with the question it belongs to and is never the one in focus.
-  const openLibrary = data.unopened_library
-    ? () => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })
-    : undefined;
-  const openLibraryLabel = t("cardChoice.search.openLibrary");
 
   if (!objects) return null;
 
@@ -836,25 +849,12 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
   // On a short screen (a landscape phone) every line of chrome takes height
   // from the cards. One header line carries the instruction, with the searched
   // zones before it because the instruction alone does not say where the cards
-  // come from, and the buttons sit at the end of that line. The filter row
+  // come from, and the confirm sits at the end of that line. The filter row
   // stays as it is.
   return isCompactHeight ? (
     <ChoiceOverlay
       title={t("choiceOverlay.titleWithInstruction", { title, instruction: subtitle })}
-      headerActions={
-        <div className="flex items-center gap-2">
-          {openLibrary && (
-            <button
-              type="button"
-              onClick={openLibrary}
-              className={menuButtonClass({ tone: "slate", size: "sm" })}
-            >
-              {openLibraryLabel}
-            </button>
-          )}
-          <ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
-        </div>
-      }
+      headerActions={<ChoiceHeaderConfirm onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />}
     >
       {body}
     </ChoiceOverlay>
@@ -862,20 +862,7 @@ function SearchModal({ data }: { data: SearchChoice["data"] }) {
     <ChoiceOverlay
       title={title}
       subtitle={subtitle}
-      footer={
-        <div className="flex flex-col gap-2">
-          {openLibrary && (
-            <button
-              type="button"
-              onClick={openLibrary}
-              className={menuButtonClass({ tone: "slate", size: "md", className: "mx-auto w-full max-w-xs shrink-0 text-balance" })}
-            >
-              {openLibraryLabel}
-            </button>
-          )}
-          <ConfirmButton onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />
-        </div>
-      }
+      footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} label={confirmLabel} />}
     >
       {body}
     </ChoiceOverlay>
@@ -1000,6 +987,8 @@ function entryKey(entry: OutsideGameChoiceEntry): string {
       return `bp:${entry.source.data.pack_slot}`;
     case "Companion":
       return "companion";
+    case "LimitedBasicLand":
+      return `basic:${entry.source.data.land_type}`;
   }
 }
 
@@ -1027,17 +1016,31 @@ function entryToSelection(entry: OutsideGameChoiceEntry): OutsideGameSelection {
       };
     case "Companion":
       return { type: "Companion" };
+    case "LimitedBasicLand":
+      return {
+        type: "LimitedBasicLand",
+        data: { land_type: entry.source.data.land_type },
+      };
   }
+}
+
+function entryMaxCopies(entry: OutsideGameChoiceEntry): number {
+  return entry.max_selectable ?? entry.count;
 }
 
 function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
   const { t } = useTranslation("game");
   const surface = useDialogSurface();
   const dispatch = useGameDispatch();
+  const objects = useGameStore((s) => s.gameState?.objects);
+  const hoverProps = useInspectHoverProps();
   // Map keyed by `entryKey(entry)` → number of copies the user has selected.
   const [selectedCounts, setSelectedCounts] = useState<Map<string, number>>(
     new Map(),
   );
+
+  const isDifferentNames = data.selection_mode === "DifferentNames";
+  const isRevealedSubset = data.stage?.type === "ChooseRevealedSubset";
 
   const entriesByKey = useMemo(() => {
     const map = new Map<string, OutsideGameChoiceEntry>();
@@ -1052,25 +1055,66 @@ function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
       Array.from(selectedCounts.entries()).flatMap(([key, count]) => {
         const entry = entriesByKey.get(key);
         if (!entry) return [];
-        const clamped = Math.min(count, entry.count);
+        const maxCopies = entryMaxCopies(entry);
+        const clamped = Math.min(count, maxCopies);
         return Array.from({ length: clamped }, () => entryToSelection(entry));
       }),
     [entriesByKey, selectedCounts],
   );
 
+  const { activeConflictKeys, hasSelectionConflict } = useMemo(() => {
+    const keys = new Set<string>();
+    let conflict = false;
+    for (const [key, count] of selectedCounts.entries()) {
+      if (count <= 0) continue;
+      const entry = entriesByKey.get(key);
+      if (!entry) continue;
+      if (count > entryMaxCopies(entry)) {
+        conflict = true;
+      }
+      for (const conflictKey of entry.conflict_keys ?? []) {
+        if (keys.has(conflictKey)) {
+          conflict = true;
+        }
+        keys.add(conflictKey);
+      }
+    }
+    return { activeConflictKeys: keys, hasSelectionConflict: conflict };
+  }, [entriesByKey, selectedCounts]);
+
   const minCount = data.up_to ? 0 : data.count;
   const countValid =
     selections.length >= minCount && selections.length <= data.count;
+  const canConfirm = countValid && !hasSelectionConflict;
 
   const toggleSelect = useCallback(
-    (key: string, maxCopies: number) => {
+    (key: string) => {
       setSelectedCounts((prev) => {
+        const entry = entriesByKey.get(key);
+        if (!entry) return prev;
+        const maxCopies = entryMaxCopies(entry);
+        if (maxCopies === 0) return prev;
         const next = new Map(prev);
         const current = next.get(key) ?? 0;
         const selectedTotal = Array.from(prev.values()).reduce(
           (sum, count) => sum + count,
           0,
         );
+        if (current === 0) {
+          const selectedConflictKeys = new Set<string>();
+          for (const [selectedKey, count] of prev.entries()) {
+            if (count <= 0) continue;
+            const selectedEntry = entriesByKey.get(selectedKey);
+            for (const conflictKey of selectedEntry?.conflict_keys ?? []) {
+              selectedConflictKeys.add(conflictKey);
+            }
+          }
+          if (
+            (entry.conflict_keys ?? []).some((k) => selectedConflictKeys.has(k))
+          ) {
+            return prev;
+          }
+        }
         if (
           current > 0 &&
           (current >= maxCopies || selectedTotal >= data.count)
@@ -1082,41 +1126,60 @@ function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
         return next;
       });
     },
-    [data.count],
+    [data.count, entriesByKey],
   );
 
   const handleConfirm = useCallback(() => {
-    if (countValid) {
+    if (canConfirm) {
       dispatch({
         type: "ChooseOutsideGameCards",
         data: { selections },
       });
     }
-  }, [countValid, dispatch, selections]);
+  }, [canConfirm, dispatch, selections]);
 
   return (
     <ChoiceOverlay
-      title={t("cardChoice.outsideGame.title")}
-      subtitle={
-        data.up_to
-          ? t("cardChoice.outsideGame.subtitleUpTo", { count: data.count })
-          : t("cardChoice.outsideGame.subtitleExact", { count: data.count })
+      title={
+        isRevealedSubset
+          ? t("cardChoice.outsideGame.titleRevealed")
+          : t("cardChoice.outsideGame.title")
       }
-      footer={<ConfirmButton onClick={handleConfirm} disabled={!countValid} />}
+      subtitle={
+        isDifferentNames
+          ? data.up_to
+            ? t("cardChoice.outsideGame.subtitleUpToDifferentNames", {
+                count: data.count,
+              })
+            : t("cardChoice.outsideGame.subtitleDifferentNames", {
+                count: data.count,
+              })
+          : data.up_to
+            ? t("cardChoice.outsideGame.subtitleUpTo", { count: data.count })
+            : t("cardChoice.outsideGame.subtitleExact", { count: data.count })
+      }
+      footer={<ConfirmButton onClick={handleConfirm} disabled={!canConfirm} />}
     >
       <div className={`flex flex-col gap-2 p-1 ${surface === "box" ? "" : "max-h-[60vh] min-w-[280px] overflow-y-auto"}`}>
         {data.choices.map((entry) => {
           const key = entryKey(entry);
+          const maxCopies = entryMaxCopies(entry);
           const selectedCount = Math.min(
             selectedCounts.get(key) ?? 0,
-            entry.count,
+            maxCopies,
           );
           const isSelected = selectedCount > 0;
+          const isConflicting =
+            !isSelected &&
+            (entry.conflict_keys ?? []).some((k) => activeConflictKeys.has(k));
+          const isDisabled = maxCopies === 0 || isConflicting;
           const sourceLabel =
             entry.source.type === "FaceUpExile"
               ? t("outsideGame.fromExile")
               : entry.source.type === "Companion"
                 ? t("outsideGame.fromCompanion")
+              : entry.source.type === "LimitedBasicLand"
+                ? t("outsideGame.fromBasicLandSupply")
               : entry.source.type === "BoosterPack"
                 ? entry.source.data.origin.type === "Set"
                   ? t("outsideGame.fromBoosterPack", {
@@ -1124,23 +1187,56 @@ function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
                     })
                   : t("outsideGame.fromCubeBoosterPack")
                 : t("outsideGame.fromSideboard");
+          const inspectTarget =
+            entry.source.type === "FaceUpExile"
+              ? entry.source.data.object_id
+              : entry.name;
+          const exileObj =
+            entry.source.type === "FaceUpExile"
+              ? objects?.[entry.source.data.object_id]
+              : undefined;
+          const cardOracleId =
+            entry.source.type === "FaceUpExile"
+              ? undefined
+              : (entry.source.data.card.scryfall_oracle_id ?? undefined);
           return (
             <button
               key={key}
               type="button"
-              className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition ${
+              disabled={isDisabled}
+              className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 isSelected
                   ? "border-emerald-400 bg-emerald-500/20 text-white"
                   : "border-white/15 bg-black/30 text-zinc-100 hover:bg-white/10"
               }`}
-              onClick={() => toggleSelect(key, entry.count)}
+              onClick={() => toggleSelect(key)}
+              {...hoverProps(inspectTarget, key)}
             >
-              <span className="flex flex-col">
-                <span>{entry.name}</span>
-                <span className="text-[10px] uppercase tracking-wide text-zinc-400">
-                  {sourceLabel}
+              <div className="flex items-center gap-3">
+                <div aria-hidden="true" className="shrink-0">
+                  {exileObj ? (
+                    <CardImage
+                      {...objectImageProps(exileObj)}
+                      size="small"
+                      className="h-14 w-10 shrink-0 rounded"
+                    />
+                  ) : (
+                    <CardImage
+                      cardName={entry.name}
+                      oracleId={cardOracleId}
+                      faceIndex={0}
+                      size="small"
+                      className="h-14 w-10 shrink-0 rounded"
+                    />
+                  )}
+                </div>
+                <span className="flex flex-col">
+                  <span>{entry.name}</span>
+                  <span className="text-[10px] uppercase tracking-wide text-zinc-400">
+                    {sourceLabel}
+                  </span>
                 </span>
-              </span>
+              </div>
               <span className="text-xs text-zinc-400">
                 {isSelected ? `${selectedCount}/` : ""}x{entry.count}
               </span>
@@ -1154,9 +1250,12 @@ function OutsideGameModal({ data }: { data: OutsideGameChoice["data"] }) {
 
 function outsideGameChoiceKey(data: OutsideGameChoice["data"]) {
   const choicesKey = data.choices
-    .map((entry) => `${entryKey(entry)}:${entry.count}`)
+    .map(
+      (entry) =>
+        `${entryKey(entry)}:${entry.count}:${entry.max_selectable ?? ""}:${(entry.conflict_keys ?? []).join("|")}`,
+    )
     .join(",");
-  return `${data.player}:${data.source_id}:${data.count}:${data.up_to ?? false}:${data.destination}:${choicesKey}`;
+  return `${data.player}:${data.source_id}:${data.count}:${data.up_to ?? false}:${data.destination}:${data.stage?.type ?? "Direct"}:${data.selection_mode ?? "Standard"}:${JSON.stringify(data.constraint ?? null)}:${choicesKey}`;
 }
 
 // ── Choose From Zone Modal ───────────────────────────────────────────────────
@@ -1373,6 +1472,7 @@ function MemberOrderChoiceModal({ data }: { data: MemberOrderChoice["data"] }) {
 
 function CopyOrderChoiceModal({ choices }: { choices: ObjectId[] }) {
   const { t } = useTranslation("game");
+  const { contextLabels } = useTriggerContext(t);
   const dispatch = useGameDispatch();
   const derived = useGameStore((s) => s.gameState?.derived);
 
@@ -1405,7 +1505,7 @@ function CopyOrderChoiceModal({ choices }: { choices: ObjectId[] }) {
               {live?.targets?.map(({ label }, index) => (
                 <span key={index} className="text-sm">{label}</span>
               ))}
-              {live?.trigger_context?.map(({ label }, index) => (
+              {contextLabels(live?.trigger_context).map((label, index) => (
                 <TriggerContextLabel key={index} label={label} />
               ))}
             </button>
@@ -2809,13 +2909,16 @@ function PayCostDispatch({ data, promptKey }: { data: PayCost["data"]; promptKey
     case "RemoveCounter":
       return <RemoveCounterModal key={promptKey} data={data} />;
     case "TapCreatures":
-      // Tap-creature costs are resolved by battlefield clicks + TargetingOverlay,
-      // not a modal (mirrors the pre-collapse behavior).
+    case "PutCounters":
+      // Tap-creature and put-counter costs are resolved by battlefield clicks +
+      // TargetingOverlay, not a modal (mirrors the pre-collapse behavior).
       return null;
     case "Behold":
       return <BeholdModal key={promptKey} data={data} action={data.kind.action} />;
     case "ExileFromZone":
       return <ExileForCostDispatch key={promptKey} data={data} zone={data.kind.zone} />;
+    case "PutIntoLibrary":
+      return <PutIntoLibraryCostModal key={promptKey} data={data} position={data.kind.position} />;
     case "ExileMaterials":
       return <CraftMaterialsModal key={promptKey} data={data} />;
     case "ExilePermanent":
@@ -2823,6 +2926,123 @@ function PayCostDispatch({ data, promptKey }: { data: PayCost["data"]; promptKey
     case "ExileFromManaZone":
       return <ExileForManaAbilityModal key={promptKey} data={data} zone={data.kind.zone} />;
   }
+}
+
+// CR 118.3 + CR 401.4: Put cards from your hand or graveyard on the top or
+// bottom of your library as an activation cost (Penance, Battlefield Scrounger).
+// The order shown is the order submitted: the first card ends up nearest the top.
+function PutIntoLibraryCostModal({
+  data,
+  position,
+}: {
+  data: PayCost["data"];
+  position: LibraryPosition;
+}) {
+  const { t } = useTranslation("game");
+  const dispatch = useGameDispatch();
+  const objects = useGameStore((s) => s.gameState?.objects);
+  const allowsCancelCast = useAllowsCancelCast();
+  const hoverProps = useInspectHoverProps();
+  const [selected, setSelected] = useState<ObjectId[]>([]);
+
+  if (!objects) return null;
+
+  const isBottom = position.type === "Bottom";
+  const mode: EffectZoneMode = isBottom ? "Bottomdeck" : "Topdeck";
+  const visualClasses = EFFECT_ZONE_VISUAL_CLASSES[mode];
+  const orderLabels = selected.map((_, index) =>
+    isBottom
+      ? formatBottomdeckOrderLabel(index, selected.length, t)
+      : formatTopdeckOrderLabel(index, t),
+  );
+  const order = orderLabels.join(" -> ");
+  const countLabel = t(EFFECT_ZONE_ACTION_LABEL_KEYS[mode], {
+    selected: selected.length,
+    count: data.count,
+  });
+  const orderLabel = isBottom
+    ? t("cardChoice.effectZone.labelPutOnBottom", { order })
+    : t("cardChoice.effectZone.labelPutOnTop", { order });
+
+  const toggleSelect = (id: ObjectId) =>
+    setSelected((current) => {
+      if (current.includes(id)) return current.filter((selectedId) => selectedId !== id);
+      return current.length < data.count ? [...current, id] : current;
+    });
+
+  const confirm = (
+    <ConfirmButton
+      onClick={() => dispatch({ type: "SelectCards", data: { cards: selected } })}
+      disabled={selected.length !== data.count}
+      label={selected.length === 0 ? countLabel : orderLabel}
+    />
+  );
+
+  return (
+    <ChoiceOverlay
+      title={t(`cardChoice.effectZone.title${mode}`)}
+      subtitle={t(`cardChoice.effectZone.subtitle${mode}Exact`, { count: data.count })}
+      footer={
+        (allowsCancelCast ?? true) ? (
+          <CostActionFooter onCancel={() => dispatch({ type: "CancelCast" })}>{confirm}</CostActionFooter>
+        ) : (
+          confirm
+        )
+      }
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <ChoiceCards
+          cards={data.choices}
+          renderCard={(id, entry) => {
+            const obj = objects[id];
+            if (!obj) return null;
+            const selectedIndex = selected.indexOf(id);
+            const isSelected = selectedIndex >= 0;
+            return (
+              <motion.button
+                className={`relative rounded-lg transition ${
+                  isSelected
+                    ? `z-10 ring-2 ${visualClasses.ring}`
+                    : "hover:shadow-[0_0_16px_rgba(200,200,255,0.3)]"
+                }`}
+                {...entry}
+                animate={{ opacity: isSelected ? 1 : 0.7, y: 0, scale: 1 }}
+                whileHover={{ scale: 1.05, y: -6 }}
+                onClick={() => toggleSelect(id)}
+                {...hoverProps(id)}
+              >
+                <CardImage
+                  {...objectImageProps(obj)}
+                  size="normal"
+                  className={CHOICE_CARD_IMAGE_CLASS}
+                />
+                {isSelected && (
+                  <div
+                    className={`absolute inset-0 flex items-center justify-center rounded-lg ${visualClasses.overlay}`}
+                  >
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-bold text-white ${visualClasses.badge}`}
+                    >
+                      {orderLabels[selectedIndex]}
+                    </span>
+                  </div>
+                )}
+              </motion.button>
+            );
+          }}
+        />
+        {data.count > 1 && (
+          <PlacementOrderStrip
+            order={selected}
+            onReorder={(next) =>
+              setSelected((current) => (isReorderOf(current, next) ? next : current))
+            }
+            end={isBottom ? "bottom" : "top"}
+          />
+        )}
+      </div>
+    </ChoiceOverlay>
+  );
 }
 
 // CR 601.2h + CR 701.13: Exile a battlefield permanent you control as an

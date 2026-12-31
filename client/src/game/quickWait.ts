@@ -1,4 +1,3 @@
-import type { GameAction } from "../adapter/types";
 import type { PlayLimit } from "../animation/director";
 import { hasSlowerPacing } from "../animation/types";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -29,36 +28,6 @@ export function isQuickPace(soloPractice: boolean): boolean {
 /** The player has acted: what this sets off has a wait of its own. */
 export function renewQuickWait(): void {
   wait = { spentMs: 0 };
-}
-
-let finishEarlier: () => Promise<void> | undefined = () => undefined;
-
-/** Registered by the dispatch pipeline, which the game store cannot import. */
-export function setEarlierFinisher(finisher: () => Promise<void> | undefined): void {
-  finishEarlier = finisher;
-}
-
-/**
- * The player answers a dialog, and the answer goes to the engine past the dispatch queue. What still
- * plays of an earlier action ends here as it does for a queued click, and the promise, returned only
- * then, settles once the board of that action is shown.
- */
-export function answerPastQueue(): Promise<void> | undefined {
-  renewQuickWait();
-  return finishEarlier();
-}
-
-type AnswerQueue = <T>(answer: GameAction, send: () => Promise<T>) => Promise<T | undefined>;
-let queueAnswer: AnswerQueue = (_answer, send) => send();
-
-/** Registered by the dispatch pipeline, which the game store cannot import. */
-export function setAnswerQueue(queue: AnswerQueue): void {
-  queueAnswer = queue;
-}
-
-/** As `answerPastQueue`, for solo practice: the answer takes its place among the player's clicks. Undefined when it was not sent. */
-export function answerInClickOrder<T>(answer: GameAction, send: () => Promise<T>): Promise<T | undefined> {
-  return queueAnswer(answer, send);
 }
 
 /**

@@ -21,9 +21,19 @@ import {
 
 import type { ObjectId } from "../../../adapter/types.ts";
 import type { VfxQuality } from "../../../animation/types.ts";
+import { arrivalCrop, arrivalCropAmount, type ArrivalCrop } from "../../../animation/arrivalArt.ts";
 import { boardFlightFrame, boardFlightMs, boardFlightWashAmount, BOARD_LAND_PRESS_MS, type BoardFlightWash } from "../../../animation/boardMotion.ts";
-import { DRAW_FLIGHT_MS, DRAW_LANDING_MS } from "../../../animation/cardFlightTiming.ts";
+import { DRAW_FLIGHT_MS, FAN_SETTLE_MAX_MS } from "../../../animation/cardFlightTiming.ts";
+import {
+  DRAW_RETARGET_MS,
+  type DrawApproachState,
+  drawFlightDurationMs,
+  INITIAL_DRAW_APPROACH,
+  recordDrawRelease,
+  stepDrawApproach,
+} from "../../../animation/drawApproach.ts";
 import { CARD_ASPECT } from "../../../constants/ui.ts";
+import { landingSpecFor, type LandingSpec } from "../../../animation/landingSpec.ts";
 import type { Aim, CardPose } from "./cardAnchors.ts";
 import type { CardFlightRoute, CommittedBoardFlight, FlightDestination, QuietFlightDrain, RippleLook } from "./cardFlightSpecs.ts";
 import type { EffectHost, SceneEffect, SceneEffectKind } from "./cardVfxScene.ts";
@@ -247,7 +257,7 @@ const cardFrag = /* glsl */ `
   uniform sampler2D uFront, uBack; uniform vec2 uSize; uniform float uRadius, uAlpha, uWash, uWashTime;
   uniform vec3 uWashTint;
   uniform float uDrain;
-  uniform vec2 uFrontCrop, uBackCrop;
+  uniform vec2 uFrontCrop, uBackCrop, uFrontCenter;
   varying vec2 vUv; varying vec3 vN;
   ${ROUNDED_BOX_GLSL}
   void main() {
@@ -258,7 +268,7 @@ const cardFrag = /* glsl */ `
     float d = length(c);
     vec2 uv = vUv + c / max(d, 0.001) * sin(d * 70.0 - uWashTime * 16.0) * 0.004 * uWash * (1.0 - uWash) * 4.0;
     vec3 n = gl_FrontFacing ? vN : -vN;
-    vec2 frontUv = (uv - 0.5) * uFrontCrop + 0.5;
+    vec2 frontUv = (uv - 0.5) * uFrontCrop + uFrontCenter;
     vec2 backUv = (vec2(1.0 - uv.x, uv.y) - 0.5) * uBackCrop + 0.5;
     vec3 col = gl_FrontFacing ? texture2D(uFront, frontUv).rgb : texture2D(uBack, backUv).rgb;
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
@@ -285,6 +295,7 @@ const plainVert = /* glsl */ `
   void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
 const UNIT_PLANE = new PlaneGeometry(1, 1);
+const CENTERED_FRONT_UV = new Vector2(0.5, 0.5);
 
 // The flight and its warm-up build meshes through these same factories, so
 // three's program cache keys match and no flight compiles a program.
@@ -300,6 +311,7 @@ function createCardMesh(front: Texture, back: Texture, alpha: number): Mesh<Plan
         uFront: { value: front },
         uBack: { value: back },
         uFrontCrop: { value: front.repeat },
+        uFrontCenter: { value: CENTERED_FRONT_UV },
         uBackCrop: { value: back.repeat },
         uSize: { value: new Vector2(1, 1) },
         uRadius: { value: RADIUS_FRACTION },
@@ -393,7 +405,7 @@ export interface CardFlightParams {
   /** A countered spell's wash; `null` for any other flight. */
   wash: BoardFlightWash | null;
   drain?: QuietFlightDrain;
-  board?: Pick<CommittedBoardFlight, "mode" | "timing" | "signal" | "complete" | "onFirstFrame">;
+  board?: Pick<CommittedBoardFlight, "mode" | "timing" | "signal" | "complete" | "onFirstFrame" | "artAim">;
   /** A board flight stopped by a lost context: Classic takes it over. */
   onContextLost?: () => void;
   cancelled?: () => boolean;
@@ -405,6 +417,8 @@ export interface CardFlightParams {
   /** Whether the engine has committed the state this flight moves to. */
   committed: () => boolean;
   onRelease: (reason: FlightRelease) => void;
+  /** A permanent's board flight reached the end of its travel; called once. */
+  onTouchdown?: (landing: LandingSpec) => void;
   /** Draws wait at the projected fan for commit; disposal settles their tail. */
   draw?: { cancelled: () => boolean; faceWithdrawn?: () => boolean; dispose: (cancelled: boolean) => void };
 }
@@ -455,6 +469,8 @@ class CardFlightEffect implements CardFlight {
   private phase: FlightPhase = { kind: "flying" };
   private flightStartMs: number | null = null;
   private boardStartMs: number | undefined;
+  private landing: LandingSpec | null = null;
+  private touchedDown = false;
   private drainStartMs: number | null = null;
   private leg: Leg | null = null;
   private reachedMidpoint = false;
@@ -463,8 +479,13 @@ class CardFlightEffect implements CardFlight {
   private absentAfterCommit = 0;
   private arrivedMs: number | null = null;
   private previousAim: { key: AimKey; pose: CardPose; opacity: number | null } | null = null;
+  private drawApproach: DrawApproachState | null = null;
+  private drawLastMs: number | null = null;
+  private drawRetarget: { delta: CardPose; sinceMs: number } | null = null;
+  private previousDrawTarget: CardPose | null = null;
   private handedOff = false;
   private boardReleased = false;
+  private cropped = false;
   private firstFrameDrawn = false;
 
   constructor(
@@ -628,15 +649,19 @@ class CardFlightEffect implements CardFlight {
   /** Board flights already have an authorized, committed destination. Use
    * the same low arc and set-down as Classic, not the uncommitted hold path. */
   private flyBoard(nowMs: number, mode: CommittedBoardFlight["mode"]): boolean {
-    const { from, pace } = this.params;
-    const aim = this.params.aim(this.host.canvasOrigin());
+    const { from, pace, board } = this.params;
+    const origin = this.host.canvasOrigin();
+    const aim = this.params.aim(origin);
     if (aim.kind === "hold") return false;
-    this.boardStartMs ??= nowMs;
+    if (this.boardStartMs === undefined) {
+      this.boardStartMs = nowMs;
+      if (mode === "resolve-permanent") this.landing = landingSpecFor(this.objectId);
+    }
     if (this.params.board?.timing) this.params.board.timing.startedAtMs ??= this.boardStartMs;
     const elapsed = nowMs - this.boardStartMs;
     const duration = boardFlightMs(mode) * pace;
     const pressMs = mode === "resolve-permanent" ? BOARD_LAND_PRESS_MS * pace : 0;
-    const { t, x, y, w, h, angleDeg, scaleX, scaleY, alpha } = boardFlightFrame(mode, from, aim.pose, elapsed, duration, pressMs);
+    const { t, x, y, w, h, angleDeg, scaleX, scaleY, alpha } = boardFlightFrame(mode, from, aim.pose, elapsed, duration, pressMs, this.landing);
     if (!this.reachedMidpoint && t >= 0.5) {
       this.reachedMidpoint = true;
       this.updateBack();
@@ -648,12 +673,27 @@ class CardFlightEffect implements CardFlight {
       quaternion: planar.clone().multiply(new Quaternion().setFromAxisAngle(Y_AXIS, flip)),
     };
     this.state = frame;
+    // Before the release below, so a frame that skips the whole press still touches down.
+    if (this.landing && !this.touchedDown && elapsed >= duration) {
+      this.touchedDown = true;
+      this.params.onTouchdown?.(this.landing);
+    }
     if (elapsed >= duration + pressMs) {
       // Release the commit owner's veil at landing, before dispose or any later reveal.
       this.release("land", { kind: "fading", startMs: nowMs, durationMs: 0, frame });
       return false;
     }
-    this.draw(frame, scaleX, alpha, scaleY);
+    let crop: ArrivalCrop | undefined;
+    if (board?.artAim && this.targetFlip === 0 && flip === 0) {
+      const amount = arrivalCropAmount(t);
+      const front: unknown = this.params.front?.image;
+      const art = amount > 0 ? board.artAim(front instanceof HTMLImageElement ? front : null) : null;
+      if (art) {
+        const tile = { ...aim.pose, x: aim.pose.x + origin.left, y: aim.pose.y + origin.top };
+        crop = arrivalCrop(frame, tile, art, amount);
+      }
+    }
+    this.draw(frame, scaleX, alpha, scaleY, crop);
     return true;
   }
 
@@ -685,20 +725,79 @@ class CardFlightEffect implements CardFlight {
     const key = aimKey(aim);
     const target = aim.kind === "hold" ? this.holdPose : draw ? aim.pose : fitCardAspect(aim.pose);
     const flightMs = this.profile.durationMs;
+    const committed = this.params.committed();
     if (!this.leg) {
-      this.leg = { start: this.state, startMs: nowMs, durationMs: flightMs * pace, aimKey: key };
+      this.leg = {
+        start: this.state,
+        startMs: nowMs,
+        durationMs: (draw ? drawFlightDurationMs(flightMs) : flightMs) * pace,
+        aimKey: key,
+      };
+      if (draw) {
+        this.drawApproach = { ...INITIAL_DRAW_APPROACH };
+        this.drawLastMs = nowMs;
+      }
     } else if (key !== this.leg.aimKey) {
-      // A new target element: a fresh leg from where the card is now.
-      const elapsed = (nowMs - flightStartMs) / pace;
-      const legMs = (draw ? DRAW_LANDING_MS : Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed)) * pace;
-      this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      if (draw) {
+        // Keep the same leg: the card glides from the provisional slot to the
+        // live own node instead of restarting its flight.
+        const lastTarget = this.previousDrawTarget ?? target;
+        this.drawRetarget = {
+          delta: {
+            x: lastTarget.x - target.x,
+            y: lastTarget.y - target.y,
+            w: lastTarget.w - target.w,
+            h: lastTarget.h - target.h,
+            angleDeg: lastTarget.angleDeg - target.angleDeg,
+          },
+          sinceMs: nowMs,
+        };
+        this.leg.aimKey = key;
+      } else {
+        // A new target element: a fresh leg from where the card is now.
+        const elapsed = (nowMs - flightStartMs) / pace;
+        const legMs = Math.max(REBASE_MIN_FRACTION * flightMs, flightMs - elapsed) * pace;
+        this.leg = { start: this.state, startMs: nowMs, durationMs: legMs, aimKey: key };
+      }
     }
-    const t = clamp01((nowMs - this.leg.startMs) / this.leg.durationMs);
+    let t: number;
+    if (draw) {
+      const dtMs = Math.max(0, nowMs - (this.drawLastMs ?? nowMs));
+      this.drawLastMs = nowMs;
+      this.drawApproach = stepDrawApproach(
+        this.drawApproach ?? { ...INITIAL_DRAW_APPROACH },
+        dtMs,
+        this.leg.durationMs,
+        committed,
+      );
+      t = this.drawApproach.progress;
+    } else {
+      t = clamp01((nowMs - this.leg.startMs) / this.leg.durationMs);
+    }
     if (!this.reachedMidpoint && t >= 0.5) {
       this.reachedMidpoint = true;
       this.updateBack();
     }
-    const frame = this.lifted(flightPose(this.profile.curve, t, this.leg.start, target, this.targetFlip), nowMs, t);
+    let aimed = target;
+    if (draw) {
+      this.previousDrawTarget = target;
+      if (this.drawRetarget) {
+        const elapsed = nowMs - this.drawRetarget.sinceMs;
+        if (elapsed >= DRAW_RETARGET_MS) this.drawRetarget = null;
+        else {
+          const remaining = 1 - easeOutCubic(clamp01(elapsed / DRAW_RETARGET_MS));
+          const { delta } = this.drawRetarget;
+          aimed = {
+            x: target.x + delta.x * remaining,
+            y: target.y + delta.y * remaining,
+            w: target.w + delta.w * remaining,
+            h: target.h + delta.h * remaining,
+            angleDeg: target.angleDeg + delta.angleDeg * remaining,
+          };
+        }
+      }
+    }
+    const frame = this.lifted(flightPose(this.profile.curve, t, this.leg.start, aimed, this.targetFlip), nowMs, t);
     this.state = frame;
     this.draw(frame, 1, 1);
 
@@ -716,7 +815,6 @@ class CardFlightEffect implements CardFlight {
 
     // The queue never waits: once the engine has committed, a destination that
     // still has no own node is abandoned, and so is any flight past its bound.
-    const committed = this.params.committed();
     this.absentAfterCommit = !this.params.drain && committed && aim.kind !== "own" ? this.absentAfterCommit + 1 : 0;
     if (
       this.absentAfterCommit >= ABSENT_FRAMES_AFTER_COMMIT ||
@@ -731,25 +829,35 @@ class CardFlightEffect implements CardFlight {
       return true;
     }
 
-    if (t < 1 || aim.kind !== "own") {
+    if (t < 1 || aim.kind !== "own" || (draw && this.drawRetarget !== null)) {
       this.arrivedMs = null;
       return true;
     }
     this.arrivedMs ??= nowMs;
     // A provisional previous aim carries no opacity, so it gives no baseline.
+    // A draw also waits for the hand fan around its slot to settle; its cap is
+    // lengthened by the fan-settle bound so that wait is not cut short by the
+    // stationary-node cap, which stays the upper bound for every other flight.
+    const waitCapMs = (draw
+      ? LAND_STATIONARY_WAIT_MAX_MS + FAN_SETTLE_MAX_MS
+      : LAND_STATIONARY_WAIT_MAX_MS) * pace;
     const stationary =
       (previous?.key === key &&
         previous.opacity !== null &&
         poseMoved(previous.pose, aim.pose) < LAND_STATIONARY_PX &&
         (!draw || Math.abs(previous.pose.angleDeg - aim.pose.angleDeg) < LAND_STATIONARY_PX) &&
-        Math.abs(previous.opacity - aim.opacity) < LAND_STATIONARY_OPACITY) ||
-      nowMs - this.arrivedMs >= LAND_STATIONARY_WAIT_MAX_MS * pace;
+        Math.abs(previous.opacity - aim.opacity) < LAND_STATIONARY_OPACITY &&
+        (!draw || aim.settled !== false)) ||
+      nowMs - this.arrivedMs >= waitCapMs;
     if (stationary) this.land(nowMs, aim.pose, frame);
     return true;
   }
 
   private land(nowMs: number, slot: CardPose, frame: FlightFrame) {
     if (this.params.draw) {
+      if (this.flightStartMs !== null) {
+        recordDrawRelease((nowMs - this.flightStartMs) / this.params.pace);
+      }
       this.release("land", { kind: "revealing", sinceMs: nowMs, then: "dispose", baseOpacity: null });
       return;
     }
@@ -811,7 +919,7 @@ class CardFlightEffect implements CardFlight {
     this.params.onRelease(reason);
   }
 
-  private draw(pose: FlightFrame, squash: number, alpha: number, squashY = squash) {
+  private draw(pose: FlightFrame, squash: number, alpha: number, squashY = squash, crop?: ArrivalCrop) {
     const { card, shadow } = this;
     card.position.set(pose.x, -pose.y, pose.z);
     card.quaternion.copy(pose.quaternion);
@@ -820,6 +928,29 @@ class CardFlightEffect implements CardFlight {
     uniforms.uSize.value.set(pose.w, pose.h);
     uniforms.uRadius.value = pose.w * RADIUS_FRACTION;
     uniforms.uAlpha.value = alpha;
+    if (crop) {
+      const { box, uv } = crop;
+      const x = (box.x + box.w / 2 - pose.w / 2) * squash;
+      const y = (box.y + box.h / 2 - pose.h / 2) * squashY;
+      const angle = MathUtils.degToRad(pose.angleDeg);
+      card.position.x += x * Math.cos(angle) - y * Math.sin(angle);
+      card.position.y -= x * Math.sin(angle) + y * Math.cos(angle);
+      card.scale.set(box.w * squash, box.h * squashY, 1);
+      uniforms.uSize.value.set(box.w, box.h);
+      uniforms.uRadius.value *= Math.min(box.w / pose.w, box.h / pose.h) * (1 - crop.amount);
+      // DOM fractions are top-down; texture V goes up.
+      if (!this.cropped) {
+        uniforms.uFrontCrop.value = new Vector2();
+        uniforms.uFrontCenter.value = new Vector2();
+        this.cropped = true;
+      }
+      uniforms.uFrontCrop.value.set(uv.w, uv.h);
+      uniforms.uFrontCenter.value.set(uv.x + uv.w / 2, 1 - uv.y - uv.h / 2);
+    } else if (this.cropped) {
+      uniforms.uFrontCrop.value = uniforms.uFront.value.repeat;
+      uniforms.uFrontCenter.value = CENTERED_FRONT_UV;
+      this.cropped = false;
+    }
     // The moving card is drawn: release the overlay's still copy at both
     // qualities, whether or not this tier draws a shadow.
     if (!this.firstFrameDrawn && this.params.board) {

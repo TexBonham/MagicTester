@@ -30,6 +30,26 @@ maximum expression. A checkpoint containing a numeric Blight count resumes
 with that fixed amount. Fresh Oracle parsing supplies bounded X to newly
 created card definitions.
 
+### `LEGACY_ABILITY_TARGETER_KIND_2026Q4`
+
+- **Covers:** the targeter of a `BecomesTarget` event as it was written before
+  it named the ability's stack entry:
+  `{"type":"Ability","data":"Triggered"}`. `AbilityTargeterWire` (the
+  `#[serde(from)]` deserialize mirror of `AbilityTargeter`) reads it with
+  `stack_entry: None`. Restore then names the entry where the saved stack
+  establishes it, and refuses the save when a trigger that counters "that spell
+  or ability" (ward) is left without one, for example because another ability of
+  the same source may have targeted and left the stack
+  (`GameState::restore_or_refuse_legacy_targeting_events`). Resolution wire
+  versions up to 16 did not all record a triggered ability that left the stack,
+  so the wire decoder refuses such a save unless no ability has left it
+  (`GameState::refuse_unproven_legacy_targeting_events`). The same steps handle
+  the older events that carry no targeter at all.
+- **Added in:** 0.152.0.
+- **Removal trigger:** the compile-time check fails after 0.164.x.
+- **Source:** `crates/phase-ast/src/types/ability.rs`
+  (`_LEGACY_ABILITY_TARGETER_KIND_2026Q4`).
+
 ### `LEGACY_ORIGIN_DROPPED_SELF_LIBRARY_COST_2026Q4`
 
 - **Covers:** the activated-ability cost of Daniels, Temporal Agent ("{2},
@@ -58,6 +78,31 @@ created card definitions.
 - **Source:** `crates/phase-ast/src/types/ability.rs`
   (`_LEGACY_COULD_PRODUCE_MANA_TAGS_2026Q4`). Committed `.json.gz` dumps
   carry the old tags; rewrite them in place when the shim is removed.
+
+### `LEGACY_ENTERS_CAUSE_CORE_TYPES_2026Q4`
+
+- **Covers:** the entering cause of trigger doublers and ability-triggered
+  observers as it was written before it carried its entrant as one filter:
+  `{"EntersBattlefield":{"core_types":[...]}}`. `TriggerCauseWire` (the
+  `#[serde(try_from)]` deserialize mirror of `TriggerCause`) reads `[]` as
+  `entrant_filter: Typed(Permanent)`, one type `T` as `Typed(T)`, and several
+  as `Typed(AnyOf[...])`: the meaning the list had when it was saved. Restore
+  then re-applies each printed card's face from current card data
+  (`rehydrate_game_from_card_db`), so a printed Traveling Chocobo or Naban, Dean
+  of Iteration plays today's filter after restore. A copy saved in the old shape
+  keeps the old doubling (lands only, and every permanent): a token copy's
+  characteristics and a copy effect's latched copiable values are not
+  re-derived on restore. A list holding a type the old parser never wrote is
+  refused. Frozen
+  `.json.gz` saves carry the old shape; committed integration-card fixtures
+  were regenerated to `entrant_filter`.
+- **Added in:** 0.149.0.
+- **Removal trigger:** the compile-time check fails after 0.162.x. Remove the
+  legacy `core_types` arm (or the whole `TriggerCauseWire` mirror and
+  `#[serde(try_from)]`) and the tripwire, and rewrite the committed dumps in
+  place.
+- **Source:** `crates/phase-ast/src/types/statics.rs:972`
+  (`_LEGACY_ENTERS_CAUSE_CORE_TYPES_2026Q4`).
 
 ### `LEGACY_ASSIGN_DAMAGE_FROM_TOUGHNESS_2026Q4`
 

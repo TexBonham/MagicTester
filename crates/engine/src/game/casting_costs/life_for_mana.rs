@@ -198,7 +198,7 @@ pub(in crate::game) fn life_in_cost(
 
 /// CR 119.4 + CR 120.3: the life that `player` can spend. Mana costs none of it for a player
 /// who can't lose life (Platinum Emperion).
-pub(in crate::game) fn life_to_spend(state: &GameState, player: PlayerId) -> u32 {
+fn life_to_spend(state: &GameState, player: PlayerId) -> u32 {
     if static_abilities::player_has_cant_lose_life(state, player) {
         return u32::MAX;
     }

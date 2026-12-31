@@ -2,7 +2,9 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { isOpenlyNamed } from "../../viewmodel/cardProps.ts";
 import type { LogTimelineRow } from "../../viewmodel/logFormatting.ts";
 import { segmentsToPlainText } from "../../viewmodel/logSearch.ts";
 import { LogEntry } from "./LogEntry.tsx";
@@ -20,8 +22,12 @@ export function LogTimeline({ rows, categories = "spoken" }: LogTimelineProps) {
   const { t } = useTranslation("game");
   const inspectObjectSticky = useUiStore((s) => s.inspectObjectSticky);
   const inspectLogCardSticky = useCallback(
-    (objectId: ObjectId, fallbackCardName: string, pointerType?: string) => {
-      inspectObjectSticky(objectId, 0, "cursor", fallbackCardName, undefined, undefined, pointerType);
+    (objectId: ObjectId, cardName: string, pointerType?: string) => {
+      // The entry names a card at one moment. If its object is hidden or another card by now, the name opens the card it names.
+      const object = useGameStore.getState().gameState?.objects[objectId];
+      // An entry about a face-down card names nothing, so it opens the object itself.
+      const target = !object || !cardName || isOpenlyNamed(object, cardName) ? objectId : cardName;
+      inspectObjectSticky(target, cardName || undefined, "cursor", cardName || undefined, undefined, undefined, pointerType);
     },
     [inspectObjectSticky],
   );

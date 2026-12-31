@@ -2,15 +2,16 @@ import type { TFunction } from "i18next";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  CopyRetargetKeepLabel,
-  GameEvent,
-  GameObject,
-  PlayerId,
-  PublicZoneChoice,
-  TargetChoiceKind,
-  TargetObjectCategory,
-  WaitingFor,
+import {
+  HIDDEN_CARD_NAME,
+  type CopyRetargetKeepLabel,
+  type GameEvent,
+  type GameObject,
+  type PlayerId,
+  type PublicZoneChoice,
+  type TargetChoiceKind,
+  type TargetObjectCategory,
+  type WaitingFor,
 } from "../../adapter/types.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
@@ -18,6 +19,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { renderDescription } from "../../utils/description.ts";
+import { formatCounterType } from "../../viewmodel/cardProps.ts";
 import {
   boardChoiceSelectedPower,
   buildBoardChoiceAction,
@@ -174,10 +176,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
   const canActForWaitingState = useCanActForWaitingState();
   const localPlayerId = usePlayerId();
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
-  // CR 733.1: a cancelled cast carries SpellCastCancelled, which the animation
-  // pipeline normalizes into the stack-withdrawal / return-flight step.
-  const cancelDispatch = useGameDispatch();
+  const dispatch = useGameDispatch();
   const objects = useGameStore((s) => s.gameState?.objects);
   const stack = useGameStore((s) => s.gameState?.stack);
   const targetKind = useGameStore((s) => s.gameState?.derived?.current_target_kind);
@@ -202,13 +201,17 @@ export function useTargetingPrompt(): TargetingPrompt | null {
   // pick. Picker is a CHOICE (not a target), and the action shape mirrors
   // ReturnAsAuraTarget (`GameAction::ChooseTarget` with the chosen host ref).
   const isChooseTokenHost = waitingFor?.type === "ChooseTokenHost";
+  // CR 509.4: choose which attacker a token put onto the battlefield blocking
+  // blocks. Picker is a CHOICE (not a target), answered by `ChooseTarget` with
+  // the chosen attacker's ObjectId — same board-pick shape as ChooseTokenHost.
+  const isEntryBlockingAttackerChoice = waitingFor?.type === "EntryBlockingAttackerChoice";
   // CR 115.7: Single-target retargets (Bolt Bend, Misdirection) are picked on the
   // board through this prompt; multi-target retargets keep the dialog.
   const isRetargetChoice = waitingFor?.type === "RetargetChoice" && waitingFor.data.scope.type === "Single";
   // CR 608.2d + CR 115.10a: a single-pick resolution choice picked on the board. It is a
   // CHOICE made while the ability resolves, not a target — so no target wording, and no
   // Cancel: the spell or ability is already resolving (CR 608.2d), so nothing is left to
-  // reverse; `CancelCast` backs out of an incomplete cast or activation (CR 733.1).
+  // reverse; `CancelCast` backs out of an incomplete cast or activation (CR 734.1).
   // Highlights come from the engine's `eligible` via the shared click authorities.
   const isChooseObjectsSinglePick = waitingFor?.type === "ChooseObjectsSelection" && waitingFor.data.max === 1;
   // Skip (choose nothing) only when the engine-published `min` admits an empty selection.
@@ -277,6 +280,19 @@ export function useTargetingPrompt(): TargetingPrompt | null {
         : undefined
   );
   const sourceName = sourceId != null ? objects?.[sourceId]?.name : undefined;
+  // CR 509.4: the blocking token is the prompt's subject. Only a visible,
+  // face-up object's public name is shown; a hidden or absent name keeps the
+  // unnamed wording rather than inventing one.
+  const blockingToken = isEntryBlockingAttackerChoice
+    ? objects?.[waitingFor.data.object_id]
+    : undefined;
+  const blockingTokenName = blockingToken != null
+    && blockingToken.face_down !== true
+    && blockingToken.display_visible_to_viewer !== false
+    && blockingToken.name !== HIDDEN_CARD_NAME
+    && blockingToken.name.trim() !== ""
+    ? blockingToken.name
+    : undefined;
 
   const targetPrompt = buildTargetPrompt({
     waitingFor: isTargetSelection ? waitingFor : null,
@@ -325,7 +341,8 @@ export function useTargetingPrompt(): TargetingPrompt | null {
   const enginePrompt = triggerDescription ?? spellTargetDescription;
   const shown = canActForWaitingState && (isTargetSelection || isCopyTargetChoice ||
     isCopyRetarget || isExploreChoice || isEquipTarget || isPopulateChoice || isReturnAsAuraTarget ||
-    isChooseTokenHost || isChooseObjectsSinglePick || isRetargetChoice || isTapCreatureChoice || isBoardChoice);
+    isChooseTokenHost || isEntryBlockingAttackerChoice || isChooseObjectsSinglePick || isRetargetChoice ||
+    isTapCreatureChoice || isBoardChoice);
 
   useEffect(() => {
     if (picksFor !== waitingFor) {
@@ -362,6 +379,10 @@ export function useTargetingPrompt(): TargetingPrompt | null {
             ? t("targeting.chooseReturnAsAuraTarget")
             : isChooseTokenHost
               ? t("targeting.chooseTokenHost")
+            : isEntryBlockingAttackerChoice
+              ? (blockingTokenName != null
+                  ? t("targeting.chooseBlockingAttacker", { name: blockingTokenName })
+                  : t("targeting.chooseBlockingAttackerUnnamed"))
             : isChooseObjectsSinglePick
               ? (waitingFor.data.min === 0
                   ? t("targeting.chooseUpToOneHighlighted")
@@ -435,7 +456,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
       player,
     })),
     cancel: cancelAction && canCancel
-      ? decisionButton(t("common:actions.cancel"), () => void cancelDispatch(cancelAction))
+      ? decisionButton(t("common:actions.cancel"), () => void dispatch(cancelAction))
       : null,
     confirm: boardChoice
       ? isBoardChoiceImmediate(boardChoice) ? null : {
@@ -588,6 +609,12 @@ function boardChoicePrompt(
 ): string {
   if (choice.blightCounters !== undefined) {
     return t("boardChoice.prompt.blightCounters", { count: choice.blightCounters });
+  }
+  if (choice.putCounters !== undefined) {
+    return t("boardChoice.prompt.putCounters", {
+      count: choice.putCounters.count,
+      counter: formatCounterType(choice.putCounters.counterType),
+    });
   }
   const action = t(`boardChoice.actions.${choice.intent}`);
   switch (choice.selection.type) {

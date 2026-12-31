@@ -115,7 +115,7 @@ export function GameSetupPage() {
   const ceiling = useBestOfThreeCeiling(formatConfig?.format ?? null);
   const effectiveMatchType = cappedMatchType(matchType, ceiling);
   const bo3Disabled = playerCount !== 2 || ceiling !== "Bo3";
-  // CR 732.2a: combo (infinite-loop) detector opt-in, chosen here at creation and
+  // CR 733.2a: combo (infinite-loop) detector opt-in, chosen here at creation and
   // immutable once the game starts. Available at every player count.
   const loopDetection = usePreferencesStore((s) => s.lastLoopDetection);
   const setLoopDetection = usePreferencesStore((s) => s.setLastLoopDetection);
@@ -321,7 +321,7 @@ export function GameSetupPage() {
     const first = firstPlayer === "random" ? undefined : firstPlayer;
     const pileName = pileSourceParam(pile.source);
     const firstParam = first ? `&first=${first}` : "";
-    // CR 732.2a: carry the creation-time combo-detector opt-in into the game URL;
+    // CR 733.2a: carry the creation-time combo-detector opt-in into the game URL;
     // GamePage projects it onto the local MatchConfig. Omitted = Off (engine default).
     const loopMode = loopDetectionModeToQuery(loopDetection);
     const loopParam = loopMode ? `&loop=${loopMode}` : "";
@@ -758,13 +758,13 @@ export function GameSetupPage() {
                     </button>
                   </div>
 
-                  {/* CR 732.2a: combo (infinite-loop) detector opt-in, immutable once
+                  {/* CR 733.2a: combo (infinite-loop) detector opt-in, immutable once
                       the game starts. Offered at every player count (Commander infinites). */}
                   <label className="flex flex-col gap-1">
                     <span className="text-xs text-slate-400" title={t("common:comboDetector.title")}>
                       {t("common:comboDetector.label")}
                     </span>
-                    <div className="grid grid-cols-2 gap-1 rounded-[10px] border border-gray-700 bg-gray-950/70 p-1">
+                    <div className="grid grid-cols-3 gap-1 rounded-[10px] border border-gray-700 bg-gray-950/70 p-1">
                       <button
                         type="button"
                         onClick={() => setLoopDetection({ type: "Off" })}
@@ -778,6 +778,7 @@ export function GameSetupPage() {
                       </button>
                       <button
                         type="button"
+                        title={t("common:comboDetector.interactiveTitle")}
                         onClick={() => setLoopDetection({ type: "Interactive" })}
                         className={`rounded-[7px] px-3 py-1.5 text-xs font-medium transition-colors ${
                           loopDetection.type === "Interactive"
@@ -786,6 +787,18 @@ export function GameSetupPage() {
                         }`}
                       >
                         {t("common:comboDetector.interactive")}
+                      </button>
+                      <button
+                        type="button"
+                        title={t("common:comboDetector.tournamentTitle")}
+                        onClick={() => setLoopDetection({ type: "Tournament" })}
+                        className={`rounded-[7px] px-3 py-1.5 text-xs font-medium transition-colors ${
+                          loopDetection.type === "Tournament"
+                            ? "bg-indigo-600 text-white"
+                            : "bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-gray-200"
+                        }`}
+                      >
+                        {t("common:comboDetector.tournament")}
                       </button>
                     </div>
                   </label>

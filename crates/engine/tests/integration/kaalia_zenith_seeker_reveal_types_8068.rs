@@ -150,10 +150,9 @@ fn kaalia_reveal_list_makes_angel_demon_and_dragon_selectable() {
         );
     }
 
-    // One card for each printed kind may be taken (WotC ruling 2019-07-12: "You can put
-    // up to three cards into your hand this way: one Angel card, one Demon card, and/or
-    // one Dragon card"). Optional pick, hand-bound, library remainder.
-    assert_eq!(keep_count, 3, "one Angel, one Demon and one Dragon");
+    // "you may reveal an Angel card, a Demon card, and/or a Dragon card" is one
+    // optional pick per type. Optional pick, hand-bound, library remainder.
+    assert_eq!(keep_count, 3, "one pick per listed type");
     assert!(up_to, "\"you may reveal\" is optional");
     assert_eq!(kept_destination, Some(Zone::Hand));
     assert_eq!(rest_destination, Some(Zone::Library));

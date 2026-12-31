@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import type { GameState, PassDestination, StackRunPause, WaitingFor } from "../../../adapter/types";
@@ -18,12 +19,20 @@ import {
   buildPriorityWaitingFor,
   buildStackEntry,
 } from "../../../test/factories/gameStateFactory.ts";
-import { buildObjectMap, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
+import {
+  buildGameObject,
+  buildObjectMap,
+  gameObjectFactory,
+} from "../../../test/factories/gameObjectFactory.ts";
 import { seedBlockRooms } from "../../../test/helpers/gameStoreHelpers";
 import { ActionButton } from "../ActionButton";
+import { forgetPassPresses } from "../../../game/passPressState.ts";
+
+// Each test starts with no press behind it.
+afterEach(forgetPassPresses);
 
 vi.mock("../../../game/dispatch.ts", () => ({
-  dispatchAction: vi.fn(),
+  dispatchAction: vi.fn(async () => undefined),
   dispatchResolveAll: vi.fn(),
 }));
 
@@ -207,6 +216,30 @@ describe("ActionButton", () => {
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "DeclareBlockers", data: { assignments: [] } });
   });
 
+  it.each([
+    {
+      name: "Attack with None", prompt: attackerPrompt, phase: "DeclareAttackers" as const, active: 0,
+      declaration: { type: "DeclareAttackers", data: { attacks: [] } },
+    },
+    {
+      name: "Block with None", prompt: blockerPrompt, phase: "DeclareBlockers" as const, active: 1,
+      declaration: { type: "DeclareBlockers", data: { assignments: [] } },
+    },
+  ])("three quick clicks on $name declare none, and a fourth does nothing more", async ({ name, prompt, phase, active, declaration }) => {
+    const waitingFor = prompt();
+    useGameStore.setState({ gameState: { ...createGameState(waitingFor), phase, active_player: active }, waitingFor });
+    render(<ActionButton />);
+    const user = userEvent.setup();
+    const button = screen.getByRole("button", { name });
+    for (const run of ["[MouseLeft][MouseLeft][MouseLeft]", "[MouseLeft][MouseLeft][MouseLeft][MouseLeft]"]) {
+      vi.mocked(dispatchAction).mockClear();
+      // One call is one run of fast clicks (`detail` counts up); the next call starts a new run.
+      await user.pointer([{ target: button }, run]);
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith(declaration);
+      expect(button).toHaveAccessibleName(name);
+    }
+  });
+
   it("drops keyboard presses on Attack with None while its confirmation is still fading in", () => {
     const waitingFor = attackerPrompt();
     useGameStore.setState({ gameState: { ...createGameState(waitingFor), phase: "DeclareAttackers", active_player: 0 }, waitingFor, legalActions: [] });
@@ -263,6 +296,96 @@ describe("ActionButton", () => {
     fade(0.5);
     press("Tap Again: Block with None");
     expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "DeclareBlockers", data: { assignments: [] } });
+  });
+
+  it("Attack with All stages only the declaring player's creatures on a shared team turn", () => {
+    const target = { type: "Player", data: 1 } as const;
+    const teamWindow: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 0,
+        valid_attacker_ids: [100, 101],
+        declarer_valid_attacker_ids: [100],
+        valid_attacker_ids_by_owner: { "0": [100], "1": [101] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "100": [target], "101": [target] },
+      },
+    };
+    useGameStore.setState({
+      gameState: {
+        ...createGameState(teamWindow),
+        phase: "DeclareAttackers",
+        active_player: 0,
+        objects: buildObjectMap(
+          buildGameObject({ id: 100, controller: 0 }),
+          buildGameObject({ id: 101, controller: 1 }),
+        ),
+        derived: {
+          declare_attackers_decision_bindings: [
+            { semantic_owner: 0, authorized_actor: 0 },
+            { semantic_owner: 1, authorized_actor: 1 },
+          ],
+        },
+      },
+      waitingFor: teamWindow,
+    });
+
+    render(<ActionButton />);
+
+    // The engine's valid set covers the whole attacking team (CR 805.10a),
+    // so the button follows this viewer's owner-scoped list instead of
+    // selecting the ally's creature with ours.
+    fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+    expect(useUiStore.getState().selectedAttackers).toEqual([100]);
+  });
+
+  // The prompt parks on the first head, but the second head answers for
+  // itself: both the bulk button and single clicks must offer the teammate
+  // their own creatures, not the prompt holder's.
+  it("Attack with All offers the teammate their own creatures before either submits", () => {
+    const target = { type: "Player", data: 2 } as const;
+    const teamWindow: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 0,
+        valid_attacker_ids: [100, 101],
+        declarer_valid_attacker_ids: [100],
+        valid_attacker_ids_by_owner: { "0": [100], "1": [101] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "100": [target], "101": [target] },
+      },
+    };
+    useGameStore.setState({
+      gameMode: "online",
+      gameState: {
+        ...createGameState(teamWindow),
+        phase: "DeclareAttackers",
+        active_player: 0,
+        objects: buildObjectMap(
+          buildGameObject({ id: 100, controller: 0 }),
+          buildGameObject({ id: 101, controller: 1 }),
+        ),
+        derived: {
+          declare_attackers_decision_bindings: [
+            { semantic_owner: 0, authorized_actor: 0 },
+            { semantic_owner: 1, authorized_actor: 1 },
+          ],
+        },
+      },
+      waitingFor: teamWindow,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 1, actionPending: false });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+
+    render(<ActionButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+    const confirm = screen.getByRole("button", { name: "Confirm Attackers (1)" });
+    fireEvent.click(confirm);
+    expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
+      type: "DeclareAttackers",
+      data: { attacks: [[101, target]] },
+    });
   });
 
   it("shows resolve when turn decision controller differs from priority player (issue #1218)", () => {
@@ -545,7 +668,7 @@ describe("ActionButton", () => {
     expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
   });
 
-  // CR 723.5: the viewer (seat 1) controls seat 0's turn, and its own run waits
+  // CR 724.5: the viewer (seat 1) controls seat 0's turn, and its own run waits
   // at seat 0's window, which the viewer answers for seat 0.
   it("renders the run-pause Resolve at a controlled seat's window inside the controller's own run", () => {
     const state = ownStackRunState(0, { type: "Resolve" }, "FullControl");
@@ -633,10 +756,223 @@ describe("ActionButton", () => {
     });
   });
 
+  // CR 805.10b + CR 724.5: "Attack with All" selects the engine's
+  // declarer-scoped list unchanged — never a local controller filter. On a
+  // controlled turn the viewer (seat 0) controls none of the declarable
+  // creatures, so the old filter selected nothing; the declarer (seat 1)
+  // owns creature 101 and that is what gets selected and dispatched.
+  it("Attack with All selects each controlled head's creatures across a Mindslaver handoff", () => {
+    const target = { type: "Player", data: 0 } as const;
+    const firstWf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 1,
+        valid_attacker_ids: [101, 102],
+        declarer_valid_attacker_ids: [101],
+        valid_attacker_ids_by_owner: { "1": [101], "2": [102] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "101": [target], "102": [target] },
+      },
+    };
+    const objects = buildObjectMap(
+      buildGameObject({ id: 100, controller: 0 }),
+      buildGameObject({ id: 101, controller: 1 }),
+      buildGameObject({ id: 102, controller: 2 }),
+    );
+    useGameStore.setState({
+      gameState: {
+        ...createGameState(firstWf),
+        phase: "DeclareAttackers",
+        active_player: 1,
+        turn_decision_controller: 0,
+        auto_pass: {},
+        objects,
+        derived: {
+          declare_attackers_decision_bindings: [
+            { semantic_owner: 1, authorized_actor: 0 },
+            { semantic_owner: 2, authorized_actor: 0 },
+          ],
+        },
+      },
+      waitingFor: firstWf,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+
+    const { rerender } = render(<ActionButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+    expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
+      type: "DeclareAttackers",
+      data: { attacks: [[101, target]] },
+    });
+
+    vi.mocked(dispatchAction).mockClear();
+    const secondWf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 2,
+        valid_attacker_ids: [102],
+        declarer_valid_attacker_ids: [102],
+        valid_attacker_ids_by_owner: { "1": [], "2": [102] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "102": [target] },
+      },
+    };
+    act(() => {
+      useGameStore.setState({
+        gameState: {
+          ...createGameState(secondWf),
+          phase: "DeclareAttackers",
+          active_player: 1,
+          turn_decision_controller: 0,
+          auto_pass: {},
+          objects,
+          derived: {
+            declare_attackers_decision_bindings: [{ semantic_owner: 2, authorized_actor: 0 }],
+          },
+        },
+        waitingFor: secondWf,
+        legalActions: [],
+      });
+      useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+    });
+    rerender(<ActionButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+    expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
+      type: "DeclareAttackers",
+      data: { attacks: [[102, target]] },
+    });
+  });
+
+  // CR 805.8 + CR 724.5: arming "Attack with None" on the first controlled head
+  // must not carry over when the second head's same-mode prompt arrives within
+  // the 1.2s confirmation window — only two fresh presses submit the second
+  // head's empty share.
+  it("disarms Attack with None across a same-controller Mindslaver handoff", () => {
+    const target = { type: "Player", data: 0 } as const;
+    const firstWf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 1,
+        valid_attacker_ids: [101, 102],
+        declarer_valid_attacker_ids: [101],
+        valid_attacker_ids_by_owner: { "1": [101], "2": [102] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "101": [target], "102": [target] },
+      },
+    };
+    const objects = buildObjectMap(
+      buildGameObject({ id: 100, controller: 0 }),
+      buildGameObject({ id: 101, controller: 1 }),
+      buildGameObject({ id: 102, controller: 2 }),
+    );
+    useGameStore.setState({
+      gameState: {
+        ...createGameState(firstWf),
+        phase: "DeclareAttackers",
+        active_player: 1,
+        turn_decision_controller: 0,
+        auto_pass: {},
+        objects,
+        derived: {
+          declare_attackers_decision_bindings: [
+            { semantic_owner: 1, authorized_actor: 0 },
+            { semantic_owner: 2, authorized_actor: 0 },
+          ],
+        },
+      },
+      waitingFor: firstWf,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+
+    const { rerender } = render(<ActionButton />);
+    // Arm empty attack on head 1 (within the 1.2s window).
+    fireEvent.click(screen.getByRole("button", { name: "Attack with None" }));
+    expect(screen.getByRole("button", { name: "Tap Again: Attack with None" })).toBeInTheDocument();
+    expect(vi.mocked(dispatchAction)).not.toHaveBeenCalled();
+
+    // Head 2's prompt arrives immediately within the confirmation window.
+    const secondWf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 2,
+        valid_attacker_ids: [102],
+        declarer_valid_attacker_ids: [102],
+        valid_attacker_ids_by_owner: { "1": [], "2": [102] },
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "102": [target] },
+      },
+    };
+    act(() => {
+      useGameStore.setState({
+        gameState: {
+          ...createGameState(secondWf),
+          phase: "DeclareAttackers",
+          active_player: 1,
+          turn_decision_controller: 0,
+          auto_pass: {},
+          objects,
+          derived: {
+            declare_attackers_decision_bindings: [{ semantic_owner: 2, authorized_actor: 0 }],
+          },
+        },
+        waitingFor: secondWf,
+        legalActions: [],
+      });
+    });
+    rerender(<ActionButton />);
+
+    // Head 2 must start unarmed; one fresh press only arms, two submit.
+    const headTwoNone = screen.getByRole("button", { name: "Attack with None" });
+    fireEvent.click(headTwoNone);
+    expect(vi.mocked(dispatchAction)).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Tap Again: Attack with None" }));
+    expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
+      type: "DeclareAttackers",
+      data: { attacks: [] },
+    });
+  });
+
+  // A failed multi-share completion re-parks with the merged failure reason
+  // attached; the attackers panel surfaces it verbatim so the team knows
+  // what to rebuild differently.
+  it("shows the reopen reason on a re-parked declaration", () => {
+    const reason = "Declaration obeys 0 attack requirement(s) but 1 are obtainable";
+    const wf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 0,
+        valid_attacker_ids: [100],
+        declarer_valid_attacker_ids: [100],
+        reopened_reason: reason,
+        valid_attack_targets: [{ type: "Player", data: 1 }],
+      },
+    };
+    useGameStore.setState({
+      gameState: {
+        ...createGameState(wf),
+        phase: "DeclareAttackers",
+        objects: buildObjectMap(buildGameObject({ id: 100, controller: 0 })),
+      },
+      waitingFor: wf,
+      legalActions: [],
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+
+    render(<ActionButton />);
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+  });
+
   it("keeps Confirm Attackers away from the spot Attack with All was in, so a double click cannot submit", () => {
     const wf = attackerPrompt();
     useGameStore.setState({
-      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {}, objects: buildObjectMap(buildGameObject({ id: 100, controller: 0 })) },
       waitingFor: wf,
       legalActions: [],
     });
@@ -663,7 +999,7 @@ describe("ActionButton", () => {
   it("puts the primary control first in tab order, then every secondary one, whatever the layout draws", () => {
     const wf = attackerPrompt();
     useGameStore.setState({
-      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {}, objects: buildObjectMap(buildGameObject({ id: 100, controller: 0 })) },
       waitingFor: wf,
       legalActions: [],
     });
@@ -813,6 +1149,329 @@ describe("ActionButton", () => {
     });
   });
 
+  describe("the attack window keeps its targets when it closes", () => {
+    const player = (data: number) => ({ type: "Player", data }) as const;
+    const prompt = (over: Partial<Extract<WaitingFor, { type: "DeclareAttackers" }>["data"]> = {}): WaitingFor => ({
+      type: "DeclareAttackers",
+      data: { player: 0, valid_attacker_ids: [100, 101, 102], valid_attack_targets: [player(1), player(2)], ...over },
+    });
+    const setPrompt = (wf: WaitingFor, over: Partial<ReturnType<typeof useGameStore.getState>> = {}) =>
+      act(() => useGameStore.setState({
+        gameState: {
+          ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {},
+          players: buildPlayers([0, 1, 2]), seat_order: [0, 1, 2],
+          objects: buildObjectMap(
+            gameObjectFactory.creature().withId(100).named("Serra Angel").build(),
+            gameObjectFactory.creature().withId(101).named("Grizzly Bears").build(),
+            gameObjectFactory.creature().withId(102).named("Hill Giant").build(),
+          ),
+        },
+        waitingFor: wf,
+        legalActions: [],
+        ...over,
+      }));
+    const click = (name: string | RegExp, nth = 0) => fireEvent.click(screen.getAllByRole("button", { name })[nth]);
+    const open = () => click(/^Confirm Attackers/);
+    /** Whether the named button can be pressed; undefined while it is not shown. */
+    const enabled = (name: string) => {
+      const button = screen.queryByRole<HTMLButtonElement>("button", { name });
+      return button === null ? undefined : !button.disabled;
+    };
+    const isOpen = () => screen.queryByRole("dialog", { name: "Choose Attack Target" }) !== null;
+
+    /** Attackers 100 and 101 sent to opponents 1 and 2, then Cancel. */
+    const chooseAndCancel = () => {
+      vi.mocked(dispatchAction).mockClear();
+      setPrompt(prompt());
+      render(<ActionButton />);
+      act(() => useUiStore.getState().selectAllAttackers([100, 101]));
+      open();
+      click("Distribute");
+      click("Even Split All");
+      click("Cancel");
+      expect(isOpen()).toBe(false);
+    };
+
+    it("opens again with them, and with a new attacker still to place", () => {
+      chooseAndCancel();
+      expect(useUiStore.getState().attackTargetAssignments.size).toBe(0);
+      act(() => useUiStore.getState().toggleAttacker(102));
+      open();
+      expect(enabled("Assign 1 more")).toBe(false);
+      click(/^Assign one to/, screen.getAllByRole("button", { name: /^Assign one to/ })
+        .findIndex((button) => !(button as HTMLButtonElement).disabled));
+      click("Declare 3 Attackers");
+      const [action] = vi.mocked(dispatchAction).mock.calls[0];
+      expect(action).toMatchObject({ type: "DeclareAttackers" });
+      const attacks = new Map((action as { data: { attacks: [number, unknown][] } }).data.attacks);
+      expect(attacks.get(100)).toEqual(player(1));
+      expect(attacks.get(101)).toEqual(player(2));
+      expect(attacks.has(102)).toBe(true);
+    });
+
+    it("keeps them when an attack is sent and the prompt stays up", () => {
+      chooseAndCancel();
+      open();
+      expect(enabled("Declare 2 Attackers")).toBe(true);
+      click("Declare 2 Attackers");
+      expect(isOpen()).toBe(false);
+      vi.mocked(dispatchAction).mockClear();
+      open();
+      click("Declare 2 Attackers");
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({
+        type: "DeclareAttackers", data: { attacks: [[100, player(1)], [101, player(2)]] },
+      });
+    });
+
+    it("keeps them across an equal copy of the same prompt", () => {
+      chooseAndCancel();
+      setPrompt(prompt());
+      open();
+      expect(enabled("Declare 2 Attackers")).toBe(true);
+    });
+
+    it("comes back on the tab it was closed on", () => {
+      chooseAndCancel();
+      open();
+      click("Attack All");
+      click("Cancel");
+      open();
+      expect(screen.queryByRole("button", { name: "Declare 2 Attackers" })).toBeNull();
+      click("Distribute");
+      expect(enabled("Declare 2 Attackers")).toBe(true);
+    });
+
+    it("opens as new after Reset, after Clear Attackers and for a creature that left the attack", () => {
+      chooseAndCancel();
+      act(() => { useUiStore.getState().toggleAttacker(101); useUiStore.getState().toggleAttacker(101); });
+      open();
+      expect(enabled("Assign 1 more")).toBe(false);
+      click("Reset");
+      click("Cancel");
+      open();
+      // Reset clears the targets, not the tab.
+      expect(enabled("Assign 2 more")).toBe(false);
+      click("Even Split All");
+      click("Cancel");
+      click("Clear Attackers");
+      act(() => useUiStore.getState().selectAllAttackers([100, 101]));
+      open();
+      expect(screen.queryByRole("button", { name: "Declare 2 Attackers" })).toBeNull();
+      click("Distribute");
+      expect(enabled("Assign 2 more")).toBe(false);
+    });
+
+    it("drops the target of a creature taken out while the window is moved aside", () => {
+      chooseAndCancel();
+      open();
+      click("Move dialog out of the way");
+      act(() => useUiStore.getState().toggleAttacker(101));
+      act(() => useUiStore.getState().toggleAttacker(101));
+      expect(useUiStore.getState().attackTargetAssignments.get(100)).toEqual(player(1));
+      expect(useUiStore.getState().attackTargetAssignments.get(101) ?? null).toBeNull();
+    });
+
+    it("stays open, and still keeps its targets, when only the decision's identity is renewed", () => {
+      chooseAndCancel();
+      open();
+      const { rewindCount } = useGameStore.getState();
+      try {
+        setPrompt(prompt(), { rewindCount: rewindCount + 1 });
+        expect(isOpen()).toBe(true);
+        click("Cancel");
+        open();
+        expect(enabled("Declare 2 Attackers")).toBe(true);
+      } finally {
+        act(() => useGameStore.setState({ rewindCount }));
+      }
+    });
+
+    it("goes with Clear Attackers when it was moved aside, and opens as new after it", () => {
+      chooseAndCancel();
+      open();
+      click("Move dialog out of the way");
+      click("Clear Attackers");
+      expect(isOpen()).toBe(false);
+      act(() => useUiStore.getState().selectAllAttackers([100, 101]));
+      open();
+      expect(screen.queryByRole("button", { name: /^Assign \d+ more$/ })).toBeNull();
+    });
+
+    it("drops only the target that is gone when an opponent leaves while it is open", () => {
+      chooseAndCancel();
+      open();
+      setPrompt(prompt({ valid_attack_targets: [player(1), player(3)] }));
+      expect(isOpen()).toBe(true);
+      expect(enabled("Declare 2 Attackers")).toBeUndefined();
+      expect(enabled("Assign 1 more")).toBe(false);
+      expect(useUiStore.getState().attackTargetAssignments.get(100)).toEqual(player(1));
+      expect(dispatchAction).not.toHaveBeenCalled();
+    });
+
+    it("takes out a chosen creature the engine no longer lists, and keeps the others with their targets", () => {
+      chooseAndCancel();
+      open();
+      setPrompt(prompt({ valid_attacker_ids: [100, 102] }));
+      expect(useUiStore.getState().selectedAttackers).toEqual([100]);
+      expect(isOpen()).toBe(true);
+      click("Declare 1 Attacker");
+      expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "DeclareAttackers", data: { attacks: [[100, player(1)]] } });
+    });
+
+    it("drops an attacked planeswalker or battle that is gone, and keeps the other targets", () => {
+      const walker = { type: "Planeswalker", data: 200 } as const, battle = { type: "Battle", data: 201 } as const;
+      chooseAndCancel();
+      setPrompt(prompt({ valid_attack_targets: [walker, battle, player(1)] }));
+      act(() => useUiStore.getState().selectAllAttackers([100, 101, 102]));
+      open();
+      click("Distribute");
+      click("Even Split All");
+      const targets = () => [100, 101, 102].map((id) => useUiStore.getState().attackTargetAssignments.get(id) ?? null);
+      const chosen = targets();
+      expect(chosen).toEqual(expect.arrayContaining([walker, battle, player(1)]));
+      setPrompt(prompt({ valid_attack_targets: [battle, player(1)] }));
+      expect(targets()).toEqual(chosen.map((target) => (target?.type === "Planeswalker" ? null : target)));
+      setPrompt(prompt({ valid_attack_targets: [player(1)] }));
+      expect(targets()).toEqual(chosen.map((target) => (target?.type === "Player" ? target : null)));
+      expect(isOpen()).toBe(true);
+      expect(enabled("Assign 2 more")).toBe(false);
+    });
+
+    it("handles one departure that takes both a chosen creature and another one's target", () => {
+      chooseAndCancel();
+      open();
+      // Opponent 1 owned creature 101 and was the target of creature 100.
+      setPrompt(prompt({ valid_attacker_ids: [100, 102], valid_attack_targets: [player(2), player(3)] }));
+      expect(useUiStore.getState().selectedAttackers).toEqual([100]);
+      expect(enabled("Assign 1 more")).toBe(false);
+      expect(isOpen()).toBe(true);
+    });
+
+    it("takes it out while the window is closed too, and closes when no chosen creature is left", () => {
+      chooseAndCancel();
+      setPrompt(prompt({ valid_attacker_ids: [100, 102] }));
+      expect(screen.getByRole("button", { name: "Confirm Attackers (1)" })).toBeInTheDocument();
+      open();
+      expect(isOpen()).toBe(true);
+      setPrompt(prompt({ valid_attacker_ids: [102] }));
+      expect(useUiStore.getState().selectedAttackers).toEqual([]);
+      expect(isOpen()).toBe(false);
+      expect(dispatchAction).not.toHaveBeenCalled();
+    });
+
+    it("stays open with every target when another creature becomes able to attack", () => {
+      chooseAndCancel();
+      open();
+      setPrompt(prompt({ valid_attacker_ids: [100, 101, 102, 103] }));
+      expect(isOpen()).toBe(true);
+      expect(enabled("Declare 2 Attackers")).toBe(true);
+    });
+
+    it("stays open with every target while the viewer's interaction comes and goes", () => {
+      chooseAndCancel();
+      open();
+      const viewer = { canSubmit: true, authorizedSubmitters: [0], interactionIds: ["s.0.1"], opportunities: [] } as never;
+      for (const viewerInteraction of [viewer, null, viewer]) {
+        setPrompt(prompt(), { viewerInteraction });
+        expect(isOpen()).toBe(true);
+        expect(enabled("Declare 2 Attackers")).toBe(true);
+      }
+    });
+
+    it("keeps the other target across Cancel after one attacker's own target is gone", () => {
+      const both = [player(1), player(2)];
+      chooseAndCancel();
+      setPrompt(prompt({ valid_attack_targets_by_attacker: { 100: both, 101: both, 102: both } }));
+      open();
+      click("Distribute");
+      click("Even Split All");
+      setPrompt(prompt({ valid_attack_targets_by_attacker: { 100: both, 101: [player(1)], 102: both } }));
+      expect(enabled("Assign 1 more")).toBe(false);
+      click("Cancel");
+      open();
+      expect(enabled("Assign 1 more")).toBe(false);
+      const kept = useUiStore.getState().attackTargetAssignments;
+      expect(kept.get(100)).toEqual(player(1));
+      expect(kept.get(101) ?? null).toBeNull();
+    });
+
+    it("stays open with every target when a teammate takes over the same declaration", () => {
+      chooseAndCancel();
+      // The team's attack, declared by a teammate's seat; this player may submit it too.
+      const team = (seat: number, owners: number[]) => {
+        const wf = prompt({ player: seat });
+        act(() => useGameStore.setState(({ gameState }) => ({
+          waitingFor: wf,
+          gameState: {
+            ...gameState!, waiting_for: wf, active_player: seat,
+            derived: {
+              ...gameState!.derived, unique_authorized_submitter: null,
+              declare_attackers_decision_bindings: owners.map((owner) => ({ semantic_owner: owner, authorized_actor: owner })),
+            },
+          } as never,
+        })));
+      };
+      team(3, [3, 4, 0]);
+      act(() => useUiStore.getState().selectAllAttackers([100, 101]));
+      open();
+      click("Distribute");
+      click("Even Split All");
+      team(4, [4, 0]);
+      expect(isOpen()).toBe(true);
+      expect(enabled("Declare 2 Attackers")).toBe(true);
+    });
+
+    it("closes when the next declaration is another turn's", () => {
+      chooseAndCancel();
+      open();
+      act(() => useGameStore.setState(({ gameState }) => ({ gameState: { ...gameState!, turn_number: gameState!.turn_number + 1 } })));
+      expect(isOpen()).toBe(false);
+    });
+
+    it.each([
+      { change: "a seat this player can't act for declares", wf: prompt({ player: 1 }), over: {} },
+      { change: "another game starts", wf: prompt(), over: { gameSessionGeneration: 99 } },
+    ])("closes when $change", ({ wf, over }) => {
+      chooseAndCancel();
+      open();
+      const { gameSessionGeneration } = useGameStore.getState();
+      try {
+        setPrompt(wf, over);
+        expect(isOpen()).toBe(false);
+      } finally {
+        act(() => useGameStore.setState({ gameSessionGeneration }));
+      }
+    });
+
+    it("closes when the attack is no longer up", () => {
+      chooseAndCancel();
+      open();
+      setPrompt(priorityPrompt());
+      expect(isOpen()).toBe(false);
+      setPrompt(prompt());
+      expect(isOpen()).toBe(false);
+      expect(dispatchAction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { change: "an undo", over: { rewindCount: 1 }, wf: prompt() },
+      { change: "another game", over: { gameSessionGeneration: 99 }, wf: prompt() },
+      { change: "a target that is gone", over: {}, wf: prompt({ valid_attack_targets: [player(1), player(3)] }) },
+    ])("forgets them after $change", ({ over, wf }) => {
+      chooseAndCancel();
+      const { rewindCount, gameSessionGeneration } = useGameStore.getState();
+      try {
+        setPrompt(wf, over);
+        open();
+        expect(screen.queryByRole("button", { name: "Declare 2 Attackers" })).toBeNull();
+        click("Distribute");
+        expect(enabled("Assign 2 more")).toBe(false);
+      } finally {
+        act(() => useGameStore.setState({ rewindCount, gameSessionGeneration }));
+      }
+    });
+  });
+
   it("keeps a selected attacker with empty engine support unsubmitted", () => {
     const target = { type: "Player", data: 1 } as const;
     const wf: WaitingFor = {
@@ -926,6 +1585,28 @@ describe("ActionButton", () => {
     expect(useUiStore.getState().pendingBlocker).toBe(100);
     expect(screen.getByText("Select the attacker this blocker should defend against")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
+  });
+
+  it("places the block prompt again while the rail is dragged, before the drop", async () => {
+    let railTop = 0;
+    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        return this.matches("[data-block-prompt]") ? new DOMRect(10, 0, 200, 40) : new DOMRect(10, railTop, 200, 100);
+      });
+    try {
+      render(<div data-flex-zone="actionRail"><ActionButton /></div>);
+      act(() => useUiStore.getState().combatClickHandler?.(100));
+      const prompt = document.querySelector<HTMLElement>("[data-block-prompt]")!;
+      Object.defineProperties(prompt, { offsetParent: { value: prompt.parentElement }, offsetWidth: { value: 200 } });
+      // The frame after the render places it; from there on only the drag can.
+      await waitFor(() => expect(prompt.style.top).toBe("100%"));
+
+      railTop = 600;
+      prompt.closest<HTMLElement>("[data-flex-zone]")!.style.transform = "translateY(600px)";
+      await waitFor(() => expect(prompt.style.top).toBe(""));
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it("drops the old draft and refuses its Confirm the moment an equal restored decision arrives, before any takeback notice", () => {

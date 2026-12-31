@@ -100,8 +100,8 @@ fn search_equipment_ability() -> AbilityDefinition {
     AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::SearchLibrary {
+            zone_selection: Default::default(),
             source_zones: vec![Zone::Library],
-            zone_choice: Default::default(),
             filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Subtype(
                 "Equipment".to_string(),
             ))),

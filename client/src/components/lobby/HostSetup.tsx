@@ -429,7 +429,7 @@ export function HostSetup({
     seedPlayers ?? Math.min(Math.max(remembered?.playerCount ?? initialMinPlayers, initialMinPlayers), seatCeiling),
   );
   const [matchType, setMatchType] = useState<MatchType>(remembered?.matchType ?? "Bo1");
-  // CR 732.2a: combo (infinite-loop) detector opt-in, chosen at match creation and
+  // CR 733.2a: combo (infinite-loop) detector opt-in, chosen at match creation and
   // immutable during play. Available at every player count (Commander infinites).
   const [loopDetection, setLoopDetection] = useState<LoopDetectionMode>(
     remembered?.loopDetection ?? { type: "Off" },
@@ -1255,7 +1255,7 @@ export function HostSetup({
               </div>
             </Field>
 
-            {/* CR 732.2a: combo (infinite-loop) detector opt-in, immutable once the
+            {/* CR 733.2a: combo (infinite-loop) detector opt-in, immutable once the
                 match starts. Offered at every player count (Commander infinites). */}
             <Field label={t("common:comboDetector.label")}>
               <div className={segWrap} title={t("common:comboDetector.title")}>
@@ -1268,10 +1268,19 @@ export function HostSetup({
                 </button>
                 <button
                   type="button"
+                  title={t("common:comboDetector.interactiveTitle")}
                   onClick={() => setLoopDetection({ type: "Interactive" })}
                   className={seg(loopDetection.type === "Interactive")}
                 >
                   {t("common:comboDetector.interactive")}
+                </button>
+                <button
+                  type="button"
+                  title={t("common:comboDetector.tournamentTitle")}
+                  onClick={() => setLoopDetection({ type: "Tournament" })}
+                  className={seg(loopDetection.type === "Tournament")}
+                >
+                  {t("common:comboDetector.tournament")}
                 </button>
               </div>
             </Field>

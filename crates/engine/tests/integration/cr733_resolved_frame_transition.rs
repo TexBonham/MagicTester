@@ -192,7 +192,6 @@ fn optional_effect_frame_cannot_survive_into_search_choice_parent_insertion() {
         ordering_hint: Default::default(),
         split: None,
         other_zones: Vec::new(),
-        unopened_library: None,
     };
     let before = state.resolution_stack.clone();
 

@@ -122,7 +122,7 @@ describe("cardFlightSpecFor", () => {
 
   it("a cancelled Lightning Bolt returns from the stack to its owner's hand", () => {
     // Lightning Bolt — “Lightning Bolt deals 3 damage to any target.”
-    // CR 733.1: the undone cast returns the card to its origin zone.
+    // CR 734.1: the undone cast returns the card to its origin zone.
     const bolt = gameObjectFactory.withId(X).named("Lightning Bolt").instant();
     const pre = buildGameState({
       objects: buildObjectMap(visible(bolt.inHand().build())),
@@ -225,7 +225,7 @@ describe("cardFlightSpecFor", () => {
     // Glacial Stalker — {5}{U} Creature — Elemental 4/5; “Morph {4}{U} (You may cast
     // this card face down as a 2/2 creature for {3}. Turn it face up any time for its
     // morph cost.)” Cast face down and cancelled at mana payment (CR 708.4 +
-    // CR 733.1): the card returns to its owner's hand face up, but the flight never
+    // CR 734.1): the card returns to its owner's hand face up, but the flight never
     // shows that face.
     const coral = { seat: 0, sleeve: { type: "Pattern", pattern: "Slash", color: "#763137" } } as const;
     const slate = { seat: 1, sleeve: { type: "Pattern", pattern: "Panel", color: "#171e2a" } } as const;
@@ -283,8 +283,29 @@ describe("cardFlightSpecFor", () => {
     expect(JSON.stringify(forOpponent)).not.toContain("Glacial Stalker");
   });
 
+  it.each([["Library", true], ["Library", false], ["Graveyard", true]] as const)(
+    "a card put onto the battlefield face down from the %s keeps its back on the way (seen before: %s)",
+    (from, seen) => {
+      // CR 708.5: its controller may look at it, so their own state carries its name.
+      const trickster = gameObjectFactory.withId(X).named("Coral Trickster").creature(2, 1);
+      const before = trickster.params({ zone: from }).build();
+      const pre = stateWith(seen ? visible(before) : hidden(before));
+      const landed = trickster.onBattlefield();
+      const manifested = cardFlightSpecFor(
+        zoneChanged(from, "Battlefield"),
+        context(pre, stateWith(visible(landed.params({ face_down: true }).build()))),
+      );
+      expect(manifested).toMatchObject({
+        route: { from, to: "Battlefield", ownerId: 0 }, startFace: null, endFace: null, endColors: null,
+      });
+      expect(JSON.stringify(manifested)).not.toContain("Coral Trickster");
+      expect(cardFlightSpecFor(zoneChanged(from, "Battlefield"), context(pre, stateWith(visible(landed.build()))))?.endFace)
+        .toMatchObject({ cardName: "Coral Trickster" });
+    },
+  );
+
   it("a cancelled cast with no owner in the post state has no flight", () => {
-    // CR 733.1: the return is routed by the card's owner; the event's player is
+    // CR 734.1: the return is routed by the card's owner; the event's player is
     // the caster and is not a substitute when the post state has no owner.
     const bolt = gameObjectFactory.withId(X).named("Lightning Bolt").instant();
     const pre = buildGameState({
@@ -307,7 +328,7 @@ describe("cardFlightSpecFor", () => {
     // creature deals combat damage to a player, look at that player's hand. You
     // may cast a spell from among those cards without paying its mana cost.”)
     // lets seat 0 cast seat 1's Lightning Bolt; backing out of the cast returns
-    // it to its owner's hand (CR 733.1), not the caster's.
+    // it to its owner's hand (CR 734.1), not the caster's.
     const coral = { seat: 0, sleeve: { type: "Pattern", pattern: "Slash", color: "#763137" } } as const;
     const slate = { seat: 1, sleeve: { type: "Pattern", pattern: "Panel", color: "#171e2a" } } as const;
     const players = buildPlayers([{ id: 0, sleeve: coral.sleeve }, { id: 1, sleeve: slate.sleeve }]);
@@ -348,7 +369,7 @@ describe("cardFlightSpecFor", () => {
     // of the card with the chosen name. You may cast the copy. (You still pay its
     // costs.)”
     // Disenchant — {1}{W} Instant; “Destroy target artifact or enchantment.”
-    // CR 707.13 + CR 400.11 + CR 733.1: Garth creates the Disenchant copy outside
+    // CR 707.13 + CR 400.11 + CR 734.1: Garth creates the Disenchant copy outside
     // the game and stages it in exile; the cast is from no zone, so cancelling it
     // mid-payment reports no zone to return to
     // (crates/engine/tests/integration/cost_mod_cast_origin_not_hand.rs,
@@ -808,10 +829,65 @@ describe("cardVfxSpecFor damage", () => {
     });
   });
 
+  // CR 708.5: a player may look at a face-down permanent they control, so their
+  // own state carries its real name. The board still shows its back.
+  describe("on a face-down permanent", () => {
+    const Z = 8;
+    const trickster = gameObjectFactory.named("Coral Trickster").creature(2, 1);
+    const stateOf = (...objects: GameObject[]) => ({
+      ...pre, objects: buildObjectMap(shock.build(), ...objects.map(visible)),
+    });
+    const faceOf = (objectId: number, state: GameState, post = state) => {
+      const spec = cardVfxSpecFor(damage({ Object: objectId }), context(state, post));
+      if (spec?.kind !== "damage" || spec.target.kind !== "permanent") throw new Error("no strike on a permanent");
+      return spec.target.face;
+    };
+    const up = trickster.withId(X).onBattlefield().build();
+    // CR 708.2a: by default a face-down permanent is a 2/2.
+    const down = { ...up, face_down: true, power: 2, toughness: 2 };
+
+    it("strikes with no face, while a face-up card beside it keeps its art", () => {
+      const state = stateOf(down, trickster.withId(Z).onBattlefield().build());
+      expect(faceOf(X, state)).toBeNull();
+      expect(faceOf(Z, state)).toMatchObject({ cardName: "Coral Trickster" });
+    });
+
+    it("strikes with no face for a viewer who has stolen it", () => {
+      expect(faceOf(X, stateOf({ ...down, owner: 1, controller: 0 }))).toBeNull();
+    });
+
+    it("follows the board when the same update turns it over", () => {
+      expect(faceOf(X, stateOf(down), stateOf(up))).toBeNull();
+      expect(faceOf(X, stateOf(up), stateOf(down))).toMatchObject({ cardName: "Coral Trickster" });
+    });
+  });
+
   it("V10-11: combat damage, a missing target or pace 0 has no strike", () => {
     expect(cardVfxSpecFor(damage({ Player: 1 }, true), context(pre, pre))).toBeNull();
     expect(cardVfxSpecFor(damage({ Object: 99 }), context(pre, pre))).toBeNull();
     expect(cardVfxSpecFor(damage({ Player: 1 }), context(pre, pre, 0))).toBeNull();
+  });
+
+  it("a hit of 0 with prevented damage offers a caught strike of the prevented amount", () => {
+    const hit: AnimationEvent = {
+      type: "DamageDealt",
+      data: { source_id: SPELL, target: { Player: 1 }, amount: 0, is_combat: false },
+    };
+
+    expect(cardVfxSpecFor(hit, { ...context(pre, pre), prevented: [2] })).toEqual({
+      kind: "damage",
+      snapshotSeq: 1,
+      cause: "fire",
+      origin: { zone: "Stack", objectId: SPELL, ownerId: 0 },
+      target: { kind: "player", playerId: 1 },
+      amount: 2,
+      caught: true,
+      pace: 1,
+      owningStepMs: 500,
+    });
+    expect(cardVfxSpecFor(hit, { ...context(pre, pre), prevented: [1, 2] })).toMatchObject({ amount: 2, caught: true });
+    expect(cardVfxSpecFor(hit, { ...context(pre, pre), prevented: [] })).toMatchObject({ amount: 0 });
+    expect(cardVfxSpecFor(hit, { ...context(pre, pre), prevented: [] })).not.toHaveProperty("caught");
   });
 });
 

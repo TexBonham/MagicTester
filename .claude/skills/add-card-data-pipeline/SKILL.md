@@ -24,7 +24,7 @@ The card data pipeline converts raw MTGJSON card data into the typed `card-data.
 MTGJSON (AtomicCards.json, ~30k cards)
     ↓ download: scripts/gen-card-data.sh
 data/mtgjson/AtomicCards.json
-    ↓ parse: crates/engine/src/database/mtgjson.rs
+    ↓ parse: crates/phase-parser/src/mtgjson.rs
 HashMap<String, Vec<AtomicCard>>
     +  data/mtgjson/cards.csv (one row per printed face; the names of alternate-art
     │  printings, read by oracle_gen.rs into each entry's `alternate_names`)
@@ -73,7 +73,7 @@ cargo run --bin coverage-report -- data --ci      # CI mode (exits 1 on gaps)
 
 ### Data Source — MTGJSON
 
-**`crates/engine/src/database/mtgjson.rs`** — Deserialization types for MTGJSON format.
+**`crates/phase-parser/src/mtgjson.rs`** — Deserialization types for MTGJSON format.
 
 ```rust
 pub struct AtomicCardsFile {

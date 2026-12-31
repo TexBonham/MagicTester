@@ -195,8 +195,8 @@ fn search_library_substitute() -> ReplacementDefinition {
     individual_draw_replacement().execute(AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::SearchLibrary {
+            zone_selection: Default::default(),
             source_zones: vec![Zone::Library],
-            zone_choice: Default::default(),
             filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Land)),
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,

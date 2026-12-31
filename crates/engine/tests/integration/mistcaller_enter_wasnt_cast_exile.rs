@@ -30,8 +30,8 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::{create_debug_cards, debug_card_entry_source, DebugCardCreateRequest};
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
 use engine::types::ability::{
-    AbilityCost, AbilityKind, ContinuousModification, Duration, Effect, FilterProp, TargetFilter,
-    TargetRef,
+    AbilityCost, AbilityKind, ContinuousModification, Duration, Effect, FilterProp,
+    ReplacementRecipient, TargetFilter, TargetRef,
 };
 use engine::types::ability_visit::visit_ability_def;
 use engine::types::actions::{DebugCardCreationKind, GameAction};
@@ -299,7 +299,7 @@ fn mistcaller_parses_to_floating_enter_exile_install() {
     assert_eq!(ability.duration, Some(Duration::UntilEndOfTurn));
     let Effect::AddTargetReplacement {
         replacement,
-        target: TargetFilter::None,
+        target: ReplacementRecipient::Filter(TargetFilter::None),
     } = ability.effect.as_ref()
     else {
         panic!(
@@ -355,7 +355,7 @@ fn hallowed_moonlight_parses_to_floating_enter_exile_install_and_draw() {
     assert_eq!(ability.duration, Some(Duration::UntilEndOfTurn));
     let Effect::AddTargetReplacement {
         replacement,
-        target: TargetFilter::None,
+        target: ReplacementRecipient::Filter(TargetFilter::None),
     } = ability.effect.as_ref()
     else {
         panic!(
@@ -1253,7 +1253,7 @@ fn hallowed_moonlight_redirects_a_debug_created_creature_token() {
     );
 }
 
-/// F1 (CR 733 journal + save/reopen). The redirected creation journals its birth in the
+/// F1 (CR 734 journal + save/reopen). The redirected creation journals its birth in the
 /// zone it was created in, replays against the captured predecessor to the same
 /// zone-change record the live creation made, and a saved-and-reopened game continues:
 /// the next token creation works and is observed.

@@ -1,3 +1,4 @@
+import { endsDamage, shareShieldTime, withPreventedHits } from "./preventedHits.ts";
 import type { GameEvent, GameState, ReportedLife } from "../adapter/types";
 import type { AnimationEvent, AnimationStep, CardAnimationStyle, PacingCategory, StepEffect } from "./types";
 import {
@@ -7,7 +8,7 @@ import {
 import { CLASSIC_DRAW_FLIGHT_MS } from "./cardFlightTiming.ts";
 import { BOARD_STACK_SLIDE_MS, isBoardFlightEvent, stackSlideCue } from "./boardMotion.ts";
 import { pendingCastObjectId } from "../viewmodel/pendingCast.ts";
-import { classifyQuietRemovals, pairBattlefieldDepartures, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS } from "./quietRemoval.ts";
+import { classifyQuietRemovals, pairBattlefieldDepartures, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS, repeatDepartures } from "./quietRemoval.ts";
 import {
   type CombatStrikeBand,
   combatStrikeBandForEvent,
@@ -43,24 +44,30 @@ const NON_VISUAL_EVENTS = new Set([
   "GameStarted",
   "ExtraTurnCreated",
   "ManaAdded",
+  // CR 106.4 / CR 605.1a: the trigger events behind `ManaAdded` — a mana ability
+  // produced mana, a permanent was tapped for mana. Nothing draws or sounds them;
+  // left out of this set, each held every mana tap for an empty 200 ms step
+  // before the card turned.
+  "ManaAbilityProduced",
+  "TappedForMana",
   "DamageCleared",
   "CardsDrawn",
   "PermanentTapped",
   "PermanentUntapped",
   "StackPushed",
+  "EmblemCreated",
   "StackResolved",
   // CR 701.17a: the paired ZoneChanged already animates the card leaving the
   // library — same reason CombatDamageDealtToPlayer is non-visual beside
   // DamageDealt. Without this a Mill 5 queues five extra empty steps.
   "Milled",
-  // CR 714.2: same class as StackResolved — the chapter ability's own effects
+  // CR 715.2: same class as StackResolved — the chapter ability's own effects
   // are what the player sees; this event exists for meta-triggers.
   "SagaChapterAbilityResolved",
   // CR 603.2: bookkeeping for observer triggers, same class as
   // SagaChapterAbilityResolved; the observed ability's stack entry animates.
   "AbilityTriggered",
   "ReplacementApplied",
-  "Regenerated",
   "AttackersDeclared",
   "BlockersDeclared",
   "CombatDamageDealtToPlayer",
@@ -84,7 +91,15 @@ const NON_VISUAL_EVENTS = new Set([
   // TurnStarted stays a step: its banner is flashed by dispatch, its beat is kept.
   "PhaseChanged",
   "PhaseChangedFor",
+  // The attachment moves on the board once the update commits (AttachLayer).
+  "Attached",
+  "Unattached",
+  // PermanentCard paints this on the committed tile, not as a queued beat.
+  "ControllerChanged",
 ]);
+
+/** Skipped events that nevertheless keep what follows out of the beats before them. */
+const BEAT_ENDING_SILENT_EVENTS = new Set(["PhaseChanged", "PhaseChangedFor", "ManaAbilityProduced", "TappedForMana"]);
 
 /** Whether an event produces no visual output. CR 605.3b: a mana ability's
  *  activation is presented like the mana it adds (`ManaAdded` is non-visual),
@@ -160,6 +175,12 @@ function sameEventTypeGrouping(effect: StepEffect, lastStep: AnimationStep): boo
   return lastStep.effects.every(({ event }) => event.type === effect.event.type);
 }
 
+/** Turning tiles all turn over when the update commits, so ten cards must not
+ *  wait ten steps first. */
+function turnGrouping(_effect: StepEffect, lastStep: AnimationStep): boolean {
+  return lastStep.effects.every(({ event }) => event.type === "Transformed" || event.type === "TurnedFaceUp");
+}
+
 /** CR 701.24a: a library redirect may report its shuffle before the destruction completes. */
 function libraryShuffle(event: AnimationEvent): boolean {
   return event.type === "PlayerPerformedAction" && event.data.action === "ShuffledLibrary";
@@ -181,20 +202,31 @@ function canGroupDeparture(events: GameEvent[], index: number, reportIndex: numb
 
 /**
  * Finds an existing step that this DamageDealt event is the bidirectional pair of
- * (i.e., source and Object target are swapped), indicating a single attacker↔blocker
- * engagement. The two hits can arrive in either order with other events between.
+ * (i.e., source and Object target are swapped), indicating one exchange.
+ * The two hits can arrive in either order with other events between.
  */
 function findCombatPairMatch(
   effect: StepEffect,
   steps: AnimationStep[],
+  combatStepHits: ReadonlySet<GameEvent>,
+  noncombatEffectHits: ReadonlySet<GameEvent>,
 ): { step: AnimationStep; previous: StepEffect } | null {
   if (effect.event.type !== "DamageDealt") return null;
-  const { source_id, target } = effect.event.data;
+  const { source_id, target, is_combat, amount, damage_batch_id } = effect.event.data;
   if (!("Object" in target)) return null;
+  const hitsInExchange = is_combat ? combatStepHits : noncombatEffectHits;
 
   for (const step of steps) {
     for (const e of step.effects) {
       if (e.event.type !== "DamageDealt") continue;
+      const previousBatch = e.event.data.damage_batch_id;
+      if (damage_batch_id !== undefined || previousBatch !== undefined) {
+        if (damage_batch_id !== previousBatch || is_combat !== e.event.data.is_combat) continue;
+      } else if (!hitsInExchange.has(e.event)
+        && ((amount === 0 && effect.prevented?.length) || (e.event.data.amount === 0 && e.prevented?.length))) {
+        // Older events use the effect or combat-step boundaries for synthesized hits.
+        continue;
+      }
       const prevTarget = e.event.data.target;
       if (
         e.event.data.source_id === target.Object &&
@@ -213,9 +245,13 @@ function findCombatPairMatch(
  * To add a new grouping behavior, register it here.
  */
 const GROUPING_STRATEGIES: Map<string, GroupingStrategy> = new Map([
+  // Group consecutive shield-only prevention reports in one presentation step.
+  ["DamagePrevented", sameEventTypeGrouping],
   ["PowerToughnessChanged", sameEventTypeGrouping],
   ["CreatureDestroyed", sameTypeGrouping],
   ["PermanentSacrificed", sameTypeGrouping],
+  ["Transformed", turnGrouping],
+  ["TurnedFaceUp", turnGrouping],
 ]);
 
 /**
@@ -229,11 +265,12 @@ const GROUPING_STRATEGIES: Map<string, GroupingStrategy> = new Map([
  * than by destination: walking back from `Melded`, the survivor's latest move
  * onto the battlefield is its entry, and each card's latest move off the
  * battlefield is its exile attempt. Earlier moves of either card stay animated.
+ * A `refuted` report has no forge, so its pair's moves stay animated too.
  */
-function meldPresentedZoneChanges(events: GameEvent[]): Set<number> {
+function meldPresentedZoneChanges(events: GameEvent[], refuted: ReadonlySet<number>): Set<number> {
   const presented = new Set<number>();
   events.forEach((event, meldIndex) => {
-    if (event.type !== "Melded") return;
+    if (event.type !== "Melded" || refuted.has(meldIndex)) return;
     const { object_id: survivor, partner_id: partner } = event.data;
     for (const component of [survivor, partner]) {
       let awaitingEntry = component === survivor;
@@ -253,6 +290,35 @@ function meldPresentedZoneChanges(events: GameEvent[]): Set<number> {
     }
   });
   return presented;
+}
+
+/** Whether `state` has `id` on the battlefield as a melded permanent. */
+function isMeldedPermanent(state: GameState, id: number): boolean {
+  const object = state.objects[id];
+  return object?.zone === "Battlefield" && object.merge_kind === "Meld";
+}
+
+/**
+ * The engine can put the melded permanent on the board, ask a question (an
+ * attack destination) and only report `Melded` with the answer. The forge plays
+ * with the update that brings the card, so that update is given its `Melded`.
+ */
+function withUnreportedMelds(
+  events: GameEvent[],
+  before: GameState | null | undefined,
+  after: GameState | null | undefined,
+): GameEvent[] {
+  if (!before || !after || events.length === 0) return events;
+  const melds = after.battlefield.flatMap((id): GameEvent[] => {
+    const object = after.objects[id];
+    if (!object || !isMeldedPermanent(after, id) || isMeldedPermanent(before, id)) return [];
+    const partner = object.merged_components?.find((id) => id !== object.id);
+    if (partner === undefined
+      || events.some((event) => event.type === "Melded" && event.data.object_id === object.id)) return [];
+    return [{ type: "Melded", data: { object_id: object.id, partner_id: partner, controller: object.controller } }];
+  });
+  // Appended, so every reported event keeps its position.
+  return melds.length === 0 ? events : [...events, ...melds];
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +473,20 @@ function adjacentCombatSideEffects(
     sideEffects.push(index);
   }
   return sideEffects;
+}
+
+/** Mix the origins before the renderer takes a bounded prefix. */
+function flurrySourceOrder(landed: number[], stopped: number[]): number[] {
+  if (landed.length === 0) return stopped;
+  if (stopped.length === 0) return landed;
+
+  const sources: number[] = [];
+  const count = Math.max(landed.length, stopped.length);
+  for (let i = 0; i < count; i++) {
+    if (i < landed.length) sources.push(landed[i]);
+    if (i < stopped.length) sources.push(stopped[i]);
+  }
+  return sources;
 }
 
 /**
@@ -570,9 +650,6 @@ function findAggregateReplacements(
     if (event.type !== "CombatDamageDealtToPlayer") continue;
 
     const sourceAmounts = (event.data.source_amounts ?? []).filter(([, amount]) => amount > 0);
-    if (sourceAmounts.length < GROUPED_COMBAT_DAMAGE_THRESHOLD) continue;
-
-    const playerId = event.data.player_id;
     const expectedAmounts = sourceAmountMap(sourceAmounts);
     const matchedDamageIndices = new Set<number>();
     const matchedLifeIndices = new Set<number>();
@@ -581,6 +658,15 @@ function findAggregateReplacements(
     const previousAggregateIndex = aggregateIndices[runStartPosition - 1] ?? -1;
     const segmentStart = previousAggregateIndex + 1;
     const segmentEnd = aggregateIndex - 1;
+    const playerId = event.data.player_id;
+    // Hits of 0 were prevented (`withPreventedHits`): their attackers belong to the same swarm.
+    const stopped: DamageIndexEntry[] = [];
+    for (let index = segmentEnd; index >= segmentStart && !endsDamage(events[index], true); index--) {
+      const hit = events[index];
+      if (isCombatPlayerDamage(hit, playerId) && hit.data.amount === 0) stopped.unshift({ index, event: hit });
+    }
+    if (sourceAmounts.length === 0 || sourceAmounts.length + stopped.length < GROUPED_COMBAT_DAMAGE_THRESHOLD) continue;
+
     const damageIndex = buildCombatDamageIndex(events, segmentStart, segmentEnd);
 
     for (const [sourceId, amount] of expectedAmounts) {
@@ -616,18 +702,21 @@ function findAggregateReplacements(
       continue;
     }
 
-    const skipIndices = new Set<number>([aggregateIndex, ...matchedDamageIndices, ...matchedLifeIndices]);
+    const skipIndices = new Set<number>([
+      aggregateIndex, ...matchedDamageIndices, ...matchedLifeIndices, ...stopped.map(({ index }) => index),
+    ]);
+    const sourceIds = flurrySourceOrder([...expectedAmounts.keys()], stopped.map(({ event: hit }) => hit.data.source_id));
     replacements.push({
       aggregateIndex,
-      sourceIds: new Set(expectedAmounts.keys()),
+      sourceIds: new Set(sourceIds),
       maxMatchedDamageIndex: Math.max(...matchedDamageIndices),
       skipIndices,
       steps: [
         buildGroupedStep(
           playerId,
-          [...expectedAmounts.keys()],
+          sourceIds,
           event.data.total_damage,
-          sourceAmounts.length,
+          sourceAmounts.length + stopped.length,
           consumedLifeChanges,
           duration,
         ),
@@ -871,7 +960,8 @@ function findFallbackRun(
   if (!firstUnit) return null;
 
   const playerId = playerDamageTarget(firstUnit.damage);
-  const sourceIds: number[] = [];
+  const landedSourceIds: number[] = [];
+  const stoppedSourceIds: number[] = [];
   const damageIndices: number[] = [];
   let totalDamage = 0;
   const lifeChanges: LifeChangeBuckets = new Map();
@@ -881,14 +971,24 @@ function findFallbackRun(
   while (index < events.length) {
     const unit = matchingAdjacentDamageUnit(events, index, playerId);
     if (!unit) break;
-    sourceIds.push(unit.damage.data.source_id);
+    const { source_id, amount } = unit.damage.data;
+    (amount === 0 ? stoppedSourceIds : landedSourceIds).push(source_id);
     damageIndices.push(unit.damageIndex);
-    totalDamage += unit.damage.data.amount;
+    totalDamage += amount;
     if (unit.lifeIndex !== undefined) {
       addLifeChange(lifeChanges, events[unit.lifeIndex], unit.lifeIndex);
     }
     hitCount++;
     index += unit.consumed.length;
+  }
+  // Prevented hits farther on in this damage step belong to the same swarm (`withPreventedHits`).
+  const apart = new Set<number>();
+  for (let at = index; at < events.length && !endsDamage(events[at], true); at++) {
+    const hit = events[at];
+    if (consumed.has(at) || !isCombatPlayerDamage(hit, playerId) || hit.data.amount !== 0) continue;
+    apart.add(at);
+    stoppedSourceIds.push(hit.data.source_id);
+    hitCount++;
   }
 
   if (hitCount < GROUPED_COMBAT_DAMAGE_THRESHOLD) return null;
@@ -904,6 +1004,7 @@ function findFallbackRun(
     (event, eventIndex) => eventIndex >= index && event.type === "CombatDamageDealtToPlayer",
   );
   const segmentEnd = aggregateIndex === -1 ? index - 1 : aggregateIndex - 1;
+  const sourceIds = flurrySourceOrder(landedSourceIds, stoppedSourceIds);
   const presented = new Set(sourceIds);
   const unlinkedLife = findUnlinkedLifeChanges(
     events,
@@ -916,7 +1017,7 @@ function findFallbackRun(
 
   return {
     nextIndex: index,
-    consumedIndices: unlinkedLife.indices,
+    consumedIndices: new Set([...unlinkedLife.indices, ...apart]),
     step: buildGroupedStep(
       playerId,
       sourceIds,
@@ -1017,6 +1118,85 @@ function holdNamedGainsInReportOrder(
   return moved ? steps.filter((step) => step.effects.length > 0) : steps;
 }
 
+interface TargetsIllegalReport {
+  event: Extract<GameEvent, { type: "StackResolved" }>;
+  index: number;
+  stepIndex: number;
+}
+
+/** Attaches all-targets-illegal reports after every event is grouped, so a
+ *  report never affects another event's grouping or any step's duration. */
+function attachTargetsIllegalReports(
+  events: GameEvent[],
+  steps: AnimationStep[],
+  reports: readonly TargetsIllegalReport[],
+  pacingMultipliers: Record<PacingCategory, number>,
+): AnimationStep[] {
+  if (reports.length === 0) return steps;
+  const claimedExits = new Set<GameEvent>();
+  const exitForReport = new Map<TargetsIllegalReport, GameEvent>();
+  for (const report of reports) {
+    const objectId = report.event.data.object_id;
+    let exit: GameEvent | undefined;
+    for (let index = report.index - 1; index >= 0; index--) {
+      const candidate = events[index];
+      if (candidate.type === "ZoneChanged" && candidate.data.object_id === objectId
+        && candidate.data.from === "Stack" && !claimedExits.has(candidate)) {
+        exit = candidate;
+        break;
+      }
+    }
+    if (!exit) {
+      for (let index = report.index + 1; index < events.length; index++) {
+        const candidate = events[index];
+        if (candidate.type === "ZoneChanged" && candidate.data.object_id === objectId
+          && candidate.data.from === "Stack" && !claimedExits.has(candidate)) {
+          exit = candidate;
+          break;
+        }
+      }
+    }
+    if (exit) {
+      claimedExits.add(exit);
+      exitForReport.set(report, exit);
+    }
+  }
+
+  const stepByEvent = new Map<AnimationEvent, AnimationStep>();
+  for (const step of steps) {
+    for (const effect of step.effects) {
+      if (!stepByEvent.has(effect.event)) stepByEvent.set(effect.event, step);
+    }
+  }
+
+  const effectFor = (report: TargetsIllegalReport): StepEffect => ({
+    event: report.event,
+    duration: 0,
+    displayOnly: true,
+    targetsIllegalPacing: pacingMultipliers.effects,
+  });
+  const effectsByStep = new Map<AnimationStep, StepEffect[]>();
+  const trailing: StepEffect[] = [];
+  for (const report of reports) {
+    const exit = exitForReport.get(report);
+    // A report with no exit (an ability's) rides in the step that follows it, so
+    // it adds no beat before the commit. Only trailing reports get a step of
+    // their own, which the dispatcher shows without waiting.
+    const step = (exit ? stepByEvent.get(exit) : undefined) ?? steps[report.stepIndex];
+    if (step) {
+      let effects = effectsByStep.get(step);
+      if (!effects) effectsByStep.set(step, effects = []);
+      effects.push(effectFor(report));
+    } else {
+      trailing.push(effectFor(report));
+    }
+  }
+  for (const [step, effects] of effectsByStep) {
+    step.effects.unshift(...effects);
+  }
+  return trailing.length === 0 ? steps : [...steps, { effects: trailing, duration: 0 }];
+}
+
 // ---------------------------------------------------------------------------
 // Main normalizer
 // ---------------------------------------------------------------------------
@@ -1025,7 +1205,10 @@ export function normalizeEvents(
   reported: GameEvent[],
   options?: NormalizeEventsOptions,
 ): AnimationStep[] {
-  let events = reported;
+  const { events: played, prevented } = withPreventedHits(reported, options?.preEventState?.combat);
+  // A regeneration shield consumed (CR 701.19a) shows as a ring, which the
+  // dispatcher reads from the reported batch. It never closes or splits a beat.
+  let events: GameEvent[] = played.filter((event) => event.type !== "Regenerated");
   // Pair a marker to the move it reports, not to an earlier tutor of the same
   // object. Gallery/replayed batches can also report the marker first.
   let pendingMoves = new Map<number, GameEvent>();
@@ -1094,6 +1277,7 @@ export function normalizeEvents(
       }
     }
   };
+  events = withUnreportedMelds(events, options?.preEventState, options?.postEventState);
   pairDraws();
   // A viewer without access to a hand gets the count of a draw without the move: place its moves.
   const counted = withCountedDrawMoves(events, uncounted, options?.preEventState, options?.postEventState);
@@ -1103,6 +1287,7 @@ export function normalizeEvents(
   }
   const pacingMultipliers = options?.pacingMultipliers ?? defaultPacingMultipliers();
   const departurePairs = pairBattlefieldDepartures(events);
+  const repeats = repeatDepartures(events);
   // One band decision per combat hit, from the state before this batch.
   const strikeBands = new Map<GameEvent, CombatStrikeBand>();
   for (const event of events) {
@@ -1123,9 +1308,40 @@ export function normalizeEvents(
   const replacementByAggregateIndex = new Map(
     aggregateReplacements.map((replacement) => [replacement.aggregateIndex, replacement]),
   );
-  const skipIndices = meldPresentedZoneChanges(events);
+  // A meld already on the board was forged when it arrived: its report only
+  // hides its delayed entry, and gets no step that would wait in silence. A
+  // report the state after the update does not bear out has nothing to show.
+  const before = options?.preEventState;
+  const after = options?.postEventState;
+  const forged = new Set<number>();
+  const refuted = new Set<number>();
+  events.forEach((event, index) => {
+    if (event.type !== "Melded") return;
+    // Refuted first: a meld gone again in this update leaves its cards' moves to show.
+    if (after && !isMeldedPermanent(after, event.data.object_id)) refuted.add(index);
+    else if (before && isMeldedPermanent(before, event.data.object_id)) forged.add(index);
+  });
+  const skipIndices = meldPresentedZoneChanges(events, refuted);
+  for (const index of [...forged, ...refuted]) skipIndices.add(index);
   const announcements = pausedSpellAnnouncements(events, options?.announcementState);
+  const targetsIllegalReports: TargetsIllegalReport[] = [];
+  const combatStepHits = new Set<GameEvent>();
+  const noncombatEffectHits = new Set<GameEvent>();
+  /** What a flurry shows as prevented: a report's own amount when the flurry holds all of it, else its shares one by one. */
+  const carryPrevented = (step: AnimationStep, indices: Iterable<number>) => {
+    const shares = [...indices].flatMap((index) => prevented.get(events[index]) ?? []);
+    if (shares.length === 0) return;
+    const reports = new Set(shares.map(({ report }) => report));
+    step.effects[0].prevented = reported
+      .filter((report): report is Extract<GameEvent, { type: "DamagePrevented" }> =>
+        report.type === "DamagePrevented" && reports.has(report))
+      .flatMap((report) => {
+        const amounts = shares.filter((share) => share.report === report).map(({ amount }) => amount);
+        return amounts.length === report.data.hits?.length ? [report.data.amount] : amounts;
+      });
+  };
   for (const replacement of aggregateReplacements) {
+    carryPrevented(replacement.steps[0], replacement.skipIndices);
     for (const index of replacement.skipIndices) skipIndices.add(index);
   }
   // A paused cast's announcement and a combat total with a flurry of its own have steps to show.
@@ -1136,6 +1352,13 @@ export function normalizeEvents(
   };
 
   for (let index = 0; index < events.length; index++) {
+    const event = events[index];
+    if (endsDamage(event, true)) combatStepHits.clear();
+    if (endsDamage(event, false)) noncombatEffectHits.clear();
+    if (event.type === "DamageDealt") {
+      (event.data.is_combat ? combatStepHits : noncombatEffectHits).add(event);
+    }
+
     if (skipIndices.has(index)) {
       const replacement = replacementByAggregateIndex.get(index);
       if (replacement) steps.push(...replacement.steps);
@@ -1156,13 +1379,18 @@ export function normalizeEvents(
       ? null
       : findFallbackRun(events, index, pacingMultipliers, heldLosses, skipIndices);
     if (fallbackRun) {
+      const inRun = Array.from({ length: fallbackRun.nextIndex - index }, (_, at) => index + at);
+      carryPrevented(fallbackRun.step, [...inRun, ...(fallbackRun.consumedIndices ?? [])]);
       steps.push(fallbackRun.step);
       for (const consumed of fallbackRun.consumedIndices ?? []) skipIndices.add(consumed);
       index = fallbackRun.nextIndex - 1;
       continue;
     }
 
-    const event = events[index];
+    if (event.type === "StackResolved" && event.data.outcome === "AllTargetsIllegal") {
+      targetsIllegalReports.push({ event, index, stepIndex: steps.length });
+      continue;
+    }
     if (event.type === "CardDrawn") {
       if (!pairedMarkers.has(event)) {
         const audible: StepEffect = { event, duration: 0 };
@@ -1183,11 +1411,18 @@ export function normalizeEvents(
     }
     const isAnnouncement = event.type === "StackPushed" && announcements.has(event.data.object_id);
     if (isNonVisualEvent(event) && !isAnnouncement) {
-      if (event.type === "PhaseChanged" || event.type === "PhaseChangedFor") boundary = steps.length;
+      // A skipped event that ended a beat still ends it: without its step, the
+      // next source's life payment would merge into this one's.
+      if (BEAT_ENDING_SILENT_EVENTS.has(event.type)) boundary = steps.length;
       continue;
     }
 
     const effect = toEffect(event, index, pacingMultipliers, strikeBands.get(event));
+    const stopped = prevented.get(event);
+    if (stopped) effect.prevented = stopped.map(({ amount }) => amount);
+    if (event.type === "AbilityActivated" && event.data.stack_entry !== undefined) {
+      effect.activationCopyPacing = options?.skipBoardMotion ? 0 : pacingMultipliers.effects;
+    }
     if (isBoardFlightEvent(event, options?.postEventState)) {
       // The event decides the candidate stack-layout time; the presenter drops
       // it when the slide or flight is not actually shown. A cancelled cast's
@@ -1209,6 +1444,7 @@ export function normalizeEvents(
     if (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed") {
       effect.reportedBattlefieldExit = departure?.move.data.to ?? null;
     }
+    if (repeats.has(event)) effect.repeatDeparture = true;
 
     if (destructionTail && index <= destructionTail.until) {
       destructionTail.step.effects.push(effect);
@@ -1289,7 +1525,7 @@ export function normalizeEvents(
     // Only one card swings. Put the declared attacker first in the visual pair
     // even when the engine reports the blocker's damage first. Leave the engine
     // stream and the relative order of life readings alone.
-    const pair = findCombatPairMatch(effect, steps);
+    const pair = findCombatPairMatch(effect, steps, combatStepHits, noncombatEffectHits);
     if (pair) {
       const { previous, step } = pair;
       const attackers = options?.preEventState?.combat?.attackers;
@@ -1363,6 +1599,11 @@ export function normalizeEvents(
     }
     step.duration = stepDuration(step.effects);
   }
+  // Last: it reads when each step starts.
+  shareShieldTime(steps);
 
-  return holdNamedGainsInReportOrder(steps, options?.preEventState);
+  return holdNamedGainsInReportOrder(
+    attachTargetsIllegalReports(events, steps, targetsIllegalReports, pacingMultipliers),
+    options?.preEventState,
+  );
 }

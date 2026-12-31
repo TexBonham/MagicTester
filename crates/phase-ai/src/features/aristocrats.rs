@@ -509,8 +509,8 @@ mod tests {
             target_player: None,
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
+            zone_selection: Default::default(),
             source_zones: vec![engine::types::zones::Zone::Library],
-            zone_choice: Default::default(),
         };
         let mut ability = AbilityDefinition::new(AbilityKind::Activated, search);
         ability.cost = Some(AbilityCost::Composite {
@@ -551,8 +551,8 @@ mod tests {
             target_player: None,
             selection_constraint: engine::types::ability::SearchSelectionConstraint::None,
             split: None,
+            zone_selection: Default::default(),
             source_zones: vec![engine::types::zones::Zone::Library],
-            zone_choice: Default::default(),
         };
         let mut ability = AbilityDefinition::new(AbilityKind::Activated, search);
         ability.cost = Some(AbilityCost::Sacrifice(SacrificeCost::count(
@@ -639,6 +639,7 @@ mod tests {
         AbilityDefinition::new(
             AbilityKind::Activated,
             Effect::Token {
+                attack_requirement: None,
                 enters_blocking: None,
                 name: "Saproling".to_string(),
                 power: PtValue::Fixed(1),
@@ -665,6 +666,7 @@ mod tests {
         AbilityDefinition::new(
             AbilityKind::Activated,
             Effect::Token {
+                attack_requirement: None,
                 enters_blocking: None,
                 name: "Treasure".to_string(),
                 power: PtValue::Fixed(0),

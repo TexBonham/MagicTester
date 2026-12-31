@@ -709,7 +709,6 @@ fn recruiter_run(pick: impl Fn(&[ObjectId]) -> Vec<ObjectId>) -> (GameRunner, Ve
             ordering_hint,
             split,
             other_zones: _,
-            unopened_library: None,
         } = w
         else {
             return None;

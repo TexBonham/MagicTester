@@ -1,7 +1,6 @@
 import type { TFunction } from "i18next";
 
 import type {
-  GameObject,
   ObjectId,
   PlayerId,
   StackDisplayGroup,
@@ -95,31 +94,6 @@ function triggerSourceName(entry: StackEntry): string | undefined {
 }
 
 /**
- * Prefer the engine-pre-resolved source name on triggered abilities (so the
- * display layer doesn't dereference ObjectId -> GameObject -> name itself).
- * Fall back to the objects map for spells/activated entries that don't carry
- * a captured name.
- *
- * There is deliberately NO last-resort literal here. This line used to end in
- * `|| "Unknown"` for the rule-defined sourceless abilities this engine
- * constructs (CR 725.2 monarch, CR 726.2 initiative, CR 728.1 rad counters,
- * and CR 702.179d speed). CR 113.7 defines an ability's source; CR 113.8
- * instead defines its controller. (CR 901.8 separately gives Planechase's
- * planeswalking ability no source.) "Unknown" is game-facing text no rule
- * ever produced, invented by the display layer because the wire carried
- * nothing. The engine names those abilities now, so the invention has nothing
- * left to cover; if a name is ever missing again, an empty label is the honest
- * answer and the engine-side guard is what should fail.
- */
-export function stackSourceName(
-  entry: StackEntry,
-  details: StackEntryDisplay | undefined,
-  source: GameObject | undefined,
-): string {
-  return details?.source_name || triggerSourceName(entry) || source?.name || "";
-}
-
-/**
  * What kind of ability an entry is. Localized from the engine's typed `ability_kind`; with none (an
  * older engine), the engine's `kind_label` verbatim. Never parse `kind_label`.
  */
@@ -140,10 +114,13 @@ export function stackAbilityLabel(
 /**
  * The names of an entry's targets. The WASM engine has no lobby names, so a player target arrives
  * as "Player N". Name it the way the controller pill is named (CR 115.1: players are targets too).
+ * `viewer` is undefined for who only watches: then every player is named by the seat.
  */
-export function stackTargetLabels(details: StackEntryDisplay | undefined, viewer: PlayerId): string[] {
+export function stackTargetLabels(details: StackEntryDisplay | undefined, viewer: PlayerId | undefined): string[] {
   return details?.targets?.map((target) =>
-    "Player" in target.target ? getPlayerDisplayName(target.target.Player, viewer) : target.label,
+    "Player" in target.target
+      ? getPlayerDisplayName(target.target.Player, viewer, viewer === undefined ? "seat" : "opponent")
+      : target.label,
   ) ?? [];
 }
 

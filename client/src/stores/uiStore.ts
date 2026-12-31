@@ -5,6 +5,7 @@ import type {
   ObjectAction,
   ObjectId,
   PlayerId,
+  WaitingFor,
 } from "../adapter/types";
 import {
   DICE_RESULT_HOLD_MS,
@@ -14,7 +15,7 @@ import {
   TURN_BANNER_DURATION_MS,
 } from "../animation/types";
 import { usePreferencesStore } from "./preferencesStore";
-import { pointerOverCardHover } from "../utils/cardHoverProbe";
+import { calloutPassesStillMouse, pointerOverCardHover } from "../utils/cardHoverProbe";
 import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
 
 /**
@@ -24,6 +25,21 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 
 const EMPTY_ATTACK_TARGETS: ReadonlyMap<ObjectId, AttackTarget | null> = new Map();
+
+/** The attack window's tab and targets, and the attack declaration they were chosen for. */
+export interface AttackTargetDraft {
+  key: string;
+  mode: "all" | "distribute";
+  assignments: ReadonlyMap<ObjectId, AttackTarget | null>;
+}
+
+/** A creature taken out of the attack gives up its kept target, also if it is picked again. */
+function selectAttackers(state: { attackTargetDraft: AttackTargetDraft | null }, selectedAttackers: ObjectId[]) {
+  const draft = state.attackTargetDraft;
+  if (draft === null) return { selectedAttackers };
+  const kept = [...draft.assignments].filter(([id]) => selectedAttackers.includes(id));
+  return { selectedAttackers, attackTargetDraft: { ...draft, assignments: new Map(kept) } };
+}
 export type PreviewPlacement = "cursor" | "side";
 type PreviewInput = "touch" | "other";
 /** Where a preview was opened, for a surface that must close only its own. */
@@ -148,7 +164,7 @@ interface DeliberateInspection {
   mark: number;
   /** Null for a published card name without a game object (`fallbackCardName`). */
   id: ObjectId | null;
-  faceIndex: number;
+  faceName: string | null;
   placement: PreviewPlacement;
   fallbackCardName: string | null;
   source: PreviewSource | null;
@@ -159,7 +175,7 @@ interface DeliberateInspection {
 const CLEARED_PREVIEW = {
   inspectedObjectId: null,
   inspectedCardName: null,
-  inspectedFaceIndex: 0,
+  inspectedFaceName: null,
   previewPlacement: "cursor",
   previewSource: null,
   previewSticky: false,
@@ -328,6 +344,9 @@ function advanceScryOutcomeQueue(): void {
 }
 
 interface UiStoreState {
+  /** The prompt whose answer the engine has taken and whose animations are still
+   *  playing, before the board that follows it is committed. */
+  answeredPrompt: WaitingFor | null;
   selectedObjectId: ObjectId | null;
   hoveredObjectId: ObjectId | null;
   inspectedObjectId: ObjectId | null;
@@ -337,7 +356,7 @@ interface UiStoreState {
   /** Public printed-card name retained by a historical log entry when its live
    * object is no longer in the current game state. */
   inspectedCardName: string | null;
-  inspectedFaceIndex: number;
+  inspectedFaceName: string | null;
   /** Presentation requested by the element that opened the current preview. */
   previewPlacement: PreviewPlacement;
   /** UI surface that owns the active or pending preview, when cleanup must be
@@ -354,6 +373,9 @@ interface UiStoreState {
   selectedAttackers: ObjectId[];
   /** Unsubmitted picker choices, shared only so the board can expose mixed piles. */
   attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget | null>;
+  /** What the attack window held when it last closed, for when it opens again. Kept apart from
+   *  `attackTargetAssignments`, so the board shows no targets while the window is shut. */
+  attackTargetDraft: AttackTargetDraft | null;
   /** Where the table view sends the next attackers, once the player has picked it. Read it through `useAttackAim`,
    *  which knows whom it falls back to. Reset by `clearCombatSelection`. */
   attackAim: AttackTarget | null;
@@ -474,6 +496,12 @@ interface UiStoreState {
   attachmentFanHostId: ObjectId | null;
   mobileHandOpen: boolean;
   mobileHandGesture: MobileHandGesture | null;
+  /** The hand-fan card a finger or pen is holding, or null. A touch hold shows
+   *  that card centred and viewport-sized at every breakpoint, whatever the
+   *  preview-mode preference; a mouse hover never sets it. Released on lift. */
+  touchHoldObjectId: ObjectId | null;
+  /** `previewRequestMark` when the hold began: a later request is not the hold's own. */
+  touchHoldMark: number;
   /** Ephemeral hide-filter for the player's own hand (display-only). Lives here
    *  rather than in `preferencesStore` so it resets each game (cleared by
    *  `clearPromptOverlayState`) — a per-game focus aid, not a durable
@@ -536,6 +564,7 @@ interface UiStoreState {
 }
 
 interface UiStoreActions {
+  setAnsweredPrompt: (prompt: WaitingFor | null) => void;
   selectObject: (id: ObjectId | null) => void;
   hoverObject: (id: ObjectId | null) => void;
   /** `timing` defaults to "hover" (subject to the configurable preview latency);
@@ -544,7 +573,7 @@ interface UiStoreActions {
    *  game object. `pointerType` is the input that asked for the preview. */
   inspectObject: (
     target: ObjectId | string | null,
-    faceIndex?: number,
+    faceName?: string,
     timing?: "hover" | "immediate",
     placement?: PreviewPlacement,
     source?: PreviewSource,
@@ -560,7 +589,7 @@ interface UiStoreActions {
    * name without a game object; `pointerType` is the input that asked for it. */
   inspectObjectSticky: (
     target: ObjectId | string,
-    faceIndex?: number,
+    faceName?: string,
     placement?: PreviewPlacement,
     fallbackCardName?: string,
     source?: PreviewSource,
@@ -582,7 +611,7 @@ interface UiStoreActions {
    *  `pointerType`, the input that asked for it. */
   requestInspect: (
     id: ObjectId,
-    faceIndex?: number,
+    faceName?: string,
     timing?: "hover" | "immediate",
     placement?: PreviewPlacement,
     source?: PreviewSource,
@@ -602,6 +631,7 @@ interface UiStoreActions {
   setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   selectAllAttackers: (ids: ObjectId[]) => void;
   setAttackTargetAssignments: (assignments: ReadonlyMap<ObjectId, AttackTarget | null> | null) => void;
+  setAttackTargetDraft: (draft: AttackTargetDraft | null) => void;
   setAttackAim: (target: AttackTarget | null) => void;
   /** Send these creatures to `target`, whether or not they attack already; null takes them out of the attack. */
   aimAttackers: (ids: readonly ObjectId[], target: AttackTarget | null) => void;
@@ -656,6 +686,10 @@ interface UiStoreActions {
   setAttachmentFanHost: (id: ObjectId | null) => void;
   setMobileHandOpen: (open: boolean) => void;
   setMobileHandGesture: (gesture: MobileHandGesture | null) => void;
+  beginTouchHold: (id: ObjectId) => void;
+  /** Ends `id`'s touch hold. Leaves another card's hold alone, and keeps a
+   *  preview requested for another card since the hold began. */
+  endTouchHold: (id: ObjectId) => void;
   setCardCarrySettling: (owner: symbol, settling: boolean) => void;
   setHandFilter: (filter: FilterKey) => void;
   toggleDebugPanel: () => void;
@@ -727,7 +761,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   hoveredRemovalObjectId: null,
   removalCandidateIds: null,
   inspectedCardName: null,
-  inspectedFaceIndex: 0,
+  inspectedFaceName: null,
   previewPlacement: "cursor",
   previewSource: null,
   altHeld: false,
@@ -737,6 +771,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   combatMode: null,
   selectedAttackers: [],
   attackTargetAssignments: EMPTY_ATTACK_TARGETS,
+  attackTargetDraft: null,
   attackAim: null,
   pendingBlocker: null,
   attackerBands: [],
@@ -772,10 +807,13 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   abilityChoicePeeked: false,
   enchantmentsDialogPlayer: null,
   schemesDialogOpen: false,
+  answeredPrompt: null,
   schemesDialogPeeked: false,
   attachmentFanHostId: null,
   mobileHandOpen: false,
   mobileHandGesture: null,
+  touchHoldObjectId: null,
+  touchHoldMark: 0,
   handFilter: "none",
   debugPanelOpen: false,
   debugPanelTab: "console",
@@ -804,7 +842,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   isPreviewShownOrPending: () =>
     get().inspectedObjectId != null || get().inspectedCardName != null || pendingShow != null,
   previewRequestMark: () => previewRequestCount,
-  inspectObject: (target, faceIndex, timing = "hover", placement = "cursor", source, owner, pointerType) => {
+  inspectObject: (target, faceName, timing = "hover", placement = "cursor", source, owner, pointerType) => {
     // Dropped while a refusal holds previews back: a hover is not a request to keep.
     if (get().cardReturnPreviewOwners.size > 0) return;
     if (target != null) {
@@ -818,7 +856,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         set((s) => ({
           inspectedObjectId: id,
           inspectedCardName: name,
-          inspectedFaceIndex: faceIndex ?? 0,
+          inspectedFaceName: faceName ?? null,
           previewPlacement: placement,
           previewSource: source ?? null,
           previewInput: previewInputOf(pointerType),
@@ -882,7 +920,15 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       // made a configured hover delay uniquely vulnerable to transient leaves.
       if (leavingSurface !== null && get().previewOwner === hoverOwner(leavingSurface)) pendingLeaveIsShownCards = true;
       if (pendingClearTimer != null) return; // already scheduled
-      pendingClearTimer = setTimeout(() => {
+      // Read now: the finger may lift before the clear runs.
+      const heldAtLeave = get().touchHoldObjectId != null;
+      const clearIfLeft = () => {
+        // The stack's bubble sliding over a still mouse only covers the card. Look again until
+        // the bubble has gone, or has come to rest there.
+        if (calloutPassesStillMouse()) {
+          pendingClearTimer = setTimeout(clearIfLeft, 50);
+          return;
+        }
         pendingClearTimer = null;
         const leftShownCard = pendingLeaveIsShownCards;
         pendingLeaveIsShownCards = false;
@@ -891,6 +937,15 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         // traverse the gap from the card to the panel and click "Report a Problem"
         // or scroll rulings. Toggling Alt off (or a click outside) still dismisses.
         if (get().altHeld) return;
+        // While a finger holds a card, a pointer leaving something else (a second input
+        // dragging another card) takes away neither its view nor a later deliberate one.
+        // Another shown card's own leave still closes it; the held card's waits for the lift.
+        const { touchHoldObjectId, inspectedObjectId, previewSticky } = get();
+        const showsHeld = touchHoldObjectId != null && inspectedObjectId === touchHoldObjectId;
+        if (heldAtLeave && previewSticky && (!leftShownCard || showsHeld)) {
+          cancelPendingShow();
+          return;
+        }
         // A request a refusal held back outlasts the leave of any card (a leave names no card);
         // its own surface closes it by owner, and a later hover replaces it.
         if (get().restoredInspection && get().previewSticky && !leftShownCard) return;
@@ -916,7 +971,8 @@ export const useUiStore = create<UiStore>()((set, get) => ({
           ...CLEARED_PREVIEW,
           deliberateInspection: get().previewSticky ? null : get().deliberateInspection,
         });
-      }, 50);
+      };
+      pendingClearTimer = setTimeout(clearIfLeft, 50);
     }
   },
 
@@ -943,10 +999,10 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     }
   },
 
-  requestInspect: (id, faceIndex, timing, placement = "cursor", source, pointerType) => {
+  requestInspect: (id, faceName, timing, placement = "cursor", source, pointerType) => {
     const held = get().cardReturnPreviewOwners.size > 0 || get().cardGestureHoldOwners.size > 0;
-    if (held) get().inspectObjectSticky(id, faceIndex ?? 0, placement, undefined, source, hoverOwner(id), pointerType);
-    else get().inspectObject(id, faceIndex, timing, placement, source);
+    if (held) get().inspectObjectSticky(id, faceName, placement, undefined, source, hoverOwner(id), pointerType);
+    else get().inspectObject(id, faceName, timing, placement, source);
   },
 
   closePreviewOf: (owner) => {
@@ -962,7 +1018,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     return true;
   },
 
-  inspectObjectSticky: (target, faceIndex = 0, placement = "cursor", fallbackCardName, source, owner, pointerType) => {
+  inspectObjectSticky: (target, faceName, placement = "cursor", fallbackCardName, source, owner, pointerType) => {
     // Deliberate requests survive a refusal; GameCardPreview hides them until
     // the return settles. Hover requests are still discarded by inspectObject.
     const id = typeof target === "number" ? target : null;
@@ -973,7 +1029,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       inspectedObjectId: id,
       inspectedCardName: name,
-      inspectedFaceIndex: faceIndex,
+      inspectedFaceName: faceName ?? null,
       previewPlacement: placement,
       previewSource: source ?? null,
       previewSticky: true,
@@ -986,7 +1042,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       deliberateInspection: {
         mark: previewRequestCount,
         id,
-        faceIndex,
+        faceName: faceName ?? null,
         placement,
         fallbackCardName: name,
         source: source ?? null,
@@ -998,7 +1054,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
 
   dismissPreview: () => {
     cancelPreviewTimers();
-    set({ ...CLEARED_PREVIEW, deliberateInspection: null, mobileHandGesture: null });
+    set({ ...CLEARED_PREVIEW, deliberateInspection: null, mobileHandGesture: null, touchHoldObjectId: null });
   },
 
   addSelectedCard: (cardId) =>
@@ -1052,25 +1108,23 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setCombatMode: (mode) => set({ combatMode: mode }),
 
   toggleAttacker: (id) =>
-    set((state) => ({
-      selectedAttackers: state.selectedAttackers.includes(id)
-        ? state.selectedAttackers.filter((a) => a !== id)
-        : [...state.selectedAttackers, id],
-    })),
+    set((state) => selectAttackers(state, state.selectedAttackers.includes(id)
+      ? state.selectedAttackers.filter((a) => a !== id)
+      : [...state.selectedAttackers, id])),
 
   setGroupSelectedAttackers: (groupIds, selectedIds) =>
     set((state) => {
       const groupIdSet = new Set(groupIds);
-      return {
-        selectedAttackers: [
-          ...state.selectedAttackers.filter((id) => !groupIdSet.has(id)),
-          ...selectedIds,
-        ],
-      };
+      return selectAttackers(state, [
+        ...state.selectedAttackers.filter((id) => !groupIdSet.has(id)),
+        ...selectedIds,
+      ]);
     }),
 
-  selectAllAttackers: (ids) => set({ selectedAttackers: ids }),
+  selectAllAttackers: (ids) => set((state) => selectAttackers(state, ids)),
   setAttackTargetAssignments: (assignments) => set({ attackTargetAssignments: assignments ?? EMPTY_ATTACK_TARGETS }),
+
+  setAttackTargetDraft: (draft) => set({ attackTargetDraft: draft }),
 
   setAttackAim: (target) => set({ attackAim: target }),
   aimAttackers: (ids, target) =>
@@ -1080,7 +1134,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         const leaving = new Set(ids);
         for (const id of ids) targets.delete(id);
         return {
-          selectedAttackers: state.selectedAttackers.filter((id) => !leaving.has(id)),
+          ...selectAttackers(state, state.selectedAttackers.filter((id) => !leaving.has(id))),
           attackTargetAssignments: targets,
         };
       }
@@ -1090,6 +1144,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         attackTargetAssignments: targets,
       };
     }),
+
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
   setPendingBlocker: (id) => set({ pendingBlocker: id }),
@@ -1099,6 +1154,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       combatMode: null,
       selectedAttackers: [],
       attackTargetAssignments: EMPTY_ATTACK_TARGETS,
+      attackTargetDraft: null,
       attackAim: null,
       pendingBlocker: null,
       attackerBands: [],
@@ -1162,7 +1218,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         return {
           inspectedObjectId: request.id,
           inspectedCardName: request.fallbackCardName,
-          inspectedFaceIndex: request.faceIndex,
+          inspectedFaceName: request.faceName,
           previewPlacement: request.placement,
           previewSource: request.source,
           previewSticky: true,
@@ -1302,10 +1358,30 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setAbilityChoicePeeked: (peeked) => set({ abilityChoicePeeked: peeked }),
   setEnchantmentsDialogPlayer: (id) => set({ enchantmentsDialogPlayer: id }),
   setSchemesDialogOpen: (open) => set({ schemesDialogOpen: open }),
+  setAnsweredPrompt: (answeredPrompt) => set({ answeredPrompt }),
   setSchemesDialogPeeked: (peeked) => set({ schemesDialogPeeked: peeked }),
   setAttachmentFanHost: (id) => set({ attachmentFanHostId: id }),
   setMobileHandOpen: (open) => set({ mobileHandOpen: open }),
   setMobileHandGesture: (gesture) => set({ mobileHandGesture: gesture }),
+  beginTouchHold: (id) => set({ touchHoldObjectId: id, touchHoldMark: previewRequestCount }),
+
+  endTouchHold: (id) => {
+    const { touchHoldObjectId, touchHoldMark, inspectedObjectId, inspectedCardName, deliberateInspection } = get();
+    if (touchHoldObjectId !== id) return;
+    // A request made since the hold began is the player's own: it outlives the lift.
+    if (deliberateInspection && deliberateInspection.mark > touchHoldMark) {
+      set({ touchHoldObjectId: null });
+      return;
+    }
+    // Dismissal clears the hold atomically, so the exit never re-renders as a
+    // docked/cursor preview for a frame.
+    if (inspectedObjectId === id || (inspectedObjectId == null && inspectedCardName == null)) get().dismissPreview();
+    // Its saved request goes with it, or a later refusal would bring the card back.
+    else set({
+      touchHoldObjectId: null,
+      deliberateInspection: deliberateInspection?.id === id ? null : deliberateInspection,
+    });
+  },
   setHandFilter: (filter) => set({ handFilter: filter }),
   toggleDebugPanel: () => set((state) => ({ debugPanelOpen: !state.debugPanelOpen })),
   setDebugPanelTab: (tab) => set({ debugPanelTab: tab }),

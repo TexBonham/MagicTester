@@ -119,13 +119,7 @@ pub(super) fn max_phyrexian_life_payments_for_payment(
     player: PlayerId,
     ctx: Option<&PaymentContext<'_>>,
 ) -> u32 {
-    let suspend = matches!(
-        ctx,
-        Some(PaymentContext::SpecialAction(SpecialAction::Suspend))
-    );
-    if player_has_cant_lose_life(state, player)
-        || (!suspend && player_cant_pay_life_as_cost(state, player))
-    {
+    if !can_pay_symbols_with_life(state, player, ctx) {
         return 0;
     }
     // CR 119.4a: in a team format the payable budget is bounded by the team total.
@@ -147,6 +141,24 @@ pub(super) fn life_cost_amount(
     source: ObjectId,
 ) -> u32 {
     super::quantity::resolve_quantity(state, amount, player, source).max(0) as u32
+}
+
+/// CR 107.4f + CR 119.8: whether `player` may pay a mana symbol with life at all for the
+/// payment `ctx`, whatever their life total.
+pub(super) fn can_pay_symbols_with_life(
+    state: &GameState,
+    player: PlayerId,
+    ctx: Option<&PaymentContext<'_>>,
+) -> bool {
+    let suspend = matches!(
+        ctx,
+        Some(PaymentContext::SpecialAction {
+            action: SpecialAction::Suspend,
+            ..
+        })
+    );
+    !player_has_cant_lose_life(state, player)
+        && (suspend || !player_cant_pay_life_as_cost(state, player))
 }
 
 /// CR 119.4 + CR 119.4a: whether the player's life total (the team's shared

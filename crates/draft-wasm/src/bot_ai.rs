@@ -767,6 +767,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                land_kind: None,
                 draft_effect: None,
             })
             .collect()
@@ -783,6 +784,7 @@ mod tests {
             colors: colors.iter().map(|c| c.to_string()).collect(),
             cmc: 2,
             type_line: "Creature".to_string(),
+            land_kind: None,
             draft_effect: None,
         }
     }
@@ -1006,6 +1008,7 @@ mod tests {
             colors: colors.iter().map(|c| (*c).to_string()).collect(),
             cmc,
             type_line: String::new(),
+            land_kind: None,
             draft_effect: None,
         }
     }
@@ -1052,6 +1055,7 @@ mod tests {
             colors: Vec::new(),
             cmc,
             type_line: String::new(),
+            land_kind: None,
             draft_effect: None,
         };
         (
@@ -1152,6 +1156,7 @@ mod tests {
                 colors: vec!["B".to_string()],
                 cmc: self.mana_value,
                 type_line: self.type_line.to_string(),
+                land_kind: None,
                 draft_effect: None,
             }
         }
@@ -1369,6 +1374,7 @@ mod tests {
             colors: vec!["B".to_string()],
             cmc: 2,
             type_line: "Instant".to_string(),
+            land_kind: None,
             draft_effect: None,
         };
         let skyhunter_card = DraftCardInstance {
@@ -1381,6 +1387,7 @@ mod tests {
             colors: vec!["W".to_string()],
             cmc: 2,
             type_line: "Creature".to_string(),
+            land_kind: None,
             draft_effect: None,
         };
         let filler_card = |i: usize| DraftCardInstance {
@@ -1393,6 +1400,7 @@ mod tests {
             colors: Vec::new(),
             cmc: 3,
             type_line: "Artifact".to_string(),
+            land_kind: None,
             draft_effect: None,
         };
 

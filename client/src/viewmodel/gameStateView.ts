@@ -1,5 +1,6 @@
 import type { ViewerInteraction } from "../adapter/generated/interaction";
 import type {
+  CounterType,
   GameAction,
   GameObject,
   GameState,
@@ -304,8 +305,9 @@ export function isObjectReportableToViewer(
  *
  * The other `ChooseTarget` variants carry `ObjectId[]` and therefore cannot name
  * a player — `CopyTargetChoice.valid_targets`, `ExploreChoice.choosable`,
- * `PopulateChoice.valid_tokens` (the engine's populate arm matches
- * `TargetRef::Object` outright). They stay in `getWaitingForObjectChoiceIds`.
+ * `PopulateChoice.valid_tokens`, `EntryBlockingAttackerChoice.valid_attackers`
+ * (their engine arms match `TargetRef::Object` outright). They stay in
+ * `getWaitingForObjectChoiceIds`.
  *
  * Prompts answered by a DIFFERENT action are dialog-only by design and stay out.
  * Each already renders its player rows in its own modal, so nothing is
@@ -353,9 +355,9 @@ export function getWaitingForClickTargetRefs(
     }
     case "RetargetChoice":
       // CR 115.7: a single-target retarget (Bolt Bend, Misdirection) is answered by a
-      // board/HUD click. An `All`-scope retarget keeps RetargetChoiceModal, whose
-      // confirm button needs pointer events, and the engine has no `ChooseTarget`
-      // arm for it — so it is not a click prompt at all.
+      // board/HUD click. An `All`- or `ForcedTo`-scope retarget keeps
+      // RetargetChoiceModal, whose confirm button needs pointer events, and the
+      // engine has no `ChooseTarget` arm for it — so it is not a click prompt at all.
       return waitingFor.data.scope.type === "Single"
         ? waitingFor.data.legal_new_targets
         : null;
@@ -390,7 +392,7 @@ export function getWaitingForClickTargetRefs(
  * Pair it with `useCanActForWaitingState()` at the call site: this function says
  * WHICH players are legal, the hook says WHETHER this client may answer. The two
  * resolve different seats on purpose — the hook against the real seat, the
- * membership test against the rendered seat — and under a CR 723 turn-control
+ * membership test against the rendered seat — and under a CR 724 turn-control
  * effect those differ. See `usePerspectivePlayerId`.
  */
 export function getWaitingForPlayerChoiceIds(
@@ -427,6 +429,11 @@ export function getWaitingForObjectChoiceIds(
       return waitingFor.data.choosable;
     case "PopulateChoice":
       return waitingFor.data.valid_tokens;
+    case "EntryBlockingAttackerChoice":
+      // CR 509.4: the live legal attackers for a token put onto the battlefield
+      // blocking — the board highlights exactly these objects; the chooser
+      // answers with the existing `ChooseTarget` object pick.
+      return waitingFor.data.valid_attackers;
     case "ReturnAsAuraTarget":
       // CR 303.4 / CR 115.1: `legal_targets` is a TargetRef[] of object hosts
       // *and* players (Curse / enchant-player Auras). Only object hosts glow on
@@ -469,6 +476,7 @@ export type BoardChoiceIntent =
   | "saddle"
   | "station"
   | "blight"
+  | "putCounters"
   | "ringBearer"
   | "keep";
 
@@ -510,6 +518,8 @@ export interface BoardChoiceView {
   priorChoices?: PublicZoneChoice[];
   sourceId?: ObjectId;
   blightCounters?: number;
+  // CR 122.1: the counters a cost puts on the chosen permanent.
+  putCounters?: { counterType: CounterType; count: number };
   affectedObject?: ObjectId | null;
   effectDescription?: string | null;
   skipAction?: GameAction;
@@ -732,6 +742,20 @@ export function getBoardChoiceView(
             sourceId: payCostSourceId(waitingFor.data),
             cancelAction,
           };
+        case "PutCounters":
+          return {
+            player: waitingFor.data.player,
+            objectIds: waitingFor.data.choices,
+            intent: "putCounters",
+            putCounters: {
+              counterType: waitingFor.data.kind.counter_type,
+              count: waitingFor.data.kind.count,
+            },
+            selection: confirmedCountSelection(waitingFor.data.count, waitingFor.data.min_count),
+            response: { type: "SelectCards" },
+            sourceId: payCostSourceId(waitingFor.data),
+            cancelAction,
+          };
         case "TapCreatures": {
           const { mode, direction } = waitingFor.data.kind;
           return {
@@ -871,6 +895,7 @@ function isBattlefieldCostChoice(
     case "Sacrifice":
     case "ReturnToHand":
     case "ExilePermanent":
+    case "PutCounters":
     case "TapCreatures":
       return (
         objects != null &&
@@ -1059,7 +1084,7 @@ export function buildPlayerBattlefieldView(
       (id): id is ObjectId => id != null,
     ),
   );
-  // CR 732.2a: engine-authored ∞-pile membership (accepted object-growth loop).
+  // CR 733.2a: engine-authored ∞-pile membership (accepted object-growth loop).
   // Read exactly like ring_bearer — the adapter attaches `derived` onto gameState.
   const unboundedPileIds = new Set(gameState.derived?.unbounded_pile ?? []);
   // CR 122.1: the engine's complete counter-display projection is part of the group IDENTITY —

@@ -24,7 +24,7 @@ use super::player::{PlayerCounterKind, PlayerId};
 use super::zones::Zone;
 
 pub use super::token_spec::{
-    TokenAttackRequest, TokenCharacteristics, TokenHostRequest, TokenSpec,
+    TokenAttackRequest, TokenBlockingChoice, TokenCharacteristics, TokenHostRequest, TokenSpec,
 };
 pub use super::zones::{ChainReferentIntent, EtbTapState};
 
@@ -504,6 +504,8 @@ impl ProposedEvent {
 /// the event is accepted, including display metadata that is not copiable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyTokenSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_attack: Option<crate::types::token_spec::RequiredTokenAttack>,
     pub values: Box<CopiableValues>,
     /// Display routing of the copy source (see [`DisplayIdentity`]). CR 111.1 +
     /// CR 707.2: carries the exact token-art pointer when the source is itself a
@@ -530,6 +532,10 @@ pub struct CopyTokenSpec {
     /// CR 509.4: the bound attacker when a creation replacement makes a copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_attacker: Option<ObjectIncarnationRef>,
+    /// CR 509.4 + CR 614.1a: matching default-omitted choice field for copy
+    /// delivery (`Pinned` if absent; `ControllerChooses` never carries a pin).
+    #[serde(default, skip_serializing_if = "TokenBlockingChoice::is_pinned")]
+    pub blocking_choice: TokenBlockingChoice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sacrifice_at: Option<Duration>,
     pub source_id: ObjectId,
@@ -549,6 +555,43 @@ pub struct CopyTokenSpec {
     pub double_faced: Option<CopiedDoubleFaces>,
 }
 
+impl CopyTokenSpec {
+    /// CR 509.4: write a named pin. Writing a pin is a resolved choice, so it
+    /// resets `blocking_choice` to `Pinned`.
+    pub fn set_blocking_attacker_ref(&mut self, attacker: Option<ObjectIncarnationRef>) {
+        self.blocking_attacker = attacker;
+        if attacker.is_some() {
+            self.blocking_choice = TokenBlockingChoice::Pinned;
+        }
+    }
+
+    /// CR 509.4: set whether the blocking attacker is pinned or chosen on
+    /// entry. `ControllerChooses` clears the pin.
+    pub fn set_blocking_choice(&mut self, choice: TokenBlockingChoice) {
+        self.blocking_choice = choice;
+        if matches!(choice, TokenBlockingChoice::ControllerChooses) {
+            self.blocking_attacker = None;
+        }
+    }
+
+    /// CR 509.4: the one setter contract for a complete blocking intent.
+    pub fn set_blocking_intent(
+        &mut self,
+        choice: TokenBlockingChoice,
+        pin: Option<ObjectIncarnationRef>,
+    ) {
+        match choice {
+            TokenBlockingChoice::ControllerChooses => {
+                self.set_blocking_choice(TokenBlockingChoice::ControllerChooses);
+            }
+            TokenBlockingChoice::Pinned => {
+                self.blocking_choice = TokenBlockingChoice::Pinned;
+                self.set_blocking_attacker_ref(pin);
+            }
+        }
+    }
+}
+
 /// CR 707.8a: the faces of a token copy of a double-faced permanent, or of a
 /// double-faced card in another zone. `hidden` is the face that is not up,
 /// installed as the token's stored face with the copy's exceptions folded in
@@ -556,6 +599,9 @@ pub struct CopyTokenSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopiedDoubleFaces {
     pub hidden: Box<BackFaceData>,
+    /// CR 208.4b: power and toughness of `hidden` without a perpetual bonus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_perpetual_base_pt: Option<(i32, i32)>,
     pub up: CopiedFaceUp,
 }
 
@@ -563,11 +609,11 @@ pub struct CopiedDoubleFaces {
 /// object showed it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CopiedFaceUp {
-    /// CR 712.8d: the front face.
+    /// CR 712.6c: the front face.
     Front,
-    /// CR 712.8e: a nonmodal double-faced permanent's back face (`transformed`).
+    /// CR 712.6d: a nonmodal double-faced permanent's back face (`transformed`).
     TransformedBack,
-    /// CR 712.8f: a modal double-faced permanent's back face (`modal_back_face`).
+    /// CR 712.6e: a modal double-faced permanent's back face (`modal_back_face`).
     ModalBack,
 }
 
@@ -824,7 +870,7 @@ pub enum ProposedEvent {
         /// interactive route) stays the ownership input.
         #[serde(default, skip_serializing_if = "EntryOwnershipActor::is_unrecorded")]
         ownership_actor: EntryOwnershipActor,
-        /// CR 701.24a + CR 730.3: whether this move is the move component of a
+        /// CR 701.24a + CR 731.3: whether this move is the move component of a
         /// "shuffle [set] into [library]" operation whose chained `Shuffle`
         /// randomizes the library. Its library position is then transient, so
         /// a merged permanent's components share it instead of each taking the
@@ -835,7 +881,7 @@ pub enum ProposedEvent {
             skip_serializing_if = "phase_ast::types::ability::LibraryShuffleMode::is_per_object"
         )]
         library_shuffle: crate::types::ability::LibraryShuffleMode,
-        /// CR 730.3 + CR 903.9c: a physical move approved separately from
+        /// CR 731.3 + CR 903.9c: a physical move approved separately from
         /// this permanent's logical departure, which has not yet happened.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         merged_departure: Option<ObjectIncarnationRef>,
@@ -2720,8 +2766,10 @@ mod tests {
 
     fn batch_spec(name: &str) -> Box<TokenSpec> {
         Box::new(TokenSpec {
+            required_attack: None,
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
                 power: Some(1),
@@ -2743,6 +2791,7 @@ mod tests {
             source_id: ObjectId(1),
             controller: PlayerId(0),
             attach_to: TokenHostRequest::NotRequested,
+            copied_face: None,
         })
     }
 
@@ -3034,8 +3083,10 @@ mod tests {
 
     fn token_spec_with(attack_request: TokenAttackRequest) -> TokenSpec {
         TokenSpec {
+            required_attack: None,
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Goblin".to_string(),
                 power: Some(1),
@@ -3057,6 +3108,7 @@ mod tests {
             source_id: ObjectId(1),
             controller: PlayerId(0),
             attach_to: TokenHostRequest::NotRequested,
+            copied_face: None,
         }
     }
 
@@ -3070,7 +3122,9 @@ mod tests {
             Zone::Battlefield,
         );
         CopyTokenSpec {
+            required_attack: None,
             blocking_attacker: None,
+            blocking_choice: Default::default(),
             values: Box::new(crate::game::printed_cards::intrinsic_copiable_values(
                 &state.objects[&id],
             )),
@@ -3089,6 +3143,49 @@ mod tests {
             donor: None,
             double_faced: None,
         }
+    }
+
+    /// CR 509.4 + old-save compatibility: a CopyTokenSpec serialized before
+    /// `blocking_choice` existed loads as `Pinned` with its named pin intact,
+    /// while only an unresolved choice writes the field.
+    #[test]
+    fn old_copy_token_spec_without_blocking_choice_loads_as_pinned() {
+        let mut old = serde_json::to_value(copy_token_spec_with(TokenAttackRequest::Unspecified))
+            .expect("serializes");
+        let object = old
+            .as_object_mut()
+            .expect("CopyTokenSpec serializes as an object");
+        object.remove("blocking_choice");
+        object.insert(
+            "blocking_attacker".to_string(),
+            serde_json::json!({
+                "object_id": 7,
+                "incarnation": crate::types::identifiers::LEGACY_INCARNATION
+            }),
+        );
+        let loaded: CopyTokenSpec =
+            serde_json::from_value(old).expect("old CopyTokenSpec JSON must load");
+        assert_eq!(loaded.blocking_choice, TokenBlockingChoice::Pinned);
+        assert_eq!(
+            loaded.blocking_attacker,
+            Some(ObjectIncarnationRef::of(
+                ObjectId(7),
+                crate::types::identifiers::LEGACY_INCARNATION
+            ))
+        );
+        let serialized = serde_json::to_value(&loaded).expect("serializes");
+        assert!(
+            serialized.get("blocking_choice").is_none(),
+            "Pinned stays omitted: {serialized}"
+        );
+        let mut choice = loaded;
+        choice.set_blocking_choice(TokenBlockingChoice::ControllerChooses);
+        let serialized = serde_json::to_value(&choice).expect("serializes");
+        assert_eq!(
+            serialized.get("blocking_choice"),
+            Some(&serde_json::json!("ControllerChooses"))
+        );
+        assert!(serialized.get("blocking_attacker").is_none());
     }
 
     /// An unspecified request is omitted from the wire, a payload without the
@@ -3142,6 +3239,7 @@ mod tests {
         };
         let faces = CopiedDoubleFaces {
             hidden: Box::new(hidden),
+            hidden_perpetual_base_pt: None,
             up: CopiedFaceUp::TransformedBack,
         };
         spec.double_faced = Some(faces.clone());

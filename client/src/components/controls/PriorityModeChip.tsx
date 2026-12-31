@@ -68,6 +68,8 @@ export function PriorityModeChip({ look = "chip" }: { look?: ToolLook }) {
   const descriptionId = useId();
   const manualDescriptionId = useId();
   const focusSelected = useCallback((node: HTMLButtonElement | null) => {
+    // Not in the copy a closing menu shows while it fades (it is inert, and must not take the keyboard back).
+    if (node?.closest("[data-state='closing']")) return;
     node?.focus({ preventScroll: true });
   }, []);
 
@@ -85,6 +87,7 @@ export function PriorityModeChip({ look = "chip" }: { look?: ToolLook }) {
         menuWidthPx={304}
         matchTriggerScale
         ownsActivationKeys
+        fadeOnClose
         focusWhenTriggerHidden={visibleModeTrigger}
         returnFocus={focusReplacementTrigger}
         panelClassName={tool ? "table-menu" : undefined}

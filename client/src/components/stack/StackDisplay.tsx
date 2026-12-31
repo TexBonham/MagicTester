@@ -1,20 +1,23 @@
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { BOARD_STACK_SLIDE_MS, clearStackSlideWait, recordStackSlideWait, stackSlideCue } from "../../animation/boardMotion.ts";
+import { getTargetsIllegalCuesSnapshot, subscribeTargetsIllegalCues } from "../../animation/targetsIllegalCues.ts";
 import { onScreen } from "../animation/cardVfx/cardAnchors.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { stackCalloutFitsBeside } from "./stackCalloutArea.ts";
-import { shouldSplitStackGroup, stackPiles, stackSourceName } from "../../game/decision/stackView.ts";
+import { shouldSplitStackGroup } from "../../game/decision/stackView.ts";
+import { deriveHeldStack, emptyHeldStackMemory, type DrawnStackItem, type HeldStackCard, type HeldStackMemory, type LiveStackItem } from "./heldStackEntries.ts";
 import { StackEntry } from "./StackEntry.tsx";
+import { incomingCopyIds, settleArrivingCopies, useArrivingCopies } from "./useCopyPeel.ts";
 import {
   STACK_STAGGER_X_PX, STACK_TOGGLE_ROOM_QUERY, stackCalloutToggleBox, stackCalloutToggleHitBox, stackFanStepPx, stackToggleHolesClipPath,
 } from "./stackLayout.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
-import { pressureMultiplier } from "../../utils/stackPressure.ts";
+import { pressureMultiplier, stackPressureFromLength } from "../../utils/stackPressure.ts";
 import { effectiveStackPressure } from "../../utils/stackThroughput.ts";
 import { StackTargetArcs } from "./StackTargetArcs.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -26,7 +29,7 @@ import {
   getWaitingForObjectChoiceIds,
   isSplitBoardActive,
 } from "../../viewmodel/gameStateView.ts";
-import type { ObjectId, StackDisplayGroup, StackEntry as StackEntryType, StackEntryDisplay } from "../../adapter/types.ts";
+import type { GameState, ObjectId, StackDisplayGroup, StackEntry as StackEntryType, StackEntryDisplay } from "../../adapter/types.ts";
 import { getStackCardSize } from "../board/boardSizing.ts";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
@@ -34,6 +37,74 @@ import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 const EMPTY_STACK: StackEntryType[] = [];
 const EMPTY_GROUPS: StackDisplayGroup[] = [];
 const EMPTY_DETAILS: Record<string, StackEntryDisplay> = {};
+
+interface DisplayStackEntry {
+  entry: StackEntryType;
+  choiceObjectId?: ObjectId;
+  groupedObjectIds?: ObjectId[];
+  groupCount: number;
+  /** A temporary row that vanishes in place when it joins its stack group. */
+  joinsGroup?: boolean;
+}
+
+type DrawnStackRenderEntry =
+  | { item: HeldStackCard; held: true; liveIndex: number; heldState: GameState }
+  | { item: DrawnStackItem; held: false; liveIndex: number; heldState?: undefined };
+
+interface CalloutSnapshot {
+  readonly entryId: ObjectId;
+  readonly side: "left" | "right";
+}
+
+/** Use the same engine groups and temporary rows for drawing and reserving the pile. */
+function stackGroupRows(
+  groups: readonly StackDisplayGroup[],
+  entries: ReadonlyMap<ObjectId, StackEntryType>,
+  choices: ReadonlySet<ObjectId>,
+  details: Record<string, StackEntryDisplay>,
+  showOwnerPrintings: boolean,
+  flies: (id: ObjectId) => boolean,
+): DisplayStackEntry[] {
+  if (!groups.some((group) => group.count > 1)) {
+    return Array.from(entries.values(), (entry) => ({ entry, groupCount: 1 }));
+  }
+  const rows: DisplayStackEntry[] = [];
+  for (const group of groups) {
+    if (!entries.has(group.representative)) continue;
+    const memberIds = group.member_ids.filter((id) => entries.has(id));
+    const split = shouldSplitStackGroup(group, memberIds.filter((id) => choices.has(id)), details, showOwnerPrintings);
+    for (const ids of splitStackRows(memberIds, (id) => split || (entries.get(id)?.kind.type === "Spell" && flies(id)))) {
+      const entry = entries.get(ids[0])!;
+      rows.push({
+        entry,
+        choiceObjectId: ids.find((id) => choices.has(id)),
+        groupedObjectIds: ids.length > 1 ? ids : undefined,
+        groupCount: ids.length,
+        joinsGroup: !split && entry.id !== group.representative,
+      });
+    }
+  }
+  return rows;
+}
+
+/** Cut the engine's bottom-first members at each entry that needs its own row. */
+function splitStackRows(memberIds: readonly ObjectId[], solo: (id: ObjectId) => boolean): ObjectId[][] {
+  const rows: ObjectId[][] = [];
+  let run: ObjectId[] | undefined;
+  for (const id of memberIds) {
+    if (solo(id)) {
+      rows.push([id]);
+      run = undefined;
+    } else {
+      if (!run) {
+        run = [];
+        rows.push(run);
+      }
+      run.push(id);
+    }
+  }
+  return rows;
+}
 
 const STAGGER_X = STACK_STAGGER_X_PX;
 const PANEL_PADDING_X = 16;
@@ -260,8 +331,24 @@ export function StackDisplay({
   const cancellation = useAnimationStore((s) => s.presentationCancellationGeneration);
   const abandonedSeq = useAnimationStore((s) => s.abandonedSnapshotSeq);
   const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
+  // Copies whose announcement is still fresh and eligible to fly: each is drawn
+  // as its own row, then joins its group when its flight ends.
+  const arrivingCopies = useArrivingCopies();
   const pace = usePresentationPace();
-  const [reserved, reserve] = useState<{ seq: number; depth: number; pace: number; generation: number; cancellation: number }>();
+  const rewindCount = useGameStore((s) => s.rewindCount);
+  const cues = useSyncExternalStore(
+    subscribeTargetsIllegalCues,
+    getTargetsIllegalCuesSnapshot,
+    getTargetsIllegalCuesSnapshot,
+  );
+  const [reserved, reserve] = useState<{ seq: number; next: GameState; incomingCopies: ReadonlySet<ObjectId>; pace: number; generation: number; cancellation: number }>();
+  const heldMemoryRef = useRef<HeldStackMemory | null>(null);
+  const previousGeometryRef = useRef({ held: false, depth: 0, cardDepth: 0, width: 0, height: 0 });
+  const panelOpenRef = useRef(false);
+  const lastLiveCalloutRef = useRef<CalloutSnapshot | null>(null);
+  const heldCalloutRef = useRef<CalloutSnapshot | null>(null);
+  const [holdSlide, setHoldSlide] = useState<{ pace: number; seq: number } | null>(null);
+  const holdSlideSeq = useRef(0);
   const stack = gameState?.stack ?? EMPTY_STACK;
   // Engine-authored stack grouping rides on the same state snapshot that
   // carries `state.stack` (see `engine::game::derived_views`). Reading
@@ -276,9 +363,8 @@ export function StackDisplay({
     (s) => s.gameState?.derived?.stack_entry_details ?? EMPTY_DETAILS,
   );
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const hasStack = stack.length > 0;
   // Keep AnimatePresence alive for the render that removes its last child.
-  const [panelExited, setPanelExited] = useState(!hasStack);
+  const [panelExited, setPanelExited] = useState(stack.length === 0);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const restoreToggleFocus = useRef(false);
@@ -347,6 +433,7 @@ export function StackDisplay({
   const stackDockSide = usePreferencesStore((s) => s.stackDockSide);
   const setStackDockSide = usePreferencesStore((s) => s.setStackDockSide);
   const dockedLeft = stackDockSide === "left";
+  const calloutSide = dockedLeft ? "right" : "left";
   // User size multiplier over the viewport-derived auto-scale (absent ⇒ 1).
   // Cards derive width AND height from one scale, so this stays aspect-correct.
   const userStackScale = usePreferencesStore((s) => s.flexLayout.scales?.stack) ?? 1;
@@ -461,10 +548,6 @@ export function StackDisplay({
     if (arriving) clearCalloutDismissal(memberIds);
   }, [clearCalloutDismissal, releaseClaimFor]);
 
-  useEffect(() => {
-    if (hasStack) setPanelExited(false);
-  }, [hasStack]);
-
   const holdsSelection = pinnedStackEntryId !== null || claimedStackEntryId !== null;
   useEffect(() => {
     if (!holdsSelection) return;
@@ -478,15 +561,88 @@ export function StackDisplay({
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [holdsSelection]);
 
-  const { piles: groupedStack, representatives: stackEntryRepresentatives } = stackPiles(
-    stack, groups, stackEntryDetails, new Set(getWaitingForObjectChoiceIds(waitingFor)), showOwnerPrintings,
-  );
-  const displayStack = groupedStack.map((g) => g.entry);
-  const depth = displayStack.length;
+  // Engine groups remain authoritative. One display-only split decision governs
+  // both the drawn entries and the DOM representatives used by target arcs.
+  const entryById = new Map(stack.map((e) => [e.id, e] as const));
+  const choiceObjectIds = new Set(getWaitingForObjectChoiceIds(waitingFor));
+  const stackEntryRepresentatives = new Map<ObjectId, ObjectId>();
+  for (const entry of stack) {
+    stackEntryRepresentatives.set(entry.id, entry.id);
+  }
+  const pacing = pressureMultiplier(effectiveStackPressure(stack.length));
+  const copyFlights = !instant && !shouldReduceMotion && pacing > 0;
+  // A copy that arrives with flights disabled counts as shown even if they are re-enabled.
+  useLayoutEffect(() => {
+    if (!copyFlights) settleArrivingCopies();
+  }, [copyFlights, arrivingCopies]);
+  const groupedStack = stackGroupRows(groups, entryById, choiceObjectIds, stackEntryDetails, showOwnerPrintings,
+    (id) => copyFlights && arrivingCopies.has(id));
+  for (const { entry, groupedObjectIds } of groupedStack) {
+    for (const id of groupedObjectIds ?? []) stackEntryRepresentatives.set(id, entry.id);
+  }
+  // Cards in the committed stack. The slide to the next board is measured from
+  // these; what the player can use comes from `liveStack` below.
+  const boardDepth = groupedStack.length;
+  const session = { generation, rewindCount };
+  const canHold = !shouldReduceMotion && !instant;
+  const boardInputs: LiveStackItem[] = groupedStack.map((entry) => ({
+    ...entry,
+    details: stackEntryDetails[String(entry.entry.id)],
+  }));
+  const heldDraw = deriveHeldStack({
+    memory: heldMemoryRef.current ?? emptyHeldStackMemory(session),
+    board: boardInputs,
+    cues,
+    gameState: gameState ?? null,
+    session,
+    canHold,
+  });
+  useLayoutEffect(() => {
+    heldMemoryRef.current = heldDraw.memory;
+  });
+  // The one answer to which entries are still in play: a grey card is a picture
+  // from its first frame, before and after the board that removes it commits.
+  const liveStack = heldDraw.failedIds.size === 0
+    ? stack
+    : stack.filter((entry) => !heldDraw.failedIds.has(entry.id));
+  const hasLiveStack = liveStack.length > 0;
+  const displayStack = heldDraw.live.map((item) => item.entry);
+  const liveDepth = displayStack.length;
+  const liveTopEntry = displayStack[liveDepth - 1];
+  const heldCards: readonly HeldStackCard[] = heldDraw.held;
+  const holdingCards = heldCards.length > 0;
+  const drawnEntries: DrawnStackRenderEntry[] = [
+    ...heldCards.map((item): DrawnStackRenderEntry => ({
+      item, held: true, liveIndex: -1, heldState: item.heldState,
+    })),
+    ...heldDraw.live.map((item, liveIndex): DrawnStackRenderEntry => ({
+      item, held: false, liveIndex,
+    })),
+  ].sort((a, b) => a.item.index - b.item.index);
+  const drawnExtent = drawnEntries.reduce((max, { item }) => Math.max(max, item.index + 1), 0);
+  const panelOpen = hasLiveStack || holdingCards;
+  useEffect(() => {
+    if (panelOpen) setPanelExited(false);
+  }, [panelOpen]);
+  /** How many rows the pile will draw once the incoming board commits. */
+  const depthOf = (next: GameState, incomingCopies: ReadonlySet<ObjectId>): number => {
+    const nextCopyFlights = !instant && !shouldReduceMotion && stackPressureFromLength(next.stack.length) !== "Instant";
+    return stackGroupRows(
+      next.derived?.stack_display_groups ?? EMPTY_GROUPS,
+      new Map(next.stack.map((entry) => [entry.id, entry])),
+      new Set(getWaitingForObjectChoiceIds(next.waiting_for)),
+      next.derived?.stack_entry_details ?? EMPTY_DETAILS,
+      showOwnerPrintings,
+      (id) => nextCopyFlights && (arrivingCopies.has(id) || incomingCopies.has(id)),
+    ).length;
+  };
   const lastSettledSeq = Math.max(commitSeq, abandonedSeq);
   const reservation = reserved && !isCollapsed && !shouldReduceMotion && !instant &&
     reserved.generation === generation && reserved.cancellation === cancellation && reserved.seq > lastSettledSeq &&
-    (!activeStep || activeStep.snapshotSeq === reserved.seq) ? reserved : undefined;
+    (!activeStep || activeStep.snapshotSeq === reserved.seq)
+    // Counted again on every drawing: a copy that lands folds rows together under a reservation already made.
+    ? { ...reserved, depth: depthOf(reserved.next, reserved.incomingCopies) }
+    : undefined;
   // The reservation outlives a beat; read it without re-running the effect
   // when its timer sets or refreshes it.
   const reservationRef = useRef(reservation);
@@ -496,23 +652,19 @@ export function StackDisplay({
     const noSlide = () => recordStackSlideWait(activeStep, 0);
     const panel = stackPanelRef.current;
     if (!panel || !onScreen(panel) || activeStep.snapshotSeq <= lastSettledSeq
-      || shouldReduceMotion || instant || isCollapsed || depth === 0) {
+      || shouldReduceMotion || instant || isCollapsed || boardDepth === 0) {
       noSlide();
       return;
     }
     const cue = stackSlideCue(activeStep.effects);
-    const next = useAnimationStore.getState().animationNewState;
+    const { animationNewState: next, animationNewEvents } = useAnimationStore.getState();
     if (!cue || !next || !(pace * cue.pacing > 0)) {
       noSlide();
       return;
     }
-    const groups = next.derived?.stack_display_groups;
-    const details = next.derived?.stack_entry_details ?? EMPTY_DETAILS;
-    const choices = new Set(getWaitingForObjectChoiceIds(next.waiting_for));
-    const nextDepth = groups?.length ? groups.reduce((count, group) => count +
-      (shouldSplitStackGroup(group, group.member_ids.filter((id) => choices.has(id)), details, showOwnerPrintings) ? group.member_ids.length : 1), 0)
-      : next.stack.length;
-    if (nextDepth < 1 || Math.sign(nextDepth - depth) !== cue.delta) {
+    const incomingCopies = incomingCopyIds(animationNewEvents);
+    const nextDepth = depthOf(next, incomingCopies);
+    if (nextDepth < 1 || Math.sign(nextDepth - boardDepth) !== cue.delta) {
       noSlide();
       return;
     }
@@ -526,15 +678,15 @@ export function StackDisplay({
     // The slide this render schedules is the only board-flight wait the step shows.
     recordStackSlideWait(activeStep, (cue.delay + BOARD_STACK_SLIDE_MS) * cue.pacing);
     const timer = setTimeout(() => reserve({
-      seq: activeStep.snapshotSeq, depth: nextDepth, pace: timeScale, generation, cancellation,
+      seq: activeStep.snapshotSeq, next, incomingCopies, pace: timeScale, generation, cancellation,
     }), cue.delay * timeScale);
     return () => {
       clearStackSlideWait(activeStep);
       clearTimeout(timer);
     };
-  }, [activeStep, cancellation, depth, generation, instant, isCollapsed, lastSettledSeq, pace, shouldReduceMotion, showOwnerPrintings]);
-  const layoutDepth = reservation?.depth ?? depth;
-  const stackSlide = reservation ? `${BOARD_STACK_SLIDE_MS * reservation.pace}ms cubic-bezier(.3,.7,.25,1)` : undefined;
+    // `depthOf` reads nothing that is not listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStep, arrivingCopies, cancellation, boardDepth, generation, instant, isCollapsed, lastSettledSeq, pace, shouldReduceMotion, showOwnerPrintings]);
   const displayIdsKey = displayStack.map((entry) => entry.id).join(" ");
   useLayoutEffect(() => {
     const ids = new Set(displayIdsKey === "" ? [] : displayIdsKey.split(" ").map(Number));
@@ -542,6 +694,27 @@ export function StackDisplay({
     // A covered card that leaves while the pointer rests on it never takes the hover.
     if (hoverEnterEntry.current !== null && !ids.has(hoverEnterEntry.current)) cancelHoverEnter();
   }, [displayIdsKey, cancelHoverEnter]);
+  // A row that joined its group is gone: the focus and selection it had pass to the
+  // group's row. (Hover does not: the pointer finds the card now under it.) Any other row keeps its own handling.
+  const joiningIds = groupedStack.filter((entry) => entry.joinsGroup).map(({ entry }) => entry.id);
+  const joiningIdsKey = joiningIds.join(" ");
+  const joiningIdsRef = useRef<readonly ObjectId[]>([]);
+  useLayoutEffect(() => {
+    const joined = new Map(joiningIdsRef.current.flatMap((id): [ObjectId, ObjectId][] => {
+      const row = stackEntryRepresentatives.get(id);
+      return row === undefined || row === id ? [] : [[id, row]];
+    }));
+    joiningIdsRef.current = joiningIds;
+    if (joined.size === 0) return;
+    const rowNow = (id: ObjectId | null) => id === null ? null : joined.get(id) ?? id;
+    setPinnedStackEntryId(rowNow);
+    setClaimedStackEntryId(rowNow);
+    // From this render: the row that left has given its focus to the panel by now.
+    const row = focusedStackEntryId === null ? undefined : joined.get(focusedStackEntryId);
+    if (row !== undefined) stackPanelRef.current?.querySelector<HTMLElement>(`[data-stack-entry="${row}"]`)?.focus({ preventScroll: true });
+    // The rest is read from the render in which those rows changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [joiningIdsKey]);
   // A shut bubble's card that has left the stack is never asked for again: forget it. This
   // follows the stack itself, not the drawn entries: a member folded into its group (owner
   // printings turned off) is still on the stack, and keeps its dismissal for when it is drawn again.
@@ -570,7 +743,7 @@ export function StackDisplay({
   const focusedEntry = displayStack.find((entry) => entry.id === focusedStackEntryId);
   const inspectedEntryId = focusedEntry?.id ?? hoveredEntry?.id;
   const askedEntry = claimedEntry?.id ?? inspectedEntryId ?? pinnedEntry?.id;
-  const activeEntry = askedEntry ?? stack[stack.length - 1]?.id;
+  const activeEntry = askedEntry ?? liveStack[liveStack.length - 1]?.id;
   const activeStackEntryId = activeEntry === undefined
     ? null
     : stackEntryRepresentatives.get(activeEntry) ?? activeEntry;
@@ -583,17 +756,50 @@ export function StackDisplay({
     : stackEntryRepresentatives.get(calloutEntry) ?? calloutEntry;
   const calloutMemberIds = calloutRepresentative === null
     ? []
-    : groupedStack.find(({ entry }) => entry.id === calloutRepresentative)?.groupedObjectIds ?? [calloutRepresentative];
+    : (groupedStack.find(({ entry }) => entry.id === calloutRepresentative)?.groupedObjectIds ?? [calloutRepresentative])
+      .filter((id) => !heldDraw.failedIds.has(id));
   const calloutEntryId = calloutMemberIds.some((id) => dismissedCalloutEntryIds.has(id))
     ? null
     : calloutRepresentative;
+  const liveCalloutEntry = !isCollapsed
+    ? displayStack.find((entry) => entry.id === calloutEntryId && entry.kind.type !== "Spell")
+    : undefined;
+  const liveCalloutSnapshot: CalloutSnapshot | null = liveCalloutEntry
+    ? { entryId: liveCalloutEntry.id, side: calloutSide }
+    : null;
+  // A held ability alone with an empty live stack keeps the callout it had in
+  // the last committed render, without making selection state keep it alive.
+  const emptyLiveHold = !hasLiveStack && holdingCards && !isCollapsed;
+  const storedCallout = heldCalloutRef.current;
+  const storedHeldCallout = emptyLiveHold && storedCallout !== null
+    && heldCards.some((card) => card.entry.id === storedCallout.entryId)
+    ? storedCallout
+    : null;
+  const previousLiveCallout = lastLiveCalloutRef.current;
+  const adoptedHeldCallout = emptyLiveHold && storedHeldCallout === null
+    && previousLiveCallout !== null
+    && !dismissedCalloutEntryIds.has(previousLiveCallout.entryId)
+    && heldCards.some((card) => card.entry.id === previousLiveCallout.entryId)
+    ? previousLiveCallout
+    : null;
+  const activeHeldCallout = storedHeldCallout ?? adoptedHeldCallout;
   const widthScale =
     viewport.width < 640 ? 0.58 :
       viewport.width < 1024 ? 0.72 :
         viewport.width < 1440 ? 0.86 : 1;
   const heightScale = viewport.height < 820 ? 0.9 : 1;
   const responsiveScale = widthScale * heightScale * userStackScale * screenScale();
-  const rawCardSize = getStackCardSize(displayStack.length, responsiveScale);
+  const previousGeometry = previousGeometryRef.current;
+  const reservedLiveDepth = reservation?.depth ?? liveDepth;
+  // A held picture keeps its room: the panel does not shrink under it until
+  // the last hold ends.
+  const geometryDepth = holdingCards
+    ? Math.max(drawnExtent, previousGeometry.depth, reservedLiveDepth + heldCards.length)
+    : reservedLiveDepth;
+  const cardDepth = holdingCards
+    ? Math.max(drawnExtent, previousGeometry.cardDepth)
+    : drawnExtent;
+  const rawCardSize = getStackCardSize(cardDepth, responsiveScale);
   const preferredCardSize = {
     width: Math.max(112, rawCardSize.width),
     height: Math.max(156, rawCardSize.height),
@@ -620,7 +826,7 @@ export function StackDisplay({
     : viewport.width < 640 ? 0.38 :
       viewport.width < 1024 ? 0.43 : 0.5;
 
-  const gaps = Math.max(0, layoutDepth - 1);
+  const gaps = Math.max(0, geometryDepth - 1);
   const preferredPanelWidth = Math.max(
     200, preferredCardSize.width + preferredStaggerX * gaps + panelPaddingX * 2 + 2,
   );
@@ -640,19 +846,23 @@ export function StackDisplay({
   // Every row, spell or ability, steps by the same strip: an ability's text and
   // controls are in its callout beside the panel, never over its card.
   const fanStep = stackFanStepPx(cardSize.height);
-  const entryTops = displayStack.map((_, index) => index * fanStep);
   const pileWidth = cardSize.width + staggerX * gaps;
   // Keep outgoing entries inside the scroller while its frame reflows.
-  const pileHeight = cardSize.height + Math.max(depth - 1, layoutDepth - 1) * fanStep;
+  const pileHeight = cardSize.height + Math.max(drawnExtent - 1, geometryDepth - 1) * fanStep;
   const fullPanelHeight = cardSize.height + gaps * fanStep + panelPaddingY * 2 + PANEL_HEADER_HEIGHT;
   const collapsedOffset = Math.max(0, panelWidth - COLLAPSED_PEEK_PX);
   // Collapse slides the panel out toward its docked edge: right dock → positive
   // x (off the right), left dock → negative x (off the left).
   const collapsedX = dockedLeft ? -collapsedOffset : collapsedOffset;
-  const nextDrawnEntry = displayStack[displayStack.length - 1];
-  const nextDrawnName = nextDrawnEntry
-    ? stackSourceName(nextDrawnEntry, stackEntryDetails[String(nextDrawnEntry.id)], gameState?.objects[nextDrawnEntry.source_id])
-    : "";
+  const topDrawn = drawnEntries[drawnEntries.length - 1];
+  const nextName =
+    (liveTopEntry && stackEntryDetails[String(liveTopEntry.id)]?.source_name) ||
+    (liveTopEntry?.kind.type === "TriggeredAbility" ? liveTopEntry.kind.data.source_name : undefined) ||
+    (liveTopEntry ? gameState?.objects[liveTopEntry.source_id]?.name : undefined) ||
+    "";
+  const expandLabel = liveTopEntry
+    ? t("stack.expandPanelWithCount", { count: liveStack.length, next: nextName })
+    : t("stack.title");
   // All panel geometry is in the containing board's coordinates. The log can
   // shorten this box without changing the viewport or overlapping the rail.
   const boardTopInset = boardBounds?.top ?? VERTICAL_VIEWPORT_INSET;
@@ -701,6 +911,42 @@ export function StackDisplay({
     fullPanelHeight,
     Math.max(MIN_PANEL_HEIGHT, panelBottomLimitPx - panelTopPx),
   );
+  const holdEndedShrinking = previousGeometry.held && !holdingCards && canHold && (
+    geometryDepth < previousGeometry.depth
+    || cardDepth < previousGeometry.cardDepth
+    || panelWidth < previousGeometry.width
+    || panelHeight < previousGeometry.height
+  );
+  const holdSlidePace = holdEndedShrinking ? pace : holdSlide?.pace;
+  const stackSlide = reservation
+    ? `${BOARD_STACK_SLIDE_MS * reservation.pace}ms cubic-bezier(.3,.7,.25,1)`
+    : holdSlidePace !== undefined && holdSlidePace > 0
+      ? `${BOARD_STACK_SLIDE_MS * holdSlidePace}ms cubic-bezier(.3,.7,.25,1)`
+      : undefined;
+  useLayoutEffect(() => {
+    panelOpenRef.current = panelOpen;
+    previousGeometryRef.current = {
+      held: holdingCards || joiningIds.length > 0,
+      depth: geometryDepth,
+      cardDepth,
+      width: panelWidth,
+      height: panelHeight,
+    };
+    heldCalloutRef.current = emptyLiveHold ? activeHeldCallout : null;
+    lastLiveCalloutRef.current = liveCalloutSnapshot;
+  });
+  useEffect(() => {
+    if (!holdEndedShrinking) return;
+    setHoldSlide({ pace, seq: ++holdSlideSeq.current });
+  }, [holdEndedShrinking, pace]);
+  useEffect(() => {
+    if (!holdSlide) return;
+    const duration = BOARD_STACK_SLIDE_MS * Math.max(0, holdSlide.pace);
+    const timer = setTimeout(() => {
+      setHoldSlide((current) => current?.seq === holdSlide.seq ? null : current);
+    }, duration);
+    return () => clearTimeout(timer);
+  }, [holdSlide]);
   // Fit the saved translation to this same rectangle, not the viewport. These
   // are render/drag bounds only: resizing must not rewrite the saved offset.
   const offsetBounds = boardBounds ? {
@@ -735,50 +981,55 @@ export function StackDisplay({
   // Freeze the dock anchor while AnimatePresence retains the departing panel.
   const lastPanelAnchorStyle = useRef<CSSProperties | null>(null);
   useLayoutEffect(() => {
-    if (hasStack) lastPanelAnchorStyle.current = panelAnchorStyle;
+    if (panelOpen) lastPanelAnchorStyle.current = panelAnchorStyle;
   });
-  const panelPositionStyle = hasStack ? panelAnchorStyle : lastPanelAnchorStyle.current ?? panelAnchorStyle;
-  if (!hasStack && panelExited) return null;
+  const panelPositionStyle = panelOpen ? panelAnchorStyle : lastPanelAnchorStyle.current ?? panelAnchorStyle;
+  if (!panelOpen && panelExited) return null;
 
   // The card drawn over every other: the inspected one, else the last.
-  const drawnOnTopId = inspectedEntryId ?? displayStack[displayStack.length - 1]?.id;
-  const calloutSide = dockedLeft ? "right" : "left";
-  const entryLayouts = displayStack.map((entry, index) => {
-    const raised = entry.id === inspectedEntryId;
+  const drawnOnTopId = inspectedEntryId ?? liveTopEntry?.id;
+  const entryLayouts = drawnEntries.map(({ item, held }) => {
+    const entry = item.entry;
+    const slot = item.index;
+    const raised = !held && entry.id === inspectedEntryId;
+    const laterLive = drawnEntries.filter(({ held: otherHeld, item: other }) =>
+      !otherHeld && other.index > slot);
     // A raised card leaves the bolt tabs of the cards drawn after it uncovered and pressable.
     const tabHoles = raised
-      ? displayStack.flatMap((other, otherIndex) => {
-        if (otherIndex <= index || other.kind.type === "Spell") return [];
-        const box = stackCalloutToggleBox(cardSize, otherIndex === displayStack.length - 1, calloutSide);
+      ? laterLive.flatMap(({ item: other }) => {
+        const otherEntry = other.entry;
+        if (otherEntry.kind.type === "Spell") return [];
+        const box = stackCalloutToggleBox(cardSize, otherEntry.id === liveTopEntry?.id, calloutSide);
         return [{
           ...box,
-          x: box.x + (otherIndex - index) * staggerX,
-          y: box.y + entryTops[otherIndex] - entryTops[index],
+          x: box.x + (other.index - slot) * staggerX,
+          y: box.y + (other.index - slot) * fanStep,
         }];
       })
       : [];
     // ...and takes the presses for their bolts' touch targets where it covers them.
     // Only where the bolts have their full touch target; elsewhere the holes are the targets.
     const coveredToggles = raised && toggleRoom
-      ? displayStack.flatMap((other, otherIndex) => {
-        if (otherIndex <= index || other.kind.type === "Spell") return [];
-        const box = stackCalloutToggleHitBox(cardSize, otherIndex === displayStack.length - 1, calloutSide, toggleRoom);
+      ? laterLive.flatMap(({ item: other }) => {
+        const otherEntry = other.entry;
+        if (otherEntry.kind.type === "Spell") return [];
+        const box = stackCalloutToggleHitBox(cardSize, otherEntry.id === liveTopEntry?.id, calloutSide, toggleRoom);
         return [{
           ...box,
-          id: other.id,
-          x: box.x + (otherIndex - index) * staggerX,
-          y: box.y + entryTops[otherIndex] - entryTops[index],
+          id: otherEntry.id,
+          x: box.x + (other.index - slot) * staggerX,
+          y: box.y + (other.index - slot) * fanStep,
         }];
       })
       : [];
     return { coveredToggles, style: {
       position: "absolute" as const,
-      top: entryTops[index],
-      left: index * staggerX,
+      top: slot * fanStep,
+      left: slot * staggerX,
       // Cards overlap to form the stack pile. Raise the inspected card above
       // every sibling so its engine-provided targets, modes, and paid-cost chips
       // remain readable even when it is below the top stack entry.
-      zIndex: raised ? displayStack.length + 1 : index + 1,
+      zIndex: raised ? drawnExtent + 1 : slot + 1,
       clipPath: stackToggleHolesClipPath(tabHoles, calloutSide),
     } };
   });
@@ -796,11 +1047,12 @@ export function StackDisplay({
     // This live boundary must sit outside AnimatePresence: departing children
     // retain their last props. Inert also removes their controls from tab order.
     <div
-      inert={!hasStack}
+      inert={!hasLiveStack}
+      style={hasLiveStack ? undefined : { pointerEvents: "none" }}
       onClickCapture={(event) => {
         // Portaled menus are outside the inert DOM, even though React captures
         // their clicks here. Keep their pointer and keyboard activation live.
-        if (!hasStack && event.target instanceof Node && event.currentTarget.contains(event.target)) {
+        if (!hasLiveStack && event.target instanceof Node && event.currentTarget.contains(event.target)) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -816,9 +1068,9 @@ export function StackDisplay({
       offsetBounds={offsetBounds}
       resizeCorner={dockedLeft ? "br" : "bl"}
     >
-      <StackPanelLeavingContext.Provider value={!hasStack}>
-      <AnimatePresence onExitComplete={() => setPanelExited(!useGameStore.getState().gameState?.stack.length)}>
-        {hasStack && (
+      <StackPanelLeavingContext.Provider value={!panelOpen}>
+      <AnimatePresence onExitComplete={() => setPanelExited(!panelOpenRef.current)}>
+        {panelOpen && (
         <motion.div
           key="stack-container"
           ref={attachPanel}
@@ -837,6 +1089,7 @@ export function StackDisplay({
           transition={{ type: "spring", stiffness: 340, damping: 34 }}
           onAnimationComplete={measureCalloutFit}
           data-testid="stack-panel"
+          data-stack-panel=""
           // Takes focus (by script only) from a focused card that leaves the stack, so a
           // keyboard user stays in the panel without opening another card's preview.
           tabIndex={-1}
@@ -845,8 +1098,13 @@ export function StackDisplay({
               event.stopPropagation();
             }
           }}
-          className="relative outline-none"
-          style={{ width: panelWidth, height: panelHeight, transition: stackSlide ? `height ${stackSlide}, width ${stackSlide}` : undefined }}
+          className={`relative outline-none${hasLiveStack ? "" : " pointer-events-none"}`}
+          style={{
+            width: panelWidth,
+            height: panelHeight,
+            transition: stackSlide ? `height ${stackSlide}, width ${stackSlide}` : undefined,
+            ...(hasLiveStack ? {} : { pointerEvents: "none" as const }),
+          }}
         >
           {isCollapsed ? (
             <button
@@ -857,12 +1115,12 @@ export function StackDisplay({
               data-dock={dockedLeft ? "left" : "right"}
               data-collapsed-peek={COLLAPSED_PEEK_PX}
               onClick={(event) => toggleCollapsed(event.currentTarget)}
-              className={`pointer-events-auto absolute top-1/2 z-20 flex h-16 w-11 -translate-y-1/2 flex-col items-center justify-center gap-1 border border-white/12 bg-gray-950 text-gray-300 shadow-[0_8px_18px_rgba(0,0,0,0.36)] transition-colors hover:bg-gray-900 hover:text-white ${dockedLeft ? "right-0 rounded-r-[8px]" : "left-0 rounded-l-[8px]"}`}
-              aria-label={t("stack.expandPanelWithCount", { count: stack.length, next: nextDrawnName })}
-              title={t("stack.expandPanelWithCount", { count: stack.length, next: nextDrawnName })}
+              className={`${hasLiveStack ? "pointer-events-auto" : "pointer-events-none"} absolute top-1/2 z-20 flex h-16 w-11 -translate-y-1/2 flex-col items-center justify-center gap-1 border border-white/12 bg-gray-950 text-gray-300 shadow-[0_8px_18px_rgba(0,0,0,0.36)] transition-colors hover:bg-gray-900 hover:text-white ${dockedLeft ? "right-0 rounded-r-[8px]" : "left-0 rounded-l-[8px]"}`}
+              aria-label={expandLabel}
+              title={expandLabel}
             >
               <span aria-hidden="true" className="rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-cyan-200">
-                {stack.length}
+                {liveStack.length}
               </span>
               {/* Chevron points back toward the board (the direction the panel
                   expands): ◀ for a right dock, ▶ (rotated) for a left dock. */}
@@ -876,7 +1134,7 @@ export function StackDisplay({
             </button>
           ) : (
 
-          <div className="pointer-events-auto relative flex h-full flex-col overflow-hidden rounded-[10px] border border-white/10 bg-[rgba(3,7,18,0.55)] shadow-[0_16px_36px_rgba(0,0,0,0.25)] backdrop-blur-sm">
+          <div className={`${hasLiveStack ? "pointer-events-auto" : "pointer-events-none"} relative flex h-full flex-col overflow-hidden rounded-[10px] border border-white/10 bg-[rgba(3,7,18,0.55)] shadow-[0_16px_36px_rgba(0,0,0,0.25)] backdrop-blur-sm`}>
             <div
               className="relative z-20 flex shrink-0 items-center justify-between border-b border-white/10 px-3"
               style={{ height: PANEL_HEADER_HEIGHT }}
@@ -886,7 +1144,7 @@ export function StackDisplay({
                   {t("stack.title")}
                 </span>
                 <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
-                  {stack.length}
+                  {liveStack.length}
                 </span>
               </div>
               <div className="flex shrink-0 items-center">
@@ -921,7 +1179,7 @@ export function StackDisplay({
             </div>
 
             <StackPileScroller
-              nextToResolveId={displayStack[displayStack.length - 1]?.id}
+              nextToResolveId={liveTopEntry?.id}
               pileHeight={pileHeight}
               scrollEnd={pileHeight + panelPaddingY * 2 + PANEL_HEADER_HEIGHT - panelHeight}
             >
@@ -943,14 +1201,40 @@ export function StackDisplay({
               >
                 <AnimatePresence mode="popLayout">
                   {(() => {
-                    // Mass-trigger pacing: collapse per-entry animation under stack
-                    // pressure — depth (engine thresholds 10/30/100) OR recent
-                    // resolution churn (rate axis, for low-depth-high-throughput
-                    // loops depth can't see). See utils/stackThroughput.ts.
-                    const pacing = pressureMultiplier(
-                      effectiveStackPressure(displayStack.length),
-                    );
-                    return groupedStack.map(({ entry, choiceObjectId, groupedObjectIds, groupCount }, index) => {
+                    return drawnEntries.map((drawnEntry, drawnIndex) => {
+                      const { item, liveIndex } = drawnEntry;
+                      const { entry, choiceObjectId, groupedObjectIds, groupCount, details } = item;
+                      if (drawnEntry.held) {
+                        const heldMemberIds = groupedObjectIds ?? [entry.id];
+                        const heldCalloutOpen = emptyLiveHold && activeHeldCallout?.entryId === entry.id;
+                        return (
+                          <StackEntry
+                            key={entry.id}
+                            entry={entry}
+                            choiceObjectId={choiceObjectId}
+                            groupedObjectIds={groupedObjectIds}
+                            index={item.index}
+                            isTop={!hasLiveStack && entry.id === topDrawn?.item.entry.id}
+                            calloutOpen={heldCalloutOpen}
+                            calloutSide={heldCalloutOpen ? activeHeldCallout?.side ?? calloutSide : calloutSide}
+                            cardSize={cardSize}
+                            isPending={details?.is_pending}
+                            style={entryLayouts[drawnIndex].style}
+                            coveredToggles={[]}
+                            toggleRoom={toggleRoom}
+                            pacingMultiplier={pacing}
+                            copyFlights={copyFlights}
+                            groupCount={groupCount}
+                            joinsGroup={item.joinsGroup}
+                            details={details}
+                            heldState={drawnEntry.heldState}
+                            heldStackEmpty={!hasLiveStack}
+                            onHoverChange={(hovered) => handleStackEntryHover(entry.id, hovered, false, false)}
+                            onHoverRestCancel={() => cancelHoverRestFor(entry.id)}
+                            onFocusChange={(focused) => handleStackEntryFocus(entry.id, heldMemberIds, focused)}
+                          />
+                        );
+                      }
                       const calloutOpen = !isCollapsed && entry.kind.type !== "Spell" && entry.id === calloutEntryId;
                       const memberIds = groupedObjectIds ?? [entry.id];
                       return (
@@ -959,11 +1243,13 @@ export function StackDisplay({
                         entry={entry}
                         choiceObjectId={choiceObjectId}
                         groupedObjectIds={groupedObjectIds}
-                        index={index}
-                        isTop={index === displayStack.length - 1}
+                        failedMemberIds={heldDraw.failedMemberIds.get(entry.id)}
+                        failedIds={heldDraw.failedIds}
+                        index={liveIndex}
+                        isTop={entry.id === liveTopEntry?.id}
                         calloutOpen={calloutOpen}
                         calloutSide={calloutSide}
-                        isPending={stackEntryDetails[String(entry.id)]?.is_pending}
+                        isPending={details?.is_pending}
                         cardSize={cardSize}
                         onHoverChange={(hovered) => handleStackEntryHover(entry.id, hovered, calloutOpen, entry.id === drawnOnTopId)}
                         onHoverRestCancel={() => cancelHoverRestFor(entry.id)}
@@ -984,12 +1270,14 @@ export function StackDisplay({
                           setPinnedStackEntryId((current) => current === entry.id ? null : current);
                           setClaimedStackEntryId((current) => current === entry.id ? null : current);
                         }}
-                        style={entryLayouts[index].style}
-                        coveredToggles={entryLayouts[index].coveredToggles}
+                        style={entryLayouts[drawnIndex].style}
+                        coveredToggles={entryLayouts[drawnIndex].coveredToggles}
                         toggleRoom={toggleRoom}
                         pacingMultiplier={pacing}
+                        copyFlights={copyFlights}
                         groupCount={groupCount}
-                        details={stackEntryDetails[String(entry.id)]}
+                        joinsGroup={item.joinsGroup}
+                        details={details}
                       />
                       );
                     });

@@ -618,11 +618,7 @@ fn prepare_scoped_group(
         scoped.optional = false;
         prepared_group.push((
             player,
-            search_library::prepare_effective_search(
-                state,
-                &scoped,
-                search_library::SearchReach::AllZones,
-            )?,
+            search_library::prepare_effective_search(state, &scoped)?,
         ));
     }
 
@@ -831,7 +827,6 @@ fn offer_selection(state: &mut GameState, player: PlayerId) -> Result<(), Effect
         ordering_hint: choice.ordering_hint,
         split: None,
         other_zones: Vec::new(),
-        unopened_library: None,
     });
     state.priority_player = choice.player;
     Ok(())
@@ -1266,8 +1261,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             Vec::new(),
             source,
@@ -1578,8 +1573,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             vec![],
             source,
@@ -1664,8 +1659,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             Vec::new(),
             source,
@@ -2273,8 +2268,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             Vec::new(),
             source,
@@ -2380,8 +2375,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             Vec::new(),
             source,
@@ -2707,8 +2702,8 @@ mod tests {
                 target_player: None,
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
+                zone_selection: Default::default(),
                 source_zones: vec![Zone::Library],
-                zone_choice: Default::default(),
             },
             Vec::new(),
             source,

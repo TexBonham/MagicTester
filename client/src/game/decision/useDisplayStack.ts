@@ -9,6 +9,7 @@ import type {
   StackPaidFactView,
   TargetRef,
 } from "../../adapter/types.ts";
+import { stackEntrySourceName } from "../../components/stack/stackEntryPicture.ts";
 import { useCardNameLocalizer } from "../../hooks/useCardNameLocalizer.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -16,7 +17,7 @@ import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { stackEntryDescription } from "../../utils/stackEntryDescription.ts";
 import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
-import { formatPaidFact, stackAbilityLabel, stackController, stackPiles, stackSourceName, stackTargetLabels } from "./stackView.ts";
+import { formatPaidFact, stackAbilityLabel, stackController, stackPiles, stackTargetLabels } from "./stackView.ts";
 
 export type DisplayStackKind =
   | { type: "Spell" }
@@ -79,7 +80,7 @@ export function useDisplayStack(): DisplayStackEntry[] {
   const { piles } = stackPiles(stack, groups, detailsByEntry, choiceIds, showOwnerPrintings);
   return piles.map(({ entry, choiceObjectId = entry.id, groupedObjectIds }): DisplayStackEntry => {
     const details = detailsByEntry[String(entry.id)];
-    const sourceName = stackSourceName(entry, details, objects?.[entry.source_id]);
+    const sourceName = stackEntrySourceName(entry, objects?.[entry.source_id], details);
     const name = localizedName(sourceName);
     return {
       id: entry.id,

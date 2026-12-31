@@ -39,13 +39,12 @@ function TopCard({ object }: { object: GameObject }) {
     ownerPrinting: imageProps.ownerPrinting,
   });
 
-  if (isLoading) {
-    return (
-      <div className="h-full w-full animate-pulse rounded-lg border border-gray-600 bg-gray-700" />
-    );
-  }
   if (!src) {
-    return <CardArtFallback name={object.name} className="h-full w-full rounded-lg" />;
+    return isLoading ? (
+      <div className="h-full w-full animate-pulse rounded-lg border border-gray-600 bg-gray-700" />
+    ) : (
+      <CardArtFallback name={object.name} className="h-full w-full rounded-lg" />
+    );
   }
 
   return (
@@ -91,7 +90,7 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
 
   // CR 702.66: during a Delve payment the graveyard cards aren't shown in the
   // hand fan (they carry only a mana-payment tap, excluded by
-  // useCastableZoneObjects), so glow the pile to invite the player to open the
+  // useHandArea), so glow the pile to invite the player to open the
   // delve modal (ZoneViewer's `canDelveFromGraveyard`). Engine-authoritative:
   // glow exactly when a graveyard card has a mana-payment (delve) action.
   const hasDelveableCards = useGameStore((s) => {

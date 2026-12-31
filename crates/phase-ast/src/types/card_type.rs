@@ -313,6 +313,7 @@ pub const ARTIFACT_SUBTYPES: &[&str] = &[
     "Bobblehead",
     "Book",
     "Clue",
+    "Communicator",
     "Contraption",
     "Equipment",
     "Food",
@@ -359,6 +360,7 @@ pub const PLANESWALKER_SUBTYPES: &[&str] = &[
     "Aminatou",
     "Angrath",
     "Arlinn",
+    "Arzakon",
     "Ashiok",
     "Bahamut",
     "Basri",
@@ -374,13 +376,16 @@ pub const PLANESWALKER_SUBTYPES: &[&str] = &[
     "Dihada",
     "Domri",
     "Dovin",
+    "Dyfed",
     "Ellywick",
     "Elminster",
     "Elspeth",
     "Estrid",
+    "Feroz",
     "Freyalise",
     "Garruk",
     "Gideon",
+    "Greensleeves",
     "Grist",
     "Guff",
     "Huatli",
@@ -412,6 +417,7 @@ pub const PLANESWALKER_SUBTYPES: &[&str] = &[
     "Samut",
     "Sarkhan",
     "Serra",
+    "Sifa",
     "Sivitri",
     "Sorin",
     "Szat",
@@ -420,6 +426,7 @@ pub const PLANESWALKER_SUBTYPES: &[&str] = &[
     "Teferi",
     "Teyo",
     "Tezzeret",
+    "Thomil",
     "Tibalt",
     "Tyvar",
     "Ugin",
@@ -430,6 +437,7 @@ pub const PLANESWALKER_SUBTYPES: &[&str] = &[
     "Vronos",
     "Will",
     "Windgrace",
+    "Worzel",
     "Wrenn",
     "Xenagos",
     "Yanggu",
@@ -531,6 +539,35 @@ mod tests {
             );
         }
         assert_eq!(noncreature_subtype_set("Bear"), None);
+    }
+
+    /// CR 205.3g: Communicator is an artifact type.
+    #[test]
+    fn communicator_is_an_artifact_type() {
+        assert_eq!(
+            noncreature_subtype_set("Communicator"),
+            Some(SubtypeSet::Artifact)
+        );
+    }
+
+    /// CR 205.3j: Arzakon, Dyfed, Feroz, Greensleeves, Sifa, Thomil and Worzel are planeswalker types.
+    #[test]
+    fn new_planeswalker_types_are_planeswalker_types() {
+        for subtype in [
+            "Arzakon",
+            "Dyfed",
+            "Feroz",
+            "Greensleeves",
+            "Sifa",
+            "Thomil",
+            "Worzel",
+        ] {
+            assert_eq!(
+                noncreature_subtype_set(subtype),
+                Some(SubtypeSet::Planeswalker),
+                "{subtype}"
+            );
+        }
     }
 
     /// CR 702.16a: `protection_quality_str` returns the lowercase singular

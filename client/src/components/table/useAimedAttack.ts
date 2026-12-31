@@ -1,7 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo } from "react";
 
 import type { AttackTarget, ObjectId } from "../../adapter/types.ts";
+import { offeredAttackers } from "../../game/board/offeredAttackers.ts";
 import { attackTotals, type AttackTotals } from "../../game/decision/attackTotals.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { type AttackAssignments, attackTargetKey, attackTargetsForAttacker } from "../../utils/combat.ts";
@@ -22,8 +24,6 @@ export interface AimedAttack {
   sendEverything: (() => void) | null;
 }
 
-const NOBODY: readonly ObjectId[] = [];
-
 /**
  * The attack that is being declared, with a target for every creature. One that was selected without a target, on the
  * classic board for example, gets what is aimed at now, if it can attack that.
@@ -33,8 +33,8 @@ export function useAimedAttack(attackers: readonly ObjectId[]): AimedAttack {
   const targets = useAttackTargets();
   const byAttacker = useGameStore((s) =>
     s.waitingFor?.type === "DeclareAttackers" ? s.waitingFor.data.valid_attack_targets_by_attacker : undefined);
-  const able = useGameStore((s) =>
-    s.waitingFor?.type === "DeclareAttackers" ? s.waitingFor.data.valid_attacker_ids ?? NOBODY : NOBODY);
+  const me = usePlayerId();
+  const able = useGameStore((s) => offeredAttackers(s.gameState, s.waitingFor, me));
   const chosen = useUiStore((s) => s.attackTargetAssignments);
   const aimAttackers = useUiStore((s) => s.aimAttackers);
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);

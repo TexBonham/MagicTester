@@ -8,9 +8,13 @@ import { useUiStore } from "../../../../stores/uiStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildPlayers } from "../../../../test/factories/gameStateFactory.ts";
 import { objectAnchorSelector } from "../../../../utils/objectAnchorSelector.ts";
+import { DRAWER_REORDER_STRIP_CLASS, SLIM_HAND_RAISE_PX } from "../../../hand/handFanPresentation.ts";
 import {
+  createDrawRaiseFollower,
+  createHandSettleTracker,
   drawAnchors,
   drawHandSurface,
+  drawHandRaise,
   faceImages,
   faceImagesSettled,
   isDrawerHandCard,
@@ -22,6 +26,7 @@ import {
   ownNode,
   provisionalNode,
   resolveAim,
+  resolveDrawAim,
   sourceElement,
   zoneSurface,
 } from "../cardAnchors.ts";
@@ -57,9 +62,9 @@ function mount(attributes: Record<string, string>, box: Box | null = { left: 0, 
 }
 
 afterEach(() => {
-  useGameStore.setState({ gameState: null });
+  useGameStore.setState({ gameState: null, gameMode: null });
   useAnimationStore.getState().setAnimationNewState(null);
-  useUiStore.setState({ mobileHandOpen: false });
+  useUiStore.setState({ mobileHandOpen: false, handFilter: "none" });
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
@@ -380,6 +385,45 @@ describe("zone-scoped anchors", () => {
     const anchors = drawAnchors({ from: "Library", to: "Hand", ownerId: 0 }, 50, pose!);
     expect(anchors.layer).toBe("board");
     expect(anchors.to.y).toBeCloseTo(CONTAINER_TOP + PADDING + 48 + CARD_H / 2, 2);
+
+    // The hand's row is on its way from 0 to -208px and has come as far as -50px.
+    const gliding = document.createElement("div");
+    gliding.setAttribute("data-flex-zone", "playerHandRow");
+    gliding.style.left = "-50px";
+    gliding.getAnimations = () => [{
+      transitionProperty: "left",
+      effect: { getKeyframes: () => [{ left: "0px" }, { left: "-208px" }] },
+    } as unknown as Animation];
+    container.replaceWith(gliding);
+    gliding.append(container);
+    expect(measureDrawHand(0).get(50)!.x).toBeCloseTo(pose!.x - 158, 2);
+  });
+
+  it.each([
+    { gameMode: "online", handFilter: "none", slots: 2, reorderStrips: 2 },
+    { gameMode: "spectate", handFilter: "none", slots: 2, reorderStrips: 0 },
+    // Neither card is a land. A watched hand ignores the watcher's own filter.
+    { gameMode: "online", handFilter: "lands", slots: 0, reorderStrips: 0 },
+    { gameMode: "spectate", handFilter: "lands", slots: 2, reorderStrips: 0 },
+  ] as const)("lays the open drawer out as the drawer does: $gameMode, filter $handFilter", ({ gameMode, handFilter, slots, reorderStrips }) => {
+    const ids = [50, 51];
+    useAnimationStore.getState().setAnimationNewState(buildGameState({
+      objects: buildObjectMap(...ids.map((id) => buildGameObject({ id, owner: 0, zone: "Hand" }))),
+      players: buildPlayers([{ id: 0, hand: ids }, { id: 1 }]),
+    }));
+    useGameStore.setState({ gameMode });
+    usePreferencesStore.setState({ handSort: "none" });
+    useUiStore.setState({ handFilter, mobileHandOpen: true });
+    const drawer = mount({ "data-draw-drawer-hand": "0" }, { left: 0, top: 100, width: 400, height: 300 });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 100, 170, 238));
+    const append = vi.spyOn(drawer, "append");
+
+    measureDrawHand(0);
+
+    const projected = append.mock.calls[0][0] as HTMLElement;
+    expect(projected.children).toHaveLength(slots);
+    // The buttons that move a card make each slot taller; a watcher has none.
+    expect(projected.getElementsByClassName(DRAWER_REORDER_STRIP_CLASS)).toHaveLength(reorderStrips);
   });
 
   it("predicts an opponent's next hand slot in the fan, one pose per card and the new card last", () => {
@@ -736,5 +780,161 @@ describe("surface measurement", () => {
     second.remove();
     mountImg(node, 63, 88, true);
     expect(faceImagesSettled(node)).toBe(true);
+  });
+});
+
+describe("hand settle tracker", () => {
+  it("is at rest only from the second unchanged sample of the same cards", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const fan = mount({ "data-draw-hand": "4" });
+    const target = mount({ "data-draw-hand-card": "32" }, { left: 10, top: 20, width: 60, height: 84 }, fan);
+    const neighbour = mount({ "data-draw-hand-card": "33" }, { left: 70, top: 20, width: 60, height: 84 }, fan);
+    const atRest = createHandSettleTracker(4);
+
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+
+    // One pixel of neighbour motion is still motion.
+    layOut(neighbour, { left: 71, top: 20, width: 60, height: 84 });
+    now += 16;
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+
+    // Another card joining the fan changes the set of ids.
+    mount({ "data-draw-hand-card": "34" }, { left: 130, top: 20, width: 60, height: 84 }, fan);
+    now += 16;
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+
+    // A size change counts as motion too.
+    layOut(target, { left: 10, top: 20, width: 60.5, height: 84 });
+    now += 16;
+    expect(atRest()).toBe(false);
+  });
+
+  it("answers within 4 ms from the last real sample without resampling", () => {
+    let now = 500;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const fan = mount({ "data-draw-hand": "4" });
+    const card = mount({ "data-draw-hand-card": "32" }, { left: 10, top: 20, width: 60, height: 84 }, fan);
+    const atRest = createHandSettleTracker(4);
+
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+
+    // Same frame: a moved card is not resampled and the cached answer holds.
+    layOut(card, { left: 40, top: 20, width: 60, height: 84 });
+    now += 3;
+    expect(atRest()).toBe(true);
+    // At 4 ms the move is seen.
+    now += 1;
+    expect(atRest()).toBe(false);
+  });
+
+  it("samples an opponent's card-back row when the owner has no local fan", () => {
+    let now = 900;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const row = mount({ "data-opponent-hand": "7" });
+    mount({ "data-opponent-hand-card": "50" }, { left: 10, top: 5, width: 40, height: 56 }, row);
+    const moving = mount({ "data-opponent-hand-card": "51" }, { left: 52, top: 5, width: 40, height: 56 }, row);
+    const atRest = createHandSettleTracker(7);
+
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+    layOut(moving, { left: 54, top: 5, width: 40, height: 56 });
+    now += 16;
+    expect(atRest()).toBe(false);
+  });
+
+  it("reads the review row, not the fan behind it, while a mulligan prompt is open", () => {
+    let now = 700;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const panel = mount({ "data-mulligan-panel": "open" }, null);
+    const review = mount({ "data-draw-review-hand": "4" }, { left: 100, top: 200, width: 800, height: 280 }, panel);
+    const card = mount({ "data-draw-hand-card": "32" }, { left: 100, top: 200, width: 120, height: 168 }, review);
+    const fan = mount({ "data-draw-hand": "4" });
+    mount({ "data-draw-hand-card": "32" }, { left: 0, top: 700, width: 60, height: 84 }, fan);
+    const atRest = createHandSettleTracker(4);
+
+    expect(atRest()).toBe(false);
+    now += 16;
+    expect(atRest()).toBe(true);
+    layOut(card, { left: 101, top: 200, width: 120, height: 168 });
+    now += 16;
+    expect(atRest()).toBe(false);
+  });
+});
+
+describe("draw hand raise", () => {
+  it("reads the hand's raise from the container attribute", () => {
+    const hand = mount({ "data-player-hand": "", "data-draw-hand": "4" });
+
+    expect(drawHandRaise(4)).toBe(0);
+    hand.setAttribute("data-hand-raised", "");
+    expect(drawHandRaise(4)).toBe(-SLIM_HAND_RAISE_PX);
+    hand.removeAttribute("data-hand-raised");
+    expect(drawHandRaise(4)).toBe(0);
+    expect(drawHandRaise(5)).toBe(0);
+  });
+
+  it("follows a raise change smoothly: live first value, monotonic, no overshoot, within 5% after ~300 ms", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const hand = mount({ "data-player-hand": "", "data-draw-hand": "4" });
+    hand.setAttribute("data-hand-raised", "");
+    const follow = createDrawRaiseFollower(4);
+
+    expect(follow()).toBe(-SLIM_HAND_RAISE_PX);
+
+    hand.removeAttribute("data-hand-raised");
+    let previous = -SLIM_HAND_RAISE_PX;
+    let elapsed = 0;
+    while (elapsed < 300) {
+      now += 16;
+      elapsed += 16;
+      const value = follow();
+      // Moves toward 0 (upward), never jumps there and never overshoots past it.
+      expect(value).toBeGreaterThan(previous);
+      expect(value).toBeLessThanOrEqual(0);
+      previous = value;
+    }
+    expect(elapsed).toBeGreaterThanOrEqual(300);
+    expect(Math.abs(previous - 0)).toBeLessThanOrEqual(SLIM_HAND_RAISE_PX * 0.05);
+
+    hand.setAttribute("data-hand-raised", "");
+    while (elapsed < 604) {
+      now += 16;
+      elapsed += 16;
+      const value = follow();
+      // The reverse direction is symmetric: toward -SLIM_HAND_RAISE_PX without passing it.
+      expect(value).toBeLessThan(previous);
+      expect(value).toBeGreaterThanOrEqual(-SLIM_HAND_RAISE_PX);
+      previous = value;
+    }
+    expect(Math.abs(previous + SLIM_HAND_RAISE_PX)).toBeLessThanOrEqual(SLIM_HAND_RAISE_PX * 0.05);
+  });
+
+  it("shifts a provisional draw aim's y by the raise", () => {
+    const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
+    const origin = new DOMRect(10, 20, 1000, 800);
+    const to = { x: 300, y: 200, w: 120, h: 168, angleDeg: 15 };
+
+    expect(resolveDrawAim(route, 32, origin, false, to, undefined, -SLIM_HAND_RAISE_PX)).toEqual({
+      kind: "provisional",
+      el: null,
+      pose: { ...to, x: to.x - origin.left, y: to.y - SLIM_HAND_RAISE_PX - origin.top },
+    });
+    // The default raise is zero, so a caller that passes none aims at the predicted pose.
+    expect(resolveDrawAim(route, 32, origin, false, to)).toEqual({
+      kind: "provisional",
+      el: null,
+      pose: { ...to, x: to.x - origin.left, y: to.y - origin.top },
+    });
   });
 });

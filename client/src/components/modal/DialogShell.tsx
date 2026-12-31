@@ -1,5 +1,6 @@
 import { motion, useDragControls, useIsPresent, useMotionValue, useReducedMotion } from "framer-motion";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,11 +13,13 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
+import { isAnswerPending } from "../../game/answerPending.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { FocusScope } from "../ui/FocusScope.tsx";
 import { BoxFrame } from "./BoxFrame.tsx";
-import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
+import { pressesOverHelp } from "../help/helpPresses.ts";
+import { useOptionalDialogPeek, PromptDialogCtx } from "./dialogPeekContext.ts";
 import { ScrollEdgeFades } from "./ScrollEdgeFades.tsx";
 import { useDialogSurface } from "./dialogSurface.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
@@ -124,15 +127,18 @@ export function DialogShell(props: DialogShellProps) {
 
 /** Esc-to-close: standard modal contract, for a dialog that can be dismissed. */
 function useEscapeToClose(onClose: (() => void) | undefined, listens: boolean) {
+  const isPrompt = useContext(PromptDialogCtx);
   useEffect(() => {
     if (!onClose || !listens) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // A press made over the Help sheet is the sheet's, an auto-repeat of a held
+      // press belongs to whatever took the press, and an answered prompt takes none.
+      if (e.key !== "Escape" || e.repeat || pressesOverHelp.has(e) || (isPrompt && isAnswerPending())) return;
       onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, listens]);
+  }, [onClose, listens, isPrompt]);
 }
 
 /**

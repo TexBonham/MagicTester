@@ -3,12 +3,14 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { usePlayerTarget } from "../../game/board/usePlayerTarget.ts";
+import { useOwnSeat } from "../../hooks/useOwnSeat.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useLifeBarFits } from "../../hooks/useLifeBarFits.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsSlimBar } from "../../hooks/useIsSlimBar.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -113,6 +115,7 @@ function useMovableNode(target: HTMLElement | null | undefined) {
 export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
+  const ownSeat = useOwnSeat();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
   // teammate's shared turn marks this plate and an ownerless turn marks none.
   const stateDisplay = useStateDisplay();
@@ -155,9 +158,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const seatColor = useSeatColor(playerId);
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
   const stepText = useTurnStepText();
-  // Below `lg`, and on a compact-height desktop, the stacked HUD is unchanged.
-  // Only the normal-height desktop gets the docked slim bar.
-  const slimBar = !compact;
+  // Phones and screens under 1024px wide keep the stacked HUD; the rest get the docked slim bar.
+  const slimBar = useIsSlimBar();
   const [sideControlsAnchor, setSideControlsAnchor] = useState<HTMLDivElement | null>(null);
   const sideControlsDocked = useSideControlsDock(sideControlsAnchor, sideControlsHost);
   const sideControlsNode = useMovableNode(
@@ -165,7 +167,11 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   );
   const savedRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
   const railScale = Math.min(savedRailScale, railMaxScale);
-  const label = getPlayerDisplayName(playerId, playerId);
+  // A watcher names the seat they are looking at; a seated viewer's plate is always
+  // "You", even while they pilot another seat's turn.
+  const label = ownSeat === undefined
+    ? getPlayerDisplayName(playerId, undefined, "seat")
+    : getPlayerDisplayName(playerId, playerId);
   const targetClick = playerTarget?.choose;
   // The turn-owner line is the only part of the bar that can be empty before a
   // game state exists; the bar itself never mounts then (PlayerArea gates it).

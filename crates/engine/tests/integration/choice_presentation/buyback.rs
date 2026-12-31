@@ -79,6 +79,17 @@ pub(super) fn presented(r: &GameRunner, id: ObjectId, c: &str) -> Value {
 }
 
 pub(super) fn keyword_view(r: &GameRunner, id: ObjectId, c: &str, keyword: &str) -> Value {
+    family_view(
+        r,
+        id,
+        json!({"type":"Once","cost":{"type":keyword,"cost":price(c)}}),
+    )
+}
+pub(super) fn family_view(r: &GameRunner, id: ObjectId, family: Value) -> Value {
+    binary_view(r, id, json!({"type":"PayKeywordCost","family":family}))
+}
+
+pub(super) fn binary_view(r: &GameRunner, id: ObjectId, question: Value) -> Value {
     let state = r.state();
     let obj = &state.objects[&id];
     let before = checkpoint(state);
@@ -105,7 +116,7 @@ pub(super) fn keyword_view(r: &GameRunner, id: ObjectId, c: &str, keyword: &str)
         })
     });
     let mut expected = json!({
-        "question":{"type":"PayKeywordCost","keyword":keyword,"cost":price(c)},
+        "question":question,
         "source":{"name":obj.name,"object_id":id},
         "trigger_events":[], "done_steps":[], "later_steps":[],
         "default_answer":null, "outcomes":outcomes
@@ -277,7 +288,7 @@ fn foretold_four_branches() {
             let grant = card(&mut s, P0, "As Foretold", Zone::Battlefield);
             s.with_counter(grant, engine::types::counter::CounterType::Time, 1);
             let mut r = start(s, id);
-            legacy(&r);
+            super::casting_cost::zero(&r, id);
             let (cost, p) = offer(&r, id);
             assert_eq!(
                 *cost,
@@ -436,7 +447,13 @@ pub(super) fn check_filtered(r: &GameRunner, id: ObjectId, wrong: Keyword) {
             0 => *player = P1,
             1 => p.object_id = ObjectId(0),
             2 => p.card_id.0 ^= 1,
-            3 => *origin = Origin::Casualty,
+            3 => {
+                *origin = if *origin == Origin::Casualty {
+                    Origin::Bargain
+                } else {
+                    Origin::Casualty
+                }
+            }
             4 => *gift_kind = Some(GiftKind::Card),
             5 => *cost = optional("{4}"),
             6 => *times_kicked = 1,
@@ -1011,19 +1028,25 @@ fn modifiers() {
     }
 }
 
+/// CR 702.27a: The spell with buyback offers its own additional cost.
+#[test]
+fn memory_crystal_offers_no_buyback() {
+    let (r, id) = spell("Memory Crystal", "CCC");
+    assert!(!matches!(
+        r.state().waiting_for,
+        WaitingFor::OptionalCostChoice { .. }
+    ));
+    finished(&r, id, &[], 3);
+}
+
 #[test]
 fn excluded_faces() {
-    for (name, budget, c) in [
-        ("Memory Crystal", "CCC", "{0}"),
-        ("Innocuous Insect", "CCUUU", "{1}{U}"),
-    ] {
-        let (mut r, id) = spell(name, budget);
-        assert_eq!(offer(&r, id).0, &optional(c));
-        assert!(r.state().objects[&id].keywords.contains(&keyword(c)));
-        withheld(r.state());
-        answer(&mut r, 1);
-        finished(&r, id, &[], 3);
-    }
+    let (mut r, id) = spell("Innocuous Insect", "CCUUU");
+    assert_eq!(offer(&r, id).0, &optional("{1}{U}"));
+    assert!(r.state().objects[&id].keywords.contains(&keyword("{1}{U}")));
+    withheld(r.state());
+    answer(&mut r, 1);
+    finished(&r, id, &[], 3);
 }
 
 fn decline_nonmana(r: &mut GameRunner, id: ObjectId, expected: AbilityCost, spent: u32) {
@@ -1166,11 +1189,11 @@ fn repeat_reload() {
             let (mut s, id) = board(name, budget);
             let fodder = card(&mut s, P1, "Memnite", Zone::Battlefield);
             let r = start(s, id);
-            let key = queued(&r, id, origin, 0);
+            let key = super::repeatable::admitted(&r, id, origin, 0);
             let mut r = restore(checkpoint(r.state()));
             bind_interaction_authority(r.state_mut(), InteractionSessionId("again".into()))
                 .unwrap();
-            assert_eq!(queued(&r, id, origin, 0), key);
+            assert_eq!(super::repeatable::admitted(&r, id, origin, 0), key);
             for ordinal in [true, false] {
                 let mut bad = r.state().clone();
                 let active = pending(&mut bad).additional_cost_prompt.as_mut().unwrap();
@@ -1179,6 +1202,7 @@ fn repeat_reload() {
                 } else {
                     active.grant_source = Some(fodder);
                 }
+                withheld(&bad);
                 let before = checkpoint(&bad);
                 assert!(matches!(
                     apply(&mut bad, P0, GameAction::DecideOptionalCost { index: i }),
@@ -1188,7 +1212,7 @@ fn repeat_reload() {
             }
             answer(&mut r, i);
             if i == 0 {
-                assert_eq!(queued(&r, id, origin, 1), key);
+                assert_eq!(super::repeatable::admitted(&r, id, origin, 1), key);
                 answer(&mut r, 1);
             }
             target_if_needed(&mut r, fodder);
@@ -1378,7 +1402,7 @@ fn buyback_serde() {
     ))
     .unwrap();
     assert_eq!(recorded, live_frames());
-    for frame in recorded.as_object().unwrap().values() {
+    for (name, frame) in recorded.as_object().unwrap() {
         let actor = frame["chooser"].as_u64().unwrap() as usize;
         assert!(frame["viewers"][1 - actor]
             .get("choice_presentation")
@@ -1386,11 +1410,17 @@ fn buyback_serde() {
         if let Some(view) = frame["viewers"][actor].get("choice_presentation") {
             let decoded: engine::game::derived_views::ChoicePresentation =
                 serde_json::from_value(view.clone()).unwrap();
-            assert_eq!(serde_json::to_value(decoded).unwrap(), *view);
+            let cost = &frame["wait"]["data"]["cost"]["data"]["cost"]["cost"];
+            let family = if name == "Repeat" {
+                json!({"type":"Repeatable","keyword":"Squad","cost":cost,"declared":0,"next_total":1})
+            } else {
+                json!({"type":"Once","cost":{"type":"Buyback","cost":cost}})
+            };
             assert_eq!(
-                view["question"]["cost"],
-                frame["wait"]["data"]["cost"]["data"]["cost"]["cost"]
+                view["question"],
+                json!({"type":"PayKeywordCost","family":family})
             );
+            assert_eq!(serde_json::to_value(decoded).unwrap(), *view);
         }
     }
 }

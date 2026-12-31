@@ -27,9 +27,6 @@
 //!   dropped — `ChangeZoneAll` does not carry them and the overload corpus
 //!   exiles to a hidden zone where they have no semantics.)
 //!
-//! An instruction that announces no target is not transformed: a move of what a
-//! search found, or of the spell itself, has no "target" to change.
-//!
 //! Effects with no all-matching counterpart (e.g. `Counter` — Counterflux)
 //! are preserved unchanged; the overloaded cast simply has no useful effect
 //! for those. CR 702.96a's clarification that the transformation applies
@@ -37,9 +34,7 @@
 
 #[cfg(test)]
 use crate::types::ability::TapStateChange;
-use crate::types::ability::{
-    extract_target_filter_from_effect, AbilityDefinition, Effect, EffectScope, TargetFilter,
-};
+use crate::types::ability::{AbilityDefinition, Effect, EffectScope, TargetFilter};
 use crate::types::statics::StaticMode;
 
 /// Transform an ability definition tree in place: rewrite every target-bearing
@@ -120,23 +115,22 @@ fn carry_overload_population_to_inherited_restriction(
     }
 }
 
-/// CR 702.96b: Rewrite a single `Effect` in place. Leaves an effect that
-/// announces no target ([`extract_target_filter_from_effect`]) untouched.
-fn transform_effect_in_place(effect: &mut Effect) {
-    // CR 702.96a + CR 702.96c: Overload's text change replaces only the word
-    // "target", so an instruction that announces no target stays as it is
-    // printed. Two that would break as a mass move:
-    // - Winds of Abandon's "put those cards onto the battlefield" (`ChangeZone
-    //   { origin: Library, target: Any }`) moves what its search found; as a
-    //   mass move it would empty every library.
-    // - Mizzix's Mastery's trailing "Exile Mizzix's Mastery" (`ChangeZone
-    //   { target: SelfRef }`): a mass move scans the battlefield for matches,
-    //   but the resolving spell is on the stack, so the card would fall to the
-    //   graveyard.
-    if extract_target_filter_from_effect(effect).is_none() {
-        return;
-    }
+/// CR 115.10a: Whether a `ChangeZone` filter stands for a printed "target" (and
+/// so becomes "each") rather than an object bound earlier in the resolution.
+///
+/// - Context references: Mizzix's Mastery's trailing "Exile Mizzix's Mastery"
+///   (`SelfRef`). `ChangeZoneAll` would scan the battlefield, miss the resolving
+///   spell on the stack, and let the card fall to the graveyard.
+/// - `Any`: the put step after a search (CR 701.23a), Winds of Abandon's "put
+///   those cards onto the battlefield". It receives the found cards from the
+///   search; `ChangeZoneAll` would instead move every card in every library.
+fn move_names_declared_target(target: &TargetFilter) -> bool {
+    !matches!(target, TargetFilter::Any) && !target.is_context_ref()
+}
 
+/// CR 702.96b: Rewrite a single `Effect` in place. Leaves non-target-bearing
+/// variants untouched.
+fn transform_effect_in_place(effect: &mut Effect) {
     // Replace `*effect` only when we need to rebuild the enum variant. We use
     // `std::mem::replace` against a placeholder so we can move the owned
     // fields out of the old variant without cloning.
@@ -144,6 +138,15 @@ fn transform_effect_in_place(effect: &mut Effect) {
         name: String::new(),
         description: None,
     };
+    // CR 702.96a + CR 115.10a: Overload's text change replaces only the word
+    // "target", so a move whose object is not announced as a target keeps its
+    // single-object form.
+    if let Effect::ChangeZone { target, .. } = effect {
+        if !move_names_declared_target(target) {
+            return;
+        }
+    }
+
     let owned = std::mem::replace(effect, placeholder);
     *effect = match owned {
         Effect::Destroy {
@@ -543,6 +546,23 @@ mod tests {
         );
     }
 
+    /// CR 702.96a + CR 115.10a: only a printed "target" becomes "each"; every
+    /// filter bound earlier in the resolution keeps its single-object move.
+    #[test]
+    fn only_declared_move_targets_are_promoted() {
+        assert!(move_names_declared_target(&creature_filter()));
+        for bound in [
+            TargetFilter::Any,
+            TargetFilter::SelfRef,
+            TargetFilter::ParentTarget,
+            TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+        ] {
+            assert!(!move_names_declared_target(&bound), "{bound:?}");
+        }
+    }
+
     /// CR 707.12 + CR 702.96a: Mizzix's Mastery overloaded — the top-level exile
     /// ("Exile target card …") promotes to `ChangeZoneAll` (target → each), the
     /// `CastCopyOfCard` copy/cast follows the exiled set unchanged, and the nested
@@ -577,6 +597,7 @@ mod tests {
                 },
                 cost: ManaCost::zero(),
                 count: None,
+                constraint: None,
             },
         )
         .sub_ability(self_exile);

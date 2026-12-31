@@ -6,10 +6,12 @@ import { useUiStore } from "../../stores/uiStore.ts";
 
 function picksNow() {
   const {
-    selectedAttackers, attackTargetAssignments, attackAim, attackerBands, blockerAssignments, pendingBlocker, selectedCardIds,
+    selectedAttackers, attackTargetAssignments, attackTargetDraft, attackAim, attackerBands, blockerAssignments, pendingBlocker,
+    selectedCardIds,
   } = useUiStore.getState();
   return {
-    selectedAttackers, attackTargetAssignments, attackAim, attackerBands, blockerAssignments, pendingBlocker, selectedCardIds,
+    selectedAttackers, attackTargetAssignments, attackTargetDraft, attackAim, attackerBands, blockerAssignments, pendingBlocker,
+    selectedCardIds,
   };
 }
 

@@ -9,12 +9,29 @@ use crate::types::ability::{
 use crate::types::counter::CounterType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    BatchCompletion, DigChoiceMode, DigSecondKeepPrompt, GameState, WaitingFor,
+    BatchCompletion, DigChoiceMode, DigSecondKeepPrompt, EntryWithheldKeep, GameState, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 use crate::types::resolution::LookEvidence;
 use crate::types::zones::{EtbTapState, Zone};
+
+/// CR 401.4 + CR 701.20e: ask `player` for the bottom order of `cards`, which only
+/// they may look at until they answer.
+pub(crate) fn pause_bottom_order(
+    state: &mut GameState,
+    player: PlayerId,
+    source_id: ObjectId,
+    cards: Vec<ObjectId>,
+) {
+    state.private_look_ids.clone_from(&cards);
+    state.private_look_player = Some(player);
+    state.set_waiting_for(WaitingFor::DigBottomOrder {
+        player,
+        source_id,
+        cards,
+    });
+}
 
 /// CR 701.20e + CR 608.2c: Look at top N cards (shown only to the looking player),
 /// select some to keep per the effect's instructions, rest go elsewhere.
@@ -272,21 +289,13 @@ pub(super) fn resolve_with_look(
         );
     }
 
-    // Pre-compute selectable cards by evaluating the filter against each card.
-    // CR 107.3a + CR 601.2b: Use ability context so dynamic thresholds (e.g.
-    // `CmcLE { Variable("X") }`) resolve against the caster's announced X.
-    let selectable_cards = if matches!(filter, TargetFilter::Any) {
-        cards.clone()
-    } else {
-        let ctx = FilterContext::from_ability(ability);
-        cards
-            .iter()
-            .filter(|&&card_id| matches_target_filter(state, card_id, &filter, &ctx))
-            .copied()
-            .collect()
-    };
-    let card_entry_counters =
-        resolve_card_entry_counters(state, ability, gated_counter_exprs, &selectable_cards);
+    let (selectable_cards, withheld) = keep_options(state, ability, &filter, &cards, kept_dest);
+    let card_entry_counters = resolve_card_entry_counters(
+        state,
+        ability,
+        gated_counter_exprs,
+        selectable_cards.iter().chain(&withheld),
+    );
     // CR 608.2c + CR 701.20a/701.20e: A mass "put ALL <filter> from among them
     // onto [destination] and the rest [elsewhere]" instruction is deterministic —
     // the controller keeps EVERY matching looked-at card with no selection step.
@@ -320,11 +329,19 @@ pub(super) fn resolve_with_look(
         }
     }
 
-    let keep_count = if raw_keep_num == u32::MAX as usize {
-        selectable_cards.len()
-    } else {
-        raw_keep_count
+    let keep_count_over = |selectable: usize| {
+        if raw_keep_num == u32::MAX as usize {
+            selectable
+        } else if is_up_to {
+            raw_keep_count
+        } else {
+            // CR 609.3: an exact pick demands only as many cards as the filter
+            // lets the player keep, so one with nothing eligible confirms empty.
+            raw_keep_count.min(selectable)
+        }
     };
+    let keep_count = keep_count_over(selectable_cards.len());
+    let entry_withheld = entry_withheld_keep(withheld, selectable_cards.len(), keep_count_over);
     // CR 701.20e + CR 608.2h: the count viewers without private access see —
     // the printed count clamped by the public pile size (`raw_keep_count`
     // is already pile-clamped above); the pile size for the unbounded
@@ -385,6 +402,7 @@ pub(super) fn resolve_with_look(
         prior_kept: vec![],
         constraint,
         explore_completion: None,
+        entry_withheld,
     });
 
     events.push(GameEvent::EffectResolved {
@@ -461,6 +479,43 @@ fn dig_counts(state: &GameState, ability: &ResolvedAbility) -> Option<DigCounts>
     Some(DigCounts { looked, kept })
 }
 
+// CR 608.2d: a card that can't be put onto the battlefield is not an option to keep there; it is
+// returned as withheld, beside the selectable cards.
+fn keep_options(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    cards: &[ObjectId],
+    destination: Option<Zone>,
+) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    // CR 107.3a + CR 601.2b: Use ability context so dynamic thresholds (e.g.
+    // `CmcLE { Variable("X") }`) resolve against the caster's announced X.
+    let ctx = FilterContext::from_ability(ability);
+    let matching = cards.iter().copied().filter(|&id| {
+        matches!(filter, TargetFilter::Any) || matches_target_filter(state, id, filter, &ctx)
+    });
+    match destination {
+        Some(Zone::Battlefield) => {
+            crate::game::zone_pipeline::BattlefieldPickGate::new(state, None, false, None)
+                .partition(matching)
+        }
+        _ => (matching.collect(), Vec::new()),
+    }
+}
+
+/// CR 608.2d + CR 800.4a: the withheld keep record, with the keep count `keep_count_over` gives
+/// had the withheld cards been selectable; `None` when nothing was withheld.
+pub(crate) fn entry_withheld_keep(
+    withheld: Vec<ObjectId>,
+    selectable: usize,
+    keep_count_over: impl Fn(usize) -> usize,
+) -> Option<EntryWithheldKeep> {
+    (!withheld.is_empty()).then(|| EntryWithheldKeep {
+        keep_count: keep_count_over(selectable + withheld.len()),
+        cards: withheld,
+    })
+}
+
 /// CR 122.1 + CR 614.1c: resolve entry-counter `QuantityExpr` counts to
 /// concrete u32 values up front (mirrors the ChangeZone resolver).
 fn resolve_entry_counters(
@@ -481,15 +536,17 @@ fn resolve_entry_counters(
 /// battlefield with, read for each card where it lies ("If that card has mana
 /// value 3 or less" is a question about the card in the library, not about the
 /// permanent it becomes). Gate and count are read as the instruction is
-/// applied, like [`resolve_entry_counters`].
-fn resolve_card_entry_counters(
+/// applied, like [`resolve_entry_counters`]. `cards` are all that the keep
+/// clause allows, also those withheld by [`keep_options`]: such a card can become
+/// an option before the player answers.
+fn resolve_card_entry_counters<'a>(
     state: &GameState,
     ability: &ResolvedAbility,
     conditional: &[(TargetFilter, CounterType, QuantityExpr)],
-    cards: &[ObjectId],
+    cards: impl IntoIterator<Item = &'a ObjectId>,
 ) -> Vec<(ObjectId, CounterType, u32)> {
     cards
-        .iter()
+        .into_iter()
         .flat_map(|&card| {
             enter_with_counters_for_object(state, ability, card, &[], conditional)
                 .into_iter()
@@ -529,16 +586,8 @@ fn second_keep_prompt(
     cards: &[ObjectId],
     library_owner: PlayerId,
 ) -> DigSecondKeepPrompt {
-    let selectable_cards = if matches!(second.filter, TargetFilter::Any) {
-        cards.to_vec()
-    } else {
-        let ctx = FilterContext::from_ability(ability);
-        cards
-            .iter()
-            .filter(|&&card_id| matches_target_filter(state, card_id, &second.filter, &ctx))
-            .copied()
-            .collect()
-    };
+    // CR 608.2c: the second keep's entry gate runs when that prompt is raised.
+    let (selectable_cards, _) = keep_options(state, ability, &second.filter, cards, None);
     DigSecondKeepPrompt {
         keep_count: second.keep_count.unwrap_or(1) as usize,
         up_to: second.up_to,
@@ -671,10 +720,11 @@ fn resolve_from_prior_look(
             // player chooses "put on bottom in any order" as one of the options.
             if dest == Zone::Library && rest_order == DigRestOrder::PlayerChoice && cards.len() >= 2
             {
-                state.set_waiting_for(WaitingFor::DigBottomOrder {
-                    player: ability.controller,
+                pause_bottom_order(state, ability.controller, ability.source_id, cards);
+                events.push(GameEvent::EffectResolved {
+                    kind: EffectKind::Dig,
                     source_id: ability.source_id,
-                    cards: cards.clone(),
+                    subject: None,
                 });
                 return Ok(());
             }
@@ -711,16 +761,7 @@ fn resolve_from_prior_look(
 
     // Interactive path: present DigChoice. selectable_cards uses the sacrifice
     // snapshot already stamped onto ability.context.effect_context_object.
-    let selectable_cards = if matches!(filter, TargetFilter::Any) {
-        cards.clone()
-    } else {
-        let ctx = FilterContext::from_ability(ability);
-        cards
-            .iter()
-            .filter(|&&card_id| matches_target_filter(state, card_id, &filter, &ctx))
-            .copied()
-            .collect()
-    };
+    let (selectable_cards, withheld) = keep_options(state, ability, &filter, &cards, kept_dest);
 
     // CR 608.2c: If no cards pass the filter, auto-resolve by routing all to
     // rest_dest instead of surfacing an impossible DigChoice prompt.
@@ -757,16 +798,24 @@ fn resolve_from_prior_look(
         return Ok(());
     }
 
-    let card_entry_counters =
-        resolve_card_entry_counters(state, ability, gated_counter_exprs, &selectable_cards);
+    let card_entry_counters = resolve_card_entry_counters(
+        state,
+        ability,
+        gated_counter_exprs,
+        selectable_cards.iter().chain(&withheld),
+    );
 
     // Cap keep_count to selectable count — can't keep more than there are legal
     // choices, regardless of what the effect text specifies.
-    let keep_count = if raw_keep_num == u32::MAX as usize {
-        selectable_cards.len()
-    } else {
-        raw_keep_num.min(selectable_cards.len())
+    let keep_count_over = |selectable: usize| {
+        if raw_keep_num == u32::MAX as usize {
+            selectable
+        } else {
+            raw_keep_num.min(selectable)
+        }
     };
+    let keep_count = keep_count_over(selectable_cards.len());
+    let entry_withheld = entry_withheld_keep(withheld, selectable_cards.len(), keep_count_over);
     // CR 701.20e + CR 608.2h: the count viewers without private access see —
     // the printed count clamped by the public pile size (`raw_keep_count`
     // is already pile-clamped above); the pile size for the unbounded
@@ -816,6 +865,7 @@ fn resolve_from_prior_look(
         prior_kept: vec![],
         constraint,
         explore_completion: None,
+        entry_withheld,
     });
 
     events.push(GameEvent::EffectResolved {
@@ -1621,6 +1671,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),
@@ -1714,6 +1765,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let mut events = Vec::new();
 
@@ -1786,6 +1838,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         state.park_ability_continuation(PendingContinuation::new(
             Box::new(ResolvedAbility::new(
@@ -1869,6 +1922,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
 
         let mut events = Vec::new();
@@ -1944,6 +1998,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
 
         let mut events = Vec::new();
@@ -2016,6 +2071,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
 
         let mut events = Vec::new();
@@ -2097,6 +2153,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2182,6 +2239,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2260,6 +2318,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let mut gain_life = ResolvedAbility::new(
             Effect::GainLife {
@@ -2894,6 +2953,7 @@ mod tests {
             prior_kept: vec![],
             constraint: None,
             explore_completion: None,
+            entry_withheld: None,
         };
         let action = GameAction::SelectCards {
             cards: kept.clone(),

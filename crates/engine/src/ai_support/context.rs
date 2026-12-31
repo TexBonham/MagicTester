@@ -10,27 +10,53 @@ use crate::types::player::PlayerId;
 
 use super::{
     candidates::{
-        candidate_actions_for_semantic_owner_with_probe, mana_to_keep_actions, CandidateAction,
+        candidate_actions_for_semantic_owner_with_probe, mana_to_keep_actions, ActionMetadata,
+        CandidateAction, TacticalClass,
     },
     FilterPipeline,
 };
 
-/// The state an AI seat decides on.
+/// The state `semantic_owner` decides on when an AI plays that seat.
 ///
 /// CR 805.10d: teammates' blocks are judged as one combined block. While a
 /// block split is staged, the live state doesn't hold the teammate's chosen
 /// block, so a declaration judged on it can be one the engine must reject.
 /// Decide on the staged state instead.
 ///
+/// CR 805.5a: a player may act when their team has priority, but the window
+/// names one member of the team. A search simulates each action as the member
+/// the window names, so a teammate deciding on the live state would have all
+/// its own casts and activations rejected. The window it decides on names it.
+///
 /// A scheduled event still to come is left out: no seat knows about it. Every
 /// other state is returned as is.
-pub fn ai_decision_state(state: &GameState) -> Cow<'_, GameState> {
-    let decided = if crate::game::payment_transaction::is_block_split_staged(state) {
-        Cow::Owned(crate::game::payment_transaction::project(state))
-    } else {
-        Cow::Borrowed(state)
-    };
-    crate::game::scheduled_events::without_waiting_events(decided)
+pub fn ai_decision_state(state: &GameState, semantic_owner: PlayerId) -> Cow<'_, GameState> {
+    crate::game::scheduled_events::without_waiting_events(seated_decision_state(
+        state,
+        semantic_owner,
+    ))
+}
+
+/// The staged or reseated state behind [`ai_decision_state`].
+fn seated_decision_state(state: &GameState, semantic_owner: PlayerId) -> Cow<'_, GameState> {
+    if crate::game::payment_transaction::is_block_split_staged(state) {
+        return Cow::Owned(crate::game::payment_transaction::project(state));
+    }
+    match state.waiting_for {
+        WaitingFor::Priority { player }
+            if player != semantic_owner
+                && turn_control::decision_owners(state).contains(&semantic_owner) =>
+        {
+            let mut seated = state.clone();
+            seated.waiting_for = WaitingFor::Priority {
+                player: semantic_owner,
+            };
+            seated.priority_player =
+                turn_control::authorized_submitter_for_player(state, semantic_owner);
+            Cow::Owned(seated)
+        }
+        _ => Cow::Borrowed(state),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -119,7 +145,7 @@ impl AiDecisionContract {
             // before issue. Submission still performs the public action-boundary
             // apply after exact-membership and owner checks.
             candidates: crate::game::casting::with_untap_witness_search_scope(|| {
-                let state = ai_decision_state(state);
+                let state = ai_decision_state(state, semantic_owner);
                 let mut candidates =
                     candidate_actions_for_semantic_owner_with_probe(&state, semantic_owner, None);
                 if decision_contract_requires_reducer_validation(&state) {
@@ -156,11 +182,34 @@ impl AiDecisionContract {
         }
     }
 
+    /// The bound for one actor-scoped preference `seat` submits for itself: the
+    /// action is its only candidate, and `seat` need not own the pending decision.
+    pub fn for_preference(state: &GameState, seat: PlayerId, action: GameAction) -> Self {
+        Self {
+            semantic_owner: seat,
+            authorized_actor: seat,
+            state_revision: state.state_revision,
+            candidates: vec![CandidateAction {
+                action,
+                metadata: ActionMetadata::for_actor(Some(seat), TacticalClass::Utility),
+            }],
+        }
+    }
+
     /// Checks the values that are stable within an engine state. Transport
     /// session/generation invalidation belongs to the authority that mints the
     /// opaque proposal token (WASM/server), because a restored state resets its
     /// serialized revision.
     pub fn permits(&self, state: &GameState, actor: PlayerId, action: &GameAction) -> bool {
+        // CR 724.5b: a preference names the submitting seat itself, so it is admitted for the
+        // contract's own seat without that seat owning the pending decision. A decision
+        // contract never issues a preference candidate, so it still refuses one.
+        if action.is_actor_scoped_preference() {
+            return self.state_revision == state.state_revision
+                && self.semantic_owner == actor
+                && self.authorized_actor == actor
+                && self.contains_action(state, action);
+        }
         // CR 805.5a: the semantic owner is whoever owns this decision. On a
         // shared-turn Priority window that is every living teammate — the
         // window names one member at a time, but any member may act —
@@ -202,6 +251,13 @@ impl AiDecisionContract {
     /// by the heuristic candidate sample. CR 805.10b: on a shared team turn
     /// the attack declaration is team-owned, so every expanded owner — not
     /// just the holder — gets the validator escape, mirroring `permits`.
+    /// In a staged flow the contract names a share, not the whole
+    /// declaration: the share is acceptable iff the engine would stage it
+    /// (the same [`crate::game::combat::staged_share_stageable`] gate the
+    /// reducer applies, including what teammates already staged). No
+    /// completion judgment is needed here: with other shares staged, a
+    /// failing completion reopens the declaration as a success rather than
+    /// rejecting, so every stageable share is an acceptable action.
     /// (DeclareBlockers prompts name one defender at a time, so its owner
     /// set is always the singleton holder and the widened guard is
     /// equivalent there.)
@@ -215,14 +271,24 @@ impl AiDecisionContract {
                 WaitingFor::DeclareAttackers { .. },
                 GameAction::DeclareAttackers { attacks, bands },
             ) if turn_control::decision_owners(state).contains(&self.semantic_owner) => {
-                crate::game::combat::validate_attack_declaration(state, attacks, bands).is_ok()
+                if state.staged_attack_declarations.is_empty() {
+                    return crate::game::combat::validate_attack_declaration(state, attacks, bands)
+                        .is_ok();
+                }
+                crate::game::combat::staged_share_stageable(
+                    state,
+                    self.semantic_owner,
+                    attacks,
+                    bands,
+                )
+                .is_ok()
             }
             (
                 WaitingFor::DeclareBlockers { player, .. },
                 GameAction::DeclareBlockers { assignments },
             ) if turn_control::decision_owners(state).contains(&self.semantic_owner) => {
                 crate::game::combat::validate_block_declaration_for_apply(
-                    &ai_decision_state(state),
+                    &ai_decision_state(state, self.semantic_owner),
                     *player,
                     assignments,
                 )
@@ -259,7 +325,7 @@ pub(crate) fn target_selection_requires_reducer_validation(state: &GameState) ->
 /// decline the only target-enabling kicker and receive a targetless cast.
 /// CR 601.2h: an unfinished mana payment cannot be finalized, so its pass
 /// candidate must likewise be simulated before it enters the contract.
-/// CR 732.2b: a shortcut responder may shorten only at a place the reducer admits.
+/// CR 733.2b: a shortcut responder may shorten only at a place the reducer admits.
 fn decision_contract_requires_reducer_validation(state: &GameState) -> bool {
     target_selection_requires_reducer_validation(state)
         || matches!(
@@ -554,6 +620,9 @@ mod tests {
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: rep,
             valid_attacker_ids: vec![a1, a2],
+            declarer_valid_attacker_ids: vec![],
+            valid_attacker_ids_by_owner: Default::default(),
+            reopened_reason: None,
             valid_attack_targets: vec![
                 AttackTarget::Player(PlayerId(2)),
                 AttackTarget::Player(PlayerId(3)),
@@ -747,7 +816,6 @@ mod tests {
             ordering_hint: Default::default(),
             split: None,
             other_zones: Vec::new(),
-            unopened_library: None,
         };
         (state, cards)
     }
@@ -810,5 +878,41 @@ mod tests {
         let contract = AiDecisionContract::issue(&state, PlayerId(0));
         assert!(contract.contains_action(&state, &take(&cards[..2])));
         assert!(!contract.contains_action(&state, &take(&cards[18..])));
+    }
+
+    /// CR 733.2a: a seat's key proposal applies under its preference contract though the seat
+    /// owns no decision; the seat's decision contract refuses the same preference.
+    #[test]
+    fn a_preference_contract_admits_a_key_a_decision_contract_refuses() {
+        use crate::types::game_state::{LoopDetectionMode, LoopRecordingKey};
+
+        let (p0, p1) = (PlayerId(0), PlayerId(1));
+        let mut state = GameState::new(FormatConfig::standard(), 2, 7);
+        state.phase = Phase::PreCombatMain;
+        state.active_player = p0;
+        state.priority_player = p0;
+        state.waiting_for = WaitingFor::Priority { player: p0 };
+        state.loop_detection = LoopDetectionMode::Tournament;
+        state
+            .loop_keys_held
+            .insert(p1, crate::types::phase::PhaseStopScope::AllTurns);
+        let release = GameAction::SetLoopRecordingKey {
+            key: LoopRecordingKey::Released,
+        };
+
+        let mut refused = state.clone();
+        let decision = AiDecisionContract::issue(&refused, p1);
+        assert!(matches!(
+            apply_ai_action_proposal(&mut refused, &decision, p1, release.clone(), 0),
+            AiProposalApplication::Stale
+        ));
+        assert!(refused.loop_keys_held.contains_key(&p1));
+
+        let preference = AiDecisionContract::for_preference(&state, p1, release.clone());
+        assert!(matches!(
+            apply_ai_action_proposal(&mut state, &preference, p1, release, 0),
+            AiProposalApplication::AppliedAction { .. }
+        ));
+        assert!(state.loop_keys_held.is_empty());
     }
 }
