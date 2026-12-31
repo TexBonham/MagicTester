@@ -7,7 +7,7 @@ use crate::game::zone_pipeline::{self, BatchMoveResult, ZoneMoveRequest};
 use crate::types::ability::{Effect, EffectError, EffectKind, LibraryPosition, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{BatchCompletion, GameState, WaitingFor};
-use crate::types::identifiers::ObjectId;
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
 
@@ -58,12 +58,12 @@ pub fn resolve(
     Ok(())
 }
 
-pub fn record_drawn_card(state: &mut GameState, player: PlayerId, object_id: ObjectId) {
+pub fn record_drawn_card(state: &mut GameState, player: PlayerId, card: ObjectIncarnationRef) {
     state
         .cards_drawn_this_turn
         .entry(player)
         .or_default()
-        .push(object_id);
+        .push(card);
 }
 
 pub struct TopdeckChoice<'a> {
@@ -89,6 +89,17 @@ pub(crate) fn handle_topdeck_choice(
     if choice.chosen_to_topdeck.len() < choice.min_count {
         return Err(EffectError::InvalidParam(
             "not enough cards selected".to_string(),
+        ));
+    }
+
+    let mut chosen = HashSet::new();
+    if !choice
+        .chosen_to_topdeck
+        .iter()
+        .all(|object_id| chosen.insert(*object_id))
+    {
+        return Err(EffectError::InvalidParam(
+            "the same card selected twice".to_string(),
         ));
     }
 
@@ -168,19 +179,26 @@ pub(crate) fn complete_topdeck_choice(
     });
 }
 
+/// The cards in `player`'s hand that were drawn this turn, each once: a card that was put back and
+/// drawn again is one card, and CR 400.7: one that left the hand and came back without a draw is a
+/// new object that wasn't drawn.
 fn eligible_drawn_hand_cards(state: &GameState, player: PlayerId) -> Vec<ObjectId> {
+    let mut seen = HashSet::new();
     state
         .cards_drawn_this_turn
         .get(&player)
         .into_iter()
         .flatten()
-        .copied()
-        .filter(|object_id| {
-            state
-                .objects
-                .get(object_id)
-                .is_some_and(|object| object.owner == player && object.zone == Zone::Hand)
+        .filter(|drawn| {
+            state.objects.get(&drawn.object_id).is_some_and(|object| {
+                object.owner == player
+                    && object.zone == Zone::Hand
+                    // A save from before the incarnation was recorded names the card alone.
+                    && [object.incarnation, LEGACY_INCARNATION].contains(&drawn.incarnation)
+            })
         })
+        .map(|drawn| drawn.object_id)
+        .filter(|object_id| seen.insert(*object_id))
         .collect()
 }
 
@@ -205,6 +223,7 @@ fn minimum_topdeck_count(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::game_object::ObjectIncarnationRefExt;
     use crate::game::zones::create_object;
     use crate::types::ability::{Effect, QuantityExpr, ResolvedAbility, TargetFilter};
     use crate::types::identifiers::CardId;
@@ -220,6 +239,11 @@ mod tests {
             ObjectId(99),
             PlayerId(0),
         )
+    }
+
+    fn record_drawn(state: &mut GameState, card: ObjectId) {
+        let drawn = ObjectIncarnationRef::from_object(&state.objects[&card]);
+        record_drawn_card(state, PlayerId(0), drawn);
     }
 
     #[test]
@@ -246,9 +270,9 @@ mod tests {
             "Moved".to_string(),
             Zone::Graveyard,
         );
-        state
-            .cards_drawn_this_turn
-            .insert(PlayerId(0), vec![drawn, moved]);
+        for card in [drawn, moved] {
+            record_drawn(&mut state, card);
+        }
 
         let mut events = Vec::new();
         resolve(&mut state, &make_ability(), &mut events).unwrap();
@@ -354,7 +378,7 @@ mod tests {
             Zone::Hand,
         );
         state.objects.get_mut(&drawn).unwrap().controller = PlayerId(1);
-        state.cards_drawn_this_turn.insert(PlayerId(0), vec![drawn]);
+        record_drawn(&mut state, drawn);
 
         let mut events = Vec::new();
         resolve(&mut state, &make_ability(), &mut events).unwrap();
@@ -385,9 +409,9 @@ mod tests {
             "Second".to_string(),
             Zone::Hand,
         );
-        state
-            .cards_drawn_this_turn
-            .insert(PlayerId(0), vec![first, second]);
+        for card in [first, second] {
+            record_drawn(&mut state, card);
+        }
 
         let mut events = Vec::new();
         resolve(&mut state, &make_ability(), &mut events).unwrap();

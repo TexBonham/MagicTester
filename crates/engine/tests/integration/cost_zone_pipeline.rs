@@ -14206,6 +14206,16 @@ fn per_category_exile_stays_synchronous_without_redirects() {
     );
 }
 
+/// Records that player 0 drew the card.
+fn record_drawn(runner: &mut GameRunner, card: ObjectId) {
+    let incarnation = runner.state().objects[&card].incarnation;
+    engine::game::effects::drawn_this_turn_choice::record_drawn_card(
+        runner.state_mut(),
+        P0,
+        engine::types::identifiers::ObjectIncarnationRef::of(card, incarnation),
+    );
+}
+
 /// W-R4 (red first): selected drawn cards must settle their replacement-aware
 /// Library delivery before the remaining cards' life payment or resolution event.
 #[test]
@@ -14228,12 +14238,8 @@ fn drawn_this_turn_topdeck_redirect_pauses_before_payment() {
     }
 
     let mut runner = scenario.build();
-    engine::game::effects::drawn_this_turn_choice::record_drawn_card(
-        runner.state_mut(),
-        P0,
-        topdecked,
-    );
-    engine::game::effects::drawn_this_turn_choice::record_drawn_card(runner.state_mut(), P0, kept);
+    record_drawn(&mut runner, topdecked);
+    record_drawn(&mut runner, kept);
     let ability = ResolvedAbility::new(
         Effect::ChooseDrawnThisTurnPayOrTopdeck {
             count: QuantityExpr::Fixed { value: 2 },
@@ -14321,11 +14327,7 @@ fn drawn_this_turn_topdeck_preserves_selected_library_order() {
     let kept = scenario.add_card_to_hand(P0, "Drawn-This-Turn Kept");
     let mut runner = scenario.build();
     for object_id in [first, second, kept] {
-        engine::game::effects::drawn_this_turn_choice::record_drawn_card(
-            runner.state_mut(),
-            P0,
-            object_id,
-        );
+        record_drawn(&mut runner, object_id);
     }
     let ability = ResolvedAbility::new(
         Effect::ChooseDrawnThisTurnPayOrTopdeck {

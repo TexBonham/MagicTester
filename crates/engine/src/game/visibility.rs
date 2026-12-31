@@ -15918,9 +15918,8 @@ mod tests {
             "Drawn Secret".to_string(),
             Zone::Hand,
         );
-        state
-            .cards_drawn_this_turn
-            .insert(PlayerId(1), vec![card_id]);
+        let drawn = ObjectIncarnationRef::from_object(&state.objects[&card_id]);
+        state.cards_drawn_this_turn.insert(PlayerId(1), vec![drawn]);
         state.waiting_for = WaitingFor::DrawnThisTurnTopdeckChoice {
             player: PlayerId(1),
             cards: vec![card_id],
@@ -15933,7 +15932,7 @@ mod tests {
         let filtered_self = filter_state_for_viewer(&state, PlayerId(1));
         assert_eq!(
             filtered_self.cards_drawn_this_turn.get(&PlayerId(1)),
-            Some(&vec![card_id])
+            Some(&vec![drawn])
         );
         match filtered_self.waiting_for {
             WaitingFor::DrawnThisTurnTopdeckChoice { cards, .. } => {

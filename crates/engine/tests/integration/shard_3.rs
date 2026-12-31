@@ -138,6 +138,7 @@ mod drake_familiar_unrestricted_return_to_hand;
 mod draw_cost_payment_authority;
 mod draw_delivery_preview;
 mod draw_preflight_matches_live_pipeline;
+mod drawn_this_turn_choice_names_each_card_once;
 mod dreadhorde_invasion_amass;
 mod dream_devourer_foretell_trigger;
 mod dream_harvest_free_cast_this_way;

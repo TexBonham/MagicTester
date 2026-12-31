@@ -35,7 +35,7 @@ use crate::types::game_state::{
     active_trigger_ledger_bindings_equal, object_content_eq, AbilityUsageKey, DamageEventKey,
     DamageRecord, GameState, LKISnapshot, StackEntry, StackEntryKind, TrackedMemberOrigin,
 };
-use crate::types::identifiers::{CardId, ObjectId, TriggerFiring};
+use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef, TriggerFiring};
 use crate::types::mana::ManaType;
 use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
 use crate::types::player::{Player, PlayerId};
@@ -4850,7 +4850,7 @@ pub(crate) struct CertifiedInstructedDeparture {
 fn drawn_between<'a>(
     prior: &'a GameState,
     current: &'a GameState,
-) -> Option<BTreeMap<PlayerId, &'a [ObjectId]>> {
+) -> Option<BTreeMap<PlayerId, &'a [ObjectIncarnationRef]>> {
     // `record_drawn_card` PUSHES, so within one turn each player's vector is append-only and the
     // period's slice is exactly the suffix appended between the two frames — an id drawn in an
     // EARLIER period of the same turn, returned to a library and departed later, sits in the
@@ -4926,7 +4926,7 @@ pub(crate) fn certify_instructed_library_departure(
     let drawn_this_period: HashSet<ObjectId> = drawn_between(prior, current)?
         .into_values()
         .flatten()
-        .copied()
+        .map(|drawn| drawn.object_id)
         .collect();
 
     // C1a, candidate set. Present in BOTH frames (CR 400.7 makes the departed card a new
@@ -25745,6 +25745,11 @@ mod tests {
         oid
     }
 
+    /// The journal entry of a drawn card that hasn't changed zones since.
+    fn drawn_ref(card: ObjectId) -> ObjectIncarnationRef {
+        ObjectIncarnationRef::of(card, 0)
+    }
+
     /// Move `id` out of its owner's library into `to` with its `ObjectId` PRESERVED — the
     /// shape `zones::move_to_zone` produces, and the shape CR 400.7 makes a new object at the
     /// rules level without making a new id here.
@@ -25884,7 +25889,7 @@ mod tests {
             .cards_drawn_this_turn
             .entry(CERT_CASTER)
             .or_default()
-            .push(caster_card);
+            .push(drawn_ref(caster_card));
         assert!(certify(&prior, &drawn).is_none());
     }
 
@@ -25933,7 +25938,7 @@ mod tests {
                 .cards_drawn_this_turn
                 .entry(CERT_VICTIM)
                 .or_default()
-                .push(drawn);
+                .push(drawn_ref(drawn));
             assert!(
                 certify(&prior, &current).is_none(),
                 "a card the engine recorded as DRAWN is dropped from the candidate set, so its \
@@ -25965,12 +25970,12 @@ mod tests {
             .cards_drawn_this_turn
             .entry(CERT_VICTIM)
             .or_default()
-            .push(departed);
+            .push(drawn_ref(departed));
         current
             .cards_drawn_this_turn
             .entry(CERT_VICTIM)
             .or_default()
-            .push(departed);
+            .push(drawn_ref(departed));
         assert!(
             certify(&prior, &current).is_some(),
             "an id drawn in an earlier period of the same turn is in the prefix and is admitted"
@@ -25990,7 +25995,7 @@ mod tests {
             .cards_drawn_this_turn
             .entry(CERT_VICTIM)
             .or_default()
-            .push(ObjectId(999));
+            .push(drawn_ref(ObjectId(999)));
         assert!(
             certify(&prior, &current).is_none(),
             "a CLEARED victim journal is not an extension of the prior one, so the period is \
@@ -26003,10 +26008,11 @@ mod tests {
             .cards_drawn_this_turn
             .entry(CERT_VICTIM)
             .or_default()
-            .push(ObjectId(999));
-        current
-            .cards_drawn_this_turn
-            .insert(CERT_VICTIM, vec![ObjectId(999), ObjectId(998)]);
+            .push(drawn_ref(ObjectId(999)));
+        current.cards_drawn_this_turn.insert(
+            CERT_VICTIM,
+            [999, 998].map(|id| drawn_ref(ObjectId(id))).to_vec(),
+        );
         assert!(
             certify(&prior, &current).is_some(),
             "PAIRED POSITIVE: an extended journal certifies, so the row above is a refusal and \
@@ -26020,7 +26026,7 @@ mod tests {
             .cards_drawn_this_turn
             .entry(CERT_CASTER)
             .or_default()
-            .push(ObjectId(997));
+            .push(drawn_ref(ObjectId(997)));
         assert!(
             certify(&prior, &current).is_none(),
             "a non-extension on the CASTER's vector refuses the period as well"
@@ -26576,7 +26582,7 @@ mod tests {
             .cards_drawn_this_turn
             .entry(owner)
             .or_default()
-            .push(ObjectId(900));
+            .push(drawn_ref(ObjectId(900)));
     }
 
     /// **The cover admits a certified departure and ONLY a certified one.**
@@ -27129,7 +27135,11 @@ mod tests {
         remove_from_zone(&mut current, card, Zone::Library, caster);
         add_to_zone(&mut current, card, Zone::Hand, caster);
         current.objects.get_mut(&card).expect("drawn card").zone = Zone::Hand;
-        crate::game::effects::drawn_this_turn_choice::record_drawn_card(&mut current, caster, card);
+        crate::game::effects::drawn_this_turn_choice::record_drawn_card(
+            &mut current,
+            caster,
+            drawn_ref(card),
+        );
         (prior, current)
     }
 

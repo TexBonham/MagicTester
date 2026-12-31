@@ -2660,8 +2660,14 @@ fn build_all_direct_numeric_maps_state() -> GameState {
     state.first_card_drawn_this_turn =
         HashMap::from([(PlayerId(0), ObjectId(11)), (PlayerId(1), ObjectId(22))]);
     state.cards_drawn_this_turn = HashMap::from([
-        (PlayerId(0), vec![ObjectId(11)]),
-        (PlayerId(1), vec![ObjectId(21), ObjectId(22)]),
+        (PlayerId(0), vec![ObjectIncarnationRef::of(ObjectId(11), 1)]),
+        (
+            PlayerId(1),
+            vec![
+                ObjectIncarnationRef::of(ObjectId(21), 1),
+                ObjectIncarnationRef::of(ObjectId(22), 2),
+            ],
+        ),
     ]);
     state.spells_cast_this_game = HashMap::from([(PlayerId(0), 1), (PlayerId(1), 2)]);
     let first_spell = SpellCastRecord {

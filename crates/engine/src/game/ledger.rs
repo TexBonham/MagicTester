@@ -798,9 +798,7 @@ pub fn apply_resolved_ledger_edit(
             player_state.drew_from_empty_library = *resulting_drew_from_empty_library;
             if let Some(object) = drawn_object {
                 crate::game::effects::drawn_this_turn_choice::record_drawn_card(
-                    state,
-                    *player,
-                    object.object_id,
+                    state, *player, *object,
                 );
             }
             match resulting_first_card_drawn_this_turn {

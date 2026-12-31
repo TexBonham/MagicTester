@@ -41917,12 +41917,12 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub first_card_drawn_this_turn: HashMap<PlayerId, ObjectId>,
-    /// Object IDs of cards actually drawn this turn, per player. Cards remain
-    /// in this list even if they later leave hand; consumers filter by current
-    /// zone when presenting choices.
+    /// Cards actually drawn this turn, per player, one entry per draw. Entries
+    /// stay when a card later leaves the hand; CR 400.7: the incarnation tells the
+    /// drawn card from the new object it becomes when it comes back another way.
     #[serde(default, skip_serializing_if = "omit_client_unread_or_empty_hash_map")]
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
-    pub cards_drawn_this_turn: HashMap<PlayerId, Vec<ObjectId>>,
+    pub cards_drawn_this_turn: HashMap<PlayerId, Vec<ObjectIncarnationRef>>,
     /// CR 702.94a + CR 603.11: FIFO queue of miracle reveal offers accumulated
     /// during the current action's resolution. Populated by the draw pipeline
     /// when a card with `Keyword::Miracle(cost)` becomes the first card drawn
@@ -97491,7 +97491,9 @@ mod client_unread_journal_tests {
             0,
             TriggerSourceContext::counters_only_projection(HashMap::new()),
         );
-        state.cards_drawn_this_turn.insert(P0, vec![id]);
+        state
+            .cards_drawn_this_turn
+            .insert(P0, vec![ObjectIncarnationRef::of(id, 0)]);
         state
             .cards_exiled_with_source_this_turn
             .insert(id, vec![id]);
