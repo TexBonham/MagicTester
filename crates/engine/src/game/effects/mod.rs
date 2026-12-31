@@ -25436,6 +25436,8 @@ fn optional_instruction_is_infeasible(
             target: TargetFilter::SelfRef,
             ..
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
+        // CR 608.2d: "you may <A> or <B>" offers nothing when neither can be done.
+        Effect::ChooseOneOf { .. } => choose_one_of::every_option_is_impossible(state, ability),
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the
@@ -36245,6 +36247,8 @@ fn resolve_chain_body(
             // CR 701.17b: the resolver would mill the short library the player
             // couldn't choose to mill.
             | Effect::Mill { .. }
+            // CR 608.2d: with no option to take, "If you do" riders stay gated.
+            | Effect::ChooseOneOf { .. }
     ) || (ability.optional_for.is_none()
         && matches!(
             &ability.effect,
@@ -36825,6 +36829,16 @@ fn resolve_chain_body(
         mover.set_unpinned_targets(vec![TargetRef::Object(only)]);
         apply_parent_chain_context(&mut mover, ability, None, state);
         return resolve_ability_chain_step(state, &mover, events, depth + 1);
+    }
+
+    // CR 608.2d: "A or B" with one possible option is performed without a question.
+    if let Some(option) = choose_one_of::only_possible_option(state, ability) {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::ChooseOneOf,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return resolve_ability_chain_step(state, &option, events, depth + 1);
     }
 
     // CR 115.10 + CR 115.10a + CR 608.2d: an untargeted `TargetOnly` ("choose a creature you

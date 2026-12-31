@@ -340,19 +340,8 @@ fn castable_with_no_artifact_to_receive_counters() {
     );
     drop(outcome);
 
-    // The counter-KIND choice is still a legal choice and is still offered
-    // (CR 608.2d bars only impossible options — picking "+1/+1" is possible;
-    // it is the RECIPIENT that has no candidate).
-    match &runner.state().waiting_for {
-        WaitingFor::ChooseOneOfBranch { branches, .. } => assert_eq!(branches.len(), 2),
-        other => panic!("expected the counter-kind prompt, got {other:?}"),
-    }
-    runner
-        .act(GameAction::ChooseBranch { index: 0 })
-        .expect("choosing a kind must succeed even with no recipient available");
-
-    // CR 608.2d: zero legal recipients is a silent no-op, not a hang and not a
-    // crash. The pipeline returns to priority with no counters anywhere.
+    // CR 608.2d: without an artifact to put them on, neither "+1/+1 counters" nor
+    // "charge counters" can be done, so nobody is asked and nothing happens.
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
         "expected a clean return to priority, got {:?}",

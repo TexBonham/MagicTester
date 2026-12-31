@@ -503,6 +503,7 @@ mod illuminated_folio_reveal_cost;
 mod illusionists_gambit;
 mod immediate_chosen_player_attack_condition;
 mod immortal_obligation;
+mod impossible_half_of_a_choice;
 mod imprison_this_insolent_wretch;
 mod impulse_exile_swept_to_the_graveyard;
 mod in_search_of_greatness;
