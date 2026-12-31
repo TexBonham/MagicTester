@@ -604,12 +604,16 @@ pub fn resolve(
     // itself names who orders them (CR 101.1: "… in any order" in the
     // controller's instruction). One card per owner has nothing to arrange and
     // is delivered below. A linked-exile pool is a resolution-time scan, not the
-    // announcement. Resolution-time selections and ordered searches already
+    // announcement, and is arranged only for the player its instruction names
+    // ("look at the exiled cards and put them on top … in any order", Scroll
+    // Rack). Resolution-time selections and ordered searches already
     // carry the chooser's own arrangement and never announce a target set.
-    if announced_target_set
-        && !target_filter.references_exiled_by_source()
-        && position_can_be_arranged
-    {
+    let arranged_as_a_group = if target_filter.references_exiled_by_source() {
+        arranger_filter.is_some()
+    } else {
+        announced_target_set
+    };
+    if arranged_as_a_group && position_can_be_arranged {
         let owner_batches = super::change_zone::group_object_ids_by_owner_apnap(state, to_place);
         if owner_batches.iter().any(|(_, cards)| cards.len() >= 2) {
             // CR 401.4 + CR 101.1 + CR 608.2c + CR 608.2d: the arranger the

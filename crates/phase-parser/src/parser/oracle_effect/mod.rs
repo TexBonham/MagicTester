@@ -25843,7 +25843,8 @@ fn refine_put_at_library_position(
                         };
                     }
                     // CR 401.4 + CR 608.2c: "those cards" (a tracked set the
-                    // chain already named) placed "in any order" is ordered by
+                    // chain already named, or the cards this source exiled:
+                    // Scroll Rack) placed "in any order" is ordered by
                     // the player following the instruction, not each card's
                     // owner. A bare pronoun partition ("any number of them") is
                     // not a named set and keeps its owner-arranged base shape.
@@ -25852,6 +25853,7 @@ fn refine_put_at_library_position(
                             *target,
                             TargetFilter::TrackedSet { .. }
                                 | TargetFilter::TrackedSetFiltered { .. }
+                                | TargetFilter::ExiledBySource
                         )
                     {
                         if let Some(follower) = follower {
