@@ -70,7 +70,7 @@ use crate::types::ability::{
     TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling, VoteSubject, VoteTally,
     VoterScope, ZoneOwner,
 };
-use crate::types::ability::{HistoryWindow, TurnWindow};
+use crate::types::ability::{HistoryWindow, ShieldKind, TurnWindow};
 use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
 use crate::types::ability_visit::DefinitionNode;
 use crate::types::ability_visit::{
@@ -2552,8 +2552,12 @@ fn unconditional_valmod_leading_if_is_only_if_marker(
     if body.split_whitespace().filter(|w| *w == "if").count() != 1 {
         return false;
     }
+    // CR 615.1a: "if damage would be dealt to ~, prevent that damage" behind an ability word (Khârn
+    // the Betrayer) names the event of a prevention shield in the same way.
     parsed.replacements.iter().any(|r| {
-        (r.damage_modification.is_some() || r.quantity_modification.is_some())
+        (r.damage_modification.is_some()
+            || r.quantity_modification.is_some()
+            || matches!(r.shield_kind, ShieldKind::Prevention { .. }))
             && r.condition.is_none()
     })
 }
@@ -3496,8 +3500,9 @@ enum ForEachCarrier<'a> {
     Choice(PerPlayerScope),
     /// CR 700.3: "For each opponent, you choose one of their piles" (Make an Example).
     PileChoice,
-    /// CR 701.38d: "For each time vote, take an extra turn" (Expropriate): the body is
-    /// that choice's slot of a vote that resolves once per ballot.
+    /// CR 701.38d: "For each time vote, take an extra turn" (Expropriate), "for each player who
+    /// chose fortune, you draw a card" (Seize the Spotlight): the body is that choice's slot of a
+    /// vote that resolves once per ballot.
     Vote(&'a str),
     /// CR 705.2: "For each flip you won, create a token" (Mirror March), "for each coin
     /// that comes up heads" (Ral Zarek): the reward is the run's branch.
@@ -12126,6 +12131,21 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             !has_swallowed_detector(&parsed, "Condition_If"),
             "unconditional value-modifier replacement's leading applicability-if \
              must not report a swallowed condition: {:?}",
+            parsed.parse_warnings
+        );
+    }
+
+    #[test]
+    fn condition_if_accepts_a_prevention_behind_an_ability_word() {
+        let parsed = parse_named(
+            "The Betrayer — If damage would be dealt to Khârn the Betrayer, prevent that damage \
+             and an opponent of your choice gains control of it.",
+            "Khârn the Betrayer",
+            &["Legendary", "Creature", "Astartes", "Berserker"],
+        );
+        assert!(
+            !has_swallowed_detector(&parsed, "Condition_If"),
+            "{:?}",
             parsed.parse_warnings
         );
     }

@@ -213,7 +213,7 @@ fn settle_with_optional(runner: &mut GameRunner, accept: bool) -> bool {
 
 /// Event-collecting variant of [`settle_with_optional`] for the Vislor rows
 /// (VM R5/R17): drives priority passes and `OptionalEffectChoice` answers until
-/// the stack is empty, accumulating every submitted action's events. Returns
+/// the stack is empty or an opponent must be chosen, accumulating every submitted action's events. Returns
 /// the offered flag plus the collected event stream.
 fn settle_with_optional_collecting(
     runner: &mut GameRunner,
@@ -236,6 +236,7 @@ fn settle_with_optional_collecting(
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => {
                 return (offered, events)
             }
+            WaitingFor::NamedChoice { .. } => return (offered, events),
             WaitingFor::Priority { .. } => {
                 let result = runner
                     .act(GameAction::PassPriority)
@@ -691,8 +692,7 @@ fn donate_retarget_slots_derive_both_recipient_and_object() {
 /// VM R5: Vislor Turlough's untargeted "an opponent" recipient claims NO slot
 /// (the naive gate trap: its pre-normalization shape is identical to a
 /// declared `Typed{Opponent}`), and the 1v1 end-to-end handoff still works.
-/// The Goad node RUNS (`EffectResolved{Goad}` present — the paired positive
-/// for R17's absence assert, proving the instrument observes Goad runs) but
+/// The Goad node RUNS (`EffectResolved{Goad}` present) but
 /// goads nothing: `goaded_by` stays empty (pre-existing `goad_targets` no-op).
 /// Green at base and after the fix; red only if the untargeted normalization
 /// is reverted while the gate stands.
@@ -750,7 +750,7 @@ fn vislor_untargeted_recipient_claims_no_slot() {
     assert_eq!(
         kinds,
         vec![EffectKind::GiveControl, EffectKind::Goad],
-        "the 1v1 stream runs GiveControl then Goad (R17's paired positive): {kinds:?}"
+        "the 1v1 stream runs GiveControl then Goad: {kinds:?}"
     );
     assert!(
         runner.state().objects[&vislor].goaded_by.is_empty(),
@@ -2454,13 +2454,10 @@ fn iroh_illegal_object_does_nothing() {
     assert_priority_and_empty_stack(&runner, "R16");
 }
 
-/// VM R17: Vislor in 3-player. Accepting with an ambiguous untargeted
-/// recipient performs no handoff (unchanged) AND suppresses the "If you do"
-/// Goad node entirely (changed-correct): zero `EffectResolved{Goad}` events
-/// post-fix, exactly one at base (the latch-true run). The `goaded_by`-empty
-/// assert is non-discriminating (S3 no-op both ways). Red at base.
+/// VM R17: Vislor in 3-player. After the yes, P0 chooses which opponent gets
+/// Vislor (CR 608.2d); the "If you do" Goad node runs behind the handoff.
 #[test]
-fn vislor_three_player_no_handoff_no_goad() {
+fn vislor_three_player_asks_who_gains_control() {
     let mut scenario = GameScenario::new_n_player(3, 7);
     scenario.at_phase(Phase::PreCombatMain);
     let vislor = scenario
@@ -2469,26 +2466,32 @@ fn vislor_three_player_no_handoff_no_goad() {
         .id();
     let mut runner = scenario.build();
     runner.cast(vislor).commit();
-    let (offered, events) = settle_with_optional_collecting(&mut runner, true);
+    let (offered, mut events) = settle_with_optional_collecting(&mut runner, true);
     assert!(offered, "the 'you may' choice is offered");
+    let WaitingFor::NamedChoice {
+        player, options, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("P0 chooses: {:?}", runner.state().waiting_for);
+    };
+    assert_eq!((player, options.len()), (P0, 2));
+    let result = runner
+        .act(GameAction::ChooseOption {
+            choice: P2.0.to_string(),
+        })
+        .expect("P2 is an opponent");
+    events.extend(result.events);
 
-    assert_eq!(runner.state().objects[&vislor].controller, P0, "no handoff");
+    assert_eq!(runner.state().objects[&vislor].controller, P2);
     let kinds = resolved_kinds(&events);
-    let goad_count = kinds
-        .iter()
-        .filter(|kind| **kind == EffectKind::Goad)
-        .count();
     assert_eq!(
-        goad_count, 0,
-        "zero Goad events post-fix (exactly one at base): {kinds:?}"
-    );
-    assert!(
-        kinds.is_empty(),
-        "no EffectResolved events at all in the 3p window (R5's 1v1 [GiveControl, Goad] proves the instrument fires): {kinds:?}"
-    );
-    assert!(
-        runner.state().objects[&vislor].goaded_by.is_empty(),
-        "non-discriminating: un-goaded both ways (S3 no-op)"
+        kinds
+            .iter()
+            .filter(|kind| matches!(kind, EffectKind::GiveControl | EffectKind::Goad))
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![EffectKind::GiveControl, EffectKind::Goad],
+        "{kinds:?}"
     );
     assert_priority_and_empty_stack(&runner, "R17");
 }

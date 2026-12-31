@@ -14,6 +14,7 @@
 
 pub mod support;
 
+mod an_opponent_of_your_choice_gains_control;
 mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
 

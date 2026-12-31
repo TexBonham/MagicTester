@@ -1,8 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
-    give_control_recipient_slot_filter, ChoiceAssignmentSide, ContinuousModification, Duration,
-    Effect, EffectError, EffectKind, ObjectPlayerAssignment, ResolvedAbility, TargetFilter,
-    TargetRef,
+    give_control_recipient_slot_filter, ChoiceAssignmentSide, ChoiceType, ContinuousModification,
+    ControllerRef, Duration, Effect, EffectError, EffectKind, ObjectPlayerAssignment,
+    ResolvedAbility, SubAbilityLink, TargetFilter, TargetRef, TargetSelectionMode, TypedFilter,
 };
 use crate::types::events::{
     ControlChangeEvidence, ControlChangeInstructionCapture, ControlChangeObservation, GameEvent,
@@ -568,14 +568,64 @@ fn give_control_recipient<'a>(
     Ok(ControlRecipient::Single(recipient_id))
 }
 
+/// CR 608.2d: "an opponent of your choice gains control of it" (Khârn the Betrayer), "you may have
+/// an opponent gain control of it" (Vislor Turlough). Nobody was announced, so with two or more
+/// opponents you choose one as you follow the instruction. The answer is that choice with the
+/// instruction behind it, given to the chosen player; `None` when there is nothing to choose.
+/// The caller has passed the instruction's own gates, so the instruction behind the choice has none.
+pub(crate) fn recipient_choice(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ResolvedAbility> {
+    let Effect::GiveControl {
+        target,
+        recipient: TargetFilter::Opponent,
+    } = &ability.effect
+    else {
+        return None;
+    };
+    let announced = ability
+        .targets
+        .iter()
+        .any(|target| matches!(target, TargetRef::Player(_)));
+    let candidates = crate::game::players::opponents(state, ability.controller)
+        .into_iter()
+        .filter(|&player| crate::game::players::is_alive(state, player))
+        .count();
+    if announced || candidates < 2 {
+        return None;
+    }
+    let chosen = ControllerRef::ChosenPlayer {
+        index: u8::try_from(ability.chosen_players.len()).ok()?,
+    };
+    let mut give = ability.clone();
+    give.effect = Effect::GiveControl {
+        target: target.clone(),
+        recipient: TargetFilter::Typed(TypedFilter::default().controller(chosen)),
+    };
+    give.condition = None;
+    give.else_ability = None;
+    give.sub_link = SubAbilityLink::ContinuationStep;
+    let mut choice = ability.clone();
+    choice.effect = Effect::Choose {
+        chooser: ControllerRef::You,
+        choice_type: ChoiceType::opponent(),
+        persist: false,
+        selection: TargetSelectionMode::Chosen,
+    };
+    choice.condition = None;
+    choice.else_ability = None;
+    choice.sub_ability = Some(Box::new(give));
+    Some(choice)
+}
+
 /// CR 608.2d: "The player can't choose an option that's illegal or impossible."
 /// Returns `true` when an optional `GiveControl` (`you may have <recipient>
 /// gain control of <object>`) cannot transfer control of any live phased-in
 /// battlefield object to its required recipient at resolution:
 /// - `TargetFilter::Opponent` without an explicit stack-target slot (`Vislor
-///   Turlough`) defers recipient disambiguation to `resolve_give` as long as
-///   at least one opponent is alive, so multiplayer ambiguity still offers the
-///   choice (`R17`).
+///   Turlough`) needs one living opponent; which one is chosen after the yes
+///   (`recipient_choice`).
 /// - Otherwise (`Iroh`, `Assault Suit`, `Slicer`, `Tahngarth`), the recipient
 ///   must resolve to a living player (`CR 800.4a` / `CR 608.2b` partial pruning).
 /// - Every path requires at least one live, phased-in battlefield object

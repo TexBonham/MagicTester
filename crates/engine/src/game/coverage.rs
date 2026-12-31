@@ -9403,25 +9403,24 @@ enum AbilityNodeGap<'a> {
     UnboundControlRecipient,
 }
 
-/// The coverage label for a GiveControl whose player recipient ("an opponent") is
-/// never announced or chosen: `resolve_give` binds it only when exactly one
-/// player qualifies, so it fails with two or more qualifying players.
-/// Declared recipients ("target player", "target opponent") announce via slots
-/// and retired from this gap; the label key stays stable.
+/// The coverage label for a GiveControl whose player recipient is never
+/// announced or chosen: `resolve_give` binds it only when exactly one player
+/// qualifies, so it fails with two or more qualifying players. Declared
+/// recipients ("target player", "target opponent") announce via slots, and "an
+/// opponent" is chosen on resolution (`effects::gain_control::recipient_choice`);
+/// the label key stays stable.
 pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
 
-/// CR 601.2c / CR 608.2d: a still-unbound GiveControl recipient — bare
-/// `TargetFilter::Opponent` ("an opponent"), or a declared-target shape the
-/// announcement gate does not fire on — that no target slot or choice binds,
-/// so `unique_recipient_from_filter` resolves it only when one player
-/// qualifies. Reuses the gate as the single authority.
+/// CR 601.2c / CR 608.2d: a still-unbound GiveControl recipient — a
+/// declared-target shape the announcement gate does not fire on — that no
+/// target slot or choice binds, so `unique_recipient_from_filter` resolves it
+/// only when one player qualifies. Reuses the gate as the single authority.
 fn give_control_recipient_is_unbound(effect: &Effect) -> bool {
     matches!(
         effect,
         Effect::GiveControl { recipient, .. }
-            if matches!(recipient, TargetFilter::Opponent)
-                || (crate::types::ability::payer_is_declared_target(recipient)
-                    && crate::types::ability::give_control_recipient_slot_filter(effect).is_none())
+            if crate::types::ability::payer_is_declared_target(recipient)
+                && crate::types::ability::give_control_recipient_slot_filter(effect).is_none()
     )
 }
 
@@ -32778,9 +32777,9 @@ mod unpublished_event_source_tests {
     }
 
     /// CR 601.2c / CR 608.2d: announced GiveControl recipients ("target player",
-    /// "target opponent") claim slots and retired from the unbound-recipient
-    /// gap; bare-`Opponent` ("an opponent") recipients are still gapped; a
-    /// context recipient is not.
+    /// "target opponent") claim slots, and a bare `Opponent` ("an opponent") is
+    /// chosen on resolution: neither is an unbound recipient, nor is a context
+    /// recipient.
     #[test]
     fn give_control_player_recipient_is_an_unbound_recipient_gap() {
         // Retired: declared recipients announce via slots (no gap).
@@ -32820,8 +32819,8 @@ mod unpublished_event_source_tests {
             );
         }
 
-        // Retained: untargeted "an opponent" normalizes to bare `Opponent`,
-        // which no slot binds (still gapped).
+        // Retired: an untargeted "an opponent" normalizes to bare `Opponent`,
+        // which the player chooses on resolution.
         for (name, type_line, types, oracle) in [
             (
                 "Vislor Turlough",
@@ -32838,7 +32837,7 @@ mod unpublished_event_source_tests {
         ] {
             let face = parsed_face(name, type_line, types, oracle);
             assert!(
-                card_face_gaps(&face)
+                !card_face_gaps(&face)
                     .iter()
                     .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
                 "{name}: {:?}",

@@ -36834,6 +36834,11 @@ fn resolve_chain_body(
         _ => ability,
     };
 
+    // CR 608.2d: "an opponent of your choice gains control of it" asks which one first.
+    if let Some(choice) = gain_control::recipient_choice(state, ability) {
+        return resolve_chain_body(state, &choice, events, depth, payment_choice, None);
+    }
+
     // CR 608.2d + CR 115.10a: An untargeted `PutCounter` recipient ("any
     // creature you control", no literal "target") or the object whose counter
     // kind is chosen ("a kind of counter on a creature you control") is chosen
