@@ -144,7 +144,7 @@ fn sidisi_returns_a_creature_that_costs_one_more() {
         ..Answers::default()
     };
     activate_until(&mut runner, sidisi, 0, "ChooseXValue", &mut answers);
-    assert_eq!(range(&runner), (0, 3));
+    assert_eq!(range(&runner), (3, 3), "a card with mana value X plus 1");
     assert!(refused(&mut runner, 2), "Sidisi can't go for its own cost");
     assert!(refused(&mut runner, 0), "no card with mana value 1");
     settle(&mut runner, &mut answers);
