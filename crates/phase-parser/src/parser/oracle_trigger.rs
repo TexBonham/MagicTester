@@ -3783,6 +3783,10 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             ability,
             event_player_is_scoped,
         );
+        // Where the source itself is the subject of the event, it is what "other" leaves out anyway.
+        if def.valid_card != Some(TargetFilter::SelfRef) {
+            exclude_event_object_it_is_compared_with(ability);
+        }
     }
     // CR 603.2c: `try_parse_counter_trigger` marks the kind-agnostic "one or
     // more counters" phrasing as batched-by-phrasing (`def.batched = true`) but
@@ -8420,6 +8424,47 @@ fn parse_unless_return_to_hand(rest: &str) -> Option<AbilityCost> {
         filter: Some(filter),
         from_zone,
     })
+}
+
+/// CR 603.2 + CR 608.2c: "Whenever a creature enters, destroy all other creatures that share a
+/// color with it": where the phrase itself compares with the object of the event, "other" and
+/// "another" are other than that object, not other than the source (Spreading Plague, Cloudstone
+/// Curio). Without the comparison ("Whenever a land you control enters, another target creature
+/// …") the source keeps the word.
+fn exclude_event_object_it_is_compared_with(def: &mut AbilityDefinition) {
+    fn exclude_compared_object(filter: &mut TargetFilter) {
+        match filter {
+            TargetFilter::Typed(typed) => {
+                let compared = typed.properties.iter().find_map(|property| match property {
+                    FilterProp::SharesQuality {
+                        reference: Some(reference),
+                        ..
+                    } if **reference == TargetFilter::TriggeringSource => Some(reference.clone()),
+                    _ => None,
+                });
+                let Some(reference) = compared else { return };
+                for property in &mut typed.properties {
+                    if matches!(property, FilterProp::Another) {
+                        *property = FilterProp::DistinctFrom {
+                            reference: reference.clone(),
+                        };
+                    }
+                }
+            }
+            TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+                filters.iter_mut().for_each(exclude_compared_object);
+            }
+            _ => {}
+        }
+    }
+
+    crate::parser::oracle_effect::each_target_filter_mut(
+        &mut def.effect,
+        &mut exclude_compared_object,
+    );
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        exclude_event_object_it_is_compared_with(next);
+    }
 }
 
 /// CR 603.4: Rewrite any `FilterProp::Another` inside a `TargetFilter` to

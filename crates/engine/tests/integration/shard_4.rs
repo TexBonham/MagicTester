@@ -620,6 +620,7 @@ mod optional_replacement_decline_unreplaced_event;
 mod oracle_of_the_alpha_conjure_power_nine;
 mod orzhov_advokist;
 mod other_than_attached_host_exclusion;
+mod other_than_the_permanent_that_entered;
 mod otherwise_conditional_effects;
 mod out_of_the_tombs_draw_substitute;
 mod outlaws_merriment_rogue_trigger;
