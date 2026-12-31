@@ -20701,6 +20701,7 @@ fn latched_property_kind(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -23340,7 +23341,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp, reader: BindingReader) -> boo
         },
         // CR 607.2a: the source's linked-exile population, adjudicated exactly as
         // `TargetFilter::ExiledBySource` is.
-        FilterProp::SameNameAsExiledBySource => match reader {
+        FilterProp::SameNameAsExiledBySource | FilterProp::ExiledBySource => match reader {
             BindingReader::DelayedTriggerFireTime => true,
             // CR 106.7 + CR 607.2a: the persistent link store is state.
             BindingReader::HypotheticalResolution(_) => false,

@@ -376,7 +376,6 @@ face = [
   { key = "dimir charm", class = "wrong_count", clauses = ["Put one back and the rest into that player's graveyard."] },
   { key = "din of the fireherd", class = "wrong_player", clauses = ["then sacrifices a land of their choice for each red creature you control."] },
   { key = "dina's guidance", class = "wrong_zone", clauses = ["Search your library for a creature card, reveal it, put it into your hand or graveyard, then shuffle."] },
-  { key = "dino dna", class = "target_wrong", clauses = ["{6}: Create a token that's a copy of target creature card exiled with this artifact"] },
   { key = "dinosaurs on a spaceship", class = "trigger_wrong", clauses = ["Whenever a time counter is removed from this card while it's exiled, create a 2/2 red and white Dinosaur creature token with flying and haste."] },
   { key = "dinrova horror", class = "wrong_player", clauses = ["When this creature enters, return target permanent to its owner's hand, then that player discards a card."] },
   # “Elves you control” reaches only Elf creatures, not a noncreature Elf such as Prowess of the Fair (CR 109.2).

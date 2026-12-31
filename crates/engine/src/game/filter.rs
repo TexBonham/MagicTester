@@ -418,6 +418,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         // CR 205.3m: reads the controller's COMMANDER, not whole-board population;
         // another object entering or leaving cannot change the commander's types.
@@ -936,6 +937,8 @@ fn filter_prop_characteristic_reads_at(
         FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource => CharacteristicKinds::NAME_TEXT,
+        // CR 607.2a: the link store, no characteristic.
+        FilterProp::ExiledBySource => CharacteristicKinds::EMPTY,
         // CR 201.2 + CR 613.1f: `Named` also matches through the live
         // `StaticMode::CountsAsNamed` aliases, which are layer-6 statics.
         FilterProp::Named { .. } => {
@@ -1383,6 +1386,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         // CR 205.3m: an entering object cannot perturb this — the commander's
         // creature types come from the deck-pool registration, not the board.
@@ -3556,6 +3560,7 @@ fn filter_prop_contains_input(
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -4425,6 +4430,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
         | FilterProp::PrepareSpell
@@ -5091,6 +5097,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -8221,6 +8228,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -10000,19 +10008,10 @@ fn filter_inner_for_object(
             // be read for it. This reads the live object, never `obj`: a detached or
             // synthesized object (event snapshot, entry observation) can carry a zone that
             // differs from the live one.
-            state
-                .objects
-                .get(&object_id)
-                .is_some_and(|live| live.zone == Zone::Exile)
-                && match linked_pile.filter(|pile| pile.serves(source_id, trigger_source)) {
-                    Some(pile) => pile.contains(object_id),
-                    None => crate::game::players::exiled_by_source_holds(
-                        state,
-                        source_id,
-                        trigger_source,
-                        object_id,
-                    ),
-                }
+            match linked_pile.filter(|pile| pile.serves(source_id, trigger_source)) {
+                Some(pile) => is_in_exile(state, object_id) && pile.contains(object_id),
+                None => is_linked_exile_card(state, source_id, trigger_source, object_id),
+            }
         }
         // CR 607.2a: References a specific card exiled by the source, indexed by order.
         // Used by The Mimeoplasm to distinguish "the first card exiled this way" from
@@ -11692,6 +11691,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
@@ -12331,6 +12331,7 @@ fn spell_record_matches_property(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         // CR 903.3d: An effect about casting a commander refers to a spell that is
         // a commander, but the spell-cast record path is not currently plumbed with
@@ -12855,6 +12856,24 @@ fn live_object_names(object: &GameObject) -> Cow<'_, [String]> {
 /// with any card of the source's linked exile that is still in exile. With
 /// several linked cards the ability refers to each of them, and a candidate
 /// matching any one is one match. An empty pile shares no name.
+fn is_in_exile(state: &GameState, object_id: ObjectId) -> bool {
+    state
+        .objects
+        .get(&object_id)
+        .is_some_and(|live| live.zone == Zone::Exile)
+}
+
+/// CR 607.2a: `object_id` is a card in exile that the source exiled.
+fn is_linked_exile_card(
+    state: &GameState,
+    source_id: ObjectId,
+    trigger_source: Option<&TriggerSourceContext>,
+    object_id: ObjectId,
+) -> bool {
+    is_in_exile(state, object_id)
+        && crate::game::players::exiled_by_source_holds(state, source_id, trigger_source, object_id)
+}
+
 fn shares_name_with_linked_exile(
     state: &GameState,
     source_id: ObjectId,
@@ -14109,6 +14128,9 @@ fn matches_filter_prop(
             source.ability,
             &live_object_names(obj),
         ),
+        FilterProp::ExiledBySource => {
+            is_linked_exile_card(state, source.id, source.trigger_source, object_id)
+        }
         // CR 201.2 + CR 201.2a: Matches if the object's name equals the name of
         // any permanent on the battlefield (optionally narrowed by controller).
         // Name equality is `names_shared` — the shared CR 201.2a rule — so an
@@ -15326,6 +15348,8 @@ fn zone_change_record_matches_property(
             source.ability,
             &captured_names(&record.name),
         ),
+        // CR 607.2a: a card that changed zones is in exile no longer.
+        FilterProp::ExiledBySource => false,
 
         // -------- Group 3: combat snapshot state --------
         // CR 508.1k / CR 509.1g / CR 509.1h: Combat state as of the zone change.
@@ -33519,6 +33543,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander
             | FilterProp::Other { .. } => false,

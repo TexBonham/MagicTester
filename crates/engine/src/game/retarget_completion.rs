@@ -401,6 +401,7 @@ fn filter_prop_deps(prop: &FilterProp) -> RetargetDeps {
         | FilterProp::Named { .. }
         | FilterProp::SameName
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander => RetargetDeps::Independent,
         FilterProp::Token

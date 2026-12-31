@@ -5254,7 +5254,9 @@ fn filter_node_reads_zone(node: FilterGrammarNode<'_>, zone: Zone) -> bool {
         ) => quantity_expr_reads_zone(value, zone),
         // CR 607.2a + CR 611.3a: the names are read from the linked cards in
         // exile each time, so exile membership changes can change the answer.
-        FilterGrammarNode::Prop(FilterProp::SameNameAsExiledBySource) => zone == Zone::Exile,
+        FilterGrammarNode::Prop(
+            FilterProp::SameNameAsExiledBySource | FilterProp::ExiledBySource,
+        ) => zone == Zone::Exile,
         FilterGrammarNode::Filter(_) | FilterGrammarNode::Prop(_) => false,
         // No wildcard: a missed reader leaves a stale board, so a new variant
         // must be classified here. The walker already routes nested filters.
@@ -6345,6 +6347,7 @@ fn filter_prop_reads_player_state(
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -12323,6 +12326,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::SameName
             | FilterProp::SameNameAsParentTarget
             | FilterProp::SameNameAsExiledBySource
+            | FilterProp::ExiledBySource
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::IsCommander
             | FilterProp::SharesCreatureTypeWithCommander

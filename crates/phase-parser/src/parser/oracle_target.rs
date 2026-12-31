@@ -1214,7 +1214,41 @@ pub fn parse_target_with_syntax<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
 ) -> (TargetFilter, &'a str, TargetSyntax) {
-    parse_target_with_referent(text, ctx, ThresholdReferent::Candidate)
+    let (filter, rest, syntax) =
+        parse_target_with_referent(text, ctx, ThresholdReferent::Candidate);
+    let filter = match syntax {
+        TargetSyntax::TargetKeyword => declare_linked_exile_target(filter),
+        TargetSyntax::Descriptor => filter,
+    };
+    (filter, rest, syntax)
+}
+
+/// CR 115.1 + CR 607.2a: "target creature card exiled with ~" declares a target among
+/// the cards the source exiled. `TargetFilter::ExiledBySource` is a reference that is
+/// read on resolution ("a creature card exiled with ~") and has no target slot, so the
+/// targeted phrase carries the link as a property of the card instead.
+fn declare_linked_exile_target(filter: TargetFilter) -> TargetFilter {
+    let card = match filter {
+        TargetFilter::ExiledBySource => TargetFilter::Typed(TypedFilter::card()),
+        TargetFilter::And { mut filters } => {
+            let count = filters.len();
+            filters.retain(|leg| !matches!(leg, TargetFilter::ExiledBySource));
+            if filters.len() == count {
+                return TargetFilter::And { filters };
+            }
+            match <[TargetFilter; 1]>::try_from(filters) {
+                Ok([card]) => card,
+                Err(filters) => TargetFilter::And { filters },
+            }
+        }
+        other => return other,
+    };
+    [
+        FilterProp::InZone { zone: Zone::Exile },
+        FilterProp::ExiledBySource,
+    ]
+    .into_iter()
+    .fold(card, super::oracle_trigger::conjoin_filter_property)
 }
 
 fn parse_target_with_referent<'a>(
@@ -7289,6 +7323,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::SameName
         | FilterProp::SameNameAsParentTarget
         | FilterProp::SameNameAsExiledBySource
+        | FilterProp::ExiledBySource
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
@@ -21782,27 +21817,15 @@ mod tests {
     fn singular_creature_card_exiled_this_way_composes_exiled_by_source() {
         let (f, rest) = parse_target("target creature card exiled this way");
         assert_eq!(rest, "");
-        assert!(
-            f.references_exiled_by_source(),
-            "bare \"exiled this way\" must attach ExiledBySource, got {f:?}"
-        );
-        match f {
-            TargetFilter::And { filters } => {
-                assert!(
-                    filters.contains(&TargetFilter::ExiledBySource),
-                    "And must include ExiledBySource, got {filters:?}"
-                );
-                assert!(
-                    filters.iter().any(|inner| matches!(
-                        inner,
-                        TargetFilter::Typed(tf)
-                            if tf.type_filters.contains(&TypeFilter::Creature)
-                    )),
-                    "And must include a Typed creature filter, got {filters:?}"
-                );
-            }
-            other => panic!("expected And {{ Typed, ExiledBySource }}, got {other:?}"),
-        }
+        assert_eq!(f, creature_card_exiled_with_the_source());
+    }
+
+    /// A declared target in exile that the source exiled.
+    fn creature_card_exiled_with_the_source() -> TargetFilter {
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::InZone { zone: Zone::Exile },
+            FilterProp::ExiledBySource,
+        ]))
     }
 
     // ── HasChosenName suffix (CR 201.2a + CR 201.4) ──
@@ -21935,19 +21958,10 @@ mod tests {
     }
 
     #[test]
-    fn target_creature_card_exiled_with_tilde_produces_and_filter() {
-        // CR 406.6: Singular targeted form — composes typed filter with the
-        // exile-link constraint via TargetFilter::And.
+    fn target_creature_card_exiled_with_tilde_is_a_target_in_exile() {
+        // CR 406.6: Singular targeted form — the exile link is a property of the target.
         let (f, rest) = parse_target("target creature card exiled with ~");
-        assert_eq!(
-            f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
-        );
+        assert_eq!(f, creature_card_exiled_with_the_source());
         assert_eq!(rest.trim(), "");
     }
 
@@ -21986,17 +22000,9 @@ mod tests {
     }
 
     #[test]
-    fn target_creature_card_exiled_with_this_creature_produces_and_filter() {
+    fn target_creature_card_exiled_with_this_creature_is_a_target_in_exile() {
         let (f, rest) = parse_target("target creature card exiled with this creature");
-        assert_eq!(
-            f,
-            TargetFilter::And {
-                filters: vec![
-                    TargetFilter::Typed(TypedFilter::creature()),
-                    TargetFilter::ExiledBySource,
-                ],
-            }
-        );
+        assert_eq!(f, creature_card_exiled_with_the_source());
         assert_eq!(rest.trim(), "");
     }
 

@@ -17961,7 +17961,7 @@ fn parse_attacking_player_postnominal(input: &str) -> OracleResult<'_, Controlle
 /// Conjoin a property without inventing a card noun or replacing subject control.
 /// Distributes through `Typed`, `Or`, and `And`; other filters (including `Not`)
 /// keep the property outside their own predicate.
-fn conjoin_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {
+pub(crate) fn conjoin_filter_property(filter: TargetFilter, prop: FilterProp) -> TargetFilter {
     match filter {
         TargetFilter::Typed(TypedFilter {
             type_filters,
