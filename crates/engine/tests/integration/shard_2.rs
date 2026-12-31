@@ -14,6 +14,7 @@
 
 pub mod support;
 
+mod a_mode_after_a_search_keeps_its_target;
 mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
 
