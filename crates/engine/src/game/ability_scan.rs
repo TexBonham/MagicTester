@@ -9119,7 +9119,8 @@ fn scan_protection_target(target: &ProtectionTarget, mode: ScanMode) -> Axes<'_>
         | ProtectionTarget::PermanentsCastThisTurn
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => Axes::NONE,
     }
 }

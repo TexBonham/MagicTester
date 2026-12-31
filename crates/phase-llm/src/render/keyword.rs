@@ -355,6 +355,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
             HexproofFilter::Abilities => {
                 with_detail("activated and triggered abilities".to_string())
             }
+            HexproofFilter::EachColor(_) => with_detail("each of its colors".to_string()),
         },
         Keyword::Enchant(filter) => with_detail(enchant_text(filter).unwrap_or_default()),
         Keyword::Gift(gift) => with_detail(

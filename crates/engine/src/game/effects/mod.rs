@@ -14691,7 +14691,8 @@ fn protection_target_reads_filter_population(
         // These color sets (CR 702.16i) carry no TargetFilter operand and do not read LastCreated.
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => false,
     }
 }

@@ -1626,6 +1626,8 @@ pub(crate) fn source_ref_matches_hexproof_filter(
         }
         // No characteristic of a source: the targeting check knows what targets.
         crate::types::keywords::HexproofFilter::Abilities => false,
+        // The layer pass that grants it turns it into single colors.
+        crate::types::keywords::HexproofFilter::EachColor(_) => false,
     }
 }
 
@@ -1667,6 +1669,8 @@ pub fn protection_color_set_members(
         // effect applies the grant (`effects::effect::snapshot_transient_modifications`).
         // A grant read without that resolution has no referent: no colors.
         ProtectionColorSet::ColorsOf(_) => Vec::new(),
+        // Not relative to a player: the layer pass reads each recipient's own colors.
+        ProtectionColorSet::OwnColors => Vec::new(),
     }
 }
 

@@ -970,6 +970,10 @@ pub enum HexproofFilter {
     /// Stormdrake). The quality is what does the targeting, not a characteristic
     /// of its source, so the targeting check answers it (`game::targeting`).
     Abilities,
+    /// CR 702.11d + CR 702.16i: "hexproof from each of its colors" (Tam, Mindful
+    /// First-Year), one ability per color of the set. The layer pass that grants it
+    /// turns it into [`Self::Color`]. Parallels `ProtectionTarget::EachColor`.
+    EachColor(ProtectionColorSet),
 }
 
 /// What a Protection keyword protects from (CR 702.16).
@@ -1052,6 +1056,9 @@ pub enum ProtectionColorSet {
     /// left the zone it was in; a grant outside a resolving effect has no
     /// referent and protects from nothing.
     ColorsOf(TargetFilter),
+    /// CR 702.16i + CR 613.1e + CR 613.1f: "each of its colors" (Earnest Fellowship), the
+    /// colors that the very object that gets the ability has as it gets it, in the ability layer.
+    OwnColors,
 }
 
 /// CR 105.2 + CR 105.4 (Matt R8-F1): the resolved color-count quality of a
@@ -3943,7 +3950,10 @@ fn parse_hexproof_filter(s: &str) -> HexproofFilter {
         | "the color of your choice"
         | "color of your choice" => HexproofFilter::ChosenColor,
         "activated and triggered abilities" => HexproofFilter::Abilities,
-        _ => HexproofFilter::CardType(lower),
+        _ => match parse_own_colors(&lower) {
+            Some(set) => HexproofFilter::EachColor(set),
+            None => HexproofFilter::CardType(lower),
+        },
     }
 }
 
@@ -4094,13 +4104,27 @@ fn parse_protection_color_set(s: &str) -> Option<ProtectionColorSet> {
     .ok()
     .map(|(_, set)| set)
     .or_else(|| parse_protection_referent_colors(s))
+    .or_else(|| parse_own_colors(s))
+}
+
+/// CR 702.16i: "each of its colors", the colors of the object that has the ability.
+fn parse_own_colors(s: &str) -> Option<ProtectionColorSet> {
+    type E<'a> = nom::error::Error<&'a str>;
+
+    all_consuming(terminated(
+        tag::<_, _, E<'_>>("each of its colors"),
+        opt(tag(".")),
+    ))
+    .parse(s)
+    .ok()
+    .map(|_| ProtectionColorSet::OwnColors)
 }
 
 /// CR 702.16i + CR 608.2c: "each of that creature's colors" / "each of that
 /// permanent's colors" — the colors of the object the enclosing ability
-/// already refers to, bound to the parent target. "That spell" and "its" are
-/// left untyped: they name a triggering spell or the protected object itself,
-/// which this referent does not cover. The demonstrative names an object
+/// already refers to, bound to the parent target. "That spell" is left untyped:
+/// it names a triggering spell, which this referent does not cover ("its" is
+/// [`parse_own_colors`]). The demonstrative names an object
 /// an earlier instruction of the same ability chose, so the quality only
 /// appears inside a resolving effect, where it is latched
 /// (`effects::effect::snapshot_transient_modifications`); no printed static
@@ -6036,8 +6060,9 @@ mod tests {
 
     /// CR 702.16i + CR 608.2c: "each of that creature's colors" (Éowyn,
     /// Fearless Knight) and "each of that permanent's colors" (Samite Elder)
-    /// are the colors of the parent's referent. "That spell" (Opal Titan) and
-    /// "its" (Earnest Fellowship) name other referents and stay untyped.
+    /// are the colors of the parent's referent; "its" (Earnest Fellowship) are those of
+    /// the object with the protection. "That spell" (Opal Titan) names another referent
+    /// and stays untyped.
     #[test]
     fn parse_protection_target_referent_colors() {
         let referent =
@@ -6049,15 +6074,14 @@ mod tests {
         ] {
             assert_eq!(parse_protection_target(quality), referent, "{quality}");
         }
-        for quality in ["each of that spell's colors", "each of its colors"] {
-            assert!(
-                matches!(
-                    parse_protection_target(quality),
-                    ProtectionTarget::CardType(_)
-                ),
-                "{quality}"
-            );
-        }
+        assert_eq!(
+            parse_protection_target("each of its colors"),
+            ProtectionTarget::EachColor(ProtectionColorSet::OwnColors)
+        );
+        assert!(matches!(
+            parse_protection_target("each of that spell's colors"),
+            ProtectionTarget::CardType(_)
+        ));
     }
 
     /// CR 702.16 + CR 205.2: "the chosen card type" / "chosen card
