@@ -40280,6 +40280,14 @@ fn resolve_chain_body(
                                 effect_context_object.as_ref(),
                                 state,
                             );
+                            // CR 608.2c + CR 608.2d: a gated "you may" whose gate is
+                            // false was neither offered nor done, so the "if you do"
+                            // after it mustn't read the yes to an earlier offer as its
+                            // own ("you may look at the top card … If it shares a
+                            // creature type …, you may reveal it. If you do, …").
+                            if sub.optional {
+                                sibling_resolved.context.optional_effect_performed = false;
+                            }
                             if sibling_resolved
                                 .condition
                                 .as_ref()
