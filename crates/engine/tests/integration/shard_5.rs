@@ -436,6 +436,7 @@ mod this_way_second_instruction_checks;
 mod thor_god_of_thunder;
 mod thorin_reflexive_attach;
 mod thorna_and_twigtooth_shared_x_relay_6956;
+mod those_creatures_were_already_tapped;
 mod thought_distortion;
 mod thousand_moons_smithy;
 mod thranduil_graveyard_granted_abilities;

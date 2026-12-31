@@ -20503,6 +20503,13 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 608.2c: "deals 2 damage to each of those creatures" (Winter Blast, Choking Vines).
+    // `Effect::target_filter()` hides the population of a mass damage, too.
+    if let Effect::DamageAll { target, .. } = effect {
+        if filter_consumes_tracked_set(target) {
+            return true;
+        }
+    }
     // CR 608.2g: `FreeCastFromZones` carries its candidate filter in `filter`,
     // which `Effect::target_filter()` does not expose (the window offers casts
     // rather than selecting spell targets). Plargg and Nassari's "the other
@@ -21656,9 +21663,11 @@ fn affected_objects_from_events(
         // (issue #2898). Both scopes read the same tap/untap events, so the
         // untapped permanents become the chain's tracked set.
         //
-        // CR 701.26a/b + CR 608.2c: when nothing changed state, a single
-        // tap/untap still names its declared target (it was already tapped or
-        // untapped). A mass tap/untap publishes the permanents its filter
+        // CR 701.26a/b + CR 608.2c: a single tap/untap names its declared
+        // targets, also those that were already tapped or untapped ("tap X
+        // target creatures. Put a stun counter on each of those creatures").
+        // What was "tapped this way" is told apart by the member's cause
+        // (`this_way_cause_for_resolved`). A mass tap/untap publishes the permanents its filter
         // selects (CR 115.10a); a carried or declared target contributes only
         // if it belongs to that selection, which `publish_tracked_set_with_damage_delivery`
         // unions in from `selection_before_resolution`. Object
@@ -21667,26 +21676,37 @@ fn affected_objects_from_events(
         // earlier clause — are not its population. Publishing them made
         // Triton Tactics' "it doesn't untap" restrict the spell's own targets
         // when they blocked nothing (#11869).
-        Effect::SetTapState { scope, .. } => {
-            let from_events: Vec<ObjectId> = events
-                .iter()
-                .filter_map(|event| match event {
-                    GameEvent::PermanentTapped { object_id, .. }
-                    | GameEvent::PermanentUntapped { object_id, .. } => Some(*object_id),
-                    _ => None,
-                })
-                .collect();
-            match scope {
-                EffectScope::Single if from_events.is_empty() => fallback_targets
+        Effect::SetTapState { scope, target, .. } => {
+            // "Tap target creature, then untap ~": the source isn't one of the targets
+            // that the node carries.
+            let names_its_targets =
+                !target.is_context_ref() || matches!(target, TargetFilter::ParentTarget);
+            let changes_nothing = !events.iter().any(|event| {
+                matches!(
+                    event,
+                    GameEvent::PermanentTapped { .. } | GameEvent::PermanentUntapped { .. }
+                )
+            });
+            let mut affected: Vec<ObjectId> = match scope {
+                EffectScope::Single if names_its_targets || changes_nothing => fallback_targets
                     .iter()
                     .filter_map(|target| match target {
                         TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,
                     })
                     .collect(),
-                EffectScope::Single => from_events,
-                EffectScope::All => from_events,
+                EffectScope::Single | EffectScope::All => Vec::new(),
+            };
+            for event in events {
+                if let GameEvent::PermanentTapped { object_id, .. }
+                | GameEvent::PermanentUntapped { object_id, .. } = event
+                {
+                    if !affected.contains(object_id) {
+                        affected.push(*object_id);
+                    }
+                }
             }
+            affected
         }
         // CR 701.20b + CR 608.2c: Reveal instructions do not move cards, so they
         // emit `CardsRevealed` rather than `ZoneChanged`. Publish the revealed
@@ -50931,8 +50951,8 @@ mod tests {
             );
             assert_eq!(
                 affected_objects_from_events(&state, &single, &single.effect, &[event]),
-                vec![tapped],
-                "a single tap/untap with an event publishes the changed permanent"
+                vec![carried, tapped],
+                "a single tap/untap names its declared target beside the changed permanent"
             );
         }
     }
@@ -52544,6 +52564,7 @@ mod tests {
         assert!(!static_mode_names_no_referent(
             &StaticMode::CantBeTargeted {
                 who: crate::types::statics::ProhibitionScope::AllPlayers,
+                by: Default::default(),
             }
         ));
     }
@@ -52564,7 +52585,6 @@ mod tests {
                 r#"{"type":"TriggeringPlayer"}"#,
                 Some(TargetFilter::TriggeringPlayer),
             ),
-                by: Default::default(),
             (
                 r#"{"type":"TargetedPlayer","data":{"type":"Player"}}"#,
                 Some(TargetFilter::Player),
