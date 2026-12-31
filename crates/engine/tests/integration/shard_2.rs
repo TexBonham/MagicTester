@@ -136,6 +136,7 @@ mod artifact_type_replacement;
 mod artifacts_put_into_graveyards_this_turn;
 mod as_enters_dice_copy_work;
 mod as_enters_dice_counters;
+mod ascend_on_a_spell;
 mod ashaya_nontoken_lands;
 mod ashes_of_the_fallen_owner_scope_5864;
 mod ashling_delayed_sacrifice_unless_pay;

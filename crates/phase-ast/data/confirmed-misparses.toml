@@ -604,7 +604,6 @@ face = [
   { key = "godhunter octopus", class = "condition_wrong", clauses = ["This creature can't attack unless defending player controls an enchantment or an enchanted permanent."] },
   { key = "goldbug, scrappy scout", class = "dropped_qualifier", clauses = ["Whenever Goldbug and at least one Human attack, draw a card and convert Goldbug."] },
   # The engine grants the city's blessing only from permanents with ascend, not from a resolving spell (CR 702.131a).
-  { key = "golden demise", class = "missing_effect", clauses = ["Ascend (If you control ten or more permanents, you get the city's blessing for the rest of the game.)"] },
   { key = "goliath daydreamer", class = "missing_effect", clauses = ["Whenever you cast an instant or sorcery spell from your hand, exile that card with a dream counter on it instead of putting it into your graveyard as it resolves.", "Whenever this creature attacks, you may cast a spell from among cards you own in exile with dream counters on them without paying its mana cost."] },
   { key = "gomazoa", class = "wrong_object", clauses = ["{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle."] },
   { key = "gonti, canny acquisitor", class = "dropped_qualifier", clauses = ["Spells you cast but don't own cost {1} less to cast.", "Whenever one or more creatures you control deal combat damage to a player, look at the top card of that player's library, then exile it face down."] },

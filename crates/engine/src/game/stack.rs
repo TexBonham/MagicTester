@@ -3391,7 +3391,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         // CR 702.103e: when a bestowed Aura reverted at the start of resolution,
         // suppress the fizzle check — the spell is no longer an Aura and proceeds
         // to resolve as a creature spell with no remaining target.
-        if !original_targets.is_empty()
+        let validated = if !original_targets.is_empty()
             && !bestow_reverted_at_resolution
             && !mutate_reverted_at_resolution
         {
@@ -3451,12 +3451,16 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
             // CR 608.2b: validation already stamped each node's local illegal
             // positions; the carrier receives the chain-numbered stamp.
             record_illegal_target_slots(state, Some((ability, &validated, &validated_view)));
-            execute_effect(state, &validated, events);
+            Some(validated)
         } else {
             record_illegal_target_slots(state, None);
             clear_illegal_local_target_slots(ability);
-            execute_effect(state, ability, events);
+            None
+        };
+        if is_spell {
+            super::sba::follow_ascend_of_resolving_spell(state, events, entry.id, live_controller);
         }
+        execute_effect(state, validated.as_ref().unwrap_or(ability), events);
     }
 
     // CR 104.1 + CR 109.1 + CR 608.2n + CR 800.4: "A game ends immediately when
