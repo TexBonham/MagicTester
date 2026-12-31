@@ -58,9 +58,8 @@ use super::oracle_nom::condition::{
 use super::oracle_nom::duration::parse_self_reference_subject;
 use super::oracle_nom::error::{oracle_err, OracleResult};
 use super::oracle_nom::filter::{
-    parse_card_type_count_property, parse_color_property, parse_cost_slot,
-    parse_enters_origin_zone, parse_property_filter, parse_with_property,
-    parse_x_in_cost_predicate, CostSlot,
+    parse_card_type_count_property, parse_color_property, parse_cost_slot, parse_enters_origin,
+    parse_property_filter, parse_with_property, parse_x_in_cost_predicate, CostSlot,
 };
 use super::oracle_nom::primitives::{
     self as nom_primitives, scan_contains, scan_preceded, scan_split_at_phrase,
@@ -19596,8 +19595,17 @@ fn try_parse_event(
                     }
                 }
             }
-            if let Ok((_, origin)) = parse_enters_origin_zone(scan) {
+            if let Ok((_, (origin, owner))) = parse_enters_origin(scan) {
                 def.origin = Some(origin);
+                // CR 400.3: only its owner's cards are in a graveyard, a hand or a library, so
+                // "from your graveyard" asks for a card that you own, whoever controls it now
+                // (ruling of Flayer of the Hatebound). Left as it is for ~ alone.
+                if let Some(owner) = owner.filter(|_| *subject != TargetFilter::SelfRef) {
+                    def.valid_card = def
+                        .valid_card
+                        .take()
+                        .map(|card| with_owner_scope(card, owner));
+                }
                 break;
             }
             scan = scan.find(' ').map_or("", |i| scan[i + 1..].trim_start());

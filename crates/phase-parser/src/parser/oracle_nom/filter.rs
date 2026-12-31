@@ -18,8 +18,8 @@ use super::primitives::{
 };
 use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
-    AggregateFunction, Comparator, FilterProp, ObjectProperty, PtStat, PtValueScope, QuantityExpr,
-    SourceExclusion,
+    AggregateFunction, Comparator, ControllerRef, FilterProp, ObjectProperty, PtStat, PtValueScope,
+    QuantityExpr, SourceExclusion,
 };
 use crate::types::card_type::CoreType;
 #[cfg(test)]
@@ -143,15 +143,27 @@ pub(crate) fn parse_not_named_suffix(input: &str) -> OracleResult<'_, FilterProp
 /// "in X" / "on X" / "of X" phrasings are not grammatical after a zone-change
 /// verb. Keeping the axis tight prevents over-matching on unrelated text.
 ///
-/// "Your" vs "a" graveyard both lower to `Zone::Graveyard`. Per-player origin
-/// scope is not currently modeled on ChangesZone triggers.
+/// "Your" vs "a" graveyard both lower to `Zone::Graveyard`; a caller that keeps whose
+/// zone it is asks [`parse_enters_origin`].
 pub fn parse_enters_origin_zone(input: &str) -> OracleResult<'_, Zone> {
+    map(parse_enters_origin, |(zone, _)| zone).parse(input)
+}
+
+/// [`parse_enters_origin_zone`] together with the player whose zone it is: `You` for
+/// "from your graveyard", `None` for "from a graveyard" and the shared zones.
+pub fn parse_enters_origin(input: &str) -> OracleResult<'_, (Zone, Option<ControllerRef>)> {
     alt((
-        value(Zone::Hand, tag("from your hand")),
-        value(Zone::Graveyard, tag("from your graveyard")),
-        value(Zone::Graveyard, tag("from a graveyard")),
-        value(Zone::Exile, tag("from exile")),
-        value(Zone::Library, tag("from your library")),
+        preceded(
+            tag("from your "),
+            alt((
+                value(Zone::Hand, tag("hand")),
+                value(Zone::Graveyard, tag("graveyard")),
+                value(Zone::Library, tag("library")),
+            ))
+            .map(|zone| (zone, Some(ControllerRef::You))),
+        ),
+        value((Zone::Graveyard, None), tag("from a graveyard")),
+        value((Zone::Exile, None), tag("from exile")),
     ))
     .parse(input)
 }

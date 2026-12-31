@@ -194,6 +194,7 @@ mod engine_b_event_subjects;
 mod engine_invariants;
 mod enlightened_tutor_regression;
 mod entering_transformed_is_not_a_transform;
+mod enters_from_your_graveyard;
 mod enters_tapped_this_turn;
 mod enters_untapped_is_judged_once;
 mod enters_with_dynamic_leading_amount_per_each;
