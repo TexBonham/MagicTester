@@ -16052,6 +16052,7 @@ mod tests {
                 Effect::Fight {
                     subject: parent.clone(),
                     target: tracked.clone(),
+                    numbered: Default::default(),
                 },
                 false,
                 None,
@@ -16060,6 +16061,7 @@ mod tests {
                 Effect::Fight {
                     subject: creature.clone(),
                     target: tracked.clone(),
+                    numbered: Default::default(),
                 },
                 true,
                 None,

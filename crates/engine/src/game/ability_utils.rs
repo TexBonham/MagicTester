@@ -7,7 +7,7 @@ use crate::types::ability::{
     effect_needs_parent_target_combat_relation_slot, effect_needs_target_creature_quantity_slot,
     effect_references_target_player, effect_stack_target_declaration_matching,
     effect_target_filter_references_chosen_player, effect_target_slot_filter,
-    extract_target_filter_from_effect, fight_declared_slot_filters,
+    extract_target_filter_from_effect, fight_declared_slot_filters, fight_declared_slots,
     fight_subject_needs_target_slot, filter_references_target_opponent,
     give_control_recipient_slot_filter, is_any_target_filter, is_declared_opponent_recipient_shape,
     mass_all_target_filter, move_counter_stack_target_filters,
@@ -5358,7 +5358,9 @@ fn occurrence_binds_prior(
         }
         NodeSlotFilters::None => false,
         NodeSlotFilters::NotDerivable => match &node.effect {
-            Effect::Fight { subject, target } => fight_declared_slot_filters(subject, target)
+            Effect::Fight {
+                subject, target, ..
+            } => fight_declared_slot_filters(subject, target)
                 .nth(position)
                 .is_some_and(target_filter_binds_prior_target),
             Effect::Attach {
@@ -5871,7 +5873,10 @@ fn validate_targets_in_chain_inner(
             verdicts[..claimed].fill(OccurrenceVerdict::Dropped);
         }
         NodeValidation::Verdicts(verdicts)
-    } else if let Effect::Fight { subject, target } = &validated.effect {
+    } else if let Effect::Fight {
+        subject, target, ..
+    } = &validated.effect
+    {
         // CR 608.2b + CR 701.14a: Dual-fighter fights validate each chosen
         // fighter against its own slot filter so one illegal fighter does not
         // collapse into the single-target "~ fights" fallback shape.
@@ -7060,8 +7065,8 @@ fn collect_target_slots_inner(
     // creature" names two chosen fighters. "~ fights …" and "enchanted creature
     // fights …" only surface the opponent as a target slot — the fighter is the
     // ability source or the host permanent.
-    if let Effect::Fight { subject, target } = &ability.effect {
-        for filter in fight_declared_slot_filters(subject, target) {
+    if matches!(ability.effect, Effect::Fight { .. }) {
+        for (filter, optional) in fight_slots(ability) {
             // CR 608.2c + CR 701.14a: A context-ref fighter (SelfRef, ParentTarget,
             // ParentTargetSlot, TrackedSet — the reciprocal "those creatures fight
             // each other") resolves from chain context, never a cast-time choice,
@@ -7072,10 +7077,6 @@ fn collect_target_slots_inner(
             // cast (Malamet Battle Glyph).
             let legal_targets =
                 legal_targets_for_ability_filter(state, ability, filter, acc.built());
-            // CR 115.6 + CR 601.2c: zero-target authority is targeting_is_optional() —
-            // a min-0 multi_target ("fights up to one target creature an opponent
-            // controls", Summon: Magus Sisters) is legal with no target.
-            let optional = ability.targeting_is_optional();
             if legal_targets.is_empty() && !optional {
                 return Err(no_legal_target_slots());
             }
@@ -9463,17 +9464,15 @@ fn collect_target_slot_specs(
 
     // CR 701.14a + CR 115.1: Mirror the dual-fighter `Fight` branch in
     // `collect_target_slots` so per-slot specs line up one-for-one.
-    if let Effect::Fight { subject, target } = &ability.effect {
-        for filter in fight_declared_slot_filters(subject, target) {
+    if matches!(ability.effect, Effect::Fight { .. }) {
+        for (filter, optional) in fight_slots(ability) {
             // Keep per-slot metadata aligned with the surfaced cast-time slots.
             let id = TargetInstanceId::Ordinary(*next_instance);
             *next_instance += 1;
             specs.push(TargetSlotSpec {
                 shared_qualities: Vec::new(),
                 filter: filter.clone(),
-                // CR 115.6: same authority as collect_target_slots_inner's
-                // Fight arm (a min-0 "fights up to one" declaration).
-                optional: ability.targeting_is_optional(),
+                optional,
                 instance: id,
                 group: ability.declares_chosen_group,
                 path: Vec::new(),
@@ -13465,26 +13464,19 @@ fn assign_targets_recursive(
         return Ok(());
     }
 
-    if let Effect::Fight { subject, target } = &ability.effect {
-        let mut filters: Vec<&TargetFilter> = Vec::new();
-        if fight_subject_needs_target_slot(subject) {
-            filters.push(subject);
-        }
-        filters.push(target);
+    if matches!(ability.effect, Effect::Fight { .. }) {
         // Mirror `collect_target_slots`: a context-ref fighter (SelfRef,
         // ParentTarget, ParentTargetSlot, reciprocal-fight TrackedSet)
         // surfaces no slot, so it consumes no selected target here either —
         // otherwise the assign/slot-gen counts diverge and a valid two-target
         // selection reports a spurious "Missing required target".
-        let slot_count = filters
-            .into_iter()
-            .filter(|filter| !filter.is_context_ref())
-            .count();
-        for _ in 0..slot_count {
+        let optional_slots: Vec<bool> =
+            fight_slots(ability).map(|(_, optional)| optional).collect();
+        for optional in optional_slots {
             if let Some(chosen) = targets.get(*next_target) {
                 ability.push_chosen_target(chosen.clone());
                 *next_target += 1;
-            } else if !ability.targeting_is_optional() {
+            } else if !optional {
                 return Err(EngineError::InvalidAction(
                     "Missing required target".to_string(),
                 ));
@@ -13915,20 +13907,13 @@ fn assign_selected_slots_recursive(
         return Ok(());
     }
 
-    if let Effect::Fight { subject, target } = &ability.effect {
-        let mut filters: Vec<&TargetFilter> = Vec::new();
-        if fight_subject_needs_target_slot(subject) {
-            filters.push(subject);
-        }
-        filters.push(target);
+    if matches!(ability.effect, Effect::Fight { .. }) {
         // Mirror `collect_target_slots` and `assign_targets_recursive`:
         // context-reference fighters resolve from the ability chain, so they
         // consume no interactive target-selection slot.
-        let slot_count = filters
-            .into_iter()
-            .filter(|filter| !filter.is_context_ref())
-            .count();
-        for _ in 0..slot_count {
+        let optional_slots: Vec<bool> =
+            fight_slots(ability).map(|(_, optional)| optional).collect();
+        for optional in optional_slots {
             let Some(selected_slot) = selected_slots.get(*next_slot) else {
                 return Err(EngineError::InvalidAction(
                     "Missing target selection".to_string(),
@@ -13936,9 +13921,7 @@ fn assign_selected_slots_recursive(
             };
             match selected_slot {
                 Some(chosen) => ability.push_chosen_target(chosen.clone()),
-                // CR 115.6 + CR 601.2c: min-0 "fights up to one target"
-                // (Summon: Magus Sisters) declines its empty slot cleanly.
-                None if ability.targeting_is_optional() => {}
+                None if optional => {}
                 None => {
                     return Err(EngineError::InvalidAction(
                         "Missing required target".to_string(),
@@ -14641,7 +14624,10 @@ fn node_has_target_sink(ability: &ResolvedAbility) -> bool {
         return true;
     }
 
-    if let Effect::Fight { subject, target } = &ability.effect {
+    if let Effect::Fight {
+        subject, target, ..
+    } = &ability.effect
+    {
         if fight_subject_needs_target_slot(subject) {
             return true;
         }
@@ -14888,6 +14874,32 @@ enum NodeSlotFilters {
     },
     None,
     NotDerivable,
+}
+
+/// CR 115.6 + CR 601.2c + CR 701.14a: the slots of a fight in announcement order, each with
+/// whether it may stay empty. "Up to one" frees only the fighter it numbers: for "target creature
+/// you control fights up to one target creature" a creature of mine has to be chosen.
+fn fight_slots(ability: &ResolvedAbility) -> impl Iterator<Item = (&TargetFilter, bool)> {
+    let fight = match &ability.effect {
+        Effect::Fight {
+            subject,
+            target,
+            numbered,
+        } => Some((subject, target, *numbered)),
+        _ => None,
+    };
+    fight
+        .into_iter()
+        .flat_map(move |(subject, target, numbered)| {
+            fight_declared_slots(subject, target).map(move |(fighter, filter)| {
+                let optional = if fighter == numbered {
+                    ability.targeting_is_optional()
+                } else {
+                    ability.optional_targeting
+                };
+                (filter, optional)
+            })
+        })
 }
 
 fn node_slot_filters(ability: &ResolvedAbility) -> NodeSlotFilters {
@@ -17143,6 +17155,10 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
     ) || paired_subject_filters(&ability.effect).is_some()
     {
         0
+    } else if matches!(ability.effect, Effect::Fight { .. }) {
+        fight_slots(ability)
+            .filter(|(_, optional)| !optional)
+            .count()
     } else if ability.target_choice_timing == TargetChoiceTiming::Stack
         && extract_target_filter_from_effect(&ability.effect).is_some()
     {
@@ -17961,6 +17977,7 @@ mod tests {
             Effect::Fight {
                 subject: artifact.clone(),
                 target: creature.clone(),
+                numbered: Default::default(),
             },
         ] {
             assert_declaration_witnesses(
@@ -17993,6 +18010,7 @@ mod tests {
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
                 },
+                numbered: Default::default(),
             },
         ] {
             assert_declaration_witnesses(&node(effect), false, &[]);
@@ -18007,6 +18025,7 @@ mod tests {
                 &node(Effect::Fight {
                     subject,
                     target: creature.clone(),
+                    numbered: Default::default(),
                 }),
                 true,
                 std::slice::from_ref(&creature),
@@ -18568,6 +18587,7 @@ mod tests {
                 Effect::Fight {
                     subject: a.clone(),
                     target: b.clone(),
+                    numbered: Default::default(),
                 },
                 count,
                 count,
@@ -18891,6 +18911,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::Typed(TypedFilter::creature()),
                 subject: TargetFilter::SelfRef,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(creature)],
             source,
@@ -22406,6 +22427,7 @@ mod tests {
                 Effect::Fight {
                     subject: TargetFilter::SelfRef,
                     target: TargetFilter::Typed(TypedFilter::creature()),
+                    numbered: Default::default(),
                 },
                 vec![],
                 ObjectId(99),

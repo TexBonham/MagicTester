@@ -3653,6 +3653,22 @@ pub enum CountScope {
     Opponents,
 }
 
+/// CR 701.14a: one of the two creatures of [`Effect::Fight`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum Fighter {
+    /// The creature that fights.
+    Subject,
+    /// The creature it fights.
+    #[default]
+    Target,
+}
+
+impl Fighter {
+    pub fn is_target(&self) -> bool {
+        matches!(self, Self::Target)
+    }
+}
+
 /// CR 508.1a: what [`QuantityRef::AttackedThisTurn`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum AttackTally {
@@ -27217,6 +27233,9 @@ pub enum Effect {
         /// Set to AttachedTo for "enchanted/equipped creature fights" patterns.
         #[serde(default = "default_target_filter_self_ref")]
         subject: TargetFilter,
+        /// CR 115.6: the fighter that the ability's `multi_target` ("up to one") numbers.
+        #[serde(default, skip_serializing_if = "Fighter::is_target")]
+        numbered: Fighter,
     },
     Bounce {
         #[serde(default = "default_target_filter_any")]
@@ -31516,15 +31535,22 @@ pub fn fight_subject_needs_target_slot(subject: &TargetFilter) -> bool {
 }
 
 /// CR 601.2c + CR 701.14a: Only declared fighters occupy announcement slots.
+pub fn fight_declared_slots<'a>(
+    subject: &'a TargetFilter,
+    target: &'a TargetFilter,
+) -> impl Iterator<Item = (Fighter, &'a TargetFilter)> {
+    fight_subject_needs_target_slot(subject)
+        .then_some((Fighter::Subject, subject))
+        .into_iter()
+        .chain(std::iter::once((Fighter::Target, target)))
+        .filter(|(_, filter)| !filter.is_context_ref())
+}
+
 pub fn fight_declared_slot_filters<'a>(
     subject: &'a TargetFilter,
     target: &'a TargetFilter,
 ) -> impl Iterator<Item = &'a TargetFilter> {
-    fight_subject_needs_target_slot(subject)
-        .then_some(subject)
-        .into_iter()
-        .chain(std::iter::once(target))
-        .filter(|filter| !filter.is_context_ref())
+    fight_declared_slots(subject, target).map(|(_, filter)| filter)
 }
 
 /// CR 115.1a + CR 601.2c: the effect's announced roles, without resolved-node
@@ -31554,7 +31580,10 @@ pub fn effect_stack_target_declaration_matching(
     if paired_subject_filters(effect).is_some() {
         return paired_subject_slot_filters(effect).any(predicate);
     }
-    if let Effect::Fight { subject, target } = effect {
+    if let Effect::Fight {
+        subject, target, ..
+    } = effect
+    {
         return fight_declared_slot_filters(subject, target).any(predicate);
     }
     if let Effect::MoveCounters {

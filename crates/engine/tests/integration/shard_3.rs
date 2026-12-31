@@ -288,6 +288,7 @@ mod fewer_than_existential_threshold;
 mod field_marshal_soldier_anthem_first_strike;
 mod field_of_ruin_search;
 mod fight_for_the_throne_monarch_gated_on_commander;
+mod fights_up_to_one_target;
 mod filtered_cost_reduction_only_first_cast;
 mod finale_of_promise_8750;
 mod finality_counter_death_to_exile;

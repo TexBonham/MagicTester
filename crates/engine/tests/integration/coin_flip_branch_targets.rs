@@ -6422,6 +6422,7 @@ fn same_node_coin_scope(won: bool) {
                     relation: SharedQualityRelation::Shares,
                 },
             ])),
+            numbered: Default::default(),
         },
     );
     let mut scenario = GameScenario::new();
@@ -6996,6 +6997,7 @@ fn coin_mixed_slot_static_pool_covers_player_and_object_elections() {
             Effect::Fight {
                 subject: TargetFilter::Any,
                 target: TargetFilter::Typed(TypedFilter::creature()),
+                numbered: Default::default(),
             },
         )
         .sub_ability(shared_type_destroy());
@@ -7103,6 +7105,7 @@ fn coin_optional_same_node_election_keeps_the_ancestor_in_static_scope() {
                 .target_filter()
                 .unwrap()
                 .clone(),
+            numbered: Default::default(),
         },
     );
     branch.optional_targeting = true;

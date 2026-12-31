@@ -59461,7 +59461,9 @@ fn suffix_legendary_condition_gates_counter_and_anaphoric_fight_subject() {
         .as_ref()
         .expect("expected fight sub-ability");
     match sub.effect.as_ref() {
-        Effect::Fight { target, subject } => {
+        Effect::Fight {
+            target, subject, ..
+        } => {
             assert_eq!(subject, &TargetFilter::ParentTarget);
             assert!(
                 matches!(target, TargetFilter::Typed(_)),

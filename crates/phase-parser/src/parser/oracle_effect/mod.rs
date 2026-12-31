@@ -151,23 +151,23 @@ use crate::types::ability::{
     CopyChooseScope, CopyRetargetPermission, CopyScale, DamageModification, DamageSource,
     DelayedTriggerCondition, DelayedTriggerLifetime, DelayedTriggerPlayerBinding, DieResultBranch,
     DigRestOrder, Duration, EachDamageRecipient, Effect, EffectOutcomeSignal, EffectScope,
-    ExtraPhaseRecipient, FilterProp, GameRestriction, GuardReading, GuessSubject, InstructionJoin,
-    IntensityScope, IterationKindBinding, KeeperConstraint, KeeperCounterMark, LibraryPosition,
-    LibraryShuffleMode, LingeringCastBudget, ManaProduction, ManaSpendPermission, ManaTargetRole,
-    MultiTargetSpec, NameStickerSet, NumberDistinctness, ObjectProperty, ObjectScope,
-    ObjectSelectionCardinality, OriginConstraint, PerPlayerScope, PerpetualModification,
-    PlayFromExileProvenance, PlayPermissionInvalidation, PlayerChoiceDistinctness, PlayerFilter,
-    PlayerRelation, PlayerScope, PreventionAmount, PreventionScope, ProhibitedActivity,
-    PropertyAggregate, PtValue, QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole,
-    RepeatForTiming, ReplacementCondition, ReplacementDefinition, ReplacementRecipient,
-    ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope, RevealUntilDisposition,
-    RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition, SkipScope,
-    SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition, StaticDefinition,
-    StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter, TargetReadOrigin,
-    TargetSelectionMode, ThisWayCause, TokenAttackDestination, TrackedAnaphorSource,
-    TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter, UnlessPayModifier,
-    UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
-    ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    ExtraPhaseRecipient, Fighter, FilterProp, GameRestriction, GuardReading, GuessSubject,
+    InstructionJoin, IntensityScope, IterationKindBinding, KeeperConstraint, KeeperCounterMark,
+    LibraryPosition, LibraryShuffleMode, LingeringCastBudget, ManaProduction, ManaSpendPermission,
+    ManaTargetRole, MultiTargetSpec, NameStickerSet, NumberDistinctness, ObjectProperty,
+    ObjectScope, ObjectSelectionCardinality, OriginConstraint, PerPlayerScope,
+    PerpetualModification, PlayFromExileProvenance, PlayPermissionInvalidation,
+    PlayerChoiceDistinctness, PlayerFilter, PlayerRelation, PlayerScope, PreventionAmount,
+    PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue, QuantityExpr, QuantityRef,
+    ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition, ReplacementDefinition,
+    ReplacementRecipient, ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope,
+    RevealUntilDisposition, RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition,
+    SkipScope, SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition,
+    StaticDefinition, StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter,
+    TargetReadOrigin, TargetSelectionMode, ThisWayCause, TokenAttackDestination,
+    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter,
+    UnlessPayModifier, UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry,
+    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
@@ -36490,7 +36490,9 @@ fn effect_reads_announced_root_slots(
         return chain_prints_target && effect.target_filter().is_some_and(reads_parent);
     }
     match effect {
-        Effect::Fight { target, subject } => reads_parent(target) || reads_parent(subject),
+        Effect::Fight {
+            target, subject, ..
+        } => reads_parent(target) || reads_parent(subject),
         Effect::ExchangeControl { target_a, target_b } => {
             reads_parent(target_a) || reads_parent(target_b)
         }
@@ -41883,9 +41885,15 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // of the fight is the enchanted/equipped creature, not the Aura/Equipment.
         Effect::Fight {
             subject: fight_subject,
+            numbered,
             ..
         } if *fight_subject == TargetFilter::SelfRef => {
             *fight_subject = subject_filter;
+            // "Up to one target creature you control fights target creature …": the number
+            // belongs to the creature that fights, not to the one it fights.
+            if subject.multi_target.is_some() {
+                *numbered = Fighter::Subject;
+            }
         }
         // CR 613.1b + CR 110.2: "[Player] gains control of [object]" — when the
         // acting subject is a non-controller player (e.g. "an opponent of your

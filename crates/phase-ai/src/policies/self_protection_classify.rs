@@ -2258,6 +2258,7 @@ mod tests {
         let effect = Effect::Fight {
             target: TargetFilter::Any,
             subject: TargetFilter::SelfRef,
+            numbered: Default::default(),
         };
 
         assert_eq!(

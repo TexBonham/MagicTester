@@ -1093,6 +1093,7 @@ mod tests {
         Effect::Fight {
             target: TargetFilter::Any,
             subject: TargetFilter::SelfRef,
+            numbered: Default::default(),
         }
     }
 

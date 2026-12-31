@@ -4014,6 +4014,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
         } => Effect::Fight {
             target,
             subject: TargetFilter::SelfRef,
+            numbered: Default::default(),
         },
         TargetedImperativeAst::GainControl { target, all, .. } => {
             if all {

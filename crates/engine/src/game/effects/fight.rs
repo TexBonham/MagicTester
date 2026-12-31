@@ -488,6 +488,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::Any,
                 subject: TargetFilter::SelfRef,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(target)],
             source,
@@ -525,6 +526,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::Any,
                 subject: TargetFilter::SelfRef,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(bear), TargetRef::Object(wolf)],
             tracker,
@@ -656,6 +658,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::Any,
                 subject: TargetFilter::Any,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(attacker), TargetRef::Object(victim)],
             attacker,
@@ -767,6 +770,7 @@ mod tests {
                     crate::types::ability::TypedFilter::creature()
                         .properties(vec![crate::types::ability::FilterProp::EnchantedBy]),
                 ),
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(wolf)],
             aura_id,
@@ -1132,6 +1136,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::ParentTarget,
                 subject: TargetFilter::SelfRef,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(a)],
             a, // source
@@ -1150,6 +1155,7 @@ mod tests {
             Effect::Fight {
                 target: TargetFilter::ParentTarget,
                 subject: TargetFilter::ParentTarget,
+                numbered: Default::default(),
             },
             vec![TargetRef::Object(a)],
             a,
