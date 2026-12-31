@@ -41,7 +41,9 @@ NAME = re.compile(r"\*[^*/]+\*")
 LINE = re.compile(r"^T(\d+) (\w+): (.*)$")
 # Said twice by the engine, or by the line before.
 ECHOES = re.compile(
-    r" (?:is targeted by .*|commits a crime|moves from Hand to Stack|enters Battlefield)$"
+    r" (?:is targeted by .*|commits a crime|moves from \w+ to Stack|enters Battlefield)$"
+    r"| moves from Stack to (?:Battlefield|Graveyard)$"
+    r"|^\? \w+ ManaPayment -> PassPriority$"
     r"|^\w+ activates ability: |^No blockers declared$|^Damage cleared from |^Turn \d+ "
 )
 # What happens to other permanents and hands in the course of every turn.
@@ -50,6 +52,11 @@ ROUTINE = {
     "DeclareAttackers": re.compile(r"^[^*]* tapped$"),
     "Cleanup": re.compile(r"^[^*]*(?:DiscardToHandSize| discards |from Hand to Graveyard)[^*]*$"),
 }
+PRICE = re.compile(r"(?<=casts \*) for \d+ mana$")
+PAID = re.compile(r": Me casts \*.*\*( for \d+ mana)$")
+PLAYED = re.compile(r"^> (?:(.*): )?(?:cast|played) from \w+$")
+PLAYS = re.compile(r"^Me (?:casts|plays) (.*?)( for \d+ mana)?$")
+MOVES = re.compile(r"^(.*) moves? (from \w+ to \w+)$")
 LEAVES = re.compile(r"^(.*) moves from Battlefield to Graveyard$")
 # What the card does at a table when nothing about it is special.
 USUAL = {
@@ -109,8 +116,8 @@ def changes(board, common):
 
 
 def starred_only(line):
-    """The line with the tested card's name taken out, to compare the games of all cards."""
-    return NAME.sub("*", line)
+    """The line without the tested card's name and price, to compare the games of all cards."""
+    return PRICE.sub("", NAME.sub("*", line))
 
 
 def common_lines(records):
@@ -134,6 +141,21 @@ def common_lines(records):
     }
 
 
+def completed(said, text):
+    """Whether the line says of a card what the check just said, that it's played. What was
+    paid for it then goes to the first of the two."""
+    plays = PLAYS.match(text)
+    if not plays:
+        return False
+    for line in reversed(said):
+        played = PLAYED.match(line[0])
+        # The check names every card but the tested one, which the log puts into stars.
+        if played and (plays[1] == played[1] if played[1] else plays[1].startswith("*")):
+            line[0] += plays[2] or ""
+            return True
+    return False
+
+
 def told(log, common):
     """The log without the common lines, those of the same step in one line. And the turns in
     which the card did what nearly every card does at this table."""
@@ -142,6 +164,9 @@ def told(log, common):
     for line in log:
         match = LINE.match(line)
         turn, step, text = match.groups() if match else ("", "", line)
+        place = f"T{turn} {STEPS.get(step, step)}"
+        if steps and steps[-1][0] == place and completed(steps[-1][1], text):
+            continue
         if starred_only(line) in common or ANSWERS.search(line):
             for name, pattern in USUAL.items():
                 if not text.startswith("?") and pattern.search(text):
@@ -151,7 +176,6 @@ def told(log, common):
             continue
         if text.startswith("> "):
             text = cut(text, ABILITY_LIMIT)
-        place = f"T{turn} {STEPS.get(step, step)}"
         if not steps or steps[-1][0] != place:
             steps.append((place, []))
         said = steps[-1][1]
@@ -159,8 +183,12 @@ def told(log, common):
         leaver = LEAVES.match(said[-1][0]) if said else None
         if leaver and text in (f"{leaver[1]} is destroyed", f"Me sacrifices {leaver[1]}", f"Foe sacrifices {leaver[1]}"):
             said.pop()
+        moves = MOVES.match(text)
+        others = MOVES.match(said[-1][0]) if moves and said else None
         if said and said[-1][0] == text:
             said[-1][1] += 1
+        elif others and others[2] == moves[2]:
+            said[-1] = [f"{others[1]}, {moves[1]} move {moves[2]}", 1]
         else:
             said.append([text, 1])
     lines = [
@@ -196,8 +224,9 @@ def table_text(name, game, common, limit):
     used = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["abilities_used"].items())
     fired = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["triggers_fired"].items())
     steps, usual = told(game["log"], common)
+    paid = next(filter(None, map(PAID.search, game["log"])), None) if " cast" in f" {game['how']}" else None
     lines = [
-        f"### {name}: {game['how']}, ended: {game['stop']}, card then in {game['zone_at_end']}"
+        f"### {name}: {game['how']}{paid[1] if paid else ''}, ended: {game['stop']}, card then in {game['zone_at_end']}"
         + (f"; as usual {usual}" if usual else "")
         + (f"; used {used}" if used else "")
         + (f"; fired {fired}" if fired else "")
@@ -244,12 +273,15 @@ def sheet(record, face, read, rank, common):
         )
         if face.get(name)
     }
+    # A card without abilities has no details.
+    details = read.get("parse_details", []) if read else []
+    reading = "\n".join(tree(details)) if read else "(not in the coverage report)"
     lines = [
         f"## {face['name']} | {types}{size} | {mana(face['mana_cost'])}{layout} | play rank {rank}",
         "TEXT:",
         face.get("oracle_text") or "(none)",
         "READ AS:" + ("" if read is None or read["supported"] else " (NOT SUPPORTED)"),
-        cut("\n".join(tree(read["parse_details"])) if read else "(not in the coverage report)", READ_LIMIT),
+        cut(reading, READ_LIMIT),
     ]
     if raw:
         lines.append("RAW: " + cut(json.dumps(raw, separators=(",", ":"), ensure_ascii=False), RAW_LIMIT))

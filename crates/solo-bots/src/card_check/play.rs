@@ -38,7 +38,7 @@ use phase_ai::search::score_candidates;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use super::record::Recorder;
+use super::record::{or_face_down, Recorder};
 use super::table::{
     debug, host_of, move_to_battlefield, put_attached, Entry, Half, Seated, TableKind, Way, FOE,
     FOES_DAMAGE, FOES_REMOVAL, ME,
@@ -211,6 +211,8 @@ struct Director {
     has_more_loyalty: bool,
     shown_after: bool,
     uses: Vec<(u32, Use)>,
+    /// How many of the table's plays were still to come when I last played a copy.
+    planned_at_last_play: usize,
     modes_chosen: usize,
     repeats: usize,
     refused: Vec<GameAction>,
@@ -249,6 +251,7 @@ impl Director {
             has_more_loyalty: false,
             shown_after: false,
             uses: Vec::new(),
+            planned_at_last_play: usize::MAX,
             modes_chosen: 0,
             repeats: 0,
             refused: Vec::new(),
@@ -524,6 +527,7 @@ impl Director {
                 recorder.use_of(label.clone());
             }
             self.uses.push((state.turn_number, (id, label)));
+            self.planned_at_last_play = self.planned.len();
             return Some(action);
         }
 
@@ -566,7 +570,7 @@ impl Director {
             }
         } else {
             let object = state.objects.get(&id)?;
-            let name = &object.name;
+            let name = or_face_down(&object.name);
             match object.zone {
                 Zone::Battlefield => recorder.note(state, &format!("{name}: {label}")),
                 zone => recorder.note(state, &format!("{name}: {label} from {zone:?}")),
@@ -592,8 +596,8 @@ impl Director {
             GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
         );
         let is_in_turn = match self.kind {
-            // The next copy waits until the last one is gone, and in my own turn until the
-            // next one.
+            // The next copy waits until the last one is gone, and also for the next turn or
+            // the next thing that Foe does.
             TableKind::Willing | TableKind::Hostile => {
                 let had_its_turn = |id: &ObjectId| {
                     let is_new = self
@@ -604,7 +608,7 @@ impl Director {
                         Self::zone_of(state, *id),
                         Some(Zone::Hand | Zone::Stack | Zone::Battlefield)
                     );
-                    !is_waiting && !(is_new && state.active_player == ME)
+                    !is_waiting && !(is_new && self.planned.len() == self.planned_at_last_play)
                 };
                 self.copies[..number].iter().all(had_its_turn)
             }

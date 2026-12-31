@@ -14,6 +14,7 @@ use engine::types::keywords::Keyword;
 use engine::types::log::{GameLogEntry, LogBoundary, LogCategory, LogImportance, LogSegment};
 use engine::types::object_data::AttachTarget;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 use super::table::{FOE, ME};
 use super::Board;
@@ -147,8 +148,13 @@ impl Recorder {
             if self.names_the_card(entry) {
                 self.last_seen = entry.turn;
             }
+            let price = result
+                .events
+                .iter()
+                .find_map(|event| self.price(state, event, entry))
+                .unwrap_or_default();
             let line = self.format(entry);
-            self.line(line);
+            self.line(line + &price);
         }
     }
 
@@ -159,6 +165,33 @@ impl Recorder {
     }
 
     /// Steps, priority, the mana for a payment, and that an effect is through.
+    /// What was paid for a spell, for the line that says who cast it. Of the table's own
+    /// spells only what they usually don't cost.
+    fn price(&self, state: &GameState, event: &GameEvent, entry: &GameLogEntry) -> Option<String> {
+        let GameEvent::SpellCast {
+            object_id: spell,
+            cast_mana_value,
+            cast_mana_spent: Some(spent),
+            ..
+        } = event
+        else {
+            return None;
+        };
+        let has = |is_it: &dyn Fn(&LogSegment) -> bool| entry.segments.iter().any(is_it);
+        let is_its_line = has(&|part| matches!(part, LogSegment::Text(text) if text == " casts "))
+            && has(
+                &|part| matches!(part, LogSegment::CardName { object_id, .. } if object_id == spell),
+            );
+        let from = state
+            .objects
+            .get(spell)
+            .and_then(|card| card.cast_from_zone);
+        let is_usual = !self.copies.contains(spell)
+            && from == Some(Zone::Hand)
+            && *cast_mana_value == Some(*spent);
+        (is_its_line && !is_usual).then(|| format!(" for {spent} mana"))
+    }
+
     fn is_noise(&self, entry: &GameLogEntry) -> bool {
         let says_little = entry.segments.iter().any(|segment| {
             matches!(segment, LogSegment::Text(text)
@@ -199,9 +232,8 @@ impl Recorder {
     }
 
     fn star(&self, name: &str, id: ObjectId) -> String {
-        if name.is_empty() {
-            "a face-down card".to_string()
-        } else if self.copies.contains(&id) {
+        let name = or_face_down(name);
+        if self.copies.contains(&id) {
             format!("*{name}*")
         } else {
             name.to_string()
@@ -325,6 +357,15 @@ fn moment(state: &GameState) -> String {
     format!("T{} {:?}:", state.turn_number, state.phase)
 }
 
+/// A card that lies face down has no name.
+pub(super) fn or_face_down(name: &str) -> &str {
+    if name.is_empty() {
+        "a face-down card"
+    } else {
+        name
+    }
+}
+
 pub(super) fn name_of(player: PlayerId) -> &'static str {
     match player {
         ME => "Me",
@@ -376,10 +417,7 @@ fn keyword(keyword: &Keyword) -> String {
 }
 
 fn row(state: &GameState, permanent: &GameObject) -> String {
-    let name = match permanent.name.as_str() {
-        "" => "a face-down card",
-        name => name,
-    };
+    let name = or_face_down(&permanent.name);
     let mut row = format!("{}: {name}", name_of(permanent.controller));
     if let (Some(power), Some(toughness)) = (
         permanent.power(Reader::Outside),

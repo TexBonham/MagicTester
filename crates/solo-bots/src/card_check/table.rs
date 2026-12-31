@@ -23,7 +23,7 @@ use engine::types::format::FormatConfig;
 use engine::types::game_state::{ActionResult, GameState};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaColor, ManaCost};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::object_data::AttachTarget;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -120,6 +120,8 @@ const LANDS: [&str; 15] = [
     "Forest",
     "Snow-Covered Forest",
 ];
+
+const LANDS_OF_A_KIND: usize = 3;
 
 /// The only source of colorless mana.
 const COLORLESS_MANA: &str = "Ur-Golem's Eye";
@@ -646,6 +648,15 @@ pub(super) fn seat(
     }
 
     let mut state = table.clone();
+    for land in more_lands(face) {
+        put(
+            &mut state,
+            cards,
+            known(cards, land)?,
+            ME,
+            Zone::Battlefield,
+        )?;
+    }
     let start = match way {
         Way::FromGraveyard => Zone::Graveyard,
         Way::Cast(_) | Way::Transformed | Way::Flipped | Way::Prepared | Way::Placed => Zone::Hand,
@@ -698,6 +709,26 @@ fn works_from(face: &CardFace, zone: Zone) -> bool {
             .abilities
             .iter()
             .any(|ability| ability.activation_zone == Some(zone))
+}
+
+/// What a face needs that costs more than three mana of one color.
+fn more_lands(face: &CardFace) -> Vec<&'static str> {
+    let ManaCost::Cost { shards, .. } = &face.mana_cost else {
+        return Vec::new();
+    };
+    [
+        (ManaCostShard::White, "Plains"),
+        (ManaCostShard::Blue, "Island"),
+        (ManaCostShard::Black, "Swamp"),
+        (ManaCostShard::Red, "Mountain"),
+        (ManaCostShard::Green, "Forest"),
+    ]
+    .into_iter()
+    .flat_map(|(color, land)| {
+        let needed = shards.iter().filter(|shard| **shard == color).count();
+        std::iter::repeat_n(land, needed.saturating_sub(LANDS_OF_A_KIND))
+    })
+    .collect()
 }
 
 /// What I could do now with this object.

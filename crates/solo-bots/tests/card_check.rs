@@ -19,7 +19,7 @@ use solo_bots::card_check::table::helper_cards;
 use solo_bots::card_check::{lanes, CardRecord, Checker, Game, Played, TableKind};
 use tempfile::TempDir;
 
-const TESTED: [&str; 38] = [
+const TESTED: [&str; 39] = [
     "Elvish Visionary",
     "Cancel",
     "Pithing Needle",
@@ -46,6 +46,7 @@ const TESTED: [&str; 38] = [
     "Loxodon Warhammer",
     "Healing Salve",
     "Kozilek's Channeler",
+    "Gigantosaurus",
     "Ajani's Pridemate",
     "Lightning Rift",
     "Wayward Servant",
@@ -133,12 +134,19 @@ fn a_counterspell_finds_a_spell_at_the_hostile_table() {
     let game = play("Cancel", TableKind::Hostile);
     assert!(game.cast);
     assert_logged(&game, "Hill Giant is targeted by *Cancel*");
+
     assert_eq!(game.zone_at_end, "Graveyard");
     assert!(
         lines(&game, "Hill Giant moves from Stack to Battlefield").is_empty(),
         "the giant was countered\n{}",
         game.log.join("\n")
     );
+}
+
+#[test]
+fn five_mana_of_one_color_are_there_and_the_log_says_what_was_paid() {
+    let game = play("Gigantosaurus", TableKind::Willing);
+    assert_logged(&game, "Me casts *Gigantosaurus* for 5 mana");
 }
 
 #[test]
