@@ -19389,6 +19389,9 @@ fn try_parse_event(
                 // Ordinary player recipient ("to a player" / "to an opponent" /
                 // …) — unchanged from the pre-Taii behavior.
                 def.valid_target = Some(filter);
+            } else if after_damage.trim().is_empty() {
+                // CR 603.2c: "deals combat damage" to whomever: one occurrence.
+                def.damage_received_grouping = DamageReceivedGrouping::PerSource;
             }
             if has_unmodelled_damage_recipient_predicate(after_damage) {
                 return Some(unknown_trigger_definition(full_lower));
@@ -21851,6 +21854,10 @@ fn try_parse_source_deals_damage_trigger(lower: &str) -> Option<(TriggerMode, Tr
         .is_ok();
     if has_recipient_tail && valid_target.is_none() {
         return None;
+    }
+    // CR 603.2c: "deals damage" to whomever: one occurrence.
+    if after_damage.trim().is_empty() {
+        def.damage_received_grouping = DamageReceivedGrouping::PerSource;
     }
     def.valid_target = valid_target;
     attach_event_window(&mut def, window);

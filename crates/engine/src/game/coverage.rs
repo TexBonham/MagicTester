@@ -5414,6 +5414,9 @@ fn trigger_details(trig: &TriggerDefinition) -> Vec<(String, String)> {
         crate::types::ability::DamageReceivedGrouping::WholeBatch => {
             d.push(("damage received grouping".into(), "whole batch".into()));
         }
+        crate::types::ability::DamageReceivedGrouping::PerSource => {
+            d.push(("damage received grouping".into(), "per source".into()));
+        }
     }
     if let Some(vt) = &trig.valid_target {
         d.push(("valid target".into(), fmt_target(vt)));
@@ -20165,13 +20168,16 @@ mod tests {
 
     #[test]
     fn damage_received_grouping_reaches_parse_details() {
-        use crate::types::ability::DamageReceivedGrouping::{PerEvent, PerRecipient, WholeBatch};
+        use crate::types::ability::DamageReceivedGrouping::{
+            PerEvent, PerRecipient, PerSource, WholeBatch,
+        };
 
         let mut trig = TriggerDefinition::new(TriggerMode::DamageReceived);
         for (grouping, expected) in [
             (PerEvent, None),
             (PerRecipient, Some("per recipient")),
             (WholeBatch, Some("whole batch")),
+            (PerSource, Some("per source")),
         ] {
             trig.damage_received_grouping = grouping;
             let details = trigger_details(&trig);

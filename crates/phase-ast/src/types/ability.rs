@@ -47763,6 +47763,11 @@ pub enum DamageReceivedGrouping {
     /// player") fires once for each damaged player.
     #[serde(alias = "PerPlayerRecipient")]
     PerRecipient,
+    /// CR 603.2c + CR 510.2: a source-led `DamageDone` trigger that names no
+    /// recipient ("Whenever equipped creature deals combat damage") fires once
+    /// each time a source deals damage, however many creatures and players it
+    /// is dealt to at once; "that much" is the sum.
+    PerSource,
 }
 
 impl DamageReceivedGrouping {
