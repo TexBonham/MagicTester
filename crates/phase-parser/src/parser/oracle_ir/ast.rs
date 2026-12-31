@@ -809,8 +809,9 @@ pub(crate) enum ContinuationAst {
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
         /// CR 608.2d + CR 202.3: a whole-set budget on the kept cards ("with total
         /// mana value 4 or less"), bound to the first-keep Dig by the patch arm.
+        /// Boxed only to keep `clippy::large_enum_variant` satisfied.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
+        constraint: Option<Box<crate::types::ability::ChooseFromZoneConstraint>>,
     },
     /// A bounded selection filter could not be read completely. `gap` is the coverage category
     /// of the refused selection.

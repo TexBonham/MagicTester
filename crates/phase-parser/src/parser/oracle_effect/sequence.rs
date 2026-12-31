@@ -7484,6 +7484,7 @@ pub(super) fn apply_clause_continuation(
             enter_with_counters,
             constraint: budget,
         } => {
+            let budget = budget.map(|budget| *budget);
             // CR 608.2c: the "from among those cards" continuation patches the
             // earlier "look at the top N" instruction. When a transparent
             // clause (e.g. `Sacrifice` — Birthing Ritual) sits between the
@@ -10048,7 +10049,7 @@ pub(super) fn parse_dig_from_among(
             reveal_verb,
             caused_by: None,
             enter_with_counters,
-            constraint,
+            constraint: constraint.map(Box::new),
         });
     }
 
