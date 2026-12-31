@@ -19219,8 +19219,15 @@ fn try_parse_event(
         // (game/triggers.rs) inspects `obj.tapped` on the object named by the
         // triggering zone-change event, which by then reflects the
         // post-replacement state.
+        // CR 603.4: the rider is part of the trigger event, no intervening "if": tapping
+        // the permanent with the ability on the stack takes nothing away from it.
         if let Some(cond) = parse_enters_tapped_state_rider(after_enter) {
-            def.condition = Some(append_trigger_condition(def.condition.take(), cond));
+            def.condition = Some(append_trigger_condition(
+                def.condition.take(),
+                TriggerCondition::EventTime {
+                    condition: Box::new(cond),
+                },
+            ));
         }
 
         // CR 702.138c + CR 603.11: "enters this way" — the linked triggered

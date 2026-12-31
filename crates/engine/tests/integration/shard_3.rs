@@ -190,6 +190,7 @@ mod engine_invariants;
 mod enlightened_tutor_regression;
 mod entering_transformed_is_not_a_transform;
 mod enters_tapped_this_turn;
+mod enters_untapped_is_judged_once;
 mod enters_with_dynamic_leading_amount_per_each;
 mod ephemerate_token_no_entry;
 mod equip_keyword_target_legality;

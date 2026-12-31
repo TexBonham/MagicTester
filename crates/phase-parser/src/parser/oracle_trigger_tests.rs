@@ -5415,8 +5415,10 @@ fn trigger_etb_self_enters_untapped_attaches_condition() {
     assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::Not {
-            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+            })
         })
     );
     assert!(def.execute.is_some());
@@ -6437,7 +6439,9 @@ fn trigger_etb_subject_enters_tapped_attaches_condition() {
     assert_eq!(def.destination, Some(Zone::Battlefield));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        })
     );
 }
 
@@ -6521,8 +6525,10 @@ fn trigger_etb_subject_enters_untapped_attaches_negated_condition() {
     assert_eq!(def.destination, Some(Zone::Battlefield));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::Not {
-            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+            })
         })
     );
     let execute = def.execute.as_deref().expect("Charismatic execute ability");
