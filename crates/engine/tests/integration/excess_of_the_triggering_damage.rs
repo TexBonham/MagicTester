@@ -7,7 +7,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CombatDamageAssignmentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
@@ -127,8 +127,16 @@ fn toralf_ignores_combat_damage() {
     runner.pass_both_players();
     runner.declare_blockers(&[(squire, toralf)]).unwrap();
     runner.combat_damage();
+    runner
+        .act(GameAction::AssignCombatDamage {
+            mode: CombatDamageAssignmentMode::Normal,
+            assignments: vec![(squire, 5)],
+            trample_damage: 0,
+            controller_damage: 0,
+        })
+        .expect("all five on the Squire");
     assert_eq!(runner.state().objects[&squire].zone, Zone::Graveyard);
-    assert!(runner.state().stack.is_empty());
+    assert_eq!(offered(&mut runner), None, "4 too many, but in combat");
 }
 
 #[test]
@@ -163,6 +171,17 @@ fn overclocked_electromancer_gets_the_excess_it_dealt() {
     let squire = scenario.add_creature(P1, "Squire", 1, 1).id();
     let mut runner = scenario.build();
     runner.advance_to_combat();
+    for _ in 0..10 {
+        let action = match runner.state().waiting_for {
+            WaitingFor::DeclareAttackers { .. } => break,
+            // "You may pay {E}{E}{E}": there is none yet.
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: false }
+            }
+            _ => GameAction::PassPriority,
+        };
+        runner.act(action).unwrap();
+    }
     runner
         .declare_attackers(&[(electromancer, AttackTarget::Player(P1))])
         .unwrap();

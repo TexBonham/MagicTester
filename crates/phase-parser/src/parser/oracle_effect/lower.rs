@@ -13947,11 +13947,14 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
         // CDA quantity parser (`the number of … you control`, `your life total`,
         // …). Without this fallback the phrase degrades to a raw `Variable`, which
         // resolves to 0 at runtime — the damage silently no-ops.
-        let qty = crate::parser::oracle_quantity::parse_event_context_quantity(qty_text)
-            .or_else(|| {
-                crate::parser::oracle_quantity::parse_cda_quantity_with_context(qty_text, ctx)
-            })
-            .or_else(|| parse_contextual_bare_card_aggregate(qty_text, ctx));
+        let qty =
+            nom_quantity::bind_excess_damage(&qty_text.to_lowercase(), &ctx.player_antecedents())
+                .map(|qty| QuantityExpr::Ref { qty })
+                .or_else(|| crate::parser::oracle_quantity::parse_event_context_quantity(qty_text))
+                .or_else(|| {
+                    crate::parser::oracle_quantity::parse_cda_quantity_with_context(qty_text, ctx)
+                })
+                .or_else(|| parse_contextual_bare_card_aggregate(qty_text, ctx));
         let qty = match qty {
             Some(qty) => qty,
             // CR 120.1 + CR 202.3: The typed quantity parsers declined this

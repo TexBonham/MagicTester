@@ -24902,6 +24902,16 @@ fn try_parse_gain_energy(
     if rest.is_empty() || rest == "." {
         return Some(clause);
     }
+    // CR 107.3i: "you get X {E}, where X is that excess damage" (Overclocked Electromancer).
+    if let Ok((definition, _)) = tag::<_, _, OracleError<'_>>(", where x is ").parse(rest) {
+        let definition = definition.trim_end_matches('.');
+        let antecedents = ctx.player_antecedents();
+        clause.effect = Effect::GainEnergy {
+            amount: WhereXBinding::new(Some(definition), &antecedents)
+                .resolve_quantity(definition)?,
+        };
+        return Some(clause);
+    }
     if let Some(continuation) = parse_energy_gain_continuation(rest) {
         let lowered = {
             let ir = parse_effect_chain_ir_with_damage_context(
