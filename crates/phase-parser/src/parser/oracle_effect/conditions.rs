@@ -5294,6 +5294,51 @@ pub(super) fn source_counter_kind_counted_by(condition: &AbilityCondition) -> Op
     }
 }
 
+/// CR 608.2c: in "put a +1/+1 counter on it. Then if it has three or more +1/+1 counters on it,
+/// …" both pronouns name one object. When the instruction before counted on the trigger event's
+/// object ("whenever enchanted creature attacks", the Ordeals), the counters are that object's
+/// and not the source's. A gate that names its object otherwise ("if ~ has …") is left alone.
+pub(super) fn bind_counter_gate_to_counted_object(
+    gate: AbilityCondition,
+    clause_text: &str,
+    preceding: Option<&super::ClauseIr>,
+) -> AbilityCondition {
+    let counted_on_event_object = preceding.is_some_and(|clause| {
+        matches!(
+            &clause.parsed.effect,
+            Effect::PutCounter { target, .. } | Effect::RemoveCounter { target, .. }
+                if *target == TargetFilter::TriggeringSource
+        )
+    });
+    let names_it = tag_no_case::<_, _, OracleError<'_>>("if it has ")
+        .parse(clause_text)
+        .is_ok();
+    match gate {
+        AbilityCondition::QuantityCheck {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::CountersOn {
+                            scope: ObjectScope::Source,
+                            counter_type,
+                        },
+                },
+            comparator,
+            rhs,
+        } if counted_on_event_object && names_it => AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::EventSource,
+                    counter_type,
+                },
+            },
+            comparator,
+            rhs,
+        },
+        other => other,
+    }
+}
+
 pub(super) fn strip_counter_conditional(
     text: &str,
     ctx: CounterConditionalContext,

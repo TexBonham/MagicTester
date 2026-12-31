@@ -60261,7 +60261,14 @@ fn parse_effect_chain_ir_body(
             .or(player_property_cond)
             .or(turn_cond)
             .or(target_has_cond)
-            .or(suffix_cond);
+            .or(suffix_cond)
+            .map(|gate| {
+                conditions::bind_counter_gate_to_counted_object(
+                    gate,
+                    normalized_text,
+                    builder.clauses().last(),
+                )
+            });
         // CR 614.1c + CR 614.12 + CR 608.2c: "it enters with N additional counters on it
         // if it's a <type>" (either voice), after a battlefield move, gates an entry
         // replacement on the moved permanent, not a later instruction.

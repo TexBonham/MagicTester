@@ -490,6 +490,7 @@ mod counter_added_ledger_repeats;
 mod counter_anaphor_binds_to_recipient;
 mod counter_anaphor_created_token_binding;
 mod counter_double_redirect_choice;
+mod counter_gate_on_the_attacking_creature;
 mod counter_indexed_unless_and_chroma_runtime;
 mod counter_kind_census_cost_is_unsupported;
 mod counter_kind_census_on_another_object_is_unsupported;
