@@ -11,10 +11,8 @@ use engine::types::phase::Phase;
 /// CR 903.3 + CR 115.1c: both commander designation and entry timing constrain
 /// the target announced for the activated ability.
 ///
-/// The printed "Put a +1/+1 counter on it if it's a creature and a loyalty
-/// counter on it if it's a planeswalker" is a pre-existing `put_counter_tail`
-/// gap (FU-5). This property-only target declaration row deliberately does not
-/// depend on that counter clause.
+/// This property-only target declaration row deliberately does not depend on
+/// the counters; those are in `two_counters_with_a_condition_each`.
 #[test]
 fn forge_of_heroes_targets_only_commander_entered_this_turn() {
     let mut scenario = GameScenario::new();
