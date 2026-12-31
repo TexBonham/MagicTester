@@ -25495,6 +25495,15 @@ fn optional_instruction_is_infeasible(
             let effective = hydrate_event_context_targets(state, ability);
             counters::remove_counter_optional_is_infeasible(state, effective.as_ref())
         }
+        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
+        Effect::SetTapState {
+            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
+        }
         // CR 608.2d: "you may tap an untapped artifact you control. If you do, …" with no such
         // artifact, "you may create a token that's a copy of an enchantment you control" with
         // no enchantment.
@@ -25548,15 +25557,6 @@ fn optional_instruction_is_infeasible(
             target: TargetFilter::SelfRef,
             ..
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
-        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
-        Effect::SetTapState {
-            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        } => {
-            let effective = hydrate_event_context_targets(state, ability);
-            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
-        }
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the
