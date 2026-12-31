@@ -297,6 +297,7 @@ mod cast_grant_mana_rider_conjunct;
 mod cast_offer_projection_fast_path;
 mod cast_origin_zone_owner;
 mod cast_this_way_riders;
+mod cast_trigger_mass_control;
 mod cast_undo_sparse_record;
 mod cast_using_source_mana;
 mod caught_in_a_parallel_universe_departure;
