@@ -5861,6 +5861,7 @@ fn scan_trigger_definition(
         saga_chapter: _,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         gotcha_condition: _,
         expend_threshold: _,
@@ -6306,7 +6307,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
-        TriggerCondition::FirstCombatPhaseOfTurn => Axes {
+        TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
             projected: true,
@@ -12446,6 +12448,7 @@ pub(crate) fn trigger_condition_comparators(
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::HasBoon { .. }

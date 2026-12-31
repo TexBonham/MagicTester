@@ -456,6 +456,20 @@ fn compute_hand_pick_eligible(
         .collect()
 }
 
+/// CR 608.2c + CR 608.2d: "you may cast a spell with mana value X or less from your hand" picks its
+/// card while the ability resolves. An object that an earlier instruction of the same spell aimed
+/// at (the creature Electrodominance burns, the permanents Baral's Expertise returned, the spell
+/// Counterlash countered) is never that card, though the words may compare with it.
+pub(crate) fn picks_card_from_hand(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.effect,
+        Effect::CastFromZone { target, driver, .. }
+            if driver.is_during_resolution()
+                && target.extract_in_zone() == Some(Zone::Hand)
+                && !target.is_context_ref()
+    ) && ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution
+}
+
 /// CR 608.2d: A player can't choose an impossible option. When an optional
 /// hand-pick `CastFromZone` ("you may cast a permanent spell … from your hand")
 /// has no eligible card, the cast can't happen, so the outer optional must be
@@ -474,10 +488,11 @@ pub(crate) fn hand_pick_eligible_is_empty(
     let Effect::CastFromZone { target, .. } = &ability.effect else {
         return None;
     };
-    if ability
-        .targets
-        .iter()
-        .any(|t| matches!(t, TargetRef::Object(_)))
+    if !picks_card_from_hand(ability)
+        && ability
+            .targets
+            .iter()
+            .any(|t| matches!(t, TargetRef::Object(_)))
     {
         return None;
     }
@@ -1023,6 +1038,7 @@ pub fn resolve(
         TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. } => {
             tracked_set_cast_candidates(state, ability, target_filter, window_bounds)
         }
+        _ if picks_card_from_hand(ability) => Vec::new(),
         // CR 400.7 + CR 603.7c: a delayed cast-from-zone whose pinned referent
         // became a new object casts nothing. This `_` arm is THE single read
         // through which a pinned referent flows into this resolver.
@@ -1063,7 +1079,7 @@ pub fn resolve(
     // including its `EffectKind::CastFromZone` literal, so both no-op paths emit
     // the same event.
     if (discarded.is_some() && target_ids.is_empty())
-        || ability.pinned_object_targets_all_stale(state)
+        || (!picks_card_from_hand(ability) && ability.pinned_object_targets_all_stale(state))
     {
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::CastFromZone,
@@ -2704,6 +2720,20 @@ fn freeze_resolution_filter_prop(
         FilterProp::Owned { controller } => FilterProp::Owned {
             controller: freeze_resolution_controller_ref(state, ability, controller),
         },
+        // CR 608.2h: "that shares a card type with it" (Counterlash) compares with the object
+        // that an earlier instruction aimed at.
+        FilterProp::SharesQuality {
+            quality,
+            reference: Some(reference),
+            relation,
+        } if matches!(*reference, TargetFilter::ParentTarget) => FilterProp::SharesQuality {
+            quality,
+            reference: Some(match ability.targets.first() {
+                Some(TargetRef::Object(id)) => Box::new(TargetFilter::SpecificObject { id: *id }),
+                Some(TargetRef::Player(_)) | None => reference,
+            }),
+            relation,
+        },
         prop => prop,
     }
 }
@@ -2721,9 +2751,10 @@ fn freeze_cast_permission_constraint(
     let (comparator, value) = match constraint {
         Some(CastPermissionConstraint::ManaValue { comparator, value }) => (comparator, value),
         Some(CastPermissionConstraint::Spell { filter }) => {
+            let filter = settle_mana_value_parity(state, ability, filter);
             return Some(CastPermissionConstraint::Spell {
                 filter: freeze_resolution_cast_filter(state, ability, filter, None),
-            })
+            });
         }
         None => return None,
     };
@@ -2737,6 +2768,37 @@ fn freeze_cast_permission_constraint(
         comparator,
         value: QuantityExpr::Fixed { value: resolved },
     })
+}
+
+/// "You may cast it without paying its mana cost if its mana value is odd" asks the revealed card,
+/// not the spell that it becomes (ruling on Yennett, Cryptic Sovereign). CR 202.3d: so
+/// either half of a split card may be cast when both together are odd.
+fn settle_mana_value_parity(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: TargetFilter,
+) -> TargetFilter {
+    use crate::types::ability::{FilterProp, TypedFilter};
+
+    let (TargetFilter::Typed(mut typed), Some(TargetRef::Object(card))) =
+        (filter.clone(), ability.targets.first())
+    else {
+        return filter;
+    };
+    let (parity, rest): (Vec<_>, Vec<_>) = typed
+        .properties
+        .into_iter()
+        .partition(|prop| matches!(prop, FilterProp::ManaValueParity { .. }));
+    if parity.is_empty() {
+        return filter;
+    }
+    let asked = TargetFilter::Typed(TypedFilter::card().properties(parity));
+    let context = crate::game::filter::FilterContext::from_ability(ability);
+    if !crate::game::filter::matches_target_filter(state, *card, &asked, &context) {
+        return TargetFilter::None;
+    }
+    typed.properties = rest;
+    TargetFilter::Typed(typed)
 }
 
 fn effective_cast_from_zone_constraint(

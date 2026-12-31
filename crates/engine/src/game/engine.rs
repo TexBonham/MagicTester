@@ -16281,6 +16281,13 @@ pub(super) fn check_announced_x(
             "X={value} cannot pay the activation cost"
         )));
     }
+    if trial.activation_ability_index.is_none()
+        && !casting_costs::required_sacrifice_is_payable_at_x(state, player, &trial, value)
+    {
+        return Err(EngineError::InvalidAction(format!(
+            "X={value} leaves nothing to sacrifice for this spell"
+        )));
+    }
     // CR 601.6 + CR 601.2b + CR 202.3e: X is announced as part of
     // the spell's proposal, and the announced spell must still be
     // one its caster may cast. The proposal check let the cast
@@ -16866,8 +16873,7 @@ fn dispatch_remaining_action(
                 state, *player, *object_id, *card_id,
             );
             if resolution_permission.is_none()
-                && casting::spell_face_choice_is_filtered(state, *object_id)
-                && !casting::spell_face_is_castable(
+                && !casting::spell_face_is_offered(
                     state,
                     *player,
                     *object_id,
@@ -23016,13 +23022,6 @@ pub(super) fn begin_pending_trigger_target_selection(
     }
 
     let ability = trigger.ability.clone();
-    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
-    // target selection to the scoped (upkeep) player, not the source's controller.
-    let player = ability
-        .target_chooser
-        .as_ref()
-        .and_then(|f| crate::game::targeting::resolve_effect_player_ref(state, &ability, f))
-        .unwrap_or(trigger.controller);
     let source_id = trigger.source_id;
     let target_constraints = trigger.target_constraints.clone();
     let description = trigger.description.clone();
@@ -23042,6 +23041,14 @@ pub(super) fn begin_pending_trigger_target_selection(
         subject_match_count,
         damage_total,
     );
+    // CR 601.2c + CR 603.3d + CR 109.5: a targeted "of their choice" trigger routes
+    // target selection to the scoped (upkeep) player, or to the player the event names
+    // ("that creature's controller"), not the source's controller.
+    let player = ability
+        .target_chooser
+        .as_ref()
+        .and_then(|f| crate::game::targeting::resolve_effect_player_ref(state, &ability, f))
+        .unwrap_or(trigger_controller);
     // CR 603.3d: only proven target absence earns a removal report. Slot
     // synthesis errors still go through the no-prompt cleanup; aborting
     // the action would leave this construction blocking priority. Errors

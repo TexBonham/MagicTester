@@ -3704,6 +3704,25 @@ fn parse_target_entered_this_turn_condition(input: &str) -> OracleResult<'_, Abi
     ))
 }
 
+/// CR 400.7 + CR 608.2c: "if that card is still on top of your library" (Commander Spock): the
+/// revealed card wasn't cast or put anywhere by the instructions before. Nothing in between
+/// moves the other cards of the library, so the zone alone answers.
+fn parse_target_still_on_library_top(input: &str) -> OracleResult<'_, AbilityCondition> {
+    let (rest, _) = (
+        parse_target_anaphoric_subject,
+        alt((tag(" is"), tag("'s"))),
+        tag(" still on top of your library"),
+    )
+        .parse(input)?;
+    let filter = TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::InZone {
+        zone: Zone::Library,
+    }]));
+    Ok((
+        rest,
+        referent_condition(filter, ReferentTense::Present, ObjectScope::Target, None),
+    ))
+}
+
 fn parse_target_entered_this_turn_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.trim().trim_end_matches('.').to_ascii_lowercase();
     let parsed = all_consuming(parse_target_entered_this_turn_condition)
@@ -4206,7 +4225,9 @@ fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferen
         ItsReferent::Target
     } else {
         match ctx.subject {
-            // CR 201.5: in "whenever ~ attacks" the pronoun names ~ (Witch-Maw Nephilim).
+            // CR 201.5: in "whenever ~ attacks" the pronoun names ~ (Witch-Maw Nephilim). An
+            // instruction about another creature of the event ("destroy that creature if its
+            // power is 2 or less") would be read wrongly here; no card says that.
             Some(TargetFilter::SelfRef)
             | Some(TargetFilter::Controller)
             | Some(TargetFilter::Player)
@@ -5631,27 +5652,11 @@ pub(super) fn strip_same_quality_as_conditional(
     let Some(if_pos) = find_trailing_condition_start(&lower) else {
         return (None, text.to_string());
     };
-    let predicate = &lower[if_pos + " if ".len()..];
-    if let Ok((_, quality)) = all_consuming(terminated(
-        |i| parse_two_spells_share_quality(i, &lower[..if_pos], ctx),
-        (opt(tag(".")), multispace0),
-    ))
-    .parse(predicate)
-    {
-        return (
-            Some(AbilityCondition::ObjectsShareQuality {
-                subject: TargetFilter::TriggeringSource,
-                reference: TargetFilter::LastRevealed,
-                quality,
-            }),
-            text[..if_pos].trim().to_string(),
-        );
-    }
     let Ok((_, (quality, reference))) = all_consuming(terminated(
         |i| parse_same_quality_as_predicate(i, ctx),
         (opt(tag(".")), multispace0),
     ))
-    .parse(predicate) else {
+    .parse(&lower[if_pos + " if ".len()..]) else {
         return (None, text.to_string());
     };
     let body = text[..if_pos].trim();
@@ -5731,29 +5736,6 @@ fn parse_same_quality_as_predicate<'a>(
     let (rest, _) = tag(" as ").parse(rest)?;
     let (rest, reference) = parse_same_quality_reference(rest, ctx)?;
     Ok((rest, (quality, reference)))
-}
-
-/// CR 608.2c + CR 202.3: "the two spells have the same <quality>" behind "you may cast that card"
-/// (Powerbalance): the spell that triggered the ability and the revealed card that the
-/// instruction casts.
-fn parse_two_spells_share_quality<'a>(
-    input: &'a str,
-    instruction: &str,
-    ctx: &ParseContext,
-) -> OracleResult<'a, SharedQuality> {
-    let casts_that_card: OracleResult<'_, _> = preceded(
-        opt(tag("you may ")),
-        preceded(tag("cast "), |i| parse_word_bounded(i, "that card")),
-    )
-    .parse(instruction.trim_start());
-    if !ctx.in_trigger || casts_that_card.is_err() {
-        return Err(oracle_err(input));
-    }
-    preceded(
-        tag("the two spells have the same "),
-        verify(parse_shared_quality, quality_reads_as_the_same),
-    )
-    .parse(input)
 }
 
 /// CR 201.2a + CR 202.3 + CR 208.1: qualities Oracle text compares with "has
@@ -10090,6 +10072,11 @@ fn try_routed_nom_condition_in_scope(
     // source-referential "~ entered this turn" (SourceEnteredThisTurn) forms, so
     // those still reach their own recognizers.
     if let Some(condition) = parse_target_entered_this_turn_condition_text(lower.as_str()) {
+        return Some((condition, LeadingConditionRoute::General));
+    }
+    if let Ok((_, condition)) =
+        all_consuming(parse_target_still_on_library_top).parse(lower.trim_end_matches('.'))
+    {
         return Some((condition, LeadingConditionRoute::General));
     }
 

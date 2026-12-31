@@ -5379,11 +5379,12 @@ impl ResolvedAbility {
 
     /// CR 610.3: The "until" event bounding this node's own zone change, for
     /// every bounded zone-move shape (single-object `ChangeZone` and mass
-    /// `ChangeZoneAll`). The single classifier the CR 610.3a/b latch, the
+    /// `ChangeZoneAll`), or its phasing out ("phases out until ~ leaves the
+    /// battlefield", Oubliette). The single classifier the CR 610.3a/b latch, the
     /// resolvers' refusal, and stack-reach readers share.
     pub(crate) fn bounded_zone_change_event(&self) -> Option<DurationEvent> {
         match self.effect {
-            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. } => {
+            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. } | Effect::PhaseOut { .. } => {
                 self.duration.as_ref().and_then(Duration::zone_change_event)
             }
             Effect::StartYourEngines { .. }
@@ -5497,7 +5498,6 @@ impl ResolvedAbility {
             | Effect::Suspect { .. }
             | Effect::Unsuspect { .. }
             | Effect::Connive { .. }
-            | Effect::PhaseOut { .. }
             | Effect::PhaseIn { .. }
             | Effect::ForceBlock { .. }
             | Effect::ForceAttack { .. }

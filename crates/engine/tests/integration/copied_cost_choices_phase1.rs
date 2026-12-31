@@ -404,10 +404,15 @@ fn copy_squad_with_payments(payments: u32) -> usize {
         })
         .expect("begin the Squad cast");
     for pay in std::iter::repeat_n(true, payments as usize).chain(std::iter::once(false)) {
-        assert!(matches!(
+        // The mana is enough for two payments, so a third one isn't asked.
+        let asked = matches!(
             runner.state().waiting_for,
             WaitingFor::OptionalCostChoice { .. }
-        ));
+        );
+        assert_eq!(asked, pay || payments < 2);
+        if !asked {
+            break;
+        }
         runner
             .act(GameAction::DecideOptionalCost {
                 index: if pay { 0 } else { 1 },

@@ -5415,8 +5415,10 @@ fn trigger_etb_self_enters_untapped_attaches_condition() {
     assert_eq!(def.valid_card, Some(TargetFilter::SelfRef));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::Not {
-            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+            })
         })
     );
     assert!(def.execute.is_some());
@@ -6437,7 +6439,9 @@ fn trigger_etb_subject_enters_tapped_attaches_condition() {
     assert_eq!(def.destination, Some(Zone::Battlefield));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        })
     );
 }
 
@@ -6521,8 +6525,10 @@ fn trigger_etb_subject_enters_untapped_attaches_negated_condition() {
     assert_eq!(def.destination, Some(Zone::Battlefield));
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::Not {
-            condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::Not {
+                condition: Box::new(TriggerCondition::ZoneChangeObjectIsTapped)
+            })
         })
     );
     let execute = def.execute.as_deref().expect("Charismatic execute ability");
@@ -19774,7 +19780,8 @@ fn trigger_you_surveil() {
 fn trigger_you_investigate() {
     // Erdwal Illuminator (SOI): "Whenever you investigate for the first time
     // each turn, investigate an additional time." The "for the first time
-    // each turn" qualifier becomes OncePerTurn; the trigger itself must be
+    // each turn" qualifier asks the turn's record, and OncePerTurn takes care of two
+    // investigations at once; the trigger itself must be
     // Investigated (not the inert Unknown that never fires).
     let def = parse_trigger_line(
         "Whenever you investigate for the first time each turn, investigate an additional time.",
@@ -19782,6 +19789,7 @@ fn trigger_you_investigate() {
     );
     assert_eq!(def.mode, TriggerMode::Investigated);
     assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+    assert_eq!(def.event_occurrence, Some(EventOccurrence::FirstEachTurn));
     assert_eq!(
         def.constraint,
         Some(TriggerConstraint::OncePerTurn {
@@ -26773,6 +26781,15 @@ fn trigger_one_or_more_cards_put_into_exile_from_library_or_graveyard() {
     assert_eq!(def.mode, TriggerMode::ChangesZoneAll);
     assert_eq!(def.destination, Some(Zone::Exile));
     assert_eq!(def.origin_zones, vec![Zone::Library, Zone::Graveyard]);
+    // CR 400.3: your zones hold your cards alone.
+    assert_eq!(
+        def.valid_card,
+        Some(TargetFilter::Typed(TypedFilter::card().properties(vec![
+            FilterProp::Owned {
+                controller: ControllerRef::You
+            }
+        ])))
+    );
     assert!(def.batched);
     // CR 113.6 / CR 113.6b: Laelia is a battlefield permanent whose "cards are put
     // into exile from library/graveyard" trigger has no self-referential subject —
@@ -30866,7 +30883,7 @@ fn trigger_coalition_relic_charge_counter_drain() {
 
 #[test]
 fn trigger_second_main_phase() {
-    // CR 505.1: "second main phase" is an alias for postcombat main phase.
+    // CR 505.1a: the "second main phase" is the first postcombat main phase of the turn.
     let def = parse_trigger_line(
         "At the beginning of each player's second main phase, that player draws a card.",
         "Test Card",
@@ -30874,6 +30891,17 @@ fn trigger_second_main_phase() {
     assert_eq!(def.mode, TriggerMode::Phase);
     assert_eq!(def.phase, Some(Phase::PostCombatMain));
     assert_eq!(def.constraint, None);
+    assert_eq!(
+        def.condition,
+        Some(event_time(TriggerCondition::FirstPostcombatMainPhaseOfTurn))
+    );
+    // Neheb, the Eternal: every one of them.
+    let every = parse_trigger_line(
+        "At the beginning of each of your postcombat main phases, add {R} for each 1 life your opponents have lost this turn.",
+        "Neheb, the Eternal",
+    );
+    assert_eq!(every.phase, Some(Phase::PostCombatMain));
+    assert_eq!(every.condition, None);
 }
 
 // --- Plan 03: Attacks trigger sub-patterns ---
@@ -31141,8 +31169,9 @@ fn karazikar_attack_trigger_scopes_both_opponents() {
 
 #[test]
 fn trigger_two_or_more_creatures_attack() {
-    // CR 508.1a + CR 603.2c: head-noun counts use the full attackers-declared
-    // batch, not source-relative co-attacker counting.
+    // CR 508.1a + CR 603.2c: head-noun counts use the attackers-declared batch, not
+    // source-relative co-attacker counting, and "attack a player" counts those that attack the
+    // same player. The count is part of the event.
     let def = parse_trigger_line(
         "Whenever two or more creatures you control attack a player, draw a card.",
         "Edric, Spymaster of Trest",
@@ -31150,13 +31179,16 @@ fn trigger_two_or_more_creatures_attack() {
     assert_eq!(def.mode, TriggerMode::YouAttack);
     assert_eq!(
         def.condition,
-        Some(TriggerCondition::AttackersDeclaredCount {
-            subject: AttackersDeclaredCountSubject::Controller {
-                scope: ControllerRef::You,
-                filter: None,
-            },
-            comparator: Comparator::GE,
-            count: 2,
+        Some(TriggerCondition::EventTime {
+            condition: Box::new(TriggerCondition::AttackersDeclaredCount {
+                subject: AttackersDeclaredCountSubject::AttackTarget {
+                    controller: ControllerRef::Opponent,
+                    attacked: AttackTargetFilter::Player,
+                    filter: None,
+                },
+                comparator: Comparator::GE,
+                count: 2,
+            }),
         })
     );
     // CR 508.3a: the lexical "attack a player" restriction is an
@@ -32377,10 +32409,9 @@ fn trigger_passive_time_counter_removed_keeps_typed_filter() {
 /// CR 122.1 + CR 603.2c: the singular "a [kind] counter is removed from
 /// [subject]" head lowers to a live `CounterRemoved` trigger whose printed
 /// kind is a typed `counter_filter` (a shield removal never fires a +1/+1
-/// trigger). It fires once per removal event; a single event carrying N
-/// counters of the printed kind therefore under-fires (the 2009-10-01
-/// Protean Hydra ruling wants N), the same as the time-counter producers;
-/// tracked in #10901. The untyped form lowers with no kind filter, and a
+/// trigger). It fires once per counter of the printed kind, also when several
+/// are removed at once (`CounterOccurrence::PerCounter`; the Protean Hydra
+/// ruling). The untyped form lowers with no kind filter, and a
 /// multi-word kind yields no counter-removal trigger.
 #[test]
 fn trigger_passive_typed_counter_removed_lowers_to_typed_filter() {
@@ -47297,8 +47328,14 @@ fn printed_limits_preserve_turn_windows() {
         spent_by: TriggerLimitSpend::Triggering,
     };
     let window = |player| event_time(TriggerCondition::DuringPlayersTurn { player });
-    let during_your_turn = |condition| TriggerCondition::And {
-        conditions: vec![condition, window(PlayerFilter::Controller)],
+    let second_main_phase = event_time(TriggerCondition::FirstPostcombatMainPhaseOfTurn);
+    let during_your_second_main_phase = |condition| TriggerCondition::And {
+        conditions: vec![
+            TriggerCondition::And {
+                conditions: vec![second_main_phase.clone(), condition],
+            },
+            window(PlayerFilter::Controller),
+        ],
     };
     let at_least_four = |qty| TriggerCondition::QuantityComparison {
         lhs: QuantityExpr::Ref { qty },
@@ -47332,21 +47369,21 @@ fn printed_limits_preserve_turn_windows() {
             "Survival — At the beginning of your second main phase, if this creature is tapped, put a flying counter on it. This ability triggers only once.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(TriggerCondition::SourceIsTapped),
+            during_your_second_main_phase(TriggerCondition::SourceIsTapped),
         ),
         (
             "Jet Collector",
             "At the beginning of your second main phase, if four or more cards are in your graveyard, conjure a card named Mox Jet into your hand. This ability triggers only once.\n{X}{B}: Put target creature card with mana value X from your graveyard onto the battlefield with a finality counter on it. Activate only as a sorcery.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(at_least_four(QuantityRef::GraveyardSize { player: PlayerScope::Controller })),
+            during_your_second_main_phase(at_least_four(QuantityRef::GraveyardSize { player: PlayerScope::Controller })),
         ),
         (
             "Pearl Collector",
             "Deathtouch, Lifelink\nAt the beginning of your second main phase, if you gained 4 or more life this turn, conjure a card named Mox Pearl into your hand. This ability triggers only once.\n{2}{W}: Another target creature perpetually gains lifelink.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(at_least_four(QuantityRef::LifeGained { basis: LifeGainBasis::ThisTurn(PlayerScope::Controller) })),
+            during_your_second_main_phase(at_least_four(QuantityRef::LifeGained { basis: LifeGainBasis::ThisTurn(PlayerScope::Controller) })),
         ),
     ];
     let mut mismatches = Vec::new();

@@ -46376,6 +46376,10 @@ pub enum TriggerCondition {
     /// CR 500.8 + CR 506.1 + CR 603.4: "if it's the first combat phase of the turn".
     /// True during the first combat phase started this turn, including its steps.
     FirstCombatPhaseOfTurn,
+    /// CR 505.1a + CR 603.2: "at the beginning of your second main phase" — true during the first
+    /// postcombat main phase started this turn. Main phases added later in the turn
+    /// (All-Out Assault) are postcombat main phases, too, but not the second one.
+    FirstPostcombatMainPhaseOfTurn,
 
     /// CR 603.4: "if you cast a [type] spell this turn" — true when the controller cast
     /// a spell matching the optional filter this turn.
@@ -46895,6 +46899,7 @@ impl TriggerCondition {
             | TriggerCondition::ControlsNone { .. }
             | TriggerCondition::AttackedThisTurn
             | TriggerCondition::FirstCombatPhaseOfTurn
+            | TriggerCondition::FirstPostcombatMainPhaseOfTurn
             | TriggerCondition::CastSpellThisTurn { .. }
             | TriggerCondition::QuantityComparison { .. }
             | TriggerCondition::QuantityQuality { .. }
@@ -47044,6 +47049,7 @@ impl TriggerCondition {
             | TriggerCondition::ControlsNone { .. }
             | TriggerCondition::AttackedThisTurn
             | TriggerCondition::FirstCombatPhaseOfTurn
+            | TriggerCondition::FirstPostcombatMainPhaseOfTurn
             | TriggerCondition::CastSpellThisTurn { .. }
             | TriggerCondition::QuantityComparison { .. }
             | TriggerCondition::QuantityQuality { .. }
@@ -47892,11 +47898,33 @@ pub enum DamageReceivedGrouping {
     /// player") fires once for each damaged player.
     #[serde(alias = "PerPlayerRecipient")]
     PerRecipient,
+    /// CR 603.2c + CR 510.2: a source-led `DamageDone` trigger that names no
+    /// recipient ("Whenever equipped creature deals combat damage") fires once
+    /// each time a source deals damage, however many creatures and players it
+    /// is dealt to at once; "that much" is the sum.
+    PerSource,
 }
 
 impl DamageReceivedGrouping {
     fn is_per_event(&self) -> bool {
         *self == Self::PerEvent
+    }
+}
+
+/// CR 603.2c + CR 122.1: how often a counter trigger triggers for counters that are put on, or
+/// removed from, one object together.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CounterOccurrence {
+    /// "One or more +1/+1 counters are put on ~": once for all of them.
+    #[default]
+    PerChange,
+    /// "A +1/+1 counter is put on ~": once for each counter (Fathom Mage, Protean Hydra).
+    PerCounter,
+}
+
+impl CounterOccurrence {
+    fn is_per_change(&self) -> bool {
+        *self == Self::PerChange
     }
 }
 
@@ -48039,6 +48067,10 @@ pub struct TriggerDefinition {
         skip_serializing_if = "DamageReceivedGrouping::is_per_event"
     )]
     pub damage_received_grouping: DamageReceivedGrouping,
+    /// CR 603.2c + CR 122.1: "a counter" or "one or more counters" of a
+    /// `CounterAdded` / `CounterRemoved` trigger.
+    #[serde(default, skip_serializing_if = "CounterOccurrence::is_per_change")]
+    pub counter_occurrence: CounterOccurrence,
     /// CR 706.2: Optional sides filter for die-roll triggers such as
     /// "Whenever you roll a d20". `None` accepts any die.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49041,6 +49073,7 @@ impl TriggerDefinition {
             unless_pay: None,
             batched: false,
             damage_received_grouping: DamageReceivedGrouping::default(),
+            counter_occurrence: CounterOccurrence::default(),
             die_sides: None,
             gotcha_condition: None,
             expend_threshold: None,
@@ -57570,6 +57603,7 @@ mod tests {
             unless_pay: None,
             batched: false,
             damage_received_grouping: DamageReceivedGrouping::default(),
+            counter_occurrence: CounterOccurrence::default(),
             die_sides: None,
             gotcha_condition: None,
             expend_threshold: None,

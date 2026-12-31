@@ -656,17 +656,21 @@ fn exhaustion() {
 #[test]
 fn no_squad_preview() {
     for n in 0..=2 {
-        let (mut r, id, b) = S.begin(&format!("CCB{}", "CC".repeat(n)));
+        let (mut r, id, b) = S.begin(&format!("CCB{}", "CC".repeat(n + 1)));
         for _ in 0..n {
             answer(&mut r, 0);
         }
         S.q(&r, id, n as u32);
         let mut more = GameRunner::from_state(r.state().clone());
         answer(&mut more, 0);
-        S.q(&more, id, n as u32 + 1);
-        assert_eq!(more.state().players[0].mana_pool.total(), 3 + 2 * n);
-        more.act(GameAction::CancelCast).unwrap();
-        assert!(more.state().players[0].hand.contains(&id));
+        // That used the mana up: no question that could only be declined.
+        let payments = vec![Payment::new(Origin::Squad, 1); n + 1];
+        settle(&mut more, id, &[], 5 + 2 * n as u32, &payments);
+        assert_eq!(more.state().players[0].mana_pool.total(), 0);
+        assert_eq!(r.state().players[0].mana_pool.total(), 5 + 2 * n);
+        let mut cancelled = GameRunner::from_state(r.state().clone());
+        cancelled.act(GameAction::CancelCast).unwrap();
+        assert!(cancelled.state().players[0].hand.contains(&id));
         S.finish(&mut r, id, b, n as u32);
     }
 }
@@ -853,7 +857,7 @@ fn resolution_surcharge_replicate() {
 /// CR 118.9 + CR 601.2b: the accepted grant replaces the printed base.
 #[test]
 fn elected_mana_squad() {
-    let (mut s, id) = board(ARCO, "WUBRGCC");
+    let (mut s, id) = board(ARCO, "WUBRGCCCC");
     card(&mut s, P0, "Fist of Suns", Zone::Battlefield);
     let mut r = start(s, id);
     assert_eq!(offer(&r, id).1.alternative_cost_election, Election::Offered);

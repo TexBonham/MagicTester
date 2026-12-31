@@ -170,8 +170,9 @@ fn unresolved_owner_and_source_relative_name_filters_restrict_no_player() {
         ),
         (
             RestrictionPlayerScope::SpecificPlayer(P0),
+            // A card type is read off the spell: that the source is gone doesn't matter.
             named.clone().with_type(TypeFilter::Instant),
-            true,
+            false,
         ),
         (
             RestrictionPlayerScope::SpecificPlayer(P0),

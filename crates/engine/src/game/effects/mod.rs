@@ -10500,6 +10500,11 @@ fn bind_declined_branch(
     resolved.context = ability.context.clone();
     resolved.context.scoped_may = scoped_may;
     inherit_missing_parent_referent(&mut resolved, ability);
+    if resolved.targets.is_empty() && move_picks_its_object_on_resolution(ability) {
+        resolved
+            .parent_target_missing_reason
+            .get_or_insert(ParentTargetMissingReason::ChooseFromZone);
+    }
     // CR 608.2c: This optional effect was DECLINED — the decline
     // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
     // relative to *this* decision, not a stale `true` inherited
@@ -10782,6 +10787,19 @@ fn resolve_optional_effect_decision_step(
     Ok(ResolutionProgress::Complete)
 }
 
+/// CR 608.2c + CR 609.3: "you may put a creature card from your hand onto the battlefield" picks
+/// its card as it resolves. Declined, or with no card to pick, it names none, so "it" / "that
+/// creature" in the next sentence is nothing: neither the ability's source nor the object of the
+/// trigger event stands in for it (Hellkite Courser, Ilharg).
+fn move_picks_its_object_on_resolution(ability: &ResolvedAbility) -> bool {
+    matches!(&ability.effect, Effect::ChangeZone { target, .. } if !target.is_context_ref())
+        && ability.target_choice_timing == TargetChoiceTiming::Resolution
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
+}
+
 /// CR 608.2c + CR 118.12: an unconditional `ContinuationStep` is a resolution
 /// step of the optional instruction itself — one "you may" covers it with its
 /// parent (Lamplight Phoenix's "you may exile it and collect evidence 4";
@@ -10863,6 +10881,19 @@ pub(crate) fn optional_decline_branch<'a>(
         }
         Cow::Borrowed(sub)
     };
+    // CR 608.2c: "if that card is still on top of your library" (Commander Spock) asks about the
+    // object of the declined instruction, as it does after an accepted one.
+    if matches!(
+        branch.condition,
+        Some(AbilityCondition::TargetMatchesFilter {
+            subject: ObjectScope::Target,
+            subject_slot: None,
+            ..
+        })
+    ) && should_propagate_parent_targets(ability, &branch)
+    {
+        branch.to_mut().mirror_targets_from(ability);
+    }
     // CR 608.2c + CR 609.3 + CR 701.23a: a declined search produced no found
     // object. Select surviving instructions before any result gate or fallback
     // reads the source. Runtime and search-ordering consume this same branch.
@@ -14771,6 +14802,7 @@ fn trigger_matchers_read_filter_population(
         unless_pay,
         batched: _,
         damage_received_grouping: _,
+        counter_occurrence: _,
         die_sides: _,
         expend_threshold: _,
         attack_target_filter: _,
@@ -15118,6 +15150,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::LifeTotalGE { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
@@ -15561,7 +15594,7 @@ fn keyword_reads_filter_population(
 ) -> bool {
     use crate::types::keywords::{
         BestowCost, BlitzCost, BuybackCost, CyclingCost, DisguiseCost, EchoCost, EmbalmCost,
-        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword,
+        EscapeCost, EternalizeCost, EvokeCost, FlashbackCost, Keyword, MadnessCost,
     };
     let has_filter = |filter: &TargetFilter| filter::filter_operands_contain(filter, leaf);
     let has_quantity =
@@ -15610,6 +15643,10 @@ fn keyword_reads_filter_population(
         Keyword::Flashback(inner0) => match inner0 {
             FlashbackCost::Mana(_) => false,
             FlashbackCost::NonMana(cost) => has_cost(cost),
+        },
+        Keyword::Madness(inner0) => match inner0 {
+            MadnessCost::Mana(_) => false,
+            MadnessCost::NonMana(cost) => has_cost(cost),
         },
         Keyword::Ward(inner0) => has_ward(inner0),
         Keyword::Crew { once_per_turn, .. } => {
@@ -15727,7 +15764,6 @@ fn keyword_reads_filter_population(
         | Keyword::Morph(..)
         | Keyword::Megamorph(..)
         | Keyword::Mayhem(..)
-        | Keyword::Madness(..)
         | Keyword::Miracle(..)
         | Keyword::Dash(..)
         | Keyword::Harmonize(..)
@@ -19401,6 +19437,16 @@ fn resolve_legacy_effect(
                 kind: CastOfferKind::Madness {
                     object_id: ability.source_id,
                     cost: cost.clone(),
+                    other_cost: crate::game::casting_costs::alternative_cost_residual(
+                        state,
+                        ability.controller,
+                        ability.source_id,
+                        crate::types::game_state::CastingVariant::Madness,
+                        None,
+                    )
+                    .ok()
+                    .flatten()
+                    .map(Box::new),
                 },
             });
             Ok(())
@@ -25554,6 +25600,15 @@ fn optional_instruction_is_infeasible(
             target: TargetFilter::SelfRef,
             ..
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
+        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
+        Effect::SetTapState {
+            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
+        }
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the
@@ -25638,6 +25693,9 @@ fn optional_instruction_is_infeasible(
                 *origin,
             )
         }
+        // CR 702.116a + CR 608.2d: myriad has nothing to offer when the defending player is the
+        // only opponent.
+        Effect::Myriad => myriad::opponents_to_attack(state, ability).is_empty(),
         // CR 118.12 + CR 118.3 + CR 608.2d: "Then you may exile an artifact or
         // creature card from your hand. If you do, …" (Nexus of Becoming) is
         // impossible when the zone it picks from at resolution holds no eligible
@@ -25779,6 +25837,7 @@ fn optional_instruction_is_infeasible(
                 let mut bound_objects: Vec<_> = ability
                     .targets
                     .iter()
+                    .filter(|_| !cast_from_zone::picks_card_from_hand(ability))
                     .filter_map(|target| match target {
                         TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,
@@ -25864,17 +25923,19 @@ fn optional_instruction_is_infeasible(
                         // CR 305.9: a land is never cast.
                         return false;
                     }
-                    // CR 608.2d + CR 709.3a + CR 712.8c: a capped free cast of an
-                    // exiled card made while this ability resolves is offered
+                    // CR 608.2d + CR 709.3a + CR 712.8c: a free cast with a condition
+                    // made while this ability resolves is offered
                     // only if the exact resolution cast could happen now, judged
                     // per castable face with the cap frozen as the cast will see
                     // it. The card's off-stack characteristics (a split card's
-                    // combined mana value) and an unresolved dynamic cap do not
+                    // combined mana value, a creature card with an instant
+                    // Adventure on top of the library: Galvanoth) and an
+                    // unresolved dynamic cap do not
                     // decide it. Private looked-at picks keep the dry run below.
                     if driver.is_during_resolution()
                         && *without_paying_mana_cost
                         && constraint.is_some()
-                        && object.zone == Zone::Exile
+                        && !(object.zone == Zone::Library && target.references_exiled_by_source())
                     {
                         return cast_from_zone::immediate_resolution_cast_is_possible(
                             state, ability, id,

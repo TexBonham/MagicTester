@@ -1927,7 +1927,10 @@ pub(super) fn try_parse_multiply_counter(lower: &str, ctx: &mut ParseContext) ->
     })?;
 
     let target = resolve_counter_target(target_text, ctx);
-    if !counter_recipient_is_admissible(&target, target_text) {
+    // CR 608.2c: "each creature that had a +1/+1 counter put on it this way" (Fangs of Kalonia)
+    // names the set that the instruction before it made; the resolver reads that set.
+    let names_the_set = matches!(target, TargetFilter::TrackedSetFiltered { .. });
+    if !names_the_set && !counter_recipient_is_admissible(&target, target_text) {
         return Some(Effect::unimplemented("double_counters_nontargeted", lower));
     }
 

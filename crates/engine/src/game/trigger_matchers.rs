@@ -10,6 +10,7 @@ use crate::types::ability::{
     OriginConstraint, PlayOriginQualifier, TappedManaFilter, TargetFilter, TargetRef,
     TriggerDefinition, TypedFilter,
 };
+use crate::types::counter::CounterType;
 use crate::types::events::{
     flip_result, BoundActivationCost, ExertOrigin, GameEvent, LifeChangePosition, PlayerActionKind,
     TriggeredAbilityOrigin,
@@ -2029,22 +2030,145 @@ pub(super) fn count_admitted_subjects(
     count_trigger_subjects_in_batch(state, def.valid_card.as_ref(), source_context, events)
 }
 
-/// CR 109.5 + CR 603.2c: look before the earliest member of this group,
-/// including moves before the source entered or came under this player's control.
-pub(super) fn prior_graveyard_arrival(
+/// CR 603.2: whether a "for the first time each turn" trigger comes too late: the same thing
+/// happened this turn before the batch that `admitted` belongs to. What happened before the
+/// source entered counts, too.
+pub(super) fn prior_occurrence_this_turn(
     state: &GameState,
     def: &TriggerDefinition,
     source: &TriggerSourceContext,
     admitted: &[GameEvent],
     event_batch: &[GameEvent],
 ) -> bool {
-    if matches!(def.mode, TriggerMode::LifeGained | TriggerMode::LifeLost) {
-        return false;
-    }
     match def.event_occurrence.unwrap_or_default() {
         EventOccurrence::Any => return false,
         EventOccurrence::FirstEachTurn => {}
     }
+    match def.mode {
+        // The event itself says whether it is the first (`life_occurrence_matches`).
+        TriggerMode::LifeGained | TriggerMode::LifeLost => false,
+        TriggerMode::CounterAdded
+        | TriggerMode::Discarded
+        | TriggerMode::DiscardedAll
+        | TriggerMode::Surveil
+        | TriggerMode::Investigated
+        | TriggerMode::TokenCreated => admitted
+            .first()
+            .is_some_and(|event| tallied_before_batch(state, def, event, event_batch)),
+        _ => prior_graveyard_arrival(state, def, source, admitted, event_batch),
+    }
+}
+
+/// Whether the turn's record of what `event` did holds more than `event_batch` accounts for:
+/// counters on one object, cards one player discarded, actions one player took, tokens one
+/// player created.
+fn tallied_before_batch(
+    state: &GameState,
+    def: &TriggerDefinition,
+    event: &GameEvent,
+    event_batch: &[GameEvent],
+) -> bool {
+    let (this_turn, in_batch) = match event {
+        GameEvent::CounterAdded { object_id, .. } => {
+            // CR 400.7: counters put on an earlier object under the same id don't count.
+            let Some(incarnation) = state.objects.get(object_id).map(|obj| obj.incarnation) else {
+                return false;
+            };
+            let counted = |kind: &CounterType| {
+                def.counter_filter
+                    .as_ref()
+                    .is_none_or(|filter| filter.counter_type == *kind)
+            };
+            let this_turn: u64 = state
+                .counter_added_this_turn
+                .entries()
+                .iter()
+                .filter(|entry| {
+                    entry.record.object_id == *object_id
+                        && entry.record.incarnation == Some(incarnation)
+                        && counted(&entry.record.counter_type)
+                })
+                .map(|entry| u64::from(entry.counters_placed()))
+                .sum();
+            let in_batch = event_batch
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::CounterAdded {
+                        object_id: other,
+                        counter_type,
+                        count,
+                        ..
+                    } if other == object_id && counted(counter_type) => Some(u64::from(*count)),
+                    _ => None,
+                })
+                .sum();
+            (this_turn, in_batch)
+        }
+        GameEvent::Discarded { player_id, .. } => (
+            state
+                .cards_discarded_this_turn_by_player
+                .get(player_id)
+                .copied()
+                .map_or(0, u64::from),
+            event_count(
+                event_batch,
+                |event| matches!(event, GameEvent::Discarded { player_id: other, .. } if other == player_id),
+            ),
+        ),
+        GameEvent::PlayerPerformedAction {
+            player_id, action, ..
+        } => (
+            state
+                .player_actions_this_turn
+                .iter()
+                .filter(|taken| **taken == (*player_id, *action))
+                .count() as u64,
+            event_count(event_batch, |event| {
+                matches!(
+                    event,
+                    GameEvent::PlayerPerformedAction { player_id: other, action: taken, .. }
+                        if other == player_id && taken == action
+                )
+            }),
+        ),
+        GameEvent::TokenCreated { object_id, .. } => {
+            let creator = |id: &ObjectId| state.objects.get(id).map(|token| token.controller);
+            let Some(player) = creator(object_id) else {
+                return false;
+            };
+            (
+                state
+                    .created_tokens_this_turn
+                    .iter()
+                    .filter(|record| record.controller == player)
+                    .count() as u64,
+                event_count(event_batch, |event| {
+                    matches!(
+                        event,
+                        GameEvent::TokenCreated { object_id: other, .. }
+                            if creator(other) == Some(player)
+                    )
+                }),
+            )
+        }
+        _ => return false,
+    };
+    this_turn > in_batch
+}
+
+fn event_count(events: &[GameEvent], counts: impl Fn(&GameEvent) -> bool) -> u64 {
+    events.iter().filter(|event| counts(event)).count() as u64
+}
+
+/// CR 109.5 + CR 603.2c: look before the earliest member of this group,
+/// including moves before the source entered or came under this player's control.
+fn prior_graveyard_arrival(
+    state: &GameState,
+    def: &TriggerDefinition,
+    source: &TriggerSourceContext,
+    admitted: &[GameEvent],
+    event_batch: &[GameEvent],
+) -> bool {
     // Never admit a first event without a supported matcher and turn anchor.
     let Some(GroupedGraveyardTrigger {
         origin: OriginConstraint::Any,

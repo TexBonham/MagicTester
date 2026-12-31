@@ -32777,7 +32777,17 @@ fn target_filter_has_explicit_object_constraints(target: &TargetFilter) -> bool 
 /// delayed trigger fires (CR 603.7c) — DEFERRED(phase 7); until then the
 /// honest outcome is refusal, not an over-broad resolution.
 fn anaphor_rewrite_would_drop_this_way_binding(text_lower: &str, effect: &Effect) -> bool {
-    scan_contains_phrase(text_lower, "this way")
+    // `replace_target_with_parent` leaves the set of a counter instruction alone ("double the
+    // number of +1/+1 counters on each creature that had a +1/+1 counter put on it this way").
+    let is_kept = matches!(
+        effect,
+        Effect::MultiplyCounter {
+            target: TargetFilter::TrackedSetFiltered { .. },
+            ..
+        }
+    );
+    !is_kept
+        && scan_contains_phrase(text_lower, "this way")
         && effect
             .target_filter()
             .is_some_and(TargetFilter::references_tracked_set)
@@ -33410,7 +33420,12 @@ fn replace_target_with_parent(effect: &mut Effect) {
             ..
         }
         | Effect::MultiplyCounter { target, .. }
-            if !matches!(target, TargetFilter::LastCreated) =>
+            // "each creature that had a +1/+1 counter put on it this way" (Fangs of Kalonia)
+            // names its own set; its "it" is no reference to the target.
+            if !matches!(
+                target,
+                TargetFilter::LastCreated | TargetFilter::TrackedSetFiltered { .. }
+            ) =>
         {
             *target = TargetFilter::ParentTarget;
         }
@@ -34952,41 +34967,6 @@ fn mass_effect_records_its_population(effect: &Effect) -> bool {
                 ..
             }
     )
-}
-
-/// CR 611.2a + CR 400.7: An `Otherwise, return it ... and it's a <animation>` else
-/// branch (Brilliance Unleashed: "... Otherwise, return it to the battlefield and
-/// it's a 3/3 Robot artifact creature with flying") installs its animation as an
-/// indefinite continuous effect on the RETURNED object. Because `ObjectId` is storage
-/// identity that persists across the return (zones.rs:125), a `Permanent` effect
-/// bound to that id would wrongly re-apply if the object later leaves and re-enters
-/// (a new object per CR 400.7). Rebind such an animation to `UntilHostLeavesPlay` so
-/// it ends with the returned object — matching the non-copy reanimate precedent
-/// `install_aura_continuous_effect` (return_as_aura.rs:247). Scoped to a
-/// return-to-battlefield head so ordinary (non-reanimate) animations keep their
-/// established `Permanent` duration.
-fn rebind_reanimate_animation_until_leaves(def: &mut AbilityDefinition) {
-    if !matches!(
-        def.effect.as_ref(),
-        Effect::ChangeZone {
-            destination: Zone::Battlefield,
-            ..
-        }
-    ) {
-        return;
-    }
-    let mut node = def.sub_ability.as_deref_mut();
-    while let Some(sub) = node {
-        if let Effect::GenericEffect { duration, .. } = sub.effect.as_mut() {
-            if matches!(duration, Some(Duration::Permanent)) {
-                *duration = Some(Duration::UntilHostLeavesPlay);
-            }
-        }
-        if matches!(sub.duration, Some(Duration::Permanent)) {
-            sub.duration = Some(Duration::UntilHostLeavesPlay);
-        }
-        node = sub.sub_ability.as_deref_mut();
-    }
 }
 
 /// CR 608.2c + CR 601.2a: Returns the chain's prior chosen-target FILTER when the
@@ -43730,9 +43710,19 @@ fn apply_cast_target_suffixes(filter: &mut TargetFilter, rest: &str) {
         add_target_filter_properties(filter, &[FilterProp::InZone { zone }], None);
     }
 
-    if let Ok((after_take, _)) = take_until::<_, _, E>("with mana value ").parse(rest) {
+    // CR 202.3: "with mana value N or less", or a comparison with the object named before ("an
+    // instant or sorcery spell with equal or lesser mana value", Press the Enemy).
+    let bound = nom_primitives::scan_split_at_phrase(rest, |input| {
+        alt((
+            tag::<_, _, E>("with mana value "),
+            tag("with equal or lesser mana value"),
+            tag("with lesser mana value"),
+        ))
+        .parse(input)
+    });
+    if let Some((_, suffix)) = bound {
         if let Some((prop, _)) =
-            super::oracle_target::parse_mana_value_suffix(after_take, &mut ParseContext::default())
+            super::oracle_target::parse_mana_value_suffix(suffix, &mut ParseContext::default())
         {
             add_target_filter_properties(filter, &[prop], None);
         }
@@ -46067,11 +46057,22 @@ fn proposed_spell_condition(clause: &str) -> ProposedSpellCondition {
     let Some((_, tail)) = split_proposed_spell_condition(clause) else {
         return ProposedSpellCondition::Absent;
     };
+    // "The player casts it without paying its mana cost if able" (Omen Machine) says that the
+    // cast isn't optional; it asks nothing of the spell.
+    if is_bare_if_able(tail) {
+        return ProposedSpellCondition::Absent;
+    }
     parse_proposed_spell_condition(tail)
         .map(|(_, constraint)| constraint)
         .ok()
         .or_else(|| parse_cast_permission_constraint(clause))
         .map_or(ProposedSpellCondition::Unread, ProposedSpellCondition::Read)
+}
+
+fn is_bare_if_able(input: &str) -> bool {
+    all_consuming((tag::<_, _, OracleError<'_>>("if able"), opt(tag("."))))
+        .parse(input.trim_end())
+        .is_ok()
 }
 
 /// The clause before its "if", and the rest from the "if" on.
@@ -59133,7 +59134,7 @@ fn parse_effect_chain_ir_body(
             let else_inherits_parent = chain_has_prior_typed_referent(builder.clauses(), true);
             let saved_parent_target_available = ctx.parent_target_available;
             ctx.parent_target_available = saved_parent_target_available || else_inherits_parent;
-            let mut else_def = {
+            let else_def = {
                 let ir = parse_effect_chain_ir_with_damage_context(
                     else_text,
                     kind,
@@ -59144,10 +59145,6 @@ fn parse_effect_chain_ir_body(
                 lower_effect_chain_ir(&ir)
             };
             ctx.parent_target_available = saved_parent_target_available;
-            // CR 611.2a + CR 400.7: an else that returns an object then animates it
-            // (Brilliance Unleashed) must bind the animation to the returned object's
-            // lifetime, not `Permanent` (see helper doc).
-            rebind_reanimate_animation_until_leaves(&mut else_def);
             // Check whether a prior clause has a condition — lowering will attach as else_ability
             let has_condition = builder.clauses().iter().any(|c| c.condition.is_some());
             // CR 608.2d + CR 101.4: a standalone "If no one does, X" reward on an
@@ -60979,9 +60976,10 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: an "Otherwise" sentence behind it reads the same gate, which then
         // chooses between the two instructions before anything is delayed.
         let chooses_a_branch = chunks.get(chunk_idx + 1).is_some_and(|next| {
-            tag_no_case::<_, _, OracleError<'_>>("otherwise")
-                .parse(next.text.trim_start())
-                .is_ok()
+            crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+                &next.text.trim_start().to_lowercase(),
+            )
+            .is_ok()
         });
         let trailing_gate_timing = if chooses_a_branch {
             DelayedGateTiming::AtCreation

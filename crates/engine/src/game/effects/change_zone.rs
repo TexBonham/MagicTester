@@ -2220,11 +2220,12 @@ pub(super) fn resolve_with_arrivals(
             return Ok(completed_result(0));
         }
 
-        // CR 400.7: SelfRef resolves only to the exact source or, for a departure
-        // trigger, its immediate recorded event successor. When no such binding
-        // remains (for example, a Warp delayed exile after a blink), the zone-scan
-        // fallback must not rediscover a same-id return by raw equality.
-        if matches!(target_filter, TargetFilter::SelfRef) && !ability.self_ref_is_current(state) {
+        // CR 400.7: SelfRef resolves only to the exact source or the new object the
+        // ability can find (`ResolvedAbility::finds_source_successor`). When no such
+        // binding remains (for example, a Warp delayed exile after a blink), the
+        // zone-scan fallback must not rediscover a same-id return by raw equality.
+        if matches!(target_filter, TargetFilter::SelfRef) && !ability.finds_source_successor(state)
+        {
             state.last_effect_count = Some(0);
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::from(&ability.effect),

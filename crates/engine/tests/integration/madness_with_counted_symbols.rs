@@ -41,7 +41,9 @@ fn a_discarded_emrakul_is_cast_for_six_colorless_mana() {
     assert_eq!(zone(&runner, emrakul), Zone::Exile);
     match &runner.state().waiting_for {
         WaitingFor::CastOffer {
-            kind: CastOfferKind::Madness { object_id, cost },
+            kind: CastOfferKind::Madness {
+                object_id, cost, ..
+            },
             ..
         } => {
             assert_eq!(*object_id, emrakul);

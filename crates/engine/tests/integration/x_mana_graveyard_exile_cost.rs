@@ -1031,7 +1031,7 @@ fn winter_opens_the_mana_window_when_automatic_payment_leaves_nothing_to_exile()
     let error = b.refuses_to_pass();
     assert!(
         matches!(&error, EngineError::ActionNotAllowed(message)
-            if message == "Paying this mana leaves too few cards to exile"),
+            if message == "Paying this mana leaves too few cards for the rest of the cost"),
         "{error:?}"
     );
     b.make_mana(petal, ANY_COLOR, ManaType::Black, None);

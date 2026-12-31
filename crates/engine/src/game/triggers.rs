@@ -10,14 +10,15 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AdditionalCostOrigin,
     AttachmentReferent, CardTypeSetSource, CastManaSpentMetric, ChosenAttribute, CoAttackerScope,
-    CommanderOwnership, Comparator, ControllerRef, CopyRetargetPermission, DamageAmountScope,
-    DamageAmountThreshold, DamageReceivedGrouping, DelayedAbilityOrigin, DelayedTriggerCondition,
-    DurationEvent, Effect, EffectOutcomeSignal, FilterProp, IndicatedActionLimit, ModalChoice,
-    NameStickerSet, ObjectScope, OriginConstraint, PlayerFilter, PlayerScope, QuantityExpr,
-    QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost, StaticCondition, TargetFilter,
-    TargetRef, TributeOutcome, TriggerCondition, TriggerConditionAnchor, TriggerConstraint,
-    TriggerDefinition, TriggerDefinitionOccurrenceRef, TriggerDefinitionRef, TriggerEntry,
-    TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter, TypedFilter,
+    CommanderOwnership, Comparator, ControllerRef, CopyRetargetPermission, CounterOccurrence,
+    DamageAmountScope, DamageAmountThreshold, DamageReceivedGrouping, DelayedAbilityOrigin,
+    DelayedTriggerCondition, DurationEvent, Effect, EffectOutcomeSignal, FilterProp,
+    IndicatedActionLimit, ModalChoice, NameStickerSet, ObjectScope, OriginConstraint, PlayerFilter,
+    PlayerScope, QuantityExpr, QuantityRef, RenownSubject, ResolvedAbility, SacrificeCost,
+    StaticCondition, TargetFilter, TargetRef, TributeOutcome, TriggerCondition,
+    TriggerConditionAnchor, TriggerConstraint, TriggerDefinition, TriggerDefinitionOccurrenceRef,
+    TriggerDefinitionRef, TriggerEntry, TriggerGrantProducerKey, TriggerLimitSpend, TypeFilter,
+    TypedFilter,
 };
 #[cfg(test)]
 use crate::types::ability::{EffectScope, TapStateChange};
@@ -2325,12 +2326,12 @@ fn matching_batched_attack_events_by_destination(
         if !matcher(candidate, trig_def, source_context, state) {
             continue;
         }
-        for group_event in super::trigger_matchers::matching_attack_events_by_destination(
-            candidate,
-            trig_def,
-            source_context,
-            state,
-        ) {
+        let split = if trig_def.mode == TriggerMode::YouAttack {
+            super::trigger_matchers::matching_you_attack_events_by_attacked_player
+        } else {
+            super::trigger_matchers::matching_attack_events_by_destination
+        };
+        for group_event in split(candidate, trig_def, source_context, state) {
             if !conditions.hold(state, controller, source_context, &group_event) {
                 continue;
             }
@@ -2356,14 +2357,24 @@ fn matching_batched_attack_events_by_destination(
 /// A player-led opponent-set head (Jolene, the Plunder Queen) also collects by
 /// group, one group per attacking player, because one declaration can hold
 /// several attacking players' creatures (CR 805.10b).
+/// CR 508.3e: "one or more / two or more creatures you control attack a player"
+/// (`YouAttack`: Dollmaker's Shop, Horn of the Mark) fires once for each
+/// attacked player, and its count is of the creatures attacking that player.
 fn attack_fires_per_destination(trig_def: &TriggerDefinition) -> bool {
     trig_def.batched
-        && matches!(trig_def.mode, TriggerMode::Attacks)
-        && (trig_def
-            .valid_target
-            .as_ref()
-            .is_some_and(|filter| filter.is_player_scope())
-            || super::trigger_matchers::player_led_attack_names_opponent_set(trig_def))
+        && match trig_def.mode {
+            TriggerMode::Attacks => {
+                trig_def
+                    .valid_target
+                    .as_ref()
+                    .is_some_and(|filter| filter.is_player_scope())
+                    || super::trigger_matchers::player_led_attack_names_opponent_set(trig_def)
+            }
+            TriggerMode::YouAttack => {
+                super::trigger_matchers::you_attack_binds_attacked_player(trig_def)
+            }
+            _ => false,
+        }
 }
 
 /// CR 603.2c: Whether a `CounterAdded` / `CounterRemoved` trigger fires once
@@ -2451,7 +2462,9 @@ fn counter_occurrence_scope(trig_def: &TriggerDefinition) -> CounterOccurrenceSc
 pub(super) fn groups_simultaneous_occurrences(trig_def: &TriggerDefinition) -> bool {
     if trig_def.mode == TriggerMode::DamageReceived {
         return match trig_def.damage_received_grouping {
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::PerRecipient => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::PerRecipient
+            | DamageReceivedGrouping::PerSource => false,
             DamageReceivedGrouping::WholeBatch => true,
         };
     }
@@ -2472,7 +2485,7 @@ fn damage_fires_per_player_recipient(trig_def: &TriggerDefinition) -> bool {
     }
     match trig_def.damage_received_grouping {
         DamageReceivedGrouping::PerRecipient => true,
-        DamageReceivedGrouping::WholeBatch => false,
+        DamageReceivedGrouping::WholeBatch | DamageReceivedGrouping::PerSource => false,
         DamageReceivedGrouping::PerEvent => trig_def.valid_target == Some(TargetFilter::Player),
     }
 }
@@ -2569,7 +2582,9 @@ fn damage_received_fires_per_recipient(trig_def: &TriggerDefinition) -> bool {
     trig_def.mode == TriggerMode::DamageReceived
         && match trig_def.damage_received_grouping {
             DamageReceivedGrouping::PerRecipient => true,
-            DamageReceivedGrouping::PerEvent | DamageReceivedGrouping::WholeBatch => false,
+            DamageReceivedGrouping::PerEvent
+            | DamageReceivedGrouping::WholeBatch
+            | DamageReceivedGrouping::PerSource => false,
         }
         && match trig_def.damage_amount.map(|threshold| threshold.scope) {
             None | Some(DamageAmountScope::WholeEvent) => true,
@@ -2577,8 +2592,19 @@ fn damage_received_fires_per_recipient(trig_def: &TriggerDefinition) -> bool {
         }
 }
 
+/// CR 603.2c + CR 510.2: the mirror of [`damage_received_fires_per_recipient`]: a source-led
+/// trigger without a recipient sees one occurrence for each source that dealt damage. Ruling
+/// (Five-Alarm Fire): "even if it deals combat damage to more than one creature, planeswalker,
+/// or player".
+fn damage_dealt_fires_per_source(trig_def: &TriggerDefinition) -> bool {
+    trig_def.mode == TriggerMode::DamageDone
+        && !trig_def.batched
+        && trig_def.damage_received_grouping == DamageReceivedGrouping::PerSource
+}
+
 fn damage_conditions_checked_per_member(trig_def: &TriggerDefinition) -> bool {
-    damage_received_fires_per_recipient(trig_def)
+    damage_dealt_fires_per_source(trig_def)
+        || damage_received_fires_per_recipient(trig_def)
         || damage_received_aggregates_whole_event(trig_def)
 }
 
@@ -2637,6 +2663,66 @@ fn matching_damage_received_groups<K: Eq + std::hash::Hash>(
     groups
 }
 
+/// CR 603.2c + CR 510.2: the simultaneous damage of each source (by incarnation, CR 400.7) that
+/// `trig_def` admits, as one group. Combat damage to a player reaches a trigger that watches
+/// another object only through the step's `CombatDamageDealtToPlayer` record, so that record is
+/// read source by source here.
+#[allow(clippy::too_many_arguments)] // The shared per-candidate filter chain needs each input.
+fn matching_damage_dealt_groups(
+    state: &GameState,
+    event_batch: &[GameEvent],
+    trig_def: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    controller: PlayerId,
+    matcher: TriggerMatcher,
+    active_suppress_triggers: &[ActiveSuppressTriggerStatic],
+    conditions: FiringConditions<'_>,
+) -> Vec<Vec<(usize, GameEvent)>> {
+    type SourceHits = ((ObjectId, Option<u64>), Vec<(usize, GameEvent)>);
+    let mut groups: Vec<SourceHits> = Vec::new();
+    for (index, candidate) in event_batch.iter().enumerate() {
+        if !candidate_passes_batched_filters(
+            state,
+            candidate,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
+        ) {
+            continue;
+        }
+        let hits = match candidate {
+            GameEvent::CombatDamageDealtToPlayer { .. } => {
+                super::trigger_matchers::matching_damage_done_events(
+                    candidate,
+                    trig_def,
+                    source_context,
+                    state,
+                )
+            }
+            _ => vec![candidate.clone()],
+        };
+        for hit in hits {
+            let GameEvent::DamageDealt {
+                source_id,
+                source_incarnation,
+                ..
+            } = &hit
+            else {
+                continue;
+            };
+            let key = (*source_id, *source_incarnation);
+            match groups.iter_mut().find(|(existing, _)| *existing == key) {
+                Some((_, members)) => members.push((index, hit)),
+                None => groups.push((key, vec![(index, hit)])),
+            }
+        }
+    }
+    groups.into_iter().map(|(_, members)| members).collect()
+}
+
 fn received_damage_total(members: &[(usize, GameEvent)]) -> u32 {
     members
         .iter()
@@ -2684,7 +2770,8 @@ fn damage_received_aggregates_whole_event(trig_def: &TriggerDefinition) -> bool 
 /// CR 603.2c + CR 120.4b: these classes are collected from the simultaneous
 /// batch in one pass, and that pass yields one firing per occurrence it finds:
 /// "one or more" subject batching, recipient-led damage groups (one occurrence
-/// per recipient for each combat damage step), whole-event damage thresholds,
+/// per recipient for each combat damage step), source-led ones without a
+/// recipient (one per damaging source), whole-event damage thresholds,
 /// and the "the last [type] counter is removed" class.
 ///
 /// Quantified occurrences may carry a subject count. Whole-event damage
@@ -2702,7 +2789,27 @@ fn fires_once_per_batch(trig_def: &TriggerDefinition) -> bool {
     groups_simultaneous_occurrences(trig_def)
         || damage_received_aggregates_whole_event(trig_def)
         || damage_received_fires_per_recipient(trig_def)
+        || damage_dealt_fires_per_source(trig_def)
         || counter_removal_threshold_fires_once_per_recipient(trig_def)
+}
+
+/// The engine's bound on what one change of counters triggers, not a rule: a permanent can hold
+/// billions of counters (Vorel of the Hull Clade).
+const MAX_SINGLE_COUNTER_TRIGGERS: usize = 1_000;
+
+/// CR 603.2c + CR 122.1: one event for each counter that `event` put on or removed. Ruling
+/// (Fathom Mage): "If multiple +1/+1 counters are placed on Fathom Mage simultaneously, its last
+/// ability will trigger once for each of those counters."
+fn single_counter_events(event: &GameEvent) -> Vec<GameEvent> {
+    let mut single = event.clone();
+    let counters = match &mut single {
+        GameEvent::CounterAdded { count, .. } | GameEvent::CounterRemoved { count, .. } => {
+            std::mem::replace(count, 1)
+        }
+        _ => 1,
+    };
+    let counters = (counters as usize).min(MAX_SINGLE_COUNTER_TRIGGERS);
+    vec![single; counters]
 }
 
 /// CR 508.1 + CR 603.2: Split an attack declaration into the singleton event
@@ -2868,6 +2975,11 @@ fn occurrence_trigger_events(
                 matching,
                 declaration_records_for_attackers(event, &attacker_ids),
             ))
+        }
+        TriggerMode::CounterAdded | TriggerMode::CounterRemoved
+            if trig_def.counter_occurrence == CounterOccurrence::PerCounter =>
+        {
+            Some(single_counter_events(event))
         }
         TriggerMode::Blocks => Some(m::matching_block_events(
             event,
@@ -3266,6 +3378,23 @@ fn trigger_firing_groups(
                     (target.clone(), incarnation)
                 })
             },
+        )
+        .into_iter()
+        .map(|members| {
+            let total = received_damage_total(&members);
+            FiringGroup::with_damage_total(state, members, total)
+        })
+        .collect()
+    } else if damage_dealt_fires_per_source(trig_def) {
+        matching_damage_dealt_groups(
+            state,
+            event_batch,
+            trig_def,
+            source_context,
+            controller,
+            matcher,
+            active_suppress_triggers,
+            conditions,
         )
         .into_iter()
         .map(|members| {
@@ -5283,7 +5412,7 @@ fn collect_matching_triggers_inner(
                 ..
             } in firing_groups
             {
-                if super::trigger_matchers::prior_graveyard_arrival(
+                if super::trigger_matchers::prior_occurrence_this_turn(
                     state,
                     trig_def,
                     &match_context,
@@ -9443,7 +9572,7 @@ fn collect_latched_batched_zone_triggers(
         };
         let trigger_events: Vec<GameEvent> =
             admitted.iter().map(|(_, event)| event.clone()).collect();
-        if super::trigger_matchers::prior_graveyard_arrival(
+        if super::trigger_matchers::prior_occurrence_this_turn(
             state,
             &latched.definition,
             source_context,
@@ -16619,6 +16748,25 @@ pub(crate) fn seed_event_context_parent_targets(
             };
             (Some(attacker), pin)
         }
+        // CR 509.3 + CR 608.2c: "Whenever equipped creature blocks a creature, that creature
+        // doesn't untap ..." (Shield of the Righteous) means the other creature of the block,
+        // never the one the source is attached to.
+        event
+            if grant_names_parent_target(&ability.effect)
+                && crate::game::targeting::blocked_attacker_from_event(
+                    event,
+                    ability.source_id,
+                )
+                .is_some() =>
+        {
+            let other =
+                crate::game::targeting::blocked_attacker_from_event(event, ability.source_id);
+            let pin = other
+                .filter(|_| timing == EventContextSeedTiming::StackPush)
+                .and_then(|id| state.objects.get(&id))
+                .map(ObjectIncarnationRef::from_object);
+            (other, pin)
+        }
         _ => {
             // CR 301.5a + CR 303.4b + CR 608.2k: Aura/Equipment triggers referencing ParentTarget/AttachedTo
             // (e.g. Slow Motion's upkeep sacrifice trigger) bind to the source's attached host permanent
@@ -16687,6 +16835,17 @@ pub(crate) fn pump_uses_parent_target(effect: &Effect) -> bool {
             target,
             TargetFilter::ParentTarget | TargetFilter::AttachedTo
         )
+    )
+}
+
+/// A grant that the text gives to "that creature", as opposed to "it".
+fn grant_names_parent_target(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GenericEffect {
+            target: Some(TargetFilter::ParentTarget),
+            ..
+        }
     )
 }
 
@@ -20189,67 +20348,61 @@ fn dispatch_deferred_triggers_in_order(
     drain_deferred_triggers_after_trigger_construction(state, events_out)
 }
 
-/// CR 403.3: A doubler's "ability of a permanent" scope refers to a source
-/// that was a battlefield permanent when it triggered. The `Permanent` type
-/// filter remains available for "permanent card" queries in other zones, so
-/// this trigger-source restriction lives at the doubler's CR 603.2d boundary.
-fn doubler_filter_requires_battlefield_permanent(filter: &TargetFilter) -> bool {
+/// CR 403.3 + CR 112.1: whether a doubler's scope reaches trigger sources in `zone`. "A
+/// permanent / creature / Ally you control" is an object on the battlefield, never a card in
+/// another zone (Bloodghast in the graveyard); only "a ... spell" names one on the stack
+/// (Echoes of Eternity names both).
+fn doubler_scope_reaches_zone(filter: &TargetFilter, zone: Zone) -> bool {
     match filter {
-        TargetFilter::Typed(typed) => typed.type_filters.contains(&TypeFilter::Permanent),
-        TargetFilter::And { filters } => filters
-            .iter()
-            .any(doubler_filter_requires_battlefield_permanent),
         TargetFilter::Or { filters } => filters
             .iter()
-            .all(doubler_filter_requires_battlefield_permanent),
-        TargetFilter::Not { .. } => false,
+            .any(|filter| doubler_scope_reaches_zone(filter, zone)),
+        _ if doubler_scope_names_stack_spell(filter) => zone == Zone::Stack,
+        _ => zone == Zone::Battlefield,
+    }
+}
+
+fn doubler_scope_names_stack_spell(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::StackSpell => true,
+        TargetFilter::And { filters } => filters.iter().any(doubler_scope_names_stack_spell),
         _ => false,
     }
 }
 
 /// CR 403.3 + CR 608.2h: Match a trigger source against its doubler's scope.
-/// A source that has left the battlefield is checked from its captured source
-/// context, while a permanent spell observed on the stack cannot satisfy an
-/// "ability of a permanent" filter.
+/// A source that has left is judged as it was in its captured source context:
+/// its last power, types and controller, not those of the card it became.
 fn trigger_source_matches_doubler_filter(
     state: &GameState,
     trigger: &PendingTrigger,
     filter: &TargetFilter,
-    doubler_id: ObjectId,
+    doubler: &crate::types::events::LatchedTriggerDoubler,
 ) -> bool {
-    let filter_context = FilterContext::from_source(state, doubler_id);
-    if !doubler_filter_requires_battlefield_permanent(filter) {
-        return matches_target_filter(state, trigger.source_id, filter, &filter_context);
-    }
-
-    let Some(source_context) = trigger.ability.trigger_source.as_ref() else {
-        // Built-in keyword triggers are collected only from battlefield
-        // candidates and do not capture a source context. Their source remains
-        // live during this collection pass, so evaluate its current object.
-        return state
-            .objects
-            .get(&trigger.source_id)
-            .is_some_and(|obj| obj.zone == Zone::Battlefield)
-            && matches_target_filter(state, trigger.source_id, filter, &filter_context);
+    let live = state.objects.get(&trigger.source_id);
+    let matches_live = || {
+        let filter_context = FilterContext::from_source(state, doubler.source_id());
+        matches_target_filter(state, trigger.source_id, filter, &filter_context)
     };
-    if source_context.identity.expected_zone != Zone::Battlefield {
+    let Some(source_context) = trigger.ability.trigger_source.as_ref() else {
+        // Built-in keyword triggers do not capture a source context. Their
+        // source remains live during this collection pass, so evaluate its
+        // current object.
+        return live.is_some_and(|obj| doubler_scope_reaches_zone(filter, obj.zone))
+            && matches_live();
+    };
+    let zone = source_context.identity.expected_zone;
+    if !doubler_scope_reaches_zone(filter, zone) {
         return false;
     }
-
-    let source_is_still_on_battlefield = state.objects.get(&trigger.source_id).is_some_and(|obj| {
-        obj.zone == Zone::Battlefield
+    let source_is_still_there = live.is_some_and(|obj| {
+        obj.zone == zone
             && ObjectIncarnationRef::from_object(obj) == source_context.identity.reference
     });
-    if source_is_still_on_battlefield {
-        matches_target_filter(state, trigger.source_id, filter, &filter_context)
+    if source_is_still_there {
+        matches_live()
     } else {
-        matches_target_filter_on_lki_snapshot(
-            state,
-            trigger.source_id,
-            &source_context.lki,
-            filter,
-            &filter_context,
-        )
+        latched_doubler_scope(state, source_context, filter, doubler).unwrap_or(false)
     }
 }
 
@@ -20337,12 +20490,8 @@ fn latched_source_matches_doubler_filter(
     filter: &TargetFilter,
     doubler: &crate::types::events::LatchedTriggerDoubler,
 ) -> bool {
-    if doubler_filter_requires_battlefield_permanent(filter)
-        && source.identity.expected_zone != Zone::Battlefield
-    {
-        return false;
-    }
-    latched_doubler_scope(state, source, filter, doubler).unwrap_or(false)
+    doubler_scope_reaches_zone(filter, source.identity.expected_zone)
+        && latched_doubler_scope(state, source, filter, doubler).unwrap_or(false)
 }
 
 /// A latched doubler's scope, classified structurally (no game state): the one
@@ -20802,15 +20951,28 @@ fn latched_relative_matches(
             watcher.attached_to.and_then(|target| target.as_object()) == Some(doubler_id)
         }
         // Mirrors the live `EquippedBy`: an attached doubler names its host; an
-        // unattached Equipment names nothing; otherwise any Equipment.
-        LatchedRelativeProperty::EquippedByDoubler => match doubler.source.attached_to {
-            Some(target) => target.as_object() == Some(watcher_id),
-            None if doubler_lki.subtypes.iter().any(|s| s == "Equipment") => false,
-            None => watcher
-                .attachments
-                .iter()
-                .any(|attachment| attachment.kind == AttachmentKind::Equipment),
-        },
+        // unattached Equipment names nothing; otherwise any Equipment. An
+        // Equipment on the battlefield is unattached as soon as its creature
+        // has died, so the creature's own capture answers for it first
+        // (Wizard's Staff).
+        LatchedRelativeProperty::EquippedByDoubler => {
+            let captured_on_watcher = watcher.attachments.iter().any(|attachment| {
+                attachment
+                    .identity
+                    .map_or(attachment.object_id == doubler_id, |identity| {
+                        identity == doubler.source.identity.reference
+                    })
+            });
+            captured_on_watcher
+                || match doubler.source.attached_to {
+                    Some(target) => target.as_object() == Some(watcher_id),
+                    None if doubler_lki.subtypes.iter().any(|s| s == "Equipment") => false,
+                    None => watcher
+                        .attachments
+                        .iter()
+                        .any(|attachment| attachment.kind == AttachmentKind::Equipment),
+                }
+        }
         LatchedRelativeProperty::PowerGreaterThanDoubler => {
             match (
                 watcher.lki.power.read(Reader::Ability),
@@ -20897,9 +21059,7 @@ fn doubler_applies(
         .as_ref()
         .is_none_or(|filter| match latched_source {
             Some(source) => latched_source_matches_doubler_filter(state, source, filter, doubler),
-            None => {
-                trigger_source_matches_doubler_filter(state, trigger, filter, doubler.source_id())
-            }
+            None => trigger_source_matches_doubler_filter(state, trigger, filter, doubler),
         })
 }
 
@@ -27469,6 +27629,9 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::FirstCombatPhaseOfTurn => {
             super::conditions::first_combat_phase_in_progress(state)
         }
+        TriggerCondition::FirstPostcombatMainPhaseOfTurn => {
+            super::conditions::first_postcombat_main_phase_in_progress(state)
+        }
         // CR 603.4: "if you cast a [type] spell this turn" — check per-player cast history.
         TriggerCondition::CastSpellThisTurn { filter } => match filter {
             None => state
@@ -33061,7 +33224,10 @@ pub mod tests {
         let normal_card = make_creature(&mut state, PlayerId(0), "Grizzly Bears", 2, 2);
 
         if let Some(obj) = state.objects.get_mut(&madness_card) {
-            obj.keywords.push(Keyword::Madness(ManaCost::default()));
+            obj.keywords
+                .push(Keyword::Madness(crate::types::keywords::MadnessCost::Mana(
+                    ManaCost::default(),
+                )));
         }
 
         let condition = TriggerCondition::EventObjectMatchesFilter {
