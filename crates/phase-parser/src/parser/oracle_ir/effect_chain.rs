@@ -923,6 +923,25 @@ pub(crate) struct AcceptingPlayerBinding {
     pub(crate) seeded: TargetFilter,
 }
 
+/// CR 603.7a + CR 608.2h: when the gate of a delayed instruction is checked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(crate) enum DelayedGateTiming {
+    /// "If <gate>, <instruction> at the beginning of the next end step": the gate stands in front
+    /// of the whole sentence and decides whether the delayed ability is set up (Dragon Whelp).
+    #[default]
+    AtCreation,
+    /// "At the beginning of the next end step, <instruction> if | unless <gate>": the gate stands
+    /// behind the delayed instruction and is part of it, so it is checked as the delayed ability
+    /// resolves (Berserk, Nettling Imp, Sauron, the Necromancer).
+    AtResolution,
+}
+
+impl DelayedGateTiming {
+    pub(crate) fn is_at_creation(&self) -> bool {
+        matches!(self, Self::AtCreation)
+    }
+}
+
 /// Per-clause IR: captures everything about a single parsed chunk before chain assembly.
 ///
 /// Each field corresponds to a local variable extracted during the chunk loop's
@@ -1021,6 +1040,9 @@ pub(crate) struct ClauseIr {
     pub(crate) delayed_condition: Option<DelayedTriggerCondition>,
     /// CR 603.7a: Temporal prefix delayed trigger condition.
     pub(crate) prefix_delayed_condition: Option<DelayedTriggerCondition>,
+    /// CR 603.7a: when `condition` is checked if `delayed_condition` delays the clause.
+    #[serde(skip_serializing_if = "DelayedGateTiming::is_at_creation")]
+    pub(crate) delayed_gate_timing: DelayedGateTiming,
     /// CR 115.1d: Multi-target spec.
     pub(crate) multi_target: Option<MultiTargetSpec>,
     /// CR 107.3i: "where X is <expr>" binding.
@@ -1229,6 +1251,7 @@ impl ClauseIr {
             starting_with,
             delayed_condition,
             prefix_delayed_condition,
+            delayed_gate_timing,
             multi_target,
             where_x_expression,
             where_x_player_antecedents,
@@ -1270,6 +1293,7 @@ impl ClauseIr {
         *starting_with = None;
         *delayed_condition = None;
         *prefix_delayed_condition = None;
+        *delayed_gate_timing = DelayedGateTiming::AtCreation;
         *multi_target = None;
         *where_x_expression = None;
         // The antecedents only ever qualify `where_x_expression`; with the
@@ -1576,6 +1600,7 @@ impl ClauseIrBuilder {
             absorbed.target_reads = c.target_reads;
             absorbed.sibling_condition = c.sibling_condition;
             absorbed.instruction_join = c.instruction_join;
+            absorbed.delayed_gate_timing = c.delayed_gate_timing;
         }
     }
 
@@ -2253,6 +2278,7 @@ impl ClauseDraftFields<'_> {
             starting_with: self.starting_with,
             delayed_condition: self.delayed_condition,
             prefix_delayed_condition: self.prefix_delayed_condition,
+            delayed_gate_timing: DelayedGateTiming::AtCreation,
             multi_target: self.multi_target,
             where_x_expression: self.where_x_expression,
             where_x_player_antecedents: self.where_x_player_antecedents,

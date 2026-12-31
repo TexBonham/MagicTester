@@ -151,6 +151,7 @@ mod attack_owner_riders;
 mod attack_target_latch;
 mod attacked_or_blocked_this_combat;
 mod attacked_player_referent;
+mod attacked_this_turn_at_the_end_step;
 mod attacked_turn_play_window_11990;
 mod attacks_a_player_alone;
 mod auntie_ool_minus_one_counter_trigger;
