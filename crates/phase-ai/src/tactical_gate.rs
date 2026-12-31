@@ -20,6 +20,7 @@ use engine::game::casting::{
     StructurallySelectableAlternateSpellPayload,
 };
 use engine::game::combat::{tapped_status_bars_block, AttackTarget};
+use engine::game::effects::prepare::linked_prepared_copy_id;
 use engine::game::engine::apply_interaction_for_simulation;
 use engine::game::functioning_abilities::{
     active_replacements, active_trigger_definitions, battlefield_active_triggers,
@@ -266,7 +267,12 @@ fn assess_candidate(stack: &mut StackForecast<'_>, ctx: &PolicyContext<'_>) -> G
         {
             GateDecision::Reject
         }
-        GameAction::CastPreparedCopy { .. } if first_action_loses_the_game(ctx) => {
+        GameAction::CastPreparedCopy { source }
+            if first_action_loses_the_game(ctx)
+                || linked_prepared_copy_id(ctx.state, *source).is_some_and(|copy| {
+                    cast_takes_the_last_life(ctx.state, ctx.ai_player, copy)
+                }) =>
+        {
             GateDecision::Reject
         }
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {

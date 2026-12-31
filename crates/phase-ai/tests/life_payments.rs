@@ -609,13 +609,29 @@ fn gate_keeps(state: &GameState, action: &GameAction) -> bool {
     .any(|gated| gated.candidate.action == *action)
 }
 
+/// What becomes of the last life when an action is taken that nothing else pays for.
+enum LastLife {
+    /// It is paid at once.
+    Paid,
+    /// The automatic payment stops before it and leaves the choice to the player.
+    AskedFor,
+}
+
 /// CR 704.5a: `action` ends the game for the AI, so the gate drops it and no level takes it.
-fn assert_never_taken(state: &GameState, action: &GameAction) {
+fn assert_never_taken(state: &GameState, action: &GameAction, last_life: LastLife) {
     let mut runner = GameRunner::from_state(state.clone());
     runner.act(action.clone()).expect("the action is legal");
+    let reached = match last_life {
+        LastLife::Paid => runner.life(P0) <= 0,
+        LastLife::AskedFor => {
+            runner.life(P0) == 1
+                && matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. })
+        }
+    };
     assert!(
-        runner.life(P0) <= 0,
-        "reach guard: the first action must be the fatal payment"
+        reached,
+        "reach guard: the first action must be the fatal payment, or the question for it: {:?}",
+        runner.state().waiting_for
     );
     assert!(!gate_keeps(state, action), "the gate must drop {action:?}");
     for difficulty in LEVELS {
@@ -636,7 +652,7 @@ fn assert_never_taken(state: &GameState, action: &GameAction) {
 fn elven_passage_is_not_activated_at_one_life() {
     for protection in [None, Some(Protection::MineMineMine)] {
         let (state, action) = elven_passage(1, protection);
-        assert_never_taken(&state, &action);
+        assert_never_taken(&state, &action, LastLife::Paid);
     }
 }
 
@@ -659,7 +675,7 @@ fn elven_passage_stays_available_when_the_payment_is_survivable() {
 #[test]
 fn pain_land_cast_is_not_taken_at_one_life() {
     let (state, action) = mystic_beside_coast(1, 0);
-    assert_never_taken(&state, &action);
+    assert_never_taken(&state, &action, LastLife::AskedFor);
 }
 
 #[test]
@@ -702,7 +718,7 @@ fn prepared_brainstorm(ai_life: i32) -> (GameState, GameAction) {
 #[test]
 fn prepared_copy_is_not_cast_with_a_fatal_pain_land() {
     let (state, action) = prepared_brainstorm(1);
-    assert_never_taken(&state, &action);
+    assert_never_taken(&state, &action, LastLife::AskedFor);
     let (state, action) = prepared_brainstorm(5);
     assert!(gate_keeps(&state, &action));
 }
@@ -782,7 +798,7 @@ fn acorn_harvest_flashback_is_not_cast_with_the_last_life() {
     let (scenario, harvest) = acorn_harvest(3);
     let state = scenario.build().state().clone();
     let action = cast_action(&state, harvest, CastPaymentMode::Auto);
-    assert_never_taken(&state, &action);
+    assert_never_taken(&state, &action, LastLife::Paid);
 }
 
 #[test]
@@ -813,7 +829,7 @@ fn acorn_harvest_with_a_second_flashback_is_not_cast_with_the_last_life() {
         if kept {
             assert!(gate_keeps(&state, &action));
         } else {
-            assert_never_taken(&state, &action);
+            assert_never_taken(&state, &action, LastLife::Paid);
         }
     }
 }
@@ -834,7 +850,7 @@ fn bolass_citadel_cast_is_not_taken_with_the_last_life() {
         if kept {
             assert!(gate_keeps(&state, &action));
         } else {
-            assert_never_taken(&state, &action);
+            assert_never_taken(&state, &action, LastLife::Paid);
         }
     }
 }

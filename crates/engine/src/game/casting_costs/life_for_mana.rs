@@ -206,10 +206,10 @@ fn life_to_spend(state: &GameState, player: PlayerId) -> u32 {
 }
 
 /// CR 704.5a: [`life_to_spend`] without the last one, which only a player who can't lose
-/// the game has to spare (Platinum Angel).
+/// the game over it has to spare (Platinum Angel, Phyrexian Unlife).
 pub(in crate::game) fn life_to_spare(state: &GameState, player: PlayerId) -> u32 {
     let life = life_to_spend(state, player);
-    if life == u32::MAX || sba::player_has_cant_lose(state, player) {
+    if life == u32::MAX || sba::player_survives_zero_life(state, player) {
         life
     } else {
         life.saturating_sub(1)

@@ -606,7 +606,7 @@ fn an_escaped_spell_offers_no_life_that_its_mana_takes() {
     let mana = GameAction::SubmitPhyrexianChoices {
         choices: vec![PayMana],
     };
-    assert_eq!(answers, [mana.clone()]);
+    assert_eq!(answers, std::slice::from_ref(&mana));
     board.answer(mana);
     assert_eq!(board.runner.life(P0), 1);
 }
