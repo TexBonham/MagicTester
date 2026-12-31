@@ -47,11 +47,11 @@ use crate::types::ability::{
     NameStickerSet, ObjectProperty, ObjectScope, ObjectSelectionCardinality, OpponentMayScope,
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
-    RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    RevealUntilDisposition, SacrificeCost, SacrificeRequirement, ScopedMay,
+    SearchSelectionConstraint, SharedQuality, SharedQualityRelation, SiblingCondition,
+    SpellContext, StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -267,6 +267,7 @@ pub mod sacrifice;
 pub mod saddle;
 pub mod scoped_discard;
 pub mod scoped_library_search;
+pub(crate) mod scoped_may;
 pub mod scry;
 pub mod search_library;
 pub mod search_outside_game;
@@ -7822,6 +7823,9 @@ fn bind_parent_chain_context(
     // CR 101.4b: only the scoped producer legs publish seat answers. A later
     // ordinary choice cannot inherit that authority from the parent.
     let child_table_quality_choice_seat = child.context.table_quality_choice_seat;
+    // CR 101.4 + CR 608.2d: an answer belongs to its seat's own leg. A leg that waits behind
+    // another one keeps its own, and nothing below a leg takes the leg's for its own "may".
+    let child_scoped_may = child.context.scoped_may.take();
     let child_table_quality_choice_team =
         std::mem::take(&mut child.context.table_quality_choice_team);
     let copy_result = child.context.forwarded_result_context.take();
@@ -7831,6 +7835,7 @@ fn bind_parent_chain_context(
     }
     child.context.table_quality_choice_team = child_table_quality_choice_team;
     child.context.table_quality_choice_seat = child_table_quality_choice_seat;
+    child.context.scoped_may = child_scoped_may;
     child.context.revealed_cards_by_player = child_revealed_cards_by_player;
     // Unscoped handoffs can lead into an already-bound player iteration.
     child.context.resolving_controller =
@@ -10466,6 +10471,60 @@ pub(super) fn resolve_optional_effect_decision(
     resolve_optional_effect_decision_step(state, ability, choice, events, depth).map(|_| ())
 }
 
+/// CR 608.2c: what `ability` does when its "may" is answered with no, bound to the declined
+/// instruction's targets and context.
+fn declined_branch(state: &GameState, ability: &ResolvedAbility) -> Option<ResolvedAbility> {
+    optional_decline_branch(state, ability)
+        .map(|branch| bind_declined_branch(ability, branch.into_owned()))
+}
+
+/// CR 608.2c: hand the declined instruction's targets and context to its decline `branch`.
+fn bind_declined_branch(
+    ability: &ResolvedAbility,
+    mut resolved: ResolvedAbility,
+) -> ResolvedAbility {
+    // CR 608.2c: inherit the parent's resolved object targets ONLY
+    // when the decline clause's effect actually anaphors the parent
+    // target (`ParentTarget`) — e.g. Omnath, Locus of All's "if you
+    // don't, put IT into your hand", where the looked-at card is the
+    // parent's target. Mirrors the sub-ability target threading the
+    // condition-false descent applies in `resolve_ability_chain`,
+    // required here because an extracted nested decline clause is
+    // resolved directly rather than reached through that descent. The
+    // `effect_refs_parent_target` guard keeps a decline clause that
+    // carries its OWN target filter (e.g. a Chaos-Wand cleanup that
+    // returns `ExiledBySource` cards) from being clobbered with the
+    // parent's targets.
+    if should_propagate_parent_targets(ability, &resolved)
+        && effect_refs_parent_target(&resolved.effect)
+    {
+        resolved.mirror_targets_from(ability);
+    }
+    // CR 101.4: the branch may be the leg of the next player, who has an answer of their own.
+    let scoped_may = resolved.context.scoped_may.take();
+    resolved.context = ability.context.clone();
+    resolved.context.scoped_may = scoped_may;
+    inherit_missing_parent_referent(&mut resolved, ability);
+    // CR 608.2c: This optional effect was DECLINED — the decline
+    // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
+    // relative to *this* decision, not a stale `true` inherited
+    // from an enclosing optional effect that was accepted (e.g.
+    // Braids: the controller accepted the outer sacrifice, so the
+    // chain context carries `optional_effect_performed = true` —
+    // but each opponent's own decline must read `false`).
+    resolved.context.optional_effect_performed = false;
+    // CR 608.2c: The `Not(OptionalEffectPerformed)` gate's role — run
+    // this branch only because the PARENT optional was declined — is
+    // now fulfilled by the selection above. If the branch is ITSELF an
+    // optional ("If you don't, you MAY put a land" — Kellan, the Kid),
+    // accepting its own "may" latches `optional_effect_performed = true`,
+    // which would re-trip this same gate on the accept re-entry and
+    // silently skip the branch's effect. Strip the consumed gate so the
+    // branch resolves on its own optional decision.
+    strip_consumed_decline_performed_gate(&mut resolved);
+    resolved
+}
+
 /// CR 608.2d: preserve the requirements of any remaining object choice
 /// when accepting an optional instruction.
 pub(super) fn lower_accepted_optional_effect(ability: &mut ResolvedAbility) {
@@ -10485,6 +10544,10 @@ fn resolve_optional_effect_decision_step(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<ResolutionProgress, EffectError> {
+    // CR 101.4: one seat's answer to "each player may ..." waits for the others.
+    if scoped_may::is_asking(&ability) {
+        return scoped_may::record_answer(state, ability, choice, events, depth);
+    }
     // CR 608.2c: qualification is read from the state the prompt parked, before
     // the answer lowers optionality and strips the enclosing repeat driver.
     // CR 118.3 + CR 608.2d: an accepted "you may <A> and <B>" option still
@@ -10712,43 +10775,7 @@ fn resolve_optional_effect_decision_step(
                 }
             }
             if let Some(branch) = decline_branch {
-                let mut resolved = branch.into_owned();
-                // CR 608.2c: inherit the parent's resolved object targets ONLY
-                // when the decline clause's effect actually anaphors the parent
-                // target (`ParentTarget`) — e.g. Omnath, Locus of All's "if you
-                // don't, put IT into your hand", where the looked-at card is the
-                // parent's target. Mirrors the sub-ability target threading the
-                // condition-false descent applies in `resolve_ability_chain`,
-                // required here because an extracted nested decline clause is
-                // resolved directly rather than reached through that descent. The
-                // `effect_refs_parent_target` guard keeps a decline clause that
-                // carries its OWN target filter (e.g. a Chaos-Wand cleanup that
-                // returns `ExiledBySource` cards) from being clobbered with the
-                // parent's targets.
-                if should_propagate_parent_targets(&ability, &resolved)
-                    && effect_refs_parent_target(&resolved.effect)
-                {
-                    resolved.mirror_targets_from(&ability);
-                }
-                resolved.context = ability.context.clone();
-                inherit_missing_parent_referent(&mut resolved, &ability);
-                // CR 608.2c: This optional effect was DECLINED — the decline
-                // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
-                // relative to *this* decision, not a stale `true` inherited
-                // from an enclosing optional effect that was accepted (e.g.
-                // Braids: the controller accepted the outer sacrifice, so the
-                // chain context carries `optional_effect_performed = true` —
-                // but each opponent's own decline must read `false`).
-                resolved.context.optional_effect_performed = false;
-                // CR 608.2c: The `Not(OptionalEffectPerformed)` gate's role — run
-                // this branch only because the PARENT optional was declined — is
-                // now fulfilled by the selection above. If the branch is ITSELF an
-                // optional ("If you don't, you MAY put a land" — Kellan, the Kid),
-                // accepting its own "may" latches `optional_effect_performed = true`,
-                // which would re-trip this same gate on the accept re-entry and
-                // silently skip the branch's effect. Strip the consumed gate so the
-                // branch resolves on its own optional decision.
-                strip_consumed_decline_performed_gate(&mut resolved);
+                let resolved = bind_declined_branch(&ability, branch.into_owned());
                 // CR 608.2c + CR 101.4: the declined instruction is complete, so the entries
                 // held for it (the tokens earlier seats accepted) are one entry event, observed
                 // before the surviving branch runs, as at the boundary of an accepted one.
@@ -35207,6 +35234,19 @@ fn resolve_chain_body(
                 );
             }
         }
+        // CR 101.4 + CR 608.2d: "each player may ..." — everybody answers before anybody acts.
+        let polled = scoped_may::take_answers(ability);
+        if polled.is_none() && ability.optional {
+            let (template, _) = split_player_scope_chain(ability, scope);
+            if let Some(progress) =
+                scoped_may::open(state, ability, &template, &matching_players, events, depth)?
+            {
+                return Ok(progress);
+            }
+        }
+        let was_polled = polled.is_some();
+        let (answers, unpolled) = polled.unzip();
+        let ability = unpolled.as_ref().unwrap_or(ability);
         // Inspect the original child chain before splitting it. The splitter
         // intentionally detaches a final searched-this-way shuffle, but it can
         // also detach arbitrary delivery riders; only the former is explicitly
@@ -35225,6 +35265,25 @@ fn resolve_chain_body(
         // the performance this hand-off carries.
         if let Some(tail) = after_scope.as_deref_mut() {
             apply_parent_chain_context(tail, ability, None, state);
+        }
+        let mut matching_players = matching_players;
+        let taken_together = answers.as_deref().and_then(|answers| {
+            scoped_may::taken_together(
+                state,
+                &scoped_template,
+                &matching_players,
+                answers,
+                after_scope.as_deref(),
+            )
+        });
+        let choices_are_collected = taken_together.is_some();
+        if let Some(taken) = taken_together {
+            scoped_may::record_takers(state, &taken.takers);
+            scoped_template = taken.instruction;
+            matching_players = taken.takers;
+            after_scope = taken.rest;
+        } else {
+            scoped_template.context.scoped_may = answers.map(ScopedMay::Answered);
         }
         // CR 608.2e: prove the per-seat created-referent partition at
         // split time, before any completion route (sync, sidecar, sacrifice,
@@ -35304,7 +35363,10 @@ fn resolve_chain_body(
                     .as_ref()
                     .is_some_and(condition_references_scoped_player)
         });
-        if (after_scope.is_none() || scoped_template.optional || after_scope_is_own_scoped_tail)
+        if (after_scope.is_none()
+            || scoped_template.optional
+            || after_scope_is_own_scoped_tail
+            || choices_are_collected)
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
@@ -35830,6 +35892,11 @@ fn resolve_chain_body(
                     );
                 }
                 bind_resolution_exile_batch_paths(&mut after_scope, &batches.linked_exile);
+                // CR 603.6a + CR 608.2c: with every answer given beforehand no question separates
+                // the seats' entries from those of the next instruction, so they are observed here.
+                if was_polled {
+                    settle_entries_before_instruction(state, events, &after_scope, None);
+                }
                 progress = resolve_after_scope_with_created_seats(
                     state,
                     &after_scope,
@@ -36466,6 +36533,18 @@ fn resolve_chain_body(
             )?;
             return Ok(progress);
         };
+        // CR 101.4: this seat announced its answer before anybody acted.
+        if let Some(choice) = scoped_may::settled_answer(ability) {
+            let mut answered = ability_with_event_context_targets(state, ability);
+            answered.context.scoped_may = None;
+            return resolve_optional_effect_decision_step(
+                state,
+                answered,
+                choice,
+                events,
+                depth + 1,
+            );
+        }
         // The executable half of the `optional_for` coupling note above: this branch is
         // reachable only because the CR 101.4 fan-out already returned, so the authority's
         // `optional_for.is_some() ⇒ None` conjunct can never be the thing that admits an

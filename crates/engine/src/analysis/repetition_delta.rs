@@ -45,7 +45,8 @@ use crate::types::ability::{
     ForwardedResultContext, GameRestriction, GrantedActivationManaSpending,
     GrantedActivationPaymentSnapshot, KeywordAction, NotedManaPayment, PendingForwardedZoneResult,
     QuantityExpr, ReplacementDefinition, ResolvedAbility, ResolvedCoinBranches, RestrictionScope,
-    SpellContext, TargetFilter, TargetRef, ThisWayCause, TriggerDefinition, TriggerDefinitionRef,
+    ScopedMay, ScopedMayPoll, SpellContext, TargetFilter, TargetRef, ThisWayCause,
+    TriggerDefinition, TriggerDefinitionRef,
 };
 use crate::types::actions::GameAction;
 use crate::types::counter::CounterType;
@@ -4529,6 +4530,7 @@ impl AdvanceOperands for SpellContext {
             prior_player_choices: _,
             table_quality_choice_seat: _,
             table_quality_choice_team: _,
+            scoped_may,
             object_player_assignment: _,
             pending_choice_member,
             trigger_bound_player: _,
@@ -4550,6 +4552,7 @@ impl AdvanceOperands for SpellContext {
         triggering_spell_target.operands(f);
         linked_exile_reader.operands(f);
         pending_choice_member.operands(f);
+        scoped_may.operands(f);
         for tapped in cost_tapped_permanents.iter_mut().flatten() {
             tapped.operands(f);
         }
@@ -4558,6 +4561,22 @@ impl AdvanceOperands for SpellContext {
             .flat_map(|revealed| revealed.cards.iter_mut())
         {
             card.operands(f);
+        }
+    }
+}
+
+impl AdvanceOperands for ScopedMay {
+    fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
+        match self {
+            Self::Asking(poll) => {
+                let ScopedMayPoll {
+                    instruction,
+                    remaining: _,
+                    answers: _,
+                } = &mut **poll;
+                instruction.operands(f);
+            }
+            Self::Answered(_) => {}
         }
     }
 }

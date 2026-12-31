@@ -157,6 +157,7 @@ mod dynamic_x_cost_reduction;
 mod each_of_those_creatures_retaliates;
 mod each_opponent_after_elimination_cost_rider;
 mod each_player_chooses_quality;
+mod each_player_decides_before_anyone_acts;
 mod each_player_they_control_scope;
 mod eagles_delayed_result_phase3;
 mod ebondeath_not_named_died_condition;

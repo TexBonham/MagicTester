@@ -2930,6 +2930,10 @@ pub struct SpellContext {
     /// CR 805.6: outstanding teammates on the first leg of a table quality group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_quality_choice_team: Vec<PlayerId>,
+    /// CR 101.4 + CR 608.2d: where the "may" of an instruction for several players stands.
+    /// On a seat's own leg only; nothing below the leg inherits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_may: Option<ScopedMay>,
     /// CR 608.2c + CR 608.2d: the per-object player assignment this ability
     /// has made while resolving — for each member of a population its
     /// repetition iterated, the player its own choice chose for that member
@@ -2975,6 +2979,36 @@ pub struct SpellContext {
     )]
     pub performed_actions_this_way:
         crate::types::game_state::LazyBoxedVec<(PlayerId, crate::types::events::PlayerActionKind)>,
+}
+
+/// CR 101.4 + CR 608.2d: the "may" of an instruction that several players receive
+/// ("each player may discard their hand and draw seven cards"). Every one of them decides
+/// in APNAP order before any of them acts (`effects::scoped_may`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+pub enum ScopedMay {
+    /// This leg asks its seat; the instruction waits for the answers still owed.
+    Asking(Box<ScopedMayPoll>),
+    /// Every seat has answered; each leg takes the answer of its own seat.
+    Answered(Vec<ScopedMayAnswer>),
+}
+
+/// CR 101.4: an open poll of [`ScopedMay`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedMayPoll {
+    /// The whole instruction, carried out once every seat has answered.
+    pub instruction: ResolvedAbility,
+    /// The seats still to be asked, in turn order.
+    pub remaining: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<ScopedMayAnswer>,
+}
+
+/// CR 608.2d: one seat's announced answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedMayAnswer {
+    pub player: PlayerId,
+    pub choice: crate::types::game_state::AutoMayChoice,
 }
 
 /// CR 608.2c + CR 608.2d: one entry of a per-object player assignment — the
