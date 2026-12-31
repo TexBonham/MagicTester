@@ -4028,13 +4028,8 @@ fn parse_type_phrase_folding_with_referent<'a>(
     referent: ThresholdReferent,
     provenance_time: ProvenanceTime,
 ) -> (TargetFilter, &'a str) {
-    let (mut filter, rest) = parse_type_phrase_folding_unbound(
-        text,
-        ctx,
-        AttackDefenderMatch::DefendingSide,
-        referent,
-        provenance_time,
-    );
+    let (mut filter, rest) =
+        parse_type_phrase_folding_unbound(text, ctx, referent, provenance_time);
     exclude_parent_target_from_its_controllers_others(&mut filter);
     (filter, rest)
 }
@@ -4101,7 +4096,6 @@ pub(crate) fn parse_direct_attacker_target(input: &str) -> OracleResult<'_, Targ
     let (filter, rest) = parse_type_phrase_folding_unbound(
         phrase,
         &mut ParseContext::default(),
-        AttackDefenderMatch::DirectPlayer,
         ThresholdReferent::Source,
         ProvenanceTime::Optional,
     );
@@ -4141,7 +4135,6 @@ fn parse_ability_or_cost_suffix(input: &str) -> OracleResult<'_, FilterProp> {
 fn parse_type_phrase_folding_unbound<'a>(
     text: &'a str,
     ctx: &mut ParseContext,
-    attack_defender_scope: AttackDefenderMatch,
     referent: ThresholdReferent,
     provenance_time: ProvenanceTime,
 ) -> (TargetFilter, &'a str) {
@@ -5464,11 +5457,9 @@ fn parse_type_phrase_folding_unbound<'a>(
         }
     }
 
-    if let Some((prop, consumed)) = parse_attacking_defender_suffix(
-        &lower[pos..],
-        attack_defender_scope,
-        &ctx.player_antecedents(),
-    ) {
+    if let Some((prop, consumed)) =
+        parse_attacking_defender_suffix(&lower[pos..], &ctx.player_antecedents())
+    {
         properties.push(prop);
         pos += consumed;
     }
@@ -8875,6 +8866,10 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
 /// typed phrase ("target creature attacking you"). The prefix form emits
 /// `Attacking { defender: None }`; this suffix scopes the defending player.
 ///
+/// A phrase that names only the player means that player: a creature attacking a
+/// planeswalker they control or a battle they protect isn't attacking them. Only
+/// a phrase that goes on to name planeswalkers takes the whole defending side.
+///
 /// An optional "that's "/"that is "/"that are " relative-clause intro before
 /// "attacking" is consumed first (CR 608.2c). "Each creature that's attacking
 /// one of your opponents" (Oviya) is the relative-clause form of the bare
@@ -8883,7 +8878,6 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
 /// forking a second attacking grammar in the `that's`-clause path.
 fn parse_attacking_defender_suffix(
     text: &str,
-    scope: AttackDefenderMatch,
     antecedents: &PlayerAntecedents,
 ) -> Option<(FilterProp, usize)> {
     let trimmed_outer = text.trim_start();
@@ -8932,7 +8926,12 @@ fn parse_attacking_defender_suffix(
             ControllerRef::You,
             AttackDefenderMatch::DefendingSide,
         ),
-        ("attacking you", None, ControllerRef::You, scope),
+        (
+            "attacking you",
+            None,
+            ControllerRef::You,
+            AttackDefenderMatch::DirectPlayer,
+        ),
         (
             "attacking your opponents and/or planeswalkers",
             Some(&[ControllerPhrase::THEY_CONTROL]),
@@ -8943,7 +8942,7 @@ fn parse_attacking_defender_suffix(
             "attacking your opponents",
             None,
             ControllerRef::Opponent,
-            scope,
+            AttackDefenderMatch::DirectPlayer,
         ),
         // CR 508.1b: "attacking one of your opponents" — in a multiplayer
         // attack-multiple-players game each attacker is assigned one defending
@@ -8955,7 +8954,7 @@ fn parse_attacking_defender_suffix(
             "attacking one of your opponents",
             None,
             ControllerRef::Opponent,
-            scope,
+            AttackDefenderMatch::DirectPlayer,
         ),
     ];
     for (head, controller, defender, scope) in rows {
@@ -15787,11 +15786,7 @@ mod tests {
     fn attacking_defender_suffix_marker() {
         let text = "attacking your opponents and/or planeswalkers they control";
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             Some((
                 FilterProp::Attacking {
                     scope: Default::default(),
@@ -15809,7 +15804,6 @@ mod tests {
             assert_eq!(
                 parse_attacking_defender_suffix(
                     &format!("attacking your opponents and/or planeswalkers {declined}"),
-                    AttackDefenderMatch::DefendingSide,
                     &PlayerAntecedents::default(),
                 ),
                 None,
@@ -15819,8 +15813,7 @@ mod tests {
     }
 
     /// CR 506.3 + CR 508.1b + CR 608.2c: the pronoun defenders ("them", "that
-    /// player") name the player attacked directly, whatever scope the caller
-    /// supplies. "Them" binds through the shared player-anaphor authority and
+    /// player") name the player attacked directly. "Them" binds through the shared player-anaphor authority and
     /// fails closed without an antecedent.
     #[test]
     fn attacking_them_binds_the_player_antecedent_directly() {
@@ -15835,15 +15828,11 @@ mod tests {
 
         let text = "attacking them";
         assert_eq!(
-            parse_attacking_defender_suffix(text, AttackDefenderMatch::DefendingSide, &iterated),
+            parse_attacking_defender_suffix(text, &iterated),
             Some((direct(ControllerRef::ScopedPlayer), text.len()))
         );
         assert_eq!(
-            parse_attacking_defender_suffix(
-                "attacking them.",
-                AttackDefenderMatch::DefendingSide,
-                &iterated,
-            ),
+            parse_attacking_defender_suffix("attacking them.", &iterated,),
             Some((direct(ControllerRef::ScopedPlayer), "attacking them".len())),
             "the clause ends at the period"
         );
@@ -15853,28 +15842,20 @@ mod tests {
             ..iterated.clone()
         };
         assert_eq!(
-            parse_attacking_defender_suffix(text, AttackDefenderMatch::DefendingSide, &declared),
+            parse_attacking_defender_suffix(text, &declared),
             Some((direct(ControllerRef::TargetOpponent), text.len())),
             "a chain-declared player is the nearer antecedent of \"they\""
         );
 
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             None,
             "with no antecedent in scope \"them\" names no player"
         );
 
         let text = "attacking that player";
         assert_eq!(
-            parse_attacking_defender_suffix(
-                text,
-                AttackDefenderMatch::DefendingSide,
-                &PlayerAntecedents::default(),
-            ),
+            parse_attacking_defender_suffix(text, &PlayerAntecedents::default()),
             Some((
                 direct(ControllerRef::DefendingPlayer {
                     reading: AttackRelationReading::Current,
@@ -18553,7 +18534,7 @@ mod tests {
         };
         assert!(typed.type_filters.contains(&TypeFilter::Creature));
         assert!(typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
+            scope: AttackDefenderMatch::DirectPlayer,
             defender: Some(ControllerRef::You),
         }));
     }
@@ -18596,10 +18577,10 @@ mod tests {
         let TargetFilter::Typed(typed) = filter else {
             panic!("expected typed filter, got {filter:?}");
         };
-        assert!(!typed.properties.contains(&FilterProp::Attacking {
-            scope: Default::default(),
-            defender: Some(ControllerRef::You),
-        }));
+        assert!(!typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Attacking { .. })));
         assert_eq!(
             remainder.trim_start(),
             "that's attacking you if it's controlled by the chosen player"
@@ -31538,7 +31519,7 @@ mod tests {
         let tf = typed_leg(&filter).expect("typed filter");
         assert!(
             tf.properties.contains(&FilterProp::Attacking {
-                scope: Default::default(),
+                scope: AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::Opponent),
             }),
             "must carry Attacking{{defender: Opponent}}, got {:?}",

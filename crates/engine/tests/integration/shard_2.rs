@@ -155,6 +155,7 @@ mod attacked_or_blocked_this_combat;
 mod attacked_player_referent;
 mod attacked_turn_play_window_11990;
 mod attacked_with_creatures_this_turn_distinct;
+mod attacking_a_player_is_not_attacking_their_planeswalker;
 mod attacks_a_player_alone;
 mod auntie_ool_minus_one_counter_trigger;
 mod aura_co_entry_hosts;

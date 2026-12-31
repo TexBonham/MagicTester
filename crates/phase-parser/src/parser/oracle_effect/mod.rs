@@ -135,6 +135,7 @@ use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
 use crate::parser::oracle_separate_piles::{
     parse_private_library_piles, parse_private_pile_separator_head,
 };
+use crate::types::ability::AttackDefenderMatch;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
@@ -55446,9 +55447,8 @@ fn apply_owner_library_reveal_anchor_from_text(def: &mut AbilityDefinition, text
 /// stripped here defensively in case it reaches this entry inline.
 ///
 /// `FilterProp::Attacking { defender: Some(ControllerRef::You) }` matches every attacker whose defending
-/// player is the controller — which the engine records as the controller of an
-/// attacked planeswalker/battle too, so "attacking you" and "or a planeswalker
-/// you control" collapse onto the one predicate.
+/// player is the controller; its scope says whether "or a planeswalker you
+/// control" was named, too.
 fn parse_for_each_attacker_copy_blocker_ir(
     text: &str,
     kind: AbilityKind,
@@ -55467,11 +55467,15 @@ fn parse_for_each_attacker_copy_blocker_ir(
     let (i, _) = tag::<_, _, OracleError<'_>>("for each creature attacking you")
         .parse(i)
         .ok()?;
-    let (i, _) = opt(tag::<_, _, OracleError<'_>>(
+    let (i, planeswalkers) = opt(tag::<_, _, OracleError<'_>>(
         " or a planeswalker you control",
     ))
     .parse(i)
     .ok()?;
+    let scope = match planeswalkers {
+        Some(_) => AttackDefenderMatch::DefendingSide,
+        None => AttackDefenderMatch::DirectPlayer,
+    };
     let (i, _) = tag::<_, _, OracleError<'_>>(", ").parse(i).ok()?;
 
     // "create a token that's a copy of <anaphor> and that's blocking <anaphor>"
@@ -55511,7 +55515,7 @@ fn parse_for_each_attacker_copy_blocker_ir(
     let source_filter =
         TargetFilter::Typed(
             TypedFilter::creature().properties(vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope,
                 defender: Some(ControllerRef::You),
             }]),
         );

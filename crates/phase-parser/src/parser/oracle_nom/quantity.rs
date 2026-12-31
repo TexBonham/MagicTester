@@ -44,13 +44,14 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, AttackTally, BlockPairDirection, CardTypeSetSource,
-    CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
-    ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
-    DieResultFilter, DieResultTally, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
+    AggregateFunction, AttachmentReferent, AttackDefenderMatch, AttackTally, BlockPairDirection,
+    CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, CombatRelation,
+    CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
+    DamageKindFilter, DevotionColors, DieResultFilter, DieResultTally, FilterProp, LetterQuery,
+    NameStickerSet, ObjectProperty, ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope,
+    PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -9252,7 +9253,7 @@ fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, Qua
                 type_filters: vec![tf],
                 controller: None,
                 properties: vec![FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: AttackDefenderMatch::DirectPlayer,
                     defender: Some(ControllerRef::You),
                 }],
             }),

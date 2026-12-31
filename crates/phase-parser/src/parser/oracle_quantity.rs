@@ -6076,7 +6076,7 @@ mod tests {
             QuantityRef::ObjectCount {
                 filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![
                     FilterProp::Attacking {
-                        scope: Default::default(),
+                        scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                         defender: Some(ControllerRef::You)
                     }
                 ])),

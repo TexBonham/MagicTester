@@ -15463,7 +15463,7 @@ fn static_creatures_attacking_your_opponents_have_double_strike() {
         def.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::Opponent)
             }]
         ),))
@@ -15488,7 +15488,7 @@ fn static_creatures_attacking_enchanted_player_have_trample() {
         def.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::EnchantedPlayer)
             }]
         ),))
@@ -15529,7 +15529,7 @@ fn static_creatures_attacking_you_get_pump() {
         def.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::You)
             }]
         ),))
@@ -15553,7 +15553,7 @@ fn static_creatures_attacking_last_chosen_player_scope() {
         menace.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::SourceChosenPlayer)
             }]
         ),))
@@ -15569,7 +15569,7 @@ fn static_creatures_attacking_last_chosen_player_scope() {
         pump.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::SourceChosenPlayer)
             }]
         ),))
@@ -15584,7 +15584,7 @@ fn static_creatures_attacking_last_chosen_player_scope() {
         short.affected,
         Some(TargetFilter::Typed(TypedFilter::creature().properties(
             vec![FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::SourceChosenPlayer)
             }]
         ),))
@@ -15614,7 +15614,7 @@ fn triarch_stalker_choose_opponent_persists_for_last_chosen_player_static() {
         parsed.statics.iter().any(|s| matches!(
             &s.affected,
             Some(TargetFilter::Typed(tf)) if tf.properties.contains(&FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::SourceChosenPlayer),
             })
         )),
@@ -15802,7 +15802,7 @@ fn granted_static_reader_persists_last_chosen_player() {
         parsed.statics.iter().any(|s| matches!(
             &s.affected,
             Some(TargetFilter::Typed(tf)) if tf.properties.contains(&FilterProp::Attacking {
-                scope: Default::default(),
+                scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                 defender: Some(ControllerRef::SourceChosenPlayer),
             })
         )),

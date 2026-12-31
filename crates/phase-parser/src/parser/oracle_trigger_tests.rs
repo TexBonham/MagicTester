@@ -8421,7 +8421,7 @@ fn opponent_attacks_you_uses_attackers_declared() {
                 ..
             } if typed.type_filters.contains(&TypeFilter::Creature)
                 && typed.properties.contains(&FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                     defender: Some(ControllerRef::You),
                 })
         ),

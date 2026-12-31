@@ -31467,7 +31467,7 @@ mod tests {
             def.affected,
             Some(TargetFilter::Typed(TypedFilter::creature().properties(
                 vec![FilterProp::Attacking {
-                    scope: Default::default(),
+                    scope: crate::types::ability::AttackDefenderMatch::DirectPlayer,
                     defender: Some(ControllerRef::Opponent),
                 }]
             ))),

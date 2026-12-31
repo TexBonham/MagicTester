@@ -35,12 +35,13 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentReferent,
-    AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
-    CommanderOwnership, Comparator, ControllerRef, CountScope, DamageChannel, DamageGroupKey,
-    DamageKindFilter, EffectOutcomeSignal, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
-    Parity, PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, StaticCondition,
-    TargetFilter, ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    AttackDefenderMatch, AttackedYouScope, CardTypeSetSource, CastManaObjectScope,
+    CastManaSpentMetric, CommanderOwnership, Comparator, ControllerRef, CountScope, DamageChannel,
+    DamageGroupKey, DamageKindFilter, EffectOutcomeSignal, FilterProp, NumberQuality,
+    ObjectProperty, ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis,
+    PropertyAggregate, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
+    SharedQualityRelation, StaticCondition, TargetFilter, ThisWayCause, TrackedAnaphorSource,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -6506,21 +6507,28 @@ fn parse_filtered_creature_is_attacking(input: &str) -> OracleResult<'_, StaticC
     if matches!(filter, TargetFilter::Any) {
         return Err(oracle_err(input));
     }
-    let (after, defender) = preceded(
+    let (after, attacking) = preceded(
         opt(tag(" ")),
         alt((
-            value(Some(ControllerRef::You), tag("is attacking you")),
-            value(None::<ControllerRef>, tag("is attacking")),
+            // CR 508.1b: "attacking you" is the player, not a planeswalker they control.
+            value(
+                FilterProp::Attacking {
+                    scope: AttackDefenderMatch::DirectPlayer,
+                    defender: Some(ControllerRef::You),
+                },
+                tag("is attacking you"),
+            ),
+            value(
+                FilterProp::Attacking {
+                    scope: AttackDefenderMatch::default(),
+                    defender: None,
+                },
+                tag("is attacking"),
+            ),
         )),
     )
     .parse(remainder)?;
-    let filter = add_filter_property(
-        filter,
-        FilterProp::Attacking {
-            scope: Default::default(),
-            defender,
-        },
-    );
+    let filter = add_filter_property(filter, attacking);
     Ok((
         after,
         StaticCondition::IsPresent {
