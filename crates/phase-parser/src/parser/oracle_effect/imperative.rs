@@ -2474,6 +2474,12 @@ pub(super) fn countless_plural_sacrifice_referent(
                             Some(AnaphorNoun::Type(TypeFilter::Permanent)),
                             tag("permanents"),
                         ),
+                        // "Sacrifice those lands" (Will Riker, First in the Field)
+                        value(Some(AnaphorNoun::Type(TypeFilter::Land)), tag("lands")),
+                        value(
+                            Some(AnaphorNoun::Type(TypeFilter::Artifact)),
+                            tag("artifacts"),
+                        ),
                     )),
                 ),
             )),

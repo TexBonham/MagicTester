@@ -5709,6 +5709,17 @@ pub(super) fn bind_plural_sacrifice(
             });
         creator
     });
+    // CR 701.20a: a reveal that puts what it found onto the battlefield publishes it, too.
+    let publishes_a_set = |effect: &Effect| {
+        super::publishes_aggregate_set_from_resolution(effect)
+            || matches!(
+                effect,
+                Effect::RevealUntil {
+                    kept_destination: Zone::Battlefield,
+                    ..
+                }
+            )
+    };
     let nearest_producer = nested_creator.or_else(|| {
         prior_defs
             .iter()
@@ -5716,7 +5727,7 @@ pub(super) fn bind_plural_sacrifice(
             .map(|def| def.effect.as_ref())
             .find(|effect| {
                 publishes_chain_created_referent(effect)
-                    || super::publishes_aggregate_set_from_resolution(effect)
+                    || publishes_a_set(effect)
                     || matches!(
                         effect,
                         Effect::PumpAll { .. }
@@ -5729,17 +5740,13 @@ pub(super) fn bind_plural_sacrifice(
     let Some(producer) = nearest_producer else {
         return;
     };
-    // CR 603.7c: a folded named copy batch publishes the entire committed
-    // cohort through LastCreated, which pins its incarnations at installation.
+    // CR 603.7c + CR 608.2c: "those tokens" are all the copies this instruction made, one for each
+    // player (a folded named batch), one for each token (Redoubled Stormsinger) or one for each
+    // repetition (Foggy Swamp Visions). `LastCreated` names the whole batch and pins its
+    // incarnations at installation; the chain's set may hold what the batch copied, too.
     if *uses_tracked_set
         && nested_creator.is_none()
-        && matches!(
-            producer,
-            Effect::CopyTokenOf {
-                attack_destination: crate::types::ability::TokenAttackDestination::EachPlayer { .. },
-                ..
-            }
-        )
+        && matches!(producer, Effect::CopyTokenOf { .. })
         && matches!(target, TargetFilter::TrackedSet { .. })
     {
         *target = TargetFilter::LastCreated;
@@ -5747,15 +5754,32 @@ pub(super) fn bind_plural_sacrifice(
         def.effect.refresh_delayed_creation_demand(None);
         return;
     }
-    // Populate and other copy batches routed through a tracked set are outside
-    // the admitted cleanup class.
+    // CR 608.2c: "those creatures" / "those lands" are everything the one publishing instruction
+    // put onto the battlefield (Wake the Dead; Will Riker, First in the Field). Populate and other
+    // batches routed through a tracked set are outside the admitted cleanup class.
     if matches!(target, TargetFilter::TrackedSet { .. }) {
+        let puts_permanents_onto_the_battlefield = matches!(
+            producer,
+            Effect::Token { .. }
+                | Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+                | Effect::ChangeZoneAll {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+                | Effect::RevealUntil {
+                    kept_destination: Zone::Battlefield,
+                    ..
+                }
+        );
         if *uses_tracked_set
-            && matches!(producer, Effect::Token { .. })
+            && puts_permanents_onto_the_battlefield
             && nested_creator.is_none()
             && prior_defs
                 .iter()
-                .filter(|def| super::publishes_aggregate_set_from_resolution(&def.effect))
+                .filter(|def| publishes_a_set(&def.effect))
                 .count()
                 == 1
         {
