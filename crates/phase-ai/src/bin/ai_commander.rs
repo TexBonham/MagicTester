@@ -5840,6 +5840,7 @@ mod tests {
                     dump_actions_path: None,
                     watch_cards: &HashSet::new(),
                     run_context: RunContext::Measurement,
+                    packages: None,
                 };
                 play_one_game(&context, 7, AiDifficulty::Passive)
             })

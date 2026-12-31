@@ -8427,10 +8427,11 @@ mod tests {
         );
     }
 
-    /// A limit of one takes the first kind in the order of `CounterType`. In the order of
-    /// the map, one of eight kinds would come first by chance, another in each game.
+    /// A limit of two takes the first two kinds in the order of `CounterType`, and a limit of
+    /// one asks for a kind (CR 608.2d), with the answers in one order. In the order of the
+    /// map, eight kinds would come in another order in each game.
     #[test]
-    fn a_limited_move_takes_the_same_kind_of_counter_every_time() {
+    fn a_limited_move_takes_the_same_kinds_of_counter_every_time() {
         let kinds = [
             CounterType::Plus1Plus1,
             CounterType::Minus1Minus1,
@@ -8441,7 +8442,7 @@ mod tests {
             CounterType::Generic("time".to_string()),
             CounterType::Generic("verse".to_string()),
         ];
-        for _ in 0..4 {
+        let move_counters = |limit| {
             let mut state = GameState::new_two_player(42);
             let [source, dest] = [1, 2].map(|card| {
                 create_object(
@@ -8464,7 +8465,7 @@ mod tests {
                 Effect::MoveCounters {
                     source: TargetFilter::SelfRef,
                     counter_type: None,
-                    count: Some(QuantityExpr::Fixed { value: 1 }),
+                    count: Some(QuantityExpr::Fixed { value: limit }),
                     mode: CounterTransferMode::Move,
                     selection: CounterMoveSelection::StackTarget,
                     target: TargetFilter::Any,
@@ -8474,10 +8475,27 @@ mod tests {
                 PlayerId(0),
             );
             resolve_move(&mut state, &ability, &mut Vec::new()).unwrap();
-            assert_eq!(
-                *state.objects[&dest].counters(Reader::Outside),
-                std::collections::HashMap::from([(CounterType::Plus1Plus1, 1)])
-            );
+            let moved = state.objects[&dest].counters(Reader::Outside).clone();
+            (state.waiting_for, moved)
+        };
+        let first_two = std::collections::HashMap::from([
+            (CounterType::Plus1Plus1, 1),
+            (CounterType::Minus1Minus1, 1),
+        ]);
+        let question = move_counters(1).0;
+        let WaitingFor::ChooseOneOfBranch {
+            branch_descriptions,
+            ..
+        } = &question
+        else {
+            panic!("one of eight kinds is chosen: {question:?}");
+        };
+        assert_eq!(branch_descriptions.len(), kinds.len());
+        for _ in 0..4 {
+            assert_eq!(move_counters(2).1, first_two);
+            let (asked, moved) = move_counters(1);
+            assert_eq!(asked, question);
+            assert!(moved.is_empty());
         }
     }
 

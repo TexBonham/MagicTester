@@ -590,3 +590,23 @@ fn an_escaped_spell_is_paid_as_before() {
         assert_eq!(board.count(Zone::Battlefield, other), 1);
     }
 }
+
+#[test]
+fn an_escaped_spell_offers_no_life_that_its_mana_takes() {
+    // Without the {U} of {3}{U/P}, the Wastes and the Island still need Ancient Tomb for {3},
+    // and its 2 damage leaves 1 of 3 life. With {U} from the Island, the damage is all.
+    let permanents = ["Underworld Breach", "Wastes", "Island", "Ancient Tomb"];
+    let spell = "Phyrexian Metamorph";
+    let mut board = board_against(&["Grizzly Bears"], Zone::Graveyard, spell, &permanents, 3);
+    board.cast_to_prompt(&[ManaOrLife]);
+    let answers: Vec<_> = legal_actions(board.runner.state())
+        .into_iter()
+        .filter(|action| matches!(action, GameAction::SubmitPhyrexianChoices { .. }))
+        .collect();
+    let mana = GameAction::SubmitPhyrexianChoices {
+        choices: vec![PayMana],
+    };
+    assert_eq!(answers, [mana.clone()]);
+    board.answer(mana);
+    assert_eq!(board.runner.life(P0), 1);
+}
