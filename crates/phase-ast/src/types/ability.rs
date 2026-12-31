@@ -47873,12 +47873,13 @@ pub struct TriggerDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_result: Option<DieResultFilter>,
     /// CR 603.2 + CR 106.1: Produced-mana filter for `TriggerMode::TapsForMana`
-    /// triggers whose event text specifies "for {C}" / "for {G}" rather than
-    /// the generic "for mana". When `Some`, the `TappedForMana` event must
-    /// include at least one produced unit matching the set; `None` accepts any
-    /// mana type (the "for mana" form). Ignored by other trigger modes.
+    /// triggers whose event text specifies "for {C}" / "for {G}" / "for mana of
+    /// the chosen color" rather than the generic "for mana". When `Some`, the
+    /// `TappedForMana` event must include at least one produced unit matching the
+    /// filter; `None` accepts any mana type (the "for mana" form). Ignored by
+    /// other trigger modes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taps_for_mana_produced: Option<Vec<ManaType>>,
+    pub taps_for_mana_produced: Option<TappedManaFilter>,
     /// CR 605.1b: Aggregate mana-ability production predicate for
     /// `TriggerMode::ManaAbilityProduced`. Kept separate from
     /// `taps_for_mana_produced`: the latter describes the distinct CR 106.12a
@@ -47906,6 +47907,18 @@ pub struct TriggerDefinition {
     /// CR 201.5a: granter stamp; `stamp_granter` decides which nodes carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granting_object: Option<ObjectIncarnationRef>,
+}
+
+/// CR 603.2 + CR 106.12a: which mana a "tapped for mana" trigger asks for. Untagged, so a bare
+/// list of types keeps its stored form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TappedManaFilter {
+    /// "for {C}" / "for {G} or {U}": one of these types.
+    Types(Vec<ManaType>),
+    /// "for mana of the chosen color" (Gauntlet of Power): the same question that
+    /// `TriggerDefinition::mana_ability_produced` asks of a mana ability.
+    Produced(ManaAbilityProducedFilter),
 }
 
 /// CR 605.1b: Which aggregate mana output a mana-ability trigger requires.

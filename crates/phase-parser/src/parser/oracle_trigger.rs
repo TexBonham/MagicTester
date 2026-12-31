@@ -116,10 +116,10 @@ use crate::types::ability::{
     PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
     QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
     SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TargetChoiceTiming,
-    TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition, TriggerLimitSpend,
-    TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause, ZoneChoiceCandidateSource,
-    ZoneRef,
+    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
+    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
+    ZoneChoiceCandidateSource, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -1484,7 +1484,7 @@ fn try_parse_attached_player_attack(lower: &str) -> Option<(TriggerMode, Trigger
     ))
     .parse(head)
     .ok()?;
-    parse_you_attack_tail_end(tail).ok()?;
+    parse_condition_tail_end(tail).ok()?;
 
     let mut def = make_base();
     def.mode = TriggerMode::Attacks;
@@ -1518,7 +1518,7 @@ enum YouAttackTail {
 
 /// Optional comma and whitespace, then end of input: nothing else may follow a
 /// recognized tail (the effect is split off upstream).
-fn parse_you_attack_tail_end(input: &str) -> OracleResult<'_, ()> {
+fn parse_condition_tail_end(input: &str) -> OracleResult<'_, ()> {
     value((), (multispace0, opt(tag(",")), multispace0, eof)).parse(input)
 }
 
@@ -1526,7 +1526,7 @@ fn parse_you_attack_tail_end(input: &str) -> OracleResult<'_, ()> {
 /// all-consuming; anything else is [`YouAttackTail::Unrecognized`].
 fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
     alt((
-        value(YouAttackTail::Bare, parse_you_attack_tail_end),
+        value(YouAttackTail::Bare, parse_condition_tail_end),
         map(
             terminated(
                 pair(
@@ -1536,7 +1536,7 @@ fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
                         parse_you_attack_attacker_quantifier,
                     )),
                 ),
-                parse_you_attack_tail_end,
+                parse_condition_tail_end,
             ),
             |(target, attacker_filter)| YouAttackTail::AttackedPlayer {
                 target,
@@ -1545,7 +1545,7 @@ fn parse_you_attack_tail(rest: &str) -> YouAttackTail {
         ),
         value(
             YouAttackTail::EnchantedPlayer,
-            (tag(" enchanted player"), parse_you_attack_tail_end),
+            (tag(" enchanted player"), parse_condition_tail_end),
         ),
     ))
     .parse(rest)
@@ -14196,7 +14196,7 @@ fn split_reciprocal_attached_player_attacks(lower: &str) -> Option<Vec<String>> 
         .parse(after_second_keyword)
         .ok()?;
     let (tail, _) = parse_attack_on_controller_or_planeswalker(destination).ok()?;
-    parse_you_attack_tail_end(tail).ok()?;
+    parse_condition_tail_end(tail).ok()?;
 
     let first_head = &after_keyword[..after_keyword.len() - after_destination.len()];
     Some(vec![
@@ -18814,11 +18814,20 @@ fn parse_taps_for_mana_braced_symbol(i: &str) -> OracleResult<'_, Vec<ManaType>>
     Ok((rest, types))
 }
 
-/// CR 603.2 + CR 106.1: Parse the trailing "for mana" / "for {C}" /
-/// "for {G} or {U}" clause of a TapsForMana trigger subject.
-fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<ManaType>>> {
+/// CR 603.2 + CR 607.2d: the end of "tapped for mana [of the chosen color]".
+fn parse_tapped_for_mana_color(i: &str) -> OracleResult<'_, Option<TappedManaFilter>> {
+    opt(value(
+        TappedManaFilter::Produced(ManaAbilityProducedFilter::SourceChosenColor),
+        tag(" of the chosen color"),
+    ))
+    .parse(i)
+}
+
+/// CR 603.2 + CR 106.1: Parse the trailing "for mana [of the chosen color]" /
+/// "for {C}" / "for {G} or {U}" clause of a TapsForMana trigger subject.
+fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<TappedManaFilter>> {
     alt((
-        value(None, tag("mana")),
+        preceded(tag("mana"), parse_tapped_for_mana_color),
         map(
             separated_list1(
                 preceded(space1, tag("or ")),
@@ -18829,7 +18838,7 @@ fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<M
                 for types in chunks {
                     produced.extend(types);
                 }
-                Some(produced)
+                Some(TappedManaFilter::Types(produced))
             },
         ),
     ))
@@ -18839,7 +18848,7 @@ fn parse_taps_for_mana_for_clause_body(i: &str) -> OracleResult<'_, Option<Vec<M
 /// CR 603.2 + CR 106.1: Split a TapsForMana subject line into the permanent
 /// filter text and an optional produced-mana constraint from the trailing
 /// "for mana" / "for {C}" / "for {G}" clause.
-fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<Vec<ManaType>>)> {
+fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<TappedManaFilter>)> {
     let (_, (subject, for_clause)) = nom_primitives::split_once_on(text, " for ").ok()?;
     let (_, produced) = all_consuming(parse_taps_for_mana_for_clause_body)
         .parse(for_clause.trim())
@@ -18862,7 +18871,7 @@ fn split_taps_for_mana_for_clause(text: &str) -> Option<(String, Option<Vec<Mana
 /// looser match cannot false-positive on mid-sentence text.
 fn parse_taps_for_mana_actor_line(
     i: &str,
-) -> OracleResult<'_, (Option<ControllerRef>, String, Option<Vec<ManaType>>)> {
+) -> OracleResult<'_, (Option<ControllerRef>, String, Option<TappedManaFilter>)> {
     let (rest, actor_controller) = preceded(
         opt(alt((tag("whenever "), tag("when ")))),
         alt((
@@ -20853,8 +20862,15 @@ fn try_parse_event(
                 }
             }
             SimpleEvent::TappedForMana => {
+                // A tail that isn't read leaves the trigger unknown: without its
+                // restriction it would answer every tap.
+                let (_, produced) =
+                    terminated(parse_tapped_for_mana_color, parse_condition_tail_end)
+                        .parse(remaining)
+                        .ok()?;
                 def.mode = TriggerMode::TapsForMana;
                 def.valid_card = Some(subject.clone());
+                def.taps_for_mana_produced = produced;
             }
             SimpleEvent::BecomesUntapped => {
                 attach_untap_window(&mut def, remaining.trim_start())?;

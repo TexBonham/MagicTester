@@ -363,6 +363,7 @@ mod chord_of_calling;
 mod chosen_color_latched_grants;
 mod chosen_color_object_filter;
 mod chosen_color_rechoose_same_source;
+mod chosen_color_tapped_for_mana;
 mod chosen_number_opponent_restriction;
 mod chosen_number_spells;
 mod chosen_set_aggregate_constraints;

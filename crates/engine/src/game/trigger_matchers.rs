@@ -7,7 +7,8 @@ use crate::game::game_object::LinkedAbilitySource;
 use crate::types::ability::{
     rewrite_filter_props, AbilityTag, BlockerCountThreshold, ControllerRef, DamageKindFilter,
     DestinationConstraint, EffectKind, EventOccurrence, FilterProp, ManaAbilityProducedFilter,
-    OriginConstraint, PlayOriginQualifier, TargetFilter, TargetRef, TriggerDefinition, TypedFilter,
+    OriginConstraint, PlayOriginQualifier, TappedManaFilter, TargetFilter, TargetRef,
+    TriggerDefinition, TypedFilter,
 };
 use crate::types::events::{
     flip_result, BoundActivationCost, ExertOrigin, GameEvent, LifeChangePosition, PlayerActionKind,
@@ -4673,13 +4674,7 @@ pub(super) fn match_mana_ability_produced(
         return false;
     }
     match trigger.mana_ability_produced.as_ref() {
-        Some(ManaAbilityProducedFilter::SourceChosenColor) => state
-            .objects
-            .get(&source_event_subject_id(source_context))
-            .and_then(|source| source.chosen_color())
-            .is_some_and(|color| {
-                produced.contains(&crate::game::mana_sources::mana_color_to_type(&color))
-            }),
+        Some(filter) => produced_mana_matches(filter, state, produced, source_context),
         // CR 603.2c + CR 608.2p: Observe each resolution once.
         None => !resolution.is_recipient_only(),
     }
@@ -5038,6 +5033,25 @@ pub(crate) fn taps_for_mana_card_matches(
     }
 }
 
+/// CR 106.1 + CR 607.2d: whether `produced` holds the mana that `filter` asks for on behalf of the
+/// trigger's source. Without a chosen color nothing does.
+fn produced_mana_matches(
+    filter: &ManaAbilityProducedFilter,
+    state: &GameState,
+    produced: &[crate::types::mana::ManaType],
+    source_context: &TriggerSourceContext,
+) -> bool {
+    match filter {
+        ManaAbilityProducedFilter::SourceChosenColor => state
+            .objects
+            .get(&source_event_subject_id(source_context))
+            .and_then(|source| source.chosen_color())
+            .is_some_and(|color| {
+                produced.contains(&crate::game::mana_sources::mana_color_to_type(&color))
+            }),
+    }
+}
+
 /// TapsForMana: fires when source taps and produces mana.
 ///
 /// CR 106.12a: triggers once per resolution of a mana ability whose activation
@@ -5061,10 +5075,15 @@ pub(super) fn match_taps_for_mana(
         }
 
         if let Some(required) = &trigger.taps_for_mana_produced {
-            if !produced
-                .iter()
-                .any(|mana_type| required.contains(mana_type))
-            {
+            let matches = match required {
+                TappedManaFilter::Types(types) => {
+                    produced.iter().any(|mana_type| types.contains(mana_type))
+                }
+                TappedManaFilter::Produced(filter) => {
+                    produced_mana_matches(filter, state, produced, source_context)
+                }
+            };
+            if !matches {
                 return false;
             }
         }
@@ -15251,7 +15270,9 @@ mod tests {
         };
 
         let mut trigger = make_trigger(TriggerMode::TapsForMana);
-        trigger.taps_for_mana_produced = Some(vec![crate::types::mana::ManaType::Colorless]);
+        trigger.taps_for_mana_produced = Some(TappedManaFilter::Types(vec![
+            crate::types::mana::ManaType::Colorless,
+        ]));
 
         assert!(match_taps_for_mana(
             &colorless_event,

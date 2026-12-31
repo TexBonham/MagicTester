@@ -17893,7 +17893,10 @@ fn trigger_you_tap_a_land_for_colorless_mana() {
         ))
     );
     assert_eq!(def.valid_target, Some(TargetFilter::Controller));
-    assert_eq!(def.taps_for_mana_produced, Some(vec![ManaType::Colorless]));
+    assert_eq!(
+        def.taps_for_mana_produced,
+        Some(TappedManaFilter::Types(vec![ManaType::Colorless]))
+    );
     let execute = def.execute.as_deref().expect("trigger should execute");
     assert!(matches!(
         execute.effect.as_ref(),
@@ -17976,6 +17979,38 @@ fn tyvar_the_bellicose_parses_the_granted_mana_trigger() {
             target: TargetFilter::SelfRef,
         }
     );
+}
+
+#[test]
+fn tapped_for_mana_of_the_chosen_color_keeps_the_color_in_both_voices() {
+    for (line, produced) in [
+        (
+            "Whenever a basic land is tapped for mana of the chosen color, its controller adds an additional one mana of that color.",
+            Some(TappedManaFilter::Produced(
+                crate::types::ability::ManaAbilityProducedFilter::SourceChosenColor,
+            )),
+        ),
+        (
+            "Whenever a player taps a land for mana of the chosen color, that player adds an additional one mana of that color.",
+            Some(TappedManaFilter::Produced(
+                crate::types::ability::ManaAbilityProducedFilter::SourceChosenColor,
+            )),
+        ),
+        (
+            "Whenever a basic land is tapped for mana, its controller adds an additional {G}.",
+            None,
+        ),
+    ] {
+        let def = parse_trigger_line(line, "Test Card");
+        assert_eq!(def.mode, TriggerMode::TapsForMana, "{line}");
+        assert_eq!(def.taps_for_mana_produced, produced, "{line}");
+    }
+    // A restriction that isn't read must not widen the trigger to every tap.
+    let unread = parse_trigger_line(
+        "Whenever a basic land is tapped for mana by a wizard, draw a card.",
+        "Test Card",
+    );
+    assert_ne!(unread.mode, TriggerMode::TapsForMana);
 }
 
 #[test]

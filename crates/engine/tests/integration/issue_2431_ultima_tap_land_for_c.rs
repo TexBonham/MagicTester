@@ -10,6 +10,7 @@ use engine::game::scenario::{GameScenario, P0};
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, AbilityKind, Effect, ManaProduction, QuantityExpr,
+    TappedManaFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -72,7 +73,7 @@ fn ultima_tap_land_for_c_doubles_colorless_mana() {
     assert_eq!(trigger.mode, TriggerMode::TapsForMana);
     assert_eq!(
         trigger.taps_for_mana_produced,
-        Some(vec![ManaType::Colorless])
+        Some(TappedManaFilter::Types(vec![ManaType::Colorless]))
     );
 
     let mut scenario = GameScenario::new();
