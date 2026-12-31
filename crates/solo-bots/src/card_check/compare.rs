@@ -5,7 +5,8 @@ use std::fmt::Write;
 use std::io::BufRead;
 
 use engine::database::CardDatabase;
-use engine::types::ability::{is_mana_ability, AbilityKind};
+use engine::types::ability::{is_mana_ability, AbilityKind, TriggerDefinition};
+use engine::types::triggers::TriggerMode;
 
 use super::{CardRecord, Game, Played, TableKind};
 
@@ -197,18 +198,22 @@ impl Findings {
         let did = |counts: &dyn Fn(&Game) -> &BTreeMap<String, u32>, text: &str| {
             games.iter().any(|game| counts(game).contains_key(text))
         };
-        for ability in &face.abilities {
+        for (index, ability) in face.abilities.iter().enumerate() {
             if ability.kind != AbilityKind::Activated {
                 continue;
             }
-            let text = ability.description.as_deref().unwrap_or("without a text");
+            // As the game names it.
+            let number = format!("ability {}", index + 1);
+            let text = ability.description.as_deref().unwrap_or(&number);
             let is_used = did(&|game| &game.abilities_used, text)
                 || is_mana_ability(ability) && did(&|game| &game.abilities_used, "mana");
             if !is_used {
                 self.ability_never_used.push(format!("{name}: {text}"));
             }
         }
-        for trigger in &face.triggers {
+        // A trigger that makes mana does it at once, and nobody sees it wait.
+        let shows = |trigger: &&TriggerDefinition| trigger.mode != TriggerMode::TapsForMana;
+        for trigger in face.triggers.iter().filter(shows) {
             let text = trigger.description.as_deref().unwrap_or("without a text");
             if !did(&|game| &game.triggers_fired, text) {
                 self.trigger_never_fired.push(format!("{name}: {text}"));

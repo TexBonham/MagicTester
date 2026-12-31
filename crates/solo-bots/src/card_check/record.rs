@@ -34,6 +34,10 @@ pub(super) struct Recorder {
     last_rows: Vec<String>,
     used: BTreeMap<String, u32>,
     fired: BTreeMap<String, u32>,
+    /// What was on the stack before, to count each trigger once.
+    stacked: HashSet<ObjectId>,
+    /// Whatever paid for something with its mana so far.
+    mana_sources: HashSet<ObjectId>,
     /// The turn in which the log named the card for the last time.
     last_seen: u32,
 }
@@ -63,6 +67,8 @@ impl Recorder {
             last_rows: rows(state),
             used: BTreeMap::new(),
             fired: BTreeMap::new(),
+            stacked: HashSet::new(),
+            mana_sources: HashSet::new(),
             last_seen: state.turn_number,
         }
     }
@@ -100,28 +106,33 @@ impl Recorder {
 
     /// What the engine did with an action. `state` is the state after it.
     pub fn result(&mut self, state: &GameState, result: &ActionResult) {
-        let mut paid_with = HashSet::new();
         for event in &result.events {
-            match event {
-                GameEvent::ManaAdded { source_id, .. } => {
-                    paid_with.insert(*source_id);
-                    if self.copies.contains(source_id) {
-                        self.use_of("mana".to_string());
-                    }
+            if let GameEvent::ManaAdded { source_id, .. } = event {
+                self.mana_sources.insert(*source_id);
+                if self.copies.contains(source_id) {
+                    self.use_of("mana".to_string());
                 }
-                GameEvent::AbilityTriggered {
-                    source_id,
-                    stack_entry,
-                    ..
-                } if self.copies.contains(source_id) => {
-                    let text = trigger_text(state, *stack_entry);
-                    *self.fired.entry(text).or_default() += 1;
-                }
-                _ => {}
+            }
+        }
+        // The engine tells of a trigger only when another ability looks at triggers.
+        for entry in &state.stack {
+            let StackEntryKind::TriggeredAbility {
+                source_id,
+                description,
+                ..
+            } = &entry.kind
+            else {
+                continue;
+            };
+            if self.stacked.insert(entry.id) && self.copies.contains(source_id) {
+                let text = description
+                    .clone()
+                    .unwrap_or_else(|| "a trigger without a text".to_string());
+                *self.fired.entry(text).or_default() += 1;
             }
         }
         for entry in &result.log_entries {
-            if self.is_noise(entry, &paid_with) {
+            if self.is_noise(entry) {
                 continue;
             }
             if self.names_the_card(entry) {
@@ -139,7 +150,7 @@ impl Recorder {
     }
 
     /// Steps, priority, the mana for a payment, and that an effect is through.
-    fn is_noise(&self, entry: &GameLogEntry, paid_with: &HashSet<ObjectId>) -> bool {
+    fn is_noise(&self, entry: &GameLogEntry) -> bool {
         let says_little = entry.segments.iter().any(|segment| {
             matches!(segment, LogSegment::Text(text)
                 if SAYS_LITTLE.iter().any(|little| text.contains(little)))
@@ -155,7 +166,7 @@ impl Recorder {
             LogCategory::Mana => true,
             LogCategory::State => {
                 matches!(entry.segments.first(), Some(LogSegment::CardName { object_id, .. })
-                    if paid_with.contains(object_id))
+                    if self.mana_sources.contains(object_id))
             }
             _ => false,
         }
@@ -287,21 +298,6 @@ impl Recorder {
             triggers_fired: self.fired,
         }
     }
-}
-
-fn trigger_text(state: &GameState, stack_entry: Option<ObjectId>) -> String {
-    let Some(id) = stack_entry else {
-        return "no legal target or no effect".to_string();
-    };
-    state
-        .stack
-        .iter()
-        .find(|entry| entry.id == id)
-        .and_then(|entry| match &entry.kind {
-            StackEntryKind::TriggeredAbility { description, .. } => description.clone(),
-            _ => None,
-        })
-        .unwrap_or_else(|| "a trigger without a text".to_string())
 }
 
 pub(super) fn name_of(player: PlayerId) -> &'static str {

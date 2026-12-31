@@ -198,60 +198,65 @@ impl Layout {
             "Pacifism",
             "Forest",
         ];
-        let plain = |mine: &[&'static str], my_hand: &[&'static str], foes_hand| {
+        let plain = |foes: &[&'static str], my_hand: &[&'static str], foes_hand| {
+            let mine = [
+                COLORLESS_MANA,
+                "Centaur Courser",
+                "Wind Drake",
+                "Eager Cadet",
+                "Phyrexian Walker",
+                MY_ENCHANTMENT,
+            ];
             [
                 (
                     ME,
-                    Seat::new(mine, my_hand, &plain_graveyard, &PLAIN_LIBRARY, 36),
+                    Seat::new(&mine, my_hand, &plain_graveyard, &PLAIN_LIBRARY, 36),
                 ),
                 (
                     FOE,
-                    Seat::new(
-                        &[
-                            "Hill Giant",
-                            "Air Elemental",
-                            "Walking Corpse",
-                            "Rod of Ruin",
-                            FOES_ENCHANTMENT,
-                        ],
-                        foes_hand,
-                        &plain_graveyard,
-                        &PLAIN_LIBRARY,
-                        36,
-                    ),
+                    Seat::new(foes, foes_hand, &plain_graveyard, &PLAIN_LIBRARY, 36),
                 ),
             ]
         };
-        let mine = [
-            COLORLESS_MANA,
-            "Centaur Courser",
-            "Wind Drake",
-            "Eager Cadet",
-            MY_ENCHANTMENT,
-        ];
         match kind {
             TableKind::Willing => Self {
                 turn: 9,
                 active: ME,
                 commander: None,
                 seats: plain(
-                    &mine,
+                    &[
+                        "Hill Giant",
+                        "Air Elemental",
+                        "Walking Corpse",
+                        "Rod of Ruin",
+                        FOES_ENCHANTMENT,
+                    ],
                     &["Swamp", "Coral Merfolk", "Shock", "Divination"],
                     &["Hill Giant", "Swamp", "Shock"],
                 ),
             },
+            // Foe attacks with the Rats and blocks with the two that deal no damage: the
+            // card should get through its fights, and die of what is planned for it.
             TableKind::Hostile => Self {
                 turn: 8,
                 active: FOE,
                 commander: None,
                 seats: plain(
-                    &mine,
+                    &[
+                        "Muck Rats",
+                        "Yoked Ox",
+                        "Hover Barrier",
+                        "Walking Corpse",
+                        "Rod of Ruin",
+                        FOES_ENCHANTMENT,
+                    ],
                     &["Swamp", "Coral Merfolk", "Shock"],
                     &[
                         "Hill Giant",
-                        "Inspiration",
-                        "Coral Merfolk",
                         "Shock",
+                        "Shock",
+                        "Coral Merfolk",
+                        "Inspiration",
                         FOES_DAMAGE,
                         FOES_REMOVAL,
                         FOES_REMOVAL,
@@ -289,6 +294,7 @@ impl Layout {
                 "Shivan Dragon",
                 "Metallic Sliver",
                 "Kami of Old Stone",
+                "Coral Merfolk",
                 "Holy Strength",
                 "Bonesplitter",
                 "Sky Skiff",
@@ -300,8 +306,10 @@ impl Layout {
                 "Swamp",
                 "Goblin Piker",
                 "Shock",
+                "Inspiration",
+                "Boros Swiftblade",
                 "Holy Strength",
-                "Divination",
+                "Sky Skiff",
             ],
             &graveyard,
             &RICH_LIBRARY,

@@ -8,6 +8,7 @@ use std::collections::{HashSet, VecDeque};
 use engine::ai_support::{legal_actions_full, AiDecisionContract};
 use engine::game::casting::activated_ability_definitions;
 use engine::game::flip::flip_permanent;
+use engine::game::game_object::GameObject;
 use engine::game::mana_abilities::is_mana_ability;
 use engine::game::object_reads::Reader;
 use engine::types::ability::{
@@ -47,6 +48,9 @@ const STEPS: usize = 2000;
 
 /// How often an ability that isn't the card's own, but came from it, is used in a turn.
 const BORROWED_PER_TURN: usize = 2;
+
+/// How many others attack beside the card at the rich table.
+const COMPANIONS: usize = 3;
 
 /// How often "do it again" is answered with yes.
 const REPEATS: usize = 2;
@@ -92,14 +96,24 @@ struct Planned {
 
 enum Deed {
     Land,
-    Cast(&'static str),
-    /// At the tested card, if it is on the battlefield.
-    CastAtTheCard(&'static str),
-    Activate(&'static str),
+    Cast(&'static str, Aim),
+    Activate(&'static str, Aim),
+}
+
+/// What a planned spell is aimed at. The engine and the bot would try out every target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Aim {
+    /// It has no target.
+    Nothing,
+    Player(PlayerId),
+    /// A permanent of that player with that name.
+    At(PlayerId, &'static str),
+    /// The tested card. Not cast while there is none on the battlefield.
+    TheCard,
 }
 
 fn planned(kind: TableKind) -> VecDeque<Planned> {
-    use Deed::{Activate, Cast, CastAtTheCard, Land};
+    use Deed::{Activate, Cast, Land};
     let deed = |turn, phase, player, deed| Planned {
         turn,
         phase,
@@ -110,30 +124,38 @@ fn planned(kind: TableKind) -> VecDeque<Planned> {
     match kind {
         TableKind::Willing => VecDeque::from([
             deed(11, first, ME, Land),
-            deed(11, first, ME, Cast("Coral Merfolk")),
-            deed(11, first, ME, Cast("Shock")),
-            deed(13, first, ME, Cast("Divination")),
+            deed(11, first, ME, Cast("Coral Merfolk", Aim::Nothing)),
+            deed(11, first, ME, Cast("Shock", Aim::At(FOE, "Walking Corpse"))),
+            deed(13, first, ME, Cast("Divination", Aim::Nothing)),
         ]),
         TableKind::Hostile => VecDeque::from([
-            deed(8, first, FOE, Cast("Hill Giant")),
-            deed(8, first, FOE, Cast("Inspiration")),
-            deed(8, first, FOE, Activate("Rod of Ruin")),
-            deed(10, first, FOE, Cast("Coral Merfolk")),
-            deed(10, first, FOE, Cast("Shock")),
-            deed(10, second, FOE, CastAtTheCard(FOES_DAMAGE)),
-            deed(10, second, FOE, CastAtTheCard(FOES_REMOVAL)),
+            deed(8, first, FOE, Cast("Hill Giant", Aim::Nothing)),
+            deed(8, first, FOE, Cast("Shock", Aim::Player(ME))),
+            deed(8, first, FOE, Activate("Rod of Ruin", Aim::Player(ME))),
+            deed(10, first, FOE, Cast("Coral Merfolk", Aim::Nothing)),
+            deed(10, first, FOE, Cast("Shock", Aim::At(ME, "Wind Drake"))),
             deed(11, first, ME, Land),
-            deed(13, first, ME, Cast("Coral Merfolk")),
-            deed(14, second, FOE, CastAtTheCard(FOES_REMOVAL)),
+            deed(11, Phase::End, FOE, Cast("Inspiration", Aim::Player(FOE))),
+            deed(12, second, FOE, Cast(FOES_DAMAGE, Aim::TheCard)),
+            deed(12, second, FOE, Cast(FOES_REMOVAL, Aim::TheCard)),
+            deed(13, first, ME, Cast("Coral Merfolk", Aim::Nothing)),
+            deed(14, second, FOE, Cast(FOES_REMOVAL, Aim::TheCard)),
         ]),
         TableKind::Rich => VecDeque::from([
-            deed(10, first, FOE, Cast("Coral Merfolk")),
-            deed(10, first, FOE, Cast("Shock")),
+            deed(10, first, FOE, Cast("Coral Merfolk", Aim::Nothing)),
+            deed(10, first, FOE, Cast("Shock", Aim::At(ME, "Goblin Piker"))),
             deed(11, first, ME, Land),
-            deed(11, first, ME, Cast("Goblin Piker")),
-            deed(11, first, ME, Cast("Shock")),
-            deed(13, first, ME, Cast("Holy Strength")),
-            deed(13, first, ME, Cast("Divination")),
+            deed(10, Phase::End, ME, Cast("Inspiration", Aim::Player(ME))),
+            deed(11, first, ME, Cast("Goblin Piker", Aim::Nothing)),
+            deed(11, first, ME, Cast("Shock", Aim::At(FOE, "Goblin Piker"))),
+            deed(13, first, ME, Cast("Boros Swiftblade", Aim::Nothing)),
+            deed(
+                13,
+                first,
+                ME,
+                Cast("Holy Strength", Aim::At(ME, "Elvish Warrior")),
+            ),
+            deed(13, first, ME, Cast("Sky Skiff", Aim::Nothing)),
         ]),
     }
 }
@@ -152,13 +174,15 @@ struct Director {
     busy: HashSet<ObjectId>,
     first_turn: u32,
     planned: VecDeque<Planned>,
-    /// Foe's last planned spell is meant for the card.
-    aims_at_the_card: bool,
+    /// What the planned spell that is being cast is aimed at.
+    aim: Aim,
     /// How the card came to the table, in words.
     arrived: Option<String>,
     /// What is left to do with a face that comes from its front on the battlefield.
     to_turn_over: bool,
     tried_mana: bool,
+    /// What the card has offered in my main phases. The rest needs another moment.
+    offered_in_main_phase: HashSet<String>,
     has_more_loyalty: bool,
     shown_after: bool,
     uses: Vec<(u32, Use)>,
@@ -192,10 +216,11 @@ impl Director {
             busy,
             first_turn: state.turn_number,
             planned: planned(kind),
-            aims_at_the_card: false,
+            aim: Aim::Nothing,
             arrived: None,
             to_turn_over: matches!(way, Way::Transformed | Way::Flipped | Way::Prepared),
             tried_mana: false,
+            offered_in_main_phase: HashSet::new(),
             has_more_loyalty: false,
             shown_after: false,
             uses: Vec::new(),
@@ -405,9 +430,9 @@ impl Director {
         owner: PlayerId,
         recorder: &mut Recorder,
     ) -> GameAction {
-        self.aims_at_the_card = false;
+        self.aim = Aim::Nothing;
         let looks = match owner {
-            ME => i_look(state),
+            ME => i_look(state) && (self.has_planned(state, owner) || self.may_do_something(state)),
             _ => self.has_planned(state, owner),
         };
         if !looks {
@@ -462,12 +487,30 @@ impl Director {
             return Some(action);
         }
 
-        let next = options
+        let mana = self.mana_of_the_card(state);
+        let abilities: Vec<&GameAction> = mana
             .iter()
+            .chain(options)
+            .filter(|action| self.is_usable(state, action))
+            .collect();
+        if is_my_main_phase(state) {
+            let offered = abilities.iter().map(|action| label(state, action));
+            self.offered_in_main_phase.extend(offered);
+        }
+        let worth: Vec<&GameAction> = abilities
+            .into_iter()
             .filter(|action| self.is_worth_using(state, action))
-            .min_by_key(|action| self.times_used(state, action))
-            .cloned()
-            .or_else(|| self.mana_of_the_card(state))?;
+            .collect();
+        // Each table begins with another one.
+        let first = self.kind as usize;
+        let (_, next) = worth.iter().enumerate().min_by_key(|(index, action)| {
+            let turn = (index + worth.len() - first % worth.len()) % worth.len();
+            (self.times_used(state, action), turn)
+        })?;
+        let next = (*next).clone();
+        if mana.as_ref() == Some(&next) {
+            self.tried_mana = true;
+        }
         let id = next.source_object()?;
         let label = label(state, &next);
         if self.is_copy(id) {
@@ -546,14 +589,27 @@ impl Director {
         self.uses.iter().filter(|(_, known)| *known == used).count()
     }
 
-    /// Whether to use this ability of a permanent now: each of the card's own once a turn,
-    /// and a few that others have from it.
+    /// Whether this uses the card on the battlefield, or something that others have from it.
+    fn is_usable(&self, state: &GameState, action: &GameAction) -> bool {
+        let Some(id) = action.source_object() else {
+            return false;
+        };
+        let is_ability = matches!(action, GameAction::ActivateAbility { .. });
+        Self::zone_of(state, id) == Some(Zone::Battlefield)
+            && (self.is_copy(id) || is_ability && !self.busy.contains(&id))
+    }
+
+    /// Whether to do it now: each of the card's own abilities once a turn, a few of others.
     fn is_worth_using(&self, state: &GameState, action: &GameAction) -> bool {
         let Some(id) = action.source_object() else {
             return false;
         };
-        if Self::zone_of(state, id) != Some(Zone::Battlefield) || self.has_used(state, action) {
+        if self.has_used(state, action) {
             return false;
+        }
+        // Outside of my main phase only what can't be done there, like countering a spell.
+        if !is_my_main_phase(state) {
+            return !self.offered_in_main_phase.contains(&label(state, action));
         }
         if !self.is_copy(id) {
             let borrowed = self
@@ -561,31 +617,27 @@ impl Director {
                 .iter()
                 .filter(|(turn, (id, _))| *turn == state.turn_number && !self.is_copy(*id))
                 .count();
-            return matches!(action, GameAction::ActivateAbility { .. })
-                && !self.busy.contains(&id)
-                && borrowed < BORROWED_PER_TURN;
+            return borrowed < BORROWED_PER_TURN;
         }
         let Some(ability) = ability_of(state, action) else {
             return true;
         };
-        // In every other turn a creature attacks instead of tapping for an ability.
+        // In my second turn a creature attacks instead of tapping for an ability.
         let is_creature = state.objects.get(&id).is_some_and(|permanent| {
             permanent
                 .card_types
                 .core_types
                 .contains(&CoreType::Creature)
         });
-        let saves_itself_for_combat = is_creature
-            && self.own_turn(state).is_multiple_of(2)
-            && state.phase == Phase::PreCombatMain
-            && costs(&ability, &is_tap);
+        let saves_itself_for_combat =
+            is_creature && self.own_turn(state) == 2 && costs(&ability, &is_tap);
         // An ability that uses the card up ends the test of all the others.
         let is_too_early = costs(&ability, &uses_itself_up) && !self.is_my_last_turn(state);
         !saves_itself_for_combat && !is_too_early
     }
 
     /// Mana abilities aren't on the engine's list of plays, only on that of each permanent.
-    fn mana_of_the_card(&mut self, state: &GameState) -> Option<GameAction> {
+    fn mana_of_the_card(&self, state: &GameState) -> Option<GameAction> {
         let card = self.copies[0];
         let is_there = Self::zone_of(state, card) == Some(Zone::Battlefield)
             && activated_ability_definitions(state, card)
@@ -600,17 +652,39 @@ impl Director {
             .into_iter()
             .filter(|action| is_for_mana(state, action))
             .min_by(|a, b| a.cmp_stable(b))?;
-        self.tried_mana = true;
         Some(action)
     }
 
     fn has_planned(&self, state: &GameState, player: PlayerId) -> bool {
-        state.active_player == player
-            && state.stack.is_empty()
+        state.stack.is_empty()
             && self
                 .planned
                 .iter()
                 .any(|planned| planned.is_due(state, player))
+    }
+
+    /// Whether a look at everything that I could do is worth its time.
+    fn may_do_something(&self, state: &GameState) -> bool {
+        let is_main_phase = matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain);
+        let is_elsewhere = self.copies.iter().any(|id| {
+            Self::zone_of(state, *id).is_some_and(|zone| match zone {
+                Zone::Hand | Zone::Command => true,
+                Zone::Graveyard | Zone::Exile | Zone::Library => is_main_phase,
+                Zone::Battlefield | Zone::Stack => false,
+            })
+        });
+        is_elsewhere
+            || state.battlefield.iter().any(|id| {
+                !self.busy.contains(id)
+                    && state.objects.get(id).is_some_and(|permanent| {
+                        permanent.controller == ME
+                            && (self.is_copy(*id) && has_special_actions(permanent)
+                                || activated_ability_definitions(state, *id)
+                                    .iter()
+                                    .any(|(_, ability)| !is_mana_ability(ability)))
+                    })
+            })
+            || !self.tried_mana && is_main_phase
     }
 
     /// The next of the table's own plays that can be made.
@@ -635,39 +709,108 @@ impl Director {
                             .is_some_and(|object| object.name == name)
                 })
             };
-            let found = options.iter().find(|action| match (&planned.deed, action) {
-                (Deed::Land, GameAction::PlayLand { object_id, .. }) => !self.is_copy(*object_id),
-                (Deed::Cast(name), GameAction::CastSpell { .. })
-                | (Deed::Activate(name), GameAction::ActivateAbility { .. }) => is_of(action, name),
-                (Deed::CastAtTheCard(name), GameAction::CastSpell { .. }) => {
-                    is_of(action, name) && self.can_be_hit_by(state, name)
+            let (found, aim) = match planned.deed {
+                Deed::Land => {
+                    let is_other_land = |action: &&GameAction| {
+                        matches!(action, GameAction::PlayLand { object_id, .. }
+                            if !self.is_copy(*object_id))
+                    };
+                    (options.iter().find(is_other_land), Aim::Nothing)
                 }
-                _ => false,
-            });
+                Deed::Cast(name, aim) => {
+                    if aim == Aim::TheCard && !self.can_be_hit_by(state, name) {
+                        continue;
+                    }
+                    let is_it = |action: &&GameAction| {
+                        matches!(action, GameAction::CastSpell { .. }) && is_of(action, name)
+                    };
+                    (options.iter().find(is_it), aim)
+                }
+                Deed::Activate(name, aim) => {
+                    let is_it = |action: &&GameAction| {
+                        matches!(action, GameAction::ActivateAbility { .. }) && is_of(action, name)
+                    };
+                    (options.iter().find(is_it), aim)
+                }
+            };
             if let Some(action) = found {
-                self.aims_at_the_card = matches!(planned.deed, Deed::CastAtTheCard(_));
+                self.aim = aim;
                 return Some(action.clone());
             }
         }
         None
     }
 
+    /// The target of a planned spell.
+    fn planned_target(&self, state: &GameState) -> Option<GameAction> {
+        if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. }) {
+            return None;
+        }
+        let permanent = |is_it: &dyn Fn(&GameObject) -> bool| {
+            state
+                .battlefield
+                .iter()
+                .copied()
+                .find(|id| state.objects.get(id).is_some_and(is_it))
+                .map(TargetRef::Object)
+        };
+        let host = state
+            .objects
+            .get(&self.copies[0])
+            .and_then(|card| card.attached_to)
+            .and_then(|host| host.as_object());
+        let target = match self.aim {
+            // Damage does nothing to an Aura, but the creature that it's on can die.
+            Aim::TheCard if host.is_some() && is_by(state, FOES_DAMAGE) => {
+                host.map(TargetRef::Object)
+            }
+            Aim::Nothing => None,
+            Aim::Player(player) => Some(TargetRef::Player(player)),
+            Aim::At(player, name) => {
+                permanent(&|object| object.controller == player && object.name == name)
+            }
+            Aim::TheCard => permanent(&|object| self.is_copy(object.id)),
+        };
+        let action = GameAction::ChooseTarget {
+            target: Some(target?),
+        };
+        (!self.refused.contains(&action)).then_some(action)
+    }
+
+    /// Damage is for the first copy. The removal is for the first one if the damage didn't
+    /// do, and for the next one if it did.
     fn can_be_hit_by(&self, state: &GameState, spell: &str) -> bool {
-        self.copies.iter().any(|id| {
-            state.objects.get(id).is_some_and(|card| {
-                card.zone == Zone::Battlefield
-                    && (spell != FOES_DAMAGE
-                        || card.card_types.core_types.contains(&CoreType::Creature))
+        let is_there = |id: &ObjectId, is_so: &dyn Fn(&GameObject) -> bool| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|card| card.zone == Zone::Battlefield && is_so(card))
+        };
+        let first = &self.copies[0];
+        if spell == FOES_DAMAGE {
+            is_there(first, &|card| {
+                card.card_types.core_types.contains(&CoreType::Creature)
+                    || card
+                        .attached_to
+                        .is_some_and(|host| host.as_object().is_some())
             })
-        })
+        } else {
+            is_there(first, &|_| true)
+                || state.turn_number == self.last_turn()
+                    && self.copies.iter().any(|id| is_there(id, &|_| true))
+        }
     }
 
     /// The best of the answers that the table wants.
     fn answer(&mut self, state: &GameState, owner: PlayerId) -> Option<GameAction> {
+        if let Some(target) = self.planned_target(state) {
+            return Some(target);
+        }
         let mut answers: Vec<(i64, GameAction)> = AiDecisionContract::issue(state, owner)
             .candidates
             .into_iter()
             .map(|candidate| candidate.action)
+            .chain(self.small_attack(state, owner))
             .filter(|action| !self.refused.contains(action))
             .map(|action| (self.reluctance(state, owner, &action), action))
             .collect();
@@ -684,6 +827,46 @@ impl Director {
             _ => {}
         }
         Some(chosen)
+    }
+
+    /// The card and a few others together, which the engine doesn't list: it names each
+    /// attacker alone and all of them. In every turn other companions, the weakest first.
+    fn small_attack(&self, state: &GameState, owner: PlayerId) -> Option<GameAction> {
+        let WaitingFor::DeclareAttackers {
+            valid_attacker_ids, ..
+        } = &state.waiting_for
+        else {
+            return None;
+        };
+        if owner != ME || self.kind != TableKind::Rich {
+            return None;
+        }
+        let power = |id: &ObjectId| {
+            let attacker = state.objects.get(id);
+            (attacker.and_then(|a| a.power(Reader::Outside)), *id)
+        };
+        let (mut attackers, mut others): (Vec<ObjectId>, Vec<ObjectId>) = valid_attacker_ids
+            .iter()
+            .partition(|id| self.is_carrier(state, **id));
+        others.sort_by_key(power);
+        let had_their_turn = (self.own_turn(state) as usize - 1) * COMPANIONS;
+        let companions = others.iter().cycle().skip(had_their_turn);
+        attackers.extend(companions.take(COMPANIONS.min(others.len())));
+        let attacked = self
+            .copies
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .find(|card| {
+                card.zone == Zone::Battlefield
+                    && card.card_types.core_types.contains(&CoreType::Battle)
+            })
+            .map_or(AttackTarget::Player(FOE), |card| {
+                AttackTarget::Battle(card.id)
+            });
+        Some(GameAction::DeclareAttackers {
+            attacks: attackers.into_iter().map(|id| (id, attacked)).collect(),
+            bands: Vec::new(),
+        })
     }
 
     /// What the bot likes best among answers that the table has no opinion about.
@@ -744,7 +927,6 @@ impl Director {
     /// The bigger, the less the table wants this answer. The bot decides between equals.
     fn reluctance(&self, state: &GameState, owner: PlayerId, action: &GameAction) -> i64 {
         let unless = |wanted: bool| i64::from(!wanted);
-        let size = |count: usize| i64::try_from(count).unwrap_or(i64::MAX);
         match action {
             GameAction::CancelCast
             | GameAction::BackToManaPayment
@@ -789,8 +971,12 @@ impl Director {
             }
 
             GameAction::ChooseTarget { target } => match target {
-                Some(TargetRef::Object(id)) if self.aims_at_the_card => unless(self.is_copy(*id)),
-                Some(_) => unless(!self.aims_at_the_card),
+                // What Foe has for the card comes later, and everything else goes elsewhere.
+                Some(target) if owner == FOE => {
+                    let is_the_card = matches!(target, TargetRef::Object(id) if self.is_copy(*id));
+                    unless(is_the_card == (self.aim == Aim::TheCard))
+                }
+                Some(_) => 0,
                 None => UNWANTED,
             },
             GameAction::SelectTargets { targets } => -size(targets.len()),
@@ -869,7 +1055,7 @@ impl Director {
             TableKind::Willing => count.saturating_sub(indices.len()),
             TableKind::Hostile | TableKind::Rich => indices.len(),
         };
-        i64::try_from(number * count + distance).unwrap_or(LAST_RESORT)
+        size(number * count + distance)
     }
 
     /// As many cards as possible, but not the tested one where something is given up.
@@ -897,7 +1083,7 @@ impl Director {
             }
         );
         let has_the_card = cards.iter().any(|id| self.is_copy(*id));
-        let number = i64::try_from(cards.len()).unwrap_or(i64::MAX);
+        let number = size(cards.len());
         let for_number = if is_free {
             0
         } else if is_paid_in_part {
@@ -917,7 +1103,7 @@ impl Director {
         let WaitingFor::NamedChoice { choice_type, .. } = &state.waiting_for else {
             return 0;
         };
-        let count = |is_so: &dyn Fn(&engine::game::GameObject) -> bool| {
+        let count = |is_so: &dyn Fn(&GameObject) -> bool| {
             let number = state
                 .battlefield
                 .iter()
@@ -925,7 +1111,7 @@ impl Director {
                 .filter_map(|id| state.objects.get(id))
                 .filter(|permanent| is_so(permanent))
                 .count();
-            -i64::try_from(number).unwrap_or(0)
+            -size(number)
         };
         match choice_type {
             // The type that most of my other creatures have.
@@ -939,6 +1125,11 @@ impl Director {
                     && permanent.name == choice
                     && !permanent.card_types.core_types.contains(&CoreType::Land)
             }),
+            // One side of a Siege, one of two words: each table another one.
+            ChoiceType::Labeled { options } => {
+                let wanted = self.kind as usize % options.len().max(1);
+                i64::from(options.iter().position(|option| option == choice) != Some(wanted))
+            }
             ChoiceType::NumberRange { .. } => choice
                 .parse()
                 .map_or(0, |number: i64| (number - self.number()).abs()),
@@ -965,7 +1156,7 @@ impl Director {
         owner: PlayerId,
         attacks: &[(ObjectId, AttackTarget)],
     ) -> i64 {
-        let number = i64::try_from(attacks.len()).unwrap_or(UNWANTED);
+        let number = size(attacks.len());
         let hits_the_card = attacks.iter().any(|(_, target)| match target {
             AttackTarget::Planeswalker(id) | AttackTarget::Battle(id) => self.is_copy(*id),
             AttackTarget::Player(_) => false,
@@ -984,18 +1175,25 @@ impl Director {
         let has_the_card = attacks.iter().any(|(id, _)| self.is_carrier(state, *id));
         let forces = match (owner, self.kind) {
             // One that the card can block.
-            (FOE, TableKind::Hostile) => {
-                let is_evasive = attacks.iter().any(|(id, _)| {
-                    state
-                        .objects
-                        .get(id)
-                        .is_some_and(|attacker| attacker.has_keyword(&Keyword::Flying))
-                });
-                (number - 1).abs() * 2 + i64::from(is_evasive)
+            (FOE, TableKind::Hostile) if state.turn_number > self.first_turn => {
+                let power: i64 = attacks
+                    .iter()
+                    .filter_map(|(id, _)| state.objects.get(id))
+                    .map(|attacker| match attacker.power(Reader::Outside) {
+                        Some(power) if power > 0 && !attacker.has_keyword(&Keyword::Flying) => {
+                            power.into()
+                        }
+                        _ => UNWANTED,
+                    })
+                    .sum();
+                (number - 1).abs() * UNWANTED + power
             }
             (FOE, _) => number,
-            // Everybody.
-            (_, TableKind::Rich) => 100 - number,
+            // A few of them, see `small_attack`.
+            (_, TableKind::Rich) => {
+                let others = attacks.len() - usize::from(has_the_card);
+                100 + size(others.abs_diff(COMPANIONS)) - i64::from(has_the_card)
+            }
             // The card alone; without it one other, once the card has been there for a turn.
             _ if has_the_card => number,
             _ if self.own_turn(state) > 1 && self.kind == TableKind::Willing => {
@@ -1012,13 +1210,17 @@ impl Director {
         owner: PlayerId,
         assignments: &[(ObjectId, ObjectId)],
     ) -> i64 {
-        let number = i64::try_from(assignments.len()).unwrap_or(UNWANTED);
+        let number = size(assignments.len());
         let has_the_card = assignments.iter().any(|(blocker, attacker)| match owner {
-            ME => self.is_copy(*blocker),
+            // The other one attacks and is removed.
+            ME => *blocker == self.copies[0],
             _ => self.is_carrier(state, *attacker),
         });
+        let is_mine = owner == ME && self.kind == TableKind::Hostile;
         match self.kind {
             TableKind::Hostile if has_the_card => number,
+            // As long as I hold the card there is another block to look at.
+            _ if is_mine && self.arrived.is_none() => 100 + (number - 1).abs(),
             _ => 100 + number,
         }
     }
@@ -1048,6 +1250,30 @@ fn i_look(state: &GameState) -> bool {
             | Phase::Cleanup => false,
         },
     }
+}
+
+/// Whether the spell that needs a target is this one.
+fn is_by(state: &GameState, spell: &str) -> bool {
+    matches!(&state.waiting_for, WaitingFor::TargetSelection { pending_cast, .. }
+        if state.objects.get(&pending_cast.object_id).is_some_and(|object| object.name == spell))
+}
+
+fn is_my_main_phase(state: &GameState) -> bool {
+    state.active_player == ME
+        && state.stack.is_empty()
+        && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
+}
+
+/// What isn't an activated ability on the list of the engine: crewing, saddling, turning
+/// face up, the other door of a Room, a prepared spell.
+fn has_special_actions(permanent: &GameObject) -> bool {
+    permanent.face_down
+        || permanent.prepared.is_some()
+        || permanent
+            .card_types
+            .subtypes
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "Vehicle" | "Mount" | "Room" | "Spacecraft"))
 }
 
 fn ability_of(state: &GameState, action: &GameAction) -> Option<AbilityDefinition> {
@@ -1082,6 +1308,10 @@ fn label(state: &GameState, action: &GameAction) -> String {
             .unwrap_or_else(|| format!("ability {}", ability_index + 1)),
         _ => action.variant_name().to_string(),
     }
+}
+
+fn size(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(LAST_RESORT)
 }
 
 /// Whether a part of the ability's cost is of that kind.
