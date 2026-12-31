@@ -6439,6 +6439,10 @@ pub enum CastPermissionConstraint {
         comparator: Comparator,
         value: QuantityExpr,
     },
+    /// CR 601.2e: The spell itself must match `filter` ("if it's an instant or sorcery
+    /// spell", "if its mana value is odd"). It is the spell that is asked, not the
+    /// card: of a card with two faces, the one that would be cast.
+    Spell { filter: TargetFilter },
 }
 
 /// CR 712.8b-c / CR 709.3-3a: a modal double-faced card or split card elects

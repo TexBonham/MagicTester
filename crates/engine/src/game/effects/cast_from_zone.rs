@@ -2701,7 +2701,12 @@ fn freeze_cast_permission_constraint(
 ) -> Option<CastPermissionConstraint> {
     let (comparator, value) = match constraint {
         Some(CastPermissionConstraint::ManaValue { comparator, value }) => (comparator, value),
-        other => return other,
+        Some(CastPermissionConstraint::Spell { filter }) => {
+            return Some(CastPermissionConstraint::Spell {
+                filter: freeze_resolution_cast_filter(state, ability, filter, None),
+            })
+        }
+        None => return None,
     };
     if matches!(value, QuantityExpr::Fixed { .. }) {
         return Some(CastPermissionConstraint::ManaValue { comparator, value });

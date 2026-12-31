@@ -4812,6 +4812,26 @@ fn exile_object_castable_by_permission(
         && has_exile_cast_permission(state, obj, player, state.turn_number, None)
 }
 
+/// CR 601.2e: whether the spell that `obj` becomes, or is, has the printed quality `filter`.
+/// CR 406.3a: a card exiled face down has no characteristics there. It is cast face up, so it
+/// is asked face up (Discover the Impossible; Vivien, Champion of the Wilds).
+fn proposed_spell_matches(state: &GameState, obj: &GameObject, filter: &TargetFilter) -> bool {
+    let face_up = (obj.zone == Zone::Exile && obj.face_down).then(|| {
+        let mut turned = state.clone();
+        if let Some(card) = turned.objects.get_mut(&obj.id) {
+            card.face_down = false;
+        }
+        turned
+    });
+    super::filter::matches_target_filter_for_zone(
+        face_up.as_ref().unwrap_or(state),
+        obj.id,
+        obj.zone,
+        filter,
+        &super::filter::FilterContext::neutral(),
+    )
+}
+
 pub(super) fn cast_permission_constraint_allows_cast(
     state: &GameState,
     obj: &crate::game::game_object::GameObject,
@@ -4848,6 +4868,9 @@ pub(super) fn cast_permission_constraint_allows_cast(
             };
             let required = resolve_quantity(state, value, obj.controller, obj.id);
             comparator.evaluate(resulting_mv as i32, required)
+        }
+        Some(CastPermissionConstraint::Spell { filter }) => {
+            proposed_spell_matches(state, obj, filter)
         }
         None => true,
     }
@@ -6034,11 +6057,8 @@ fn play_from_exile_permission_source_at_index(
         play_from_exile_grant_at_index(state, obj, player, index, requested_mode)?;
     // CR 601.2a: A typed grant authorizes only cards matching its printed-card
     // filter, evaluated without source/controller context.
-    if let Some(filter) = card_filter {
-        let ctx = crate::game::filter::FilterContext::neutral();
-        if !crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx) {
-            return None;
-        }
+    if card_filter.is_some_and(|filter| !proposed_spell_matches(state, obj, filter)) {
+        return None;
     }
     Some((source, frequency))
 }
@@ -6493,11 +6513,11 @@ pub(crate) fn single_use_play_from_exile_group(
             if state.exile_play_single_use_consumed.contains(group) {
                 return None;
             }
-            if let Some(filter) = card_filter {
-                let ctx = crate::game::filter::FilterContext::neutral();
-                if !crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx) {
-                    return None;
-                }
+            if card_filter
+                .as_ref()
+                .is_some_and(|filter| !proposed_spell_matches(state, obj, filter))
+            {
+                return None;
             }
             Some(*group)
         }

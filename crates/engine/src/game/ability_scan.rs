@@ -3459,6 +3459,9 @@ fn scan_cast_permission_constraint(
             comparator: _,
             value,
         } => scan_quantity_expr(value, mode),
+        CastPermissionConstraint::Spell { filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
     }
 }
 

@@ -1857,6 +1857,9 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
         CastPermissionConstraint::ManaValue { value, .. } => {
             quantity_is_cast_stable_for_pre_cast(value)
         }
+        CastPermissionConstraint::Spell { filter } => {
+            target_filter_is_property_free_population(filter)
+        }
     }
 }
 

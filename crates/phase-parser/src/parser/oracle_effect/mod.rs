@@ -111,7 +111,7 @@ use super::oracle_nom::target as nom_target;
 use super::oracle_nom::target::{controller_phrase_among, ControllerPhrase, ControllerSubject};
 use super::oracle_quantity::{
     parse_for_each_clause, parse_for_each_clause_expr_with_context,
-    parse_for_each_object_filter_clause_with_context,
+    parse_for_each_object_filter_clause_with_context, parse_whole_quantity,
 };
 use super::oracle_target::{
     exiled_caused_tracked_set, exiled_caused_tracked_set_matching, history_clause_subject,
@@ -169,6 +169,7 @@ use crate::types::ability::{
     UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
     ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
+use crate::types::ability::{Parity, ParitySource};
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
 // is the busiest merge point in this file, and a one-name addition inside it
@@ -21386,6 +21387,7 @@ fn try_parse_turn_window_play_grant(
         PlayFromExileProvenance::Impulse,
         tracked_set_filter(),
         None,
+        None,
         Some(PlayWindow {
             condition,
             source_incarnation: None,
@@ -21418,6 +21420,18 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
     if let Some(clause) = try_parse_play_the_exiled_card_grant(tp) {
         return Some(clause);
     }
+
+    // CR 601.2a: "you may cast it if it's a creature spell" is a permission to cast it with
+    // a condition on each cast. The permission is read without its tail.
+    let whole_clause = tp.original;
+    let condition = proposed_spell_condition(tp.lower);
+    let tp = match split_proposed_spell_condition(tp.lower) {
+        Some((head, _)) => {
+            let head = head.trim_end().len();
+            TextPair::new(&tp.original[..head], &tp.lower[..head])
+        }
+        None => tp,
+    };
 
     // Parse the duration as part of this permission clause before classifying
     // the remaining grammar. Keeping the extracted typed duration lets
@@ -21457,6 +21471,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
                     duration,
                     PlayFromExileProvenance::GraveyardAdventure,
                     TargetFilter::SelfRef,
+                    None,
                     None,
                     None,
                 ));
@@ -21659,6 +21674,12 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             .unwrap_or(Duration::UntilEndOfTurn)
     };
     let has_source_invalidation = invalidation.is_some();
+    let Ok(card_filter) = condition.into_card_filter() else {
+        return Some(parsed_clause(Effect::unimplemented(
+            "proposed_spell_condition",
+            whole_clause,
+        )));
+    };
 
     let clause = object_play_permission_clause(
         mode,
@@ -21670,6 +21691,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             Some(_) => TargetFilter::SelfRef,
             None => tracked_set_filter(),
         },
+        card_filter,
         invalidation,
         None,
     );
@@ -21754,6 +21776,7 @@ fn object_play_permission_clause(
     duration: Duration,
     provenance: PlayFromExileProvenance,
     target: TargetFilter,
+    card_filter: Option<TargetFilter>,
     invalidation: Option<PlayPermissionInvalidation>,
     play_window: Option<PlayWindow>,
 ) -> ParsedEffectClause {
@@ -21771,7 +21794,7 @@ fn object_play_permission_clause(
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
-            card_filter: None,
+            card_filter,
             single_use_group: None,
             single_use: false,
             cast_cost_modifier: None,
@@ -44780,6 +44803,14 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             .ok()
         });
     if let Some((after_anaphor, (matched_anaphor, producer))) = anaphor_match {
+        // CR 601.2e: a condition on the spell that isn't understood gives no permission.
+        let constraint = match proposed_spell_condition(rest) {
+            ProposedSpellCondition::Absent => constraint,
+            ProposedSpellCondition::Read(condition) => Some(condition),
+            ProposedSpellCondition::Unread => {
+                return Some(Effect::unimplemented("proposed_spell_condition", lower));
+            }
+        };
         let linked_one_of_target = if matches!(matched_anaphor, CastAnaphor::OneOfLinked) {
             match ctx.plural_object_pronoun_ref.as_ref() {
                 Some(TargetFilter::ExiledBySource) => Some(TargetFilter::ExiledBySource),
@@ -45872,6 +45903,176 @@ fn cast_target_is_chosen_graveyard_card(rest: &str, target: &TargetFilter) -> bo
     }
     let names_a_target = strip_cast_target_prefix(rest).len() != rest.len();
     names_a_target && every_leaf_in_a_graveyard(target)
+}
+
+/// CR 601.2e: What stands behind "you may cast it" as a condition on that spell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProposedSpellCondition {
+    /// The clause has no "if".
+    Absent,
+    Read(CastPermissionConstraint),
+    /// There is an "if" that this grammar doesn't know. The permission must not be
+    /// given without it.
+    Unread,
+}
+
+impl ProposedSpellCondition {
+    /// CR 601.2a: The condition as a quality of the exiled card, for a permission that
+    /// lasts and is asked again for each cast. A bound that has to be read while the
+    /// ability resolves has no such form, and counts as not understood.
+    fn into_card_filter(self) -> Result<Option<TargetFilter>, ()> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Read(CastPermissionConstraint::Spell { filter }) => Ok(Some(filter)),
+            Self::Read(CastPermissionConstraint::ManaValue {
+                comparator,
+                value: value @ QuantityExpr::Fixed { .. },
+            }) => Ok(Some(TargetFilter::Typed(
+                TypedFilter::card().properties(vec![FilterProp::Cmc { comparator, value }]),
+            ))),
+            Self::Read(CastPermissionConstraint::ManaValue { .. }) | Self::Unread => Err(()),
+        }
+    }
+}
+
+fn proposed_spell_condition(clause: &str) -> ProposedSpellCondition {
+    let Some((_, tail)) = split_proposed_spell_condition(clause) else {
+        return ProposedSpellCondition::Absent;
+    };
+    parse_proposed_spell_condition(tail)
+        .map(|(_, constraint)| constraint)
+        .ok()
+        .or_else(|| parse_cast_permission_constraint(clause))
+        .map_or(ProposedSpellCondition::Unread, ProposedSpellCondition::Read)
+}
+
+/// The clause before its "if", and the rest from the "if" on.
+fn split_proposed_spell_condition(clause: &str) -> Option<(&str, &str)> {
+    nom_primitives::scan_split_at_phrase(clause, |input| {
+        tag::<_, _, OracleError<'_>>("if ").parse(input)
+    })
+}
+
+/// "if it's an instant or sorcery spell", "if its mana value is odd", "if the two spells
+/// have the same mana value", to the end of the clause.
+fn parse_proposed_spell_condition(input: &str) -> OracleResult<'_, CastPermissionConstraint> {
+    let (body, _) = tag("if ").parse(input)?;
+    let body = body.trim_end().trim_end_matches('.');
+    all_consuming(alt((
+        preceded(
+            (
+                alt((tag("its"), tag("that spell's"), tag("the spell's"))),
+                tag(" mana value is "),
+            ),
+            alt((
+                map(parse_parity_word, |parity| {
+                    CastPermissionConstraint::Spell {
+                        filter: TargetFilter::Typed(TypedFilter::card().properties(vec![
+                            FilterProp::ManaValueParity {
+                                parity: ParitySource::Fixed(parity),
+                            },
+                        ])),
+                    }
+                }),
+                parse_proposed_spell_mana_value_bound,
+            )),
+        ),
+        value(
+            triggering_spell_mana_value_bound(Comparator::EQ),
+            tag("the two spells have the same mana value"),
+        ),
+        preceded(
+            alt((tag("it's "), tag("that spell is "))),
+            alt((
+                value(
+                    triggering_spell_mana_value_bound(Comparator::LT),
+                    tag("a spell with lesser mana value"),
+                ),
+                preceded(
+                    tag("a spell with mana value "),
+                    parse_proposed_spell_mana_value_bound,
+                ),
+                parse_proposed_spell_quality,
+            )),
+        ),
+    )))
+    .parse(body)
+}
+
+fn parse_parity_word(input: &str) -> OracleResult<'_, Parity> {
+    alt((
+        value(Parity::Odd, tag("odd")),
+        value(Parity::Even, tag("even")),
+    ))
+    .parse(input)
+}
+
+/// CR 202.3: The spell to be cast is compared with the one that set off the ability.
+fn triggering_spell_mana_value_bound(comparator: Comparator) -> CastPermissionConstraint {
+    CastPermissionConstraint::ManaValue {
+        comparator,
+        value: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            },
+        },
+    }
+}
+
+/// CR 202.3: "less than <quantity>", "equal to or less than <quantity>", "4 or less".
+fn parse_proposed_spell_mana_value_bound(
+    input: &str,
+) -> OracleResult<'_, CastPermissionConstraint> {
+    map(
+        alt((
+            pair(
+                alt((
+                    value(
+                        Comparator::LE,
+                        alt((tag("less than or equal to "), tag("equal to or less than "))),
+                    ),
+                    value(
+                        Comparator::GE,
+                        alt((
+                            tag("greater than or equal to "),
+                            tag("equal to or greater than "),
+                        )),
+                    ),
+                    value(Comparator::LT, tag("less than ")),
+                    value(Comparator::GT, tag("greater than ")),
+                    value(Comparator::EQ, tag("equal to ")),
+                )),
+                parse_whole_quantity,
+            ),
+            map(
+                pair(
+                    nom_quantity::parse_quantity_expr_number,
+                    alt((
+                        value(Comparator::LE, tag(" or less")),
+                        value(Comparator::GE, tag(" or greater")),
+                        value(Comparator::EQ, eof),
+                    )),
+                ),
+                |(quantity, comparator)| (comparator, quantity),
+            ),
+        )),
+        |(comparator, value)| CastPermissionConstraint::ManaValue { comparator, value },
+    )
+    .parse(input)
+}
+
+/// "an instant or sorcery spell", "a creature spell", "an instant spell with mana value 2 or
+/// less": a quality that the spell has to have.
+fn parse_proposed_spell_quality(input: &str) -> OracleResult<'_, CastPermissionConstraint> {
+    let (quality, _) = alt((tag("an "), tag("a "))).parse(input)?;
+    let (filter, rest) = parse_type_phrase_folding(quality);
+    let says_something = !matches!(filter, TargetFilter::Any)
+        && filter != TargetFilter::Typed(TypedFilter::card())
+        && filter != TargetFilter::Typed(TypedFilter::default());
+    if !says_something {
+        return Err(oracle_err(input));
+    }
+    Ok((rest, CastPermissionConstraint::Spell { filter }))
 }
 
 fn parse_cast_permission_constraint(lower: &str) -> Option<CastPermissionConstraint> {

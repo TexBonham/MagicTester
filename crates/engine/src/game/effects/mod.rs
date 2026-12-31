@@ -13573,6 +13573,7 @@ fn effect_fields_read_filter_population(
                 comparator: _,
                 value,
             } => quantity_expr_counts_population_matching(value, leaf),
+            crate::types::ability::CastPermissionConstraint::Spell { filter } => has_filter(filter),
         };
     let has_face_down = |profile: &crate::types::ability::FaceDownProfile| {
         profile

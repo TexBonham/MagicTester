@@ -5653,6 +5653,19 @@ fn detect_condition_if(
     {
         return;
     }
+    // CR 601.2a: "you may cast it if it's a creature spell": a permission that lasts keeps
+    // its condition as the quality that the card must have.
+    if evidence.any::<CastingPermission>(|permission| {
+        matches!(
+            permission,
+            CastingPermission::PlayFromExile {
+                card_filter: Some(_),
+                ..
+            }
+        )
+    }) {
+        return;
+    }
     // CR 700.2a / CR 601.2b: a conditional modal cap is a casting-time choice gate.
     if evidence.any::<ModalSelectionConstraint>(|m| {
         matches!(m, ModalSelectionConstraint::ConditionalMaxChoices { .. })
