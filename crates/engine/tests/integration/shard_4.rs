@@ -790,6 +790,7 @@ mod queen_velocity_upkeep;
 mod quest_counter_sacrifice_it_cost;
 mod quick_draw_target_opponent;
 mod quirion_ranger_activation;
+mod quoted_damage_prevention;
 mod radiant_strike;
 mod raffine_informant_departed_connive;
 mod rage_reflection_double_strike_grant;
