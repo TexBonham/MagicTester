@@ -6,14 +6,17 @@ use engine::game::layers::flush_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
+use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
 
-use crate::support::deck_play::power_toughness;
+use crate::support::deck_play::{activate, power_toughness, Answers, Table};
 
 const SCION_OF_OONA: &str = "Flash\nFlying\nOther Faerie creatures you control get +1/+1.\nOther Faeries you control have shroud. (They can't be the targets of spells or abilities.)";
 const TIMBER_PROTECTOR: &str = "Other Treefolk creatures you control get +1/+1.\nOther Treefolk and Forests you control have indestructible.";
 const JANDOR: &str = "Each Beast, Camel, Horse, Elephant, and Wolf creature you control is a Mount in addition to its other types and has saddle 2.";
 const TYVAR_KELL: &str = "Elves you control have \"{T}: Add {B}.\"";
+
+const REGAL_CARACAL: &str = "Other Cats you control get +1/+1 and have lifelink. (Damage dealt by those creatures also causes you to gain that much life.)\nWhen this creature enters, create two 1/1 white Cat creature tokens with lifelink.";
 
 struct Board {
     runner: GameRunner,
@@ -89,4 +92,33 @@ fn jandors_list_of_types_is_about_creatures() {
         });
         assert_eq!(mounts, [true, false, false], "{subtype}");
     }
+}
+
+/// Printed cards, in a game that knows the list of creature types: a permanent that is no creature
+/// has one of them only when it is kindred.
+#[test]
+fn an_attached_lion_sash_is_no_cat() {
+    let mut table = Table::new(2);
+    let bitterblossom = table.battlefield(P0, "Bitterblossom");
+    let sash = table.battlefield(P0, "Lion Sash");
+    table.mana(P0, &[(ManaType::Colorless, 2)]);
+    let scenario = &mut table.scenario;
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario
+        .add_creature_from_oracle(P0, "Scion of Oona", 1, 1, SCION_OF_OONA)
+        .with_subtypes(vec!["Faerie", "Soldier"]);
+    scenario
+        .add_creature_from_oracle(P0, "Regal Caracal", 3, 3, REGAL_CARACAL)
+        .with_subtypes(vec!["Cat"]);
+    let mut runner = table.start();
+    let has =
+        |runner: &GameRunner, id, keyword| has_keyword(&runner.state().objects[&id], &keyword);
+    assert!(has(&runner, bitterblossom, Keyword::Shroud));
+    assert!(has(&runner, sash, Keyword::Lifelink));
+    activate(&mut runner, sash, 1, &mut Answers::targeting(&[bear]));
+    assert!(has(&runner, bitterblossom, Keyword::Shroud));
+    assert!(
+        !has(&runner, sash, Keyword::Lifelink),
+        "no creature, no Cat"
+    );
 }
