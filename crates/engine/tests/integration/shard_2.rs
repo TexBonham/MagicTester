@@ -582,6 +582,7 @@ mod created_token_counter_sequence;
 mod creature_type_choice_suggestions;
 mod creatures_attack_a_player_per_player;
 mod crew_from_type_change;
+mod crew_saddle_and_station_are_activated;
 mod crime_tracking;
 mod crippling_fear_chosen_type_exclusion;
 mod cross_line_instead_override_branch;
