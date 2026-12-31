@@ -17087,7 +17087,10 @@ fn collect_battlefield_cost_modifiers(
             }) {
                 continue;
             }
-            if !modifier.caster_scope.admits(caster, tce.controller) {
+            // CR 109.5: "spells you cast" are those of the player who holds the
+            // static, who need not control the effect ("spells they cast this
+            // turn", Academy Loremaster).
+            if !modifier.caster_scope.admits(caster, grant.holder) {
                 continue;
             }
             let BoardWideCostModifier {

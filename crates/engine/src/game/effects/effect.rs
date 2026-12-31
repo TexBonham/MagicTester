@@ -1211,8 +1211,14 @@ fn bind_transient_effect(
         // per-player iteration. `resolve_effect_player_ref` resolves it and, unlike
         // `effects::resolve_player_for_context_ref`, never falls back to the
         // controller, so an unbound scope names no one and installs nothing.
+        // `ParentTargetController` is "that player" after "target player draws two cards"
+        // (Will Kenrith).
         // CR 800.4a: a player who left the game is not bound.
-        Some(player_ref @ (TargetFilter::SpecificPlayer { .. } | TargetFilter::ScopedPlayer)) => {
+        Some(
+            player_ref @ (TargetFilter::SpecificPlayer { .. }
+            | TargetFilter::ScopedPlayer
+            | TargetFilter::ParentTargetController),
+        ) => {
             let bound =
                 crate::game::targeting::resolve_effect_player_ref(state, ability, player_ref)
                     .filter(|id| crate::game::players::is_alive(state, *id));

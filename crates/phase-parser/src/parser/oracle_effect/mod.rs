@@ -8145,55 +8145,104 @@ fn try_parse_cast_only_from_zones_restriction(tp: TextPair<'_>) -> Option<Parsed
     })
 }
 
-/// CR 601.2f + CR 611.2c: A one-shot effect that creates a turn-duration spell
-/// cost-modification continuous effect — "Spells you cast this turn that are
+/// Whose spells a temporary cost change covers. The printed static's own sentence
+/// knows "you cast" and "your opponents cast" only, so a player named by a pronoun
+/// holds the static, whose "you" is that player (CR 109.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemporaryCostCaster {
+    /// "you cast" / "your opponents cast": the static of the controller.
+    Held(&'static str),
+    /// "they cast" / "that player casts": the static of the player so named.
+    HeldBy(&'static str),
+}
+
+/// "spells <caster> [this turn]", with whether the turn is stated here.
+fn parse_temporary_cost_caster(input: &str) -> OracleResult<'_, (TemporaryCostCaster, bool)> {
+    let (input, _) = tag("spells ").parse(input)?;
+    let (input, caster) = alt((
+        value(TemporaryCostCaster::Held("you cast"), tag("you cast")),
+        value(
+            TemporaryCostCaster::Held("your opponents cast"),
+            tag("your opponents cast"),
+        ),
+        value(TemporaryCostCaster::HeldBy("they"), tag("they cast")),
+        value(
+            TemporaryCostCaster::HeldBy("that player"),
+            tag("that player casts"),
+        ),
+    ))
+    .parse(input)?;
+    let (input, this_turn) = opt(tag(" this turn")).parse(input)?;
+    let (input, _) = peek(tag(" ")).parse(input)?;
+    Ok((input, (caster, this_turn.is_some())))
+}
+
+/// CR 601.2f + CR 611.2c: A one-shot effect that creates a continuous effect
+/// changing the cost of spells for a while: "Spells you cast this turn that are
 /// [colors] cost {X} less to cast, where X is the amount of life you [lost|
 /// gained] this turn." (Rowan, Scion of War; Will, Scion of Peace, activated as
 /// `{T}: ...`), "Artifact spells you cast this turn cost {1} less to cast."
-/// (Armor Wars). This is distinct from a *printed* cost-modification static
-/// (which is always on) because the subject's "this turn" duration marker makes
-/// it a continuous effect created by resolution (CR 611.2a) — it must expire at
-/// end of turn.
+/// (Armor Wars), "Noncreature spells your opponents cast cost {2} more to cast
+/// until your next turn." (Elspeth Conquers Death), "spells they cast this turn
+/// cost {2} more to cast" (Academy Loremaster). This is distinct from a *printed*
+/// cost-modification static (which is always on) because a stated duration makes
+/// it a continuous effect created by resolution (CR 611.2a), which must expire.
 ///
 /// The static-line authority (`parse_static_line`) already lowers the entire
 /// `ModifyCost` payload (spell-quality `spell_filter`, dynamic-X
 /// `LifeLost`/`LifeGained` `dynamic_count`); we delegate to it
 /// rather than re-implementing cost-modifier parsing. The resulting static is
-/// held by the player for the turn ([`player_held_static_grant`]) and read by the
+/// held by the player ([`player_held_static_grant`]) and read by the
 /// player-wide half of `collect_battlefield_cost_modifiers`.
-fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
-    // CR 611.2a: "this turn" is the duration of the effect, not part of the
-    // subject. Without it the line is the printed static's own sentence, which
-    // is the only form the static reader knows.
-    let (kind, rest) = super::oracle_nom::bridge::split_once_on_lower(
-        tp.original,
-        tp.lower,
-        "spells you cast this turn",
-    )?;
-    if !scan_contains_phrase(tp.lower, "less to cast")
-        && !scan_contains_phrase(tp.lower, "more to cast")
-    {
+fn try_parse_temporary_spell_cost_modification(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (kind, (caster, this_turn), rest) =
+        nom_primitives::scan_preceded(tp.lower, parse_temporary_cost_caster)?;
+    // CR 611.2a: a duration is part of the effect, not of the subject. Without one
+    // the line is the printed static's own sentence, which is no effect.
+    let duration = if this_turn {
+        Duration::UntilEndOfTurn
+    } else {
+        ctx.stated_clause_duration.clone()?
+    };
+    if !scan_contains_phrase(rest, "less to cast") && !scan_contains_phrase(rest, "more to cast") {
         return None;
     }
+    let (holder, caster) = match caster {
+        TemporaryCostCaster::Held(caster) => (TargetFilter::Controller, caster),
+        TemporaryCostCaster::HeldBy(pronoun) => {
+            let holder = parse_subject_application(pronoun, ctx)?.affected;
+            if !matches!(
+                holder,
+                TargetFilter::ScopedPlayer | TargetFilter::ParentTargetController
+            ) {
+                return None;
+            }
+            (holder, "you cast")
+        }
+    };
 
+    let kind = &tp.original[..kind.len()];
+    let rest = &tp.original[tp.original.len() - rest.len()..];
     let mut static_def =
-        super::oracle_static::parse_static_line(&format!("{kind}spells you cast{rest}"))?;
+        super::oracle_static::parse_static_line(&format!("{kind}spells {caster}{rest}"))?;
     let StaticMode::ModifyCost { spell_filter, .. } = &static_def.mode else {
         return None;
     };
     // CR 601.2f: fail closed. A quality the static authority could not read must
     // surface as unimplemented, never as a change to every spell.
-    let has_quality =
-        !kind.trim().is_empty() || tag::<_, _, OracleError<'_>>(" that ").parse(rest).is_ok();
+    let has_quality = !kind.trim().is_empty()
+        || tag_no_case::<_, _, OracleError<'_>>(" cost ")
+            .parse(rest)
+            .is_err();
     if has_quality && spell_filter.is_none() {
         return None;
     }
     static_def.description = Some(tp.original.to_string());
 
-    Some(player_held_static_grant(
-        static_def,
-        Some(Duration::UntilEndOfTurn),
-    ))
+    Some(static_grant_held_by(holder, static_def, Some(duration)))
 }
 
 /// A static ability that a resolving spell or ability gives to the player who
@@ -8210,6 +8259,16 @@ pub(super) fn player_held_static_grant(
     definition: StaticDefinition,
     duration: Option<Duration>,
 ) -> ParsedEffectClause {
+    static_grant_held_by(TargetFilter::Controller, definition, duration)
+}
+
+/// [`player_held_static_grant`] to the one player that `holder` names. "You" in the
+/// granted static is the holder where the static says whose spells it covers.
+fn static_grant_held_by(
+    holder: TargetFilter,
+    definition: StaticDefinition,
+    duration: Option<Duration>,
+) -> ParsedEffectClause {
     ParsedEffectClause {
         history: Vec::new(),
         damage_source_subject: None,
@@ -8219,7 +8278,7 @@ pub(super) fn player_held_static_grant(
         linked_exile_return: None,
         effect: Effect::GenericEffect {
             static_abilities: vec![StaticDefinition::continuous()
-                .affected(TargetFilter::Controller)
+                .affected(holder)
                 .modifications(vec![ContinuousModification::GrantStaticAbility {
                     definition: Box::new(definition.resolution_installed()),
                 }])],
@@ -15432,10 +15491,10 @@ fn parse_effect_clause_inner_with_damage_context(
 
     // CR 601.2f + CR 611.2c: "Spells you cast this turn that are [colors] cost
     // {X} less to cast, where X is the amount of life you [lost|gained] this
-    // turn" — turn-duration spell cost-modification continuous effect
-    // (Rowan/Will, Scion of …). Tried after the "next spell" handlers since
+    // turn" — spell cost change with a duration (Rowan/Will, Scion of …; Elspeth
+    // Conquers Death). Tried after the "next spell" handlers since
     // those are the more specific one-spell forms.
-    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp) {
+    if let Some(clause) = try_parse_temporary_spell_cost_modification(tp, ctx) {
         return clause;
     }
 

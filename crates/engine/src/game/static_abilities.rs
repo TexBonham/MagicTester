@@ -1161,6 +1161,8 @@ fn active_player_transient_effects(
 /// One static ability a player holds through a live transient effect.
 pub(crate) struct PlayerHeldGrant<'a> {
     pub(crate) effect: &'a TransientContinuousEffect,
+    /// The player who holds it, usually the effect's controller.
+    pub(crate) holder: PlayerId,
     /// Index of the grant in `effect.modifications`.
     pub(crate) ordinal: usize,
     pub(crate) definition: &'a StaticDefinition,
@@ -1183,8 +1185,12 @@ pub(crate) fn player_held_grants(
                 let ContinuousModification::GrantStaticAbility { definition } = modification else {
                     return None;
                 };
+                let TargetFilter::SpecificPlayer { id: holder } = effect.affected else {
+                    return None;
+                };
                 Some(PlayerHeldGrant {
                     effect,
+                    holder,
                     ordinal,
                     definition,
                 })
