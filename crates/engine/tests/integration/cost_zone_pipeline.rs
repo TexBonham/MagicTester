@@ -6676,6 +6676,7 @@ fn direct_priority_mana_root_suspends_its_parent_and_keeps_ledgers_disjoint() {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             },
             source_rider: None,
             countered_spell_zone: None,

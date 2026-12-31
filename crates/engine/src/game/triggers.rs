@@ -47800,6 +47800,7 @@ pub mod tests {
             controller: Some(ControllerRef::Opponent),
             tag: Some(crate::types::ability::AbilityTag::Backup),
             kind: Some(crate::types::ability::StackAbilityKind::Activated),
+            source: None,
         });
         let event = GameEvent::BecomesTarget {
             target: TargetRef::Object(observer),

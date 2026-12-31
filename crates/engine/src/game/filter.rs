@@ -687,8 +687,16 @@ fn target_filter_characteristic_reads_bound(
         // CR 201.2: compares the live `name` field against the chosen name,
         // which layer 3 writes.
         TargetFilter::HasChosenName => CharacteristicKinds::NAME_TEXT,
-        // CR 613.1b: stack-ability reference scoped by controller.
-        TargetFilter::StackAbility { .. } => CharacteristicKinds::CONTROLLER,
+        // CR 613.1b: stack-ability reference scoped by controller, and by what its source is.
+        TargetFilter::StackAbility { source, .. } => {
+            source
+                .iter()
+                .fold(CharacteristicKinds::CONTROLLER, |kinds, source| {
+                    kinds.union(target_filter_characteristic_reads_bound(
+                        source, depth, binding,
+                    ))
+                })
+        }
         // CR 613.1b + CR 613.1d: parse-layer sugar for "that player and the
         // permanents of this type they control"; lowered before object matching,
         // but classified truthfully.
@@ -5674,6 +5682,51 @@ pub(crate) fn matching_pending_stack_entry_ids(
         .collect()
 }
 
+/// CR 113.7a + CR 608.2h: whether the source of the ability on the stack is `quality` ("from an
+/// artifact source"), as the source last existed when it is gone. The one test behind
+/// `TargetFilter::StackAbility::source`, for the announcement and the recheck on resolution.
+pub(crate) fn stack_ability_source_is(
+    state: &GameState,
+    entry: &crate::types::game_state::StackEntry,
+    quality: &TargetFilter,
+) -> bool {
+    match entry.ability() {
+        Some(ability) => ability_source_matches_filter(state, ability, quality),
+        // A keyword action (equip, crew) carries no ability; its source stays on the battlefield.
+        None => matches_target_filter(
+            state,
+            entry.source_id,
+            quality,
+            &FilterContext::from_source_with_controller(entry.source_id, entry.controller),
+        ),
+    }
+}
+
+/// CR 608.2h + CR 113.7a: `filter` read against the source of `ability`, for the incarnation the
+/// ability belongs to. A triggered ability reads its captured incarnation: the live object only
+/// while it is still that incarnation in its expected zone, otherwise its exit last-known
+/// information. An activated ability reads the incarnation captured at its announcement the same
+/// way. An ability with neither epoch reads the live object.
+pub(crate) fn ability_source_matches_filter(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+) -> bool {
+    if let Some(source) = ability.trigger_source.as_ref() {
+        return source_subject_matches_filter(state, source, filter);
+    }
+    let ctx = FilterContext::from_ability(ability);
+    match ability
+        .announced_source_incarnation
+        .or(ability.source_incarnation)
+    {
+        Some(incarnation) => {
+            source_incarnation_matches_filter(state, ability.source_id, incarnation, filter, &ctx)
+        }
+        None => matches_target_filter(state, ability.source_id, filter, &ctx),
+    }
+}
+
 fn matches_stack_entry_filter(
     state: &GameState,
     entry: &crate::types::game_state::StackEntry,
@@ -5688,6 +5741,7 @@ fn matches_stack_entry_filter(
             controller,
             tag,
             kind,
+            source,
         } => {
             // CR 113.3b / CR 113.3c + CR 115.1: membership in the stack-ability
             // set and the optional `kind` narrowing both come from
@@ -5712,6 +5766,9 @@ fn matches_stack_entry_filter(
                 && tag.as_ref().is_none_or(|tag| {
                     entry.ability().and_then(|a| a.context.ability_tag.as_ref()) == Some(tag)
                 })
+                && source
+                    .as_ref()
+                    .is_none_or(|quality| stack_ability_source_is(state, entry, quality))
         }
         TargetFilter::Typed(tf) => {
             // CR 205.1: this is a stack-entry-vs-object DISPATCH, not a guard
@@ -20645,6 +20702,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         };
         assert!(
             matches_stack_target_filter(&state, ability_entry_id, &ability_leg, &ctx),
@@ -20760,6 +20818,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: Some(StackAbilityKind::Triggered),
+            source: None,
         };
         // Positive reach-guard first: the filter is live against the right kind,
         // so the negative below cannot pass because the entry lookup failed.
@@ -20782,6 +20841,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: Some(StackAbilityKind::Activated),
+            source: None,
         };
         assert!(
             matches_stack_target_filter(&state, activated, &activated_filter, &ctx),
@@ -20803,6 +20863,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         };
         assert!(matches_stack_target_filter(
             &state, activated, &kindless, &ctx
@@ -20825,6 +20886,7 @@ mod tests {
             controller: None,
             tag: Some(crate::types::ability::AbilityTag::Backup),
             kind: None,
+            source: None,
         };
         assert!(!matches_stack_target_filter(&state, equip, &tagged, &ctx));
     }
@@ -34011,6 +34073,7 @@ mod declared_group_binder_tests {
             controller: Some(declared(G)),
             tag: None,
             kind: None,
+            source: None,
         };
         assert_eq!(bind(&stack), stack, "that reader has no ability context");
     }

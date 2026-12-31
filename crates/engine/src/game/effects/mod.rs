@@ -43721,29 +43721,9 @@ fn evaluate_condition_for_reader(
         // epoch on `PendingManaAbility` (CR 605.3b: it resolves inline, but its
         // cost is still paid after the announcement), so a self-sacrifice cost
         // cannot rebind the condition to the moved object either.
-        AbilityCondition::SourceMatchesFilter { filter } => match ability.trigger_source.as_ref() {
-            Some(source) => {
-                crate::game::filter::source_subject_matches_filter(state, source, filter)
-            }
-            None => match ability
-                .announced_source_incarnation
-                .or(ability.source_incarnation)
-            {
-                Some(incarnation) => crate::game::filter::source_incarnation_matches_filter(
-                    state,
-                    ability.source_id,
-                    incarnation,
-                    filter,
-                    &crate::game::filter::FilterContext::from_ability(ability),
-                ),
-                None => crate::game::filter::matches_target_filter(
-                    state,
-                    ability.source_id,
-                    filter,
-                    &crate::game::filter::FilterContext::from_ability(ability),
-                ),
-            },
-        },
+        AbilityCondition::SourceMatchesFilter { filter } => {
+            crate::game::filter::ability_source_matches_filter(state, ability, filter)
+        }
         // CR 615.5 + CR 615.12: The source qualifier describes damage the shield
         // actually prevented. An unpreventable event can still supply a source,
         // but its prevention rider receives an amount of zero.

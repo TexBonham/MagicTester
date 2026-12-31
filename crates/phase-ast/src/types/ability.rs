@@ -9832,6 +9832,8 @@ pub enum TargetFilter {
     /// (e.g. `AbilityTag::Backup` for "becomes the target of a backup ability").
     /// `kind` narrows to one ability class when the Oracle text does (Consign to
     /// Memory's "triggered ability" leg); `None` accepts both.
+    /// `source` is what the object whose ability it is has to be ("from an
+    /// enchantment source", Weaver of Harmony); `None` accepts any source.
     StackAbility {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         controller: Option<ControllerRef>,
@@ -9839,6 +9841,8 @@ pub enum TargetFilter {
         tag: Option<AbilityTag>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<StackAbilityKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Box<TargetFilter>>,
     },
     /// Matches spells on the stack (not activated/triggered abilities).
     /// CR 115.1a: Used by "becomes the target of a spell" triggers to filter source type.
@@ -10854,6 +10858,9 @@ pub fn filter_grammar_any(
             filter_grammar_any(filter, visit)
         }
         TargetFilter::PlayerMatching { player } => player_filter_grammar_any(player, visit),
+        TargetFilter::StackAbility { source, .. } => source
+            .as_deref()
+            .is_some_and(|inner| filter_grammar_any(inner, visit)),
         TargetFilter::ChosenDamageSource { filter } => filter
             .as_deref()
             .is_some_and(|inner| filter_grammar_any(inner, visit)),
@@ -10871,7 +10878,6 @@ pub fn filter_grammar_any(
         | TargetFilter::SelfRef
         | TargetFilter::GrantingObject { .. }
         | TargetFilter::SourceOrPaired
-        | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
         | TargetFilter::SpecificObject { .. }
         | TargetFilter::SpecificPlayer { .. }
@@ -53346,6 +53352,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 },
             ],
         };
@@ -57027,6 +57034,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
         assert_eq!(
@@ -57045,6 +57053,7 @@ mod tests {
                 controller: Some(ControllerRef::You),
                 tag: None,
                 kind: None,
+                source: None,
             }
         );
         assert_eq!(
@@ -57128,6 +57137,7 @@ mod tests {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
             .extract_in_zone(),
             Some(Zone::Stack)
@@ -57424,6 +57434,7 @@ mod tests {
                 controller: Some(ControllerRef::Opponent),
                 tag: None,
                 kind: None,
+                source: None,
             }
             .controller_scope(),
             None

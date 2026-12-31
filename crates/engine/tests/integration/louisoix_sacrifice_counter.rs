@@ -84,6 +84,7 @@ fn louisoix_sacrifice_parses_disjunctive_counter_target() {
                 controller: None,
                 tag: None,
                 kind: None,
+                source: None,
             }
         )),
         "missing the activated/triggered ability disjunct: {target:?}"

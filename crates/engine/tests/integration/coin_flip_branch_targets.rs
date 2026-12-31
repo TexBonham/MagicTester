@@ -5052,6 +5052,7 @@ fn copied_coin_targets_preserve_single_and_separate_occurrence_uniqueness() {
                     controller: None,
                     tag: None,
                     kind: Some(StackAbilityKind::Activated),
+                    source: None,
                 },
                 retarget: CopyRetargetPermission::MayChooseNewTargets,
                 copier: None,

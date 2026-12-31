@@ -713,6 +713,7 @@ mod tests {
                         controller: None,
                         tag: None,
                         kind: None,
+                        source: None,
                     },
                 },
                 Vec::new(),
@@ -1383,6 +1384,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         }
     }
 

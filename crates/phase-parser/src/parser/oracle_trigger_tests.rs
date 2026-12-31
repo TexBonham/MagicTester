@@ -24238,6 +24238,7 @@ fn trigger_becomes_target_of_backup_ability() {
             controller: None,
             tag: Some(AbilityTag::Backup),
             kind: None,
+            source: None,
         })
     );
     // Subject: "another creature you control" → Typed creature / You / Another.
@@ -24301,6 +24302,7 @@ fn trigger_loki_becomes_target_of_ability_you_control() {
             controller: Some(ControllerRef::You),
             tag: None,
             kind: None,
+            source: None,
         })
     );
     // "This ability triggers only once each turn." → OncePerTurn (auto-wired).

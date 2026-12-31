@@ -197,6 +197,7 @@ fn copy_target_triggered_ability_rejects_activated_ability() {
             controller: Some(engine::types::ability::ControllerRef::You),
             tag: None,
             kind: Some(engine::types::ability::StackAbilityKind::Triggered),
+            source: None,
         },
         "the triggered-only spelling must narrow kind (FLIPS to a kindless leg on revert)"
     );
@@ -292,6 +293,7 @@ fn activated_narrowed_filter_admits_keyword_action_entry() {
         controller: None,
         tag: None,
         kind: Some(StackAbilityKind::Activated),
+        source: None,
     };
     let legal = find_legal_targets(&state, &activated_filter, P0, squelch);
     assert!(
@@ -325,6 +327,7 @@ fn reroute_activated_ability_rejects_triggered_ability() {
             controller: None,
             tag: None,
             kind: Some(engine::types::ability::StackAbilityKind::Activated),
+            source: None,
         },
         "Reroute must narrow to Activated (FLIPS to a kindless leg on revert)"
     );
@@ -403,6 +406,7 @@ fn reroute_activated_ability_rejects_triggered_ability() {
         controller: None,
         tag: None,
         kind: Some(StackAbilityKind::Activated),
+        source: None,
     };
     assert!(
         find_legal_targets(&state, &bare_activated, P0, reroute)
@@ -560,6 +564,7 @@ fn mister_fantastic_activation_binds_only_triggered_ability() {
             controller: Some(engine::types::ability::ControllerRef::You),
             tag: None,
             kind: Some(engine::types::ability::StackAbilityKind::Triggered),
+            source: None,
         },
         "the EXPORTED card must carry kind: Triggered"
     );
@@ -594,6 +599,7 @@ fn mister_fantastic_activation_binds_only_triggered_ability() {
             controller: Some(engine::types::ability::ControllerRef::You),
             tag: None,
             kind: None,
+            source: None,
         },
         "an 'activated or triggered ability' card must stay kindless"
     );
@@ -651,6 +657,7 @@ fn mister_fantastic_activation_binds_only_triggered_ability() {
         controller: Some(engine::types::ability::ControllerRef::You),
         tag: None,
         kind: Some(engine::types::ability::StackAbilityKind::Triggered),
+        source: None,
     };
     assert!(
         !find_legal_targets(runner.state(), &filter, P0, mister)

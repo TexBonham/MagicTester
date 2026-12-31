@@ -1992,6 +1992,7 @@ mod tests {
                     controller: None,
                     tag: None,
                     kind: None,
+                    source: None,
                 },
                 destination: None,
                 selection: BounceSelection::Targeted,

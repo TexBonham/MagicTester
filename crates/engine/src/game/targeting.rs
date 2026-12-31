@@ -5073,6 +5073,7 @@ fn stack_ability_matches_filter(
             controller,
             tag,
             kind,
+            source,
         } => {
             // CR 113.3b / CR 113.3c: Activated and triggered abilities are
             // objects on the stack. Mana abilities do not reach the stack
@@ -5098,6 +5099,11 @@ fn stack_ability_matches_filter(
                 if entry.ability().and_then(|a| a.context.ability_tag.as_ref()) != Some(tag) {
                     return false;
                 }
+            }
+            if source.as_ref().is_some_and(|quality| {
+                !super::filter::stack_ability_source_is(state, entry, quality)
+            }) {
+                return false;
             }
             stack_entry_controller_matches(entry, controller.as_ref(), source_controller)
         }
@@ -6690,6 +6696,7 @@ mod tests {
             controller: Some(ControllerRef::SpecificPlayer { id }),
             tag: None,
             kind: None,
+            source: None,
         };
 
         // The snapshot naming this entry's controller matches...
@@ -6713,6 +6720,7 @@ mod tests {
                     controller: Some(ControllerRef::Opponent),
                     tag: None,
                     kind: None,
+                    source: None,
                 },
                 other,
                 ObjectId(0),
@@ -8886,6 +8894,7 @@ mod tests {
             controller: None,
             tag: None,
             kind: None,
+            source: None,
         }
     }
 

@@ -16441,6 +16441,7 @@ mod tests {
                     controller: Some(controller),
                     tag: None,
                     kind: None,
+                    source: None,
                 },
             ],
         }
@@ -16591,6 +16592,7 @@ mod tests {
             controller: None,
             tag: Some(AbilityTag::Backup),
             kind: None,
+            source: None,
         });
         let event = GameEvent::BecomesTarget {
             target: TargetRef::Object(trigger_owner),
@@ -16617,6 +16619,7 @@ mod tests {
             controller: None,
             tag: Some(AbilityTag::Backup),
             kind: None,
+            source: None,
         });
         let event = GameEvent::BecomesTarget {
             target: TargetRef::Object(trigger_owner),
@@ -16922,6 +16925,7 @@ mod tests {
             controller: Some(ControllerRef::You),
             tag: None,
             kind: None,
+            source: None,
         });
         trigger
     }
