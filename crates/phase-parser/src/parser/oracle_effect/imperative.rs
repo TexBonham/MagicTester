@@ -9,7 +9,7 @@ use nom::combinator::{
     verify,
 };
 use nom::error::ParseError;
-use nom::multi::{many0, many1, many_till, separated_list0};
+use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
 use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
@@ -89,12 +89,12 @@ use super::super::oracle_quantity::parse_for_each_clause_expr_with_context;
 use super::super::oracle_target::{
     exclude_parent_target_from_others, fold_article_led_type_union, is_object_host_filter,
     linked_exile_return_mark, match_mass_union_separator, parse_anaphoric_target_ref,
-    parse_cards_zone_phrase_head, parse_chosen_target_with_ctx,
+    parse_cards_zone_phrase_head, parse_chosen_target_with_ctx, parse_color_disjunction,
     parse_declared_damage_source_target, parse_definite_parent_reference, parse_event_context_ref,
-    parse_exiled_card_anaphor, parse_fight_target, parse_mass_type_union,
-    parse_return_target_with_syntax, parse_target, parse_target_with_ctx, parse_target_with_syntax,
-    parse_type_phrase_folding, parse_type_phrase_folding_with_ctx, parse_word_bounded,
-    parse_your_hand_or_graveyard_origin, resolve_pronoun_target,
+    parse_exiled_card_anaphor, parse_fight_target, parse_filter_phrase_union,
+    parse_mass_type_union, parse_return_target_with_syntax, parse_target, parse_target_with_ctx,
+    parse_target_with_syntax, parse_type_phrase_folding, parse_type_phrase_folding_with_ctx,
+    parse_word_bounded, parse_your_hand_or_graveyard_origin, resolve_pronoun_target,
     resolve_singular_exiled_card_target, starts_with_type_word, TargetSyntax,
 };
 use super::super::oracle_util::{
@@ -11279,10 +11279,15 @@ fn parse_prevent_effect_with_context(
         return Effect::unimplemented(PREVENT_RECIPIENT_TARGET_ROLE_GAP, text);
     }
 
-    // CR 615.1a + CR 615.2: "that <source> would deal [to <recipient>]"
-    // can constrain both sides of the same damage event.
+    // CR 615.1a + CR 615.2: "[that] <source> would deal [to <recipient>]"
+    // can constrain both sides of the same damage event. A source that isn't
+    // read is a gap: without it the shield would stop everybody's damage.
     let clause = TextPair::new(text, &lower);
-    let (active_source, active_tail) = parse_prevent_that_would_deal_source_filter(clause).unzip();
+    let (active_source, active_tail) = match parse_prevent_would_deal_source(clause) {
+        Some(Ok((source, tail))) => (Some(source), Some(tail)),
+        Some(Err(source)) => return Effect::unimplemented(PREVENT_SOURCE_GAP, source),
+        None => (None, None),
+    };
 
     // CR 115.1a + CR 115.10a: declared recipients are Single. In either
     // voice the shared recipient reader classifies untargeted descriptors.
@@ -11408,6 +11413,9 @@ pub(crate) const PREVENT_RECIPIENT_TARGET_ROLE_GAP: &str = "prevent_damage_recip
 /// spell route so a weaker priority cannot re-read the line with X as 0.
 pub(crate) const PREVENT_UNCONSUMED_QUANTITY_GAP: &str = "prevent_damage_unconsumed_quantity";
 
+/// Gap for "damage [that] <source> would deal" with a source that isn't read.
+pub(crate) const PREVENT_SOURCE_GAP: &str = "prevent_damage_source";
+
 /// Gap for a bidirectional prevent whose "to" half names a declared "target
 /// <X>" recipient; no representation scopes both halves to the one chosen
 /// object yet.
@@ -11464,24 +11472,52 @@ fn parse_prevent_dealt_by_target_source<'a>(
     )
 }
 
-/// CR 615.2 + CR 609.7b: the descriptor between "that" and "would deal"
-/// supplies the source predicate checked when damage would happen. Only a
-/// fully parsed source exposes the remaining text for a possible recipient.
-fn parse_prevent_that_would_deal_source_filter(
+/// CR 615.2 + CR 609.7b: the descriptor between "damage [that]" and "would deal" supplies the
+/// source predicate checked when damage would happen ("damage that black and/or red sources would
+/// deal", "combat damage this creature would deal"). Only a fully parsed source exposes the
+/// remaining text for a possible recipient; `Err` carries a descriptor that isn't read. `None`
+/// when the clause has no such descriptor, or when the source is chosen as the effect is created
+/// ("a source of your choice").
+fn parse_prevent_would_deal_source(
     clause: TextPair<'_>,
-) -> Option<(TargetFilter, TextPair<'_>)> {
+) -> Option<Result<(TargetFilter, TextPair<'_>), &str>> {
     let (before_would_deal, tail) = clause.split_around(" would deal")?;
-    let source_descriptor = before_would_deal.strip_after("that ")?;
+    let source = before_would_deal.strip_after("damage ")?;
+    let source = source.strip_prefix("that ").unwrap_or(source);
+    if let Ok((_, colors)) = all_consuming(parse_sources_of_colors).parse(source.lower) {
+        let filter = TargetFilter::Typed(TypedFilter::default().properties(vec![colors]));
+        return Some(Ok((filter, tail)));
+    }
     let mut ctx = ParseContext::default();
-    let (filter, rem) = parse_target_with_ctx(source_descriptor.original.trim(), &mut ctx);
-    let rem = rem.trim().trim_end_matches('.');
-    if !rem.is_empty() {
-        return None;
+    let (filter, rem) = match parse_target_with_ctx(source.original.trim(), &mut ctx) {
+        (_, rem) if !rem.trim().is_empty() => parse_filter_phrase_union(source.original.trim()),
+        whole => whole,
+    };
+    let read = rem.trim().trim_end_matches('.').is_empty()
+        && !matches!(
+            filter,
+            TargetFilter::Any | TargetFilter::Controller | TargetFilter::Player
+        );
+    if read {
+        return Some(Ok((filter, tail)));
     }
-    match filter {
-        TargetFilter::Any | TargetFilter::Controller | TargetFilter::Player => None,
-        other => Some((other, tail)),
-    }
+    (!nom_primitives::scan_contains(source.lower, "of your choice")).then_some(Err(source.original))
+}
+
+/// CR 105.2: "black and/or red sources", "black sources and red sources": the sources that have
+/// one of the colors.
+fn parse_sources_of_colors(input: &str) -> OracleResult<'_, FilterProp> {
+    let mut legs = separated_list1(
+        alt((tag(" and/or "), tag(" and "), tag(" or "))),
+        terminated(parse_color_disjunction, tag(" sources")),
+    );
+    let (rest, mut colors) = legs.parse(input)?;
+    let quality = if colors.len() == 1 {
+        colors.remove(0)
+    } else {
+        FilterProp::AnyOf { props: colors }
+    };
+    Ok((rest, quality))
 }
 
 /// CR 615 + CR 614.1a + CR 109.1: Recognize the compound damage recipient "you
@@ -35989,6 +36025,80 @@ mod tests {
             Some(TargetFilter::Typed(
                 TypedFilter::creature().properties(vec![FilterProp::Another])
             ))
+        );
+    }
+
+    /// CR 615.2 + CR 105.2: the colors of the sources, in both printed forms, and the recipients.
+    #[test]
+    fn prevent_that_colored_sources_would_deal_reads_colors_and_recipients() {
+        let either_color = Some(TargetFilter::Typed(TypedFilter::default().properties(
+            vec![FilterProp::AnyOf {
+                props: vec![
+                    FilterProp::HasColor {
+                        color: crate::types::mana::ManaColor::Black,
+                    },
+                    FilterProp::HasColor {
+                        color: crate::types::mana::ManaColor::Red,
+                    },
+                ],
+            }],
+        )));
+        for (text, recipient, scope) in [
+            (
+                "Prevent all damage that black and/or red sources would deal to creatures you control this turn.",
+                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
+                EffectScope::All,
+            ),
+            (
+                "Prevent all damage that black sources and red sources would deal this turn.",
+                TargetFilter::Any,
+                EffectScope::Single,
+            ),
+        ] {
+            let effect = parse_prevent_effect(text, false);
+            let Effect::PreventDamage {
+                target,
+                recipient_scope,
+                damage_source_filter,
+                ..
+            } = &effect
+            else {
+                panic!("{text}: {effect:?}");
+            };
+            assert_eq!(*damage_source_filter, either_color, "{text}");
+            assert_eq!((target, *recipient_scope), (&recipient, scope), "{text}");
+        }
+    }
+
+    /// CR 615.2: the source is read without "that" too; one that isn't read is a gap, and one
+    /// that is chosen as the effect is created stays with the clause that asks for it.
+    #[test]
+    fn prevent_damage_a_source_would_deal_never_drops_the_source() {
+        let source = |text| match parse_prevent_effect(text, false) {
+            Effect::PreventDamage {
+                damage_source_filter,
+                ..
+            } => Ok(damage_source_filter),
+            Effect::Unimplemented { name, .. } => Err(name),
+            other => panic!("{text}: {other:?}"),
+        };
+        assert_eq!(
+            source("Prevent all combat damage this creature would deal this turn."),
+            Ok(Some(TargetFilter::SelfRef))
+        );
+        assert_eq!(
+            source("Prevent all damage that planes named Mount Keralia would deal this game."),
+            Err(PREVENT_SOURCE_GAP.to_string())
+        );
+        let Ok(Some(TargetFilter::Or { filters })) = source(
+            "Prevent all combat damage blue creatures and black creatures would deal this turn.",
+        ) else {
+            panic!("creatures of either color");
+        };
+        assert_eq!(filters.len(), 2);
+        assert_eq!(
+            source("Prevent all damage a source of your choice would deal this turn."),
+            Ok(None)
         );
     }
 

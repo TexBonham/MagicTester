@@ -502,6 +502,10 @@ pub fn resolve(
                 | TargetFilter::TrackedSet { .. }
                 | TargetFilter::TrackedSetFiltered { .. }
         )
+    ) || (
+        // "Prevent all combat damage this creature would deal this turn" names its sources and
+        // no recipient: a target of an earlier clause (Zealot il-Vec's) is not the one protected.
+        effect_source_filter.is_some() && !declared_recipient && matches!(target, TargetFilter::Any)
     );
 
     // CR 615.7 + CR 107.3a + CR 602.2b + CR 107.3i: the shield size is the
