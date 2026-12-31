@@ -1,0 +1,43 @@
+name: Measure
+
+# Throwaway: the tested deck's bot before and after the merge, with public decks.
+on:
+  push:
+    branches: ['check/speed-*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  play:
+    name: Play
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          run-id: 52904486989
+          github-token: ${{ github.token }}
+      - name: Play
+        run: |
+          chmod +x before/measure after/measure
+          python3 - <<'P'
+          import json
+          banned = {'Mana Crypt', 'Jeweled Lotus', 'Dockside Extortionist', 'Nadu, Winged Wisdom'}
+          basics = {'Heliod': 'Plains', 'Inalla': 'Island', 'Winota': 'Mountain'}
+          for name, deck in json.load(open('data/bundled_cedh_decks.json')).items():
+              basic = next(land for who, land in basics.items() if deck['commander'][0]['name'].startswith(who))
+              many = lambda cards: [basic if c['name'] in banned else c['name'] for c in cards for _ in range(c['count'])]
+              json.dump({'main_deck': many(deck['mainBoard']), 'commander': many(deck['commander'])}, open(name + '.json', 'w'))
+          P
+          for deck in BundledCedh_*.json; do
+            for round in 1 2; do
+              for side in before after; do
+                echo "=== $deck $side, round $round"
+                if [ $side = after ]; then against="--against before.jsonl"; else against=""; fi
+                RUST_MIN_STACK=67108864 ./$side/measure $side/cards.json $deck 40 2 --opponents 3 --save $side.jsonl $against 2>&1 | head -80
+              done
+            done
+          done
