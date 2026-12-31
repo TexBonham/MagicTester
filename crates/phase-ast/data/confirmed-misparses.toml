@@ -610,7 +610,6 @@ face = [
   { key = "gorma, the gullet", class = "wrong_object", clauses = ["Nontoken creatures you control enter with an additional +1/+1 counter on them for each creature that died under your control this turn."] },
   { key = "govern the guildless", class = "cost_wrong", clauses = ["Forecast — {1}{U}, Reveal this card from your hand:"] },
   { key = "graphic violence", class = "dropped_qualifier", clauses = ["All creatures with art by the artist of your choice get +2/+2 and gain trample until end of turn."] },
-  { key = "grave betrayal", class = "wrong_player", clauses = ["Whenever a creature you don't control dies, return it to the battlefield under your control with an additional +1/+1 counter on it at the beginning of the next end step.", "That creature is a black Zombie in addition to its other colors and types."] },
   { key = "grave peril", class = "wrong_object", clauses = ["If you do, destroy that creature."] },
   { key = "gravitic herald", class = "wrong_object", clauses = ["That card gains warp {0} until end of turn."] },
   { key = "great fang chroniclers", class = "missing_effect", clauses = ["Double team", "then this creature loses this ability."] },
