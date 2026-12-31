@@ -295,9 +295,10 @@ fn with_nothing_in_the_graveyard_the_question_still_comes() {
     }
 }
 
-/// A library in which nothing fits is shown all the same, and is shuffled.
+/// A search that finds nothing ends by itself, like that of the library alone. The library
+/// was searched, so it is shuffled.
 #[test]
-fn a_searched_library_without_a_find_waits_for_the_player() {
+fn a_searched_library_without_a_find_is_shuffled() {
     let mut table = Table::new(2);
     let finale = finale(&mut table, 1);
     table.library(P0, &LANDS);
@@ -305,17 +306,11 @@ fn a_searched_library_without_a_find_waits_for_the_player() {
     let order = library(&runner, P0);
 
     cast_finale(&mut runner, finale, 1);
-    search(&mut runner, &[Graveyard, Library]);
-    assert_eq!(offered(&runner), vec![]);
-    let seen = filter_state_for_viewer(runner.state(), P0);
-    assert!(order.iter().all(|id| seen.objects[id].name == "Forest"));
-    assert_eq!(
-        legal_actions(runner.state()),
-        vec![GameAction::SelectCards { cards: vec![] }]
-    );
-    take(&mut runner, &[]);
-    finish(&mut runner);
+    let result = search(&mut runner, &[Graveyard, Library]);
+    assert_eq!(count(&result.events, PlayerActionKind::ShuffledLibrary), 1);
     assert_ne!(library(&runner, P0), order);
+    finish(&mut runner);
+    assert_eq!(zone(&runner, finale), Zone::Graveyard);
 }
 
 #[test]
