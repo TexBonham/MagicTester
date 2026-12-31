@@ -11310,7 +11310,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -12202,7 +12202,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -14948,7 +14948,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
@@ -16793,11 +16793,17 @@ pub enum QuantityRef {
     /// by War Room's "pay life equal to the number of colors in your
     /// commanders' color identity" activation cost.
     ColorsInCommandersColorIdentity,
-    /// CR 903.8: Number of times the controller has cast their commander(s)
-    /// from the command zone this game. Used by commander storm effects such
-    /// as "copy it for each time you've cast your commander from the command
-    /// zone this game."
-    CommanderCastFromCommandZoneCount,
+    /// CR 903.8: Number of times a commander was cast from the command zone this
+    /// game.
+    CommanderCastFromCommandZoneCount {
+        /// `None`: all commanders of the controller together ("for each time
+        /// you've cast your commander from the command zone this game", the
+        /// commander storm effects). `Some`: that one object ("the number of
+        /// times it's been cast from the command zone this game", Opal Palace,
+        /// Study Hall), which differs as soon as a player has two commanders.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<ObjectScope>,
+    },
     /// CR 202.3 + CR 903.3d (zone-qualified) / CR 903.3e (possessive
     /// all-zone): mana value of a commander the owner owns. Ownership, not
     /// control, decides the population (control is irrelevant). `zones` is the
@@ -17043,7 +17049,7 @@ impl QuantityRef {
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -17213,7 +17219,7 @@ impl QuantityRef {
             | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DieResultCount { .. }
             | QuantityRef::CoinFlipCount { .. }
@@ -17336,7 +17342,7 @@ impl QuantityRef {
             | QuantityRef::TimesCostPaidThisResolution
             | QuantityRef::ManaSpentToCast { .. }
             | QuantityRef::ColorsInCommandersColorIdentity
-            | QuantityRef::CommanderCastFromCommandZoneCount
+            | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
@@ -18295,7 +18301,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ObjectNameWordCount { scope }
         | QuantityRef::NameStickerLetterCount { stickers: NameStickerSet::OnObject { scope }, letters: _ }
         | QuantityRef::ObjectTypelineComponentCount { scope }
-        | QuantityRef::ManaSymbolsInManaCost { scope, .. } => ObjectScopeRead::ObjectInformation(*scope),
+        | QuantityRef::ManaSymbolsInManaCost { scope, .. }
+        | QuantityRef::CommanderCastFromCommandZoneCount { of: Some(scope) } => ObjectScopeRead::ObjectInformation(*scope),
         QuantityRef::CountersOn { scope, .. } => ObjectScopeRead::CounterCount(*scope),
         // CR 123.1 + CR 123.6d / CR 123.6e: "that sticker" names a sticker, not an object
         // ("Stickers are not objects"); no such sticker reads 0.
@@ -18354,7 +18361,8 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::AdditionalCostPaymentCount | QuantityRef::AdditionalCostPaymentCountFor { .. }
         | QuantityRef::ConvokedCreatureCount | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::CrewHistoryCount { .. }
-        | QuantityRef::ColorsInCommandersColorIdentity | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::ColorsInCommandersColorIdentity
+        | QuantityRef::CommanderCastFromCommandZoneCount { of: None }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
@@ -33049,7 +33057,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }

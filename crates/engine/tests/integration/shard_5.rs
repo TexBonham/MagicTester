@@ -445,6 +445,7 @@ mod time_spiral_regression;
 mod time_spiral_untap_up_to_lands;
 mod timeline_regeneration_and_phasing;
 mod timely_ward_regression;
+mod times_it_was_cast_from_the_command_zone;
 mod timesifter_extra_turn_contest;
 mod tinybones_bauble_burglar;
 mod tinybones_joins_up_multi_target;

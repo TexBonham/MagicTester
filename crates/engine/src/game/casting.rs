@@ -85,7 +85,7 @@ use super::game_object::{GameObject, ObjectIncarnationRefExt, PreparedState, Pro
 use super::layers::remove_core_type;
 use super::mana_payment;
 use super::priority;
-use super::quantity::resolve_quantity;
+use super::quantity::{resolve_quantity, resolve_quantity_with_recipient};
 use super::restrictions;
 use super::speed::effective_speed;
 use super::splice;
@@ -34006,8 +34006,11 @@ fn resolve_mana_entry_counter_count(
     source_id: ObjectId,
     spell_id: ObjectId,
 ) -> u32 {
-    let resolved =
-        u32::try_from(resolve_quantity(state, count, caster, source_id)).unwrap_or_default();
+    // CR 903.8: "it" is the spell this mana is spent on, not every commander of the caster.
+    let resolved = u32::try_from(resolve_quantity_with_recipient(
+        state, count, caster, source_id, spell_id,
+    ))
+    .unwrap_or_default();
     let cast_origin = spell_cast_origin(state, spell_id).or_else(|| {
         state
             .objects
@@ -34017,7 +34020,7 @@ fn resolve_mana_entry_counter_count(
     if matches!(
         count,
         QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount
+            qty: QuantityRef::CommanderCastFromCommandZoneCount { .. }
         }
     ) && cast_origin == Some(Zone::Command)
     {
@@ -34191,6 +34194,20 @@ fn apply_mana_spell_grants(
             let timestamp = state.next_timestamp() as u32;
             let resolved =
                 super::ability_utils::build_resolved_from_def(ability, unit.source_id, caster);
+            // CR 603.2: the event is the cast this mana was spent on, so "that
+            // spell" and "it" in the ability name the spell.
+            let trigger_event = state
+                .objects
+                .get(&spell_id)
+                .map(|spell| GameEvent::SpellCast {
+                    card_id: spell.card_id,
+                    controller: caster,
+                    object_id: spell_id,
+                    cast_mana_value: None,
+                    cast_mana_spent: None,
+                    cast_incarnation: Some(spell.incarnation),
+                    linked_exile: Vec::new(),
+                });
             super::triggers::defer_pending_trigger(
                 state,
                 super::triggers::PendingTrigger {
@@ -34201,7 +34218,7 @@ fn apply_mana_spell_grants(
                     timestamp,
                     target_constraints: Vec::new(),
                     distribute: None,
-                    trigger_event: None,
+                    trigger_event,
                     modal: None,
                     mode_abilities: vec![],
                     description: ability.description.clone(),
@@ -45362,7 +45379,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,

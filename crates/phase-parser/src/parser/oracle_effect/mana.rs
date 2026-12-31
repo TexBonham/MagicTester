@@ -12,6 +12,7 @@ use nom::Parser;
 
 use crate::parser::oracle_nom::error::OracleResult;
 use crate::parser::oracle_nom::primitives as nom_primitives;
+use crate::parser::oracle_nom::quantity as nom_quantity;
 use crate::parser::oracle_nom::target::parse_type_phrase;
 use crate::types::ability::{
     AbilityKind, AbilityTag, Comparator, Duration, Effect, FilterProp, LinkedExileScope,
@@ -3114,13 +3115,18 @@ pub(crate) fn parse_conditional_enters_with_counters_grant(lower: &str) -> Optio
                     tag("a number of additional "),
                     nom_primitives::parse_counter_type_typed,
                     tag(" counters on it equal to "),
-                    tag("the number of times it's been cast from the command zone this game"),
+                    preceded(
+                        tag("the number of "),
+                        nom_quantity::parse_times_it_was_cast_from_command_zone,
+                    ),
                 ),
                 |(_, counter_type, _, _)| {
                     (
                         counter_type,
                         QuantityExpr::Ref {
-                            qty: QuantityRef::CommanderCastFromCommandZoneCount,
+                            qty: QuantityRef::CommanderCastFromCommandZoneCount {
+                                of: Some(ObjectScope::Recipient),
+                            },
                         },
                     )
                 },
@@ -5084,7 +5090,7 @@ mod tests {
                 filter: TargetFilter::Typed(TypedFilter { properties, .. }),
                 counter_type: CounterType::Plus1Plus1,
                 count: QuantityExpr::Ref {
-                    qty: QuantityRef::CommanderCastFromCommandZoneCount,
+                    qty: QuantityRef::CommanderCastFromCommandZoneCount { of: Some(crate::types::ability::ObjectScope::Recipient) },
                 },
             }] if properties == &[FilterProp::IsCommander]
         ));

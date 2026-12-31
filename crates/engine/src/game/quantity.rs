@@ -2806,7 +2806,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::EnteredThisTurn { .. }
         | QuantityRef::CommanderManaValue { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -3165,7 +3165,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -3509,7 +3509,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ManaSpentToCast { .. }
         // CR 903.4: color identity is fixed by the printed card.
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
@@ -3818,7 +3818,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::DieResultCount { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::CommanderCastFromCommandZoneCount => false,
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
     }
 }
 
@@ -7433,9 +7433,14 @@ fn resolve_ref_exact(
         QuantityRef::ColorsInCommandersColorIdentity => usize_to_i32_saturating(
             super::commander::commander_color_identity(state, controller).len(),
         ),
-        QuantityRef::CommanderCastFromCommandZoneCount => u32_to_i32_saturating(
+        QuantityRef::CommanderCastFromCommandZoneCount { of: None } => u32_to_i32_saturating(
             super::commander::commander_casts_from_command_zone(state, controller),
         ),
+        QuantityRef::CommanderCastFromCommandZoneCount { of: Some(scope) } => {
+            object_id_for_scope(state, *scope, ctx.clone(), targets).map_or(0, |commander| {
+                u32_to_i32_saturating(super::commander::casts_from_command_zone(state, commander))
+            })
+        }
         // CR 903.3d / CR 903.3e: mana value of a commander the owner owns,
         // read live (CR 903.3e "current characteristics", CR 202.3). The sync
         // reader takes the first candidate by `ObjectId`, else 0: inside a
@@ -17182,7 +17187,7 @@ mod tests {
         record_commander_cast(&mut state, opponent_commander);
 
         let expr = QuantityExpr::Ref {
-            qty: QuantityRef::CommanderCastFromCommandZoneCount,
+            qty: QuantityRef::CommanderCastFromCommandZoneCount { of: None },
         };
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(0), ObjectId(0)), 3);
         assert_eq!(resolve_quantity(&state, &expr, PlayerId(1), ObjectId(0)), 1);

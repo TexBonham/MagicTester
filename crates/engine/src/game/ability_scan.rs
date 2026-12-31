@@ -4595,7 +4595,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,
         },
         QuantityRef::ColorsInCommandersColorIdentity => Axes::NONE,
-        QuantityRef::CommanderCastFromCommandZoneCount => Axes::NONE,
+        QuantityRef::CommanderCastFromCommandZoneCount { .. } => Axes::NONE,
         QuantityRef::CommanderManaValue { owner, zones: _ } => {
             // CR 903.3d / CR 903.3e: the owner axis is the scanned
             // `ControllerRef`; `zones` widens the census extent, not its axis
