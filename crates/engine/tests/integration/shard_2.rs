@@ -425,6 +425,7 @@ mod command_the_dreadhorde_production;
 mod command_the_stage;
 mod commander_draft_deck_legality;
 mod commander_draft_filler;
+mod commander_mana_scry;
 mod commander_team_formats;
 mod commanders_plate_protection;
 mod companion_special_action;
