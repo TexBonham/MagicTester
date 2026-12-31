@@ -2150,6 +2150,9 @@ pub(crate) fn parse_event_context_quantity_with_context(
     if let Ok((_, qty)) = nom_quantity::parse_event_context_mana_produced_by_self(lower) {
         return Some(QuantityExpr::Ref { qty });
     }
+    if let Some(qty) = nom_quantity::bind_excess_damage(lower, &ctx.player_antecedents()) {
+        return Some(QuantityExpr::Ref { qty });
+    }
     // CR 120.1 + CR 603.2c + CR 608.2c: "opponents dealt damage this way" in
     // trigger-context effects counts the damaged opponents, not the numeric
     // damage amount. Must precede the passive-voice "dealt damage" numeric

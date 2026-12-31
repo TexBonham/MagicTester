@@ -11276,6 +11276,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power {
@@ -12169,6 +12170,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power {
@@ -14962,6 +14964,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::NameStickerLetterCount { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -15881,6 +15884,11 @@ pub enum QuantityRef {
     /// the scry that fired the current "whenever you scry" trigger — read
     /// from the trigger's OWN preserved `PlayerPerformedAction::Scry` event
     /// (`look_count`), so each of several triggers queued by a multi-scry
+    /// CR 120.10 + CR 608.2c: the damage of the triggering event itself, the whole amount or the
+    /// excess ("is dealt excess damage, ~ deals damage equal to the excess"). `EventContextAmount`
+    /// is the untyped "that much", which a nearer instruction of the resolution can shadow, and
+    /// `PreviousEffectAmount` reads damage dealt "this way".
+    TriggeringDamage { channel: DamageChannel },
     /// resolution exposes its own scry's count. This is the *effective*
     /// count after the engine clamps the requested amount to library size
     /// (scrying N with fewer than N cards left looks at fewer than N cards),
@@ -17011,6 +17019,7 @@ impl QuantityRef {
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
             | QuantityRef::ObjectCountDistinct { .. }
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::ObjectCountBySharedQuality { .. }
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::CountersOn { .. }
@@ -17201,6 +17210,7 @@ impl QuantityRef {
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::EventContextPlayerCount { .. }
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::PlayerCounter { .. }
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
@@ -17304,6 +17314,7 @@ impl QuantityRef {
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
             | QuantityRef::ObjectCountDistinct { .. }
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::ObjectCountBySharedQuality { .. }
             | QuantityRef::PlayerCount { .. }
             | QuantityRef::CountersOn { .. }
@@ -18385,6 +18396,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::InstructionResultAmount { .. }
         | QuantityRef::PreviousEffectCount | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
@@ -33172,6 +33184,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::TargetControllerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TargetZoneCardCount { .. }

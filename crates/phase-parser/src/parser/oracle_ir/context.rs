@@ -138,6 +138,10 @@ impl RelativeOpponent {
 pub(crate) struct PlayerAntecedents {
     /// CR 119.9 + CR 608.2c: the player whose gain the enclosing condition names.
     pub life_gain_player: Option<PlayerScope>,
+    /// CR 120.10 + CR 608.2c: the excess damage that the enclosing condition names ("is dealt
+    /// excess damage", "if that creature was dealt excess damage this turn"): what "the excess"
+    /// and "that excess damage" mean in the body.
+    pub excess_damage: Option<Box<QuantityRef>>,
     /// CR 608.2c + CR 115.1a: the player the effect chain itself declared, the
     /// nearer antecedent of "that player" than `third_person`.
     pub declared_that_player: Option<ControllerRef>,
@@ -166,6 +170,7 @@ impl PlayerAntecedents {
     pub(crate) fn for_each_iteration(ctx: &ParseContext) -> Self {
         PlayerAntecedents {
             life_gain_player: ctx.life_gain_player.clone(),
+            excess_damage: ctx.excess_damage.clone(),
             third_person: ctx
                 .relative_player_scope
                 .clone()
@@ -922,6 +927,10 @@ pub struct ParseContext {
     /// ability's body (CR 603.7), a reflexive body (CR 603.12), a trigger-owned
     /// results table (CR 706.3b) and an "instead" sub-body parsed out of a
     /// triggered ability: those bodies parse with a fresh context but have no
+    /// CR 120.10 + CR 608.2c: the excess damage that the enclosing condition names ("is dealt
+    /// excess damage", "if that creature was dealt excess damage this turn"): what "the excess"
+    /// and "that excess damage" mean in the body.
+    pub excess_damage: Option<Box<QuantityRef>>,
     /// announced parent target, so their anaphor names the object the trigger
     /// condition referred to. Distinct from `in_trigger`, which gates many other
     /// parser branches. Consumers read this through
@@ -1826,6 +1835,7 @@ impl ParseContext {
                 .filter(|_| self.prior_player_declaration),
             third_person: self.relative_player_scope.clone(),
             relative_opponent: self.relative_opponent_scope,
+            excess_damage: self.excess_damage.clone(),
             // CR 508.1 + CR 608.2c: "its controller" is the controller of the
             // anaphoric object ("it"). In a trigger subject context the anaphor
             // is the triggering source, whose controller is the triggering
@@ -1894,6 +1904,7 @@ impl ParseContext {
             declared_player_scope: self.declared_player_scope.clone(),
             prior_player_declaration: self.prior_player_declaration,
             trigger_condition_scope: self.trigger_condition_scope,
+            excess_damage: self.excess_damage.clone(),
             departure_subject_noun: self.departure_subject_noun(),
             demonstrative_object_ref: self.event_mana_value_pin().map(|pin| Box::new(pin.clone())),
             chosen_number_antecedent: self.chosen_number_antecedent.clone(),
@@ -1938,6 +1949,7 @@ impl ParseContext {
             // context is independent for the same reason it is throwaway.
             trigger_zone_change: TriggerZoneChangeProvenance::none(),
             ..self.clone()
+            excess_damage: None,
         }
     }
 
@@ -1962,6 +1974,7 @@ impl ParseContext {
             trigger_condition_objects: TriggerConditionObjects::Unestablished,
             relative_opponent_scope: None,
             plural_opponent_antecedent: None,
+            excess_damage: None,
             chain_plural_damage_source: None,
             departure_subject_noun: None,
             demonstrative_object_ref: self
@@ -2001,6 +2014,7 @@ impl ParseContext {
         self.departure_subject_noun = None;
         if matches!(
             self.demonstrative_object_ref.as_deref(),
+        self.excess_damage = None;
             Some(DemonstrativeObjectPin::EventManaValue(_))
         ) {
             self.demonstrative_object_ref = None;

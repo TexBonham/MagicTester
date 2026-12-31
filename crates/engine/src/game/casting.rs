@@ -45449,6 +45449,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         // relative to a target of this activation.
         QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount

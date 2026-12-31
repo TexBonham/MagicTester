@@ -2392,6 +2392,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::GraveyardSize { .. }
@@ -7530,7 +7531,9 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         // global scalar. Event-live like the EventContextSourceModesChosen /
         // TimesCostPaidThisResolution twins, and like them NOT a frozen D5
         // carrier (the legacy-12 set is closed), so no `legacy_batch_prompt`.
-        QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount => {
+        QuantityRef::TriggeringScryLookCount
+        | QuantityRef::TriggeringScryBottomCount
+        | QuantityRef::TriggeringDamage { .. } => {
             reads_event_live()
         }
         QuantityRef::GraveyardSize { .. } => reads_zone_membership(),

@@ -458,6 +458,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount

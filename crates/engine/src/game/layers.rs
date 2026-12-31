@@ -5515,6 +5515,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -6057,6 +6058,7 @@ fn quantity_ref_reads_player_state(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -14248,9 +14250,9 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
-        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
         | StaticMode::CantActivateDuring { .. }
@@ -39450,9 +39452,9 @@ mod tests {
         state.objects.get_mut(&b).unwrap().static_definitions =
             vec![StaticDefinition::new(StaticMode::CantBeTargeted {
                 who: crate::types::statics::ProhibitionScope::AllPlayers,
+                by: Default::default(),
             })]
             .into();
-                by: Default::default(),
         // Phased-out permanent carrying a Shroud static — CR 702.26b excludes it from
         // game_functioning_statics, so its kind must NOT appear in presence.
         let phased = make_creature(&mut state, "Phased Shroud Source", 1, 1, PlayerId(0));

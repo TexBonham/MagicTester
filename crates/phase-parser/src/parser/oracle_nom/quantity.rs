@@ -5802,7 +5802,28 @@ pub(crate) fn bind_where_x_player_quantity(
             None => Err(InvalidWhereXPlayerPopulation),
         });
     }
+    if let Some(excess) = bind_excess_damage(input, antecedents) {
+        return Some(Ok(excess));
+    }
     bind_where_x_player_population(input, antecedents)
+}
+
+/// CR 120.10 + CR 608.2c: "the excess" / "that excess damage" of a body whose condition names the
+/// excess damage. Without such a condition the phrase isn't read here; damage dealt "this way"
+/// has readers of its own.
+pub(crate) fn bind_excess_damage(
+    input: &str,
+    antecedents: &PlayerAntecedents,
+) -> Option<QuantityRef> {
+    let excess = antecedents.excess_damage.as_deref()?;
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("the "), tag("that "))),
+        tag("excess"),
+        opt(tag(" damage")),
+    ))
+    .parse(input.trim().trim_end_matches('.'))
+    .ok()?;
+    Some(excess.clone())
 }
 
 /// Legacy quantity callers also accept forms with the duration already stripped.

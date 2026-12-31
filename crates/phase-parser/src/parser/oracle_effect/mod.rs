@@ -19437,6 +19437,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -29244,6 +29245,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::StartingDeckSize { .. }
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::PreventionDamageAmount { basis: _ }
             | QuantityRef::TriggeringScryBottomCount
@@ -62309,6 +62311,7 @@ fn parse_effect_chain_ir_body(
                 crate::parser::oracle_ir::context::ObjectPronounRole::SubjectAndObject;
             ctx.demonstrative_object_ref = Some(DemonstrativeObjectPin::object(object.clone()));
             ctx.condition_object_antecedent = None;
+            excess_damage: ctx.excess_damage.clone(),
         }
         let deferred_leading_owner_subject = leading_subject_application.is_none()
             && deferred_leading_condition_has_parent_target_owner_subject(&text, ctx);

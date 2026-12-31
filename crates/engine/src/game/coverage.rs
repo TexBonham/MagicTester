@@ -1841,6 +1841,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::StartingDeckSize { .. } => "starting deck size".into(),
         QuantityRef::TriggeringDiscoverValue => "the triggering discover's value".into(),
         QuantityRef::TriggeringScryLookCount => {
+        QuantityRef::TriggeringDamage {
+            channel: crate::types::ability::DamageChannel::Total,
+        } => "the triggering damage".into(),
+        QuantityRef::TriggeringDamage {
+            channel: crate::types::ability::DamageChannel::Excess,
+        } => "the excess of the triggering damage".into(),
             "the number of cards looked at while scrying this way".into()
         }
         QuantityRef::TriggeringScryBottomCount => {
@@ -13022,6 +13028,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::ObjectCount { .. }
@@ -13356,6 +13363,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::StartingDeckSize { .. } => ("StartingDeckSize", Handled),
         QuantityRef::TriggeringDiscoverValue => ("TriggeringDiscoverValue", Handled),
         QuantityRef::TriggeringScryLookCount => ("TriggeringScryLookCount", Handled),
+        QuantityRef::TriggeringDamage { .. } => ("TriggeringDamage", Handled),
         QuantityRef::TriggeringScryBottomCount => ("TriggeringScryBottomCount", Handled),
         QuantityRef::Speed { .. } => ("Speed", Handled),
         QuantityRef::ObjectCount { .. } => ("ObjectCount", Handled),

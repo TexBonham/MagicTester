@@ -16,6 +16,7 @@
 mod copied_card_data_replay;
 mod empty_declaration_settlement;
 mod enchanted_or_equipped_permanent_is_no_target;
+mod excess_of_the_triggering_damage;
 mod fizzle_resolution_outcome;
 pub mod support;
 

@@ -2617,6 +2617,8 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         life_gain_player: (partial_def.mode == TriggerMode::LifeGained
             && partial_def.valid_target == Some(TargetFilter::Controller))
         .then_some(PlayerScope::Controller),
+        excess_damage: excess_damage_of_condition(&partial_def, if_condition.as_ref())
+            .map(Box::new),
         departure_subject_noun: if !partial_def.batched
             && matches!(partial_def.valid_card, Some(TargetFilter::Typed(_)))
             && (condition == TriggerMode::LeavesBattlefield
@@ -16772,7 +16774,8 @@ fn parse_passive_dealt_damage(input: &str) -> OracleResult<'_, ()> {
     let (input, _) = tag("dealt ").parse(input)?;
     // Axis 2 — CR 120.2a/120.2b damage class, plus the CR 120.10 excess
     // qualifier. Absent on the bare form, which is the corpus majority.
-    let (input, _) = opt(alt((tag("combat "), tag("noncombat "), tag("excess ")))).parse(input)?;
+    let (input, _) = opt(tag("excess ")).parse(input)?;
+    let (input, _) = opt(alt((tag("combat "), tag("noncombat ")))).parse(input)?;
     let (input, _) = tag("damage").parse(input)?;
     Ok((input, ()))
 }
@@ -16899,6 +16902,38 @@ fn trigger_damage_recipient_ref_for_condition(
     // recipient (`EventTarget`), while subject-position "it" falls through to
     // `ctx.subject` (the dealer). The parser control for that case uses the
     // synthetic wording "Whenever ~ deals combat damage to a planeswalker, it
+/// CR 120.10 + CR 608.2c: the excess damage that a trigger's condition names: that of the event
+/// ("whenever a creature is dealt excess damage"), or the one that the intervening "if" measured
+/// ("if that creature was dealt excess damage this turn").
+fn excess_damage_of_condition(
+    trigger: &TriggerDefinition,
+    intervening_if: Option<&TriggerCondition>,
+) -> Option<QuantityRef> {
+    if matches!(
+        trigger.mode,
+        TriggerMode::ExcessDamage | TriggerMode::ExcessDamageAll
+    ) {
+        return Some(QuantityRef::TriggeringDamage {
+            channel: DamageChannel::Excess,
+        });
+    }
+    match intervening_if? {
+        TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        qty @ QuantityRef::DamageDealtThisTurn {
+                            channel: DamageChannel::Excess,
+                            ..
+                        },
+                },
+            comparator,
+            rhs,
+        } if is_positive_fixed_threshold(*comparator, rhs, true) => Some(qty.clone()),
+        _ => None,
+    }
+}
+
     // deals that much damage..."; printed Questing Beast deals combat damage
     // "to an opponent" instead.
     if scan_at_word_boundaries(after_keyword, parse_active_deals_damage_to_object).is_some() {

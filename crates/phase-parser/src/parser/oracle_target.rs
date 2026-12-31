@@ -1674,6 +1674,7 @@ fn parse_target_with_referent<'a>(
     }
 
     if let Some((filter, rest)) = parse_any_target(text, &lower) {
+        let (filter, rest) = exclude_event_object_from_any_target(filter, rest, ctx);
         return (filter, rest, syntax);
     }
 
@@ -13466,6 +13467,44 @@ pub(crate) fn parse_relative_subtype_list(input: &str) -> Option<(Vec<String>, u
 /// The list grammar of a relative clause, shared by every leg kind: a single
 /// leg, a two-leg "X or Y", or an Oxford-comma list "X, Y, ..., or Z". Returns
 /// the legs and the bytes consumed.
+/// CR 115.4 + CR 608.2k: "any target other than that permanent" (Toralf), where the
+/// trigger's condition names the permanent. Any other tail is left to the caller.
+fn exclude_event_object_from_any_target<'a>(
+    filter: TargetFilter,
+    rest: &'a str,
+    ctx: &ParseContext,
+) -> (TargetFilter, &'a str) {
+    let Some(DemonstrativeObjectPin::Object(event_object)) =
+        ctx.demonstrative_object_ref.as_deref()
+    else {
+        return (filter, rest);
+    };
+    let lower = rest.to_lowercase();
+    let excluded = nom_on_lower(rest, &lower, |input| {
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>(" other than that "),
+                alt((tag("permanent"), tag("creature"), tag("planeswalker"))),
+            ),
+        )
+        .parse(input)
+    });
+    match excluded {
+        Some(((), after)) if filter == TargetFilter::Any => {
+            let permanent =
+                TypedFilter::any_target_permanent().properties(vec![FilterProp::DistinctFrom {
+                    reference: Box::new(event_object.clone()),
+                }]);
+            let filter = TargetFilter::Or {
+                filters: vec![TargetFilter::Player, TargetFilter::Typed(permanent)],
+            };
+            (filter, after)
+        }
+        _ => (filter, rest),
+    }
+}
+
 ///
 /// Adapter over the shared [`nom_primitives::parse_or_closed_list`] grammar: a
 /// list is closed only by an "or" / "and/or" leg, so a comma run that never closes ("a

@@ -6240,6 +6240,7 @@ fn in_class(qty: &crate::types::ability::QuantityRef) -> bool {
         Q::StartingLifeTotal { .. }
         | Q::StartingDeckSize { .. }
         | Q::TriggeringDiscoverValue
+        | Q::TriggeringDamage { .. }
         | Q::TriggeringScryLookCount
         | Q::TriggeringScryBottomCount
         | Q::Variable { .. }

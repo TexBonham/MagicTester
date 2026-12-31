@@ -2736,6 +2736,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectCountDistinct { .. }
         | QuantityRef::ObjectCountBySharedQuality { .. }
         | QuantityRef::PlayerCount { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::CountersOnObjects { .. }
@@ -3112,6 +3113,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -3460,6 +3462,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::Variable { .. }
         // Digital-only Alchemy counter-like value; no layer writes it.
         | QuantityRef::Intensity { .. }
@@ -3765,6 +3768,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::CountersOn { .. }
         | QuantityRef::PlayerCounter { .. }
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::Power { .. }
@@ -6238,6 +6242,23 @@ fn resolve_ref_exact(
             .cloned()
             .or_else(detection_trigger_event)
             .and_then(|event| match event {
+        // CR 120.10 + CR 608.2c: the damage event that triggered the ability, read as a whole or
+        // beyond what was lethal.
+        QuantityRef::TriggeringDamage { channel } => state
+            .current_trigger_event
+            .as_ref()
+            .cloned()
+            .or_else(detection_trigger_event)
+            .and_then(|event| match event {
+                crate::types::events::GameEvent::DamageDealt { amount, excess, .. } => {
+                    Some(match channel {
+                        DamageChannel::Total => amount,
+                        DamageChannel::Excess => excess,
+                    })
+                }
+                _ => None,
+            })
+            .map_or(0, u32_to_i32_saturating),
                 crate::types::events::GameEvent::PlayerPerformedAction {
                     action: crate::types::events::PlayerActionKind::Scry,
                     look_count,

@@ -2565,6 +2565,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -5666,7 +5667,6 @@ fn convert_candidate_host_references(
             convert_attachment_host_references(execute, *printed);
         }
     }
-}
     for def in result.abilities.iter_mut().chain(
         result
             .triggers
@@ -5675,6 +5675,7 @@ fn convert_candidate_host_references(
     ) {
         convert_mode_attachment_host_references(def);
     }
+}
 
 // --- CR 102.1 + CR 608.2c: active-player coerce → delayed punisher --
 
