@@ -34041,6 +34041,11 @@ fn rebind_object_scope_amount(
     }
 }
 
+/// [`rebind_object_scope_amount`] of every per-object read, for the trigger parser.
+pub(crate) fn rebind_object_scope(expr: &mut QuantityExpr, from: ObjectScope, to: ObjectScope) {
+    rebind_object_scope_amount(expr, from, to, SourceRefRebind::AllObjectRefs);
+}
+
 /// CR 120.2b + CR 608.2c: Recognize an anaphoric object subject on a damage
 /// clause ("it deals ...", "that creature deals ..."), distinct from a
 /// self-named source ("~ deals ...", "this creature deals ...").
