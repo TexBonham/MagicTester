@@ -30688,6 +30688,69 @@ pub(super) fn choose_one_to_sacrifice(
     Ok(())
 }
 
+/// CR 101.4 + CR 608.2c: "Each player sacrifices a creature or planeswalker of their choice. Each
+/// player who can't discards a card." (Plaguecrafter): the sacrifice alone, which can then be
+/// collected for all players, and the rider of the seats that can't, without the gate that
+/// says so. `None` for any other shape.
+fn split_rider_for_seats_that_cannot(
+    template: &ResolvedAbility,
+) -> Option<(ResolvedAbility, ResolvedAbility)> {
+    let rider = template.sub_ability.as_deref()?;
+    let condition = without_cannot_gate(rider.condition.as_ref()?)?;
+    if rider.sub_ability.is_some() || rider.else_ability.is_some() {
+        return None;
+    }
+    let mut sacrifice = template.clone();
+    sacrifice.sub_ability = None;
+    let mut rider = rider.clone();
+    rider.condition = condition;
+    should_collect_player_scope_sacrifice_choices(&sacrifice).then_some((sacrifice, rider))
+}
+
+/// `condition` without its "who can't" conjunct ("not the current seat's success"); `None` when it
+/// has none.
+fn without_cannot_gate(condition: &AbilityCondition) -> Option<Option<AbilityCondition>> {
+    let is_cannot_gate = |condition: &AbilityCondition| {
+        matches!(condition, AbilityCondition::Not { condition }
+            if **condition == AbilityCondition::current_scope_succeeded())
+    };
+    match condition {
+        AbilityCondition::And { conditions } if conditions.iter().any(is_cannot_gate) => {
+            let conditions: Vec<_> = conditions
+                .iter()
+                .filter(|condition| !is_cannot_gate(condition))
+                .cloned()
+                .collect();
+            Some((!conditions.is_empty()).then_some(AbilityCondition::And { conditions }))
+        }
+        condition => is_cannot_gate(condition).then_some(None),
+    }
+}
+
+/// CR 101.4 + CR 608.2c: `rider` for each of `seats` with nothing to sacrifice, in turn order.
+fn rider_for_seats_that_cannot(
+    state: &GameState,
+    sacrifice: &ResolvedAbility,
+    rider: &ResolvedAbility,
+    controller: PlayerId,
+    seats: &[PlayerId],
+) -> Option<Box<ResolvedAbility>> {
+    let cannot = seats.iter().copied().filter(|seat| {
+        matches!(
+            player_scope_sacrifice_step(state, sacrifice, controller, *seat, &HashSet::new()),
+            PlayerScopeSacrificeStep::Noop
+        )
+    });
+    cannot.rev().fold(None, |next, seat| {
+        let mut bound = bind_scoped_seat(rider, controller, seat);
+        bound.sub_link = SubAbilityLink::SequentialSibling;
+        if let Some(next) = next {
+            super::ability_utils::append_to_sub_chain(&mut bound, *next);
+        }
+        Some(Box::new(bound))
+    })
+}
+
 /// CR 608.2c: publish the members of a completed player-scope sacrifice
 /// clause for a downstream tracked-set consumer (Danse Macabre's die modifier
 /// reads the sacrificed members here — later instructions read what earlier
@@ -35299,6 +35362,20 @@ fn resolve_chain_body(
             || after_scope_needs_zone_change_ledger
             || seat_count_destination.is_some();
 
+        // CR 101.4 + CR 608.2c: "Each player who can't …" is about seats that have nothing to
+        // sacrifice, known before anything moves. It follows the simultaneous sacrifice.
+        if after_scope.is_none() {
+            if let Some((sacrifice, rider)) = split_rider_for_seats_that_cannot(&scoped_template) {
+                after_scope = rider_for_seats_that_cannot(
+                    state,
+                    &sacrifice,
+                    &rider,
+                    controller,
+                    &matching_players,
+                );
+                scoped_template = sacrifice;
+            }
+        }
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
                 state,
