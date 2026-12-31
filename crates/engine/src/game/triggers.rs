@@ -16741,6 +16741,25 @@ pub(crate) fn seed_event_context_parent_targets(
             };
             (Some(attacker), pin)
         }
+        // CR 509.3 + CR 608.2c: "Whenever equipped creature blocks a creature, that creature
+        // doesn't untap ..." (Shield of the Righteous) means the other creature of the block,
+        // never the one the source is attached to.
+        event
+            if grant_names_parent_target(&ability.effect)
+                && crate::game::targeting::blocked_attacker_from_event(
+                    event,
+                    ability.source_id,
+                )
+                .is_some() =>
+        {
+            let other =
+                crate::game::targeting::blocked_attacker_from_event(event, ability.source_id);
+            let pin = other
+                .filter(|_| timing == EventContextSeedTiming::StackPush)
+                .and_then(|id| state.objects.get(&id))
+                .map(ObjectIncarnationRef::from_object);
+            (other, pin)
+        }
         _ => {
             // CR 301.5a + CR 303.4b + CR 608.2k: Aura/Equipment triggers referencing ParentTarget/AttachedTo
             // (e.g. Slow Motion's upkeep sacrifice trigger) bind to the source's attached host permanent
@@ -16809,6 +16828,17 @@ pub(crate) fn pump_uses_parent_target(effect: &Effect) -> bool {
             target,
             TargetFilter::ParentTarget | TargetFilter::AttachedTo
         )
+    )
+}
+
+/// A grant that the text gives to "that creature", as opposed to "it".
+fn grant_names_parent_target(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::GenericEffect {
+            target: Some(TargetFilter::ParentTarget),
+            ..
+        }
     )
 }
 

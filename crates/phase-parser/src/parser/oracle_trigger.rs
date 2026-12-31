@@ -4274,6 +4274,19 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
 
+    // CR 509.3 + CR 608.2c: "Whenever ~ blocks a creature, that creature ..." is about the other
+    // creature. The event's source is the blocker (or the attacker, where the trigger looks at
+    // "becomes blocked by a creature").
+    if matches!(
+        def.mode,
+        TriggerMode::Blocks | TriggerMode::BlocksOrBecomesBlocked
+    ) && def.valid_target.is_some()
+    {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            rebind_grants_to_other_creature_of_block(execute);
+        }
+    }
+
     // CR 120.1 + CR 109.4 + CR 608.2c: A damage trigger with an OBJECT
     // recipient makes "that creature's controller" / "its controller"
     // the controller of the damage RECIPIENT. Both `ParentTargetController` and
@@ -5251,6 +5264,29 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
         }
         if introduces_chosen_object_target(link.effect.as_ref()) {
             break;
+        }
+        node = link.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c: points the grants of a block trigger that name "that creature" at the parent anaphor,
+/// which the engine reads as the other creature of the block (`blocked_attacker_from_event`), as
+/// every other instruction there does ("tap that creature", "destroy that creature").
+fn rebind_grants_to_other_creature_of_block(ability: &mut AbilityDefinition) {
+    let mut node = Some(ability);
+    while let Some(link) = node {
+        if let Effect::GenericEffect {
+            target: Some(target @ TargetFilter::TriggeringSource),
+            static_abilities,
+            ..
+        } = link.effect.as_mut()
+        {
+            if static_abilities
+                .iter()
+                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget))
+            {
+                *target = TargetFilter::ParentTarget;
+            }
         }
         node = link.sub_ability.as_deref_mut();
     }

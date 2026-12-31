@@ -1358,14 +1358,21 @@ fn bind_transient_effect(
         // TriggeringSource is handled via early short-circuit to avoid target propagation bugs.
         // CR 731.3c: the parent's chain set as its finder reads it: the members,
         // then the components this reader finds (D2, D7).
+        // CR 509.3 + CR 608.2k: without one, "that creature" behind "tap that creature" in a block
+        // trigger (Vertigo Spawn) is the other creature of the block.
         Some(TargetFilter::ParentTarget) if ability.targets.is_empty() => {
-            let tracked = state
-                .chain_tracked_set_id
-                .map(|id| {
+            let named = match state.chain_tracked_set_id {
+                Some(id) => {
                     crate::game::merge::tracked_set_found_objects(state, id, Some(ability), None)
-                })
-                .unwrap_or_default();
-            for obj_id in tracked {
+                }
+                None if target_filter == Some(&TargetFilter::ParentTarget) => {
+                    crate::game::targeting::block_event_referent(state, ability)
+                        .into_iter()
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+            for obj_id in named {
                 install_transient(
                     state,
                     end_permission,

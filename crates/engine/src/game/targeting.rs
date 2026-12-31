@@ -4174,6 +4174,19 @@ pub(crate) fn inferred_source_referent_is_unbound(
     })
 }
 
+/// CR 400.7 + CR 608.2k: "that creature" of a block trigger ([`blocked_attacker_from_event`]) for
+/// an instruction that affects it. `None` outside a block trigger and when the creature is gone.
+pub(crate) fn block_event_referent(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<ObjectId> {
+    blocked_attacker_from_event(state.current_trigger_event.as_ref()?, ability.source_id)?;
+    match resolve_event_referent(state, ability, &TargetFilter::ParentTarget) {
+        EventReferentBinding::Found(id) => Some(id),
+        EventReferentBinding::Unfindable | EventReferentBinding::NotNamed => None,
+    }
+}
+
 pub(crate) fn blocked_attacker_from_event(
     event: &crate::types::events::GameEvent,
     source_id: ObjectId,
