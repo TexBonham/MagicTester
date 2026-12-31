@@ -304,7 +304,7 @@ impl Director {
                     self.refused.clear();
                 }
                 Err(error) => {
-                    recorder.note(&format!("refused: {error}"));
+                    recorder.note(state, &format!("refused: {error}"));
                     if action == GameAction::PassPriority {
                         return format!("stuck: priority can't be passed: {error}");
                     }
@@ -349,7 +349,7 @@ impl Director {
         let is_put = !matches!(self.way, Way::Cast(_) | Way::FromGraveyard);
         if is_put && self.arrived.is_none() {
             let result = move_to_battlefield(state, card, Entry::Full)?;
-            recorder.note("put onto the battlefield by the check");
+            recorder.note(state, "put onto the battlefield by the check");
             recorder.result(state, &result);
             self.arrived = Some("put onto the battlefield".to_string());
             return Ok(true);
@@ -379,7 +379,7 @@ impl Director {
                     delta: 10,
                 },
             )?;
-            recorder.note("10 loyalty counters added by the check");
+            recorder.note(state, "10 loyalty counters added by the check");
             recorder.result(state, &result);
             return Ok(true);
         }
@@ -415,10 +415,13 @@ impl Director {
             )?,
             Way::Cast(_) | Way::FromGraveyard | Way::Placed => return Ok(()),
         };
-        recorder.note(match self.way {
-            Way::Prepared => "prepared by the check",
-            _ => "turned over by the check",
-        });
+        recorder.note(
+            state,
+            match self.way {
+                Way::Prepared => "prepared by the check",
+                _ => "turned over by the check",
+            },
+        );
         recorder.result(state, &result);
         Ok(())
     }
@@ -479,7 +482,7 @@ impl Director {
             if self.arrived.is_none() {
                 self.arrived = Some(format!("{label} from {zone:?}"));
             }
-            recorder.note(&format!("{label} from {zone:?}"));
+            recorder.note(state, &format!("{label} from {zone:?}"));
             if matches!(action, GameAction::ActivateAbility { .. }) {
                 recorder.use_of(label.clone());
             }
@@ -502,9 +505,13 @@ impl Director {
             .filter(|action| self.is_worth_using(state, action))
             .collect();
         // Each table begins with another one.
-        let first = self.kind as usize;
+        let first = match self.kind {
+            TableKind::Willing => 0,
+            TableKind::Hostile => 1 % worth.len().max(1),
+            TableKind::Rich => worth.len().saturating_sub(1),
+        };
         let (_, next) = worth.iter().enumerate().min_by_key(|(index, action)| {
-            let turn = (index + worth.len() - first % worth.len()) % worth.len();
+            let turn = (index + worth.len() - first) % worth.len();
             (self.times_used(state, action), turn)
         })?;
         let next = (*next).clone();
@@ -514,14 +521,14 @@ impl Director {
         let id = next.source_object()?;
         let label = label(state, &next);
         if self.is_copy(id) {
-            recorder.note(&label);
+            recorder.note(state, &label);
             // Mana is counted when it comes.
             if !is_for_mana(state, &next) {
                 recorder.use_of(label.clone());
             }
         } else {
             let name = state.objects.get(&id).map_or("", |object| &object.name);
-            recorder.note(&format!("{name}: {label}"));
+            recorder.note(state, &format!("{name}: {label}"));
         }
         self.uses.push((state.turn_number, (id, label)));
         Some(next)
@@ -543,13 +550,22 @@ impl Director {
             GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
         );
         let is_in_turn = match self.kind {
-            // The next copy waits until the last one is gone.
-            TableKind::Willing | TableKind::Hostile => !self.copies[..number].iter().any(|id| {
-                matches!(
-                    Self::zone_of(state, *id),
-                    Some(Zone::Hand | Zone::Stack | Zone::Battlefield)
-                )
-            }),
+            // The next copy waits until the last one is gone, and in my own turn until the
+            // next one.
+            TableKind::Willing | TableKind::Hostile => {
+                let had_its_turn = |id: &ObjectId| {
+                    let is_new = self
+                        .uses
+                        .iter()
+                        .any(|(turn, (used, _))| *turn == state.turn_number && used == id);
+                    let is_waiting = matches!(
+                        Self::zone_of(state, *id),
+                        Some(Zone::Hand | Zone::Stack | Zone::Battlefield)
+                    );
+                    !is_waiting && !(is_new && state.active_player == ME)
+                };
+                self.copies[..number].iter().all(had_its_turn)
+            }
             // Another copy in the hand is there for what else the hand allows.
             TableKind::Rich => {
                 self.own_turn(state) as usize > number
@@ -594,7 +610,10 @@ impl Director {
         let Some(id) = action.source_object() else {
             return false;
         };
-        let is_ability = matches!(action, GameAction::ActivateAbility { .. });
+        let is_ability = matches!(
+            action,
+            GameAction::ActivateAbility { .. } | GameAction::TurnFaceUp { .. }
+        );
         Self::zone_of(state, id) == Some(Zone::Battlefield)
             && (self.is_copy(id) || is_ability && !self.busy.contains(&id))
     }
@@ -609,7 +628,8 @@ impl Director {
         }
         // Outside of my main phase only what can't be done there, like countering a spell.
         if !is_my_main_phase(state) {
-            return !self.offered_in_main_phase.contains(&label(state, action));
+            let is_too_early = state.phase == Phase::Upkeep && !self.is_my_last_turn(state);
+            return !is_too_early && !self.offered_in_main_phase.contains(&label(state, action));
         }
         if !self.is_copy(id) {
             let borrowed = self
@@ -678,7 +698,7 @@ impl Director {
                 !self.busy.contains(id)
                     && state.objects.get(id).is_some_and(|permanent| {
                         permanent.controller == ME
-                            && (self.is_copy(*id) && has_special_actions(permanent)
+                            && (has_special_actions(permanent)
                                 || activated_ability_definitions(state, *id)
                                     .iter()
                                     .any(|(_, ability)| !is_mana_ability(ability)))
@@ -1196,9 +1216,7 @@ impl Director {
             }
             // The card alone; without it one other, once the card has been there for a turn.
             _ if has_the_card => number,
-            _ if self.own_turn(state) > 1 && self.kind == TableKind::Willing => {
-                100 + (number - 1).abs()
-            }
+            _ if self.own_turn(state) > 1 => 100 + (number - 1).abs(),
             _ => 100 + number,
         };
         forces * 10 + aim

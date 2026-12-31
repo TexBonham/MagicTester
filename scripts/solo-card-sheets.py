@@ -20,10 +20,15 @@ COMMON = 0.25
 ENOUGH_CARDS = 40
 SAMPLE = 3000
 
+# In characters. A card has about SHEET_LIMIT, of which the tables share what its text and
+# its reading leave over.
+SHEET_LIMIT = 4800
 RAW_LIMIT = 1300
-READ_LIMIT = 1200
-TABLE_LIMIT = 1150
-BOARD_LIMIT = 330
+READ_LIMIT = 1000
+LEAST_FOR_A_TABLE = 750
+BOARD_LIMIT = 260
+STEP_LIMIT = 420
+ABILITY_LIMIT = 60
 
 STEPS = {
     "PreCombatMain": "main 1", "PostCombatMain": "main 2", "BeginCombat": "combat",
@@ -32,14 +37,22 @@ STEPS = {
     "Untap": "untap", "Cleanup": "cleanup",
 }
 SYMBOLS = {"White": "W", "Blue": "U", "Black": "B", "Red": "R", "Green": "G", "Colorless": "C"}
+NAME = re.compile(r"\*[^*/]+\*")
 LINE = re.compile(r"^T(\d+) (\w+): (.*)$")
 # Said twice by the engine, or by the line before.
 ECHOES = re.compile(
     r" (?:is targeted by .*|commits a crime|moves from Hand to Stack"
     r"|enters Battlefield)$|^No blockers declared$|^Damage cleared from "
 )
+# What the card does at a table when nothing about it is special.
+USUAL = {
+    "attacks": re.compile(r"\*[^*]+\* attacks "),
+    "blocks": re.compile(r"\*[^*]+\* blocks "),
+    "is blocked": re.compile(r" blocks \*[^*]+\*$"),
+    "destroyed": re.compile(r"\*[^*]+\* is destroyed"),
+}
 # Who attacks or blocks stands in the next line of the log.
-ANSWERS = re.compile(r"^\? \w+ Declare(?:Attackers|Blockers) -> ")
+ANSWERS = re.compile(r": \? \w+ Declare(?:Attackers|Blockers) -> ")
 DROPPED_KEYS = {"description", "kind", "target_prompt", "printed_clause"}
 
 
@@ -75,8 +88,13 @@ def rows(board):
     return [f"+ {row}" for row in board["new"]] + [f"- {row}" for row in board["gone"]]
 
 
+def starred_only(line):
+    """The line with the tested card's name taken out, to compare the games of all cards."""
+    return NAME.sub("*", line)
+
+
 def common_lines(records):
-    """For each table the lines and rows that a quarter of its games have."""
+    """For each table the lines and rows that a quarter of its games have, whatever the card."""
     counts = collections.defaultdict(collections.Counter)
     games = collections.Counter()
     for record in records:
@@ -84,7 +102,7 @@ def common_lines(records):
             if "crashed" in game:
                 continue
             games[table] += 1
-            told = set(game["log"])
+            told = {starred_only(line) for line in game["log"]}
             for board in game["boards"]:
                 told.update(rows(board))
             counts[table].update(told)
@@ -97,32 +115,35 @@ def common_lines(records):
 
 
 def told(log, common):
-    """The log without the common lines, those of the same step in one line."""
-    lines = []
-    last = None
+    """The log without the common lines, those of the same step in one line. And the turns in
+    which the card did what nearly every card does at this table."""
+    steps = []
+    usual = {}
     for line in log:
-        if line in common or ANSWERS.search(line):
-            continue
         match = LINE.match(line)
-        place, text = (f"T{match[1]} {STEPS.get(match[2], match[2])}", match[3]) if match else (last, line)
+        turn, step, text = match.groups() if match else ("", "", line)
+        if starred_only(line) in common or ANSWERS.search(line):
+            for name, pattern in USUAL.items():
+                if pattern.search(text):
+                    usual.setdefault(name, []).append(turn)
+            continue
         if ECHOES.search(text) or re.match(r"Turn \d+ ", text):
             continue
-        # The step of an answer is that of the next line of the log.
-        if place != last and match:
-            lines.append((place, []))
-            last = place
-        elif not lines:
-            lines.append((None, []))
-        said = lines[-1][1]
+        if text.startswith("> "):
+            text = cut(text, ABILITY_LIMIT)
+        place = f"T{turn} {STEPS.get(step, step)}"
+        if not steps or steps[-1][0] != place:
+            steps.append((place, []))
+        said = steps[-1][1]
         if said and said[-1][0] == text:
             said[-1][1] += 1
         else:
             said.append([text, 1])
-    result = []
-    for place, said in lines:
-        texts = [text if times == 1 else f"{text} (x{times})" for text, times in said]
-        result.append((f"{place}: " if place else "") + " / ".join(texts))
-    return result
+    lines = [
+        f"{place}: " + " / ".join(text if times == 1 else f"{text} (x{times})" for text, times in said)
+        for place, said in steps
+    ]
+    return lines, "; ".join(f"{name} T{', T'.join(turns)}" for name, turns in usual.items())
 
 
 def shortened(lines, limit):
@@ -132,36 +153,42 @@ def shortened(lines, limit):
     kept, room = set(), limit
     for wanted in (lambda line: "*" in line or "> " in line, lambda line: True):
         for index, line in enumerate(lines):
-            line = cut(line, 420)
+            line = cut(line, STEP_LIMIT)
             if index not in kept and wanted(line) and len(line) + 1 <= room:
                 kept.add(index)
                 room -= len(line) + 1
     result = []
     for index, line in enumerate(lines):
         if index in kept:
-            result.append(cut(line, 420))
+            result.append(cut(line, STEP_LIMIT))
         elif not result or result[-1] != "...":
             result.append("...")
     return result
 
 
-def table_text(name, game, common):
+def table_text(name, game, common, limit):
     if "crashed" in game:
         return [f"### {name}: CRASHED: {cut(game['crashed'], 400)}"]
     used = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["abilities_used"].items())
     fired = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["triggers_fired"].items())
+    steps, usual = told(game["log"], common)
     lines = [
         f"### {name}: {game['how']}, ended: {game['stop']}, card then in {game['zone_at_end']}"
+        + (f"; as usual {usual}" if usual else "")
         + (f"; used {used}" if used else "")
         + (f"; fired {fired}" if fired else "")
     ]
-    lines += shortened(told(game["log"], common), TABLE_LIMIT)
+    board_lines = []
     for board in game["boards"][1:]:
         changes = [row for row in rows(board) if row not in common]
-        lines.append(f"[{board['when']}] {board['players']}")
+        # The numbers of the players only at the end: the log tells how they came about.
+        if board["when"] == "end":
+            board_lines.append(f"[end] {board['players']}")
         if changes:
-            lines.append(cut("  " + "; ".join(changes), BOARD_LIMIT))
-    return lines
+            board_lines.append(cut(f"[{board['when']}] " + "; ".join(changes), BOARD_LIMIT))
+    room = limit - sum(len(line) + 1 for line in lines + board_lines)
+    lines += shortened(steps, max(room, 300))
+    return lines + board_lines
 
 
 def value(number):
@@ -202,8 +229,10 @@ def sheet(record, face, read, rank, common):
     ]
     if raw:
         lines.append("RAW: " + cut(json.dumps(raw, separators=(",", ":"), ensure_ascii=False), RAW_LIMIT))
+    room = SHEET_LIMIT - sum(len(line) + 1 for line in lines)
+    limit = max(room // max(1, len(record["tables"])), LEAST_FOR_A_TABLE)
     for table, game in record["tables"].items():
-        lines += table_text(table, game, common.get(table, set()))
+        lines += table_text(table, game, common.get(table, set()), limit)
     return "\n".join(lines) + "\n\n"
 
 

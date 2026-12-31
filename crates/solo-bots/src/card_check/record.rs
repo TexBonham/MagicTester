@@ -10,6 +10,7 @@ use engine::types::card_type::Supertype;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{ActionResult, GameState, StackEntryKind};
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::log::{GameLogEntry, LogBoundary, LogCategory, LogImportance, LogSegment};
 use engine::types::object_data::AttachTarget;
 use engine::types::player::PlayerId;
@@ -86,8 +87,8 @@ impl Recorder {
     }
 
     /// Something that the check itself did or found out.
-    pub fn note(&mut self, text: &str) {
-        self.line(format!("> {text}"));
+    pub fn note(&mut self, state: &GameState, text: &str) {
+        self.line(format!("{} > {text}", moment(state)));
     }
 
     /// A player was asked and answered.
@@ -97,7 +98,11 @@ impl Recorder {
             self.prompts.push(asked.to_string());
         }
         let answer = self.describe(state, action);
-        self.line(format!("? {} {asked} -> {answer}", name_of(player)));
+        self.line(format!(
+            "{} ? {} {asked} -> {answer}",
+            moment(state),
+            name_of(player)
+        ));
     }
 
     pub fn use_of(&mut self, ability: String) {
@@ -243,6 +248,10 @@ impl Recorder {
                 let modes: Vec<String> = indices.iter().map(|i| (i + 1).to_string()).collect();
                 format!("mode {}", modes.join(" and "))
             }
+            GameAction::CrewVehicle { creature_ids, .. }
+            | GameAction::SaddleMount { creature_ids, .. } => {
+                self.list(creature_ids, |id| self.object(state, *id))
+            }
             GameAction::DeclareAttackers { attacks, .. } => {
                 self.list(attacks, |(attacker, _)| self.object(state, *attacker))
             }
@@ -300,6 +309,11 @@ impl Recorder {
     }
 }
 
+/// The turn and the step, as each line of the log begins.
+fn moment(state: &GameState) -> String {
+    format!("T{} {:?}:", state.turn_number, state.phase)
+}
+
 pub(super) fn name_of(player: PlayerId) -> &'static str {
     match player {
         ME => "Me",
@@ -340,6 +354,16 @@ fn rows(state: &GameState) -> Vec<String> {
     rows
 }
 
+/// The keyword, without the engine's own notation of its details.
+fn keyword(keyword: &Keyword) -> String {
+    let text = keyword.to_string();
+    if text.contains(": ") {
+        let end = text.find(['(', ' ']).unwrap_or(text.len());
+        return text[..end].to_string();
+    }
+    text
+}
+
 fn row(state: &GameState, permanent: &GameObject) -> String {
     let mut row = format!("{}: {}", name_of(permanent.controller), permanent.name);
     if let (Some(power), Some(toughness)) = (
@@ -349,7 +373,7 @@ fn row(state: &GameState, permanent: &GameObject) -> String {
         row += &format!(" {power}/{toughness}");
     }
     if !permanent.keywords.is_empty() {
-        let mut keywords: Vec<String> = permanent.keywords.iter().map(|k| k.to_string()).collect();
+        let mut keywords: Vec<String> = permanent.keywords.iter().map(keyword).collect();
         keywords.sort();
         row += &format!(" [{}]", keywords.join(", "));
     }
