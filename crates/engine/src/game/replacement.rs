@@ -1,6 +1,7 @@
 use crate::game::object_reads::Reader;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -15081,20 +15082,13 @@ fn object_replacement_candidate_applies_on_entry_board(
     }
 
     // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
-    // to the named counter type.
+    // to the named counter type. A player's counters have kinds, too: "one or more
+    // {E}" (Izzet Generatorium) is not poison.
     let event_counter_type = match (&repl_def.event, event) {
+        (ReplacementEvent::AddCounter, ProposedEvent::AddCounter { placement, .. }) => Some(
+            super::effects::player_counter::placed_counter_type(placement),
+        ),
         (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::AddCounter {
-                placement:
-                    CounterPlacement::Object {
-                        counter_type: ev_ct,
-                        ..
-                    },
-                ..
-            },
-        )
-        | (
             ReplacementEvent::AddCounter,
             ProposedEvent::MoveCounter {
                 stage: CounterMoveStage::Add,
@@ -15116,11 +15110,11 @@ fn object_replacement_candidate_applies_on_entry_board(
                 counter_type: ev_ct,
                 ..
             },
-        ) => Some(ev_ct),
+        ) => Some(Cow::Borrowed(ev_ct)),
         _ => None,
     };
     if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
-        if !m.matches(ev_ct) {
+        if !m.matches(&ev_ct) {
             return false;
         }
     }

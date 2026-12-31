@@ -859,7 +859,7 @@ fn parse_replacement_line_inner(
 
     // --- Counter addition replacement: "if one or more ... counters would be put on..." ---
 
-    if let Some(def) = parse_energy_get_replacement(&lower, &text) {
+    if let Some(def) = parse_you_would_get_counters_replacement(&lower, &text) {
         return Some(def);
     }
 
@@ -14993,6 +14993,80 @@ fn token_description_to_spec(
     })
 }
 
+/// CR 614.1a + CR 122.1: "If you would get one or more <counters | {E} | poison counters>, you get
+/// <that many plus N | twice that many | an additional> … instead." (Winding Constrictor, Izzet
+/// Generatorium, Aether Refinery).
+///
+/// A player gets these counters, so the recipient is the source's controller alone
+/// (`TargetFilter::Controller`, as in "or on yourself"): counters on that player's permanents
+/// are another sentence's business.
+fn parse_you_would_get_counters_replacement(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, (kind, modification)) = all_consuming((
+        delimited(
+            tag::<_, _, OracleError<'_>>("if you would get one or more "),
+            parse_player_counter_noun,
+            // Reminder text behind the noun leaves its space: "{e} (energy counters), you".
+            (multispace0, tag(", you get ")),
+        ),
+        terminated(
+            parse_player_counter_modification,
+            (
+                tag(" "),
+                alt((
+                    tag("of each of those kinds of counters"),
+                    tag("of those counters"),
+                    recognize(parse_player_counter_noun),
+                )),
+                tag(" instead"),
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(lower)
+    .ok()?;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .valid_card(TargetFilter::Controller)
+        .quantity_modification(modification)
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_match = kind;
+    Some(def)
+}
+
+/// CR 122.1 + CR 107.14: how a player's counters are named; `None` is every kind.
+fn parse_player_counter_noun(input: &str) -> OracleResult<'_, Option<CounterMatch>> {
+    let of_kind = |kind: String| Some(CounterMatch::OfType(CounterType::Generic(kind)));
+    alt((
+        map(tag("{e}"), move |_| of_kind("energy".to_string())),
+        value(None, tag("counters")),
+        map(
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counters")),
+            move |kind| of_kind(kind.to_string()),
+        ),
+    ))
+    .parse(input)
+}
+
+/// CR 614.1a: how many counters the player gets instead.
+fn parse_player_counter_modification(input: &str) -> OracleResult<'_, QuantityModification> {
+    alt((
+        value(QuantityModification::DOUBLE, tag("twice that many")),
+        map(
+            preceded(tag("that many plus "), nom_primitives::parse_number),
+            |value| QuantityModification::Plus { value },
+        ),
+        value(
+            QuantityModification::Plus { value: 1 },
+            tag("an additional"),
+        ),
+    ))
+    .parse(input)
+}
+
 /// CR 614.1a: Parse counter addition replacement effects.
 /// Handles "twice that many ... counters" (Primal Vigor, Doubling Season),
 /// "that many plus N ... counters" (Hardened Scales, Branching Evolution),
@@ -15000,24 +15074,6 @@ fn token_description_to_spec(
 /// applier saturates at 0 because counters are markers per CR 122.1 — you
 /// can't put a negative number of markers on a permanent — and the
 /// -1/-1-specific P/T semantics live in CR 122.1a / CR 613.4c.
-/// CR 107.14 + CR 614.1a: Izzet Generatorium — additional {E} on would-get events.
-fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
-    all_consuming(value(
-        (),
-        (
-            tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
-            tag("you get an additional {e} instead."),
-        ),
-    ))
-    .parse(lower)
-    .ok()?;
-
-    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
-        .quantity_modification(QuantityModification::Plus { value: 1 })
-        .description(original_text.to_string());
-    def.valid_player = Some(ReplacementPlayerScope::You);
-    Some(def)
-}
 fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
     use crate::types::ability::QuantityModification;
 
@@ -35001,19 +35057,44 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         }));
     }
 
+    /// CR 614.1a + CR 122.1: "you would get" scopes to counters put on the source's controller
+    /// (`valid_card` is the player alone), of the named kind.
     #[test]
-    fn parses_energy_get_additional_replacement() {
-        let def = parse_replacement_line(
-            "If you would get one or more {E}, you get an additional {E} instead.",
-            "Izzet Generatorium",
-        )
-        .expect("energy get replacement");
-        assert_eq!(def.event, ReplacementEvent::AddCounter);
-        assert_eq!(
-            def.quantity_modification,
-            Some(QuantityModification::Plus { value: 1 })
-        );
-        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+    fn you_would_get_counters_reads_kind_and_amount() {
+        let energy = || {
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "energy".to_string(),
+            )))
+        };
+        for (text, kind, modification) in [
+            (
+                "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead.",
+                None,
+                QuantityModification::Plus { value: 1 },
+            ),
+            (
+                "If you would get one or more {E} (energy counters), you get that many plus one {E} instead.",
+                energy(),
+                QuantityModification::Plus { value: 1 },
+            ),
+            (
+                "If you would get one or more {E} (energy counters), you get twice that many {E} instead.",
+                energy(),
+                QuantityModification::DOUBLE,
+            ),
+            (
+                "If you would get one or more {E}, you get an additional {E} instead.",
+                energy(),
+                QuantityModification::Plus { value: 1 },
+            ),
+        ] {
+            let def = parse_replacement_line(text, "Test Card").expect(text);
+            assert_eq!(def.event, ReplacementEvent::AddCounter, "{text}");
+            assert_eq!(def.quantity_modification, Some(modification), "{text}");
+            assert_eq!(def.counter_match, kind, "{text}");
+            assert_eq!(def.valid_card, Some(TargetFilter::Controller), "{text}");
+            assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You), "{text}");
+        }
     }
 
     #[test]

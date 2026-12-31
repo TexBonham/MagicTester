@@ -500,6 +500,7 @@ mod counter_target_spell_ignores_permanent_targeting_keywords;
 mod counter_trigger_subject_zone;
 mod counters_on_population_quantity;
 mod counters_put_this_turn_incarnation;
+mod counters_you_would_get;
 mod court_of_ambition;
 mod court_of_cunning_multi_target_mill;
 mod coverage_summary_determinism;
