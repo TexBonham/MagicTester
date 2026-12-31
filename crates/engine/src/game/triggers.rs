@@ -20182,67 +20182,61 @@ fn dispatch_deferred_triggers_in_order(
     drain_deferred_triggers_after_trigger_construction(state, events_out)
 }
 
-/// CR 403.3: A doubler's "ability of a permanent" scope refers to a source
-/// that was a battlefield permanent when it triggered. The `Permanent` type
-/// filter remains available for "permanent card" queries in other zones, so
-/// this trigger-source restriction lives at the doubler's CR 603.2d boundary.
-fn doubler_filter_requires_battlefield_permanent(filter: &TargetFilter) -> bool {
+/// CR 403.3 + CR 112.1: whether a doubler's scope reaches trigger sources in `zone`. "A
+/// permanent / creature / Ally you control" is an object on the battlefield, never a card in
+/// another zone (Bloodghast in the graveyard); only "a ... spell" names one on the stack
+/// (Echoes of Eternity names both).
+fn doubler_scope_reaches_zone(filter: &TargetFilter, zone: Zone) -> bool {
     match filter {
-        TargetFilter::Typed(typed) => typed.type_filters.contains(&TypeFilter::Permanent),
-        TargetFilter::And { filters } => filters
-            .iter()
-            .any(doubler_filter_requires_battlefield_permanent),
         TargetFilter::Or { filters } => filters
             .iter()
-            .all(doubler_filter_requires_battlefield_permanent),
-        TargetFilter::Not { .. } => false,
+            .any(|filter| doubler_scope_reaches_zone(filter, zone)),
+        _ if doubler_scope_names_stack_spell(filter) => zone == Zone::Stack,
+        _ => zone == Zone::Battlefield,
+    }
+}
+
+fn doubler_scope_names_stack_spell(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::StackSpell => true,
+        TargetFilter::And { filters } => filters.iter().any(doubler_scope_names_stack_spell),
         _ => false,
     }
 }
 
 /// CR 403.3 + CR 608.2h: Match a trigger source against its doubler's scope.
-/// A source that has left the battlefield is checked from its captured source
-/// context, while a permanent spell observed on the stack cannot satisfy an
-/// "ability of a permanent" filter.
+/// A source that has left is judged as it was in its captured source context:
+/// its last power, types and controller, not those of the card it became.
 fn trigger_source_matches_doubler_filter(
     state: &GameState,
     trigger: &PendingTrigger,
     filter: &TargetFilter,
-    doubler_id: ObjectId,
+    doubler: &crate::types::events::LatchedTriggerDoubler,
 ) -> bool {
-    let filter_context = FilterContext::from_source(state, doubler_id);
-    if !doubler_filter_requires_battlefield_permanent(filter) {
-        return matches_target_filter(state, trigger.source_id, filter, &filter_context);
-    }
-
-    let Some(source_context) = trigger.ability.trigger_source.as_ref() else {
-        // Built-in keyword triggers are collected only from battlefield
-        // candidates and do not capture a source context. Their source remains
-        // live during this collection pass, so evaluate its current object.
-        return state
-            .objects
-            .get(&trigger.source_id)
-            .is_some_and(|obj| obj.zone == Zone::Battlefield)
-            && matches_target_filter(state, trigger.source_id, filter, &filter_context);
+    let live = state.objects.get(&trigger.source_id);
+    let matches_live = || {
+        let filter_context = FilterContext::from_source(state, doubler.source_id());
+        matches_target_filter(state, trigger.source_id, filter, &filter_context)
     };
-    if source_context.identity.expected_zone != Zone::Battlefield {
+    let Some(source_context) = trigger.ability.trigger_source.as_ref() else {
+        // Built-in keyword triggers do not capture a source context. Their
+        // source remains live during this collection pass, so evaluate its
+        // current object.
+        return live.is_some_and(|obj| doubler_scope_reaches_zone(filter, obj.zone))
+            && matches_live();
+    };
+    let zone = source_context.identity.expected_zone;
+    if !doubler_scope_reaches_zone(filter, zone) {
         return false;
     }
-
-    let source_is_still_on_battlefield = state.objects.get(&trigger.source_id).is_some_and(|obj| {
-        obj.zone == Zone::Battlefield
+    let source_is_still_there = live.is_some_and(|obj| {
+        obj.zone == zone
             && ObjectIncarnationRef::from_object(obj) == source_context.identity.reference
     });
-    if source_is_still_on_battlefield {
-        matches_target_filter(state, trigger.source_id, filter, &filter_context)
+    if source_is_still_there {
+        matches_live()
     } else {
-        matches_target_filter_on_lki_snapshot(
-            state,
-            trigger.source_id,
-            &source_context.lki,
-            filter,
-            &filter_context,
-        )
+        latched_doubler_scope(state, source_context, filter, doubler).unwrap_or(false)
     }
 }
 
@@ -20330,12 +20324,8 @@ fn latched_source_matches_doubler_filter(
     filter: &TargetFilter,
     doubler: &crate::types::events::LatchedTriggerDoubler,
 ) -> bool {
-    if doubler_filter_requires_battlefield_permanent(filter)
-        && source.identity.expected_zone != Zone::Battlefield
-    {
-        return false;
-    }
-    latched_doubler_scope(state, source, filter, doubler).unwrap_or(false)
+    doubler_scope_reaches_zone(filter, source.identity.expected_zone)
+        && latched_doubler_scope(state, source, filter, doubler).unwrap_or(false)
 }
 
 /// A latched doubler's scope, classified structurally (no game state): the one
@@ -20794,15 +20784,28 @@ fn latched_relative_matches(
             watcher.attached_to.and_then(|target| target.as_object()) == Some(doubler_id)
         }
         // Mirrors the live `EquippedBy`: an attached doubler names its host; an
-        // unattached Equipment names nothing; otherwise any Equipment.
-        LatchedRelativeProperty::EquippedByDoubler => match doubler.source.attached_to {
-            Some(target) => target.as_object() == Some(watcher_id),
-            None if doubler_lki.subtypes.iter().any(|s| s == "Equipment") => false,
-            None => watcher
-                .attachments
-                .iter()
-                .any(|attachment| attachment.kind == AttachmentKind::Equipment),
-        },
+        // unattached Equipment names nothing; otherwise any Equipment. An
+        // Equipment on the battlefield is unattached as soon as its creature
+        // has died, so the creature's own capture answers for it first
+        // (Wizard's Staff).
+        LatchedRelativeProperty::EquippedByDoubler => {
+            let captured_on_watcher = watcher.attachments.iter().any(|attachment| {
+                attachment
+                    .identity
+                    .map_or(attachment.object_id == doubler_id, |identity| {
+                        identity == doubler.source.identity.reference
+                    })
+            });
+            captured_on_watcher
+                || match doubler.source.attached_to {
+                    Some(target) => target.as_object() == Some(watcher_id),
+                    None if doubler_lki.subtypes.iter().any(|s| s == "Equipment") => false,
+                    None => watcher
+                        .attachments
+                        .iter()
+                        .any(|attachment| attachment.kind == AttachmentKind::Equipment),
+                }
+        }
         LatchedRelativeProperty::PowerGreaterThanDoubler => {
             match (
                 watcher.lki.power.read(Reader::Ability),
@@ -20889,9 +20892,7 @@ fn doubler_applies(
         .as_ref()
         .is_none_or(|filter| match latched_source {
             Some(source) => latched_source_matches_doubler_filter(state, source, filter, doubler),
-            None => {
-                trigger_source_matches_doubler_filter(state, trigger, filter, doubler.source_id())
-            }
+            None => trigger_source_matches_doubler_filter(state, trigger, filter, doubler),
         })
 }
 
