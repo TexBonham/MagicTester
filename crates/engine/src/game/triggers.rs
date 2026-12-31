@@ -27457,6 +27457,9 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::FirstCombatPhaseOfTurn => {
             super::conditions::first_combat_phase_in_progress(state)
         }
+        TriggerCondition::FirstPostcombatMainPhaseOfTurn => {
+            super::conditions::first_postcombat_main_phase_in_progress(state)
+        }
         // CR 603.4: "if you cast a [type] spell this turn" — check per-player cast history.
         TriggerCondition::CastSpellThisTurn { filter } => match filter {
             None => state

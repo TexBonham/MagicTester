@@ -17379,6 +17379,7 @@ fn condition_names_source(condition: &TriggerCondition) -> bool {
         | TriggerCondition::ControlsNone { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::QuantityComparison { .. }
         | TriggerCondition::QuantityQuality { .. }
@@ -24468,6 +24469,15 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         def.constraint = Some(TriggerConstraint::MaxTimesPerTurn { max: 1 });
     }
     // "each player's upkeep" / "each upkeep" / "the end step" → no constraint (fires every turn)
+
+    // CR 505.1a: "your second main phase" is one phase of the turn; "each of your postcombat
+    // main phases" (Neheb) and "your postcombat main phase" are every one after combat.
+    if scan_contains(phase_text, "second main phase") {
+        attach_event_window(
+            &mut def,
+            Some(TriggerCondition::FirstPostcombatMainPhaseOfTurn),
+        );
+    }
 
     Some((TriggerMode::Phase, def))
 }

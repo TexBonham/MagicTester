@@ -30872,7 +30872,7 @@ fn trigger_coalition_relic_charge_counter_drain() {
 
 #[test]
 fn trigger_second_main_phase() {
-    // CR 505.1: "second main phase" is an alias for postcombat main phase.
+    // CR 505.1a: the "second main phase" is the first postcombat main phase of the turn.
     let def = parse_trigger_line(
         "At the beginning of each player's second main phase, that player draws a card.",
         "Test Card",
@@ -30880,6 +30880,17 @@ fn trigger_second_main_phase() {
     assert_eq!(def.mode, TriggerMode::Phase);
     assert_eq!(def.phase, Some(Phase::PostCombatMain));
     assert_eq!(def.constraint, None);
+    assert_eq!(
+        def.condition,
+        Some(event_time(TriggerCondition::FirstPostcombatMainPhaseOfTurn))
+    );
+    // Neheb, the Eternal: every one of them.
+    let every = parse_trigger_line(
+        "At the beginning of each of your postcombat main phases, add {R} for each 1 life your opponents have lost this turn.",
+        "Neheb, the Eternal",
+    );
+    assert_eq!(every.phase, Some(Phase::PostCombatMain));
+    assert_eq!(every.condition, None);
 }
 
 // --- Plan 03: Attacks trigger sub-patterns ---
@@ -47303,8 +47314,14 @@ fn printed_limits_preserve_turn_windows() {
         spent_by: TriggerLimitSpend::Triggering,
     };
     let window = |player| event_time(TriggerCondition::DuringPlayersTurn { player });
-    let during_your_turn = |condition| TriggerCondition::And {
-        conditions: vec![condition, window(PlayerFilter::Controller)],
+    let second_main_phase = event_time(TriggerCondition::FirstPostcombatMainPhaseOfTurn);
+    let during_your_second_main_phase = |condition| TriggerCondition::And {
+        conditions: vec![
+            TriggerCondition::And {
+                conditions: vec![second_main_phase.clone(), condition],
+            },
+            window(PlayerFilter::Controller),
+        ],
     };
     let at_least_four = |qty| TriggerCondition::QuantityComparison {
         lhs: QuantityExpr::Ref { qty },
@@ -47338,21 +47355,21 @@ fn printed_limits_preserve_turn_windows() {
             "Survival — At the beginning of your second main phase, if this creature is tapped, put a flying counter on it. This ability triggers only once.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(TriggerCondition::SourceIsTapped),
+            during_your_second_main_phase(TriggerCondition::SourceIsTapped),
         ),
         (
             "Jet Collector",
             "At the beginning of your second main phase, if four or more cards are in your graveyard, conjure a card named Mox Jet into your hand. This ability triggers only once.\n{X}{B}: Put target creature card with mana value X from your graveyard onto the battlefield with a finality counter on it. Activate only as a sorcery.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(at_least_four(QuantityRef::GraveyardSize { player: PlayerScope::Controller })),
+            during_your_second_main_phase(at_least_four(QuantityRef::GraveyardSize { player: PlayerScope::Controller })),
         ),
         (
             "Pearl Collector",
             "Deathtouch, Lifelink\nAt the beginning of your second main phase, if you gained 4 or more life this turn, conjure a card named Mox Pearl into your hand. This ability triggers only once.\n{2}{W}: Another target creature perpetually gains lifelink.",
             TriggerMode::Phase,
             TriggerConstraint::OncePerGame,
-            during_your_turn(at_least_four(QuantityRef::LifeGained { basis: LifeGainBasis::ThisTurn(PlayerScope::Controller) })),
+            during_your_second_main_phase(at_least_four(QuantityRef::LifeGained { basis: LifeGainBasis::ThisTurn(PlayerScope::Controller) })),
         ),
     ];
     let mut mismatches = Vec::new();

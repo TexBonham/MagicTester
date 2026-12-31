@@ -6304,7 +6304,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
-        TriggerCondition::FirstCombatPhaseOfTurn => Axes {
+        TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
             projected: true,
@@ -12442,6 +12443,7 @@ pub(crate) fn trigger_condition_comparators(
         | TriggerCondition::WasType { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::HasBoon { .. }

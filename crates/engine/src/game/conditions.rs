@@ -50,6 +50,13 @@ pub(crate) fn first_combat_phase_in_progress(state: &GameState) -> bool {
         && state.steps_started_this_turn.count(Phase::BeginCombat) == 1
 }
 
+/// CR 505.1a + CR 603.2: True while the turn's first postcombat main phase is in progress,
+/// which is what a card calls "your second main phase".
+pub(crate) fn first_postcombat_main_phase_in_progress(state: &GameState) -> bool {
+    state.phase == Phase::PostCombatMain
+        && state.steps_started_this_turn.count(Phase::PostCombatMain) == 1
+}
+
 /// CR 122.1 + CR 608.2h: LKI counterpart to [`counter_condition_matches`]
 /// for a triggered source that no longer has an exact live object. Both
 /// helpers deliberately share the same CounterMatch/count semantics.

@@ -46248,6 +46248,10 @@ pub enum TriggerCondition {
     /// CR 500.8 + CR 506.1 + CR 603.4: "if it's the first combat phase of the turn".
     /// True during the first combat phase started this turn, including its steps.
     FirstCombatPhaseOfTurn,
+    /// CR 505.1a + CR 603.2: "at the beginning of your second main phase" — true during the first
+    /// postcombat main phase started this turn. Main phases added later in the turn
+    /// (All-Out Assault) are postcombat main phases, too, but not the second one.
+    FirstPostcombatMainPhaseOfTurn,
 
     /// CR 603.4: "if you cast a [type] spell this turn" — true when the controller cast
     /// a spell matching the optional filter this turn.
@@ -46767,6 +46771,7 @@ impl TriggerCondition {
             | TriggerCondition::ControlsNone { .. }
             | TriggerCondition::AttackedThisTurn
             | TriggerCondition::FirstCombatPhaseOfTurn
+            | TriggerCondition::FirstPostcombatMainPhaseOfTurn
             | TriggerCondition::CastSpellThisTurn { .. }
             | TriggerCondition::QuantityComparison { .. }
             | TriggerCondition::QuantityQuality { .. }
@@ -46916,6 +46921,7 @@ impl TriggerCondition {
             | TriggerCondition::ControlsNone { .. }
             | TriggerCondition::AttackedThisTurn
             | TriggerCondition::FirstCombatPhaseOfTurn
+            | TriggerCondition::FirstPostcombatMainPhaseOfTurn
             | TriggerCondition::CastSpellThisTurn { .. }
             | TriggerCondition::QuantityComparison { .. }
             | TriggerCondition::QuantityQuality { .. }

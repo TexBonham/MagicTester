@@ -5796,6 +5796,7 @@ fn fmt_trigger_condition(
         TC::SourceAttackedThisCombat => "source attacked this combat".into(),
         TC::SourceBlockedThisCombat => "source blocked this combat".into(),
         TC::FirstCombatPhaseOfTurn => "first combat phase of the turn".into(),
+        TC::FirstPostcombatMainPhaseOfTurn => "second main phase of the turn".into(),
         TC::CastSpellThisTurn { filter } => match filter {
             Some(f) => format!("cast a {} spell this turn", fmt_target(f)),
             None => "cast a spell this turn".into(),
@@ -12819,6 +12820,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::ControlsNone { .. }
         | TriggerCondition::AttackedThisTurn
         | TriggerCondition::FirstCombatPhaseOfTurn
+        | TriggerCondition::FirstPostcombatMainPhaseOfTurn
         | TriggerCondition::CastSpellThisTurn { .. }
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
