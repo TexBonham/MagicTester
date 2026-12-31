@@ -3954,7 +3954,7 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
                 // sentence (Yedora's "It's a Forest land.") refines it via
                 // FaceDownProfileSpec.
                 face_down_profile: face_down
-                    .then(crate::types::ability::FaceDownProfile::vanilla_2_2),
+                    .then(crate::types::ability::FaceDownProfile::plain_face_down),
                 enters_modified_if: None,
             }
         }
@@ -12113,7 +12113,7 @@ pub(super) fn parse_put_ast(
                 // CR 708.2a: seed the vanilla 2/2 profile (the manifest default)
                 // so a trailing "They're 2/2 Cyberman artifact creatures." spec
                 // has a profile to refine in the back-walk patcher.
-                let profile = Some(FaceDownProfile::vanilla_2_2());
+                let profile = Some(FaceDownProfile::plain_face_down());
                 return Some(PutImperativeAst::Manifest {
                     target,
                     count,
@@ -18566,7 +18566,7 @@ pub(super) fn parse_imperative_family_ast(
         // so the combined two-sentence input ("... face down. It's a 2/2 Cyberman
         // artifact creature.") fails here and is left for the chain splitter,
         // which re-attaches the trailing body sentence as a `FaceDownProfileSpec`
-        // continuation (CR 205.1a). The seed `Some(vanilla_2_2())` profile
+        // continuation (CR 205.1a). The seed `Some(plain_face_down())` profile
         // (CR 708.2a sentence 1) is overwritten by that continuation when present.
         "turn" | "turns" if nom_primitives::scan_contains(lower, "face down") => {
             let text_trim = text.trim();
@@ -18622,7 +18622,7 @@ pub(super) fn parse_imperative_family_ast(
                         Some(ImperativeFamilyAst::TurnFaceDown {
                             target,
                             profile: Some(
-                                crate::types::ability::FaceDownProfile::vanilla_2_2(),
+                                crate::types::ability::FaceDownProfile::plain_face_down(),
                             ),
                             multi_target,
                         })

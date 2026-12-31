@@ -20471,8 +20471,8 @@ fn effect_put_top_onto_battlefield_face_down_lowers_to_manifest() {
     assert_eq!(*enters_under, Some(ControllerRef::You));
     assert_eq!(
         *profile,
-        Some(crate::types::ability::FaceDownProfile::vanilla_2_2()),
-        "face down → seeded vanilla 2/2 profile"
+        Some(crate::types::ability::FaceDownProfile::plain_face_down()),
+        "face down → seeded plain 2/2 profile"
     );
 
     // "your library" binds to the controller.

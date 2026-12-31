@@ -25245,9 +25245,7 @@ pub enum FaceDownBody {
 /// three markers is the display layer's job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum FaceDownCause {
-    /// CR 701.40a (manifest) and CR 701.62a (manifest dread). The default: an
-    /// effect that puts a card onto the battlefield face down without saying
-    /// otherwise is manifesting it.
+    /// CR 701.40a (manifest) and CR 701.62a (manifest dread): the effect says so.
     #[default]
     Manifest,
     /// CR 702.37a (morph) and CR 702.37b (megamorph) — cast face down for {3}.
@@ -25256,11 +25254,13 @@ pub enum FaceDownCause {
     Cloak,
     /// CR 702.168a (disguise) — cast face down for {3}, plus ward {2}.
     Disguise,
-    /// CR 708.2: an effect turned a permanent that was already on the
-    /// battlefield face down (Ixidron class). No keyword action governs it and
-    /// Wizards prints no marker token for it, so a display layer has nothing to
-    /// show beyond the card back — which is why it is a variant rather than
-    /// being folded into `Manifest`.
+    /// CR 708.2 + CR 708.2a: an effect turned a permanent face down (Ixidron
+    /// class) or put a card onto the battlefield face down (Cybership, Yedora,
+    /// Grave Gardener) in so many words, without a keyword action. Wizards
+    /// prints no marker token for it, so a display layer has nothing to show
+    /// beyond the card back, and no rule lets its controller turn it face up
+    /// for its mana cost — which is why it is a variant rather than being
+    /// folded into `Manifest`.
     TurnedFaceDown,
 }
 
@@ -25330,6 +25330,14 @@ impl FaceDownProfile {
             ward: None,
             cause: FaceDownCause::Manifest,
         }
+    }
+
+    /// CR 708.2a: The default face-down characteristics for an effect that turns
+    /// a permanent face down, or puts a card onto the battlefield face down,
+    /// without a keyword action. No rule offers the card's mana cost for turning
+    /// it face up again.
+    pub fn plain_face_down() -> Self {
+        Self::vanilla_2_2().caused_by(FaceDownCause::TurnedFaceDown)
     }
 
     /// Restate the keyword action responsible for this face-down entry.
@@ -30060,7 +30068,7 @@ pub enum Effect {
         /// CR 708.2a: Effect-specified face-down characteristics override
         /// ("They're 2/2 Cyberman artifact creatures."). `None` = the vanilla
         /// 2/2 manifest default (CR 701.40a). The put-clause seeds
-        /// `Some(vanilla_2_2())` when the surface form is "put the top N cards
+        /// `Some(plain_face_down())` when the surface form is "put the top N cards
         /// ... onto the battlefield face down", and a trailing
         /// `FaceDownProfileSpec` continuation refines it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30128,7 +30136,7 @@ pub enum Effect {
     /// body given by `profile` (CR 205.1a) — defaulting to a vanilla 2/2 creature
     /// when `None` (CR 708.2a sentence 1). "Turn target creature face down. It's a
     /// 2/2 Cyberman artifact creature." (Cyber Conversion) seeds
-    /// `Some(vanilla_2_2())` at the verb arm; the trailing "It's a 2/2 Cyberman
+    /// `Some(plain_face_down())` at the verb arm; the trailing "It's a 2/2 Cyberman
     /// artifact creature." `FaceDownProfileSpec` continuation refines it. Inverse
     /// of [`Effect::TurnFaceUp`]; a distinct game action per CR 701.27b (turning
     /// face up and turning face down are different game actions). CR 708.2b (a

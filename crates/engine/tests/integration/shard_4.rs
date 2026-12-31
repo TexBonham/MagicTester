@@ -702,6 +702,7 @@ mod plagon_toughness_combat_damage;
 mod plague_drone_gain_life_lose_life;
 mod plague_wight_blockers;
 mod plaguecrafter_etb_class;
+mod plainly_face_down_permanents;
 mod planar_birth_owners_control_1126;
 mod planar_genesis_conditional_hand_keep;
 mod planechase_commander;

@@ -9847,7 +9847,7 @@ pub(super) fn parse_dig_from_among(
         // battlefield face down. The default profile (vanilla 2/2) is refined by
         // a trailing "They're N/M ..." clause (`FaceDownProfileSpec`).
         let face_down_profile = if nom_primitives::scan_contains(lower, "face down") {
-            Some(FaceDownProfile::vanilla_2_2())
+            Some(FaceDownProfile::plain_face_down())
         } else {
             None
         };
@@ -10029,7 +10029,7 @@ pub(super) fn parse_dig_from_among(
             None
         };
         let face_down_profile = if nom_primitives::scan_contains(lower, "face down") {
-            Some(FaceDownProfile::vanilla_2_2())
+            Some(FaceDownProfile::plain_face_down())
         } else {
             None
         };
@@ -10447,7 +10447,7 @@ pub(super) fn parse_theyre_face_down_profile(lower: &str) -> Option<FaceDownProf
                 extra_core_types,
                 subtypes,
                 ward: None,
-                cause: crate::types::ability::FaceDownCause::Manifest,
+                cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
             });
         }
         // Extra core type word (Creature excluded — always implicit).
@@ -10588,7 +10588,7 @@ pub(super) fn parse_its_face_down_profile(lower: &str) -> Option<FaceDownProfile
                     extra_core_types,
                     subtypes,
                     ward: None,
-                    cause: crate::types::ability::FaceDownCause::Manifest,
+                    cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
                 }),
                 // "... land/artifact/enchantment/planeswalker." — non-creature
                 // body whose core type is the terminal noun; no implicit
@@ -10607,7 +10607,7 @@ pub(super) fn parse_its_face_down_profile(lower: &str) -> Option<FaceDownProfile
                         extra_core_types,
                         subtypes,
                         ward: None,
-                        cause: crate::types::ability::FaceDownCause::Manifest,
+                        cause: crate::types::ability::FaceDownCause::TurnedFaceDown,
                     })
                 }
             };
@@ -19712,7 +19712,7 @@ mod tests {
             panic!("expected DigFromAmong continuation, got {result:?}");
         };
         assert_eq!(quantity, PutCount::All);
-        assert_eq!(face_down_profile, Some(FaceDownProfile::vanilla_2_2()));
+        assert_eq!(face_down_profile, Some(FaceDownProfile::plain_face_down()));
     }
 
     /// CR 701.40a + CR 708.2a + CR 110.2a: Cybership's two-sentence body —

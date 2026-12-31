@@ -368,13 +368,14 @@ pub fn apply_debug_action(
         } => {
             validate_object(state, object_id)?;
             if let Some(fd) = face_down {
-                let (zone, was_face_down, has_stored_face, controller) = {
+                let (zone, was_face_down, has_stored_face, controller, cause) = {
                     let obj = state.objects.get(&object_id).unwrap();
                     (
                         obj.zone,
                         obj.face_down,
                         obj.back_face.is_some(),
                         obj.controller,
+                        obj.face_down_cause,
                     )
                 };
                 // CR 702.37e + CR 708.2a: turning a permanent face up must
@@ -393,7 +394,14 @@ pub fn apply_debug_action(
                 // turned up only if it is a creature card with a mana cost), and
                 // reports it as an error rather than silently doing nothing.
                 let on_battlefield = zone == Zone::Battlefield;
+                let turned_down_plainly =
+                    cause == Some(crate::types::ability::FaceDownCause::TurnedFaceDown);
                 match (fd, was_face_down) {
+                    // This tool's own turn-face-down, or an effect's: its controller
+                    // has no action to turn it up (CR 708.2a), the tool takes it back.
+                    (false, true) if on_battlefield && has_stored_face && turned_down_plainly => {
+                        crate::game::morph::restore_stored_face(state, object_id, events)?;
+                    }
                     // Turn face up: restore the stored face.
                     (false, true) if on_battlefield && has_stored_face => {
                         crate::game::morph::turn_face_up(state, controller, object_id, events)?;
