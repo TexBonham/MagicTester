@@ -492,6 +492,12 @@ fn selection_before_resolution(state: &GameState, ability: &ResolvedAbility) -> 
             scope: EffectScope::All,
             ..
         } => tap_untap::mass_tap_state_selection(state, ability, target),
+        // "Mob Rule can affect creatures you already control [...]. It will untap them if
+        // applicable and give them haste" (its ruling): a creature that doesn't change hands
+        // emits no event, and is meant all the same.
+        Effect::GainControlAll { target } => {
+            gain_control::mass_control_population(state, ability, target)
+        }
         Effect::RemoveFromCombat {
             target,
             scope: EffectScope::All,

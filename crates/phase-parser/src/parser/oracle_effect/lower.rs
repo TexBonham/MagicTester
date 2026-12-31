@@ -380,6 +380,10 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     ///     the signal for THIS leg only)          (Lulu, The Fifth Doctor)
     ///   * `PumpAll`       -> `pump::pump_all_affected_objects` (issue #6857)
     ///   * `GenericEffect` -> filter re-enumeration            (issue #6682)
+    ///   * `GainControlAll`, mass `SetTapState` -> the population selected before
+    ///     acting: "Gain control of all creatures. Untap them." and "Untap all
+    ///     creatures and gain control of them" are about every one of them, also
+    ///     about those that changed nothing (Mob Rule's and Insurrection's rulings)
     ///
     /// The broadcast test is `is_broadcast_population_filter`, NOT the
     /// runtime's `generic_effect_affected_uses_inherited_targets`: the latter
@@ -387,9 +391,14 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     /// grants whose `SelfRef`/`ParentTarget` tail is already correct.
     fn is_population_publisher(effect: &Effect) -> bool {
         match effect {
-            Effect::PutCounterAll { target, .. } | Effect::PumpAll { target, .. } => {
-                is_broadcast_population_filter(target)
-            }
+            Effect::PutCounterAll { target, .. }
+            | Effect::PumpAll { target, .. }
+            | Effect::GainControlAll { target }
+            | Effect::SetTapState {
+                target,
+                scope: EffectScope::All,
+                ..
+            } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -399,6 +408,24 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             } => generic_effect_population_filter(target.as_ref(), static_abilities)
                 .is_some_and(is_broadcast_population_filter),
             _ => false,
+        }
+    }
+
+    /// "… and gain control of them" (Insurrection), "… and goad them" (Take the
+    /// Bait), "those creatures phase out" (Out of Time): these single forms act on
+    /// announced targets, and the population has none.
+    fn name_population_instead_of_target(effect: &mut Effect) {
+        let population = TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        };
+        match effect {
+            Effect::GainControl {
+                target: TargetFilter::ParentTarget,
+            } => *effect = Effect::GainControlAll { target: population },
+            Effect::Goad {
+                target: TargetFilter::ParentTarget,
+            } => *effect = Effect::GoadAll { target: population },
+            _ => {}
         }
     }
 
@@ -424,7 +451,20 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             }
         };
         if let Some(sub) = def.sub_ability.as_deref_mut() {
+            // "… then an opponent gains control of them" (Rohgahh of Kher Keep) and
+            // "each opponent gains control of …" aren't about you.
+            let somebody_else_is_named = sub.player_scope.is_some()
+                || matches!(
+                    &*def.effect,
+                    Effect::Choose {
+                        choice_type: ChoiceType::Opponent { .. },
+                        ..
+                    }
+                );
             if active_population {
+                if !somebody_else_is_named {
+                    name_population_instead_of_target(&mut sub.effect);
+                }
                 if let Effect::SetTapState {
                     target,
                     scope: EffectScope::Single,
