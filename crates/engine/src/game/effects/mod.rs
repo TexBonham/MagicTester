@@ -26170,7 +26170,7 @@ impl OptionalFeasibility<'_> {
 /// CR 603.5 + CR 608.2c + CR 608.2d + CR 603.12a — THE single authority for *"does this
 /// ability open ONE up-front optional gate, and to whom, under which key?"*
 ///
-/// `None` ⇒ no up-front gate opens at all. Five disjoint reasons, in the order they are
+/// `None` ⇒ no up-front gate opens at all. Six disjoint reasons, in the order they are
 /// evaluated:
 ///
 /// 1. not `optional`;
@@ -26180,9 +26180,11 @@ impl OptionalFeasibility<'_> {
 ///    see the coupling note there);
 /// 3. one of the three `repeat_for` shapes that re-fire optionality PER ITERATION
 ///    (CR 608.2c + CR 608.2d + CR 603.12a);
-/// 4. the instance's controller already took this ability's CR 603.2h "Do this only once
+/// 4. an unless payment is still open (CR 118.12a: the payer decides before the "may" is
+///    offered; `resolve_chain_body` opens the gate once nobody has paid);
+/// 5. the instance's controller already took this ability's CR 603.2h "Do this only once
 ///    each turn" indicated action this turn (`triggers::indicated_action_already_taken`);
-/// 5. an infeasible optional (CR 608.2d: "a player can't choose an impossible option").
+/// 6. an infeasible optional (CR 608.2d: "a player can't choose an impossible option").
 ///
 /// **THE FEASIBILITY PROBE IS THE LAST CONJUNCT, AND THAT ORDERING IS A GUARANTEE, NOT AN
 /// IMPLEMENTATION ACCIDENT.** `engine::entry_publishes_pin_slots` calls this once per announced
@@ -26259,6 +26261,12 @@ pub(crate) fn upfront_optional_gate(
     // CR 608.2c + CR 608.2d + CR 603.12a: the three shapes that SUPPRESS the single up-front
     // gate and fire optionality per iteration instead.
     if optionality_is_per_iteration(state, ability) {
+        return None;
+    }
+    // CR 118.12a + CR 608.2d: "you may draw a card unless that player pays {1}" —
+    // whether the payment is made is settled first. The refused payment resolves the
+    // parked instruction without its `unless_pay`, and that resolution opens this gate.
+    if ability.unless_pay.is_some() {
         return None;
     }
     // CR 603.2h + CR 608.2d: an instance whose controller already took this ability's
@@ -36568,6 +36576,20 @@ fn resolve_chain_body(
                 state.set_waiting_for(prompt);
                 return Ok(ResolutionProgress::Waiting);
             }
+        }
+        // CR 118.12a + CR 608.2d: no player can be asked to pay, so the "you may"
+        // that waited for the payment is offered now.
+        if ability.optional {
+            let mut offered = ability.clone();
+            offered.unless_pay = None;
+            return resolve_chain_body(
+                state,
+                &offered,
+                events,
+                depth,
+                payment_choice,
+                predecessor_look,
+            );
         }
     }
 

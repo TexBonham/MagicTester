@@ -1112,7 +1112,11 @@ fn child_unless_and_up_to_draws_keep_the_prompt_description() {
         assert!(pay || early || late);
         if late {
             assert!(!pay);
-            generic(&r, P1);
+            // The payment is settled, so what is left to decide is the draw alone.
+            assert_eq!(
+                choice(&r, P1)["question"],
+                json!({"type":"DrawCards","player":{"type":"You"},"count":1})
+            );
             decide(&mut r, true);
         }
         finish_draw(&mut r);
