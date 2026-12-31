@@ -91,6 +91,7 @@ mod angels_grace;
 mod angels_grace_2hg;
 mod anger_milled_into_graveyard;
 mod anger_of_the_gods_die_exile;
+mod animated_keyword_before_quoted_ability;
 mod animation_module_counter;
 mod animation_replaces_card_types;
 mod announce_locked_x_runtime;
