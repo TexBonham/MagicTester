@@ -270,6 +270,7 @@ mod sporogenesis;
 mod springheart_nantuko_bestow_landfall;
 mod springheart_realdb_repro;
 mod sproutwatch_dryad;
+mod squad_stops_at_the_mana;
 mod squall_attack_batch_chosen_number;
 mod squandered_resources_sacrificed_land_mana;
 mod squirming_emergence_mana_value_target;

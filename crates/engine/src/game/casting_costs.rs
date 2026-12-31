@@ -5947,12 +5947,10 @@ fn handle_decide_repeatable_additional_cost(
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
 
-    if queued_origin == Some(AdditionalCostOrigin::Replicate)
-        && !replicate_declaration_is_offerable(state, player, &pending, &cost)?
-    {
-        // CR 118.3 + CR 702.56a: Refuse an unaffordable Replicate election before recording payment.
+    if !repeatable_declaration_is_offerable(state, player, &pending, queued_origin, &cost)? {
+        // CR 118.3 + CR 702.56a: Refuse an unaffordable election before recording payment.
         return Err(EngineError::ActionNotAllowed(
-            "This replicate cost cannot be paid".into(),
+            "This additional cost cannot be paid again".into(),
         ));
     }
     if let Some(instance) = queued_instance.as_ref() {
@@ -6008,6 +6006,21 @@ fn next_repeatable_additional_cost(pending: &PendingCast) -> Option<AbilityCost>
     };
 
     Some(cost.clone())
+}
+
+/// CR 118.3 + CR 601.2b: whether one more payment of a cost that may be paid any number of times
+/// can be declared beside everything the cast already costs. Replicate also holds energy back.
+fn repeatable_declaration_is_offerable(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    origin: Option<AdditionalCostOrigin>,
+    cost: &AbilityCost,
+) -> Result<bool, EngineError> {
+    if origin == Some(AdditionalCostOrigin::Replicate) {
+        return replicate_declaration_is_offerable(state, player, pending, cost);
+    }
+    additional_cost_declaration_is_offerable(state, player, pending, cost.clone())
 }
 
 fn replicate_declaration_is_offerable(
@@ -6676,9 +6689,13 @@ fn finish_cost_declarations(
                 printed_additional_cost_ordinal,
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
             } => {
-                if instance.origin == AdditionalCostOrigin::Replicate
-                    && !replicate_declaration_is_offerable(state, player, &pending, &cost)?
-                {
+                if !repeatable_declaration_is_offerable(
+                    state,
+                    player,
+                    &pending,
+                    Some(instance.origin),
+                    &cost,
+                )? {
                     // CR 601.2b + CR 702.56a + CR 702.56b: Exhausting this
                     // instance advances the queue.
                     pending.additional_cost_queue.remove(0);
@@ -6732,7 +6749,15 @@ fn finish_cost_declarations(
             ..
         })
     ) {
-        if let Some(current_cost) = next_repeatable_additional_cost(&pending) {
+        let offerable = match next_repeatable_additional_cost(&pending) {
+            Some(cost)
+                if repeatable_declaration_is_offerable(state, player, &pending, None, &cost)? =>
+            {
+                Some(cost)
+            }
+            _ => None,
+        };
+        if let Some(current_cost) = offerable {
             let times_kicked = pending.ability.context.additional_cost_payment_count;
             return Ok(make_optional_cost_choice(
                 state,
@@ -44679,9 +44704,10 @@ many tokens that are copies of it.)";
         runner
             .act(GameAction::DecideOptionalCost { index: 0 })
             .expect("second squad payment must be accepted");
-        runner
-            .act(GameAction::DecideOptionalCost { index: 1 })
-            .expect("declining further squad payments must finish the cast");
+        assert!(
+            matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+            "no mana is left for a third payment, so the cast is finished"
+        );
         runner.advance_until_stack_empty();
 
         let assault_permanents = runner

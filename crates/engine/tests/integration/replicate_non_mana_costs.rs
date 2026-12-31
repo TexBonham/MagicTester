@@ -1595,7 +1595,7 @@ fn reiterating_bolt_rejects_acceptance_when_an_outstanding_offer_loses_its_budge
     runner.state_mut().players[0].energy = 5;
     assert!(matches!(
         runner.act(GameAction::DecideOptionalCost { index: 0 }),
-        Err(EngineError::ActionNotAllowed(message)) if message == "This replicate cost cannot be paid"
+        Err(EngineError::ActionNotAllowed(message)) if message == "This additional cost cannot be paid again"
     ));
     offer(&runner, AdditionalCostOrigin::Replicate, 1);
     assert_eq!(
