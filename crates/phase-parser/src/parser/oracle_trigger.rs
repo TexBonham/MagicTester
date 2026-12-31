@@ -4287,6 +4287,14 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         }
     }
 
+    // CR 603.2 + CR 608.2k: with no target before it, "that creature's controller may ..." names
+    // the creature that died or entered (Fecundity, Pandemonium).
+    if def.mode == TriggerMode::ChangesZone {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            rebind_actor_to_event_object_controller(execute, &ir.source_text);
+        }
+    }
+
     // CR 120.1 + CR 109.4 + CR 608.2c: A damage trigger with an OBJECT
     // recipient makes "that creature's controller" / "its controller"
     // the controller of the damage RECIPIENT. Both `ParentTargetController` and
@@ -5289,6 +5297,32 @@ fn rebind_grants_to_other_creature_of_block(ability: &mut AbilityDefinition) {
             }
         }
         node = link.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 603.2 + CR 608.2k: the first instruction of a trigger can't refer to a target, so the player
+/// it names by "that creature's controller" is the controller of the event's creature.
+/// CR 603.3d: "any target of their choice" (Pandemonium) lets that player announce the target.
+fn rebind_actor_to_event_object_controller(first: &mut AbilityDefinition, trigger_text: &str) {
+    if first.player_scope != Some(PlayerFilter::ParentObjectTargetController) {
+        return;
+    }
+    first.player_scope = Some(PlayerFilter::TriggeringSourceController);
+    let chooses_target =
+        nom_primitives::scan_at_word_boundaries(&trigger_text.to_lowercase(), |input| {
+            value(
+                (),
+                (
+                    tag::<_, _, OracleError<'_>>("target "),
+                    opt(tag("creature ")),
+                    tag("of their choice"),
+                ),
+            )
+            .parse(input)
+        })
+        .is_some();
+    if chooses_target {
+        first.target_chooser = Some(TargetFilter::TriggeringSourceController);
     }
 }
 

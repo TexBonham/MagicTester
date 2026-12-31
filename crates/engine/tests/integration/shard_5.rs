@@ -405,6 +405,7 @@ mod terra_magical_adept_milled_enchantment;
 mod terror_of_the_peaks_issue_2911;
 mod text_substitution_cr612;
 mod teysa_wojek_investigate_per_opponent;
+mod that_creatures_controller_may;
 mod that_many_of_own_discard_or_sacrifice;
 mod that_player_or_their_planeswalker_damage;
 mod that_players_graveyard_cast_9334;
