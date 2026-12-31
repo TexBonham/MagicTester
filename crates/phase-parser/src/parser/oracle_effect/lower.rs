@@ -619,6 +619,33 @@ pub(super) fn keep_a_look_in_the_library(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 400.12 + CR 601.2c: "Exile any number of target players' graveyards" (Stonespeaker Crystal).
+/// A mass move of a zone's cards announces one player, so the players are announced first, and each
+/// one's zone is then moved.
+pub(super) fn announce_the_owners_of_moved_zones(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(node) = next {
+        let owner = match &*node.effect {
+            Effect::ChangeZoneAll { target, .. }
+                if node.multi_target.is_some() && target.denotes_player_target() =>
+            {
+                Some(target.clone())
+            }
+            _ => None,
+        };
+        if let Some(target) = owner {
+            let mut zone_move = std::mem::replace(&mut *node.effect, Effect::TargetOnly { target });
+            if let Effect::ChangeZoneAll { target, .. } = &mut zone_move {
+                *target = TargetFilter::ParentTarget;
+            }
+            let mut each_zone = AbilityDefinition::new(node.kind, zone_move);
+            each_zone.sub_ability = node.sub_ability.take();
+            node.sub_ability = Some(Box::new(each_zone));
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2c: "Exile up to one target creature you own, then search your library for a basic land
 /// card. Put both cards onto the battlefield under your control". The clause is read once as the
 /// search's own "put it" and once as the return of the exiled card, but it is one instruction: its

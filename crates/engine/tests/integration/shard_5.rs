@@ -178,6 +178,7 @@ mod septic_rats_defending_player_poisoned;
 mod sepulchral_primordial_11616;
 mod serpent_society_ward_poison_cost;
 mod serras_emissary_chosen_card_type_protection;
+mod several_players_graveyards_are_exiled;
 mod sewer_nemesis_chosen_caster;
 mod shadow_kin_milled_copy;
 mod shadowfax_lesser_power_put;
