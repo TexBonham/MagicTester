@@ -13551,6 +13551,68 @@ mod tests {
         assert_eq!((gated.len(), trials), (offered, 0));
     }
 
+    /// "Suspend X—{X}{3}{R}. X can't be 0." is paid without a payment window. The bot takes no X
+    /// that only its last life pays for.
+    #[test]
+    fn a_card_is_not_suspended_for_an_x_that_takes_the_last_life() {
+        use crate::search::{choose_action, score_candidates};
+        use engine::game::scenario_db::GameScenarioDbExt;
+        let db = crate::test_support::shared_integration_card_db();
+        for (land, life) in [
+            ("Mana Confluence", 1),
+            ("Ancient Tomb", 1),
+            ("Ancient Tomb", 2),
+        ] {
+            let case = format!("{land} at {life} life");
+            let mut sc = GameScenario::new();
+            sc.at_phase(Phase::PreCombatMain);
+            sc.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+            sc.with_library_top(P1, &["Card D", "Card E", "Card F"]);
+            sc.with_life(P0, life);
+            for name in ["Mountain"; 5].into_iter().chain([land]) {
+                sc.add_real_card(P0, name, Zone::Battlefield, db);
+            }
+            let card = sc.add_real_card(P0, "Detritivore", Zone::Hand, db);
+            let mut game = sc.build();
+            let suspend = engine::ai_support::legal_actions(game.state())
+                .into_iter()
+                .find(|action| {
+                    matches!(action, GameAction::ActivateAbility { source_id, .. } if *source_id == card)
+                })
+                .expect("Detritivore can be suspended");
+            game.act(suspend).expect("a legal action");
+            let state = game.state();
+            let offered = |value| {
+                engine::ai_support::candidate_actions(state)
+                    .iter()
+                    .any(|candidate| candidate.action == GameAction::ChooseX { value })
+            };
+            assert!(offered(1) && offered(2), "{case}: reach-guard");
+            for difficulty in [AiDifficulty::Easy, AiDifficulty::Medium, AiDifficulty::Hard] {
+                let config = create_config(difficulty, Platform::Native);
+                let weighed: Vec<_> = score_candidates(state, P0, &config)
+                    .into_iter()
+                    .filter_map(|(action, _)| match action {
+                        GameAction::ChooseX { value } => Some(value),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(weighed, [1], "{case}, {difficulty:?}");
+                for seed in 0..5 {
+                    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+                    let action = choose_action(state, P0, &config, &mut rng).expect("an answer");
+                    let mut after = GameRunner::from_state(state.clone());
+                    after.act(action.clone()).expect("a legal answer");
+                    assert_eq!(
+                        after.life(P0),
+                        life,
+                        "{case}, {difficulty:?}, seed {seed}: {action:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// CR 107.4f: "({R/P} can be paid with either {R} or 2 life.)" With 2 life and no red mana the
     /// bot doesn't begin a spell that it could only finish with its last life.
     #[test]
