@@ -468,6 +468,40 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     walk(def, false, false);
 }
 
+/// CR 608.2c + CR 707.10: "Then that creature's controller may pay {2}{U}. If the player does, they
+/// may copy this spell" (Chain Stasis): who paid is who may copy. The payment is scoped to that
+/// player, the copy names them itself, so that it doesn't matter what the spell asked in between.
+pub(super) fn let_the_payer_copy_this_spell(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(node) = next {
+        let paid_by_the_targets_controller =
+            node.optional && node.player_scope == Some(PlayerFilter::ParentObjectTargetController);
+        if let Some(copy) = node.sub_ability.as_deref_mut().filter(|copy| {
+            paid_by_the_targets_controller
+                && copy.optional
+                && copy.player_scope.is_none()
+                && copy.optional_player.is_none()
+                && matches!(
+                    copy.condition,
+                    Some(AbilityCondition::EffectOutcome {
+                        signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+                        ..
+                    })
+                )
+                && matches!(
+                    &*copy.effect,
+                    Effect::CopySpell {
+                        target: TargetFilter::SelfRef,
+                        ..
+                    }
+                )
+        }) {
+            copy.optional_player = Some(TargetFilter::ParentTargetController);
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2c: After a "choose a card …" interactive selection, the chained
 /// "… {remove|put} that many counters {from|on} it" continuation's "it" refers to
 /// the chosen card. The standalone continuation clause lowers its "it" anaphor to

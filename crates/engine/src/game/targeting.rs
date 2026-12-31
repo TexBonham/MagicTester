@@ -4317,6 +4317,12 @@ pub fn resolve_effect_player_ref(
             resolve_live_declared_player(state, ability, *group)
         }
         TargetFilter::SpecificPlayer { id } => super::players::is_alive(state, *id).then_some(*id),
+        // CR 102.1 + CR 103.1: the living player seated next to "you".
+        TargetFilter::Neighbor { direction } => Some(super::players::neighbor(
+            state,
+            ability.controller,
+            *direction,
+        )),
         TargetFilter::Player => ability.targets.iter().find_map(|target| match target {
             TargetRef::Player(player) => Some(*player),
             _ => None,

@@ -2126,6 +2126,23 @@ fn subject_anchored_optional_actor(
     }
 }
 
+/// CR 102.1 + CR 608.2c: "Target creature you control fights target creature the opponent to your
+/// left controls. Then that player may copy this spell" (Barroom Brawl): the only other player the
+/// sentence before names is the opponent to the left. The controller of the first target is "you".
+fn names_the_opponent_to_your_left(earlier: &[ClauseIr], fragment_lower: &str) -> bool {
+    let says_that_player = preceded(
+        opt(tag::<_, _, OracleError<'_>>("then ")),
+        tag("that player may "),
+    )
+    .parse(fragment_lower.trim_start())
+    .is_ok();
+    says_that_player
+        && earlier.last().is_some_and(|clause| {
+            let before = clause.source.fragment().unwrap_or_default().to_lowercase();
+            nom_primitives::scan_contains(&before, "the opponent to your left controls")
+        })
+}
+
 /// CR 608.2c + CR 608.2d: the resolution-scoped actor anaphors admitted as an
 /// optional clause's announcer. Shared by the effect-slot path
 /// (`subject_anchored_optional_actor`) and the subject-channel path
@@ -2202,12 +2219,13 @@ pub(super) fn resolution_optional_actor(actor: &TargetFilter) -> Option<TargetFi
         // `resolve_event_context_target_for_event_or_state`, so each resolves
         // to `None` on every board and silently falls back to the controller.
         // `SourceChosenPlayer`'s authority is `effects::
-        // resolve_player_for_context_ref`, `Neighbor`'s is `players::neighbor`,
-        // `Owner`'s is the object's owner — none of which
-        // `optional_prompt_player` calls. See the plan's Deferral 7.
-        TargetFilter::SourceChosenPlayer
-        | TargetFilter::Neighbor { .. }
-        | TargetFilter::Owner => None,
+        // resolve_player_for_context_ref`, `Owner`'s is the object's owner —
+        // none of which `optional_prompt_player` calls. See the plan's Deferral 7.
+        TargetFilter::SourceChosenPlayer | TargetFilter::Owner => None,
+
+        // CR 102.1: a seat, named by no subject of its own; the one clause that
+        // means it says "that player" (`names_the_opponent_to_your_left`).
+        TargetFilter::Neighbor { .. } => None,
 
         // CR 113.7a + CR 108.3: the triggering SPELL's controller/owner. Both
         // resolve, so this is a decision: the subject grammar never emits them
@@ -4458,6 +4476,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                     Some(group) => TargetFilter::DeclaredPlayer { group },
                     None => TargetFilter::Opponent,
                 });
+            } else if names_the_opponent_to_your_left(&ir.clauses[..clause_index], &fragment_lower)
+            {
+                def.optional_player = Some(TargetFilter::Neighbor {
+                    direction: crate::types::ability::SeatDirection::Left,
+                });
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 // Prefer the effect-slot inference: it reads the post-lowering
                 // target vocabulary (including declarations such as
@@ -6131,6 +6154,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 122.1: bind a mass `PutCounterAll` head's chained "untap
     // them" to the countered set (Lulu, Loyal Hollyphant).
     patch_population_head_tap_anaphor(&mut result);
+    // CR 608.2c: "If the player does, they may copy this spell".
+    super::lower::let_the_payer_copy_this_spell(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
     // continuation's "it" anaphor to the chosen card (Amy Pond). The standalone
     // counter clause lowers "it" to SelfRef; under an `Effect::ChooseFromZone`
