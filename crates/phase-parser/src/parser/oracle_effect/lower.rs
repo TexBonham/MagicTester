@@ -597,6 +597,72 @@ pub(super) fn keep_a_look_in_the_library(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 608.2c: "Exile up to one target creature you own, then search your library for a basic land
+/// card. Put both cards onto the battlefield under your control". The clause is read once as the
+/// search's own "put it" and once as the return of the exiled card, but it is one instruction: its
+/// ruling says that the land and the creature enter at the same time. So it becomes one move of the
+/// chain's set, from wherever its members are; the search adds the found card to that set.
+pub(super) fn fold_move_of_exiled_and_found_card(def: &mut AbilityDefinition) {
+    /// The same way in: nothing but the destination and whose control it is.
+    fn is_the_same_plain_entry(found: &Effect, exiled: &Effect) -> bool {
+        let Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Battlefield,
+            target: TargetFilter::Any,
+            enters_under: found_under,
+            enter_tapped: found_tapped,
+            enters_attacking: false,
+            enter_transformed: false,
+            enter_with_counters,
+            conditional_enter_with_counters,
+            face_down_profile: None,
+            enters_modified_if: None,
+            ..
+        } = found
+        else {
+            return false;
+        };
+        enter_with_counters.is_empty()
+            && conditional_enter_with_counters.is_empty()
+            && matches!(exiled, Effect::ChangeZoneAll {
+                origin: Some(Zone::Exile),
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSet { .. },
+                enters_under,
+                enter_tapped,
+                enters_attacking: false,
+                ..
+            } if enters_under == found_under && enter_tapped == found_tapped)
+    }
+
+    let mut an_exile_came_first = false;
+    let mut next = Some(def);
+    while let Some(node) = next {
+        if an_exile_came_first && matches!(&*node.effect, Effect::SearchLibrary { .. }) {
+            let both = node.sub_ability.as_deref().is_some_and(|found| {
+                found
+                    .sub_ability
+                    .as_deref()
+                    .is_some_and(|exiled| is_the_same_plain_entry(&found.effect, &exiled.effect))
+            });
+            if both {
+                node.sub_ability = node
+                    .sub_ability
+                    .take()
+                    .and_then(|found| found.sub_ability)
+                    .map(|mut both| {
+                        if let Effect::ChangeZoneAll { origin, .. } = &mut *both.effect {
+                            *origin = None;
+                        }
+                        both
+                    });
+            }
+        }
+        an_exile_came_first |= super::is_exile_effect(&node.effect);
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2c: After a "choose a card …" interactive selection, the chained
 /// "… {remove|put} that many counters {from|on} it" continuation's "it" refers to
 /// the chosen card. The standalone continuation clause lowers its "it" anaphor to

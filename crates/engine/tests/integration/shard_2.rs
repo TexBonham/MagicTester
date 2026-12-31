@@ -244,6 +244,7 @@ mod borg_cube_assimilate;
 mod borg_queen_assimilate;
 mod borg_queen_exile_until_assimilate;
 mod borrowed_activated_abilities;
+mod both_cards_enter_together;
 mod bounce_destination_redirect;
 mod bound_by_moonsilver_sacrifice_source_relative_6017;
 mod bow_to_my_command_as_choice;

@@ -1077,8 +1077,13 @@ pub fn resolve(
         // CR 608.2c: A second search owns its result, including an empty one.
         // The ordinary postlude allocates the unbound case; an already-bound
         // chain needs a fresh set before that postlude can union its result.
+        // "Both cards" are still the one an earlier instruction exiled.
         if state.chain_tracked_set_id.is_some()
             && super::resolution_next_needs_tracked_set(state, ability)
+            && !ability
+                .sub_ability
+                .as_deref()
+                .is_some_and(super::moves_chain_set_from_any_zone)
         {
             super::publish_fresh_tracked_set(state, Vec::new());
         }

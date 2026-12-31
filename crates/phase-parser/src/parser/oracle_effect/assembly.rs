@@ -6154,6 +6154,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 122.1: bind a mass `PutCounterAll` head's chained "untap
     // them" to the countered set (Lulu, Loyal Hollyphant).
     patch_population_head_tap_anaphor(&mut result);
+    // CR 608.2c: "Put both cards onto the battlefield" is one move of the exiled and
+    // the found card.
+    super::lower::fold_move_of_exiled_and_found_card(&mut result);
     // CR 701.20e: a look moves no card that no sentence names.
     super::lower::keep_a_look_in_the_library(&mut result);
     // CR 608.2c: "If the player does, they may copy this spell".

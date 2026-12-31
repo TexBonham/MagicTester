@@ -20584,6 +20584,21 @@ pub(crate) fn search_continuation_reads_found_set(continuation: &ResolvedAbility
     chain_references_tracked_set(continuation) || chain_die_table_reads_tracked_set(continuation)
 }
 
+/// CR 608.2c: whether `node` puts the chain's whole set onto the battlefield, each member from
+/// the zone it is in ("Put both cards onto the battlefield": an exiled and a found one). A search
+/// in front of it adds what it found to the set.
+pub(crate) fn moves_chain_set_from_any_zone(node: &ResolvedAbility) -> bool {
+    matches!(
+        &node.effect,
+        Effect::ChangeZoneAll {
+            origin: None,
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        }
+    )
+}
+
 /// CR 706.3b + CR 700.2: does this node, or any later node of its chain before
 /// a mode boundary, roll a die whose results table reads the tracked set?
 fn chain_die_table_reads_tracked_set(node: &ResolvedAbility) -> bool {
