@@ -16068,6 +16068,24 @@ fn effect_manages_own_outcome_flag(effect: &Effect) -> bool {
     )
 }
 
+/// CR 303.4f: whether this `Attach` is the "attached to <host>" of the put before it, which moved
+/// the object that this step names.
+fn attached_by_its_entry(ability: &ResolvedAbility) -> bool {
+    ability.sub_link == SubAbilityLink::ContinuationStep
+        && matches!(
+            &ability.effect,
+            Effect::Attach {
+                attachment: TargetFilter::SelfRef,
+                ..
+            }
+        )
+        && ability
+            .context
+            .forwarded_result_context
+            .as_ref()
+            .is_some_and(|put| !put.object_incarnations.is_empty())
+}
+
 /// CR 608.2c: the resolver's own verdict on whether its instruction was
 /// actually performed, for the effect classes that can resolve as a legitimate
 /// no-op while a printed tail gates on the outcome.
@@ -16147,6 +16165,14 @@ fn resolver_performed_outcome(
             &ability.effect,
             effect_events,
         )),
+        // CR 303.4f + CR 608.2c: "put it onto the battlefield attached to <host>" is one
+        // instruction. The entry attached the object, so its "if you do" asks for the put.
+        Effect::Attach { .. }
+            if attached_by_its_entry(ability)
+                && !mandatory_parent_effect_performed(&ability.effect, effect_events) =>
+        {
+            None
+        }
         // CR 701.3b: an attach that attached nothing was not done.
         Effect::Attach { .. } => Some(mandatory_parent_effect_performed(
             &ability.effect,

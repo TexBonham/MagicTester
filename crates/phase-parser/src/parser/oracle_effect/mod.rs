@@ -56958,7 +56958,11 @@ fn is_search_result_delivery(body: &ParsedEffectClause) -> bool {
             ..
         }
     ) && body.multi_target.is_none()
-        && body.sub_ability.is_none()
+        && body.sub_ability.as_deref().is_none_or(|sub| {
+            // "... put that Aura card onto the battlefield attached to it" (Auratouched Mage)
+            // moves the card with its host.
+            matches!(&*sub.effect, Effect::Attach { .. }) && sub.sub_ability.is_none()
+        })
         && !is_ownership_candidate(GuardReading::State, body)
 }
 
@@ -66400,9 +66404,7 @@ pub(super) struct PutZoneChangeParts {
     /// bound controller and an honest `Effect::unimplemented`.
     pub(super) enters_under: EntersUnderSpec,
     /// CR 303.4i + CR 608.2c: the object the moved permanent enters attached to
-    /// — `Some` only for "... onto the battlefield attached to it" inside a
-    /// per-member iteration, where "it" is the iterated member
-    /// ([`ParseContext::iterated_member_ref`]).
+    /// ("... onto the battlefield attached to it", [`parse_put_attach_host_tail`]).
     pub(super) attach_host: Option<TargetFilter>,
     /// CR 608.2c: `Singular` when a tracked-set anaphor is named by an
     /// indefinite singular noun phrase ("a creature card exiled this way",
@@ -66424,19 +66426,46 @@ fn parse_put_object_determiner_number(target_lower: &str) -> AnaphorNumber {
 }
 
 /// CR 303.4i + CR 608.2c: the post-destination tail "[tapped] [under your
-/// control] attached to it" of a put-onto-the-battlefield clause, consumed to
-/// the end of the clause. Only the iteration-member "it" is recognized; a
-/// self-reference or named host ("attached to this creature") is not.
-fn parse_put_attached_to_iterated_member_tail(after_lower: &str) -> bool {
-    (
-        opt(tag::<_, _, OracleError<'_>>(" tapped")),
-        opt(tag(" under your control")),
-        preceded(tag(" attached to "), tag("it")),
-        opt(tag(".")),
-        eof,
+/// control] attached to <host>" of a put-onto-the-battlefield clause, consumed to
+/// the end of the clause. The host is the source ("this creature", its name), the object
+/// that "that creature" names, or the referent of "it": the member of a per-member
+/// iteration, the object the trigger is about, a chosen object, else the source.
+fn parse_put_attach_host_tail(after_lower: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let (_, host) = delimited(
+        (
+            opt(tag::<_, _, OracleError<'_>>(" tapped")),
+            opt(tag(" under your control")),
+            tag(" attached to "),
+        ),
+        alt((
+            value(
+                TargetFilter::SelfRef,
+                alt((tag("~"), tag("this creature"), tag("this permanent"))),
+            ),
+            value(
+                TargetFilter::ParentTarget,
+                alt((tag("that creature"), tag("that permanent"))),
+            ),
+            map(tag("it"), |it| put_attach_host_of_pronoun(it, ctx)),
+        )),
+        (opt(tag(".")), eof),
     )
-        .parse(after_lower)
-        .is_ok()
+    .parse(after_lower)
+    .ok()?;
+    Some(host)
+}
+
+/// CR 608.2c + CR 608.2k: what "attached to it" names in a put clause.
+fn put_attach_host_of_pronoun(pronoun: &str, ctx: &ParseContext) -> TargetFilter {
+    if let Some(member) = &ctx.iterated_member_ref {
+        return member.clone();
+    }
+    match super::oracle_target::resolve_pronoun_target(&mut ctx.clone(), pronoun) {
+        // Nothing was chosen that "it" could name: the source, also after "return this
+        // card to the battlefield" (Evershrike).
+        TargetFilter::ParentTarget if !ctx.parent_target_available => TargetFilter::SelfRef,
+        referent => referent,
+    }
 }
 
 /// CR 109.5 + CR 400.1: a possessive origin phrase inside a put target span
@@ -66911,14 +66940,11 @@ fn try_parse_put_zone_change_parts(
                     tracked_set_number: AnaphorNumber::Plural,
                 });
             }
-            // CR 303.4i + CR 608.2c: "put <Aura card> onto the battlefield
-            // attached to it" under a per-member iteration — the host is the
-            // iterated member. Tried only when an iterated member exists, so
-            // every other put clause lowers exactly as before.
+            // CR 303.4i + CR 608.2c: "put <Aura card> onto the battlefield attached to
+            // <host>".
             let attach_host = (destination == Zone::Battlefield)
-                .then(|| ctx.iterated_member_ref.clone())
-                .flatten()
-                .filter(|_| parse_put_attached_to_iterated_member_tail(after.lower));
+                .then(|| parse_put_attach_host_tail(after.lower, ctx))
+                .flatten();
             return Some(PutZoneChangeParts {
                 effect: Effect::ChangeZone {
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -75880,52 +75906,51 @@ mod token_population_walk_tests {
     /// CR 303.4i: the put host tail names the source or the referent of its pronoun, to the
     /// end of the clause.
     #[test]
-    fn put_attach_tail_recognizes_only_the_member_pronoun() {
+    fn put_attach_tail_names_its_host() {
+        let read = |tail: &str| parse_put_attach_host_tail(tail, &ParseContext::default());
         for tail in [
             " attached to it",
             " attached to it.",
             " tapped attached to it",
             " under your control attached to it",
-        ] {
-            assert!(parse_put_attached_to_iterated_member_tail(tail), "{tail:?}");
-        }
-        for tail in [
             " attached to this creature",
-            " attached to that token",
+            " attached to ~.",
+        ] {
+            assert_eq!(read(tail), Some(TargetFilter::SelfRef), "{tail:?}");
+        }
+        assert_eq!(
+            read(" attached to that creature"),
+            Some(TargetFilter::ParentTarget)
+        );
+        for tail in [
+            " attached to a creature you control",
             " attached to its",
             " attached to it, then shuffle",
             "",
         ] {
-            assert!(
-                !parse_put_attached_to_iterated_member_tail(tail),
-                "{tail:?}"
-            );
+            assert_eq!(read(tail), None, "{tail:?}");
         }
     }
 
-    /// CR 608.2c: the put host is produced only under an iterated member.
+    /// CR 608.2c: under a per-member iteration "it" is the member; a self-reference never is.
     #[test]
-    fn put_attach_host_requires_an_iterated_member() {
-        let text =
-            "put an Aura card from your hand and/or graveyard onto the battlefield attached to it";
-        let lower = text.to_lowercase();
-        let unbound = try_parse_put_zone_change_parts(&lower, text, &ParseContext::default())
-            .expect("the put parses");
-        assert!(matches!(unbound.effect, Effect::ChangeZone { .. }));
-        assert_eq!(unbound.attach_host, None);
+    fn put_attach_host_of_an_iteration_is_the_member() {
         let ctx = ParseContext {
             iterated_member_ref: Some(TargetFilter::ParentTarget),
             ..ParseContext::default()
         };
-        let bound = try_parse_put_zone_change_parts(&lower, text, &ctx).expect("the put parses");
-        assert_eq!(bound.attach_host, Some(TargetFilter::ParentTarget));
-        // A self-reference host is never the iteration member.
-        let self_text =
-            "put an Aura card from your hand onto the battlefield attached to this creature";
-        let self_lower = self_text.to_lowercase();
-        let self_host =
-            try_parse_put_zone_change_parts(&self_lower, self_text, &ctx).expect("the put parses");
-        assert_eq!(self_host.attach_host, None);
+        for (tail, host) in [
+            ("attached to it", TargetFilter::ParentTarget),
+            ("attached to this creature", TargetFilter::SelfRef),
+        ] {
+            let text = format!(
+                "put an Aura card from your hand and/or graveyard onto the battlefield {tail}"
+            );
+            let put = try_parse_put_zone_change_parts(&text.to_lowercase(), &text, &ctx)
+                .expect("the put parses");
+            assert!(matches!(put.effect, Effect::ChangeZone { .. }));
+            assert_eq!(put.attach_host, Some(host));
+        }
     }
 
     /// CR 608.2k: the put clause of Shadowfax, Lord of Horses reads "lesser
