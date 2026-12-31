@@ -7238,6 +7238,7 @@ impl AdvanceOperands for GameEvent {
                 object_id,
                 countered_by,
                 countered_by_controller: _,
+                countered: _,
             } => {
                 object_id.operands(f);
                 countered_by.operands(f);

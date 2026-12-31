@@ -1197,7 +1197,7 @@ fn f1_countered_spell_reports_after_its_exit() {
     response.act(GameAction::PassPriority).unwrap();
     let done = response.act(GameAction::PassPriority).unwrap();
     assert!(done.events.iter().any(|event| matches!(event,
-        GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P1 }
+        GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P1, .. }
             if *object_id == bolt && *countered_by == counter)));
     exit_then_report(&done.events, bolt, Zone::Graveyard, Countered);
     assert_eq!(reports(&done.events, counter), [Resolved]);

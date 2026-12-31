@@ -425,7 +425,7 @@ fn p3s2a_prismari_copy_magecraft_reads_live_and_countered_overrun() {
             let events = finish_top(&mut r, counter);
             assert!(events.iter().any(|event| matches!(
                 event,
-                GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P1 }
+                GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P1, .. }
                     if *object_id == copy && *countered_by == counter
             )), "Counterspell countered the specific copy");
             assert!(

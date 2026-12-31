@@ -259,7 +259,7 @@ fn mana_leak_unless_payment_respects_spell_restriction_polarity() {
         assert_eq!(state.objects[&shock].zone, shock_zone);
         assert_eq!(state.players[1].mana_pool.total(), mana_left);
         assert_eq!(result.events.iter().filter(|event| matches!(event,
-            GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P0 }
+            GameEvent::SpellCountered { object_id, countered_by, countered_by_controller: P0, .. }
             if *object_id == shock && *countered_by == mana_leak
         )).count(), usize::from(!pays));
         assert_eq!(state.waiting_for, WaitingFor::Priority { player: P0 });
