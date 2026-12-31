@@ -8982,6 +8982,7 @@ pub fn compute_card_face_coverage(
     check_untargeted_opponent_pile_assimilate(face, &mut missing);
     check_confirmed_misparse(face, &mut missing);
     check_unrun_card_type(face, &mut missing);
+    check_unread_enchant(face, &mut missing);
     match entry_projection {
         EntryProjectionPolicy::Include => check_entry_projection(face, &mut missing),
         EntryProjectionPolicy::Exclude => {}
@@ -9067,6 +9068,18 @@ pub const VANGUARD_RUNTIME_GAP: &str = "CardType:Vanguard";
 fn check_unrun_card_type(face: &CardFace, missing: &mut Vec<String>) {
     if face.card_type.core_types.contains(&CoreType::Vanguard) {
         missing.push(VANGUARD_RUNTIME_GAP.to_string());
+    }
+}
+
+/// CR 303.4a: an Aura whose "Enchant …" line isn't read has nothing it can be cast at.
+fn check_unread_enchant(face: &CardFace, missing: &mut Vec<String>) {
+    if face.card_type.subtypes.iter().any(|kind| kind == "Aura")
+        && !face
+            .keywords
+            .iter()
+            .any(|keyword| matches!(keyword, Keyword::Enchant(_)))
+    {
+        missing.push("Keyword:Enchant".to_string());
     }
 }
 

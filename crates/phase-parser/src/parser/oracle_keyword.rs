@@ -487,12 +487,14 @@ fn parse_keyword_list_with_policy(
     // The comma-separated list is a single keyword (one TargetFilter::Or), not
     // multiple comma-separated keywords. Detect and handle before the generic
     // comma-split path which would treat "land" and "or planeswalker" as
-    // unrecognized keyword parts and reject the line. Gated on MTGJSON reporting
-    // "Enchant" so non-enchant "X, Y, or Z" lines are unaffected.
-    if mtgjson_keyword_names.iter().any(|n| n == "enchant") {
-        if let Some(kw) = try_parse_multi_type_enchant(line) {
-            return Some(vec![kw]);
-        }
+    // unrecognized keyword parts and reject the line. Both readers demand the
+    // word "enchant", so other "X, Y, or Z" lines are unaffected, and the faces
+    // of a two-faced card, whose own keyword names MTGJSON doesn't say, are read
+    // like any other.
+    if let Some(kw) =
+        try_parse_multi_type_enchant(line).or_else(|| parse_described_enchant(line, policy))
+    {
+        return Some(vec![kw]);
     }
 
     let raw_parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
@@ -724,6 +726,37 @@ fn try_parse_multi_type_enchant(line: &str) -> Option<Keyword> {
         .collect();
 
     Some(Keyword::Enchant(TargetFilter::Or { filters }))
+}
+
+/// CR 303.4a + CR 702.5a: an "Enchant …" line that the enchant grammar doesn't know, read as the
+/// noun phrase it is ("Enchant red or green creature", "Enchant creature with power 3 or less",
+/// "Enchant nonland permanent"). Only permanents: a player, a spell or a card in another zone
+/// stays unread.
+fn parse_described_enchant(line: &str, policy: KeywordRemainderPolicy) -> Option<Keyword> {
+    let lower = line.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (phrase, _) = tag::<_, _, OracleError<'_>>("enchant ")
+        .parse(lower.as_str())
+        .ok()?;
+    if matches!(policy.parse_part(&lower), Some(Keyword::Enchant(_))) {
+        return None;
+    }
+    let (filter, rest) = parse_type_phrase_folding(phrase);
+    (rest.trim().is_empty() && describes_permanents(&filter)).then_some(Keyword::Enchant(filter))
+}
+
+fn describes_permanents(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            !typed.type_filters.is_empty()
+                && !typed
+                    .type_filters
+                    .iter()
+                    .any(|kind| matches!(kind, TypeFilter::Instant | TypeFilter::Sorcery))
+                && filter.extract_zones().is_empty()
+        }
+        TargetFilter::Or { filters } => filters.iter().all(describes_permanents),
+        _ => false,
+    }
 }
 
 /// CR 702.21a: Parse a non-mana ward cost from the em-dash remainder.
@@ -7147,6 +7180,56 @@ mod tests {
             super::try_parse_multi_type_enchant("Enchant creature or Goblin").is_none(),
             "creature subtypes must not be accepted as artifact enchant target legs"
         );
+    }
+
+    /// Every kind of phrase that is printed behind "Enchant" and isn't a plain type.
+    #[test]
+    fn enchant_reads_a_described_permanent() {
+        let read = |line: &str| extract_granted_keyword_list(line, &["enchant".to_string()]);
+        for line in [
+            "Enchant nonland permanent",
+            "Enchant red or green creature",
+            "Enchant nonblack creature",
+            "Enchant black creature",
+            "Enchant artifact creature",
+            "Enchant noncommander creature",
+            "Enchant nonbasic land",
+            "Enchant Wall",
+            "Enchant Giant you control",
+            "Enchant creature you don't control",
+            "Enchant creature with power 3 or less",
+            "Enchant creature with mana value 2 or less",
+        ] {
+            assert!(
+                matches!(read(line).as_deref(), Some([Keyword::Enchant(_)])),
+                "{line}: {:?}",
+                read(line)
+            );
+        }
+        for line in [
+            "Enchant zone",
+            "Enchant two creatures",
+            "Enchant your library",
+            "Enchant instant or sorcery spell on the stack",
+        ] {
+            assert!(
+                !matches!(read(line).as_deref(), Some([Keyword::Enchant(_)])),
+                "{line}: {:?}",
+                read(line)
+            );
+        }
+        // The back of a two-faced card: no keyword names of its own.
+        let back = extract_granted_keyword_list(
+            "Enchant creature or planeswalker an opponent controls",
+            &["__force_keyword_extract__".to_string()],
+        );
+        let Some([Keyword::Enchant(TargetFilter::Or { filters })]) = back.as_deref() else {
+            panic!("both types: {back:?}");
+        };
+        assert!(filters.iter().all(|leg| matches!(
+            leg,
+            TargetFilter::Typed(typed) if typed.controller == Some(ControllerRef::Opponent)
+        )));
     }
 
     // ── Cumulative upkeep display (CR 702.24a) ──
