@@ -1207,8 +1207,18 @@ fn prompt_described_host_choice(
     }
     // CR 115.1d + CR 608.2d: the host candidates are the BATTLEFIELD objects
     // matching the described filter — the same enumeration the explicit-slot
-    // attachment branch above uses.
-    let mut hosts = battlefield_ids_matching_filter(state, ability, host_filter);
+    // attachment branch above uses. Where the attachment is on something, the
+    // whole filter is judged relative to that host below: "another creature" is
+    // other than the one the Aura is on, not other than the source, which may be
+    // the new host itself (Autumn-Tail, Kitsune Sage).
+    let is_on_a_host = attachment_ids
+        .iter()
+        .any(|&attachment_id| attachment_current_host(state, attachment_id).is_some());
+    let mut hosts = if is_on_a_host {
+        state.battlefield.iter().copied().collect()
+    } else {
+        battlefield_ids_matching_filter(state, ability, host_filter)
+    };
     // CR 608.2d "can't choose an option that's illegal or impossible" +
     // CR 702.5a + CR 303.4j + CR 301.5c: offer only hosts the instruction can
     // actually attach to — the COMPLETE authority the executor's Aura gate
@@ -1854,12 +1864,24 @@ fn resolve_attach_target<'a>(
         }
         let ctx = FilterContext::from_ability(ability);
         let effective = crate::game::effects::resolved_object_filter(state, ability, filter);
-        return matches_target_filter(state, host.object_id, &effective, &ctx)
-            .then_some(host.object_id)
-            .map_or(
-                AttachHostTargetResolution::Missing,
-                AttachHostTargetResolution::Found,
-            );
+        // CR 608.2d: a host chosen on resolution is "another" than the one the attachment is
+        // on, and may be the source ([`prompt_described_host_choice`]).
+        let is_on_a_host = attachment_ids
+            .iter()
+            .any(|&attachment_id| attachment_current_host(state, attachment_id).is_some());
+        let admitted = matches_target_filter(state, host.object_id, &effective, &ctx)
+            || is_on_a_host
+                && host_choice_admissible_for_attachment_references(
+                    state,
+                    ability,
+                    filter,
+                    host.object_id,
+                    attachment_ids,
+                );
+        return admitted.then_some(host.object_id).map_or(
+            AttachHostTargetResolution::Missing,
+            AttachHostTargetResolution::Found,
+        );
     }
 
     let target = match filter {

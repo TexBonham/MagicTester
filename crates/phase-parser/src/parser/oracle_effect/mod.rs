@@ -15158,6 +15158,11 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    // CR 115.10a + CR 608.2d: only the Aura is a target, the new host is chosen on resolution.
+    if let Some(clause) = imperative::try_parse_attach_targeted_to_another_host(tp, ctx) {
+        return clause;
+    }
+
     // CR 122.1 + CR 608.2d: Shared-target counter choice with a shared
     // trailing target phrase (Inspirit class).
     if let Some(clause) = try_parse_put_counter_choice(tp, ctx) {

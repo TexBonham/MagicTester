@@ -1173,22 +1173,26 @@ fn tetravite_refuses_aura_movement() {
     let initial_host = Some(AttachTarget::Object(host));
     assert_eq!(runner.state().objects[&aura].attached_to, initial_host);
     let index = activation(&runner, crown);
-    let mut positive = GameRunner::from_state(runner.state().clone());
-    positive
-        .activate(crown, index)
-        .target_objects(&[aura, ordinary])
-        .resolve();
-    assert_priority(&positive, P0);
+    // Only the Aura is a target; the new host is chosen on resolution, and the token isn't offered.
+    runner.activate(crown, index).target_object(aura).resolve();
+    let WaitingFor::EffectZoneChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("a host is chosen: {:?}", runner.state().waiting_for);
+    };
+    assert!(cards.contains(&ordinary) && !cards.contains(&token));
+    runner
+        .act(GameAction::SelectCards { cards: vec![token] })
+        .expect_err("the token can't be enchanted");
+    assert_eq!(runner.state().objects[&aura].attached_to, initial_host);
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![ordinary],
+        })
+        .unwrap();
+    assert_priority(&runner, P0);
     assert_eq!(
-        positive.state().objects[&aura].attached_to,
+        runner.state().objects[&aura].attached_to,
         Some(AttachTarget::Object(ordinary))
     );
-    runner
-        .activate(crown, index)
-        .target_objects(&[aura, token])
-        .resolve();
-    assert_priority(&runner, P0);
-    assert_eq!(runner.state().objects[&aura].attached_to, initial_host);
     assert!(runner.state().objects[&crown].tapped);
 }
 

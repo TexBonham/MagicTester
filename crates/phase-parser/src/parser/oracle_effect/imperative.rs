@@ -10368,16 +10368,7 @@ pub(super) fn parse_utility_imperative_ast(
             // (Autumn-Tail, Kitsune Sage) names a creature other than the one the Aura is on. The
             // source may well be the new host, so the source exclusion "another" reads as
             // elsewhere doesn't stand here.
-            let on_described_host =
-                crate::types::ability::filter_contains_filter_prop(&attachment, &|prop| {
-                    matches!(
-                        prop,
-                        FilterProp::AttachedTo {
-                            to: AttachmentReferent::Host { .. }
-                        }
-                    )
-                });
-            if on_described_host {
+            if names_a_described_host(&attachment) {
                 if let TargetFilter::Typed(recipient) = &mut target {
                     recipient
                         .properties
@@ -10552,18 +10543,82 @@ fn parse_explicit_targeted_attach(
 
 /// CR 303.4b + CR 701.3a: an attachment operand that names what it is on ("target Aura or
 /// Equipment attached to a creature you control", Halvar, God of Battle), up to the " to " that
-/// leads to the new host. The " to " of "attached to" belongs to the operand.
+/// leads to the new host. The " to " of "attached to" belongs to the operand. Only a host that the
+/// target grammar reads counts: "a creature or land" (Enchantment Alteration) isn't one yet. The
+/// player "you" is one, too ("a Curse attached to you", Lynde, Cheerful Tormentor).
 fn parse_attachment_on_described_host(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
-    recognize((
-        verify(take_until(" attached to "), |noun: &str| {
-            take_until::<_, _, OracleError<'_>>(" to ")
-                .parse(noun)
-                .is_err()
-        }),
-        tag(" attached to "),
-        take_until(" to "),
-    ))
+    verify(
+        recognize((
+            verify(take_until(" attached to "), |noun: &str| {
+                take_until::<_, _, OracleError<'_>>(" to ")
+                    .parse(noun)
+                    .is_err()
+            }),
+            tag(" attached to "),
+            take_until(" to "),
+        )),
+        |operand: &str| {
+            let (attachment, unread) = parse_target(operand);
+            unread.trim().is_empty() && names_a_described_host(&attachment)
+                || all_consuming((
+                    take_until::<_, _, OracleError<'_>>(" attached to you"),
+                    tag(" attached to you"),
+                ))
+                .parse(operand)
+                .is_ok()
+        },
+    )
     .parse(input)
+}
+
+/// CR 303.4b: whether an attachment operand names what it is on ("attached to a creature").
+fn names_a_described_host(attachment: &TargetFilter) -> bool {
+    crate::types::ability::filter_contains_filter_prop(attachment, &|prop| {
+        matches!(
+            prop,
+            FilterProp::AttachedTo {
+                to: AttachmentReferent::Host { .. }
+            }
+        )
+    })
+}
+
+/// CR 115.10a + CR 608.2d: "attach target Aura attached to a creature to another creature" (Crown
+/// of the Ages, Autumn-Tail, Kitsune Sage) targets the Aura alone. The new host is chosen as the
+/// instruction is carried out, among the creatures the Aura can enchant other than the one it is
+/// on — the reading of "Attach it to another permanent it can enchant" (Aura Graft) behind a head
+/// that declares the Aura. A host that says "target" (Halvar, God of Battle) stays with
+/// [`parse_explicit_targeted_attach`].
+pub(super) fn try_parse_attach_targeted_to_another_host(
+    tp: TextPair<'_>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let ((attachment_text, host_text), _) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = (tag("attach "), peek(tag("target "))).parse(input)?;
+        let (input, attachment) = parse_attachment_on_described_host(input)?;
+        let (input, _) = (tag(" to "), peek(tag("another "))).parse(input)?;
+        let (input, host) = rest.parse(input)?;
+        Ok((input, (attachment.to_string(), host.to_string())))
+    })?;
+    let (attachment, _) = parse_target_with_ctx(&attachment_text, ctx);
+    let (host, unread) = parse_target_with_ctx(&host_text, ctx);
+    if !unread.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let mut attach = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Attach {
+            attachment: TargetFilter::ParentTarget,
+            target: host,
+            selection: AttachSelection::AtResolution {
+                count: AttachCardinality::One,
+            },
+        },
+    );
+    attach.target_choice_timing = TargetChoiceTiming::Resolution;
+    let mut clause = parsed_clause(Effect::TargetOnly { target: attachment });
+    clause.sub_ability = Some(Box::new(attach));
+    Some(clause)
 }
 
 /// CR 115.1d + CR 115.10a: Parse the optional cardinality prefix of an attach
