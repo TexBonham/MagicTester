@@ -132633,11 +132633,9 @@ fn each_player_looks_reveals_and_gains() {
     assert_eq!(life.player_scope, Some(PlayerFilter::All));
 }
 
-/// CR 608.2c: "Put the rest on the bottom" is an instruction of its own, so it follows also
-/// when the player declines the optional cast before it. What it moves is the revealed cards
-/// that are still in the library. With a cast that is less than the text says: the cast step
-/// reads no "from among cards revealed this way" and exiles all of them (the card's row in
-/// `confirmed-misparses.toml`).
+/// CR 608.2c + CR 608.2g: "Put the rest on the bottom" is an instruction of its own, so it
+/// follows also when the player declines the optional cast before it. The cast picks from the
+/// revealed cards and takes them out of the library, so the rest are the cards that it left.
 #[test]
 fn the_rest_of_a_reveal_does_not_hang_on_an_optional_cast() {
     let parsed = parse_printed(
@@ -132646,31 +132644,24 @@ fn the_rest_of_a_reveal_does_not_hang_on_an_optional_cast() {
         &[],
         "Whenever you cast a spell from your hand, reveal the top X cards of your library, where X is that spell's mana value. You may cast a spell with mana value X or less from among cards revealed this way without paying its mana cost. Put the rest on the bottom of your library in a random order.",
     );
-    let mut defs = Vec::new();
-    walk_ability_chain(
-        parsed.triggers[0].execute.as_deref().expect("an effect"),
-        &mut defs,
-    );
-    let [reveal, cast, rest] = defs.as_slice() else {
-        panic!("a reveal, a cast and the rest, got {defs:?}");
-    };
-    assert!(matches!(&*reveal.effect, Effect::Dig { .. }));
+    let reveal = parsed.triggers[0].execute.as_deref().expect("an effect");
+    assert!(matches!(&*reveal.effect, Effect::Dig { reveal: true, .. }));
+    let cast = reveal.sub_ability.as_deref().expect("the cast");
     assert!(matches!(&*cast.effect, Effect::CastFromZone { .. }) && cast.optional);
-    assert!(
-        matches!(
-            &*rest.effect,
-            Effect::ChangeZoneAll {
-                origin: Some(Zone::Library),
-                destination: Zone::Library,
-                target: TargetFilter::LastRevealed,
-                library_position: Some(LibraryPosition::Bottom),
-                random_order: true,
-                ..
-            }
-        ),
-        "{rest:?}"
-    );
-    assert_eq!(rest.sub_link, SubAbilityLink::SequentialSibling);
+    for (answer, rest) in [("yes", &cast.sub_ability), ("no", &cast.else_ability)] {
+        let rest = rest.as_deref().expect(answer);
+        assert!(
+            matches!(
+                &*rest.effect,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::ExiledBySource,
+                    position: LibraryPosition::Bottom,
+                    ..
+                }
+            ),
+            "{answer}: {rest:?}"
+        );
+    }
 }
 
 /// CR 118.12a + CR 201.5: the characteristic amount of an "unless its controller

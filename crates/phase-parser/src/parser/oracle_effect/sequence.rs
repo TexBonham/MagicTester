@@ -398,6 +398,17 @@ fn is_search_result_put_onto_battlefield_restatement(lower: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// CR 701.23a + CR 608.2c: "put them into your hand" or "puts it into their hand", said
+/// again after a search whose own move already does that.
+fn is_search_result_put_into_hand_restatement(lower: &str) -> bool {
+    all_consuming(terminated(
+        parse_search_result_put_into_hand_restatement,
+        opt(tag(".")),
+    ))
+    .parse(strip_search_result_subject(lower.trim()))
+    .is_ok()
+}
+
 /// CR 608.2c: True when `before_lower` contains "draft a card from " followed by
 /// "spellbook" as its terminal noun phrase before " and ".
 fn is_spellbook_draft_bare_and_prefix(before_lower: &str) -> bool {
@@ -1200,7 +1211,8 @@ pub(super) fn clause_preserves_reveal_population(effect: &Effect) -> bool {
 /// look? "The rest" are the looked-at cards that nobody took, so the look stays its
 /// antecedent as long as nothing in between puts forward cards of its own, which would
 /// have a rest of their own: a second look, a search, a mill, a choice from a zone, or a
-/// clause that wasn't read at all.
+/// clause that wasn't read at all. A cast "from among" the cards is not crossed either: that
+/// choice from the library owns the rest itself (Sunbird's Invocation).
 ///
 /// Like [`clause_preserves_reveal_population`], whose effects qualify here too, this is an
 /// allow-list: these act on the card that was taken, on a player, or on the revealed cards
@@ -1215,7 +1227,6 @@ pub(super) fn clause_leaves_looked_at_rest(effect: &Effect) -> bool {
                 | Effect::Transform { .. }
                 | Effect::Conjure { .. }
                 | Effect::ApplyPerpetual { .. }
-                | Effect::CastFromZone { .. }
                 | Effect::ChangeZone {
                     target: TargetFilter::ParentTarget,
                     ..
@@ -12285,6 +12296,16 @@ pub(super) fn parse_followup_continuation_ast_with_provenance(
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }
+        // CR 701.23a + CR 608.2c: the move of a search of several zones names no origin.
+        // Said again for more than one card ("put them into your hand", The Five Doctors) or
+        // for a named player ("puts it into their hand", Auditore Ambush), it is that move too.
+        Effect::ChangeZone {
+            origin: None,
+            destination: Zone::Hand,
+            ..
+        } if is_search_result_put_into_hand_restatement(&lower) => {
+            Some(ContinuationAst::SearchResultClauseHandled)
+        }
         Effect::SearchOutsideGame {
             opponent_choice: None,
             ..
@@ -13503,6 +13524,9 @@ mod tests {
         for text in [
             "Destroy target creature. You may search your library and/or graveyard for a card named Liliana, Death Mage, reveal it, and put it into your hand. If you search your library this way, shuffle.",
             "Search your library for a card, put that card into your hand, then shuffle.",
+            // The Five Doctors and the second mode of Auditore Ambush.
+            "Search your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle.",
+            "Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
         ] {
             let parsed = super::super::parse_effect_chain(text, AbilityKind::Spell);
             let mut node = Some(&parsed);
