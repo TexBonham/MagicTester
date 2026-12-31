@@ -12717,9 +12717,28 @@ fn source_context_from_filter<'a>(
                     .push(ChosenAttribute::CardName(name.clone()));
             }
         }
+        // CR 113.7a + CR 608.2h: an Aura or Equipment sacrificed to pay for its ability (Briar
+        // Shield) was on this object, which is still "enchanted creature" for that ability.
+        let host_of_a_departed_source = || {
+            let ability = ability.filter(|ability| {
+                ability.announced_source_incarnation.is_some()
+                    && source_obj.is_none_or(|source| source.zone != Zone::Battlefield)
+                    && lki
+                        .subtypes
+                        .iter()
+                        .any(|subtype| subtype == "Aura" || subtype == "Equipment")
+            })?;
+            let host = crate::game::targeting::source_attachment_host(state, ability)?;
+            Some(crate::game::game_object::AttachTarget::Object(
+                host.object_id,
+            ))
+        };
+        let attached_to = source_obj
+            .and_then(|source| source.attached_to)
+            .or_else(host_of_a_departed_source);
         (
             lki,
-            source_obj.and_then(|source| source.attached_to),
+            attached_to,
             source_obj.map_or_else(Vec::new, |source| source.saddled_by.clone()),
             source_obj.map_or_else(Vec::new, |source| source.convoked_creatures.clone()),
         )
