@@ -2413,7 +2413,9 @@ pub(crate) fn parse_all_subject_are_color(
     let (colors, extra_mods) = parse_color_and_trailing_modifications(predicate)?;
 
     let affected = match type_filter {
-        TypeFilter::Subtype(s) => TargetFilter::Typed(typed_filter_for_subtype(&s)),
+        TypeFilter::Subtype(s) => {
+            permanents_of_the_type(TargetFilter::Typed(typed_filter_for_subtype(&s)))
+        }
         other => TargetFilter::Typed(TypedFilter::new(other)),
     };
     let mut modifications = vec![ContinuousModification::SetColor { colors }];

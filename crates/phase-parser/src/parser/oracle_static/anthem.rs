@@ -273,6 +273,7 @@ pub(crate) fn parse_typed_you_control(
             // CR 205.3m: Try compound subtypes first ("Ninja and Rogue", "Elf or Warrior")
             if let Some(compound_filter) =
                 try_parse_compound_subtypes(desc_remaining, &extra_props, is_other)
+                    .map(permanents_of_the_type)
             {
                 let compound_filter = match attachment_props {
                     Some(props) => add_properties(compound_filter, props),
@@ -348,9 +349,9 @@ pub(crate) fn parse_typed_you_control(
                     let subtype_name = parse_subtype(noun)
                         .map(|(canonical, _)| canonical)
                         .unwrap_or_else(|| noun.trim_end_matches('s').to_string());
-                    TargetFilter::Typed(
+                    permanents_of_the_type(TargetFilter::Typed(
                         typed_filter_for_subtype(&subtype_name).controller(ControllerRef::You),
-                    )
+                    ))
                 } else {
                     return None;
                 }
@@ -364,11 +365,11 @@ pub(crate) fn parse_typed_you_control(
                 let subtype_name = parse_subtype(desc_remaining)
                     .map(|(canonical, _)| canonical)
                     .unwrap_or_else(|| desc_remaining.trim_end_matches('s').to_string());
-                TargetFilter::Typed(
+                permanents_of_the_type(TargetFilter::Typed(
                     typed_filter_for_subtype(&subtype_name)
                         .controller(ControllerRef::You)
                         .properties(extra_props),
-                )
+                ))
             } else {
                 return None;
             };
@@ -1862,11 +1863,12 @@ mod subject_descriptor_tests {
             ),
             (
                 "Each Skeleton you control has trample, attacks each combat if able, and gets +X/+0, where X is the number of other Skeletons you control.",
-                TypedFilter::creature().subtype("Skeleton".into()),
+                // CR 109.2: no word "creatures", so any permanent of the type.
+                TypedFilter::default().subtype("Skeleton".into()),
             ),
             (
                 "All Cats you control are Dogs in addition to their other types.",
-                TypedFilter::creature().subtype("Cat".into()),
+                TypedFilter::default().subtype("Cat".into()),
             ),
         ] {
             assert_affects_controlled(line, subject);

@@ -5518,15 +5518,32 @@ fn parse_shared_controller_compound_subject_filter(subject: &TextPair<'_>) -> Op
         return None;
     }
 
+    // "Each Beast, Camel, Horse, Elephant, and Wolf creature you control" (Jandor, Fortuned
+    // Traveler): the singular noun at the end belongs to every type of the list.
+    let ends_in_the_noun = |item: &str| {
+        all_consuming((
+            take_until::<_, _, OracleError<'_>>(" creature"),
+            tag(" creature"),
+        ))
+        .parse(item)
+        .is_ok()
+    };
+    let shares_the_noun = items.last().is_some_and(|item| ends_in_the_noun(item));
+
     let mut filters = Vec::new();
     for item in items {
         if item.is_empty() {
             return None;
         }
-        let item_subject = if distribute_other {
-            format!("other {item}{suffix}")
+        let noun = if shares_the_noun && !ends_in_the_noun(item) {
+            " creature"
         } else {
-            format!("{item}{suffix}")
+            ""
+        };
+        let item_subject = if distribute_other {
+            format!("other {item}{noun}{suffix}")
+        } else {
+            format!("{item}{noun}{suffix}")
         };
         let item_filter = parse_continuous_subject_filter(&item_subject)?;
         // Fail-safe: an intra-subject mis-split (e.g. a qualifier containing
@@ -6050,8 +6067,16 @@ pub(crate) fn typed_you_control_descriptor_filter(
         ));
     }
 
+    // CR 109.2: "Slivers you control" says nothing of creatures.
+    let of_the_type = |filter: TargetFilter| {
+        if creature_subject {
+            filter
+        } else {
+            permanents_of_the_type(filter)
+        }
+    };
     if let Some(filter) = try_parse_compound_subtypes(descriptor.original, &[], false) {
-        return Some(filter);
+        return Some(of_the_type(filter));
     }
 
     let singular_core_descriptor = strip_one_trailing_ascii_s(descriptor.lower);
@@ -6070,9 +6095,9 @@ pub(crate) fn typed_you_control_descriptor_filter(
         let subtype_name = parse_subtype(descriptor.original)
             .map(|(canonical, _)| canonical)
             .unwrap_or_else(|| descriptor.original.to_string());
-        return Some(TargetFilter::Typed(
+        return Some(of_the_type(TargetFilter::Typed(
             typed_filter_for_subtype(&subtype_name).controller(ControllerRef::You),
-        ));
+        )));
     }
 
     None
@@ -6742,11 +6767,11 @@ pub(crate) fn parse_creature_subject_filter(subject: &str) -> Option<TargetFilte
         }
         // CR 205.3m: Use parse_subtype for irregular plurals (Elves→Elf, Dwarves→Dwarf)
         if let Some((canonical, _)) = parse_subtype(descriptor_text) {
-            return Some(scoped_subject_filter(
+            return Some(permanents_of_the_type(scoped_subject_filter(
                 TypedFilter::creature().subtype(canonical),
                 controller,
                 has_other,
-            ));
+            )));
         }
         descriptor_text.trim_end_matches('s').trim()
     } else {

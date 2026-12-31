@@ -6269,12 +6269,12 @@ fn life_and_limb_real_text_dual_subject_animation() {
         "Forest must never be reinterpreted as a creature subject: {:?}",
         def.affected
     );
-    // Saproling conjunct: a CREATURE with subtype Saproling.
+    // Saproling conjunct: CR 109.2, "all Saprolings" are all permanents of that type.
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
+            if tf.type_filters.len() == 1
                 && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Saproling")))),
-        "Saproling conjunct must be a creature subtype: {:?}",
+        "Saproling conjunct must be the subtype alone: {:?}",
         def.affected
     );
 
@@ -6328,16 +6328,16 @@ fn compound_subject_animation_replacement_predicate() {
     assert_eq!(filters.len(), 2, "one disjunct per subject: {filters:?}");
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
+            if tf.type_filters.len() == 1
                 && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Elf")))),
-        "Elf conjunct must be creature subtype Elf: {:?}",
+        "Elf conjunct must be the subtype alone: {:?}",
         def.affected
     );
     assert!(
         filters.iter().any(|f| matches!(f, TargetFilter::Typed(tf)
-            if tf.type_filters.contains(&TypeFilter::Creature)
+            if tf.type_filters.len() == 1
                 && tf.type_filters.iter().any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Goblin")))),
-        "Goblin conjunct must be creature subtype Goblin: {:?}",
+        "Goblin conjunct must be the subtype alone: {:?}",
         def.affected
     );
 
@@ -21009,7 +21009,8 @@ fn legendary_subtype_subject_peels_supertype_and_keeps_subtype() {
         Some("Human"),
         "remainder must be the real subtype, not a fabricated 'Legendary Human'"
     );
-    assert!(tf.type_filters.contains(&TypeFilter::Creature));
+    // CR 109.2: "Humans", not "Human creatures".
+    assert!(!tf.type_filters.contains(&TypeFilter::Creature));
     assert!(
         tf.properties.contains(&FilterProp::HasSupertype {
             value: Supertype::Legendary,
@@ -29419,9 +29420,8 @@ fn static_all_elves_are_green() {
     assert_eq!(def.mode, StaticMode::Continuous);
     if let Some(TargetFilter::Typed(ref tf)) = def.affected {
         assert!(
-            tf.type_filters.contains(&TypeFilter::Creature),
-            "Expected Creature type filter (Elves route via typed_filter_for_subtype), \
-                 got {:?}",
+            !tf.type_filters.contains(&TypeFilter::Creature),
+            "CR 109.2: \"Elves\" are all Elf permanents, got {:?}",
             tf.type_filters
         );
         assert!(
