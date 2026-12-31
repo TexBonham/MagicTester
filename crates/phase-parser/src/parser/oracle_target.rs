@@ -5468,6 +5468,7 @@ fn parse_type_phrase_folding_unbound<'a>(
         &mut properties,
         &mut controller,
         provenance_time,
+        that_players_zone_owner(ctx),
     );
 
     // CR 201.2 + CR 400.1: the same-name suffix may also follow the zone phrase
@@ -5585,9 +5586,11 @@ fn parse_type_phrase_folding_unbound<'a>(
     // the chosen type" ("target creature card of the chosen type from your
     // graveyard", From the Rubble). The primary `parse_zone_suffix` arm above
     // runs before this suffix.
-    if let Some((zone_props, zone_ctrl, consumed)) =
-        parse_zone_suffix_with_ownership(&lower[pos..], noun_phrase_ownership(&properties))
-    {
+    if let Some((zone_props, zone_ctrl, consumed)) = parse_zone_suffix_with_ownership(
+        &lower[pos..],
+        noun_phrase_ownership(&properties),
+        that_players_zone_owner(ctx),
+    ) {
         extend_zone_properties(&mut properties, zone_props);
         pos += consumed;
         if controller.is_none() {
@@ -5902,6 +5905,7 @@ fn parse_type_phrase_folding_unbound<'a>(
                 if let Some((zone_props, zone_ctrl, consumed)) = parse_zone_suffix_with_ownership(
                     &lower[pos..],
                     noun_phrase_ownership(&properties),
+                    that_players_zone_owner(ctx),
                 ) {
                     extend_zone_properties(&mut properties, zone_props);
                     pos += consumed;
@@ -9923,7 +9927,7 @@ fn parse_mana_value_suffix_with_referent(
             .or_else(|| {
                 let (phrase, zone_tail) =
                     nom_primitives::scan_split_at_phrase(raw_phrase, |input| {
-                        parse_zone_suffix_nom(input, NounPhraseOwnership::Unestablished)
+                        parse_zone_suffix_nom(input, NounPhraseOwnership::Unestablished, None)
                     })?;
                 let offset = raw_phrase.len() - zone_tail.len();
                 parse_value(phrase).map(|value| (value, &after_equal_to[offset..]))
@@ -11357,7 +11361,7 @@ enum ProvenanceTime {
 pub(crate) fn zone_provenance_suffix_at_end(lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(lower, |suffix| {
         let (history, (props, _, _)) =
-            parse_zone_suffix_nom(suffix, NounPhraseOwnership::Unestablished)?;
+            parse_zone_suffix_nom(suffix, NounPhraseOwnership::Unestablished, None)?;
         let zone = zone_for_scope(&props).ok_or_else(|| oracle_err(suffix))?;
         let consumed = if zone == Zone::Graveyard {
             parse_graveyard_pool_provenance_suffix(history, Some(zone))
@@ -11377,12 +11381,15 @@ fn fold_type_phrase_zone(
     properties: &mut Vec<FilterProp>,
     controller: &mut Option<ControllerRef>,
     provenance_time: ProvenanceTime,
+    that_player: Option<ControllerRef>,
 ) -> usize {
     let mut pos = 0;
     // Check zone suffix: "card from a graveyard", "card in your graveyard", "from exile", etc.
-    if let Some((zone_props, zone_ctrl, consumed)) =
-        parse_zone_suffix_with_ownership(&input[pos..], noun_phrase_ownership(properties))
-    {
+    if let Some((zone_props, zone_ctrl, consumed)) = parse_zone_suffix_with_ownership(
+        &input[pos..],
+        noun_phrase_ownership(properties),
+        that_player,
+    ) {
         extend_zone_properties(properties, zone_props);
         pos += consumed;
         // Apply zone-derived controller if we don't already have one
@@ -13975,7 +13982,10 @@ pub(super) enum ZoneQual {
     Owner(ControllerRef),
     /// "your " — sets `ControllerRef::You` on the parent filter.
     You,
-    /// "its owner's ", "that player's ", "each player's ".
+    /// "that player's ": the player the text named before. The caller's context says who that is
+    /// ([`that_players_zone_owner`]); without one no owner is emitted.
+    ThatPlayer,
+    /// "its owner's ", "each player's ".
     /// No ownership constraint emitted; referent is resolved by context upstream.
     OtherPoss,
     /// "a player's " or "any " names a zone without binding a particular player.
@@ -14027,7 +14037,7 @@ pub(crate) fn scan_zone_phrase_span(
 ) -> Option<(&str, Zone, Option<ControllerRef>, Vec<FilterProp>)> {
     let mut offset = 0;
     while offset <= text.len() {
-        match parse_zone_suffix_outcome(&text[offset..], NounPhraseOwnership::Unestablished) {
+        match parse_zone_suffix_outcome(&text[offset..], NounPhraseOwnership::Unestablished, None) {
             ZoneSuffixOutcome::Parsed(props, ctrl, consumed) => {
                 let zone = props.iter().find_map(|p| match p {
                     FilterProp::InZone { zone } => Some(*zone),
@@ -14108,14 +14118,35 @@ fn zone_qualifier_owner(qual: &ZoneQual) -> Option<ControllerRef> {
         // "its owner's" / "that player's" / "each player's" do not bind one
         // concrete ControllerRef, so a mixed list cannot prove the noun phrase
         // and the qualifier name the same player.
-        ZoneQual::OtherPoss | ZoneQual::AnyPlayer | ZoneQual::Plain => None,
+        ZoneQual::ThatPlayer | ZoneQual::OtherPoss | ZoneQual::AnyPlayer | ZoneQual::Plain => None,
     }
+}
+
+/// CR 400.3 + CR 608.2c: the owner of the cards in "that player's graveyard": the player an
+/// earlier clause declared ("Target opponent mills eight cards. You may put an artifact card from
+/// that player's graveyard …", Grasping Tentacles), else the player the trigger event names
+/// ("deals combat damage to a player, … target creature card from that player's graveyard",
+/// Ink-Eyes). A "for each opponent, …" clause names the player of each pass instead, which its
+/// own lowering binds.
+pub(crate) fn that_players_zone_owner(ctx: &ParseContext) -> Option<ControllerRef> {
+    if ctx.clause_player_iteration.is_some() {
+        return None;
+    }
+    // A damage head records the damaged player under either name.
+    let event_player = match ctx.relative_player_scope {
+        Some(ControllerRef::TriggeringPlayer) => Some(ControllerRef::TriggeringPlayer),
+        Some(ControllerRef::TargetPlayer) if ctx.in_trigger => {
+            Some(ControllerRef::TriggeringPlayer)
+        }
+        _ => None,
+    };
+    ctx.declared_player_scope.clone().or(event_player)
 }
 
 pub(crate) fn parse_zone_suffix(
     text: &str,
 ) -> Option<(Vec<FilterProp>, Option<ControllerRef>, usize)> {
-    parse_zone_suffix_with_ownership(text, NounPhraseOwnership::Unestablished)
+    parse_zone_suffix_with_ownership(text, NounPhraseOwnership::Unestablished, None)
 }
 
 /// Distinguishes a genuine non-match from a deliberately declined zone list,
@@ -14135,22 +14166,30 @@ enum ZoneSuffixOutcome {
 /// possessor belongs to the qualified leg alone ("in your graveyard or on the
 /// battlefield"), which one flat `InAnyZone` + `Owned` conjunction cannot
 /// express; the grammar declines rather than over-restricting the shared leg.
+///
+/// `that_player` is the owner a "that player's " possessive names
+/// ([`that_players_zone_owner`]).
 fn parse_zone_suffix_with_ownership(
     text: &str,
     ownership: NounPhraseOwnership,
+    that_player: Option<ControllerRef>,
 ) -> Option<(Vec<FilterProp>, Option<ControllerRef>, usize)> {
-    match parse_zone_suffix_outcome(text, ownership) {
+    match parse_zone_suffix_outcome(text, ownership, that_player) {
         ZoneSuffixOutcome::Parsed(props, ctrl, consumed) => Some((props, ctrl, consumed)),
         ZoneSuffixOutcome::DeclinedList | ZoneSuffixOutcome::NoMatch => None,
     }
 }
 
-fn parse_zone_suffix_outcome(text: &str, ownership: NounPhraseOwnership) -> ZoneSuffixOutcome {
+fn parse_zone_suffix_outcome(
+    text: &str,
+    ownership: NounPhraseOwnership,
+    that_player: Option<ControllerRef>,
+) -> ZoneSuffixOutcome {
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
     let lower = trimmed.to_lowercase();
 
-    match parse_zone_suffix_nom(&lower, ownership) {
+    match parse_zone_suffix_nom(&lower, ownership, that_player) {
         Ok((rest, (props, ctrl, _qual))) => {
             let consumed = lower.len() - rest.len();
             ZoneSuffixOutcome::Parsed(props, ctrl, leading_ws + consumed)
@@ -14173,7 +14212,7 @@ pub(crate) fn parse_exile_graveyard_source(text: &str) -> Option<(Vec<FilterProp
         .parse(lower.as_str())
         .ok()?;
     let (rest, (mut props, controller, qualifier)) =
-        parse_zone_suffix_nom(&lower, NounPhraseOwnership::Unestablished).ok()?;
+        parse_zone_suffix_nom(&lower, NounPhraseOwnership::Unestablished, None).ok()?;
     if !props.iter().any(|prop| {
         matches!(
             prop,
@@ -14188,7 +14227,8 @@ pub(crate) fn parse_exile_graveyard_source(text: &str) -> Option<(Vec<FilterProp
         return None;
     }
     match qualifier {
-        ZoneQual::OtherPoss
+        ZoneQual::ThatPlayer
+        | ZoneQual::OtherPoss
         | ZoneQual::AnyPlayer
         | ZoneQual::Owner(ControllerRef::TargetPlayer)
         | ZoneQual::Owner(ControllerRef::TargetOpponent) => return None,
@@ -14234,6 +14274,7 @@ pub(crate) fn parse_cast_origin_zones(
             ZoneQual::You => Some((Some(ControllerRef::You), zone)),
             ZoneQual::Owner(owner @ ControllerRef::Opponent) => Some((Some(owner), zone)),
             ZoneQual::Owner(_)
+            | ZoneQual::ThatPlayer
             | ZoneQual::OtherPoss
             | ZoneQual::AnyPlayer
             | ZoneQual::ChosenPlayer => None,
@@ -14384,6 +14425,7 @@ fn reduce_zone_quals(entries: &[(ZoneQual, Zone)]) -> Option<ZoneQual> {
 fn parse_zone_suffix_nom(
     i: &str,
     ownership: NounPhraseOwnership,
+    that_player: Option<ControllerRef>,
 ) -> super::oracle_nom::error::OracleResult<'_, (Vec<FilterProp>, Option<ControllerRef>, ZoneQual)>
 {
     let (i, _) = opt(alt((tag("cards "), tag("card ")))).parse(i)?;
@@ -14455,6 +14497,10 @@ fn parse_zone_suffix_nom(
             nom::error::ErrorKind::Fail,
         )));
     };
+    let qual = match (qual, that_player) {
+        (ZoneQual::ThatPlayer, Some(owner)) => ZoneQual::Owner(owner),
+        (qual, _) => qual,
+    };
     let zones: Vec<Zone> = entries.into_iter().map(|(_, zone)| zone).collect();
 
     if zones.len() > 1 {
@@ -14517,7 +14563,9 @@ fn lower_zone_qual(
         ZoneQual::Owner(owner) => (owned_zone_props(zone_prop, owner.clone()).into(), None),
         ZoneQual::You => (vec![zone_prop], Some(ControllerRef::You)),
         ZoneQual::ChosenPlayer => (vec![zone_prop], Some(ControllerRef::SourceChosenPlayer)),
-        ZoneQual::OtherPoss | ZoneQual::AnyPlayer | ZoneQual::Plain => (vec![zone_prop], None),
+        ZoneQual::ThatPlayer | ZoneQual::OtherPoss | ZoneQual::AnyPlayer | ZoneQual::Plain => {
+            (vec![zone_prop], None)
+        }
     }
 }
 
@@ -14785,12 +14833,12 @@ fn parse_zone_qual(i: &str) -> super::oracle_nom::error::OracleResult<'_, ZoneQu
             }),
             tag("defending player's "),
         ),
+        value(ZoneQual::ThatPlayer, parse_demonstrative_player_possessive),
         value(
             ZoneQual::OtherPoss,
             alt((
                 tag("its owner's "),
                 tag("its owner’s "),
-                nom::combinator::recognize(parse_demonstrative_player_possessive),
                 tag("each player's "),
                 tag("each player’s "),
             )),

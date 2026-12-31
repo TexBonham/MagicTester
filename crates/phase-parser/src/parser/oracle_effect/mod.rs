@@ -45509,12 +45509,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // the same origin phrase the zone came from; without it any graveyard's
         // card matches. After a declared player target ("Target opponent mills
         // nine cards, then you may cast … from that player's graveyard" —
-        // Sorcerous Squall) that player is the declared one (CR 608.2c). In a
-        // triggered ability that declares none, "cast target … card" (Tinybones,
-        // the Pickpocket; Wrexial, the Risen Deep) names the player the event
-        // names. (`relative_player_scope` does not name that player here:
-        // `relative_player_scope_for_condition` reads a "~ deals combat damage
-        // to a player" head as `TargetPlayer`.)
+        // Sorcerous Squall) that player is the declared one (CR 608.2c), in a
+        // triggered ability that declares none the player the event names
+        // (Tinybones, the Pickpocket; Wrexial, the Risen Deep): see
+        // `that_players_zone_owner`.
         // CR 400.1 + CR 608.2c: "cast a spell from each opponent's graveyard"
         // (Jetsam) allows one cast per graveyard; one pick across them all would
         // allow only one, so the clause stays unsupported.
@@ -45522,10 +45520,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             return Some(Effect::unimplemented(PER_GRAVEYARD_CAST_GAP, rest));
         }
         if cast_origin_is_that_players_graveyard(rest) {
-            let owner = ctx.declared_player_scope.clone().or_else(|| {
-                (ctx.in_trigger && cast_target_is_chosen_graveyard_card(rest, &filter))
-                    .then_some(ControllerRef::TriggeringPlayer)
-            });
+            let owner = super::oracle_target::that_players_zone_owner(ctx);
             if let Some(owner) = owner {
                 add_target_filter_properties(
                     &mut filter,

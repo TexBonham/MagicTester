@@ -27598,7 +27598,8 @@ fn parse_cast_origin(input: &str) -> OracleResult<'_, (Option<Zone>, Option<Cont
                     Zone::Battlefield | Zone::Stack | Zone::Exile | Zone::Command,
                 )
                 | (
-                    ZoneQual::OtherPoss
+                    ZoneQual::ThatPlayer
+                    | ZoneQual::OtherPoss
                     | ZoneQual::ChosenPlayer
                     | ZoneQual::Owner(
                         ControllerRef::You
