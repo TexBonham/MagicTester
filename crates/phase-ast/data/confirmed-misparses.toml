@@ -1717,7 +1717,6 @@ face = [
   { key = "vizier of many faces", class = "condition_wrong", clauses = ["You may have this creature enter as a copy of any creature on the battlefield, except if this creature was embalmed, the token has no mana cost, it's white, and it's a Zombie in addition to its other types."] },
   { key = "vizkopa confessor", class = "wrong_zone", clauses = ["You choose one of them and exile it."] },
   { key = "vodalian war machine", class = "dropped_qualifier", clauses = ["When this creature dies, destroy all Merfolk tapped this turn to pay for its abilities."] },
-  { key = "void maw", class = "wrong_object", clauses = ["If another creature would die, exile it instead."] },
   { key = "voidstone gargoyle", class = "dropped_qualifier", clauses = ["As this creature enters, choose a nonland card name."] },
   { key = "volcanic villain", class = "cost_wrong", clauses = ["Power-up — {5}{R}: Put two +1/+1 counters on this creature."] },
   { key = "volrath's laboratory", class = "missing_effect", clauses = ["As this artifact enters, choose a color and a creature type.", "{5}, {T}: Create a 2/2 creature token of the chosen color and type."] },

@@ -2791,6 +2791,11 @@
       "subtitle_other": "Exilia {{count}} materiales para fabricar",
       "subtitleRange": "Exilia de {{min}} a {{count}} materiales para fabricar"
     },
+    "exiledToGraveyard": {
+      "title": "Poner una carta exiliada en un cementerio",
+      "subtitle": "Elige una carta exiliada. Irá al cementerio de su propietario.",
+      "confirm": "Poner en el cementerio"
+    },
     "exilePermanent": {
       "title": "Exilia un permanente",
       "subtitle_one": "Exilia {{count}} permanente que controlas",

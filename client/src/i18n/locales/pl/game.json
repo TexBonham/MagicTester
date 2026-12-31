@@ -2791,6 +2791,11 @@
       "subtitle_other": "Wygnaj {{count}} materiały, aby wytworzyć",
       "subtitleRange": "Wygnaj od {{min}} do {{count}} materiałów, aby wytworzyć"
     },
+    "exiledToGraveyard": {
+      "title": "Połóż wygnaną kartę na cmentarz",
+      "subtitle": "Wybierz wygnaną kartę. Trafi na cmentarz jej właściciela.",
+      "confirm": "Połóż na cmentarz"
+    },
     "exilePermanent": {
       "title": "Wygnaj trwałą kartę",
       "subtitle_one": "Wygnaj {{count}} trwałą kartę, którą kontrolujesz",

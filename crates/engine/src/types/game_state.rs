@@ -21214,6 +21214,9 @@ pub enum PayCostKind {
         zone: ExileCostSourceZone,
         position: LibraryPosition,
     },
+    /// CR 118.3: Put the exiled card the payer chooses into its owner's graveyard
+    /// (Shelob, Dread Weaver; Void Attendant).
+    PutExiledIntoGraveyard,
     /// CR 118.3 + CR 122.1: Put `count` `counter_type` counters on the one
     /// permanent the payer chooses (Lethal Sting's "put a -1/-1 counter on a
     /// creature you control"). `WaitingFor::PayCost.count` stays 1, the number of
@@ -30474,6 +30477,7 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
     match kind {
         // CR 701.9a + CR 701.20a: discarded and revealed cards are in hand.
         PayCostKind::Discard | PayCostKind::Reveal { .. } => &[Zone::Hand],
+        PayCostKind::PutExiledIntoGraveyard => &[Zone::Exile],
         // CR 701.21a + CR 701.26a: sacrificed and tapped permanents (and the
         // returned, exiled and unattached ones, and those counters are removed
         // from or put on) are on the battlefield. Eligibility beyond the zone (an untapped

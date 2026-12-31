@@ -745,8 +745,9 @@ fn object_cost_node(cost: &AbilityCost) -> ObjectCostNode<'_> {
         AbilityCost::NinjutsuFamily { variant, .. } => {
             ObjectCostNode::ObjectLeg(ObjectLegKind::Ninjutsu { variant })
         }
-        // CR 118.3 + CR 400.7: a card put into the library is used up; every
-        // other effect performed as a cost uses no chosen object up.
+        // CR 118.3 + CR 400.7: a card put into the library is used up. An exiled card
+        // put into a graveyard is too, but no other leg chooses among exiled cards.
+        // Every other effect performed as a cost uses no chosen object up.
         AbilityCost::EffectCost { .. } => match cost.chosen_cards_to_library_cost() {
             Some(leg) => ObjectCostNode::ObjectLeg(ObjectLegKind::PutIntoLibrary(leg)),
             None => ObjectCostNode::NoObjectLeg,
@@ -1558,6 +1559,24 @@ pub(super) fn activation_tap_selection_leaves_joint_payment(
     object_legs_have_joint_assignment(&legs)
 }
 
+/// CR 118.3: the exiled cards the payer may put into a graveyard for a cost, wherever
+/// in the shared exile zone they are.
+pub(crate) fn eligible_exiled_cards_for_cost<'a>(
+    state: &'a GameState,
+    player: PlayerId,
+    source: ObjectId,
+    granting_object: Option<ObjectIncarnationRef>,
+    filter: &'a TargetFilter,
+) -> impl Iterator<Item = ObjectId> + 'a {
+    let ctx = FilterContext::from_source_with_controller(source, player)
+        .with_granting_object(granting_object);
+    state
+        .exile
+        .iter()
+        .copied()
+        .filter(move |id| super::filter::matches_target_filter(state, *id, filter, &ctx))
+}
+
 /// CR 118.3 + CR 601.2h + CR 602.2b: Narrows a surfaced activation-cost prompt
 /// to the objects that still let every other unpaid object-using leg be paid
 /// with distinct objects. With one Overgrown Tomb and one basic Swamp, "Sacrifice
@@ -1597,6 +1616,7 @@ pub(crate) fn restrict_activation_prompt_to_joint_payment(
         | PayCostKind::ExileFromManaZone { .. }
         | PayCostKind::UnattachFrom { .. }
         | PayCostKind::RemoveCounter { .. }
+        | PayCostKind::PutExiledIntoGraveyard
         | PayCostKind::PutCounters { .. }
         | PayCostKind::TapCreatures { .. }
         | PayCostKind::Behold { .. }
@@ -2592,6 +2612,17 @@ impl AbilityCostLegPayability for AbilityCost {
                         source,
                         granting_object,
                         leg,
+                    )
+                    .next()
+                    .is_some();
+                }
+                if let Some(filter) = self.exiled_card_to_graveyard_cost() {
+                    return eligible_exiled_cards_for_cost(
+                        state,
+                        player,
+                        source,
+                        granting_object,
+                        filter,
                     )
                     .next()
                     .is_some();

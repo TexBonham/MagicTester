@@ -9026,7 +9026,7 @@ fn move_cost_objects(
             }
             ZoneMoveResult::NeedsAuraAttachmentChoice => {
                 unreachable!(
-                    "a cost move to Hand, Exile or Library cannot require an Aura attachment"
+                    "a cost move to Hand, Exile, Graveyard or Library cannot require an Aura attachment"
                 )
             }
         }
@@ -9096,7 +9096,8 @@ fn finish_cost_object_moves(
     //
     // TAGGED `Relocation`, and that is the ONLY correct tag here even though
     // this function is shared: its `destination` parameter is `Zone::Exile`
-    // (CR 701.13a), `Zone::Hand`, or `Zone::Library` (chosen cards put into
+    // (CR 701.13a), `Zone::Hand`, `Zone::Graveyard` (an exiled card put there),
+    // or `Zone::Library` (chosen cards put into
     // the library, or a self-to-library activation cost resumed after a
     // replacement-choice pause) — never a
     // discard (CR 701.9a moves a card from hand to graveyard; nothing routes
@@ -13327,6 +13328,53 @@ pub(crate) fn handle_put_counters_for_cost(
     )
 }
 
+/// CR 118.3 + CR 601.2h: put the exiled card the payer chose into its owner's graveyard,
+/// then continue the cast or activation. Its zone is checked again: the prompt may have
+/// waited while the card left exile.
+pub(crate) fn handle_put_exiled_into_graveyard_for_cost(
+    state: &mut GameState,
+    player: PlayerId,
+    mut pending: PendingCast,
+    legal_cards: &[ObjectId],
+    chosen: &[ObjectId],
+    events: &mut Vec<GameEvent>,
+) -> Result<WaitingFor, EngineError> {
+    let cost_event_start = events.len();
+    let [card] = chosen else {
+        return Err(EngineError::InvalidAction(format!(
+            "Must put exactly one exiled card into a graveyard, got {}",
+            chosen.len()
+        )));
+    };
+    let still_exiled = legal_cards.contains(card)
+        && state
+            .objects
+            .get(card)
+            .is_some_and(|object| object.zone == Zone::Exile);
+    if !still_exiled {
+        return Err(EngineError::InvalidAction(
+            "Selected card can't be put into a graveyard for the cost".to_string(),
+        ));
+    }
+    pending.mark_activation_cost_committed();
+    finish_cost_object_moves(
+        state,
+        player,
+        pending,
+        vec![*card],
+        0,
+        Zone::Graveyard,
+        None,
+        PendingCostMoveCompletion::FinishPending,
+        None,
+        None,
+        cost_event_start,
+        false,
+        CostMoveLedger::default(),
+        events,
+    )
+}
+
 /// CR 601.2h + CR 122.6: put a cost's counters on its validated recipient, then
 /// continue the cast or activation.
 fn pay_counters_on_recipient(
@@ -15604,6 +15652,18 @@ fn surface_next_interactive_activation_cost_leg(
             .take()
             .and_then(|cost| remove_first_activation_cost_matching(cost, puts_chosen_counters));
         return counters_on_chosen_permanent_prompt(state, player, &leg, &pending);
+    }
+
+    // CR 118.3 + CR 602.2b: "put a creature card exiled with Shelob into its owner's
+    // graveyard". The leg leaves the residual with its prompt.
+    let puts_exiled_card = |leg: &AbilityCost| leg.exiled_card_to_graveyard_cost().is_some();
+    if let Some(leg) = first_activation_cost_component_matching(cost, puts_exiled_card).cloned() {
+        let mut pending = pending.clone();
+        pending.activation_cost = pending
+            .activation_cost
+            .take()
+            .and_then(|cost| remove_first_activation_cost_matching(cost, puts_exiled_card));
+        return exiled_card_to_graveyard_prompt(state, player, &leg, &pending);
     }
 
     if let Some(AbilityCost::Behold {
@@ -20715,6 +20775,10 @@ fn pay_cost_leg(
     if let Some(prompt) = counters_on_chosen_permanent_prompt(state, player, &cost, &pending)? {
         return Ok(ControlFlow::Break(prompt));
     }
+    // CR 118.3 + CR 601.2h: the payer chooses the exiled card (Processor Assault).
+    if let Some(prompt) = exiled_card_to_graveyard_prompt(state, player, &cost, &pending)? {
+        return Ok(ControlFlow::Break(prompt));
+    }
 
     match cost {
         AbilityCost::PayLife { amount } => {
@@ -21683,6 +21747,43 @@ fn counters_on_chosen_permanent_prompt(
     }))
 }
 
+/// CR 118.3: the prompt that pays a leg putting an exiled card the payer chooses into
+/// its owner's graveyard, or `None` when `cost` is not such a leg. Shared by the spell
+/// and the activation payer.
+fn exiled_card_to_graveyard_prompt(
+    state: &GameState,
+    player: PlayerId,
+    cost: &AbilityCost,
+    pending: &PendingCast,
+) -> Result<Option<WaitingFor>, EngineError> {
+    let Some(filter) = cost.exiled_card_to_graveyard_cost() else {
+        return Ok(None);
+    };
+    let choices: Vec<ObjectId> = super::cost_payability::eligible_exiled_cards_for_cost(
+        state,
+        player,
+        pending.object_id,
+        pending.ability.context.granting_object,
+        filter,
+    )
+    .collect();
+    if choices.is_empty() {
+        return Err(EngineError::ActionNotAllowed(
+            "No exiled card can be put into a graveyard for the cost".to_string(),
+        ));
+    }
+    Ok(Some(WaitingFor::PayCost {
+        player,
+        kind: PayCostKind::PutExiledIntoGraveyard,
+        choices,
+        count: 1,
+        min_count: 1,
+        resume: CostResume::Spell {
+            spell: Box::new(pending.clone()),
+        },
+    }))
+}
+
 /// CR 601.2b + CR 602.2b: whether `cost` is an "exile any number" cost —
 /// either the typed [`AbilityCost::Exile`] production (which carries the
 /// [`EXILE_COST_ANY_NUMBER`] sentinel) or the legacy [`AbilityCost::EffectCost`]
@@ -22125,6 +22226,7 @@ fn pay_cost_kind_moves_chosen(kind: &PayCostKind) -> bool {
         | PayCostKind::ReturnToHand
         | PayCostKind::ExileFromZone { .. }
         | PayCostKind::PutIntoLibrary { .. }
+        | PayCostKind::PutExiledIntoGraveyard
         | PayCostKind::ExileMaterials { .. }
         | PayCostKind::ExilePermanent { .. }
         | PayCostKind::ExileFromManaZone { .. }
@@ -24388,7 +24490,8 @@ fn cost_is_paid_before_the_mana(cost: &AbilityCost) -> bool {
         AbilityCost::ReturnToHand { .. } => PayCostKind::ReturnToHand,
         AbilityCost::Behold { action, .. } => PayCostKind::Behold { action: *action },
         AbilityCost::EffectCost { .. } => {
-            return cost.counters_on_chosen_permanent_cost().is_some();
+            return cost.counters_on_chosen_permanent_cost().is_some()
+                || cost.exiled_card_to_graveyard_cost().is_some();
         }
         _ => return false,
     };
@@ -24403,6 +24506,7 @@ fn prompt_cost_is_paid_before_the_mana(kind: &PayCostKind) -> bool {
         PayCostKind::Discard
         | PayCostKind::ExileFromZone { .. }
         | PayCostKind::PutIntoLibrary { .. }
+        | PayCostKind::PutExiledIntoGraveyard
         | PayCostKind::PutCounters { .. }
         | PayCostKind::ExilePermanent { .. }
         | PayCostKind::TapCreatures { .. }

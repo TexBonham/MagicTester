@@ -2791,6 +2791,11 @@
       "subtitle_other": "Schicke {{count}} Materialien zum Herstellen ins Exil",
       "subtitleRange": "Schicke {{min}} bis {{count}} Materialien zum Herstellen ins Exil"
     },
+    "exiledToGraveyard": {
+      "title": "Karte aus dem Exil auf einen Friedhof legen",
+      "subtitle": "Wähle eine Karte im Exil. Sie wird auf den Friedhof ihres Besitzers gelegt.",
+      "confirm": "Auf den Friedhof legen"
+    },
     "exilePermanent": {
       "title": "Schicke eine bleibende Karte ins Exil",
       "subtitle_one": "Schicke {{count}} bleibende Karte, die du kontrollierst, ins Exil",

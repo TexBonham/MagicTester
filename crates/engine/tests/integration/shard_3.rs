@@ -241,6 +241,7 @@ mod exile_dynamic_from_top;
 mod exile_one_card_from_each_graveyard_9213;
 mod exile_origin_target_acquisition;
 mod exile_until_cleanup;
+mod exiled_card_put_into_a_graveyard_as_a_cost;
 mod exiled_cards_back_on_top_in_any_order;
 mod exiled_cards_to_their_owners_graveyards;
 mod exocrine_compound_damage_subject;

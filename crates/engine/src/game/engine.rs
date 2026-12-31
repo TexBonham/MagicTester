@@ -17608,6 +17608,18 @@ fn dispatch_remaining_action(
                             &mut events,
                         )?
                     }
+                    // CR 118.3: Put the chosen exiled card into its owner's graveyard
+                    // (Shelob, Dread Weaver).
+                    PayCostKind::PutExiledIntoGraveyard => {
+                        casting_costs::handle_put_exiled_into_graveyard_for_cost(
+                            state,
+                            *player,
+                            *pending_cast.clone(),
+                            choices,
+                            &chosen,
+                            &mut events,
+                        )?
+                    }
                     // CR 122.1: Put counters on the chosen permanent (Lethal Sting).
                     PayCostKind::PutCounters {
                         counter_type,
@@ -17798,6 +17810,7 @@ fn dispatch_remaining_action(
                 | PayCostKind::Reveal { shared_quality: _ }
                 | PayCostKind::ExileFromZone { .. }
                 | PayCostKind::PutIntoLibrary { .. }
+                | PayCostKind::PutExiledIntoGraveyard
                 | PayCostKind::PutCounters { .. }
                 | PayCostKind::ExileMaterials { .. }
                 | PayCostKind::ExilePermanent { .. }
@@ -17899,6 +17912,7 @@ fn dispatch_remaining_action(
                 | PayCostKind::ReturnToHand
                 | PayCostKind::ExileFromZone { .. }
                 | PayCostKind::PutIntoLibrary { .. }
+                | PayCostKind::PutExiledIntoGraveyard
                 | PayCostKind::PutCounters { .. }
                 | PayCostKind::ExilePermanent { .. }
                 | PayCostKind::UnattachFrom { .. }

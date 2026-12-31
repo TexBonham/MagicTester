@@ -2919,6 +2919,8 @@ function PayCostDispatch({ data, promptKey }: { data: PayCost["data"]; promptKey
       return <ExileForCostDispatch key={promptKey} data={data} zone={data.kind.zone} />;
     case "PutIntoLibrary":
       return <PutIntoLibraryCostModal key={promptKey} data={data} position={data.kind.position} />;
+    case "PutExiledIntoGraveyard":
+      return <ExiledToGraveyardModal key={promptKey} data={data} />;
     case "ExileMaterials":
       return <CraftMaterialsModal key={promptKey} data={data} />;
     case "ExilePermanent":
@@ -3069,6 +3071,20 @@ function ExilePermanentForCostModal({ data }: { data: PayCost["data"] }) {
             })
       }
       confirmLabel={t("cardChoice.badges.exile")}
+    />
+  );
+}
+
+// CR 118.3: an exiled card goes to its owner's graveyard as a cost (Shelob, Void Attendant).
+function ExiledToGraveyardModal({ data }: { data: PayCost["data"] }) {
+  const { t } = useTranslation("game");
+  return (
+    <ExileForCostModal
+      cards={data.choices}
+      count={data.count}
+      title={t("cardChoice.exiledToGraveyard.title")}
+      subtitle={t("cardChoice.exiledToGraveyard.subtitle")}
+      confirmLabel={t("cardChoice.exiledToGraveyard.confirm")}
     />
   );
 }

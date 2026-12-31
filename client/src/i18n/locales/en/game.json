@@ -2845,6 +2845,11 @@
       "subtitle_other": "Exile {{count}} materials to craft",
       "subtitleRange": "Exile {{min}} to {{count}} materials to craft"
     },
+    "exiledToGraveyard": {
+      "title": "Put an Exiled Card into a Graveyard",
+      "subtitle": "Choose an exiled card. It goes to its owner's graveyard.",
+      "confirm": "Put into Graveyard"
+    },
     "exilePermanent": {
       "title": "Exile a permanent",
       "subtitle_one": "Exile {{count}} permanent you control",

@@ -1593,7 +1593,12 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
             .unwrap_or(rest);
         let filter_text = strip_count_article_prefix(filter_start);
         let (filter, remainder) = parse_type_phrase_folding(filter_text);
-        if remainder.trim().is_empty() {
+        // "Exile a face-down permanent you control face up" (Primordial Mist): cards are
+        // exiled face up unless told otherwise, so the words add nothing.
+        let read_to_the_end = all_consuming(opt(tag_no_case::<_, _, OracleError<'_>>("face up")))
+            .parse(remainder.trim())
+            .is_ok();
+        if read_to_the_end {
             let zone = extract_filter_zone(&filter);
             return AbilityCost::Exile {
                 count,

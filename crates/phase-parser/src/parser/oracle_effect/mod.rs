@@ -21723,9 +21723,22 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
         duration,
         PlayFromExileProvenance::Impulse,
         // CR 400.7j: an impulse grant reaches the tracked exile set, while
-        // a grant naming "this card" reaches its own source in exile.
+        // a grant naming "this card" reaches its own source in exile. CR 608.2k: with
+        // no instruction before it, "that card" is the one exiled to pay the ability's
+        // cost (Primordial Mist).
         match self_grant {
             Some(_) => TargetFilter::SelfRef,
+            None if ctx.chain_prior_publishers == ChainPriorPublishers::Absent
+                && ctx
+                    .current_ability_cost_components
+                    .iter()
+                    .flatten()
+                    .any(|category| {
+                        *category == crate::types::ability::CostCategory::ExilesCards
+                    }) =>
+            {
+                TargetFilter::CostPaidObject
+            }
             None => tracked_set_filter(),
         },
         card_filter,

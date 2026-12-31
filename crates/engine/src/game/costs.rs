@@ -2737,7 +2737,8 @@ fn pay_ability_cost_inner(
         // `AbilityCost::is_self_library_position_cost`), the chosen-cards arm (shape:
         // `AbilityCost::chosen_cards_to_library_cost`, whose cards are chosen at a
         // prompt before this payer runs), the chosen-permanent counter arm (shape:
-        // `AbilityCost::counters_on_chosen_permanent_cost`, prompted likewise) and
+        // `AbilityCost::counters_on_chosen_permanent_cost`, prompted likewise), the
+        // exiled-card arm (shape: `AbilityCost::exiled_card_to_graveyard_cost`) and
         // the `SetTapState` arm are
         // activation-only shapes outside `supports_effect_cost_payment`.
         // A replacement on the resulting event can still require a player
@@ -3000,6 +3001,21 @@ fn pay_ability_cost_inner(
                     if !dry_run {
                         return Ok(payment_failed(
                             "cards to put into the library were not chosen",
+                        ));
+                    }
+                }
+                // CR 118.3: the payer chooses this card through the
+                // `PayCostKind::PutExiledIntoGraveyard` prompt, whose handler moves it
+                // and removes this leg; the same division of work as above.
+                Effect::ChangeZone { .. } if cost.exiled_card_to_graveyard_cost().is_some() => {
+                    if !matches!(scope, PaymentScope::Activation { .. }) {
+                        return Ok(payment_failed(
+                            "costs that put an exiled card into a graveyard are not payable at resolution",
+                        ));
+                    }
+                    if !dry_run {
+                        return Ok(payment_failed(
+                            "an exiled card to put into a graveyard was not chosen",
                         ));
                     }
                 }

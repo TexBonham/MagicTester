@@ -23413,7 +23413,8 @@ impl AbilityCost {
     /// they are.** CR 118.6 is about *objects with no mana cost* — a property of
     /// the card. `Unimplemented`, an unexpanded `PerCounter`, and an `EffectCost`
     /// shape outside `supports_effect_cost_payment`,
-    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost`,
+    /// `exiled_card_to_graveyard_cost` and
     /// `counters_on_chosen_permanent_cost` are limits of **this engine's payment
     /// authority**, which CR 118.6 says nothing about. What IS borrowed
     /// from CR 118.6 is only the *distinction it names* — never-payable versus a
@@ -23428,7 +23429,8 @@ impl AbilityCost {
     /// payment path; this is a second such site and the `EffectCost` fallback in
     /// `costs.rs` a third. Widening it without revisiting all three silently
     /// changes what this read-out claims.
-    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost`,
+    /// `exiled_card_to_graveyard_cost` and
     /// `counters_on_chosen_permanent_cost` are each read by both this arm and the
     /// `costs.rs` payment arm, so the two cannot disagree on those shapes.
     pub fn payability_verdict_is_resource_based(&self) -> bool {
@@ -23437,7 +23439,8 @@ impl AbilityCost {
             // `supports_effect_cost_payment` admits (PutCounter{SelfRef} /
             // Mana{Fixed} / Draw by a context-ref player) and for the
             // library shapes `is_self_library_position_cost` and
-            // `chosen_cards_to_library_cost` and the chosen-permanent counter shape
+            // `chosen_cards_to_library_cost`, the exiled-card shape
+            // `exiled_card_to_graveyard_cost` and the chosen-permanent counter shape
             // `counters_on_chosen_permanent_cost` admit; a shape that reaches the
             // payment-path fallback is refused on every board.
             // `supports_cumulative_upkeep_payment`
@@ -23451,6 +23454,7 @@ impl AbilityCost {
                 self.supports_effect_cost_payment()
                     || self.is_self_library_position_cost()
                     || self.chosen_cards_to_library_cost().is_some()
+                    || self.exiled_card_to_graveyard_cost().is_some()
                     || self.counters_on_chosen_permanent_cost().is_some()
             }
             // CR 702.24a: cumulative upkeep is "put an age counter on this
@@ -23724,6 +23728,28 @@ impl AbilityCost {
             filter,
             position,
         })
+    }
+
+    /// CR 118.1: single recognizer for the effect cost whose payer chooses one exiled
+    /// card and puts it into its owner's graveyard: a card exiled with the source
+    /// (Shelob, Dread Weaver; Void Maw) or one that an opponent owns (Void Attendant).
+    /// Returns the filter for that card. Like
+    /// [`Self::chosen_cards_to_library_cost`] it stays outside
+    /// `supports_effect_cost_payment`, because it needs a payer choice.
+    pub fn exiled_card_to_graveyard_cost(&self) -> Option<&TargetFilter> {
+        let AbilityCost::EffectCost { effect } = self else {
+            return None;
+        };
+        match effect.as_ref() {
+            Effect::ChangeZone {
+                origin: Some(Zone::Exile),
+                destination: Zone::Graveyard,
+                target,
+                up_to: false,
+                ..
+            } => Some(target),
+            _ => None,
+        }
     }
 
     /// CR 118.1 + CR 122.1: single recognizer for the effect cost whose payer

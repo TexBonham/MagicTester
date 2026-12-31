@@ -287,6 +287,7 @@ fn cost_destination(kind: &PayCostKind) -> Option<Zone> {
     match kind {
         // CR 701.21a + CR 701.9a: sacrificed and discarded objects go to the graveyard.
         PayCostKind::Sacrifice | PayCostKind::Discard => Some(Zone::Graveyard),
+        PayCostKind::PutExiledIntoGraveyard => Some(Zone::Graveyard),
         // CR 701.13a: an exiled object goes to exile.
         PayCostKind::ExileFromZone { .. }
         | PayCostKind::ExileMaterials { .. }

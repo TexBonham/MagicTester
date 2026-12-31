@@ -1164,6 +1164,8 @@ export type PayCostKind =
   // the top or bottom of their library. The `SelectCards` order is the owner's
   // arrangement: the first card ends up nearest the top.
   | { type: "PutIntoLibrary"; zone: ExileCostSourceZone; position: LibraryPosition }
+  // CR 118.3: the one chosen exiled card goes to its owner's graveyard (Shelob).
+  | { type: "PutExiledIntoGraveyard" }
   // CR 118.3 + CR 122.1: `count` counters go on the one chosen permanent (Lethal
   // Sting). `PayCost.count` is the number of permanents, always 1.
   | { type: "PutCounters"; counter_type: CounterType; count: number }
