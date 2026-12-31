@@ -101,6 +101,33 @@ describe("ChooseXValueUI", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "ChooseX", data: { value: 3 } });
   });
 
+  it("warns of the X that only the last life pays for, and of no other", () => {
+    const waitingFor = chooseXWaitingFor(3);
+    setGameStoreForTest({
+      gameState: createGameState({
+        waiting_for: waitingFor,
+        derived: { last_life_answers: [{ type: "ChooseX", data: { value: 2 } }, { type: "ChooseX", data: { value: 3 } }] },
+      }),
+      waitingFor,
+    });
+    render(<ChooseXValueUI />);
+    const confirmed = (value: number) => screen.getByRole("button", { name: `Confirm X = ${value}` });
+
+    for (const [value, warned] of [[0, false], [1, false], [2, true], [3, true], [1, false]] as const) {
+      fireEvent.change(screen.getByLabelText("Enter X value"), { target: { value: String(value) } });
+      expect(screen.queryAllByText("Paying this takes your last life."), `X = ${value}`).toHaveLength(warned ? 1 : 0);
+      if (warned) expect(confirmed(value)).toHaveAccessibleDescription("Paying this takes your last life.");
+      else expect(confirmed(value)).not.toHaveAttribute("aria-describedby");
+    }
+
+    // An entry that is no X says nothing, and the warning refuses nothing.
+    fireEvent.change(screen.getByLabelText("Enter X value"), { target: { value: "9" } });
+    expect(screen.queryByText("Paying this takes your last life.")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Enter X value"), { target: { value: "2" } });
+    fireEvent.click(confirmed(2));
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: "ChooseX", data: { value: 2 } });
+  });
+
   it("supports manual numeric input and stepper buttons", () => {
     const waitingFor = chooseXWaitingFor(5);
 
