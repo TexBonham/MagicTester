@@ -3281,7 +3281,13 @@ pub(super) fn parse_targeted_action_ast(
             || returns_condition_pool
             || count.is_some()
             || (returns_to_hand && matches!(&target, TargetFilter::ExiledBySource));
-        let origin = super::infer_origin_zone(rest_lower)
+        // CR 400.7: in "return them to their owners' graveyards" the graveyard is where
+        // the cards go, so only the object phrase can name the zone they come from.
+        let origin_text = match &dest {
+            Some(d) if d.zone == Zone::Graveyard => target_text_lower.as_str(),
+            _ => rest_lower,
+        };
+        let origin = super::infer_origin_zone(origin_text)
             .or_else(|| {
                 matches!(
                     target,
@@ -3337,6 +3343,11 @@ pub(super) fn parse_targeted_action_ast(
         // `parser::oracle::bind_linked_exile_returns` decides it there.
         let linked_exile_return =
             exiled_anaphor.and_then(|number| linked_exile_return_mark(number, &target));
+        // CR 406.6: "the exiled card" is in exile, also where the binding above can't say so.
+        let origin = origin.or_else(|| {
+            (exiled_anaphor.is_some() && matches!(&dest, Some(d) if d.zone == Zone::Graveyard))
+                .then_some(Zone::Exile)
+        });
 
         // CR 400.7: Single-object battlefield destinations use ChangeZone;
         // mass destinations use ChangeZoneAll. Only pure mass-bounce

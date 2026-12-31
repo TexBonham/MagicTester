@@ -2640,7 +2640,10 @@ fn bind_tracked_set_to_effect(effect: &mut Effect, real_id: TrackedSetId) {
     }
 }
 
-fn bind_tracked_set_to_ability_definition(ability: &mut AbilityDefinition, real_id: TrackedSetId) {
+pub(super) fn bind_tracked_set_to_ability_definition(
+    ability: &mut AbilityDefinition,
+    real_id: TrackedSetId,
+) {
     bind_tracked_set_to_effect(&mut ability.effect, real_id);
     if let Effect::CreateDelayedTrigger { effect, .. } = &mut *ability.effect {
         bind_tracked_set_to_ability_definition(effect, real_id);

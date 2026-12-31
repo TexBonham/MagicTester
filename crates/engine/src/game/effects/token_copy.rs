@@ -90,6 +90,28 @@ impl CopyEntryState {
     }
 }
 
+/// CR 607.1d + CR 607.2a: "When this token leaves the battlefield, return the exiled card to its
+/// owner's graveyard" (Hofri Ghostforge) names the card that the resolution making the token
+/// exiled, so the reference is fixed as the token gets the ability; read later, it would name
+/// whatever was exiled last.
+fn bind_granted_exile_returns(state: &GameState, modifications: &mut [ContinuousModification]) {
+    let Some(exiled) = state.chain_tracked_set_id else {
+        return;
+    };
+    for modification in modifications {
+        let ContinuousModification::GrantTrigger { trigger } = modification else {
+            continue;
+        };
+        if let Some(execute) = trigger.execute.as_deref_mut() {
+            if execute.effect.zone_move_tracked_set_id()
+                == Some(crate::types::identifiers::TrackedSetId(0))
+            {
+                super::delayed_trigger::bind_tracked_set_to_ability_definition(execute, exiled);
+            }
+        }
+    }
+}
+
 /// CR 707.2 + CR 614.1a: resolve the copy sources of a `CopyTokenOf` ability
 /// (Step 1 of [`resolve`]) and build one [`CopyTokenSpec`] per source (Step 2),
 /// without creating anything. [`resolve`] drives the specs through the
@@ -102,7 +124,7 @@ pub(crate) fn resolve_copy_token_specs(
     entry: CopyEntryState,
 ) -> Result<Vec<CopyTokenSpec>, EffectError> {
     // Extract fields from effect
-    let (target_filter, source_filter, extra_keywords, additional_modifications) =
+    let (target_filter, source_filter, extra_keywords, mut additional_modifications) =
         match &ability.effect {
             Effect::CopyTokenOf {
                 target,
@@ -118,6 +140,7 @@ pub(crate) fn resolve_copy_token_specs(
             ),
             _ => return Err(EffectError::MissingParam("CopyTokenOf".to_string())),
         };
+    bind_granted_exile_returns(state, &mut additional_modifications);
 
     // CR 609.3: an empty zone choice supplied no donor. It cannot fall
     // through to the source of the ability as an unbound "it" could.

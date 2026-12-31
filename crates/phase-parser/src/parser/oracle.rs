@@ -10979,7 +10979,7 @@ pub fn parse_oracle_text(
 /// 607.1d): a printed root's second visit is a no-op, so only granted or created nodes
 /// settle there. A CR 607.1a self-grant is conservatively treated as created by an effect.
 fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
-    use crate::types::ability::{ContinuousModification, ReplacementMode};
+    use crate::types::ability::ReplacementMode;
     use crate::types::ability_visit::{nodes_mut, DefinitionNodeMut};
     for def in &mut out.abilities {
         bind_linked_exile_returns_on_line(
@@ -11023,7 +11023,26 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // Every root walk has run before the sweep reaches the nodes below its root,
             // so a mark still here sits in a delayed-trigger payload (or another node no
             // root walk enters) and keeps the sentinel.
-            DefinitionNodeMut::Ability(def) => def.linked_exile_return = None,
+            DefinitionNodeMut::Ability(def) => {
+                def.linked_exile_return = None;
+                // The sweep doesn't enter the abilities a copy gets beside the copied
+                // ones ("except it has \"When this token leaves …\"", Hofri Ghostforge).
+                if let Effect::CopyTokenOf {
+                    additional_modifications,
+                    ..
+                }
+                | Effect::CopySpell {
+                    additional_modifications,
+                    ..
+                }
+                | Effect::BecomeCopy {
+                    additional_modifications,
+                    ..
+                } = &mut *def.effect
+                {
+                    bind_linked_exile_returns_in_grants(additional_modifications);
+                }
+            }
             DefinitionNodeMut::Trigger(trigger) => {
                 if let Some(execute) = trigger.execute.as_deref_mut() {
                     bind_linked_exile_returns_on_line(
@@ -11058,15 +11077,7 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
             // CR 113.1a + CR 113.3b: an ability an effect grants is an ability of the object it is granted to; activating it puts it on the stack, where it resolves as its own chain. Granted triggers,
             // replacements and statics are their own nodes in this sweep.
             DefinitionNodeMut::Static(static_def) => {
-                for modification in &mut static_def.modifications {
-                    if let ContinuousModification::GrantAbility { definition } = modification {
-                        bind_linked_exile_returns_on_line(
-                            definition,
-                            Some(ChainPriorPublishers::Absent),
-                            LinkedExileReturnHost::CreatedByEffect,
-                        );
-                    }
-                }
+                bind_linked_exile_returns_in_grants(&mut static_def.modifications);
             }
         }
         std::ops::ControlFlow::Continue(())
@@ -11091,6 +11102,28 @@ fn bind_linked_exile_returns(out: &mut ParsedAbilities) {
         ),
         "a linked_exile_return mark survived bind_linked_exile_returns"
     );
+}
+
+/// CR 607.1d: the returns in the abilities `modifications` grant to an object. A granted
+/// ability resolves as its own chain (CR 113.1a).
+fn bind_linked_exile_returns_in_grants(
+    modifications: &mut [crate::types::ability::ContinuousModification],
+) {
+    use crate::types::ability::ContinuousModification;
+    for modification in modifications {
+        let granted = match modification {
+            ContinuousModification::GrantAbility { definition } => Some(&mut **definition),
+            ContinuousModification::GrantTrigger { trigger } => trigger.execute.as_deref_mut(),
+            _ => None,
+        };
+        if let Some(def) = granted {
+            bind_linked_exile_returns_on_line(
+                def,
+                Some(ChainPriorPublishers::Absent),
+                LinkedExileReturnHost::CreatedByEffect,
+            );
+        }
+    }
 }
 
 /// CR 608.2c + CR 118.12: does `def` stay on its chain's resolution line, the single
@@ -13291,6 +13324,10 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
 /// targeted *opponent*, not the exiled card), so the swept card is stranded in
 /// its zone while the card reports as fully supported.
 ///
+/// CR 603.7c + CR 608.2c: where an earlier instruction of the same chain exiled the
+/// cards, "them" is those cards as far as they are still exiled (Mnemonic Betrayal,
+/// Glimpse the Impossible), and the sweep is bound to that set instead.
+///
 /// This runs as a post-lowering invariant rather than inside one grammar arm on
 /// purpose: several builders can emit a `CreateDelayedTrigger`, and the honesty
 /// requirement is a property of the FINAL tree, not of any single production. It
@@ -13298,38 +13335,83 @@ fn demote_lifetimes_in_modification(modification: &mut ContinuousModification) {
 /// that pass is the existing precedent for a whole-tree degrade net.
 fn demote_unbound_delayed_sweeps(parsed: &mut ParsedAbilities) {
     for def in &mut parsed.abilities {
-        demote_sweeps_in_ability(def);
+        settle_sweeps_in_ability(def, false);
     }
     for trig in &mut parsed.triggers {
         if let Some(exec) = trig.execute.as_deref_mut() {
-            demote_sweeps_in_ability(exec);
+            settle_sweeps_in_ability(exec, false);
         }
     }
 }
 
-/// Walk one ability chain, replacing any `CreateDelayedTrigger` whose inner
-/// chain is an unbound graveyard sweep with an honest `Effect::unimplemented`.
+/// Walk one ability chain, `exiled` telling whether an earlier instruction of it exiled
+/// cards. A `CreateDelayedTrigger` whose inner chain is an unbound graveyard sweep is bound
+/// to those cards, or replaced with an honest `Effect::unimplemented` when there are none.
 /// The gap key is a stable snake_case pattern-class key (CLAUDE.md), distinct
 /// from every previously-supported handler so the resulting coverage flip lands
 /// in `coverage-regression-check.sh`'s non-fatal "coverage honesty" bucket.
-fn demote_sweeps_in_ability(def: &mut AbilityDefinition) {
-    let demote = match &*def.effect {
-        Effect::CreateDelayedTrigger { effect, .. } => {
-            crate::parser::oracle_effect::delayed_sweep_is_unbound_anaphor(effect)
+fn settle_sweeps_in_ability(def: &mut AbilityDefinition, exiled: bool) {
+    let unbound = match &mut *def.effect {
+        Effect::CreateDelayedTrigger {
+            effect,
+            uses_tracked_set,
+            ..
+        } if crate::parser::oracle_effect::delayed_sweep_is_unbound_anaphor(effect) => {
+            let bound = exiled && bind_sweep_to_exiled_set(effect);
+            *uses_tracked_set |= bound;
+            !bound
         }
         _ => false,
     };
-    if demote {
+    if unbound {
         let fragment = def.description.clone().unwrap_or_default();
         // Replace in place rather than reallocating the Box (clippy::replace_box).
         *def.effect = Effect::unimplemented("delayed_unplayed_exile_sweep", &fragment);
     }
+    let exiled =
+        exiled || crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect);
     if let Some(sub) = def.sub_ability.as_deref_mut() {
-        demote_sweeps_in_ability(sub);
+        settle_sweeps_in_ability(sub, exiled);
     }
     if let Some(els) = def.else_ability.as_deref_mut() {
-        demote_sweeps_in_ability(els);
+        settle_sweeps_in_ability(els, exiled);
     }
+}
+
+/// CR 603.7c + CR 400.7: an unbound graveyard move that is all a delayed ability does moves
+/// the chain's exiled set, and only what is still in exile of it; the set is fixed as the
+/// delayed trigger is created (`uses_tracked_set`). An empty sweep does nothing, so the
+/// printed "if any of those cards remain exiled" needs no gate of its own. With a further
+/// instruction behind the sweep it does ("… and create a Treasure token", Bank Job), and the
+/// parser has none: `false`, and the sweep stays unbound.
+fn bind_sweep_to_exiled_set(sweep: &mut AbilityDefinition) -> bool {
+    if sweep.sub_ability.is_some() || sweep.else_ability.is_some() {
+        return false;
+    }
+    let (Effect::ChangeZone {
+        destination: destination @ Zone::Graveyard,
+        target: TargetFilter::ParentTarget | TargetFilter::Any,
+        ..
+    }
+    | Effect::ChangeZoneAll {
+        destination: destination @ Zone::Graveyard,
+        target: TargetFilter::ParentTarget | TargetFilter::Any,
+        ..
+    }) = &*sweep.effect
+    else {
+        return false;
+    };
+    *sweep.effect = super::oracle_effect::imperative::return_all_to_zone_effect(
+        Some(Zone::Exile),
+        *destination,
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        },
+        None,
+        crate::types::zones::EtbTapState::Unspecified,
+        Vec::new(),
+    );
+    true
 }
 
 /// CR 201.5a: The DISPLAY-channel authority for [`GRANTING_SELF_PLACEHOLDER`] —
