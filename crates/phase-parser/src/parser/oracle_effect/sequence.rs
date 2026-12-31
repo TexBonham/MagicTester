@@ -9672,6 +9672,25 @@ pub(super) fn selection_reveals_the_kept(destination: Option<Zone>, reveal_verb:
     destination.is_none() || reveal_verb
 }
 
+/// CR 701.20e + CR 608.2c: "put one into your hand and the other into your
+/// graveyard": a count word that stands alone names cards of the look right
+/// before it, as "one of them" does. Yields the clause up to the count, and only
+/// when the same clause also says where the rest goes.
+fn parse_bare_count_keep_head(input: &str) -> OracleResult<'_, &str> {
+    terminated(
+        recognize((
+            opt(alt((tag("you may "), tag("may ")))),
+            tag("put "),
+            nom_primitives::parse_number,
+        )),
+        peek((
+            alt((tag(" into your hand "), tag(" into their hand "))),
+            parse_rest_anaphor,
+        )),
+    )
+    .parse(input)
+}
+
 /// CR 701.20e + CR 608.2c: Parse "put/return up to N [filter] from among
 /// them/those cards onto the battlefield / into your hand / to your hand" into
 /// a DigFromAmong continuation that patches the preceding Dig effect. The
@@ -10076,6 +10095,7 @@ pub(super) fn parse_dig_from_among(
         take_until::<_, _, OracleError<'_>>(" of those cards"),
         take_until(" of those"),
         take_until(" of them"),
+        parse_bare_count_keep_head,
     ))
     .parse(lower)
     {
@@ -12460,7 +12480,8 @@ pub(super) fn parse_followup_continuation_ast_with_provenance(
                 || nom_primitives::scan_contains(&lower, "milled this way")
                 || nom_primitives::scan_contains(&lower, "of them")
                 || nom_primitives::scan_contains(&lower, "of those cards")
-                || nom_primitives::scan_contains(&lower, "of those"))
+                || nom_primitives::scan_contains(&lower, "of those")
+                || parse_bare_count_keep_head(&lower).is_ok())
                 && (nom_primitives::scan_contains(&lower, "onto the battlefield")
                     || nom_primitives::scan_contains(&lower, "into your hand")
                     || nom_primitives::scan_contains(&lower, "into their hand")
