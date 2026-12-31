@@ -42,9 +42,10 @@ pub enum Played {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Game {
-    /// Whether the card came to the table: cast, played as a land or put there.
+    /// Whether the card came to the table: its spell was cast, it was played as a land or
+    /// put onto the battlefield.
     pub cast: bool,
-    /// The way it came, in words.
+    /// The way it came, in words, or what it did without coming to the table.
     pub how: String,
     /// `end`, `game over`, or why the game went no further.
     pub stop: String,
@@ -54,6 +55,9 @@ pub struct Game {
     pub abilities_used: BTreeMap<String, u32>,
     /// How often each trigger of the card fired, by its text.
     pub triggers_fired: BTreeMap<String, u32>,
+    /// What the engine offered me to do with the card and then didn't let happen, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
     /// What the players were asked, each question once, in the order of the game.
     pub prompts: Vec<String>,
     pub boards: Vec<Board>,
@@ -76,7 +80,8 @@ static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
 /// Keeps the place of a crash for the record, in place of a message on the screen.
 fn remember_panics() {
     panic::set_hook(Box::new(|info| {
-        let place = info.location().map(ToString::to_string);
+        // Without the line, which moves with every edit above it: two runs are compared.
+        let place = info.location().map(|place| place.file().to_string());
         *LAST_PANIC.lock().unwrap_or_else(PoisonError::into_inner) = place;
     }));
 }
@@ -88,10 +93,24 @@ fn last_panic() -> Option<String> {
         .take()
 }
 
+/// A game that panics is a result, with the message and the file it comes from.
+fn caught(game: impl FnOnce() -> Played + Send) -> Played {
+    on_deep_stack(game).unwrap_or_else(|payload| {
+        let message = panic_message(&*payload);
+        Played::Crashed {
+            crashed: match last_panic() {
+                Some(place) => format!("{message}, at {place}"),
+                None => message,
+            },
+        }
+    })
+}
+
 /// The card file and the three tables, ready for any number of cards.
 pub struct Checker {
     cards: Arc<CardDatabase>,
     tables: BTreeMap<TableKind, GameState>,
+    most_steps: usize,
 }
 
 impl Checker {
@@ -105,10 +124,19 @@ impl Checker {
                 .iter()
                 .map(|&kind| Ok((kind, table::set(&cards, kind, None)?)))
                 .collect::<Result<_, String>>()?;
-            Ok(Self { cards, tables })
+            Ok(Self {
+                cards,
+                tables,
+                most_steps: play::STEPS,
+            })
         })
         .unwrap_or_else(|payload| Err(panic_message(&*payload)))
         .map_err(|error| format!("{}: {error}", card_data.display()))
+    }
+
+    /// A game that isn't over after so many steps is stuck.
+    pub fn with_most_steps(self, most_steps: usize) -> Self {
+        Self { most_steps, ..self }
     }
 
     pub fn knows(&self, card: &str) -> bool {
@@ -117,18 +145,9 @@ impl Checker {
 
     /// Plays the card at one table.
     pub fn play(&self, card: &str, kind: TableKind) -> Played {
-        on_deep_stack(|| match self.seat(card, kind) {
-            Ok(seated) => Played::Game(Box::new(play::play(seated, kind))),
+        caught(|| match self.seat(card, kind) {
+            Ok(seated) => Played::Game(Box::new(play::play(seated, kind, self.most_steps))),
             Err(crashed) => Played::Crashed { crashed },
-        })
-        .unwrap_or_else(|payload| {
-            let message = panic_message(&*payload);
-            Played::Crashed {
-                crashed: match last_panic() {
-                    Some(place) => format!("{message}, at {place}"),
-                    None => message,
-                },
-            }
         })
     }
 
@@ -142,5 +161,22 @@ impl Checker {
             .get(&kind)
             .ok_or_else(|| format!("the {kind} table isn't set"))?;
         table::seat(&self.cards, table, kind, face)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The line number would make every card that crashes differ after an edit above it.
+    #[test]
+    fn a_panic_is_a_result_that_names_the_file_but_not_the_line() {
+        remember_panics();
+        let played = caught(|| panic!("no such zone"));
+        let crashed = "no such zone, at crates/solo-bots/src/card_check/mod.rs".to_string();
+        assert_eq!(played, Played::Crashed { crashed });
+        assert_eq!(last_panic(), None);
+        // The other tests want their messages on the screen.
+        let _ = panic::take_hook();
     }
 }

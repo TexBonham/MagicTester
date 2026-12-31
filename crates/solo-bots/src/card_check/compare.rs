@@ -7,24 +7,80 @@ use std::io::BufRead;
 use engine::database::CardDatabase;
 use engine::types::ability::{is_mana_ability, AbilityKind, TriggerDefinition};
 use engine::types::triggers::TriggerMode;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 
+use super::record::{name_of_ability, WITHOUT_TEXT};
 use super::{CardRecord, Game, Played, TableKind};
 
 /// Reads the lines of a run one by one: a file of all cards doesn't fit in memory.
 pub fn records(file: impl BufRead) -> impl Iterator<Item = Result<CardRecord, String>> {
+    lines_as(file)
+}
+
+fn lines_as<T: DeserializeOwned>(file: impl BufRead) -> impl Iterator<Item = Result<T, String>> {
     file.lines().enumerate().map(|(index, line)| {
         let line = line.map_err(|error| error.to_string())?;
         serde_json::from_str(&line).map_err(|error| format!("line {}: {error}", index + 1))
     })
 }
 
-/// One block for each card that plays differently, and the count at the end.
-pub fn compare(
-    old: impl Iterator<Item = Result<CardRecord, String>>,
-    new: impl Iterator<Item = Result<CardRecord, String>>,
+/// A line of a run of which only the name is wanted.
+#[derive(Deserialize)]
+struct Named {
+    card: String,
+}
+
+fn names(run: impl BufRead) -> Result<BTreeSet<String>, String> {
+    lines_as(run)
+        .map(|named| named.map(|Named { card }| card))
+        .collect()
+}
+
+/// The records of the cards that both runs have.
+fn shared(
+    run: impl BufRead,
+    other: BTreeSet<String>,
+) -> impl Iterator<Item = Result<CardRecord, String>> {
+    records(run).filter(move |record| {
+        let is_wanted = |record: &CardRecord| other.contains(&record.card);
+        record.as_ref().map_or(true, is_wanted)
+    })
+}
+
+/// Whether the cards that only one run has are named or only counted. A few repaired cards
+/// against the run of all of them would give a line for each of the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strangers {
+    Counted,
+    Named,
+}
+
+/// One block for each card that plays differently, and the count at the end. `old` and
+/// `new` open a run; each is read twice.
+pub fn compare<R: BufRead>(
+    old: impl Fn() -> Result<R, String>,
+    new: impl Fn() -> Result<R, String>,
+    strangers: Strangers,
     mut print: impl FnMut(&str),
 ) -> Result<usize, String> {
-    let (mut old, mut new) = (old.fuse(), new.fuse());
+    let (old_names, new_names) = (names(old()?)?, names(new()?)?);
+    let only_old: Vec<&String> = old_names.difference(&new_names).collect();
+    let only_new: Vec<&String> = new_names.difference(&old_names).collect();
+    if strangers == Strangers::Named {
+        for (side, cards) in [("old", &only_old), ("new", &only_new)] {
+            for card in cards {
+                print(&format!("{card}\n  only in the {side} run\n"));
+            }
+        }
+    }
+    let count = format!(
+        "{} only in the old run, {} only in the new one",
+        only_old.len(),
+        only_new.len()
+    );
+    let mut old = shared(old()?, new_names).fuse();
+    let mut new = shared(new()?, old_names).fuse();
     // Both runs are in the order of their list of names. Where the lists differ, a card
     // waits here for its other half.
     let mut waiting_old: BTreeMap<String, CardRecord> = BTreeMap::new();
@@ -59,15 +115,8 @@ pub fn compare(
             }
         }
     }
-    for (side, waiting) in [("old", &waiting_old), ("new", &waiting_new)] {
-        for card in waiting.keys() {
-            print(&format!("{card}\n  only in the {side} run\n"));
-        }
-    }
     print(&format!(
-        "{different} of {cards} cards play differently; {} only in the old run, {} only in the new one",
-        waiting_old.len(),
-        waiting_new.len()
+        "{different} of {cards} cards play differently; {count}"
     ));
     Ok(different)
 }
@@ -117,6 +166,7 @@ fn lines(played: Option<&Played>) -> Vec<String> {
         zone_at_end,
         abilities_used,
         triggers_fired,
+        refused,
         prompts,
         boards,
         log,
@@ -141,6 +191,7 @@ fn lines(played: Option<&Played>) -> Vec<String> {
                 .map(|(text, times)| format!("{word} {times}: {text}")),
         );
     }
+    lines.extend(refused.iter().map(|attempt| format!("refused: {attempt}")));
     lines.push(format!("asked: {}", prompts.join(", ")));
     lines
 }
@@ -152,6 +203,8 @@ pub struct Findings {
     pub crashed: Vec<String>,
     pub stuck: Vec<String>,
     pub never_cast: Vec<String>,
+    /// What the engine offers and then doesn't let happen.
+    pub offered_then_refused: Vec<String>,
     pub ability_never_used: Vec<String>,
     pub trigger_never_fired: Vec<String>,
 }
@@ -181,6 +234,9 @@ impl Findings {
                     if game.stop.starts_with("stuck") {
                         self.stuck.push(format!("{name} ({kind}): {}", game.stop));
                     }
+                    let refused = game.refused.iter();
+                    self.offered_then_refused
+                        .extend(refused.map(|attempt| format!("{name} ({kind}): {attempt}")));
                     games.push(game);
                 }
             }
@@ -189,7 +245,13 @@ impl Findings {
             return;
         }
         if !games.iter().any(|game| game.cast) {
-            self.never_cast.push(name.clone());
+            let without: BTreeSet<&str> = games.iter().map(|game| game.how.as_str()).collect();
+            let without: Vec<&str> = without.into_iter().filter(|how| *how != "never").collect();
+            self.never_cast.push(if without.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}, only {}", without.join(", "))
+            });
             return;
         }
         let Some(face) = cards.get_face_by_name(name) else {
@@ -202,10 +264,8 @@ impl Findings {
             if ability.kind != AbilityKind::Activated {
                 continue;
             }
-            // As the game names it.
-            let number = format!("ability {}", index + 1);
-            let text = ability.description.as_deref().unwrap_or(&number);
-            let is_used = did(&|game| &game.abilities_used, text)
+            let text = name_of_ability(index, Some(ability));
+            let is_used = did(&|game| &game.abilities_used, &text)
                 || is_mana_ability(ability) && did(&|game| &game.abilities_used, "mana");
             if !is_used {
                 self.ability_never_used.push(format!("{name}: {text}"));
@@ -218,7 +278,7 @@ impl Findings {
             trigger.mode != TriggerMode::TapsForMana && !is_a_choice
         };
         for trigger in face.triggers.iter().filter(shows) {
-            let text = trigger.description.as_deref().unwrap_or("without a text");
+            let text = trigger.description.as_deref().unwrap_or(WITHOUT_TEXT);
             if !did(&|game| &game.triggers_fired, text) {
                 self.trigger_never_fired.push(format!("{name}: {text}"));
             }
@@ -231,6 +291,7 @@ impl Findings {
             ("Crashed", &self.crashed),
             ("Stuck", &self.stuck),
             ("Never cast", &self.never_cast),
+            ("Offered, then refused", &self.offered_then_refused),
             ("Activated ability never used", &self.ability_never_used),
             ("Trigger never fired", &self.trigger_never_fired),
         ] {

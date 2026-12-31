@@ -12,14 +12,16 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use engine::database::CardDatabase;
-use solo_bots::card_check::compare::{compare, records, Findings};
+use solo_bots::card_check::compare::{compare, records, Findings, Strangers};
+use solo_bots::card_check::lanes::{Patience, Run};
 use solo_bots::card_check::table::helper_cards;
-use solo_bots::card_check::{lanes, CardRecord, Checker, Game, Played, TableKind};
+use solo_bots::card_check::{CardRecord, Checker, Game, Played, TableKind};
 use tempfile::TempDir;
 
-const TESTED: [&str; 39] = [
+const TESTED: [&str; 55] = [
     "Elvish Visionary",
     "Cancel",
     "Pithing Needle",
@@ -60,6 +62,22 @@ const TESTED: [&str; 39] = [
     "Brisela, Voice of Nightmares",
     // The other side of a helper.
     "Awakened Skyclave",
+    "Blaze",
+    "Chimeric Staff",
+    "Vicious Rivalry",
+    "Drannith Stinger",
+    "Ghost-Lit Raider",
+    "Ancestral Vision",
+    "Kozilek, the Great Distortion",
+    "Peregrine Drake",
+    "Mana Skimmer",
+    "Colossus of Sardia",
+    "Claustrophobia",
+    "Isleback Spawn",
+    "Chain of Smog",
+    "Concession Stand",
+    "Censor",
+    "Candelabra of Tawnos",
 ];
 
 struct Cards {
@@ -147,6 +165,134 @@ fn a_counterspell_finds_a_spell_at_the_hostile_table() {
 fn five_mana_of_one_color_are_there_and_the_log_says_what_was_paid() {
     let game = play("Gigantosaurus", TableKind::Willing);
     assert_logged(&game, "Me casts *Gigantosaurus* for 5 mana");
+}
+
+/// The answer to a question about a number, as the log writes it.
+fn numbers(game: &Game, answer: &str) -> Vec<u32> {
+    lines(game, answer)
+        .iter()
+        .filter_map(|line| line.rsplit(' ').next()?.parse().ok())
+        .collect()
+}
+
+#[test]
+fn an_x_is_paid_at_every_table() {
+    for (kind, wanted) in [
+        (TableKind::Willing, 10..=20),
+        (TableKind::Hostile, 3..=3),
+        (TableKind::Rich, 1..=1),
+    ] {
+        let game = play("Blaze", kind);
+        assert_logged(&game, "Me casts *Blaze* for ");
+        let chosen = numbers(&game, "ChooseXValue -> X = ");
+        assert!(!chosen.is_empty(), "{kind}: {:#?}", game.log);
+        assert!(chosen.iter().all(|x| wanted.contains(x)), "{chosen:?}");
+
+        let game = play("Chimeric Staff", kind);
+        assert!(!game.abilities_used.is_empty(), "{kind}: {:#?}", game.log);
+        assert!(
+            lines(&game, "CancelCast").is_empty(),
+            "{kind}: {:#?}",
+            game.log
+        );
+    }
+}
+
+/// All of my life would be the most, and the end of the game.
+#[test]
+fn an_x_that_is_paid_in_life_leaves_me_alive() {
+    let game = play("Vicious Rivalry", TableKind::Willing);
+    assert_eq!(numbers(&game, "ChooseXValue -> X = "), [5]);
+    assert_logged(&game, "Me casts *Vicious Rivalry*");
+}
+
+#[test]
+fn a_card_with_an_ability_in_the_hand_comes_to_the_hostile_table_too() {
+    for (card, how) in [
+        ("Drannith Stinger", "cast from Hand"),
+        ("Ghost-Lit Raider", "cast from Hand"),
+        ("Barren Moor", "played from Hand"),
+    ] {
+        let game = play(card, TableKind::Hostile);
+        assert_eq!(game.how, how, "{card}: {:#?}", game.log);
+        assert_logged(&game, &format!("*{card}* moves from Battlefield"));
+        // The other copy went for its ability.
+        let thrown = format!("*{card}* moves from Hand to Graveyard");
+        assert_eq!(lines(&game, &thrown).len(), 1, "{card}: {:#?}", game.log);
+        assert_eq!(game.refused, Vec::<String>::new(), "{card}");
+    }
+    // One that answers a spell of Foe's is cast at that moment.
+    let game = play("Censor", TableKind::Hostile);
+    assert_eq!(game.how, "cast from Hand");
+    assert_logged(&game, "Hill Giant is targeted by *Censor*");
+}
+
+/// Exiled with four time counters it never gets onto the stack in the time of a game.
+#[test]
+fn a_card_that_only_used_an_ability_in_the_hand_was_not_cast() {
+    for kind in TableKind::ALL {
+        let game = play("Ancestral Vision", kind);
+        assert_logged(&game, "*Ancestral Vision* moves from Hand to Exile");
+        assert!(!game.cast, "{kind}: {}", game.how);
+    }
+}
+
+/// The engine offers it while there is no spell to counter, and then finds no target.
+#[test]
+fn an_ability_that_the_engine_takes_back_is_not_used() {
+    let game = play("Kozilek, the Great Distortion", TableKind::Willing);
+    assert!(game.cast);
+    assert_logged(&game, "CancelCast");
+    assert!(game.abilities_used.is_empty(), "{:?}", game.abilities_used);
+}
+
+#[test]
+fn the_log_says_which_lands_an_effect_untaps() {
+    let game = play("Peregrine Drake", TableKind::Willing);
+    // Two of its five mana came from an artifact.
+    assert_logged(&game, "T9 PreCombatMain: 3 lands of Me untapped: ");
+    // What pays for a spell and what untaps in every turn is worth no word.
+    for kind in TableKind::ALL {
+        let game = play("Elvish Visionary", kind);
+        for words in [" lands of ", " land of ", "stays tapped"] {
+            assert_eq!(lines(&game, words), Vec::<&str>::new());
+        }
+    }
+}
+
+#[test]
+fn the_log_says_what_does_not_untap() {
+    let game = play("Colossus of Sardia", TableKind::Willing);
+    assert_logged(&game, "T13 Untap: stays tapped: *Colossus of Sardia*");
+    let game = play("Claustrophobia", TableKind::Willing);
+    assert!(
+        lines(&game, "T10 Untap: stays tapped: ").len() == 1,
+        "{:#?}",
+        game.log
+    );
+    // Its damage to Foe taps a land, which stays tapped for a turn.
+    let game = play("Mana Skimmer", TableKind::Willing);
+    assert_logged(
+        &game,
+        "T11 CombatDamage: 1 land of Foe tapped by *Mana Skimmer*: ",
+    );
+    assert_logged(&game, "T12 Untap: stays tapped: 1 land of Foe (");
+}
+
+#[test]
+fn a_planned_spell_takes_no_target_that_it_cannot_have() {
+    let game = play("Isleback Spawn", TableKind::Hostile);
+    assert_eq!(lines(&game, "refused"), Vec::<&str>::new());
+    assert_logged(&game, "> *Isleback Spawn* can't be the target of ");
+}
+
+/// Each copy of it asks for the next one.
+#[test]
+fn somebody_who_is_asked_the_same_again_and_again_says_no() {
+    for kind in TableKind::ALL {
+        let game = play("Chain of Smog", kind);
+        assert!(lines(&game, "OptionalEffectChoice -> yes").len() < 20);
+    }
 }
 
 #[test]
@@ -389,12 +535,17 @@ fn read(run: &str) -> impl Iterator<Item = Result<CardRecord, String>> + '_ {
     records(run.as_bytes())
 }
 
-fn compared(old: &str, new: &str) -> (usize, String) {
+fn compared(old: &str, new: &str, strangers: Strangers) -> (usize, String) {
     let mut text = String::new();
-    let different = compare(read(old), read(new), |block| {
-        text.push_str(block);
-        text.push('\n');
-    })
+    let different = compare(
+        || Ok(old.as_bytes()),
+        || Ok(new.as_bytes()),
+        strangers,
+        |block| {
+            text.push_str(block);
+            text.push('\n');
+        },
+    )
     .expect("both runs can be read");
     (different, text)
 }
@@ -418,9 +569,27 @@ fn the_same_cards_play_the_same_way_whatever_the_threads_do() {
     let order: Vec<String> = read(&one).map(|record| record.unwrap().card).collect();
     assert_eq!(order, names);
 
-    let (different, text) = compared(&one, &two);
+    let (different, text) = compared(&one, &two, Strangers::Counted);
     assert_eq!(different, 0, "{text}");
     assert_eq!(text.lines().count(), 1, "{text}");
+
+    // A few cards that were played again, against the run of all of them.
+    let few: String = one
+        .lines()
+        .skip(3)
+        .map(|line| line.to_string() + "\n")
+        .collect();
+    let (different, text) = compared(&one, &few, Strangers::Counted);
+    assert_eq!(different, 0, "{text}");
+    assert_eq!(
+        text.trim(),
+        "0 of 3 cards play differently; 3 only in the old run, 0 only in the new one"
+    );
+    let (_, text) = compared(&one, &few, Strangers::Named);
+    assert!(
+        text.starts_with("Cancel\n  only in the old run\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -443,7 +612,8 @@ fn the_comparison_names_the_card_the_table_and_the_first_other_line() {
             .map(|record| serde_json::to_string(record).expect("a line") + "\n")
             .collect::<String>()
     };
-    let (different, text) = compared(&write(&[&same, &old]), &write(&[&same, &new]));
+    let (old, new) = (write(&[&same, &old]), write(&[&same, &new]));
+    let (different, text) = compared(&old, &new, Strangers::Counted);
     assert_eq!(different, 1);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "Elvish Visionary");
@@ -468,41 +638,143 @@ fn the_findings_name_what_never_happened() {
     assert_eq!(findings.stuck, Vec::<String>::new());
     assert_eq!(findings.never_cast, Vec::<String>::new());
     assert_eq!(findings.trigger_never_fired, Vec::<String>::new());
+    assert_eq!(findings.offered_then_refused, Vec::<String>::new());
 }
 
-/// A stand-in for the program, whose process dies at one card.
-#[cfg(unix)]
+/// The findings of one game at the willing table, as if it were a run.
+fn findings_of(card: &str, game: Game) -> Findings {
+    let record = CardRecord {
+        card: card.to_string(),
+        tables: [(TableKind::Willing, Played::Game(Box::new(game)))].into(),
+    };
+    let database = CardDatabase::from_export(&cards().file).expect("the cards can be read");
+    Findings::of([Ok(record)].into_iter(), &database).expect("a run")
+}
+
 #[test]
-fn a_card_that_takes_its_process_down_costs_nothing_but_itself() {
+fn the_findings_name_what_was_offered_and_then_refused() {
+    let card = "Kozilek, the Great Distortion";
+    let findings = findings_of(card, play(card, TableKind::Willing));
+    assert_eq!(findings.never_cast, Vec::<String>::new());
+    assert_eq!(findings.ability_never_used.len(), 1);
+    let refused = &findings.offered_then_refused;
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].starts_with(&format!(
+            "{card} (willing): Discard a card with mana value X"
+        )),
+        "{refused:?}"
+    );
+    // Used from the hand is not cast, and the list says so.
+    let card = "Ancestral Vision";
+    let findings = findings_of(card, play(card, TableKind::Willing));
+    assert_eq!(
+        findings.never_cast,
+        [format!("{card}, only ability 2 from Hand")]
+    );
+    assert_eq!(findings.offered_then_refused, Vec::<String>::new());
+}
+
+#[test]
+fn a_trigger_without_a_text_is_found_again() {
+    let card = "Concession Stand";
+    let mut game = play(card, TableKind::Willing);
+    game.triggers_fired.clear();
+    let findings = findings_of(card, game.clone());
+    assert_eq!(findings.trigger_never_fired.len(), 1);
+    // As the log of a game calls it.
+    let fired = ("a trigger without a text".to_string(), 1);
+    game.triggers_fired.extend([fired]);
+    let findings = findings_of(card, game);
+    assert_eq!(findings.trigger_never_fired, Vec::<String>::new());
+}
+
+#[test]
+fn a_game_with_too_many_steps_is_stuck() {
+    let checker = Checker::open(&cards().file, &[TableKind::Willing])
+        .expect("the table can be set")
+        .with_most_steps(20);
+    let Played::Game(game) = checker.play("Elvish Visionary", TableKind::Willing) else {
+        panic!("a game");
+    };
+    assert!(
+        game.stop.starts_with("stuck: no end after 20 steps, at "),
+        "{}",
+        game.stop
+    );
+}
+
+/// A stand-in for the program, and the three cards that it "plays". `start` and `bad` are
+/// what it does at its start and at the card Bad.
+#[cfg(unix)]
+fn run_of_a_stand_in(start: &str, bad: &str) -> Vec<CardRecord> {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().expect("a folder");
     let program = dir.path().join("lane.sh");
     std::fs::write(
         &program,
-        "#!/bin/sh\necho ready\nwhile IFS='\t' read -r tables card; do\n\
-         [ \"$card\" = Bad ] && exit 3\n\
-         echo \"{\\\"card\\\":\\\"$card\\\",\\\"tables\\\":{}}\"\ndone\n",
+        format!(
+            "#!/bin/sh\ncd {}\n{start}\necho ready\n\
+             while IFS='\t' read -r tables card; do\n\
+             [ \"$card\" = Bad ] && {bad}\n\
+             echo \"{{\\\"card\\\":\\\"$card\\\",\\\"tables\\\":{{}}}}\"\ndone\n",
+            dir.path().display()
+        ),
     )
     .expect("write the program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let names = ["One", "Bad", "Two"].map(String::from);
+    let run = Run {
+        program: &program,
+        card_data: Path::new("cards"),
+        kinds: &[TableKind::Willing],
+        threads: 1,
+        patience: Patience {
+            hangs: Duration::from_secs(2),
+            pause: Duration::from_millis(10),
+        },
+    };
     let mut out = Vec::new();
-    lanes::play(
-        &program,
-        Path::new("cards"),
-        &names,
-        &[TableKind::Willing],
-        1,
-        &mut out,
-    )
-    .expect("the run goes on");
+    run.play(&["One", "Bad", "Two"].map(String::from), &mut out)
+        .expect("the run goes on");
     let out = String::from_utf8(out).expect("text");
     let records: Vec<CardRecord> = read(&out).map(|record| record.expect("a line")).collect();
     let order: Vec<&str> = records.iter().map(|record| record.card.as_str()).collect();
     assert_eq!(order, ["One", "Bad", "Two"]);
-    let Some(Played::Crashed { crashed }) = records[1].tables.get(&TableKind::Willing) else {
-        panic!("{:?}", records[1]);
-    };
+    records
+}
+
+#[cfg(unix)]
+fn crash_of(record: &CardRecord) -> &str {
+    match record.tables.get(&TableKind::Willing) {
+        Some(Played::Crashed { crashed }) => crashed,
+        _ => panic!("{record:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_card_that_takes_its_process_down_costs_nothing_but_itself() {
+    let records = run_of_a_stand_in("", "exit 3");
+    let crashed = crash_of(&records[1]);
     assert!(crashed.contains("the process died"), "{crashed}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_card_that_never_comes_back_is_ended_by_the_clock() {
+    // In place of the shell, so that ending the process ends the sleep too.
+    let records = run_of_a_stand_in("", "exec sleep 60");
+    assert_eq!(crash_of(&records[1]), "no answer from the engine for 2 s");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_process_that_cannot_start_again_costs_no_run() {
+    // The first start works, and so does every one from the fifth on.
+    let start = "echo >> starts; n=$(wc -l < starts); [ $n -gt 1 ] && [ $n -lt 5 ] && exit 1";
+    let records = run_of_a_stand_in(start, "exit 3");
+    let crashed = crash_of(&records[1]);
+    assert!(crashed.contains("no process to play it"), "{crashed}");
+    assert!(records[2].tables.is_empty(), "{:?}", records[2]);
 }

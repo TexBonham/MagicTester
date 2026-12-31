@@ -1,18 +1,19 @@
 //! Writes a game down: the log, what changed on the table, and what of the card was used.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use engine::game::game_object::GameObject;
 use engine::game::object_reads::Reader;
-use engine::types::ability::TargetRef;
+use engine::types::ability::{AbilityDefinition, TargetRef};
 use engine::types::actions::GameAction;
-use engine::types::card_type::Supertype;
+use engine::types::card_type::{CoreType, Supertype};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{ActionResult, GameState, StackEntryKind};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::log::{GameLogEntry, LogBoundary, LogCategory, LogImportance, LogSegment};
 use engine::types::object_data::AttachTarget;
+use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
@@ -22,6 +23,9 @@ use super::Board;
 /// Beyond this a game has nothing new to say. A game that goes in circles reaches it.
 const MOST_LINES: usize = 600;
 const LONGEST_ANSWER: usize = 160;
+
+/// How a trigger is called that the card file has no text for.
+pub(super) const WITHOUT_TEXT: &str = "a trigger without a text";
 
 /// Of the engine's log: the running total of mana spent, and the end of each effect.
 const SAYS_LITTLE: [&str; 2] = [" expended (cumulative ", "'s effect resolves"];
@@ -36,12 +40,15 @@ pub(super) struct Recorder {
     last_rows: Vec<String>,
     used: BTreeMap<String, u32>,
     fired: BTreeMap<String, u32>,
+    refused: Vec<String>,
     /// What was on the stack before, to count each trigger once.
     stacked: HashSet<ObjectId>,
     /// What triggers after it never resolves, so it doesn't count.
     last_turn: u32,
     /// Whatever paid for something with its mana so far.
     mana_sources: HashSet<ObjectId>,
+    /// The last turn whose untap step is over and told.
+    untapped_turn: u32,
     /// The turn in which the log named the card for the last time.
     last_seen: u32,
 }
@@ -53,6 +60,59 @@ pub(super) struct Written {
     pub boards: Vec<Board>,
     pub abilities_used: BTreeMap<String, u32>,
     pub triggers_fired: BTreeMap<String, u32>,
+    pub refused: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turned {
+    Tapped,
+    Untapped,
+}
+
+/// What the events of one step say about tapping, and the lines of the log don't.
+struct Taps {
+    /// What made mana, and was tapped for that.
+    paid: HashSet<ObjectId>,
+    /// What was tapped by an effect, and by which card.
+    by: HashMap<ObjectId, ObjectId>,
+}
+
+/// Lands that were tapped or untapped in one go, but not for their mana and not as in
+/// every untap step. A line for each of them would fill the log.
+struct Lands {
+    /// Their lines in the engine's log.
+    entries: Vec<usize>,
+    turn: u32,
+    phase: Phase,
+    controller: PlayerId,
+    turned: Turned,
+    by: Option<ObjectId>,
+    names: Vec<String>,
+}
+
+impl Taps {
+    fn of(result: &ActionResult) -> Self {
+        let mut taps = Self {
+            paid: HashSet::new(),
+            by: HashMap::new(),
+        };
+        for event in &result.events {
+            match event {
+                GameEvent::ManaAdded { source_id, .. } => {
+                    taps.paid.insert(*source_id);
+                }
+                GameEvent::PermanentTapped {
+                    object_id,
+                    caused_by: Some(cause),
+                    ..
+                } => {
+                    taps.by.insert(*object_id, *cause);
+                }
+                _ => {}
+            }
+        }
+        taps
+    }
 }
 
 impl Recorder {
@@ -71,9 +131,11 @@ impl Recorder {
             last_rows: rows(state),
             used: BTreeMap::new(),
             fired: BTreeMap::new(),
+            refused: Vec::new(),
             stacked: HashSet::new(),
             last_turn,
             mana_sources: HashSet::new(),
+            untapped_turn: state.turn_number,
             last_seen: state.turn_number,
         }
     }
@@ -113,6 +175,18 @@ impl Recorder {
         *self.used.entry(ability).or_default() += 1;
     }
 
+    /// Something that the engine offered and then didn't let happen, each once.
+    pub fn refused(&mut self, attempt: String) {
+        if !self.refused.contains(&attempt) {
+            self.refused.push(attempt);
+        }
+    }
+
+    pub fn is_no_target(&mut self, state: &GameState, target: &TargetRef, spell: &str) {
+        let target = self.target(state, target);
+        self.note(state, &format!("{target} can't be the target of {spell}"));
+    }
+
     /// What the engine did with an action. `state` is the state after it.
     pub fn result(&mut self, state: &GameState, result: &ActionResult) {
         for event in &result.events {
@@ -135,14 +209,34 @@ impl Recorder {
                 continue;
             };
             if self.stacked.insert(entry.id) && self.copies.contains(source_id) {
-                let text = description
-                    .clone()
-                    .unwrap_or_else(|| "a trigger without a text".to_string());
+                let text = description.as_deref().unwrap_or(WITHOUT_TEXT).to_string();
                 *self.fired.entry(text).or_default() += 1;
             }
         }
-        for entry in &result.log_entries {
-            if entry.turn > self.last_turn || self.is_noise(entry) {
+        let taps = Taps::of(result);
+        let lands = self.lands(state, result, &taps);
+        let mut stays_tapped = self.stays_tapped(state);
+        for (index, entry) in result.log_entries.iter().enumerate() {
+            if entry.turn > self.last_turn {
+                continue;
+            }
+            if entry.turn == state.turn_number && entry.phase != Phase::Untap {
+                stays_tapped
+                    .take()
+                    .into_iter()
+                    .for_each(|line| self.line(line));
+            }
+            if let Some(lands) = lands.iter().find(|lands| lands.entries.contains(&index)) {
+                if lands.entries[0] == index {
+                    if lands.by.is_some_and(|by| self.copies.contains(&by)) {
+                        self.last_seen = entry.turn;
+                    }
+                    let line = self.lands_in_words(state, lands);
+                    self.line(line);
+                }
+                continue;
+            }
+            if self.is_noise(entry, &taps) {
                 continue;
             }
             if self.names_the_card(entry) {
@@ -153,9 +247,124 @@ impl Recorder {
                 .iter()
                 .find_map(|event| self.price(state, event, entry))
                 .unwrap_or_default();
+            let by = turned(entry)
+                .filter(|(_, turned)| *turned == Turned::Tapped)
+                .and_then(|(id, _)| taps.by.get(&id))
+                .map(|by| self.tapped_by(state, *by))
+                .unwrap_or_default();
             let line = self.format(entry);
-            self.line(line + &price);
+            self.line(line + &price + &by);
         }
+        stays_tapped.into_iter().for_each(|line| self.line(line));
+    }
+
+    /// The lands that something else than their mana or the untap step turned, those of the
+    /// same step together.
+    fn lands(&self, state: &GameState, result: &ActionResult, taps: &Taps) -> Vec<Lands> {
+        let mut all: Vec<Lands> = Vec::new();
+        for (index, entry) in result.log_entries.iter().enumerate() {
+            let Some((id, turned)) = turned(entry) else {
+                continue;
+            };
+            let Some(land) = state.objects.get(&id).filter(|object| is_land(object)) else {
+                continue;
+            };
+            let by = taps.by.get(&id).copied();
+            // One that attacks is told like every attacker.
+            let attacks = entry.phase == Phase::DeclareAttackers && by.is_none();
+            if attacks || self.names_the_card(entry) || self.is_noise(entry, taps) {
+                continue;
+            }
+            let name = or_face_down(&land.name).to_string();
+            let same = all.iter_mut().find(|lands| {
+                (
+                    lands.turn,
+                    lands.phase,
+                    lands.controller,
+                    lands.turned,
+                    lands.by,
+                ) == (entry.turn, entry.phase, land.controller, turned, by)
+            });
+            match same {
+                Some(lands) => {
+                    lands.entries.push(index);
+                    lands.names.push(name);
+                }
+                None => all.push(Lands {
+                    entries: vec![index],
+                    turn: entry.turn,
+                    phase: entry.phase,
+                    controller: land.controller,
+                    turned,
+                    by,
+                    names: vec![name],
+                }),
+            }
+        }
+        all
+    }
+
+    fn lands_in_words(&self, state: &GameState, lands: &Lands) -> String {
+        let turned = match lands.turned {
+            Turned::Tapped => "tapped",
+            Turned::Untapped => "untapped",
+        };
+        let by = lands
+            .by
+            .map(|by| self.tapped_by(state, by))
+            .unwrap_or_default();
+        format!(
+            "T{} {:?}: {} {turned}{by}: {}",
+            lands.turn,
+            lands.phase,
+            number_of_lands(lands.names.len(), lands.controller),
+            lands.names.join(", ")
+        )
+    }
+
+    fn tapped_by(&self, state: &GameState, by: ObjectId) -> String {
+        let name = state.objects.get(&by).map(|by| self.star(&by.name, by.id));
+        name.map(|name| format!(" by {name}")).unwrap_or_default()
+    }
+
+    /// What the player whose turn it is still has tapped after the untap step, told once a
+    /// turn. In most games that is nothing.
+    fn stays_tapped(&mut self, state: &GameState) -> Option<String> {
+        let is_over = state.turn_number > self.untapped_turn && state.phase != Phase::Untap;
+        if !is_over || state.turn_number > self.last_turn {
+            return None;
+        }
+        self.untapped_turn = state.turn_number;
+        let tapped = state
+            .battlefield
+            .iter()
+            .filter_map(|id| state.objects.get(id))
+            .filter(|permanent| {
+                permanent.tapped
+                    && permanent.controller == state.active_player
+                    && !permanent.is_phased_out()
+            });
+        let (lands, others): (Vec<&GameObject>, Vec<&GameObject>) = tapped
+            .partition(|permanent| is_land(permanent) && !self.copies.contains(&permanent.id));
+        let mut names: Vec<String> = others
+            .iter()
+            .map(|permanent| self.star(&permanent.name, permanent.id))
+            .collect();
+        if !lands.is_empty() {
+            let of_lands: Vec<&str> = lands.iter().map(|land| land.name.as_str()).collect();
+            names.push(format!(
+                "{} ({})",
+                number_of_lands(lands.len(), state.active_player),
+                of_lands.join(", ")
+            ));
+        }
+        (!names.is_empty()).then(|| {
+            format!(
+                "T{} Untap: stays tapped: {}",
+                state.turn_number,
+                names.join(", ")
+            )
+        })
     }
 
     fn names_the_card(&self, entry: &GameLogEntry) -> bool {
@@ -164,7 +373,6 @@ impl Recorder {
         })
     }
 
-    /// Steps, priority, the mana for a payment, and that an effect is through.
     /// What was paid for a spell, for the line that says who cast it. Of the table's own
     /// spells only what they usually don't cost.
     fn price(&self, state: &GameState, event: &GameEvent, entry: &GameLogEntry) -> Option<String> {
@@ -192,7 +400,9 @@ impl Recorder {
         (is_its_line && !is_usual).then(|| format!(" for {spent} mana"))
     }
 
-    fn is_noise(&self, entry: &GameLogEntry) -> bool {
+    /// Steps, priority, the mana for a payment, what untaps in every turn, and that an
+    /// effect is through.
+    fn is_noise(&self, entry: &GameLogEntry, taps: &Taps) -> bool {
         let says_little = entry.segments.iter().any(|segment| {
             matches!(segment, LogSegment::Text(text)
                 if SAYS_LITTLE.iter().any(|little| text.contains(little)))
@@ -206,10 +416,13 @@ impl Recorder {
         match entry.category {
             LogCategory::Turn => entry.presentation.importance == LogImportance::Detail,
             LogCategory::Mana => true,
-            LogCategory::State => {
-                matches!(entry.segments.first(), Some(LogSegment::CardName { object_id, .. })
-                    if self.mana_sources.contains(object_id))
-            }
+            LogCategory::State => match turned(entry) {
+                Some((id, Turned::Tapped)) => taps.paid.contains(&id) && !taps.by.contains_key(&id),
+                Some((id, Turned::Untapped)) => {
+                    entry.phase == Phase::Untap && self.mana_sources.contains(&id)
+                }
+                None => false,
+            },
             _ => false,
         }
     }
@@ -353,13 +566,45 @@ impl Recorder {
             boards: self.boards,
             abilities_used: self.used,
             triggers_fired: self.fired,
+            refused: self.refused,
         }
     }
+}
+
+/// The permanent that this line says is tapped or untapped.
+fn turned(entry: &GameLogEntry) -> Option<(ObjectId, Turned)> {
+    let [LogSegment::CardName { object_id, .. }, LogSegment::Text(text)] =
+        entry.segments.as_slice()
+    else {
+        return None;
+    };
+    match text.as_str() {
+        " tapped" => Some((*object_id, Turned::Tapped)),
+        " untapped" => Some((*object_id, Turned::Untapped)),
+        _ => None,
+    }
+}
+
+fn is_land(object: &GameObject) -> bool {
+    object.card_types.core_types.contains(&CoreType::Land)
+}
+
+fn number_of_lands(count: usize, player: PlayerId) -> String {
+    let word = if count == 1 { "land" } else { "lands" };
+    format!("{count} {word} of {}", name_of(player))
 }
 
 /// The turn and the step, as each line of the log begins.
 fn moment(state: &GameState) -> String {
     format!("T{} {:?}:", state.turn_number, state.phase)
+}
+
+/// An activated ability by its text, which the ones that a keyword stands for don't have.
+pub(super) fn name_of_ability(index: usize, ability: Option<&AbilityDefinition>) -> String {
+    let text = ability.and_then(|ability| ability.description.clone());
+    let keyword = ability.and_then(|ability| ability.ability_tag);
+    text.or_else(|| keyword.map(|keyword| keyword.keyword_str().to_string()))
+        .unwrap_or_else(|| format!("ability {}", index + 1))
 }
 
 /// A card that lies face down has no name.

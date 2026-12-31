@@ -4,9 +4,10 @@
     solo-card-sheets.py OUT.jsonl CARD_DATA COVERAGE.json RANKS.json DIR [--per 60] [--only NAMES]
 
 A sheet holds the card's text, what the engine read in it and what happened at each table,
-in about 5 KB. What happens at a table with nearly every card is left out, so it's worth
-making the sheets from a run of many cards, and picking some of them with `--only` (a file
-with a name a line). DIR/index.tsv says which card is where.
+in about 5 KB. What happens at a table with nearly every card is left out, and "not as
+usual" says what of that didn't happen, so it's worth making the sheets from a run of many
+cards, and picking some of them with `--only` (a file with a name a line). DIR/index.tsv
+says which card is where.
 """
 import argparse
 import collections
@@ -17,6 +18,9 @@ import sys
 
 # A line of so many of the games is the table's own doing. A small run can't tell.
 COMMON = 0.25
+# What so many of the cards of one kind do, or have happen, is worth a word if it's missing.
+NEARLY_ALWAYS = 0.9
+MOSTLY = 0.75
 ENOUGH_CARDS = 40
 SAMPLE = 3000
 
@@ -29,6 +33,8 @@ LEAST_FOR_A_TABLE = 900
 BOARD_LIMIT = 260
 STEP_LIMIT = 420
 ABILITY_LIMIT = 60
+MISSING_LIMIT = 200
+REFUSED_LIMIT = 160
 
 STEPS = {
     "PreCombatMain": "main 1", "PostCombatMain": "main 2", "BeginCombat": "combat",
@@ -56,25 +62,48 @@ PRICE = re.compile(r"(?<=casts \*) for \d+ mana$")
 PAID = re.compile(r": Me casts \*.*\*( for \d+ mana)$")
 PLAYED = re.compile(r"^> (?:(.*): )?(?:cast|played) from \w+$")
 PLAYS = re.compile(r"^Me (?:casts|plays) (.*?)( for \d+ mana)?$")
+TURNS = re.compile(r"^(.*) (?:tapped|untapped)$")
+# What the card does something to, which can be to leave it tapped.
+AIMED_AT = re.compile(r"^(.*) (?:is targeted|tapped) by \*[^*]+\*$")
 MOVES = re.compile(r"^(.*) moves? (from \w+ to \w+)$")
 LEAVES = re.compile(r"^(.*) moves from Battlefield to Graveyard$")
 # What the card does at a table when nothing about it is special.
 USUAL = {
-    "attacks": re.compile(r"\*[^*]+\* attacks "),
+    "attacks": re.compile(r"^[^:]*\*[^*]+\*[^:]* attacks? "),
     "blocks": re.compile(r"\*[^*]+\* blocks "),
     "is blocked": re.compile(r" blocks \*[^*]+\*$"),
     "destroyed": re.compile(r"\*[^*]+\* is destroyed"),
 }
+# The same when it's missing: in one of the turns where it's usual, or, as a card dies only
+# once, up to a turn.
+MISSING_IN = {"attacks": "didn't attack", "blocks": "didn't block", "is blocked": "wasn't blocked"}
+MISSING_BY = {"destroyed": "wasn't destroyed"}
+# Who draws, casts and fights. Where the cards go follows from that.
+DEEDS = re.compile(r"^[^*>?]+ (?:casts|plays|activates|draws|attacks|blocks|deals|gains|loses) [^*]+$")
+CAUSES = re.compile(r"^\w+ (?:casts|plays|activates) ")
+FIGHTS = re.compile(r"^(.*) (?:attacks|deals combat damage to) ")
+AMOUNT = re.compile(r"(?<= deals )\d+ ")
 # Who attacks or blocks stands in the next line of the log.
 ANSWERS = re.compile(r": \? \w+ Declare(?:Attackers|Blockers) -> ")
-DROPPED_KEYS = {"description", "kind", "target_prompt", "printed_clause"}
+DROPPED_KEYS = {"description", "target_prompt", "printed_clause"}
+# What the place in the data says already. Any other "kind" makes a difference.
+PLAIN_KINDS = ("Spell", "Activated")
+
+
+def says_nothing(value):
+    """A 0 is a number that the engine read, and not nothing."""
+    return value is None or value is False or (isinstance(value, (str, list, dict)) and not value)
 
 
 def slim(value):
     """The card's data without what is empty or stands in the text."""
     if isinstance(value, dict):
-        slimmed = {key: slim(item) for key, item in value.items() if key not in DROPPED_KEYS}
-        return {key: item for key, item in slimmed.items() if item not in (None, False, [], {}, "")}
+        slimmed = {
+            key: slim(item)
+            for key, item in value.items()
+            if key not in DROPPED_KEYS and not (key == "kind" and item in PLAIN_KINDS)
+        }
+        return {key: item for key, item in slimmed.items() if not says_nothing(item)}
     if isinstance(value, list):
         return [slim(item) for item in value]
     return value
@@ -102,10 +131,21 @@ def rows(board):
     return [f"+ {row}" for row in board["new"]] + [f"- {row}" for row in board["gone"]]
 
 
-def changes(board, common):
-    """The rows that this card brought about. Whether something is tapped the log says."""
+def is_of(row, names):
+    """Whether the row of a board is of a permanent with one of the names."""
+    permanent = row.split(": ", 1)[-1]
+    return any(permanent.startswith(name) and permanent[len(name) :][:1] in ("", " ", ",") for name in names)
+
+
+def changes(board, common, watched):
+    """The rows that this card brought about. Whether something is tapped is said of the card
+    and of what it aims at. For the others the log says it."""
     new, gone = (
-        [row.replace(", tapped", "") for row in board[side] if f"{sign} {row}" not in common]
+        [
+            row if is_of(row, watched) else row.replace(", tapped", "")
+            for row in board[side]
+            if f"{sign} {row}" not in common
+        ]
         for side, sign in (("new", "+"), ("gone", "-"))
     )
     for row in list(new):
@@ -118,6 +158,112 @@ def changes(board, common):
 def starred_only(line):
     """The line without the tested card's name and price, to compare the games of all cards."""
     return PRICE.sub("", NAME.sub("*", line))
+
+
+def kind_of(face):
+    """Cards of one kind have the same turns: only creatures attack."""
+    types = set(face["card_type"]["core_types"])
+    for kind in ("Land", "Creature"):
+        if kind in types:
+            return kind
+    return "Spell" if types & {"Instant", "Sorcery"} else "Permanent"
+
+
+class Story:
+    """What a game's log says, by turn: the deeds of the table, and those of the card."""
+
+    def __init__(self, game):
+        self.deeds, self.usual, last = {}, {}, 0
+        for line in game.get("log", []):
+            match = LINE.match(line)
+            if not match:
+                continue
+            turn, step, text = int(match[1]), match[2], match[3]
+            last = max(last, turn)
+            for name, pattern in USUAL.items():
+                if not text.startswith("?") and pattern.search(text):
+                    self.usual.setdefault(name, set()).add(turn)
+            if DEEDS.match(text) and not ECHOES.search(text):
+                # The log tells how much it is where it's another number.
+                self.deeds.setdefault((turn, step, AMOUNT.sub("", text)))
+        self.last = last
+        # A game that is over earlier stops in the middle of its last turn.
+        self.is_full = game.get("stop") == "end"
+
+    def has_turn(self, turn, last_of_table):
+        return turn < self.last or (turn == self.last == last_of_table and self.is_full)
+
+
+class Usual:
+    """What nearly every card of a kind has at a table."""
+
+    def __init__(self, stories):
+        self.last = max(story.last for story in stories)
+        turns = range(1, self.last + 1)
+        reached = {turn: [s for s in stories if s.has_turn(turn, self.last)] for turn in turns}
+        deeds = collections.Counter(deed for story in stories for deed in story.deeds)
+        self.deeds = [
+            deed for deed, count in deeds.items()
+            if len(reached[deed[0]]) >= ENOUGH_CARDS and count >= NEARLY_ALWAYS * len(reached[deed[0]])
+        ]
+        self.deeds.sort(key=lambda deed: deed[0])
+
+        def is_usual(turn, has):
+            games = reached[turn]
+            return len(games) >= ENOUGH_CARDS and sum(map(has, games)) >= MOSTLY * len(games)
+
+        self.turns = {
+            name: [turn for turn in turns if is_usual(turn, lambda story: turn in story.usual.get(name, ()))]
+            for name in MISSING_IN
+        }
+        self.by = {
+            name: next(
+                (t for t in turns if is_usual(t, lambda story: min(story.usual.get(name, [99])) <= t)), None
+            )
+            for name in MISSING_BY
+        }
+
+    def missing(self, game):
+        """In words what this game doesn't have, of the turns that it got to."""
+        story = Story(game)
+        said = []
+        for name, words in MISSING_IN.items():
+            turns = [
+                f"T{turn}" for turn in self.turns[name]
+                if story.has_turn(turn, self.last) and turn not in story.usual.get(name, ())
+            ]
+            if turns:
+                said.append(f"{words} {', '.join(turns)}")
+        for name, words in MISSING_BY.items():
+            turn = self.by[name]
+            if turn and story.has_turn(turn, self.last) and min(story.usual.get(name, [99])) > turn:
+                said.append(f"{words} by T{turn}")
+        gone = [deed for deed in self.deeds if story.has_turn(deed[0], self.last) and deed not in story.deeds]
+        # A spell that isn't cast does nothing either, nor a creature that doesn't attack.
+        without_cause = {deed[:2] for deed in gone if CAUSES.match(deed[2])}
+        stay_home = {(turn, FIGHTS.match(text)[1]) for turn, _, text in gone if " attacks " in text}
+        turns_of = {}
+        for turn, step, text in gone:
+            fights = FIGHTS.match(text)
+            is_effect = (turn, step) in without_cause and not CAUSES.match(text)
+            is_blow = fights and " attacks " not in text and (turn, fights[1]) in stay_home
+            if not is_effect and not is_blow:
+                turns_of.setdefault(text, []).append(f"T{turn}")
+        if turns_of:
+            lines = (f'no "{text}" {", ".join(turns)}' for text, turns in turns_of.items())
+            said.append(cut(", ".join(lines), MISSING_LIMIT))
+        return ", ".join(said)
+
+
+def usual_games(records, faces):
+    """For each table and kind of card what is usual, if there are enough games to tell."""
+    stories = collections.defaultdict(list)
+    for record in records:
+        face = faces.get(record["card"].lower())
+        for table, game in record["tables"].items():
+            if face and "crashed" not in game:
+                stories[table, kind_of(face)].append(Story(game))
+    return {key: Usual(some) for key, some in stories.items() if len(some) >= ENOUGH_CARDS}
 
 
 def common_lines(records):
@@ -156,8 +302,15 @@ def completed(said, text):
     return False
 
 
-def told(log, common):
-    """The log without the common lines, those of the same step in one line. And the turns in
+def aimed_at(log):
+    """The names of what the card taps or has for a target."""
+    matches = (LINE.match(line) for line in log)
+    aims = (AIMED_AT.match(match[3]) for match in matches if match)
+    return {aim[1] for aim in aims if aim and "*" not in aim[1]}
+
+
+def told(log, common, watched):
+    """The log without the common lines, as steps with what happened in them. And the turns in
     which the card did what nearly every card does at this table."""
     steps = []
     usual = {}
@@ -172,7 +325,9 @@ def told(log, common):
                 if not text.startswith("?") and pattern.search(text):
                     usual.setdefault(name, []).append(turn)
             continue
-        if ECHOES.search(text) or (step in ROUTINE and ROUTINE[step].search(text)):
+        turned = TURNS.match(text)
+        is_routine = step in ROUTINE and ROUTINE[step].search(text) and not (turned and turned[1] in watched)
+        if ECHOES.search(text) or is_routine:
             continue
         if text.startswith("> "):
             text = cut(text, ABILITY_LIMIT)
@@ -191,56 +346,71 @@ def told(log, common):
             said[-1] = [f"{others[1]}, {moves[1]} move {moves[2]}", 1]
         else:
             said.append([text, 1])
-    lines = [
-        f"{place}: " + " / ".join(text if times == 1 else f"{text} (x{times})" for text, times in said)
+    steps = [
+        (place, [text if times == 1 else f"{text} (x{times})" for text, times in said])
         for place, said in steps
     ]
-    return lines, "; ".join(f"{name} T{', T'.join(turns)}" for name, turns in usual.items())
+    return steps, "; ".join(f"{name} T{', T'.join(turns)}" for name, turns in usual.items())
 
 
-def shortened(lines, limit):
-    """All lines if they fit, else first those with the card in them."""
+def shortened(steps, limit, before):
+    """A line for each step if they fit. Else first those that say something which no earlier
+    table said, and of these first the ones with the card in them. `before` is what the
+    earlier tables said, and gets what this one says."""
+    lines = [f"{place}: {' / '.join(said)}" for place, said in steps]
+    is_new = [any(text not in before for text in said) for _, said in steps]
+    before.update(text for _, said in steps for text in said)
     if sum(len(line) + 1 for line in lines) <= limit:
         return lines
+    lines = [cut(line, STEP_LIMIT) for line in lines]
+    has_card = ["*" in line or "> " in line for line in lines]
+    order = sorted(range(len(lines)), key=lambda index: (not is_new[index], not has_card[index], index))
     kept, room = set(), limit
-    for wanted in (lambda line: "*" in line or "> " in line, lambda line: True):
-        for index, line in enumerate(lines):
-            line = cut(line, STEP_LIMIT)
-            if index not in kept and wanted(line) and len(line) + 1 <= room:
-                kept.add(index)
-                room -= len(line) + 1
+    for index in order:
+        if len(lines[index]) + 1 <= room:
+            kept.add(index)
+            room -= len(lines[index]) + 1
     result = []
     for index, line in enumerate(lines):
         if index in kept:
-            result.append(cut(line, STEP_LIMIT))
+            result.append(line)
         elif not result or result[-1] != "...":
             result.append("...")
     return result
 
 
-def table_text(name, game, common, limit):
+def table_text(name, game, own_names, common, usual_game, limit, before):
     if "crashed" in game:
         return [f"### {name}: CRASHED: {cut(game['crashed'], 400)}"]
     used = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["abilities_used"].items())
     fired = "; ".join(f"{times}x {cut(text, 60)}" for text, times in game["triggers_fired"].items())
-    steps, usual = told(game["log"], common)
+    refused = cut("; ".join(game.get("refused", [])), REFUSED_LIMIT)
+    aims = aimed_at(game["log"])
+    steps, usual = told(game["log"], common, aims)
+    missing = usual_game.missing(game) if usual_game else ""
     paid = next(filter(None, map(PAID.search, game["log"])), None) if " cast" in f" {game['how']}" else None
     lines = [
         f"### {name}: {game['how']}{paid[1] if paid else ''}, ended: {game['stop']}, card then in {game['zone_at_end']}"
         + (f"; as usual {usual}" if usual else "")
+        + (f"; not as usual: {missing}" if missing else "")
+        + (f"; OFFERED, THEN REFUSED: {refused}" if refused else "")
         + (f"; used {used}" if used else "")
         + (f"; fired {fired}" if fired else "")
     ]
     board_lines = []
+    # A creature that attacked in the last turn is tapped, as usual.
+    last_turn = max((int(match[1]) for match in map(LINE.match, game["log"]) if match), default=0)
+    attacked = any(line.startswith(f"T{last_turn} ") and USUAL["attacks"].search(line.split(": ", 1)[1]) for line in game["log"])
     for board in game["boards"][1:]:
-        changed = changes(board, common)
+        is_routine = board["when"] == "end" and attacked
+        changed = changes(board, common, aims if is_routine else aims | own_names)
         # The numbers of the players only at the end: the log tells how they came about.
         if board["when"] == "end":
             board_lines.append(f"[end] {board['players']}")
         if changed:
             board_lines.append(cut(f"[{board['when']}] " + "; ".join(changed), BOARD_LIMIT))
     room = limit - sum(len(line) + 1 for line in lines + board_lines)
-    lines += shortened(steps, max(room, 300))
+    lines += shortened(steps, max(room, 300), before)
     return lines + board_lines
 
 
@@ -256,7 +426,7 @@ def mana(cost):
     return "{" + "}{".join(generic + shards) + "}"
 
 
-def sheet(record, face, read, rank, common):
+def sheet(record, face, read, rank, common, usual):
     kind = face["card_type"]
     types = " ".join(kind["supertypes"] + kind["core_types"])
     if kind["subtypes"]:
@@ -285,10 +455,14 @@ def sheet(record, face, read, rank, common):
     ]
     if raw:
         lines.append("RAW: " + cut(json.dumps(raw, separators=(",", ":"), ensure_ascii=False), RAW_LIMIT))
-    room = SHEET_LIMIT - sum(len(line) + 1 for line in lines)
-    limit = max(room // max(1, len(record["tables"])), LEAST_FOR_A_TABLE)
-    for table, game in record["tables"].items():
-        lines += table_text(table, game, common.get(table, set()), limit)
+    before = set()
+    for index, (table, game) in enumerate(record["tables"].items()):
+        # What a table doesn't need is for the next ones.
+        room = SHEET_LIMIT - sum(len(line) + 1 for line in lines)
+        limit = max(room // (len(record["tables"]) - index), LEAST_FOR_A_TABLE)
+        lines += table_text(
+            table, game, {face["name"]}, common.get(table, set()), usual.get((table, kind_of(face))), limit, before
+        )
     return "\n".join(lines) + "\n\n"
 
 
@@ -329,10 +503,12 @@ def main():
             card = record["card"] if record else json.loads(line[8 : line.index(b',"tables"')])
             places.append((card, place))
         common = common_lines(sample)
+        usual = usual_games(sample, faces)
         del sample
 
         chosen = [(card, place) for card, place in places if wanted is None or card.lower() in wanted]
         unknown = [card for card, _ in chosen if card.lower() not in faces]
+        not_played = sorted((wanted or set()) - {card.lower() for card, _ in places})
         chosen = [(card, place) for card, place in chosen if card.lower() in faces]
         last = 10**7
         chosen.sort(key=lambda item: (ranks.get(item[0].lower(), last), item[0]))
@@ -346,11 +522,13 @@ def main():
                         file.seek(place)
                         rank = ranks.get(card.lower())
                         record = json.loads(file.readline())
-                        sheets.write(sheet(record, faces[card.lower()], read.get(card.lower()), rank, common))
+                        sheets.write(sheet(record, faces[card.lower()], read.get(card.lower()), rank, common, usual))
                         index.write(f"{name}\t{rank}\t{card}\n")
     print(f"{len(chosen)} sheets in {args.dir}")
     if unknown:
         print(f"{len(unknown)} cards aren't in the card file: {', '.join(unknown[:20])}", file=sys.stderr)
+    if not_played:
+        print(f"{len(not_played)} names of --only aren't in the run: {', '.join(not_played[:20])}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 //! The engine lists every legal answer to a question. The table says which of them it
 //! wants, and among these the bot takes the one that it thinks best.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use engine::ai_support::{legal_actions_full, AiDecisionContract};
 use engine::game::casting::activated_ability_definitions;
@@ -13,7 +13,8 @@ use engine::game::game_object::GameObject;
 use engine::game::mana_abilities::is_mana_ability;
 use engine::game::object_reads::Reader;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, AdditionalCost, ChoiceType, TargetFilter, TargetRef,
+    AbilityCost, AbilityDefinition, AdditionalCost, ChoiceType, QuantityExpr, TargetFilter,
+    TargetRef,
 };
 use engine::types::actions::{
     AlternativeCastDecision, CastChoice, DebugAction, GameAction, LearnOption,
@@ -22,8 +23,9 @@ use engine::types::actions::{
 use engine::types::attack_target::AttackTarget;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    GameState, PayCostKind, PayableResource, ReplacementChoiceKind, WaitingFor,
+    ActionResult, GameState, PayCostKind, PayableResource, ReplacementChoiceKind, WaitingFor,
 };
 use engine::types::game_state_kinds::DayNight;
 use engine::types::identifiers::ObjectId;
@@ -38,7 +40,7 @@ use phase_ai::search::score_candidates;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
-use super::record::{or_face_down, Recorder};
+use super::record::{name_of_ability, or_face_down, Recorder};
 use super::table::{
     debug, host_of, move_to_battlefield, put_attached, Entry, Half, Seated, TableKind, Way, FOE,
     FOES_DAMAGE, FOES_REMOVAL, ME,
@@ -46,7 +48,7 @@ use super::table::{
 use super::Game;
 
 /// A game has about 300 steps. One that needs more than this goes in circles.
-const STEPS: usize = 2000;
+pub(super) const STEPS: usize = 2000;
 
 /// How often an ability that isn't the card's own, but came from it, is used in a turn.
 const BORROWED_PER_TURN: usize = 2;
@@ -57,18 +59,34 @@ const COMPANIONS: usize = 3;
 /// How often "do it again" is answered with yes.
 const REPEATS: usize = 2;
 
+/// How often a turn hears yes to the same "you may". Two cards that bring each other back
+/// would never come to an end.
+const SAME_YESES: usize = 6;
+
 /// The most life that is paid when the amount is free to choose.
 const MOST_LIFE: i64 = 5;
 
-/// For answers that take back the question itself, and those with a lasting effect.
-const LAST_RESORT: i64 = 1_000_000;
-const UNWANTED: i64 = 1_000;
+/// A creature that the card can't block. More than any power.
+const NO_MATCH: i64 = 1_000;
 
-pub(super) fn play(seated: Seated, kind: TableKind) -> Game {
+/// How little the table wants an answer. The least reluctant one is taken, and the bot
+/// decides between equals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Reluctance {
+    /// What the table asks for, by its distance from the best answer: whatever the
+    /// distance, better than what follows.
+    Fine(i64),
+    /// Only where there is nothing else: no target, or the tested card itself given up.
+    Unwanted(i64),
+    /// Takes back the question itself, or has a lasting effect.
+    LastResort,
+}
+
+pub(super) fn play(seated: Seated, kind: TableKind, steps: usize) -> Game {
     let mut state = seated.state;
     let mut director = Director::new(&state, kind, seated.way, seated.is_land, seated.copies);
     let mut recorder = Recorder::new(&state, &director.copies, director.last_turn());
-    let stop = director.run(&mut state, &mut recorder);
+    let stop = director.run(&mut state, &mut recorder, steps);
     recorder.board(&state, "end");
     let zone_at_end = match state.objects.get(&director.copies[0]) {
         Some(card) => format!("{:?}", card.zone),
@@ -77,11 +95,15 @@ pub(super) fn play(seated: Seated, kind: TableKind) -> Game {
     let written = recorder.finish();
     Game {
         cast: director.arrived.is_some(),
-        how: director.arrived.unwrap_or_else(|| "never".to_string()),
+        how: director
+            .arrived
+            .or(director.used_from_elsewhere)
+            .unwrap_or_else(|| "never".to_string()),
         stop,
         zone_at_end,
         abilities_used: written.abilities_used,
         triggers_fired: written.triggers_fired,
+        refused: written.refused,
         prompts: written.prompts,
         boards: written.boards,
         log: written.log,
@@ -188,6 +210,60 @@ fn planned(kind: TableKind) -> VecDeque<Planned> {
 /// One way to use an object: the object, and what is done with it in words.
 type Use = (ObjectId, String);
 
+/// Something that I picked from the engine's list, until it went through or was taken back.
+struct Attempt {
+    source: ObjectId,
+    /// What it's called in the log and, if not on the battlefield, from which zone.
+    label: String,
+    from: Zone,
+    proof: Proof,
+    /// The ability of the card that is used if it goes through.
+    ability: Option<String>,
+    /// The engine's last objection.
+    problem: Option<String>,
+}
+
+/// How an attempt shows that it went through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Proof {
+    /// The spell is cast, or the land played.
+    Played,
+    /// The ability is activated. Of what isn't one, like suspending a card or turning it
+    /// face up, the engine says nothing: it's done when nobody asks any more.
+    Used,
+}
+
+impl Proof {
+    fn of(action: &GameAction) -> Self {
+        match action {
+            GameAction::CastSpell { .. } | GameAction::PlayLand { .. } => Self::Played,
+            _ => Self::Used,
+        }
+    }
+}
+
+impl Attempt {
+    fn is_through(&self, state: &GameState, result: &ActionResult) -> bool {
+        let is_told = result.events.iter().any(|event| match (self.proof, event) {
+            (Proof::Played, GameEvent::SpellCast { object_id, .. })
+            | (Proof::Played, GameEvent::LandPlayed { object_id, .. }) => *object_id == self.source,
+            (Proof::Used, GameEvent::AbilityActivated { source_id, .. }) => {
+                *source_id == self.source
+            }
+            _ => false,
+        });
+        let is_done = is_priority(state) && result.disposition.is_applied();
+        is_told || self.proof == Proof::Used && is_done
+    }
+
+    fn in_words(&self) -> String {
+        match self.from {
+            Zone::Battlefield => self.label.clone(),
+            from => format!("{} from {from:?}", self.label),
+        }
+    }
+}
+
 struct Director {
     kind: TableKind,
     way: Way,
@@ -201,8 +277,12 @@ struct Director {
     planned: VecDeque<Planned>,
     /// What the planned spell that is being cast is aimed at.
     aim: Aim,
+    /// What I'm at the moment trying to do with the card, or with what I have from it.
+    attempt: Option<Attempt>,
     /// How the card came to the table, in words.
     arrived: Option<String>,
+    /// What the card did without coming to the table, like being cycled.
+    used_from_elsewhere: Option<String>,
     /// What is left to do with a face that comes from its front on the battlefield.
     to_turn_over: bool,
     tried_mana: bool,
@@ -215,6 +295,8 @@ struct Director {
     planned_at_last_play: usize,
     modes_chosen: usize,
     repeats: usize,
+    /// How often a turn heard yes to the same question.
+    yeses: HashMap<(u32, String), usize>,
     refused: Vec<GameAction>,
     bot: AiConfig,
     rng: StdRng,
@@ -244,7 +326,9 @@ impl Director {
             first_turn: state.turn_number,
             planned: planned(kind),
             aim: Aim::Nothing,
+            attempt: None,
             arrived: None,
+            used_from_elsewhere: None,
             to_turn_over: matches!(way, Way::Transformed | Way::Flipped | Way::Prepared),
             tried_mana: false,
             offered_in_main_phase: HashSet::new(),
@@ -254,6 +338,7 @@ impl Director {
             planned_at_last_play: usize::MAX,
             modes_chosen: 0,
             repeats: 0,
+            yeses: HashMap::new(),
             refused: Vec::new(),
             bot: create_config_for_players(AiDifficulty::Easy, Platform::Native, 2)
                 .into_measurement(seed),
@@ -281,9 +366,9 @@ impl Director {
     }
 
     /// Plays until the end and says how it ended.
-    fn run(&mut self, state: &mut GameState, recorder: &mut Recorder) -> String {
+    fn run(&mut self, state: &mut GameState, recorder: &mut Recorder, steps: usize) -> String {
         let seats = HashSet::from([ME, FOE]);
-        for _ in 0..STEPS {
+        for _ in 0..steps {
             if let WaitingFor::GameOver { winner } = &state.waiting_for {
                 return match winner {
                     Some(ME) => "game over: I won".to_string(),
@@ -303,7 +388,7 @@ impl Director {
                     state.waiting_for.variant_name()
                 );
             };
-            let is_priority = matches!(state.waiting_for, WaitingFor::Priority { .. });
+            let is_priority = is_priority(state);
             if is_priority {
                 self.refused
                     .retain(|action| *action != GameAction::PassPriority);
@@ -316,7 +401,7 @@ impl Director {
             let action = if is_priority {
                 Some(self.at_priority(state, owner, recorder))
             } else {
-                self.answer(state, owner)
+                self.answer(state, owner, recorder)
             };
             let Some(action) = action else {
                 return format!("stuck: no answer to {}", state.waiting_for.variant_name());
@@ -330,9 +415,16 @@ impl Director {
                 Ok(result) => {
                     recorder.result(state, &result);
                     self.refused.clear();
+                    self.follow(state, &action, &result, recorder);
                 }
                 Err(error) => {
                     recorder.note(state, &format!("refused: {error}"));
+                    if let Some(attempt) = &mut self.attempt {
+                        attempt.problem = Some(error.to_string());
+                    }
+                    if is_priority {
+                        self.give_up(recorder);
+                    }
                     if action == GameAction::PassPriority {
                         return format!("stuck: priority can't be passed: {error}");
                     }
@@ -341,14 +433,76 @@ impl Director {
             }
         }
         format!(
-            "stuck: no end after {STEPS} steps, at {}",
+            "stuck: no end after {steps} steps, at {}",
             state.waiting_for.variant_name()
         )
     }
 
+    /// Whether the card came to the table, or did what it can do without that.
+    fn was_there(&self) -> bool {
+        self.arrived.is_some() || self.used_from_elsewhere.is_some()
+    }
+
+    /// Notes when the card has come to the table, and what became of my last attempt. What
+    /// the engine only offered isn't a cast or a use yet.
+    fn follow(
+        &mut self,
+        state: &GameState,
+        action: &GameAction,
+        result: &ActionResult,
+        recorder: &mut Recorder,
+    ) {
+        for event in &result.events {
+            let (id, how) = match event {
+                GameEvent::SpellCast { object_id, .. } => (object_id, "cast"),
+                GameEvent::LandPlayed { object_id, .. } => (object_id, "played"),
+                GameEvent::ZoneChanged {
+                    object_id,
+                    to: Zone::Battlefield,
+                    ..
+                } => (object_id, "put onto the battlefield"),
+                _ => continue,
+            };
+            if self.arrived.is_some() || !self.is_copy(*id) {
+                continue;
+            }
+            let tried = self.attempt.as_ref().filter(|a| a.source == *id);
+            let cast_from = state.objects.get(id).and_then(|card| card.cast_from_zone);
+            self.arrived = Some(match (tried, cast_from, how) {
+                (Some(attempt), _, _) => attempt.in_words(),
+                (None, Some(from), "cast") => format!("{how} from {from:?}"),
+                _ => how.to_string(),
+            });
+        }
+
+        let is_taken_back = *action == GameAction::CancelCast;
+        let is_through = |attempt: &mut Attempt| attempt.is_through(state, result);
+        if is_taken_back {
+            self.give_up(recorder);
+        } else if let Some(attempt) = self.attempt.take_if(is_through) {
+            let is_elsewhere = attempt.from != Zone::Battlefield;
+            if is_elsewhere && attempt.ability.is_some() {
+                self.used_from_elsewhere = Some(attempt.in_words());
+            }
+            if let Some(ability) = attempt.ability {
+                recorder.use_of(ability);
+            }
+        } else if is_priority(state) {
+            self.give_up(recorder);
+        }
+    }
+
+    /// The engine had offered it, and then it didn't go through.
+    fn give_up(&mut self, recorder: &mut Recorder) {
+        if let Some(attempt) = self.attempt.take() {
+            let problem = attempt.problem.as_deref().unwrap_or("taken back");
+            recorder.refused(format!("{}: {problem}", attempt.in_words()));
+        }
+    }
+
     /// The card is gone and nothing has happened with it, also not in my next turn.
     fn is_quiet(&self, state: &GameState, recorder: &Recorder) -> bool {
-        self.arrived.is_some()
+        self.was_there()
             && state.turn_number >= recorder.last_seen() + 3
             && !self.copies.iter().any(|id| {
                 state.objects.get(id).is_some_and(|card| {
@@ -365,7 +519,7 @@ impl Director {
         if !state.stack.is_empty() {
             return Ok(false);
         }
-        if self.arrived.is_some() && !self.to_turn_over && !self.shown_after {
+        if self.was_there() && !self.to_turn_over && !self.shown_after {
             self.shown_after = true;
             recorder.board(state, "after");
         }
@@ -512,20 +666,23 @@ impl Director {
     ) -> Option<GameAction> {
         let from_elsewhere = options
             .iter()
-            .filter(|action| self.can_come(state, action))
+            .filter(|action| self.can_come(state, action, options))
             .min_by_key(|action| self.kind_of_play(action))
             .cloned();
         if let Some(action) = from_elsewhere {
             let id = action.source_object()?;
-            let zone = Self::zone_of(state, id)?;
+            let from = Self::zone_of(state, id)?;
             let label = label(state, &action);
-            if self.arrived.is_none() {
-                self.arrived = Some(format!("{label} from {zone:?}"));
-            }
-            recorder.note(state, &format!("{label} from {zone:?}"));
-            if matches!(action, GameAction::ActivateAbility { .. }) {
-                recorder.use_of(label.clone());
-            }
+            let attempt = Attempt {
+                source: id,
+                label: label.clone(),
+                from,
+                proof: Proof::of(&action),
+                ability: (!is_plain_play(&action)).then(|| label.clone()),
+                problem: None,
+            };
+            recorder.note(state, &attempt.in_words());
+            self.attempt = Some(attempt);
             self.uses.push((state.turn_number, (id, label)));
             self.planned_at_last_play = self.planned.len();
             return Some(action);
@@ -562,26 +719,30 @@ impl Director {
         }
         let id = next.source_object()?;
         let label = label(state, &next);
-        if self.is_copy(id) {
-            recorder.note(state, &label);
+        let object = state.objects.get(&id)?;
+        let is_own = self.is_copy(id);
+        let attempt = Attempt {
+            source: id,
+            label: if is_own {
+                label.clone()
+            } else {
+                format!("{}: {label}", or_face_down(&object.name))
+            },
+            from: object.zone,
+            proof: Proof::of(&next),
             // Mana is counted when it comes.
-            if !is_for_mana(state, &next) {
-                recorder.use_of(label.clone());
-            }
-        } else {
-            let object = state.objects.get(&id)?;
-            let name = or_face_down(&object.name);
-            match object.zone {
-                Zone::Battlefield => recorder.note(state, &format!("{name}: {label}")),
-                zone => recorder.note(state, &format!("{name}: {label} from {zone:?}")),
-            }
-        }
+            ability: (is_own && !is_for_mana(state, &next)).then(|| label.clone()),
+            problem: None,
+        };
+        recorder.note(state, &attempt.in_words());
+        self.attempt = Some(attempt);
         self.uses.push((state.turn_number, (id, label)));
         Some(next)
     }
 
     /// Whether this plays a copy that isn't on the battlefield yet, or uses it from there.
-    fn can_come(&self, state: &GameState, action: &GameAction) -> bool {
+    /// `options` is everything that I could do.
+    fn can_come(&self, state: &GameState, action: &GameAction, options: &[GameAction]) -> bool {
         let Some(id) = action.source_object() else {
             return false;
         };
@@ -591,11 +752,12 @@ impl Director {
         let Some(zone) = Self::zone_of(state, id) else {
             return false;
         };
-        let is_cast = matches!(
-            action,
-            GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
-        );
+        let is_cast = is_plain_play(action);
+        let is_land = matches!(action, GameAction::PlayLand { .. });
         let is_in_turn = match self.kind {
+            TableKind::Willing | TableKind::Hostile if zone == Zone::Hand && !is_cast => {
+                self.may_use_hand_ability(state, number, options)
+            }
             // The next copy waits until the last one is gone, and also for the next turn or
             // the next thing that Foe does.
             TableKind::Willing | TableKind::Hostile => {
@@ -620,16 +782,40 @@ impl Director {
         };
         zone != Zone::Battlefield
             && is_in_turn
-            && matches!(action, GameAction::PlayLand { .. }) <= self.is_land
+            // The other face of a spell can be a land, which isn't tested then.
+            && (self.is_land || !is_land)
             && !self.has_used(state, action)
     }
 
-    /// The plain way to play a card comes first.
+    /// Cycling, channel, suspend and the like use the card up, and then it never comes to
+    /// the table. So that is for the second copy, once the first one was played, and for a
+    /// first one that can't be played in my own main phase.
+    fn may_use_hand_ability(
+        &self,
+        state: &GameState,
+        number: usize,
+        options: &[GameAction],
+    ) -> bool {
+        let first = self.copies[0];
+        if number > 0 {
+            return Self::zone_of(state, first) != Some(Zone::Hand);
+        }
+        let can_be_played = options
+            .iter()
+            .any(|option| is_plain_play(option) && option.source_object() == Some(first));
+        is_my_main_phase(state) && !can_be_played
+    }
+
+    /// The plain way to play a card comes first. The second copy at the hostile table is
+    /// there for its other ways too.
     fn kind_of_play(&self, action: &GameAction) -> usize {
+        let is_second = self.kind == TableKind::Hostile
+            && action.source_object() == self.copies.get(1).copied();
         match action {
-            GameAction::PlayLand { .. } => 0,
-            GameAction::CastSpell { .. } => 1,
-            _ => 2,
+            GameAction::PlayLand { .. } => 1,
+            GameAction::CastSpell { .. } => 2,
+            _ if is_second => 0,
+            _ => 3,
         }
     }
 
@@ -660,10 +846,7 @@ impl Director {
             action,
             GameAction::ActivateAbility { .. } | GameAction::TurnFaceUp { .. }
         );
-        let is_play = matches!(
-            action,
-            GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
-        );
+        let is_play = is_plain_play(action);
         match Self::zone_of(state, id) {
             Some(Zone::Battlefield) => self.is_copy(id) || is_ability && !self.busy.contains(&id),
             // Nothing of the table's own can be played from there.
@@ -815,11 +998,17 @@ impl Director {
         None
     }
 
-    /// The target of a planned spell.
-    fn planned_target(&self, state: &GameState) -> Option<GameAction> {
-        if !matches!(state.waiting_for, WaitingFor::TargetSelection { .. }) {
+    /// The target of a planned spell. If the engine doesn't allow it, like that of a card
+    /// with hexproof, the spell is taken back.
+    fn planned_target(&mut self, state: &GameState, recorder: &mut Recorder) -> Option<GameAction> {
+        let WaitingFor::TargetSelection {
+            pending_cast,
+            selection,
+            ..
+        } = &state.waiting_for
+        else {
             return None;
-        }
+        };
         let permanent = |is_it: &dyn Fn(&GameObject) -> bool| {
             state
                 .battlefield
@@ -851,8 +1040,17 @@ impl Director {
             })
             .or_else(|| permanent(&|object| object.controller == ME && object.name == name)),
         };
-        let action = GameAction::ChooseTarget {
-            target: Some(target?),
+        let target = target?;
+        let action = if selection.current_legal_targets.contains(&target) {
+            GameAction::ChooseTarget {
+                target: Some(target),
+            }
+        } else {
+            let spell = state.objects.get(&pending_cast.object_id);
+            let spell = spell.map_or("the spell", |spell| or_face_down(&spell.name));
+            recorder.is_no_target(state, &target, spell);
+            self.aim = Aim::Nothing;
+            GameAction::CancelCast
         };
         (!self.refused.contains(&action)).then_some(action)
     }
@@ -882,11 +1080,16 @@ impl Director {
     }
 
     /// The best of the answers that the table wants.
-    fn answer(&mut self, state: &GameState, owner: PlayerId) -> Option<GameAction> {
-        if let Some(target) = self.planned_target(state) {
+    fn answer(
+        &mut self,
+        state: &GameState,
+        owner: PlayerId,
+        recorder: &mut Recorder,
+    ) -> Option<GameAction> {
+        if let Some(target) = self.planned_target(state, recorder) {
             return Some(target);
         }
-        let mut answers: Vec<(i64, GameAction)> = AiDecisionContract::issue(state, owner)
+        let mut answers: Vec<(Reluctance, GameAction)> = AiDecisionContract::issue(state, owner)
             .candidates
             .into_iter()
             .map(|candidate| candidate.action)
@@ -904,6 +1107,11 @@ impl Director {
         match (&state.waiting_for, &chosen) {
             (WaitingFor::RepeatDecision { .. }, _) => self.repeats += 1,
             (_, GameAction::SelectModes { .. }) => self.modes_chosen += 1,
+            (_, GameAction::DecideOptionalEffect { accept: true }) => {
+                if let Some(question) = question(state) {
+                    *self.yeses.entry(question).or_default() += 1;
+                }
+            }
             _ => {}
         }
         Some(chosen)
@@ -1033,30 +1241,36 @@ impl Director {
 
     /// Whether a player lets an effect happen that is up to them.
     fn agrees(&self, state: &GameState, player: PlayerId) -> bool {
+        let said_enough = question(state)
+            .and_then(|question| self.yeses.get(&question))
+            .is_some_and(|yeses| *yeses >= SAME_YESES);
         match (&state.waiting_for, player) {
             (WaitingFor::RepeatDecision { .. }, _) => self.repeats < REPEATS,
+            _ if said_enough => false,
             (_, ME) => true,
             _ => self.kind == TableKind::Hostile,
         }
     }
 
-    /// The number that the table would like best, of a free choice.
-    fn number(&self) -> i64 {
-        match self.kind {
+    /// How far a number is from the one that the table would like best, of a free choice.
+    fn distance(&self, number: impl Into<i64>, is_life: bool) -> Reluctance {
+        let best = match self.kind {
             TableKind::Willing => i64::from(u32::MAX),
             TableKind::Hostile => 3,
             TableKind::Rich => 1,
-        }
+        };
+        let best = if is_life { best.min(MOST_LIFE) } else { best };
+        Reluctance::Fine((number.into() - best).abs())
     }
 
-    /// The bigger, the less the table wants this answer. The bot decides between equals.
-    fn reluctance(&self, state: &GameState, owner: PlayerId, action: &GameAction) -> i64 {
-        let unless = |wanted: bool| i64::from(!wanted);
+    fn reluctance(&self, state: &GameState, owner: PlayerId, action: &GameAction) -> Reluctance {
+        use Reluctance::{Fine, LastResort, Unwanted};
+        let unless = |wanted: bool| Fine(i64::from(!wanted));
         match action {
             GameAction::CancelCast
             | GameAction::BackToManaPayment
             | GameAction::DecideOptionalEffectAndRemember { .. }
-            | GameAction::ChooseReplacementAndRemember { .. } => LAST_RESORT,
+            | GameAction::ChooseReplacementAndRemember { .. } => LastResort,
 
             GameAction::DecideOptionalEffect { accept } => {
                 unless(*accept == self.agrees(state, owner))
@@ -1065,7 +1279,7 @@ impl Director {
                 WaitingFor::OptionalCostChoice {
                     cost: AdditionalCost::Choice(_) | AdditionalCost::Required(_),
                     ..
-                } => 0,
+                } => Fine(0),
                 WaitingFor::OptionalCostChoice { times_kicked, .. } => {
                     unless((*index == 0) == (self.pays(owner) && *times_kicked < 3))
                 }
@@ -1101,10 +1315,10 @@ impl Director {
                     let is_the_card = matches!(target, TargetRef::Object(id) if self.is_copy(*id));
                     unless(is_the_card == (self.aim == Aim::TheCard))
                 }
-                Some(_) => 0,
-                None => UNWANTED,
+                Some(_) => Fine(0),
+                None => Unwanted(0),
             },
-            GameAction::SelectTargets { targets } => -size(targets.len()),
+            GameAction::SelectTargets { targets } => Fine(-size(targets.len())),
 
             GameAction::ChooseDamageSource { source } => {
                 let is_on_the_stack = state.stack.iter().any(|entry| entry.id == *source);
@@ -1113,14 +1327,14 @@ impl Director {
                 let strikes = object
                     .and_then(|object| object.power(Reader::Outside))
                     .is_some_and(|power| power > 0);
-                match (is_foes, is_on_the_stack, strikes) {
+                Fine(match (is_foes, is_on_the_stack, strikes) {
                     (true, true, _) => 0,
                     (true, false, true) => 1,
                     (true, false, false) => 2,
                     (false, _, _) => 3,
-                }
+                })
             }
-            GameAction::ChooseX { value } => (i64::from(*value) - self.number()).abs(),
+            GameAction::ChooseX { value } => self.distance(*value, is_x_paid_in_life(state)),
             GameAction::SubmitPayAmount { amount } => {
                 let is_life = matches!(
                     state.waiting_for,
@@ -1129,8 +1343,7 @@ impl Director {
                         ..
                     }
                 );
-                let most = if is_life { MOST_LIFE } else { i64::MAX };
-                (i64::from(*amount) - self.number().min(most)).abs()
+                self.distance(*amount, is_life)
             }
             GameAction::SelectModes { indices } => self.reluctance_for_modes(state, indices),
             GameAction::SelectCards { cards } => self.reluctance_for_cards(state, cards),
@@ -1146,16 +1359,16 @@ impl Director {
                 matches!(choice, AlternativeCastDecision::Alternative)
                     == (self.kind == TableKind::Rich),
             ),
-            GameAction::ChooseCastingVariant { index } => match self.kind {
+            GameAction::ChooseCastingVariant { index } => Fine(match self.kind {
                 TableKind::Willing | TableKind::Hostile => size(*index),
                 TableKind::Rich => -size(*index),
-            },
+            }),
             GameAction::ChooseReplacement { index } => match &state.waiting_for {
                 WaitingFor::ReplacementChoice {
                     kind: ReplacementChoiceKind::OptionalBranch,
                     ..
                 } => unless((*index == 0) == self.pays(owner)),
-                _ => size(*index),
+                _ => Fine(size(*index)),
             },
 
             GameAction::DeclareAttackers { attacks, .. } => {
@@ -1167,18 +1380,129 @@ impl Director {
             GameAction::CrewVehicle { creature_ids, .. }
             | GameAction::SaddleMount { creature_ids, .. } => {
                 let taps_the_card = creature_ids.iter().any(|id| self.is_copy(*id));
-                size(creature_ids.len()) + if taps_the_card { UNWANTED } else { 0 }
+                let number = size(creature_ids.len());
+                if taps_the_card {
+                    Unwanted(number)
+                } else {
+                    Fine(number)
+                }
             }
             // The engine takes the mana itself where it can.
-            GameAction::PassPriority => 0,
-            _ if matches!(state.waiting_for, WaitingFor::ManaPayment { .. }) => 1,
-            _ => 0,
+            GameAction::PassPriority => Fine(0),
+            _ if matches!(state.waiting_for, WaitingFor::ManaPayment { .. }) => Fine(1),
+            // The table has no opinion: the bot decides.
+            GameAction::ChooseMeldPair { .. }
+            | GameAction::ChooseEntryAttackTarget { .. }
+            | GameAction::PlayLand { .. }
+            | GameAction::CastSpell { .. }
+            | GameAction::Foretell { .. }
+            | GameAction::ActivateAbility { .. }
+            | GameAction::ChooseClashOpponent { .. }
+            | GameAction::ChooseZoneOpponentChooser { .. }
+            | GameAction::ChoosePileOpponent { .. }
+            | GameAction::ChooseAnnouncingOpponent { .. }
+            | GameAction::ChooseGiftRecipient { .. }
+            | GameAction::ChooseAssistPlayer { .. }
+            | GameAction::CommitAssistPayment { .. }
+            | GameAction::MulliganDecision { .. }
+            | GameAction::ReorderHand { .. }
+            | GameAction::TapLandForMana { .. }
+            | GameAction::ActivateManaSource { .. }
+            | GameAction::UntapLandForMana { .. }
+            | GameAction::SpendPoolMana { .. }
+            | GameAction::UnspendPoolMana { .. }
+            | GameAction::ArrangeLibraryTop { .. }
+            | GameAction::ChooseRemoveCounterCostDistribution { .. }
+            | GameAction::SelectCoinFlips { .. }
+            | GameAction::SelectDieRolls { .. }
+            | GameAction::ChooseOutsideGameCards { .. }
+            | GameAction::SetReplacementAutoChoice { .. }
+            | GameAction::ChooseEntryController { .. }
+            | GameAction::OrderTriggers { .. }
+            | GameAction::OrderCostReductions { .. }
+            | GameAction::Equip { .. }
+            | GameAction::ActivateStation { .. }
+            | GameAction::Transform { .. }
+            | GameAction::PlayFaceDown { .. }
+            | GameAction::TurnFaceUp { .. }
+            | GameAction::SubmitSideboard { .. }
+            | GameAction::ChoosePlayDraw { .. }
+            | GameAction::ChooseStartingPlayer { .. }
+            | GameAction::ChooseDrawStepPlayer { .. }
+            | GameAction::SubmitVoteCandidate { .. }
+            | GameAction::SubmitSpellbookDraft { .. }
+            | GameAction::SubmitPilePartition { .. }
+            | GameAction::ChoosePile { .. }
+            | GameAction::ChooseBranch { .. }
+            | GameAction::SubmitLifeRedistribution { .. }
+            | GameAction::KeepAllCopyTargets
+            | GameAction::ChoosePermanentTypeSlot { .. }
+            | GameAction::ActivateNinjutsu { .. }
+            | GameAction::CastSpellAsSneak { .. }
+            | GameAction::CastSpellAsWebSlinging { .. }
+            | GameAction::CastSpellForFree { .. }
+            | GameAction::CastSpellAsMiracle { .. }
+            | GameAction::CastSpellAsMadness { .. }
+            | GameAction::SayPhrase { .. }
+            | GameAction::ChooseUnlessCostBranch { .. }
+            | GameAction::ChooseActivationCostBranch { .. }
+            | GameAction::ChooseRingBearer { .. }
+            | GameAction::ChooseDungeon { .. }
+            | GameAction::ChooseDungeonRoom { .. }
+            | GameAction::UnlockRoomDoor { .. }
+            | GameAction::RollPlanarDie
+            | GameAction::ChooseRoomDoor { .. }
+            | GameAction::TapForConvoke { .. }
+            | GameAction::ChooseSecretAgendaNames { .. }
+            | GameAction::DeclareCompanion { .. }
+            | GameAction::CompanionToHand
+            | GameAction::ChooseTopOrBottom { .. }
+            | GameAction::ChooseMutateMergeSide { .. }
+            | GameAction::ChooseLegend { .. }
+            | GameAction::ChooseBattleProtector { .. }
+            | GameAction::SetAutoPass { .. }
+            | GameAction::CancelAutoPass
+            | GameAction::SetPhaseStops { .. }
+            | GameAction::SetPriorityPassingMode { .. }
+            | GameAction::SetPriorityYield { .. }
+            | GameAction::SetMayTriggerAutoChoice { .. }
+            | GameAction::UnAction { .. }
+            | GameAction::SetTriggerOrderTemplate { .. }
+            | GameAction::AssignCombatDamage { .. }
+            | GameAction::AssignBlockerDamage { .. }
+            | GameAction::DistributeAmong { .. }
+            | GameAction::ChooseCounterMoveDistribution { .. }
+            | GameAction::ChooseCountersToRemove { .. }
+            | GameAction::RetargetSpell { .. }
+            | GameAction::SelectCategoryPermanents { .. }
+            | GameAction::ChooseKeptCreatures { .. }
+            | GameAction::ChooseKeptPermanents { .. }
+            | GameAction::SubmitPhyrexianChoices { .. }
+            | GameAction::ChooseManaColor { .. }
+            | GameAction::PayManaAbilityMana { .. }
+            | GameAction::CastPreparedCopy { .. }
+            | GameAction::ChooseSpecializeColor { .. }
+            | GameAction::CastParadigmCopy { .. }
+            | GameAction::PassParadigmOffer
+            | GameAction::Debug(_)
+            | GameAction::GrantDebugPermission { .. }
+            | GameAction::RevokeDebugPermission { .. }
+            | GameAction::Concede { .. }
+            | GameAction::DeclareShortcut { .. }
+            | GameAction::RespondToShortcut { .. }
+            | GameAction::DeclineShortcut
+            | GameAction::PrecastCopyShortcut { .. }
+            | GameAction::EndContinuousEffect { .. }
+            | GameAction::BeginResolveAll { .. }
+            | GameAction::RespondResolveAllConsent { .. }
+            | GameAction::RevokeResolveAllConsent { .. }
+            | GameAction::SetLoopRecordingKey { .. } => Fine(0),
         }
     }
 
     /// Each table begins with another mode, and goes on to the next at every choice. The
     /// willing one takes as many as it can.
-    fn reluctance_for_modes(&self, state: &GameState, indices: &[usize]) -> i64 {
+    fn reluctance_for_modes(&self, state: &GameState, indices: &[usize]) -> Reluctance {
         let count = match &state.waiting_for {
             WaitingFor::ModeChoice { modal, .. } | WaitingFor::AbilityModeChoice { modal, .. } => {
                 modal.mode_count.max(1)
@@ -1186,7 +1510,7 @@ impl Director {
             _ => 1,
         };
         let Some(first) = indices.first() else {
-            return LAST_RESORT / 2;
+            return Reluctance::Unwanted(0);
         };
         let wanted = (self.kind as usize + self.modes_chosen) % count;
         let distance = (first + count - wanted) % count;
@@ -1194,11 +1518,11 @@ impl Director {
             TableKind::Willing => count.saturating_sub(indices.len()),
             TableKind::Hostile | TableKind::Rich => indices.len(),
         };
-        size(number * count + distance)
+        Reluctance::Fine(size(number * count + distance))
     }
 
     /// As many cards as possible, but not the tested one where something is given up.
-    fn reluctance_for_cards(&self, state: &GameState, cards: &[ObjectId]) -> i64 {
+    fn reluctance_for_cards(&self, state: &GameState, cards: &[ObjectId]) -> Reluctance {
         let gives_up = matches!(
             state.waiting_for,
             WaitingFor::PayCost { .. }
@@ -1230,17 +1554,17 @@ impl Director {
         } else {
             -number
         };
-        for_number
-            + if gives_up && has_the_card {
-                UNWANTED
-            } else {
-                0
-            }
+        if gives_up && has_the_card {
+            Reluctance::Unwanted(for_number)
+        } else {
+            Reluctance::Fine(for_number)
+        }
     }
 
-    fn reluctance_for_option(&self, state: &GameState, choice: &str) -> i64 {
+    fn reluctance_for_option(&self, state: &GameState, choice: &str) -> Reluctance {
+        use Reluctance::Fine;
         let WaitingFor::NamedChoice { choice_type, .. } = &state.waiting_for else {
-            return 0;
+            return Fine(0);
         };
         let count = |is_so: &dyn Fn(&GameObject) -> bool| {
             let number = state
@@ -1250,7 +1574,7 @@ impl Director {
                 .filter_map(|id| state.objects.get(id))
                 .filter(|permanent| is_so(permanent))
                 .count();
-            -size(number)
+            Fine(-size(number))
         };
         match choice_type {
             // The type that most of my other creatures have.
@@ -1267,12 +1591,13 @@ impl Director {
             // One side of a Siege, one of two words: each table another one.
             ChoiceType::Labeled { options } => {
                 let wanted = self.kind as usize % options.len().max(1);
-                i64::from(options.iter().position(|option| option == choice) != Some(wanted))
+                let is_wanted = options.iter().position(|option| option == choice) == Some(wanted);
+                Fine(i64::from(!is_wanted))
             }
             ChoiceType::NumberRange { .. } => choice
                 .parse()
-                .map_or(0, |number: i64| (number - self.number()).abs()),
-            _ => 0,
+                .map_or(Fine(0), |number: i64| self.distance(number, false)),
+            _ => Fine(0),
         }
     }
 
@@ -1294,7 +1619,7 @@ impl Director {
         state: &GameState,
         owner: PlayerId,
         attacks: &[(ObjectId, AttackTarget)],
-    ) -> i64 {
+    ) -> Reluctance {
         let number = size(attacks.len());
         let hits_the_card = attacks.iter().any(|(_, target)| match target {
             AttackTarget::Planeswalker(id) | AttackTarget::Battle(id) => self.is_copy(*id),
@@ -1322,10 +1647,10 @@ impl Director {
                         Some(power) if power > 0 && !attacker.has_keyword(&Keyword::Flying) => {
                             power.into()
                         }
-                        _ => UNWANTED,
+                        _ => NO_MATCH,
                     })
                     .sum();
-                (number - 1).abs() * UNWANTED + power
+                (number - 1).abs() * NO_MATCH + power
             }
             (FOE, _) => number,
             // A few of them, see `small_attack`.
@@ -1338,7 +1663,7 @@ impl Director {
             _ if self.own_turn(state) > 1 => 100 + (number - 1).abs(),
             _ => 100 + number,
         };
-        forces * 10 + aim
+        Reluctance::Fine(forces * 10 + aim)
     }
 
     fn reluctance_to_block(
@@ -1346,7 +1671,7 @@ impl Director {
         state: &GameState,
         owner: PlayerId,
         assignments: &[(ObjectId, ObjectId)],
-    ) -> i64 {
+    ) -> Reluctance {
         let number = size(assignments.len());
         let has_the_card = assignments.iter().any(|(blocker, attacker)| match owner {
             // The other one attacks and is removed.
@@ -1354,12 +1679,12 @@ impl Director {
             _ => self.is_carrier(state, *attacker),
         });
         let is_mine = owner == ME && self.kind == TableKind::Hostile;
-        match self.kind {
+        Reluctance::Fine(match self.kind {
             TableKind::Hostile if has_the_card => number,
             // As long as I hold the card there is another block to look at.
             _ if is_mine && self.arrived.is_none() => 100 + (number - 1).abs(),
             _ => 100 + number,
-        }
+        })
     }
 }
 
@@ -1387,6 +1712,57 @@ fn i_look(state: &GameState) -> bool {
             | Phase::Cleanup => false,
         },
     }
+}
+
+fn is_priority(state: &GameState) -> bool {
+    matches!(state.waiting_for, WaitingFor::Priority { .. })
+}
+
+/// Casting a spell or playing a land the way that everybody can.
+fn is_plain_play(action: &GameAction) -> bool {
+    matches!(
+        action,
+        GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
+    )
+}
+
+/// What a "you may" is about, in which turn. Every copy of a card asks the same question.
+fn question(state: &GameState) -> Option<(u32, String)> {
+    let (source, text) = match &state.waiting_for {
+        WaitingFor::OptionalEffectChoice {
+            source_id,
+            description,
+            ..
+        }
+        | WaitingFor::OpponentMayChoice {
+            source_id,
+            description,
+            ..
+        } => (source_id, description),
+        _ => return None,
+    };
+    let name = state.objects.get(source).map_or("", |source| &source.name);
+    let text = text.as_deref().unwrap_or_default();
+    Some((state.turn_number, format!("{name}: {text}")))
+}
+
+/// Whether the X that is asked for costs life, of which I need some.
+fn is_x_paid_in_life(state: &GameState) -> bool {
+    let WaitingFor::ChooseXValue { pending_cast, .. } = &state.waiting_for else {
+        return false;
+    };
+    let is_life = |cost: &AbilityCost| match cost {
+        AbilityCost::PayLife { amount } => !matches!(amount, QuantityExpr::Fixed { .. }),
+        _ => false,
+    };
+    let spell = state.objects.get(&pending_cast.object_id);
+    let of_the_spell = spell.and_then(|spell| match &spell.additional_cost {
+        Some(AdditionalCost::Required(cost)) => Some(cost),
+        _ => None,
+    });
+    let of_the_ability = pending_cast.activation_cost.as_ref();
+    let mut costs = of_the_spell.into_iter().chain(of_the_ability);
+    costs.any(|cost| has_part(cost, &is_life))
 }
 
 /// Whether the spell that needs a target is this one.
@@ -1440,26 +1816,28 @@ fn label(state: &GameState, action: &GameAction) -> String {
     match action {
         GameAction::CastSpell { .. } => "cast".to_string(),
         GameAction::PlayLand { .. } => "played".to_string(),
-        GameAction::ActivateAbility { ability_index, .. } => ability_of(state, action)
-            .and_then(|ability| ability.description)
-            .unwrap_or_else(|| format!("ability {}", ability_index + 1)),
+        GameAction::ActivateAbility { ability_index, .. } => {
+            name_of_ability(*ability_index, ability_of(state, action).as_ref())
+        }
         _ => action.variant_name().to_string(),
     }
 }
 
 fn size(count: usize) -> i64 {
-    i64::try_from(count).unwrap_or(LAST_RESORT)
+    i64::try_from(count).unwrap_or(i64::MAX / 2)
 }
 
 /// Whether a part of the ability's cost is of that kind.
 fn costs(ability: &AbilityDefinition, is_so: &dyn Fn(&AbilityCost) -> bool) -> bool {
-    fn part(cost: &AbilityCost, is_so: &dyn Fn(&AbilityCost) -> bool) -> bool {
-        match cost {
-            AbilityCost::Composite { costs } => costs.iter().any(|cost| part(cost, is_so)),
-            single => is_so(single),
-        }
+    let cost = ability.cost.as_ref();
+    cost.is_some_and(|cost| has_part(cost, is_so))
+}
+
+fn has_part(cost: &AbilityCost, is_so: &dyn Fn(&AbilityCost) -> bool) -> bool {
+    match cost {
+        AbilityCost::Composite { costs } => costs.iter().any(|cost| has_part(cost, is_so)),
+        single => is_so(single),
     }
-    ability.cost.as_ref().is_some_and(|cost| part(cost, is_so))
 }
 
 fn is_tap(cost: &AbilityCost) -> bool {
