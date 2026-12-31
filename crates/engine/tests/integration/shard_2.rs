@@ -476,6 +476,7 @@ mod coordinated_clobbering_prevention_aggregation;
 mod coordinated_player_subjects;
 mod copied_ability_transform_generation;
 mod copied_cost_choices_phase1;
+mod copies_have_what_the_token_has;
 mod copy_announcement_walk;
 mod copy_departed_creature_and_spell_copy_order;
 mod copy_except_has_this_ability;

@@ -935,12 +935,30 @@ fn bind_transient_effect(
         target_filter.or(static_def.affected.as_ref()),
         Some(TargetFilter::LastCreated)
     ) {
+        // CR 111.3 + CR 707.2: "It has trample, haste, and …" behind the creation is part of what
+        // the token is, so a copy of it has that, too. "It gains haste" is an effect on it.
+        let defines_the_token = ability.entry_onset
+            == crate::types::ability::ContinuousEffectOnset::WithEntry
+            && *duration == Duration::Permanent
+            && end_permission.is_none()
+            && static_def.condition.is_none()
+            && bound_actor.is_none();
         for obj_id in state.last_created_token_ids.clone() {
             // CR 111.8 + CR 611.2c: a token that already left (its controller
             // conceded mid-creation) can't come back, so nothing affects it.
             if !state.objects.get(&obj_id).is_some_and(|object| {
                 !object.is_token || object.zone == crate::types::zones::Zone::Battlefield
             }) {
+                continue;
+            }
+            if defines_the_token
+                && crate::game::effects::token::add_to_token_text(
+                    state,
+                    obj_id,
+                    &modifications,
+                    ability,
+                )
+            {
                 continue;
             }
             install_transient(
