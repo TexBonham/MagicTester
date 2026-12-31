@@ -4302,6 +4302,7 @@ fn parse_for_each_clause_with_they_controller(
             return Some(QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             });
         }
     }
@@ -6041,6 +6042,7 @@ mod tests {
             QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             }
         );
     }
@@ -6069,6 +6071,7 @@ mod tests {
             QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             }
         );
     }

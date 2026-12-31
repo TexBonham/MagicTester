@@ -6412,6 +6412,7 @@ fn trigger_intervening_if_no_creatures_attacked_this_turn_attaches_condition() {
                 qty: QuantityRef::AttackedThisTurn {
                     scope: CountScope::All,
                     filter: Some(TargetFilter::Typed(ref tf)),
+                    ..
                 },
             },
             comparator: Comparator::EQ,
@@ -21726,6 +21727,7 @@ fn trigger_unless_intervening_attacked_this_turn() {
                             QuantityRef::AttackedThisTurn {
                                 scope: CountScope::Controller,
                                 filter: None,
+                                ..
                             },
                     },
                 comparator: Comparator::GE,
@@ -45589,6 +45591,7 @@ fn didnt_attack_with_a_creature_intervening_if_hoists_as_zero_attack_tally() {
                     qty: QuantityRef::AttackedThisTurn {
                         scope: CountScope::Controller,
                         filter: None,
+                        tally: Default::default(),
                     },
                 },
                 comparator: Comparator::EQ,

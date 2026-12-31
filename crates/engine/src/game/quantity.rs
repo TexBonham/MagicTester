@@ -26,6 +26,7 @@ use crate::game::speed::effective_speed;
 use crate::game::targeting::StackTriggerContext;
 use crate::game::targeting::TriggeringSpell;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::AttackTally;
 use crate::types::ability::EventOccurrence;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
@@ -8012,7 +8013,11 @@ fn resolve_ref_exact(
         // CR 508.1a: Count creatures that attacked this turn. Declaration-time
         // records are the authority for every scoped form so attackers that
         // left the battlefield still count.
-        QuantityRef::AttackedThisTurn { scope, filter } => {
+        QuantityRef::AttackedThisTurn {
+            scope,
+            filter,
+            tally,
+        } => {
             // CR 400.7 + CR 508.6: "you attacked with this creature" on a
             // turn-window play grant names the exact object that made the grant.
             // A later object reusing the id is a different creature, so with a
@@ -8021,34 +8026,39 @@ fn resolve_ref_exact(
             let latched_self = ctx
                 .source_incarnation
                 .filter(|_| matches!(filter, Some(TargetFilter::SelfRef)));
-            usize_to_i32_saturating(
-                state
-                    .attacker_declarations_this_turn
-                    .iter()
-                    .filter(|record| {
-                        count_scope_actor_matches(
-                            state,
-                            scope,
-                            ctx.clone(),
-                            controller,
-                            record.lki.controller,
-                        ) && match latched_self {
-                            Some(incarnation) => {
-                                record.object_id == source_id
-                                    && record.incarnation.is_none_or(|stamp| stamp == incarnation)
-                            }
-                            None => filter.as_ref().is_none_or(|filter| {
-                                matches_target_filter_on_attack_declaration_record(
-                                    state,
-                                    record,
-                                    filter,
-                                    &filter_ctx,
-                                )
-                            }),
+            let declared = state
+                .attacker_declarations_this_turn
+                .iter()
+                .filter(|record| {
+                    count_scope_actor_matches(
+                        state,
+                        scope,
+                        ctx.clone(),
+                        controller,
+                        record.lki.controller,
+                    ) && match latched_self {
+                        Some(incarnation) => {
+                            record.object_id == source_id
+                                && record.incarnation.is_none_or(|stamp| stamp == incarnation)
                         }
-                    })
-                    .count(),
-            )
+                        None => filter.as_ref().is_none_or(|filter| {
+                            matches_target_filter_on_attack_declaration_record(
+                                state,
+                                record,
+                                filter,
+                                &filter_ctx,
+                            )
+                        }),
+                    }
+                });
+            usize_to_i32_saturating(match tally {
+                AttackTally::Declarations => declared.count(),
+                // CR 400.7: a creature that left and came back is a new one.
+                AttackTally::Creatures => declared
+                    .map(|record| (record.object_id, record.incarnation))
+                    .collect::<HashSet<_>>()
+                    .len(),
+            })
         }
         // CR 700.11: whether the controller descended this turn (a permanent card was
         // put into their graveyard from anywhere this turn); 0/1.
@@ -13550,6 +13560,7 @@ mod tests {
             qty: QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             },
         };
 
@@ -13610,6 +13621,7 @@ mod tests {
                 filter: Some(TargetFilter::Typed(
                     TypedFilter::creature().properties(vec![FilterProp::Token]),
                 )),
+                tally: Default::default(),
             },
         };
         let goblin_attackers = QuantityExpr::Ref {
@@ -13620,6 +13632,7 @@ mod tests {
                     controller: None,
                     properties: vec![],
                 })),
+                tally: Default::default(),
             },
         };
 
@@ -13702,6 +13715,7 @@ mod tests {
             qty: QuantityRef::AttackedThisTurn {
                 scope: CountScope::All,
                 filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+                tally: Default::default(),
             },
         };
 
@@ -13742,6 +13756,7 @@ mod tests {
             qty: QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: Some(TargetFilter::SelfRef),
+                tally: Default::default(),
             },
         };
         for latched in [first, recast] {

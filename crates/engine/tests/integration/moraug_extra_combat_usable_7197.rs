@@ -193,6 +193,11 @@ fn moraug_postcombat_landfall_untaps_attackers_for_a_full_added_combat() {
         runner.state().objects[&moraug].tapped && runner.state().objects[&bears].tapped,
         "both creatures attacked again in the added combat"
     );
+    assert_eq!(
+        runner.life(P1),
+        40 - (7 + 3) - (8 + 4),
+        "every attack of the turn counts for the creature that made it"
+    );
     assert!(runner.state().extra_phases.is_empty());
     assert!(runner.state().extra_phase_resume.is_empty());
 }

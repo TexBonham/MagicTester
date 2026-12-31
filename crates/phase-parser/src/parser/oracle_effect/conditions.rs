@@ -9486,6 +9486,7 @@ fn parse_attacked_with_filter_condition(text: &str) -> Option<AbilityCondition> 
                 qty: QuantityRef::AttackedThisTurn {
                     scope: CountScope::Controller,
                     filter,
+                    tally: Default::default(),
                 },
             },
             comparator: Comparator::GE,
@@ -16332,6 +16333,7 @@ mod tests {
                     qty: QuantityRef::AttackedThisTurn {
                         scope: CountScope::Controller,
                         filter: None,
+                        tally: Default::default(),
                     },
                 },
                 comparator: Comparator::GE,
@@ -16347,6 +16349,7 @@ mod tests {
                     qty: QuantityRef::AttackedThisTurn {
                         scope: CountScope::Controller,
                         filter: Some(TargetFilter::Typed(ref tf)),
+                        ..
                     },
                 },
                 ..
@@ -16360,6 +16363,7 @@ mod tests {
                     qty: QuantityRef::AttackedThisTurn {
                         scope: CountScope::Controller,
                         filter: Some(TargetFilter::SelfRef),
+                        ..
                     },
                 },
                 ..

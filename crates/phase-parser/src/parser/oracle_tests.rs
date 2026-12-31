@@ -6906,6 +6906,7 @@ fn attacked_with_filter_gates_play_permission() {
                                         QuantityRef::AttackedThisTurn {
                                             scope: CountScope::Controller,
                                             filter,
+                                            ..
                                         },
                                 },
                             comparator: Comparator::GE,
@@ -29512,6 +29513,7 @@ fn leading_conditional_instead_composes_self_replacement() {
                     qty: QuantityRef::AttackedThisTurn {
                         scope: CountScope::Controller,
                         filter: None,
+                        ..
                     },
                 },
                 comparator: Comparator::GE,

@@ -3653,6 +3653,24 @@ pub enum CountScope {
     Opponents,
 }
 
+/// CR 508.1a: what [`QuantityRef::AttackedThisTurn`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum AttackTally {
+    /// "creatures you attacked with this turn": each creature once, in however many combats it
+    /// was declared as an attacker.
+    #[default]
+    Creatures,
+    /// "for each time it has attacked this turn": every declaration.
+    Declarations,
+}
+
+impl AttackTally {
+    /// `skip_serializing_if` predicate.
+    pub fn is_creatures(tally: &Self) -> bool {
+        matches!(tally, Self::Creatures)
+    }
+}
+
 fn default_count_scope_controller() -> CountScope {
     CountScope::Controller
 }
@@ -16591,12 +16609,15 @@ pub enum QuantityRef {
     /// `All` + `filter: Some(creature)` counts every creature that attacked this
     /// turn by any player ("if no creatures attacked this turn"). Filtered forms
     /// resolve against `state.attacker_declarations_this_turn` declaration-time
-    /// snapshots so attackers that left the battlefield still count.
+    /// snapshots so attackers that left the battlefield still count. `tally`
+    /// says whether a creature that attacked in several combats counts once.
     AttackedThisTurn {
         #[serde(default = "default_count_scope_controller")]
         scope: CountScope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<TargetFilter>,
+        #[serde(default, skip_serializing_if = "AttackTally::is_creatures")]
+        tally: AttackTally,
     },
     /// CR 603.4: Whether the controller descended this turn (permanent card entered graveyard).
     DescendedThisTurn,

@@ -6112,6 +6112,7 @@ mod tests {
                             QuantityRef::AttackedThisTurn {
                                 scope: CountScope::Controller,
                                 filter: Some(TargetFilter::Typed(tf)),
+                                ..
                             },
                     },
                 comparator: Comparator::GE,

@@ -334,6 +334,7 @@ fn algorithmic_ferocity_static_parse_keeps_dynamic_cmc_pump_and_fight() {
                 controller: Some(ControllerRef::Opponent),
                 properties,
             }),
+            ..
         } if type_filters == &vec![TypeFilter::Creature] && properties.is_empty()
     ));
 }
@@ -834,6 +835,7 @@ fn dynamic_for_each_pump_binds_attack_count_to_each_recipient() {
                     prop: Box::new(FilterProp::Another),
                 }],
             ))),
+            tally: crate::types::ability::AttackTally::Declarations,
         },
     };
     assert!(defs[0]
@@ -7712,6 +7714,7 @@ fn static_this_spell_cost_less_for_each_creature_you_attacked_with_this_turn() {
             dynamic_count: Some(QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                ..
             }),
             ..
         }
@@ -19393,6 +19396,7 @@ fn persistent_exile_play_permission_pick_up_the_pace_attack_gate() {
                 qty: QuantityRef::AttackedThisTurn {
                     scope: CountScope::Controller,
                     filter: None,
+                    ..
                 },
             },
             comparator: Comparator::GE,

@@ -44,7 +44,7 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
+    AggregateFunction, AttachmentReferent, AttackTally, BlockPairDirection, CardTypeSetSource,
     CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
     ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
     DieResultFilter, DieResultTally, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
@@ -6904,6 +6904,7 @@ fn parse_for_each_recipient_attack_count(input: &str) -> OracleResult<'_, Quanti
                     prop: Box::new(FilterProp::Another),
                 }],
             ))),
+            tally: AttackTally::Declarations,
         },
     ))
 }
@@ -11746,6 +11747,7 @@ mod tests {
                             prop: Box::new(FilterProp::Another),
                         }]
                     ),)),
+                    tally: AttackTally::Declarations,
                 },
                 "{text:?} must retain recipient-relative identity"
             );

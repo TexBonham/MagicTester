@@ -47086,6 +47086,7 @@ mod tests {
                     QuantityRef::AttackedThisTurn {
                         filter: Some(filter.clone()),
                         scope: crate::types::ability::CountScope::Controller,
+                        tally: Default::default(),
                     },
                     QuantityRef::DamageDealtThisTurn {
                         source: Box::new(filter.clone()),

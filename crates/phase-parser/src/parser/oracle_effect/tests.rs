@@ -28249,7 +28249,33 @@ fn earth_rumble_head_stays_unstamped_and_the_fight_takes_up_to_one() {
         "up to one target creature you control fights target creature an opponent controls",
         &mut ParseContext::default(),
     );
-    assert!(matches!(fight.effect, Effect::Fight { .. }), "{fight:#?}");
+    // The number belongs to the creature that fights, not to the one it fights.
+    assert!(
+        matches!(
+            fight.effect,
+            Effect::Fight {
+                numbered: Fighter::Subject,
+                ..
+            }
+        ),
+        "{fight:#?}"
+    );
+    assert_eq!(fight.multi_target, Some(MultiTargetSpec::fixed(0, 1)));
+
+    let fight = parse_effect_clause(
+        "target creature you control fights up to one target creature an opponent controls",
+        &mut ParseContext::default(),
+    );
+    assert!(
+        matches!(
+            fight.effect,
+            Effect::Fight {
+                numbered: Fighter::Target,
+                ..
+            }
+        ),
+        "{fight:#?}"
+    );
     assert_eq!(fight.multi_target, Some(MultiTargetSpec::fixed(0, 1)));
 }
 
@@ -37921,6 +37947,7 @@ fn turn_window_play_grant_lowers_each_class_clause() {
                                                 QuantityRef::AttackedThisTurn {
                                                     scope: CountScope::Controller,
                                                     filter,
+                                                    ..
                                                 },
                                         },
                                     comparator: Comparator::GE,

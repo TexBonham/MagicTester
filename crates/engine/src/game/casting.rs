@@ -51958,6 +51958,7 @@ mod holder_bound_condition_tests {
                     filter: Some(TargetFilter::Typed(
                         TypedFilter::creature().properties(vec![FilterProp::Token]),
                     )),
+                    tally: Default::default(),
                 },
             },
             comparator: Comparator::GE,

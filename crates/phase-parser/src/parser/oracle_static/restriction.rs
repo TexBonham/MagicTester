@@ -1412,6 +1412,7 @@ fn parse_leading_if_per_player_condition(text: &str) -> Option<ParsedCondition> 
                         QuantityRef::AttackedThisTurn {
                             scope: CountScope::Controller,
                             filter,
+                            ..
                         },
                 },
             comparator: Comparator::GE,

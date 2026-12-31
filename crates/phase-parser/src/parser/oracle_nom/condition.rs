@@ -8291,6 +8291,7 @@ fn parse_youve_combat_history_condition(input: &str) -> OracleResult<'_, StaticC
             QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             },
             1,
         ),
@@ -9020,6 +9021,7 @@ fn parse_combat_history_condition(input: &str) -> OracleResult<'_, StaticConditi
                 QuantityRef::AttackedThisTurn {
                     scope: CountScope::Controller,
                     filter: None,
+                    tally: Default::default(),
                 },
                 1,
             ),
@@ -9036,6 +9038,7 @@ fn parse_combat_history_condition(input: &str) -> OracleResult<'_, StaticConditi
                 QuantityRef::AttackedThisTurn {
                     scope: CountScope::Controller,
                     filter: None,
+                    tally: Default::default(),
                 },
                 Comparator::EQ,
                 0,
@@ -9156,6 +9159,7 @@ fn parse_attacked_with_creature_count(input: &str) -> OracleResult<'_, StaticCon
             QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: None,
+                tally: Default::default(),
             },
             n,
         ),
@@ -9195,6 +9199,7 @@ fn parse_attacked_with_typed_filter(input: &str) -> OracleResult<'_, StaticCondi
             QuantityRef::AttackedThisTurn {
                 scope: CountScope::Controller,
                 filter: Some(filter),
+                tally: Default::default(),
             },
             1,
         ),
@@ -9225,6 +9230,7 @@ fn parse_no_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition>
                 qty: QuantityRef::AttackedThisTurn {
                     scope: CountScope::All,
                     filter: Some(filter),
+                    tally: Default::default(),
                 },
             },
             comparator: Comparator::EQ,
@@ -11162,6 +11168,7 @@ fn parse_you_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
                 QuantityRef::AttackedThisTurn {
                     scope: CountScope::Controller,
                     filter: None,
+                    tally: Default::default(),
                 },
                 Comparator::EQ,
                 0,
@@ -24412,6 +24419,7 @@ mod tests {
                         qty: QuantityRef::AttackedThisTurn {
                             scope: CountScope::Controller,
                             filter: None,
+                            ..
                         }
                     }
                 ));
@@ -24438,6 +24446,7 @@ mod tests {
                         qty: QuantityRef::AttackedThisTurn {
                             scope: CountScope::All,
                             filter: Some(TargetFilter::Typed(ref tf)),
+                            ..
                         },
                     } if tf.type_filters.contains(&TypeFilter::Creature)
                 ));

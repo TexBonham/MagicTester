@@ -4441,7 +4441,11 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         // cannot grow across loop iterations. The only axis it can contribute is
         // whatever its player scope carries.
         QuantityRef::PlayerChosenNumber { player } => scan_player_scope(player),
-        QuantityRef::AttackedThisTurn { scope, filter } => {
+        QuantityRef::AttackedThisTurn {
+            scope,
+            filter,
+            tally: _,
+        } => {
             let mut acc = Axes::history_of(HistoryMember::AttackerDeclarationsThisTurn);
             acc = acc.or(scan_count_scope(scope));
             if let Some(x) = filter {

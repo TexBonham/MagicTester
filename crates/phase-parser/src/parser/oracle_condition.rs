@@ -1553,6 +1553,7 @@ mod tests {
                             QuantityRef::AttackedThisTurn {
                                 scope: CountScope::Controller,
                                 filter: None,
+                                ..
                             },
                     },
                 comparator: Comparator::GE,
@@ -1577,6 +1578,7 @@ mod tests {
                                 QuantityRef::AttackedThisTurn {
                                     scope: CountScope::Controller,
                                     filter: Some(TargetFilter::Typed(tf)),
+                                    ..
                                 },
                         },
                     comparator: Comparator::GE,
@@ -1687,6 +1689,7 @@ mod tests {
                             QuantityRef::AttackedThisTurn {
                                 scope: CountScope::Controller,
                                 filter: Some(_),
+                                ..
                             },
                     },
                 comparator: Comparator::GE,
@@ -1707,6 +1710,7 @@ mod tests {
                             QuantityRef::AttackedThisTurn {
                                 scope: CountScope::Controller,
                                 filter: None,
+                                ..
                             },
                     },
                 comparator: Comparator::GE,
