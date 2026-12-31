@@ -369,6 +369,7 @@ mod gatta_and_luzzu_regression;
 mod gemstone_caverns_begin_game;
 mod gemstone_mine_depletion_sacrifice_6507;
 mod generated_target_slot_ownership;
+mod geode_golem_casts_the_commander;
 mod gev_scaled_scorch_enter_counters;
 mod ghalta_and_mavren_attack_trigger;
 mod ghyrson_starn;

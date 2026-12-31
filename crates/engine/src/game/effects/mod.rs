@@ -25720,11 +25720,10 @@ fn optional_instruction_is_infeasible(
             // unprobed.
             let resolves_play_now = mode.is_play() && driver.is_during_resolution();
             if matches!(mode, CardPlayMode::Cast) || resolves_play_now {
-                // CR 608.2d: an untargeted free graveyard pick with nothing
+                // CR 608.2d: an untargeted free pick from a graveyard or the command zone with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::graveyard_pick_eligible_is_empty(state, ability)
-                {
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability) {
                     return true;
                 }
                 // CR 406.6 + CR 607.2a + CR 608.2d (issue #10325): "the exiled card" with
