@@ -10,11 +10,9 @@
 //! creatures") bound nothing. Cast with X > 0, the manifested creatures got no
 //! counters at all.
 //!
-//! The catalog parse chains the counter sub-ability inside each `repeat_for`
-//! iteration, so each creature receives its X counters before the next
-//! iteration manifests — the FINAL board (every creature manifested this way
-//! carries X counters) is what the printed text requires, and what these rows
-//! measure.
+//! The counters come once, after the last manifest
+//! (`what_follows_a_counted_instruction`). These rows measure the FINAL board:
+//! every creature manifested this way carries X counters.
 
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0};

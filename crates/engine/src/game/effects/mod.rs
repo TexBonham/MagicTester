@@ -37641,14 +37641,16 @@ fn resolve_chain_body(
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
             let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);
-            // CR 608.2c + CR 603.7c: a counted repeat of a token instruction is one
+            // CR 608.2c + CR 603.7c: a counted repeat of a token or manifest instruction is one
             // instruction. When a following instruction reads its created referent
             // ("the tokens", "them", "those tokens"), that referent is every token its
             // repetitions created (none when it repeated zero times), and the
             // following instruction is performed once, after the repetition.
             let publishes_created_union = ability.repeat_for.is_some()
                 && !repeated_full_chain
-                && effective.effect.is_token_creator()
+                // CR 701.62a: "manifest dread X times ... each of those creatures".
+                && (effective.effect.is_token_creator()
+                    || matches!(effective.effect, Effect::ManifestDread { .. }))
                 && effective
                     .sub_ability
                     .as_deref()

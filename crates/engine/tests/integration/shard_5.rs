@@ -635,6 +635,7 @@ mod welcome_the_dead;
 mod well_of_lost_dreams_may_pay_x;
 mod werewolf_last_turn_spells;
 mod wernog_riders_chaplain_investigate_count;
+mod what_follows_a_counted_instruction;
 mod wheel_and_deal;
 mod wheel_commander_library_redirect;
 mod wheel_of_misfortune_secret_numbers;

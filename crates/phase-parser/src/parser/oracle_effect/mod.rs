@@ -36395,6 +36395,36 @@ fn separate_own_instruction_from_host_possessor(clauses: &mut [ClauseIr]) {
     }
 }
 
+/// CR 608.2c: "Incubate 2 five times, then transform all Incubator tokens you control" — the
+/// count belongs to the words before it, so what follows is an instruction of its own, done once
+/// when the repetitions are over. A leading "for each ..." or "repeat this process" covers all
+/// of what it is said about instead. "Those creatures" after "manifest dread X times" are what
+/// all repetitions put onto the battlefield (Valgavoth's Onslaught).
+fn separate_instruction_after_a_counted_one(clauses: &mut [ClauseIr]) {
+    for index in 1..clauses.len() {
+        let counted = &clauses[index - 1];
+        let makes_the_referent = publishes_chain_created_referent(&counted.parsed.effect);
+        if counted.repeat_for.is_some()
+            && counted
+                .source
+                .fragment()
+                .is_some_and(|fragment| strip_repeat_count_suffix(fragment.trim()).0.is_some())
+        {
+            let following = &mut clauses[index];
+            following.incoming_link = Some(SubAbilityLink::SequentialSibling);
+            if let Effect::PutCounterAll {
+                target: target @ TargetFilter::TrackedSet { .. },
+                ..
+            } = &mut following.parsed.effect
+            {
+                if makes_the_referent {
+                    *target = TargetFilter::LastCreated;
+                }
+            }
+        }
+    }
+}
+
 /// A bare choice repeated by the for-each prefix ("For each opponent, choose a
 /// creature you control.") keeps the timing it had before the bare-choice
 /// producer existed: no printed card repeats one, and the resolution-time
@@ -65949,6 +65979,7 @@ fn parse_effect_chain_ir_body(
     // withheld choice is bound exactly as it was before the bare-choice producer
     // existed.
     separate_own_instruction_from_host_possessor(builder.clauses_mut());
+    separate_instruction_after_a_counted_one(builder.clauses_mut());
     withhold_resolution_timing_from_repeated_choices(builder.clauses_mut());
     withhold_resolution_timing_beside_a_cast_time_choice(builder.clauses_mut(), ctx);
     withhold_resolution_timing_from_choices_feeding_printed_targets(builder.clauses_mut());
