@@ -7044,9 +7044,21 @@ pub(super) fn parse_choose_ast(
     );
     // CR 201.4: `text` is the un-lowercased clause. It is what lets the closed
     // card-name domain (Garth One-Eye's six names) come out in printed case.
-    if let Some(choice_type) =
-        super::try_parse_named_choice_with_text(lower, Some(text), has_number_choice)
-    {
+    let choice_type = super::try_parse_named_choice_with_text(lower, Some(text), has_number_choice)
+        .or_else(|| {
+            // CR 608.2d (override): in "choose 1, 2, or 3 at random" the qualifier says who
+            // selects, not what from, so the printed set of numbers is read without it.
+            let object = super::excise_selection_qualifier(lower)?;
+            super::try_parse_named_choice(object.trim_end_matches('.').trim_end()).filter(
+                |choice| {
+                    matches!(
+                        choice,
+                        crate::types::ability::ChoiceType::NumberRange { .. }
+                    )
+                },
+            )
+        });
+    if let Some(choice_type) = choice_type {
         // CR 608.2d (override) + CR 701.9b (analogous): "choose a player at
         // random" (Strax) — the game selects the referent, not the controller.
         let selection = if nom_primitives::scan_contains(lower, "at random") {

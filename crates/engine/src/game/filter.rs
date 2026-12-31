@@ -14540,6 +14540,12 @@ fn matches_filter_prop(
             if candidate_names.is_empty() {
                 return false;
             }
+            // CR 608.2c: "a different name than that spell" compares with one object, read as
+            // it is or as it last existed.
+            if matches!(**filter, TargetFilter::ParentTarget) {
+                return parent_target_shared_quality_values(state, source, &SharedQuality::Name)
+                    .is_none_or(|names| !quality_sets_overlap(&names, &candidate_names));
+            }
             let nested_ctx = FilterContext::from_source_with_controller(source.id, controller);
             !state
                 .battlefield

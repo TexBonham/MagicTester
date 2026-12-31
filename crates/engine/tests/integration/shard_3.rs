@@ -329,6 +329,7 @@ mod fra_bloodline_recollector;
 mod fractalize;
 mod frameless_discard_pause_records_discard;
 mod frantic_inventory_graveyard_count;
+mod free_cast_by_the_countered_player;
 mod freeform_deck_rules;
 mod frodo_ringbearer_must_be_blocked_gate;
 mod frontline_heroism;

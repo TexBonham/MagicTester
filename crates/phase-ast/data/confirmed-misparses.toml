@@ -1823,7 +1823,6 @@ face = [
   { key = "touch of the horned god", class = "wrong_duration", clauses = ["Whenever a Minotaur attacks this turn, it gains deathtouch until end of turn."] },
   { key = "tovolar, dire overlord", class = "wrong_count", clauses = ["Then transform any number of Human Werewolves you control."] },
   { key = "traitor's clutch", class = "missing_effect", clauses = ["Target creature gets +1/+0, becomes black, and gains shadow until end of turn."] },
-  { key = "transforming flourish", class = "cost_wrong", clauses = ["Destroy target artifact or creature you don't control.", "then they may cast that card without paying its mana cost."] },
   { key = "transmogrifying licid", class = "missing_effect", clauses = ["{1}, {T}: This creature loses this ability and becomes an Aura enchantment with enchant creature."] },
   { key = "traveling plague", class = "wrong_player", clauses = ["When enchanted creature leaves the battlefield, that creature's controller returns this Aura from its owner's graveyard to the battlefield."] },
   { key = "trepanation blade", class = "wrong_zone", clauses = ["Whenever equipped creature attacks, defending player reveals cards from the top of their library until they reveal a land card.", "The creature gets +1/+0 until end of turn for each card revealed this way.", "That player puts the revealed cards into their graveyard."] },

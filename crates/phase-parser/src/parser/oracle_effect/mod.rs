@@ -20148,6 +20148,26 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
         None => crate::parser::oracle_util::parse_count_expr(rest).ok()??,
     };
 
+    // CR 201.2c + CR 608.2c: "… with a different name than that spell" compares with the
+    // object the ability already acted on.
+    let (rest, different_name) = match nom_primitives::scan_preceded(rest, |i| {
+        value(
+            FilterProp::DifferentNameFrom {
+                filter: Box::new(TargetFilter::ParentTarget),
+            },
+            (
+                tag("with a different name than that "),
+                alt((tag("spell"), tag("card"), tag("creature"), tag("permanent"))),
+                opt(tag(".")),
+                eof,
+            ),
+        )
+        .parse(i)
+    }) {
+        Some((before, property, _)) => (before.trim_end(), Some(property)),
+        None => (rest, None),
+    };
+
     // Extract the filter from "nonland card", "creature card", etc. The
     // downstream `parse_target` call does the actual filter parsing with
     // combinators; this is just punctuation/suffix cleanup on the chunk.
@@ -20171,6 +20191,10 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
         // Delegate to existing target parsing for other filter types
         let (parsed, _) = parse_target(filter_text);
         parsed
+    };
+    let filter = match different_name {
+        Some(property) => super::oracle_static::add_property(filter, property),
+        None => filter,
     };
 
     Some(UntilCondition::NextMatches { filter, count })
@@ -21040,6 +21064,10 @@ fn try_parse_per_grantee_play_grant(
     ))
     .parse(lower)
     .is_ok()
+        // CR 118.9 + CR 608.2g: "they may cast that card without paying its mana cost"
+        // is a free cast made as this effect resolves, like the same sentence with
+        // "you" or "that player": the subject and cast grammar reads it.
+        && !scan_contains_phrase(lower, "without paying")
     {
         crate::types::ability::PermissionGrantee::ParentTargetController
     } else if in_trigger && parses_triggering_creature_controller_grant(lower) {
@@ -41735,6 +41763,12 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
                 player: subject_filter,
             };
         }
+        // CR 608.2c + CR 701.13a: "its controller mills that many cards, then exiles
+        // cards from the top of their library until …": the elided subject is the
+        // player whose library is exiled from.
+        Effect::ExileFromTopUntil { player, .. } if *player == TargetFilter::Controller => {
+            *player = subject_filter;
+        }
         // CR 608.2d + CR 109.4 + CR 115.1: "target opponent chooses …" /
         // "target player chooses …" — bind the named chooser so the choice
         // belongs to the announced target, not the source's controller (the
@@ -61865,7 +61899,11 @@ fn parse_effect_chain_ir_body(
         // chunk takes. For an arming chunk (`seeded == false`, local was None at
         // start) this is a no-op, so it does not pre-empt the arm below that sets
         // the scope from `leading_subject_application`.
-        if seeded_parent_target_controller_this_chunk {
+        // CR 608.2c: a subjectless conjugated verb goes on with the same player's
+        // instruction ("Its controller mills that many cards, then exiles cards …
+        // They may cast that card", Tibalt's Trickery), so the next sentence still
+        // reads that player.
+        if seeded_parent_target_controller_this_chunk && !chunk_continues_anchored_subject(&text) {
             chain_parent_target_controller_scope = None;
         }
         if seeded_parent_target_owner_recipient_this_chunk {

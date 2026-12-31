@@ -25517,6 +25517,11 @@ fn optional_instruction_is_infeasible(
             without_paying_mana_cost,
             ..
         } => {
+            // CR 608.2d: the player who would cast the card is the one it must be
+            // possible for.
+            if let Some(cast) = cast_from_zone::bind_addressed_caster(state, ability) {
+                return optional_instruction_is_infeasible(state, &cast, pending);
+            }
             // CR 608.2d: only the discarded card can make this cast possible.
             // A successful no-op from the generic dry run proves no such cast.
             if let Some(bound) = cast_from_zone::bind_discarded_cast(state, ability) {
