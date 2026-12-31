@@ -518,6 +518,7 @@ mod counters_put_this_turn_incarnation;
 mod counters_you_would_get;
 mod court_of_ambition;
 mod court_of_cunning_multi_target_mill;
+mod court_of_vantress;
 mod coverage_summary_determinism;
 mod coveted_falcon_control_gained_this_way;
 mod cr121_opponent_draw_projection;

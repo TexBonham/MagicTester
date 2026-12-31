@@ -91,6 +91,11 @@ pub(crate) fn parse_werent(input: &str) -> OracleResult<'_, &str> {
     alt((tag("weren't"), tag("weren\u{2019}t"))).parse(input)
 }
 
+/// Matches `"aren't"` or `"aren’t"`.
+pub(crate) fn parse_arent(input: &str) -> OracleResult<'_, &str> {
+    alt((tag("aren't"), tag("aren\u{2019}t"))).parse(input)
+}
+
 /// Matches `"doesn't"` or `"doesn’t"`.
 pub(crate) fn parse_doesnt(input: &str) -> OracleResult<'_, &str> {
     alt((tag("doesn't"), tag("doesn\u{2019}t"))).parse(input)
@@ -2125,7 +2130,7 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // matched once. Do NOT enumerate (subject × predicate) full-phrase tags.
         map(
             terminated(parse_player_identity_subject, tag("the monarch")),
-            |player| StaticCondition::IsMonarch { player },
+            |(player, negated)| identity_condition(StaticCondition::IsMonarch { player }, negated),
         ),
         // CR 508.5 + CR 109.5: defending-player identity — the SAME subject
         // parser as the monarch's, a different predicate tag. "you're the
@@ -2134,7 +2139,9 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // on attack triggers by `rebind_attack_anaphor_to_defending_player`).
         map(
             terminated(parse_player_identity_subject, tag("the defending player")),
-            |player| StaticCondition::IsDefendingPlayer { player },
+            |(player, negated)| {
+                identity_condition(StaticCondition::IsDefendingPlayer { player }, negated)
+            },
         ),
         // CR 726.1: "if an opponent is the monarch" — a monarch exists and it
         // is not the controller. Distinct from `Not(IsMonarch)` (also true when
@@ -2263,18 +2270,38 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
 /// CR 109.5: the subject axis shared by player-identity predicates
 /// ("you are …" / "that player/opponent is …"). Nothing monarch-specific —
 /// the monarch and defending-player arms supply their own predicate tag.
-fn parse_player_identity_subject(input: &str) -> OracleResult<'_, PlayerScope> {
+///
+/// Returns whether the predicate is denied, too ("you're not the monarch",
+/// Court of Vantress).
+fn parse_player_identity_subject(input: &str) -> OracleResult<'_, (PlayerScope, bool)> {
     alt((
-        value(
-            PlayerScope::Controller,
-            recognize((parse_you_are, tag(" "))),
+        map(
+            preceded((parse_you_are, tag(" ")), opt(tag("not "))),
+            |negation| (PlayerScope::Controller, negation.is_some()),
         ),
         value(
-            PlayerScope::ScopedPlayer,
-            alt((tag("that player is "), tag("that opponent is "))),
+            (PlayerScope::Controller, true),
+            (tag("you "), parse_arent, tag(" ")),
+        ),
+        map(
+            preceded(
+                alt((tag("that player "), tag("that opponent "))),
+                parse_copula_is_or_isnt,
+            ),
+            |negated| (PlayerScope::ScopedPlayer, negated),
         ),
     ))
     .parse(input)
+}
+
+fn identity_condition(condition: StaticCondition, negated: bool) -> StaticCondition {
+    if negated {
+        StaticCondition::Not {
+            condition: Box::new(condition),
+        }
+    } else {
+        condition
+    }
 }
 
 fn parse_speed_threshold_condition(input: &str) -> OracleResult<'_, StaticCondition> {
@@ -22032,6 +22059,26 @@ mod tests {
                 player: PlayerScope::Controller
             }
         );
+    }
+
+    #[test]
+    fn a_denied_monarch_identity_is_negated_for_every_subject() {
+        for (text, player) in [
+            ("you're not the monarch", PlayerScope::Controller),
+            ("you are not the monarch", PlayerScope::Controller),
+            ("you aren't the monarch", PlayerScope::Controller),
+            ("that player isn't the monarch", PlayerScope::ScopedPlayer),
+        ] {
+            let (rest, condition) = parse_inner_condition(text).expect(text);
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                condition,
+                StaticCondition::Not {
+                    condition: Box::new(StaticCondition::IsMonarch { player }),
+                },
+                "{text}"
+            );
+        }
     }
 
     #[test]
