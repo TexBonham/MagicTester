@@ -27,6 +27,7 @@ mod a_girl_and_her_dogs;
 mod a_goaded_creature_or_a_commander_dies;
 mod a_killer_among_us;
 mod a_player_attacks_you_with_creatures;
+mod a_reveal_that_was_not_offered;
 mod aang_compound_tail;
 mod aang_journey_partial_fail_to_find_2722;
 mod ability_block_display_clone_gate;
