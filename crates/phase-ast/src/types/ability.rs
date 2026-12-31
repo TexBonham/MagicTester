@@ -16103,9 +16103,10 @@ pub enum QuantityRef {
         /// to size the slot's legal-target set, mirroring the
         /// `ControllerRef::{TargetPlayer, TargetOpponent}` legality-scope
         /// pair; whether the count declares its own announcement is the
-        /// orthogonal `binding` axis below. The parser always emits one of
-        /// the two `Target*` values; `TargetOpponent` is the serde default
-        /// so pre-scope payloads keep their opponent-slot behavior.
+        /// orthogonal `binding` axis below. `TargetOpponent` is the serde
+        /// default so pre-scope payloads keep their opponent-slot behavior.
+        /// `DefendingPlayer` announces nothing: "defending player mills half
+        /// their library" counts the library of that player.
         #[serde(
             default = "target_zone_count_scope_default",
             skip_serializing_if = "is_target_zone_count_scope_default"
@@ -32593,6 +32594,10 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
         // `effect_primary_target_supplies_player_target` guard on the shared
         // gate above. An `Explicit` count is exempt from that guard: it
         // declares its own CR 601.2c instance and always surfaces its slot.
+        QuantityRef::TargetZoneCardCount {
+            scope: ControllerRef::DefendingPlayer { .. },
+            ..
+        } => None,
         QuantityRef::TargetZoneCardCount { scope, binding, .. } => {
             Some(QuantitySlotDerivation {
                 filter: match scope {

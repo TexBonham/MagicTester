@@ -2073,6 +2073,21 @@ fn condition_introduces_damage_source_controller_player(cond_lower: &str) -> boo
     )
 }
 
+/// CR 120.1 + CR 603.2c: "one or more creatures you control deal ", "an instant or sorcery
+/// spell you control deals ": a described damage source up to and with the verb.
+fn parse_described_damage_sources_and_verb(input: &str) -> OracleResult<'_, ()> {
+    let (phrase, verb) = alt((
+        value("deal ", tag("one or more ")),
+        value("deals ", alt((tag("an "), tag("a ")))),
+    ))
+    .parse(input)?;
+    let (filter, rest) = parse_type_phrase_folding(phrase);
+    if rest.len() == phrase.len() || matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    value((), tag(verb)).parse(rest.trim_start())
+}
+
 /// Check if the trigger condition is a DamageDone trigger pattern
 /// ("deals damage to a player" or "deals combat damage to a player").
 fn is_damage_done_trigger_pattern(cond_lower: &str) -> bool {
@@ -2086,18 +2101,38 @@ fn is_damage_done_trigger_pattern(cond_lower: &str) -> bool {
     .unwrap_or(input);
 
     // Check for "deals damage to a player" or "deals combat damage to a player".
-    // Accepts self-references ("~", "this creature", "this permanent") as well as
-    // external damage sources parsed by `parse_damage_source_subject`.
-    let Ok((rest, _)) = alt((
-        value((), tag::<_, _, OracleError<'_>>("~ ")),
-        value((), tag("this creature ")),
-        value((), tag("this permanent ")),
-        value((), parse_damage_source_subject),
+    // Accepts self-references ("~", "this creature", "this permanent"), the
+    // external damage sources parsed by `parse_damage_source_subject`, and any
+    // described source ("one or more Faeries you control deal", "an instant or
+    // sorcery spell you control deals").
+    let Ok((rest, ())) = alt((
+        value(
+            (),
+            (
+                alt((
+                    value(
+                        (),
+                        (
+                            alt((
+                                tag::<_, _, OracleError<'_>>("~ "),
+                                tag("this creature "),
+                                tag("this permanent "),
+                            )),
+                            // "this creature or equipped creature" (Komainu Battle Armor)
+                            opt(alt((
+                                tag("or equipped creature "),
+                                tag("or enchanted creature "),
+                            ))),
+                        ),
+                    ),
+                    value((), parse_damage_source_subject),
+                )),
+                tag("deals "),
+            ),
+        ),
+        parse_described_damage_sources_and_verb,
     ))
     .parse(input) else {
-        return false;
-    };
-    let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("deals ").parse(rest) else {
         return false;
     };
     let Ok((after_damage, _)) = parse_damage_predicate_tail(rest) else {
@@ -3731,18 +3766,23 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // in an event-anchored effect ("their hand") needs no announced choice.
     // Without this, the `TargetPlayer`-scoped count surfaces an any-player
     // companion slot; with more than one legal player the trigger stalls at
-    // target selection and the event-bound damage never resolves. Gated to
-    // damage modes because only there is `scoped_player` bound to the count's
-    // referent (the damaged player) at resolution.
-    if modifiers.relative_player_scope == Some(ControllerRef::TriggeringPlayer)
-        && matches!(
+    // target selection and the event-bound damage never resolves. The event
+    // player is read as the scoped player for damage and attack events alone,
+    // because only there is `scoped_player` bound to the count's referent (the
+    // damaged or attacking player) at resolution.
+    if let Some(ability) = execute.as_deref_mut() {
+        let event_player_is_scoped = matches!(
             def.mode,
-            TriggerMode::DamageDone | TriggerMode::DamageDoneOnce
-        )
-    {
-        if let Some(ability) = execute.as_deref_mut() {
-            crate::parser::oracle_effect::rewrite_event_anchored_zone_counts_to_scoped(ability);
-        }
+            TriggerMode::DamageDone
+                | TriggerMode::DamageDoneOnce
+                | TriggerMode::DamageDoneOnceByController
+                | TriggerMode::AttackersDeclared
+        ) && modifiers.relative_player_scope
+            == Some(ControllerRef::TriggeringPlayer);
+        crate::parser::oracle_effect::rewrite_event_anchored_zone_counts(
+            ability,
+            event_player_is_scoped,
+        );
     }
     // CR 603.2c: `try_parse_counter_trigger` marks the kind-agnostic "one or
     // more counters" phrasing as batched-by-phrasing (`def.batched = true`) but

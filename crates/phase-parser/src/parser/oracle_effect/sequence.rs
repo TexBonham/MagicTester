@@ -9478,7 +9478,7 @@ pub(super) fn parse_intrinsic_continuation_ast(
             // (§9 R1 / D2) and need this intrinsic `ChangeZone { Exile }` destination to
             // remove the found set, so do NOT suppress them.
             if matches!(
-                super::imperative::try_parse_multi_zone_same_name_exile(&full_lower),
+                super::imperative::try_parse_multi_zone_same_name_exile(&full_lower, None),
                 Some((_, MultiZoneExileQuantifier::All))
             ) {
                 return None;

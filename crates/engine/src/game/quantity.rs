@@ -6863,7 +6863,7 @@ fn resolve_ref_exact(
         },
         QuantityRef::TargetZoneCardCount {
             zone,
-            scope: _,
+            scope,
             binding: _,
         } => {
             // CR 601.2c: the count reads its OWN slot's choice — the
@@ -6875,16 +6875,22 @@ fn resolve_ref_exact(
             let ordinal =
                 crate::game::ability_utils::quantity_slot_player_ordinal(targets, ability)
                     .unwrap_or(0);
-            let target_player = targets
-                .iter()
-                .filter_map(|t| {
-                    if let TargetRef::Player(pid) = t {
-                        Some(*pid)
-                    } else {
-                        None
-                    }
-                })
-                .nth(ordinal);
+            let target_player = match scope {
+                // CR 508.5: "defending player mills half their library".
+                ControllerRef::DefendingPlayer { reading } => {
+                    defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                }
+                _ => targets
+                    .iter()
+                    .filter_map(|t| {
+                        if let TargetRef::Player(pid) = t {
+                            Some(*pid)
+                        } else {
+                            None
+                        }
+                    })
+                    .nth(ordinal),
+            };
             if let Some(pid) = target_player {
                 state
                     .players

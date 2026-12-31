@@ -444,7 +444,7 @@ expression: parsed
               "type_filters": [
                 "Land"
               ],
-              "controller": "TargetPlayer",
+              "controller": "TriggeringPlayer",
               "properties": []
             },
             "scope": {

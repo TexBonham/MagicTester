@@ -14988,7 +14988,10 @@ fn parse_effect_clause_inner_with_damage_context(
     // are a single structured instruction. Route them before broader clause
     // shortcuts can reinterpret the trailing "exile them" as a generic
     // ParentTarget zone move.
-    if let Some((owner, quantifier)) = imperative::try_parse_multi_zone_same_name_exile(&lower) {
+    if let Some((owner, quantifier)) = imperative::try_parse_multi_zone_same_name_exile(
+        &lower,
+        crate::parser::oracle_target::that_players_zone_owner(ctx).as_ref(),
+    ) {
         return parsed_clause(imperative::lower_search_and_creation_ast(
             SearchCreationImperativeAst::MultiZoneSameNameExile { owner, quantifier },
         ));
@@ -51626,35 +51629,85 @@ pub(super) fn rebind_anaphoric_player_ref_to_scoped(qty: &mut QuantityRef) {
 }
 
 /// CR 603.2 + CR 608.2c + CR 115.1: Lower an event-anchored anaphoric zone
-/// count to a scoped-player read. In a damage-done trigger whose recipient is
-/// the event player ("... deals damage to that player equal to the number of
-/// cards in their hand" — Sword of War and Peace), "their" is bound to the
-/// damaged player by the triggering event: no player choice is announced, so
-/// the count must not surface a companion announcement slot (the slot builder
-/// reads `TargetZoneCardCount` as proof of a declared target, and an
-/// any-player slot with more than one legal player stalls the trigger at
-/// target selection). Only anaphoric counts (`CountBinding::Anaphoric`) are
-/// rewritten — an explicit "target player's/opponent's ..." count declares
-/// its own announcement and stays for the slot machinery — and only inside
-/// effects whose own player anchor is the event player (`TriggeringPlayer`),
-/// so a genuinely announced recipient keeps its slot. Zone mapping mirrors
-/// `rewrite_event_player_quantity_refs_to_scoped` (exile has no scoped
+/// count to a read of the player the trigger is about. In "... deals damage to
+/// that player equal to the number of cards in their hand" (Sword of War and
+/// Peace after a damage event, Price of Knowledge in each opponent's upkeep,
+/// Terisian Mindbreaker for the defending player), "their" is that player: no
+/// player choice is announced, so the count must not surface a companion
+/// announcement slot (the slot builder reads `TargetZoneCardCount` as proof of a
+/// declared target; the player would be asked for one, could take the wrong one,
+/// and the one taken would have become a target). Only anaphoric counts
+/// (`CountBinding::Anaphoric`) are rewritten — an explicit "target
+/// player's/opponent's ..." count declares its own announcement and stays for
+/// the slot machinery — and only inside effects whose own player anchor is that
+/// player, so a genuinely announced recipient keeps its slot. Zone mapping
+/// mirrors `rewrite_event_player_quantity_refs_to_scoped` (exile has no scoped
 /// equivalent and is left as-is).
-pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefinition) {
-    fn rewrite_effect(effect: &mut Effect) {
-        if matches!(effect.target_filter(), Some(TargetFilter::TriggeringPlayer)) {
-            each_quantity_expr_mut(effect, &mut |expr| {
-                each_quantity_ref_mut(expr, &mut rebind_anaphoric_player_ref_to_scoped)
-            });
+///
+/// `event_player_is_scoped`: the event binds its player as the scoped player of
+/// the resolution (`game::stack`), as a damage and an attack event do.
+pub(crate) fn rewrite_event_anchored_zone_counts(
+    def: &mut AbilityDefinition,
+    event_player_is_scoped: bool,
+) {
+    fn rewrite_effect(effect: &mut Effect, event_player_is_scoped: bool) {
+        // "Return to its owner's hand each creature that player controls with power
+        // greater than the number of cards in their hand" (Noetic Scales): the count is
+        // the threshold of a population that player controls.
+        if let Effect::BounceAll {
+            target: TargetFilter::Typed(population),
+            ..
+        } = effect
+        {
+            if population.controller == Some(ControllerRef::ScopedPlayer) {
+                for property in &mut population.properties {
+                    if let FilterProp::PtComparison { value, .. } = property {
+                        each_quantity_ref_mut(value, &mut rebind_anaphoric_player_ref_to_scoped);
+                    }
+                }
+            }
+            return;
         }
+        let defending = match effect.target_filter() {
+            Some(TargetFilter::ScopedPlayer) => None,
+            Some(TargetFilter::TriggeringPlayer) if event_player_is_scoped => None,
+            Some(TargetFilter::DefendingPlayer { reading }) => Some(*reading),
+            _ => return,
+        };
+        each_quantity_expr_mut(effect, &mut |expr| {
+            each_quantity_ref_mut(expr, &mut |qty| match defending {
+                Some(reading) => rebind_anaphoric_zone_count_to_defender(qty, reading),
+                None => rebind_anaphoric_player_ref_to_scoped(qty),
+            })
+        });
     }
 
-    rewrite_effect(&mut def.effect);
+    rewrite_effect(&mut def.effect, event_player_is_scoped);
     if let Some(sub) = def.sub_ability.as_mut() {
-        rewrite_event_anchored_zone_counts_to_scoped(sub);
+        rewrite_event_anchored_zone_counts(sub, event_player_is_scoped);
     }
     if let Some(else_branch) = def.else_ability.as_mut() {
-        rewrite_event_anchored_zone_counts_to_scoped(else_branch);
+        rewrite_event_anchored_zone_counts(else_branch, event_player_is_scoped);
+    }
+}
+
+/// CR 508.5: "defending player mills half their library", "it deals X damage to defending
+/// player, where X is the number of cards in their hand".
+fn rebind_anaphoric_zone_count_to_defender(qty: &mut QuantityRef, reading: AttackRelationReading) {
+    use crate::types::ability::{CountBinding, ZoneRef};
+    let QuantityRef::TargetZoneCardCount {
+        zone,
+        scope,
+        binding: CountBinding::Anaphoric,
+    } = qty
+    else {
+        return;
+    };
+    let player = PlayerScope::DefendingPlayer { reading };
+    match zone {
+        ZoneRef::Hand => *qty = QuantityRef::HandSize { player },
+        ZoneRef::Graveyard => *qty = QuantityRef::GraveyardSize { player },
+        ZoneRef::Library | ZoneRef::Exile => *scope = ControllerRef::DefendingPlayer { reading },
     }
 }
 

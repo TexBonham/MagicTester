@@ -4106,15 +4106,26 @@ pub(super) fn lower_targeted_action_ast(ast: TargetedImperativeAst) -> Effect {
 ///
 /// Returns `Some((owner, quantifier))` on match. Returns `None` for any other
 /// shape so the regular library-search branch can run.
+///
+/// `that_player` is the player of the event or an earlier instruction, whose zones
+/// "that player's graveyard, hand, and library" are (Shimian Specter); without one
+/// the phrase names a targeted player.
 pub(super) fn try_parse_multi_zone_same_name_exile(
     lower: &str,
+    that_player: Option<&ControllerRef>,
 ) -> Option<(ControllerRef, MultiZoneExileQuantifier)> {
-    fn run(
-        input: &str,
-    ) -> Result<(&str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'_>>> {
+    fn run<'a>(
+        input: &'a str,
+        that_player: Option<&ControllerRef>,
+    ) -> Result<(&'a str, (ControllerRef, MultiZoneExileQuantifier)), nom::Err<OracleError<'a>>>
+    {
         // search <possessive> graveyard, hand, and library
         let (input, _) = tag::<_, _, OracleError<'_>>("search ").parse(input)?;
-        let (input, owner) = parse_zone_owner_possessive(input)?;
+        let (input, owner) = alt((
+            map_opt(tag("that player's "), |_| that_player.cloned()),
+            parse_zone_owner_possessive,
+        ))
+        .parse(input)?;
         let (input, _) = alt((
             tag::<_, _, OracleError<'_>>("graveyard, hand, and library"),
             tag("graveyard, hand and library"),
@@ -4168,7 +4179,7 @@ pub(super) fn try_parse_multi_zone_same_name_exile(
             .parse(input)?;
         Ok((input, (owner, quantifier)))
     }
-    run(lower).ok().map(|(_, result)| result)
+    run(lower, that_player).ok().map(|(_, result)| result)
 }
 
 /// CR 201.2a: the same-name reference that closes a same-name card population.
@@ -4947,7 +4958,10 @@ pub(super) fn parse_search_and_creation_ast(
     // and library for [filter] and exile them" — multi-zone exile of every card
     // matching the filter. Recognized before the single-zone library search
     // because both patterns share the "search " prefix; multi-zone wins on match.
-    if let Some((owner, quantifier)) = try_parse_multi_zone_same_name_exile(lower) {
+    if let Some((owner, quantifier)) = try_parse_multi_zone_same_name_exile(
+        lower,
+        super::super::oracle_target::that_players_zone_owner(ctx).as_ref(),
+    ) {
         return Some(SearchCreationImperativeAst::MultiZoneSameNameExile { owner, quantifier });
     }
     let zone_list = super::classify_search_zone_list(lower);
@@ -33518,7 +33532,7 @@ mod tests {
         ];
         for (text, owner, quantifier) in positives {
             assert_eq!(
-                try_parse_multi_zone_same_name_exile(text),
+                try_parse_multi_zone_same_name_exile(text, None),
                 Some((owner.clone(), quantifier)),
                 "expected match ({owner:?}, {quantifier:?}) for: {text}"
             );
@@ -33540,7 +33554,7 @@ mod tests {
         ];
         for text in negatives {
             assert!(
-                try_parse_multi_zone_same_name_exile(text).is_none(),
+                try_parse_multi_zone_same_name_exile(text, None).is_none(),
                 "expected no match for: {text}"
             );
         }
