@@ -14,6 +14,7 @@ use engine::game::deck_loading::{load_and_hydrate_decks, resolve_deck_list, Deck
 use engine::game::{
     apply, create_debug_cards, debug_card_entry_source, install_card_db, DebugCardCreateRequest,
 };
+use engine::types::ability::TargetFilter;
 use engine::types::actions::{DebugAction, DebugCardCreationKind, DebugTokenRequest, GameAction};
 use engine::types::card::{CardFace, LayoutKind};
 use engine::types::card_type::CoreType;
@@ -22,11 +23,12 @@ use engine::types::format::FormatConfig;
 use engine::types::game_state::{ActionResult, GameState};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::ManaColor;
+use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::object_data::AttachTarget;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::proposed_event::TokenCharacteristics;
+use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 use serde::{Deserialize, Serialize};
 
@@ -125,6 +127,9 @@ const COLORLESS_MANA: &str = "Ur-Golem's Eye";
 /// They look at plainswalk and at Walls, which nothing else at the tables has.
 const MY_ENCHANTMENT: &str = "Rolling Stones";
 const FOES_ENCHANTMENT: &str = "Great Wall";
+
+/// For the cards that ask for a nonbasic land of another player.
+const FOES_LAND: &str = "Boros Guildgate";
 
 pub(super) const FOES_REMOVAL: &str = "Vindicate";
 pub(super) const FOES_DAMAGE: &str = "Concentrated Fire";
@@ -230,8 +235,15 @@ impl Layout {
                         "Walking Corpse",
                         "Rod of Ruin",
                         FOES_ENCHANTMENT,
+                        FOES_LAND,
                     ],
-                    &["Swamp", "Coral Merfolk", "Shock", "Divination"],
+                    &[
+                        "Swamp",
+                        "Coral Merfolk",
+                        "Shock",
+                        "Divination",
+                        "Have a Bite",
+                    ],
                     &["Hill Giant", "Swamp", "Shock"],
                 ),
             },
@@ -249,6 +261,7 @@ impl Layout {
                         "Walking Corpse",
                         "Rod of Ruin",
                         FOES_ENCHANTMENT,
+                        FOES_LAND,
                     ],
                     &["Swamp", "Coral Merfolk", "Shock"],
                     &[
@@ -304,10 +317,12 @@ impl Layout {
             ],
             &[
                 "Swamp",
-                "Goblin Piker",
+                "Barren Moor",
+                "Have a Bite",
+                "Raise the Alarm",
+                "Woodland Changeling",
                 "Shock",
                 "Inspiration",
-                "Boros Swiftblade",
                 "Holy Strength",
                 "Sky Skiff",
             ],
@@ -325,8 +340,9 @@ impl Layout {
                 "Icy Manipulator",
                 "Chandra, Novice Pyromancer",
                 FOES_ENCHANTMENT,
+                FOES_LAND,
             ],
-            &["Coral Merfolk", "Swamp", "Shock"],
+            &["Coral Merfolk", "Swamp", "Shock", "Shock"],
             &graveyard,
             &RICH_LIBRARY,
             39,
@@ -369,7 +385,8 @@ pub(super) enum Half {
 pub(super) enum Way {
     /// Cast or played as this half of the card.
     Cast(Half),
-    /// The second half of an aftermath card, which is cast from the graveyard only.
+    /// Cast from the graveyard only: the second half of an aftermath card, and a back face
+    /// with disturb on its front.
     FromGraveyard,
     /// The front is put onto the battlefield and transforms.
     Transformed,
@@ -377,8 +394,8 @@ pub(super) enum Way {
     Flipped,
     /// The front is put onto the battlefield and becomes prepared.
     Prepared,
-    /// Nothing but its own kind of effect makes this face, so it's put onto the
-    /// battlefield as it is: the result of a meld.
+    /// It's put onto the battlefield as it is: what nobody can cast, like the result of a
+    /// meld, and a back face that does something as it enters or has to enter attached.
     Placed,
 }
 
@@ -389,7 +406,11 @@ impl Way {
             .as_deref()
             .and_then(|card| cards.get_layout_kind(card));
         if front.name == face.name {
-            return Self::Cast(Half::Front);
+            return if can_only_be_placed(face) {
+                Self::Placed
+            } else {
+                Self::Cast(Half::Front)
+            };
         }
         match layout.unwrap_or(LayoutKind::Single) {
             LayoutKind::Single => Self::Cast(Half::Front),
@@ -397,12 +418,52 @@ impl Way {
             LayoutKind::Split | LayoutKind::Adventure | LayoutKind::Modal | LayoutKind::Omen => {
                 Self::Cast(Half::Back)
             }
+            LayoutKind::Transform if has(front, &|k| matches!(k, Keyword::Disturb(_))) => {
+                Self::FromGraveyard
+            }
+            LayoutKind::Transform if enters_as_itself(face) => Self::Placed,
             LayoutKind::Transform => Self::Transformed,
             LayoutKind::Flip => Self::Flipped,
             LayoutKind::Meld => Self::Placed,
             LayoutKind::Prepare => Self::Prepared,
         }
     }
+}
+
+fn has(face: &CardFace, is_it: &dyn Fn(&Keyword) -> bool) -> bool {
+    face.keywords.iter().any(is_it)
+}
+
+/// A permanent without a mana cost, that isn't a land and can't be suspended.
+fn can_only_be_placed(face: &CardFace) -> bool {
+    let is_permanent = face.card_type.core_types.iter().any(|core| {
+        matches!(
+            core,
+            CoreType::Artifact
+                | CoreType::Battle
+                | CoreType::Creature
+                | CoreType::Enchantment
+                | CoreType::Planeswalker
+        )
+    });
+    face.mana_cost == ManaCost::NoCost
+        && is_permanent
+        && !face.card_type.core_types.contains(&CoreType::Land)
+        && !has(face, &|keyword| matches!(keyword, Keyword::Suspend { .. }))
+}
+
+/// Whether turning the front over would miss something: an Aura without a host is lost,
+/// and what happens as the face enters doesn't happen.
+fn enters_as_itself(face: &CardFace) -> bool {
+    let is_aura = face.card_type.subtypes.iter().any(|kind| kind == "Aura");
+    is_aura
+        || face.triggers.iter().any(|trigger| {
+            matches!(
+                trigger.mode,
+                TriggerMode::ChangesZone | TriggerMode::EntersOrAttacks
+            ) && trigger.destination == Some(Zone::Battlefield)
+                && trigger.valid_card == Some(TargetFilter::SelfRef)
+        })
 }
 
 /// A table with the tested card in its place.
@@ -707,6 +768,40 @@ pub(super) fn move_to_battlefield(
             simulate: entry == Entry::Full,
         },
     )
+}
+
+/// What of Foe's an Aura goes to that isn't cast. The engine only asks where a game rule
+/// lets it enter, not where the check puts it.
+pub(super) fn host_of(state: &GameState, aura: ObjectId) -> Option<AttachTarget> {
+    let card = state.objects.get(&aura)?;
+    if !card.card_types.subtypes.iter().any(|kind| kind == "Aura") {
+        return None;
+    }
+    let is_for_a_player = card
+        .keywords
+        .iter()
+        .any(|keyword| matches!(keyword, Keyword::Enchant(TargetFilter::Player)));
+    if is_for_a_player {
+        return Some(AttachTarget::Player(FOE));
+    }
+    let creature = permanent_of(state, FOE, "Walking Corpse").ok()?;
+    Some(AttachTarget::Object(creature))
+}
+
+pub(super) fn put_attached(
+    state: &mut GameState,
+    aura: ObjectId,
+    host: AttachTarget,
+) -> Result<ActionResult, String> {
+    move_to_battlefield(state, aura, Entry::Raw)?;
+    debug(
+        state,
+        DebugAction::Attach {
+            object_id: aura,
+            target: host,
+        },
+    )?;
+    debug(state, DebugAction::RunStateBasedActions)
 }
 
 pub(super) fn debug(state: &mut GameState, action: DebugAction) -> Result<ActionResult, String> {

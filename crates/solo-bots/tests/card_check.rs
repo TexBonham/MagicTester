@@ -19,7 +19,7 @@ use solo_bots::card_check::table::helper_cards;
 use solo_bots::card_check::{lanes, CardRecord, Checker, Game, Played, TableKind};
 use tempfile::TempDir;
 
-const TESTED: [&str; 27] = [
+const TESTED: [&str; 38] = [
     "Elvish Visionary",
     "Cancel",
     "Pithing Needle",
@@ -46,6 +46,17 @@ const TESTED: [&str; 27] = [
     "Loxodon Warhammer",
     "Healing Salve",
     "Kozilek's Channeler",
+    "Ajani's Pridemate",
+    "Lightning Rift",
+    "Wayward Servant",
+    "Elvish Vanguard",
+    "Lunarch Veteran",
+    "Luminous Phantom",
+    "Tavern Ruffian",
+    "Tavern Smasher",
+    "Accursed Witch",
+    "Infectious Curse",
+    "Brisela, Voice of Nightmares",
     // The other side of a helper.
     "Awakened Skyclave",
 ];
@@ -163,6 +174,47 @@ fn a_tribal_card_sees_the_other_creatures_of_a_type() {
     assert_logged(&game, "NamedChoice -> ");
     let after = &game.boards[1];
     assert!(!after.new.is_empty(), "nobody shares the chosen type");
+}
+
+/// Life gained, a card cycled, another Zombie and another Elf.
+#[test]
+fn the_rich_table_does_what_many_cards_wait_for() {
+    for card in [
+        "Ajani's Pridemate",
+        "Lightning Rift",
+        "Wayward Servant",
+        "Elvish Vanguard",
+    ] {
+        let game = play(card, TableKind::Rich);
+        assert!(!game.triggers_fired.is_empty(), "{card}");
+    }
+}
+
+#[test]
+fn a_back_face_comes_as_its_card_lets_it() {
+    // Cast from the graveyard for its disturb cost.
+    let game = play("Luminous Phantom", TableKind::Willing);
+    assert_eq!(game.how, "cast from Graveyard");
+    let after = &game.boards[1].new;
+    assert!(
+        after
+            .iter()
+            .any(|row| row.starts_with("Me: Luminous Phantom")),
+        "{after:#?}"
+    );
+    // By day it would be the other face.
+    let game = play("Tavern Smasher", TableKind::Willing);
+    assert_logged(&game, "Tavern Smasher* attacks Foe");
+    // It has to enter attached to a player.
+    let game = play("Infectious Curse", TableKind::Willing);
+    assert_eq!(game.how, "put onto the battlefield");
+    // In Foe's turns 10, 12 and 14; the one after the last turn doesn't count.
+    let fired: Vec<u32> = game.triggers_fired.values().copied().collect();
+    assert_eq!(fired, [3], "{:#?}", game.log);
+    // Nobody can cast the result of a meld.
+    let game = play("Brisela, Voice of Nightmares", TableKind::Willing);
+    assert_eq!(game.how, "put onto the battlefield");
+    assert_logged(&game, "*Brisela, Voice of Nightmares* attacks Foe");
 }
 
 #[test]

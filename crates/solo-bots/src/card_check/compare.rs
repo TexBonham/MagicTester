@@ -211,8 +211,12 @@ impl Findings {
                 self.ability_never_used.push(format!("{name}: {text}"));
             }
         }
-        // A trigger that makes mana does it at once, and nobody sees it wait.
-        let shows = |trigger: &&TriggerDefinition| trigger.mode != TriggerMode::TapsForMana;
+        // A trigger that makes mana does it at once, and nobody sees it wait. "You may exert"
+        // is a choice of the attack.
+        let shows = |trigger: &&TriggerDefinition| {
+            let is_a_choice = trigger.mode == TriggerMode::Exerted && trigger.execute.is_none();
+            trigger.mode != TriggerMode::TapsForMana && !is_a_choice
+        };
         for trigger in face.triggers.iter().filter(shows) {
             let text = trigger.description.as_deref().unwrap_or("without a text");
             if !did(&|game| &game.triggers_fired, text) {

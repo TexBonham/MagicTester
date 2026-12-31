@@ -7,6 +7,7 @@ use std::collections::{HashSet, VecDeque};
 
 use engine::ai_support::{legal_actions_full, AiDecisionContract};
 use engine::game::casting::activated_ability_definitions;
+use engine::game::day_night::resolve_set_day_night;
 use engine::game::flip::flip_permanent;
 use engine::game::game_object::GameObject;
 use engine::game::mana_abilities::is_mana_ability;
@@ -24,6 +25,7 @@ use engine::types::counter::CounterType;
 use engine::types::game_state::{
     GameState, PayCostKind, PayableResource, ReplacementChoiceKind, WaitingFor,
 };
+use engine::types::game_state_kinds::DayNight;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
 use engine::types::phase::Phase;
@@ -38,8 +40,8 @@ use rand::SeedableRng;
 
 use super::record::Recorder;
 use super::table::{
-    debug, move_to_battlefield, Entry, Half, Seated, TableKind, Way, FOE, FOES_DAMAGE,
-    FOES_REMOVAL, ME,
+    debug, host_of, move_to_battlefield, put_attached, Entry, Half, Seated, TableKind, Way, FOE,
+    FOES_DAMAGE, FOES_REMOVAL, ME,
 };
 use super::Game;
 
@@ -64,8 +66,8 @@ const UNWANTED: i64 = 1_000;
 
 pub(super) fn play(seated: Seated, kind: TableKind) -> Game {
     let mut state = seated.state;
-    let mut recorder = Recorder::new(&state, &seated.copies);
     let mut director = Director::new(&state, kind, seated.way, seated.is_land, seated.copies);
+    let mut recorder = Recorder::new(&state, &director.copies, director.last_turn());
     let stop = director.run(&mut state, &mut recorder);
     recorder.board(&state, "end");
     let zone_at_end = match state.objects.get(&director.copies[0]) {
@@ -110,6 +112,8 @@ enum Aim {
     At(PlayerId, &'static str),
     /// The tested card. Not cast while there is none on the battlefield.
     TheCard,
+    /// The tested card if it is a creature of mine, and else my creature with that name.
+    TheCardOr(&'static str),
 }
 
 fn planned(kind: TableKind) -> VecDeque<Planned> {
@@ -125,6 +129,12 @@ fn planned(kind: TableKind) -> VecDeque<Planned> {
         TableKind::Willing => VecDeque::from([
             deed(11, first, ME, Land),
             deed(11, first, ME, Cast("Coral Merfolk", Aim::Nothing)),
+            deed(
+                11,
+                first,
+                ME,
+                Cast("Have a Bite", Aim::At(ME, "Centaur Courser")),
+            ),
             deed(11, first, ME, Cast("Shock", Aim::At(FOE, "Walking Corpse"))),
             deed(13, first, ME, Cast("Divination", Aim::Nothing)),
         ]),
@@ -141,14 +151,29 @@ fn planned(kind: TableKind) -> VecDeque<Planned> {
             deed(13, first, ME, Cast("Coral Merfolk", Aim::Nothing)),
             deed(14, second, FOE, Cast(FOES_REMOVAL, Aim::TheCard)),
         ]),
+        // A card is discarded, a counter comes, I gain life, the card is targeted, tokens
+        // enter; and a creature of every type is cast, enters and dies.
         TableKind::Rich => VecDeque::from([
+            deed(9, first, ME, Activate("Barren Moor", Aim::Nothing)),
+            deed(
+                9,
+                first,
+                ME,
+                Cast("Have a Bite", Aim::TheCardOr("Elvish Warrior")),
+            ),
+            deed(9, first, ME, Cast("Raise the Alarm", Aim::Nothing)),
             deed(10, first, FOE, Cast("Coral Merfolk", Aim::Nothing)),
             deed(10, first, FOE, Cast("Shock", Aim::At(ME, "Goblin Piker"))),
             deed(11, first, ME, Land),
             deed(10, Phase::End, ME, Cast("Inspiration", Aim::Player(ME))),
-            deed(11, first, ME, Cast("Goblin Piker", Aim::Nothing)),
+            deed(11, first, ME, Cast("Woodland Changeling", Aim::Nothing)),
             deed(11, first, ME, Cast("Shock", Aim::At(FOE, "Goblin Piker"))),
-            deed(13, first, ME, Cast("Boros Swiftblade", Aim::Nothing)),
+            deed(
+                12,
+                first,
+                FOE,
+                Cast("Shock", Aim::At(ME, "Woodland Changeling")),
+            ),
             deed(
                 13,
                 first,
@@ -348,7 +373,19 @@ impl Director {
         let card = self.copies[0];
         let is_put = !matches!(self.way, Way::Cast(_) | Way::FromGraveyard);
         if is_put && self.arrived.is_none() {
-            let result = move_to_battlefield(state, card, Entry::Full)?;
+            // By day a nightbound face wouldn't stay.
+            let is_of_the_night = state.objects.get(&card).is_some_and(|card| {
+                let mut keywords = card.keywords.iter();
+                keywords.any(|k| matches!(k, Keyword::Daybound | Keyword::Nightbound))
+            });
+            if is_of_the_night {
+                resolve_set_day_night(state, DayNight::Night, &mut Vec::new());
+                recorder.note(state, "it's night, by the check");
+            }
+            let result = match host_of(state, card) {
+                Some(host) => put_attached(state, card, host)?,
+                None => move_to_battlefield(state, card, Entry::Full)?,
+            };
             recorder.note(state, "put onto the battlefield by the check");
             recorder.result(state, &result);
             self.arrived = Some("put onto the battlefield".to_string());
@@ -500,6 +537,7 @@ impl Director {
             let offered = abilities.iter().map(|action| label(state, action));
             self.offered_in_main_phase.extend(offered);
         }
+
         let worth: Vec<&GameAction> = abilities
             .into_iter()
             .filter(|action| self.is_worth_using(state, action))
@@ -802,6 +840,12 @@ impl Director {
                 permanent(&|object| object.controller == player && object.name == name)
             }
             Aim::TheCard => permanent(&|object| self.is_copy(object.id)),
+            Aim::TheCardOr(name) => permanent(&|object| {
+                self.is_copy(object.id)
+                    && object.controller == ME
+                    && object.card_types.core_types.contains(&CoreType::Creature)
+            })
+            .or_else(|| permanent(&|object| object.controller == ME && object.name == name)),
         };
         let action = GameAction::ChooseTarget {
             target: Some(target?),

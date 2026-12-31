@@ -37,6 +37,8 @@ pub(super) struct Recorder {
     fired: BTreeMap<String, u32>,
     /// What was on the stack before, to count each trigger once.
     stacked: HashSet<ObjectId>,
+    /// What triggers after it never resolves, so it doesn't count.
+    last_turn: u32,
     /// Whatever paid for something with its mana so far.
     mana_sources: HashSet<ObjectId>,
     /// The turn in which the log named the card for the last time.
@@ -53,7 +55,7 @@ pub(super) struct Written {
 }
 
 impl Recorder {
-    pub fn new(state: &GameState, copies: &[ObjectId]) -> Self {
+    pub fn new(state: &GameState, copies: &[ObjectId], last_turn: u32) -> Self {
         Self {
             copies: copies.to_vec(),
             log: Vec::new(),
@@ -69,6 +71,7 @@ impl Recorder {
             used: BTreeMap::new(),
             fired: BTreeMap::new(),
             stacked: HashSet::new(),
+            last_turn,
             mana_sources: HashSet::new(),
             last_seen: state.turn_number,
         }
@@ -120,7 +123,8 @@ impl Recorder {
             }
         }
         // The engine tells of a trigger only when another ability looks at triggers.
-        for entry in &state.stack {
+        let is_over = state.turn_number > self.last_turn;
+        for entry in state.stack.iter().filter(|_| !is_over) {
             let StackEntryKind::TriggeredAbility {
                 source_id,
                 description,
@@ -137,7 +141,7 @@ impl Recorder {
             }
         }
         for entry in &result.log_entries {
-            if self.is_noise(entry) {
+            if entry.turn > self.last_turn || self.is_noise(entry) {
                 continue;
             }
             if self.names_the_card(entry) {
