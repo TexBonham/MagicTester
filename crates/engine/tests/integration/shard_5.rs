@@ -158,6 +158,7 @@ mod see_the_truth_cast_origin;
 mod selenia_vigilance_grant;
 mod selesnya_loft_gardens_mixed_mana_choice;
 mod self_attached_aura_token_host;
+mod self_copy_by_the_targets_controller;
 mod self_copy_last_known_values;
 mod self_cycle_trigger_redirected_discard;
 mod self_destruct_target_power;
