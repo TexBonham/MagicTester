@@ -8073,7 +8073,12 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
-        if is_granted_static_line(&lower) {
+        // CR 614.1c + CR 707.9a: "you may have ~ enter as a copy of …, except it has "…"" grants
+        // the quoted ability to the copy; the line is a replacement (Estrid's Invocation).
+        let enters_as_a_copy = find_copy_verb_present(
+            &crate::parser::oracle_nom::primitives::strip_double_quoted_spans(&lower),
+        );
+        if is_granted_static_line(&lower) && !enters_as_a_copy {
             // B20: Handle compound "can't win/lose" lines by splitting
             if is_cant_win_lose_compound(&lower) {
                 for clause in static_line.split(" and ") {

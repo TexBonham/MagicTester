@@ -504,7 +504,6 @@ face = [
   { key = "errantry", class = "missing_effect", clauses = ["and can only attack alone."] },
   { key = "essence filter", class = "missing_effect", clauses = ["Destroy all enchantments or all nonwhite enchantments."] },
   { key = "establishing shot", class = "condition_wrong", clauses = ["If this is the first spell you've cast this game, it deals 3 damage instead."] },
-  { key = "estrid's invocation", class = "missing_effect", clauses = ["You may have this enchantment enter as a copy of an enchantment you control"] },
   { key = "etched oracle avatar", class = "cost_wrong", clauses = ["You may pay {W}{U}{B}{R}{G} rather than pay the mana cost for spells that you cast."] },
   { key = "etched slith", class = "target_wrong", clauses = ["When you do, you may remove a counter from another target permanent or opponent."] },
   { key = "ethereal forager", class = "dropped_qualifier", clauses = ["Whenever this creature attacks, you may return an instant or sorcery card exiled with this creature to its owner's hand."] },
