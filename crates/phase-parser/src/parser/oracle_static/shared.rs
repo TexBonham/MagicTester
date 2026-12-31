@@ -1647,8 +1647,19 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     }
     let mut defs = Vec::new();
     let mut attached_scope: Option<TargetFilter> = None;
+    let mut group_scope: Option<TargetFilter> = None;
     for segment in &segments {
-        let mut segment_defs = parse_static_line_multi_inner(segment);
+        let mut segment_defs =
+            match parse_sentence_about_the_same_group(segment, group_scope.as_ref()) {
+                Some(def) => vec![def],
+                None => parse_static_line_multi_inner(segment),
+            };
+        if let Some(group) = segment_defs
+            .iter()
+            .find_map(|def| def.affected.as_ref().filter(|f| affected_is_a_group(f)))
+        {
+            group_scope = Some(group.clone());
+        }
         // CR 608.2c: In an Aura/Equipment, a continuation sentence whose subject is
         // the pronoun "It" refers to the enchanted/equipped creature, not the
         // Aura/Equipment object itself. Its static parses with `SelfRef` (the
@@ -1699,17 +1710,59 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(defs)
 }
 
+/// CR 608.2c + CR 611.3a: a later sentence about the group of an earlier one, with or without a
+/// condition of its own: "Creatures you control of the chosen type get +1/+1. As long as you have the
+/// city's blessing, they also have vigilance" (Radiant Destiny).
+fn parse_sentence_about_the_same_group(
+    segment: &str,
+    group: Option<&TargetFilter>,
+) -> Option<StaticDefinition> {
+    let group = group?;
+    let segment = segment.trim().trim_end_matches('.');
+    let sentence = condition_last(segment);
+    let lower = sentence.to_lowercase();
+    let predicate = nom_tag_tp(&TextPair::new(&sentence, &lower), "they ")?;
+    let predicate = nom_tag_tp(&predicate, "also ").unwrap_or(predicate);
+    parse_continuous_gets_has(
+        predicate.original,
+        group.clone(),
+        segment,
+        PrintedSubject::Other,
+    )
+    .filter(|def| {
+        !def.modifications.is_empty()
+            && !def
+                .condition
+                .as_ref()
+                .is_some_and(StaticCondition::contains_unrecognized)
+    })
+}
+
+/// "As long as <condition>, <effect>" as "<effect> as long as <condition>"; any other sentence as it is.
+fn condition_last(sentence: &str) -> String {
+    let lower = sentence.to_lowercase();
+    try_split_inverted_as_long_as(&TextPair::new(sentence, &lower))
+        .map_or_else(|| sentence.to_string(), |split| split.canonical)
+}
+
+/// Whether a filter describes permanents by what they are, so that "they" can mean them, and not
+/// one that something is attached to.
+fn affected_is_a_group(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Typed(_)) && !affected_is_attached_scope(filter)
+}
+
 /// CR 608.2c: True iff the sentence's subject is the bare pronoun "It" — an
 /// Aura/Equipment continuation referring to the enchanted/equipped creature,
-/// distinct from a self-name (`~`) or a typed subject.
+/// distinct from a self-name (`~`) or a typed subject. A condition in front doesn't
+/// change the subject ("As long as it's red, it has trample", Tenza, Godo's Maul).
 fn segment_subject_is_pronoun_it(segment: &str) -> bool {
     // `trim_start` normalizes leading whitespace on the pre-split sentence chunk
     // and `to_lowercase` builds the TextPair lower half — both structural, not
     // dispatch. The "it " subject test itself runs through nom's `tag()` via the
     // `nom_tag_tp` bridge so the pronoun match stays on the combinator path.
-    let trimmed = segment.trim_start();
-    let lower = trimmed.to_lowercase();
-    nom_tag_tp(&TextPair::new(trimmed, &lower), "it ").is_some()
+    let sentence = condition_last(segment.trim_start());
+    let lower = sentence.to_lowercase();
+    nom_tag_tp(&TextPair::new(&sentence, &lower), "it ").is_some()
 }
 
 /// True iff a filter is scoped to an attached object — the enchanted (Aura,

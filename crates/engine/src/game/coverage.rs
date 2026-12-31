@@ -11654,6 +11654,10 @@ fn is_static_definition_supported(
             .condition
             .as_ref()
             .is_some_and(StaticCondition::contains_unrecognized)
+        // "As long as ..." with nothing behind it that could be read does nothing.
+        && !(stat.mode == StaticMode::Continuous
+            && stat.condition.is_some()
+            && stat.modifications.is_empty())
         // CR 109.4 (Matt R2-F4, widened by R7-F2): a resolution-scoped
         // `ChosenPlayer` or target-relative endpoint has no answer inside the
         // layer pipeline, so the runtime entry gate refuses the whole tree —
@@ -32018,13 +32022,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     fn unanswerable_attack_endpoint_nested_not_gate_is_unsupported_static() {
         let trigger_registry = build_trigger_registry();
         let static_registry = build_static_registry();
+        // A condition over no modification says nothing and is no support either.
+        let with_haste = || {
+            StaticDefinition::continuous().modifications(vec![ContinuousModification::AddKeyword {
+                keyword: crate::types::keywords::Keyword::Haste,
+            }])
+        };
 
         for attacker in [
             ControllerRef::ChosenPlayer { index: 0 },
             ControllerRef::TargetPlayer,
             ControllerRef::TargetOpponent,
         ] {
-            let refused = StaticDefinition::continuous().condition(StaticCondition::Not {
+            let refused = with_haste().condition(StaticCondition::Not {
                 condition: Box::new(StaticCondition::PlayerAttackedPlayer {
                     attacker: attacker.clone(),
                     defender: ControllerRef::You,
@@ -32047,7 +32057,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         // proving the gap signal comes from the unanswerable leaf, not from
         // the attack gate or the Not wrapper themselves. `ActivePlayer`
         // reads live game state with no ability context.
-        let supported = StaticDefinition::continuous().condition(StaticCondition::Not {
+        let supported = with_haste().condition(StaticCondition::Not {
             condition: Box::new(StaticCondition::PlayerAttackedPlayer {
                 attacker: ControllerRef::ActivePlayer,
                 defender: ControllerRef::You,

@@ -22,6 +22,7 @@ mod black_market_first_main_mana;
 mod a_counted_player_is_targeted_once;
 mod a_girl_and_her_dogs;
 mod a_killer_among_us;
+mod a_later_sentence_about_the_same_creatures;
 mod a_player_attacks_you_with_creatures;
 mod aang_compound_tail;
 mod aang_journey_partial_fail_to_find_2722;
