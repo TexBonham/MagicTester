@@ -2499,7 +2499,7 @@ mod tests {
         let chain = scapeshift_ability();
         assert_scapeshift_ast(&chain.effect);
 
-        // SearchLibrary count must carry the EventContextAmount back-reference,
+        // SearchLibrary count must carry the back-reference to the sacrifice,
         // wrapped as UpTo so the searcher picks 0..=that-many.
         match scapeshift_search_effect(&chain) {
             Effect::SearchLibrary { count, .. } => {
@@ -2509,7 +2509,7 @@ mod tests {
                 assert_eq!(
                     *max,
                     QuantityExpr::Ref {
-                        qty: QuantityRef::EventContextAmount
+                        qty: QuantityRef::PreviousEffectCount
                     },
                     "search count must back-reference the sacrificed count"
                 );

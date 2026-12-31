@@ -34,9 +34,9 @@ use crate::types::ability::{
     ChoiceType, ChosenGroupId, Comparator, ControllerRef, DamageChannel, DelayedTriggerCondition,
     DigRestOrder, DigRestRemainder, DigSource, Duration, Effect, EffectOutcomeSignal, EffectScope,
     FilterProp, InstructionJoin, LibraryPosition, MultiTargetSpec, PlayerFilter, PlayerScope,
-    QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SharedQuality,
-    SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink, TapStateChange,
-    TargetChoiceTiming, TargetFilter, TypedFilter,
+    QuantityExpr, QuantityRef, RepeatContinuation, ReturnResultId, SacrificeSelection,
+    SharedQuality, SharedQualityRelation, SiblingCondition, StaticCondition, SubAbilityLink,
+    TapStateChange, TargetChoiceTiming, TargetFilter, ThisWayCause, TypedFilter,
 };
 use crate::types::game_state_kinds::TargetSelectionConstraint;
 use crate::types::zones::Zone;
@@ -1820,6 +1820,101 @@ fn bind_opening_discard_to_event(def: &mut AbilityDefinition, prior: &[AbilityDe
         ) {
             *qty = QuantityRef::EventContextAmount;
         }
+    }
+}
+
+/// Whether an amount of `effect` satisfies `reads`.
+fn effect_amount_reads(effect: &Effect, reads: impl Fn(&QuantityRef) -> bool) -> bool {
+    let mut found = false;
+    effect.for_each_quantity_expr(&mut |quantity| {
+        found |= quantity.any_ref(&mut |qty| reads(qty));
+    });
+    found
+}
+
+/// CR 608.2c: Bind a "that many" / "that much" to the number of cards or permanents its own
+/// controller discarded or sacrificed just before: "discard up to two cards. If you do, draw that
+/// many cards" (Fable of the Mirror-Breaker), "sacrifice any number of other creatures. If you do,
+/// draw that many cards" (Sephiroth, One-Winged Angel).
+///
+/// Left alone, `EventContextAmount` reads the amount of the event that triggered the ability first
+/// (the lore counter, the damage dealt).
+///
+/// Refused where the number is not that instruction's:
+/// - it does what a fixed or an already bound number says ("sacrifice it and create that many
+///   Treasure tokens", RMS Titanic; "draw that many cards, then discard that many cards. You gain
+///   that much life", Varina);
+/// - another player does it, whose own result the per-player table keeps (Shocker);
+/// - the clause is a reflexive "when you do", which reads its own event (CR 603.12).
+///
+/// Clauses in between that say "that many" too have the same antecedent ("draw that many cards and
+/// add that much {R}", Neheb, Dreadhorde Champion). They leave a result of their own, so a later
+/// clause counts the cards discarded this way instead of the previous result. A discard of cards
+/// of a kind has no such count that leaves out undefined cards (CR 701.9c); it keeps the previous
+/// result.
+fn bind_count_of_own_discard_or_sacrifice(
+    def: &mut AbilityDefinition,
+    prior: &[AbilityDefinition],
+) {
+    fn acts_on_open_number(instruction: &AbilityDefinition) -> bool {
+        let count = match &*instruction.effect {
+            Effect::Discard {
+                count,
+                target: TargetFilter::Controller,
+                ..
+            } => count,
+            Effect::Sacrifice {
+                count: SacrificeSelection::Count(count),
+                ..
+            } => count,
+            _ => return false,
+        };
+        instruction.player_scope.is_none()
+            && !matches!(count, QuantityExpr::Fixed { .. })
+            && !count.any_ref(&mut |qty| {
+                matches!(
+                    qty,
+                    QuantityRef::EventContextAmount | QuantityRef::PreviousEffectAmount { .. }
+                )
+            })
+    }
+
+    if def
+        .condition
+        .as_ref()
+        .is_some_and(AbilityCondition::has_when_you_do_marker)
+    {
+        return;
+    }
+    let Some(index) = prior.iter().rposition(acts_on_open_number) else {
+        return;
+    };
+    let discarded = QuantityRef::FilteredTrackedSetSize {
+        filter: Box::new(TargetFilter::Typed(TypedFilter::card())),
+        caused_by: Some(ThisWayCause::Discarded),
+        destination: None,
+    };
+    let between = &prior[index + 1..];
+    if !between.iter().all(|clause| {
+        effect_amount_reads(&clause.effect, |qty| {
+            matches!(qty, QuantityRef::PreviousEffectCount) || *qty == discarded
+        })
+    }) {
+        return;
+    }
+    let mut antecedent = match (&*prior[index].effect, between) {
+        (Effect::Discard { filter: None, .. }, [_, ..]) => discarded.clone(),
+        _ => QuantityRef::PreviousEffectCount,
+    };
+    let mut clause = Some(def);
+    while let Some(def) = clause {
+        def.effect.for_each_quantity_expr_mut(&mut |quantity| {
+            quantity.rebind_event_context_amount(&antecedent);
+        });
+        if matches!(&*prior[index].effect, Effect::Discard { filter: None, .. }) {
+            antecedent = discarded.clone();
+        }
+        clause = def.sub_ability.as_deref_mut();
     }
 }
 
@@ -5341,7 +5436,11 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         // CR 608.2c: this clause's definitions begin here. A nested delayed
         // payload relocation records exactly this range for the post-loop pass.
         let nest_base = defs.len();
-        defs.extend(current_defs);
+        for mut current in current_defs {
+            // CR 608.2c: "discard up to two cards. If you do, draw that many cards" (Fable).
+            bind_count_of_own_discard_or_sacrifice(&mut current, &defs);
+            defs.push(current);
+        }
         env.observe(&defs, Some(clause_ir.id), NodeRole::Primary);
 
         // Apply intrinsic continuation after extending defs with current clause's

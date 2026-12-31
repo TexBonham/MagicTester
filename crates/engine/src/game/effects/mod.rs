@@ -18058,6 +18058,9 @@ fn collect_clause_minimum_refs<'a>(expr: &'a QuantityExpr, out: &mut Vec<&'a Qua
                     // here, it wants `EventContextAmount`, not a guard on this
                     // arm.
                     | QuantityRef::PreviousEffectAmount { .. }
+                    // The same look-back at the count of a completed instruction: "Sacrifice any
+                    // number of creatures. Each opponent sacrifices that many" (War of the Spark).
+                    | QuantityRef::PreviousEffectCount
             ) {
                 out.push(qty);
             }
