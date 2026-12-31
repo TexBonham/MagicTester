@@ -274,7 +274,7 @@ pub(crate) fn refuse_legacy_graveyard_cost_choice(
     Ok(())
 }
 
-fn find_eligible_tap_creatures_targets(
+pub(super) fn find_eligible_tap_creatures_targets(
     state: &GameState,
     player: PlayerId,
     ability: &ResolvedAbility,

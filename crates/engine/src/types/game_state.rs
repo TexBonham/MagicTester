@@ -21337,6 +21337,13 @@ pub enum CostResume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_cost: Option<Box<AbilityCost>>,
     },
+    /// CR 118.12a: Resume an unless payment ("sacrifice it unless you tap an untapped permanent you
+    /// control", Command Bridge) after the payer has selected what to tap.
+    UnlessPayment {
+        pending_effect: Box<PendingUnlessEffect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_event: Option<GameEvent>,
+    },
 }
 
 /// CR 601.2h + CR 702.48c: Identifies which spell-cost component a
@@ -36354,6 +36361,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_ref() {
@@ -36559,6 +36567,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
@@ -36867,6 +36876,7 @@ impl WaitingFor {
                 | CostResume::SpellCost { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_ref() {
@@ -45503,6 +45513,13 @@ fn visit_cost_resume_chains<'a>(
         CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
         | CostResume::TurnFaceUp { .. } => Ok(()),
+        CostResume::UnlessPayment {
+            pending_effect,
+            trigger_event,
+        } => f(
+            pending_effect,
+            SuspendedChainEvent::Bound(trigger_event.as_ref()),
+        ),
     }
 }
 

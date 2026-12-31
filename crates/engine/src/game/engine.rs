@@ -11039,6 +11039,10 @@ pub(crate) fn resolution_instructions_are_done(state: &GameState) -> bool {
             | WaitingFor::WardSacrificeChoice { pending_effect, .. }
             | WaitingFor::UnlessBounceChoice { pending_effect, .. }
             | WaitingFor::UnlessBlightChoice { pending_effect, .. }
+            | WaitingFor::PayCost {
+                resume: CostResume::UnlessPayment { pending_effect, .. },
+                ..
+            }
             if pending_effect.source_id == entry.source_id
                 && (pending_effect.optional
                     || matches!(pending_effect.effect, Effect::Counter { .. } | Effect::CounterAll { .. }))
@@ -17496,6 +17500,7 @@ fn dispatch_remaining_action(
             }
             CostResume::Resolution
             | CostResume::TeamTapPayment { .. }
+            | CostResume::UnlessPayment { .. }
             | CostResume::TurnFaceUp { .. } => {
                 return Err(EngineError::InvalidAction(
                     "Counter-cost distribution is not valid for this cost".to_string(),
@@ -17812,6 +17817,38 @@ fn dispatch_remaining_action(
                     ));
                 }
             },
+            // CR 118.12a + CR 701.26a: what the payer selected is tapped, and the unless payment is made.
+            CostResume::UnlessPayment {
+                pending_effect,
+                trigger_event,
+            } => {
+                let PayCostKind::TapCreatures { mode, direction } = kind else {
+                    return Err(EngineError::InvalidAction(
+                        "Cost kind cannot resume an unless payment".into(),
+                    ));
+                };
+                casting_costs::pay_tap_creatures_selection(
+                    state,
+                    *player,
+                    *min_count,
+                    *count,
+                    *mode,
+                    *direction,
+                    choices,
+                    &chosen,
+                    &mut events,
+                )?;
+                // The prompt is answered: the game goes on from priority, as after the
+                // other unless payments.
+                engine_payment_choices::set_active_priority(state);
+                engine_payment_choices::finish_successful_unless_payment(
+                    state,
+                    pending_effect.clone(),
+                    trigger_event,
+                    &mut events,
+                    None,
+                )?
+            }
             CostResume::Resolution => match kind {
                 PayCostKind::Sacrifice => {
                     casting_costs::handle_resolution_optional_sacrifice_for_cost(

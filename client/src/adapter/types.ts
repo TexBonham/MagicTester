@@ -1242,7 +1242,9 @@ export type CostResume =
       remaining: PlayerId[];
       filter: unknown;
       ability: unknown;
-    };
+    }
+  // CR 118.12a: "sacrifice it unless you tap an untapped permanent you control".
+  | { type: "UnlessPayment"; pending_effect: PendingUnlessEffect; trigger_event?: unknown };
 
 export type ManaColor = "White" | "Blue" | "Black" | "Red" | "Green";
 
@@ -3550,6 +3552,7 @@ export interface PublicZoneChoice {
 export interface PendingUnlessEffect {
   /** CR 702.21a / CR 118.12a: what asks for the payment. Absent on older servers. */
   payment_kind?: "ward" | "unless";
+  source_id?: ObjectId;
 }
 
 export type WaitingFor =

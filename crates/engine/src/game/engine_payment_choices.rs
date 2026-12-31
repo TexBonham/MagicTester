@@ -3,12 +3,12 @@ use crate::game::object_reads::Reader;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
     AbilityCondition, AbilityCost, BlightCount, Effect, EffectKind, ResolvedAbility,
-    SacrificeRequirement, SubAbilityLink, TargetFilter, TargetRef,
+    SacrificeRequirement, SubAbilityLink, TapCreaturesRequirement, TargetFilter, TargetRef,
 };
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::game_state::{
-    ActionResult, AutoMayChoice, CastPaymentMode, GameState, ManaAbilityResume,
-    MayTriggerAutoChoiceScope, MayTriggerAutoChoiceSelector, PendingContinuation,
+    ActionResult, AutoMayChoice, CastPaymentMode, CostResume, GameState, ManaAbilityResume,
+    MayTriggerAutoChoiceScope, MayTriggerAutoChoiceSelector, PayCostKind, PendingContinuation,
     PendingCostMoveResume, PendingPlayerScopeUnlessPayment, ResolutionOptionalPaymentOption,
     UnlessBlightPlacement, UnpaidCostRemainder, UnpaidCostSuffix, WaitingFor,
     WardSacrificePaymentResume,
@@ -2025,6 +2025,41 @@ pub(super) fn handle_unless_payment(
                     | UnlessSelectionPrep::RandomDiscard { .. } => {
                         unreachable!("sacrifice preparation never yields a discard outcome")
                     }
+                }
+            }
+            // CR 118.12a + CR 701.26a: "sacrifice it unless you tap an untapped permanent
+            // you control" (Command Bridge): the payer selects what to tap.
+            AbilityCost::TapCreatures {
+                requirement: TapCreaturesRequirement::Count { count },
+                filter,
+                direction,
+            } => {
+                let choices = costs::find_eligible_tap_creatures_targets(
+                    state,
+                    player,
+                    pending_effect.as_ref(),
+                    &filter,
+                    direction,
+                );
+                let mode = TapCreaturesRequirement::Count { count }.selection_mode();
+                let count = count as usize;
+                match mode {
+                    Some(mode) if (1..=choices.len()).contains(&count) => {
+                        state.set_waiting_for(WaitingFor::PayCost {
+                            player,
+                            kind: PayCostKind::TapCreatures { mode, direction },
+                            choices,
+                            count,
+                            min_count: count,
+                            resume: CostResume::UnlessPayment {
+                                pending_effect,
+                                trigger_event,
+                            },
+                        });
+                        return Ok(action_result(events, state.waiting_for.clone()));
+                    }
+                    // CR 118.3: too few untapped permanents can't pay.
+                    _ => payment_failed = true,
                 }
             }
             // CR 702.24a + CR 701.13: Thought Lash-style cumulative upkeep

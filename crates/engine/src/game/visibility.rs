@@ -7075,6 +7075,9 @@ fn redact_waiting_for_payment(
             CostResume::TeamTapPayment { ability, .. } => {
                 redact_ability_payment(ability, hidden_ids);
             }
+            CostResume::UnlessPayment { pending_effect, .. } => {
+                redact_ability_payment(pending_effect, hidden_ids);
+            }
         },
         WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
             CollectEvidenceResume::Effect { pending_ability } => {

@@ -6442,6 +6442,13 @@ impl AdvanceOperands for CostResume {
                 cost_source: _,
                 remaining_cost: _,
             } => source.operands(f),
+            Self::UnlessPayment {
+                pending_effect,
+                trigger_event,
+            } => {
+                pending_effect.operands(f);
+                trigger_event.operands(f);
+            }
             Self::Resolution => {}
         }
     }

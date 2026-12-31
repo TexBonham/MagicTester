@@ -6191,6 +6191,7 @@ fn pay_cost_select_card_candidates(
         CostResume::ManaAbility { .. }
         | CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
+        | CostResume::UnlessPayment { .. }
         | CostResume::TurnFaceUp { .. } => None,
     };
     match check {

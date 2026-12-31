@@ -568,6 +568,7 @@ mod unless_pay_routes_through_authority;
 mod unless_payer_is_ability_controller;
 mod unless_payment_before_may;
 mod unless_payment_kind;
+mod unless_you_tap_a_permanent;
 mod unlicensed_hearse_linked_exile;
 mod unmaterialized_lki_serialization;
 mod unravel_counter_mana_value;

@@ -8247,7 +8247,10 @@ pub(super) fn waits_for_instruction_choice(waiting_for: &WaitingFor) -> bool {
             ..
         }
         | WaitingFor::PayCost {
-            resume: CostResume::Resolution | CostResume::TeamTapPayment { .. },
+            resume:
+                CostResume::Resolution
+                | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. },
             ..
         }
         | WaitingFor::PairChoice { .. }
