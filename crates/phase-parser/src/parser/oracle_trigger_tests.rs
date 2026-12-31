@@ -39693,22 +39693,26 @@ fn trigger_become_copy_without_this_ability_clause_emits_no_retain() {
 /// trigger fires unconditionally for every other creature, but the "may
 /// draw a card" effect is gated on the triggering creature's power being
 /// strictly greater than the max power of every other creature.
-/// Regression for the silently-dropped intervening-if condition (#333).
+/// Regression for the silently-dropped condition (#333). The "if" stands behind the
+/// effect, so it is no intervening-if (CR 603.4): it stays on the effect and is
+/// checked as the ability resolves.
 #[test]
-fn trigger_intervening_if_selvala_power_greater_than_each_other() {
+fn trigger_effect_condition_selvala_power_greater_than_each_other() {
     let def = parse_trigger_line(
             "Whenever another creature enters, its controller may draw a card if its power is greater than each other creature's power.",
             "Selvala, Heart of the Wilds",
         );
-    let Some(TriggerCondition::QuantityComparison {
+    assert_eq!(def.condition, None, "no condition on the trigger itself");
+    let execute = def.execute.expect("Selvala trigger must have an execute");
+    let Some(AbilityCondition::QuantityCheck {
         lhs,
         comparator,
         rhs,
-    }) = &def.condition
+    }) = &execute.condition
     else {
         panic!(
-            "expected QuantityComparison intervening-if, got {:?}",
-            def.condition
+            "expected a QuantityCheck on the effect, got {:?}",
+            execute.condition
         );
     };
     // LHS: the triggering creature's power.
@@ -39745,16 +39749,6 @@ fn trigger_intervening_if_selvala_power_greater_than_each_other() {
         tf.properties.contains(&FilterProp::OtherThanTriggerObject),
         "expected OtherThanTriggerObject in aggregate filter, got {:?}",
         tf.properties
-    );
-    // CR 603.4: the source-referential condition is non-re-homeable, so it
-    // hoists to the trigger-level condition — it must NOT also re-home onto
-    // the clause-level `execute.condition`.
-    let execute = def.execute.expect("Selvala trigger must have an execute");
-    assert!(
-        execute.condition.is_none(),
-        "a hoisted non-re-homeable `if` must not also re-home onto the \
-             clause-level condition, got {:?}",
-        execute.condition,
     );
 }
 

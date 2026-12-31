@@ -4402,7 +4402,9 @@ fn parse_unique_property_lead_tail(input: &str) -> OracleResult<'_, StaticCondit
 /// "each other" phrase only makes sense relative to a single anchored
 /// subject (the triggering object). This sidesteps the static→ability
 /// condition bridge, which passes filters through unchanged.
-fn parse_subject_property_superlative_comparison(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_subject_property_superlative_comparison(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
     // Two surface forms are accepted:
     //   A. "its <prop> is <comparator phrase> each/every other <type>'s <prop>"
     //   B. "it has the [greatest|lowest] <prop> among <filter>"

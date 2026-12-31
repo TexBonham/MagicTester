@@ -20,10 +20,10 @@ use super::oracle_effect::imperative::parse_counted_group_anaphor;
 #[cfg(test)]
 use super::oracle_effect::parse_effect_chain_ir;
 use super::oracle_effect::{
-    attach_terminal_die_result_branches_before_finalization, condition_text_is_rehomeable,
-    lower_effect_chain_ir, parse_effect_chain_ir_ability_root, parse_player_relative_clause,
-    parse_where_x_is, rebind_event_context_amount_counts_in_ability,
-    subject_binds_it_to_event_object, target_filter_controller_ref,
+    attach_terminal_die_result_branches_before_finalization, lower_effect_chain_ir,
+    parse_effect_chain_ir_ability_root, parse_player_relative_clause, parse_where_x_is,
+    rebind_event_context_amount_counts_in_ability, subject_binds_it_to_event_object,
+    target_filter_controller_ref, trigger_effect_keeps_condition,
     try_parse_reanimator_aura_etb_effect_ir, try_parse_reanimator_aura_grant_etb_effect_ir,
     try_parse_trigger_source_owner_shuffle,
 };
@@ -12535,11 +12535,10 @@ impl PostEffectPolicy {
 ///   post-effect condition is left in the effect text so
 ///   `strip_suffix_conditional` can attach it as a clause-level
 ///   `AbilityCondition` (`execute.condition`, single-checked at resolution per
-///   CR 608.2h) — e.g. Odric, Lunarch Marshal's per-keyword "if". A
-///   non-re-homeable, source-referential condition (e.g. Selvala, Heart of the
-///   Wilds' "if its power is greater than each other creature's power") has no
-///   `AbilityCondition` form, so it is hoisted to the trigger-level condition
-///   instead. Re-homeability is decided by `condition_text_is_rehomeable`.
+///   CR 608.2h) — e.g. Odric, Lunarch Marshal's per-keyword "if", or Selvala,
+///   Heart of the Wilds' "if its power is greater than each other creature's
+///   power". A condition without an `AbilityCondition` form is hoisted to the
+///   trigger-level condition instead. `trigger_effect_keeps_condition` decides.
 /// - `PostEffectPolicy::DeferIfLaterInstruction` keeps a later instruction's
 ///   `unless` on that instruction (CR 608.2c). An opponent poison threshold
 ///   stays on the effect even in the first instruction (CR 603.5).
@@ -12677,7 +12676,7 @@ fn try_extract_intervening(
         match policy {
             PostEffectPolicy::DeferIfRehomeable => {
                 let condition_text = lower[pos + keyword.len()..].trim_end_matches('.').trim();
-                if condition_text_is_rehomeable(condition_text) {
+                if trigger_effect_keeps_condition(condition_text) {
                     // leave it for strip_suffix_conditional to re-home
                     return InterveningExtraction::Absent;
                 }
