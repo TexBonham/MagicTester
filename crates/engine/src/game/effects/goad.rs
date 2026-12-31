@@ -71,11 +71,15 @@ pub(crate) fn goad_targets(state: &GameState, ability: &ResolvedAbility) -> Vec<
             .collect();
     }
 
-    ability
-        .targets
-        .iter()
+    // CR 608.2c: "untap Slicer, goad it" goads the card itself, which nobody targeted; the
+    // shared authority reads that as well as an event's creature and chosen targets.
+    let Effect::Goad { target } = &ability.effect else {
+        return Vec::new();
+    };
+    crate::game::targeting::resolved_targets(ability, target, state)
+        .into_iter()
         .filter_map(|target| match target {
-            TargetRef::Object(obj_id) => Some(*obj_id),
+            TargetRef::Object(obj_id) => Some(obj_id),
             TargetRef::Player(_) => None,
         })
         .collect()
