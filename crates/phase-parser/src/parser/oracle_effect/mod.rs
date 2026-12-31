@@ -294,6 +294,9 @@ struct DelayedPayloadAntecedent {
     /// the payload's sequential chain, if it ends in one; an entry-controller
     /// guard nests only behind such a return.
     battlefield_return_tail: Option<TargetFilter>,
+    /// CR 603.7a + CR 608.2c: the one object the payload returns to the
+    /// battlefield, if it returns one; "it gains haste" names that object.
+    returned_object: Option<TargetFilter>,
     /// What the payload introduced; `None` means it introduced nothing relevant.
     mint: Option<PayloadMint>,
     /// CR 603.7a: the payload's own reflexive-result gate, if it has one.
@@ -376,6 +379,86 @@ fn battlefield_return_tail(
         next = node.sub_ability.as_deref();
     }
     battlefield_return_subject(tail).cloned()
+}
+
+/// The single object an instruction returns to the battlefield, by anaphor.
+fn returned_object(effect: &Effect) -> Option<&TargetFilter> {
+    match effect {
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target:
+                target @ (TargetFilter::ParentTarget
+                | TargetFilter::SelfRef
+                | TargetFilter::TriggeringSource),
+            ..
+        } => Some(target),
+        _ => None,
+    }
+}
+
+/// CR 608.2c: a clause that changes "it" / "that creature" for as long as it says,
+/// an anaphor of the one object the instruction before it is about.
+fn clause_changes_that_object(clause: &ClauseIr) -> bool {
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = &clause.parsed.effect
+    else {
+        return false;
+    };
+    let anaphor = |filter: &TargetFilter| {
+        matches!(
+            filter,
+            TargetFilter::ParentTarget | TargetFilter::SelfRef | TargetFilter::TriggeringSource
+        )
+    };
+    !static_abilities.is_empty()
+        && static_abilities
+            .iter()
+            .all(|def| def.affected.as_ref().is_some_and(anaphor))
+        && target.as_ref().is_none_or(anaphor)
+        && clause.condition.is_none()
+        && clause.source.fragment().is_some_and(|source| {
+            let lower = source.trim_start().to_lowercase();
+            let subject = alt((
+                value((), tag::<_, _, OracleError<'_>>("it ")),
+                value((), tag("it's ")),
+                value(
+                    (),
+                    (
+                        alt((tag("that "), tag("the "))),
+                        alt((tag("creature"), tag("permanent"), tag("card"))),
+                        alt((tag(" "), tag("'s "))),
+                    ),
+                ),
+            ))
+            .parse(lower.as_str());
+            // "It can't be blocked this combat" is about now, before the return.
+            let now = nom_primitives::scan_at_word_boundaries(&lower, |i| {
+                preceded(
+                    tag::<_, _, OracleError<'_>>("this "),
+                    alt((tag("combat"), tag("turn"))),
+                )
+                .parse(i)
+            });
+            subject.is_ok() && now.is_none()
+        })
+}
+
+/// CR 608.2c: behind a delayed return, "it" is the object that return moved.
+fn bind_that_object_to_the_return(effect: &mut Effect) {
+    if let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = effect
+    {
+        for def in static_abilities {
+            def.affected = Some(TargetFilter::ParentTarget);
+        }
+        *target = Some(TargetFilter::ParentTarget);
+    }
 }
 
 fn is_arrival_controller_guard(condition: Option<&AbilityCondition>) -> bool {
@@ -586,6 +669,11 @@ fn classify_continuation_clause(
     if antecedent.combat_step.is_some() && clause_names_that_combat(clause) {
         return ContinuationVerdict::Nest;
     }
+    // CR 603.7a + CR 608.2c: "return it … at the beginning of your next upkeep. It gains haste."
+    // changes the object as it is once it has returned, so it happens with the return.
+    if antecedent.returned_object.is_some() && clause_changes_that_object(clause) {
+        return ContinuationVerdict::Nest;
+    }
     let result = clause_reflexive_result(clause);
     if result.as_ref().is_some_and(|result| {
         antecedent
@@ -679,6 +767,9 @@ fn resolve_delayed_payload_placements(clauses: &mut [ClauseIr], kind: AbilityKin
                         &payload.effect,
                         payload.sub_ability.as_deref(),
                     ),
+                    returned_object: returned_object(&payload.effect)
+                        .filter(|_| payload.sub_ability.is_none())
+                        .cloned(),
                     result: clause_reflexive_result(clause),
                     combat_step: clause_delayed_combat_step(clause),
                 });
@@ -695,6 +786,11 @@ fn resolve_delayed_payload_placements(clauses: &mut [ClauseIr], kind: AbilityKin
                 if last_contiguous_clause.is_some_and(|last| last + 1 == clause_index) {
                     clause.placement = ClausePlacement::NestedInDelayedPayload;
                     if let Some(antecedent) = open.last_mut() {
+                        if antecedent.returned_object.is_some()
+                            && clause_changes_that_object(clause)
+                        {
+                            bind_that_object_to_the_return(&mut clause.parsed.effect);
+                        }
                         antecedent.battlefield_return_tail = battlefield_return_tail(
                             &clause.parsed.effect,
                             clause.parsed.sub_ability.as_deref(),
