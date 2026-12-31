@@ -509,9 +509,8 @@ fn gift_of_immortality_reattaches_to_unprotected_host() {
 /// it is leaving ("Enchant creature", which a player can't satisfy).
 ///
 /// RESOLVER-level row: the card's own parsed return ability is resolved through
-/// the production resolver, zone pipeline and delivery. Trigger collection is
-/// bypassed only because the dies trigger is never collected at this commit
-/// (a pre-existing defect, not claimed here), so this row is not end to end.
+/// the production resolver, zone pipeline and delivery. The way from the death of
+/// the creature is in `aura_returns_after_its_creature_died`.
 #[test]
 fn radiant_grace_return_ability_resolves_attached_to_opponent() {
     let db = shared_card_db().expect("the Radiant Grace row needs the integration card fixture");

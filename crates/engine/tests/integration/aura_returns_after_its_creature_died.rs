@@ -1,6 +1,6 @@
 //! CR 400.7f + CR 704.5m: "When enchanted creature dies, return this card to ..." finds the Aura
 //! in the graveyard it went to because its creature died (Journey to Eternity, Angelic Destiny,
-//! Nurgle's Rot, Endless Evil). An Aura that has moved on is a new object and
+//! Nurgle's Rot, Endless Evil, Radiant Grace). An Aura that has moved on is a new object and
 //! stays where it is.
 
 use engine::database::CardDatabase;
@@ -154,5 +154,24 @@ fn journey_to_eternity_brings_back_the_creature_and_becomes_atzal() {
     assert_eq!(
         runner.state().objects[&journey].name,
         "Atzal, Cave of Eternity"
+    );
+}
+
+/// "... transformed under your control attached to target opponent."
+#[test]
+fn radiant_grace_comes_back_on_the_opponent() {
+    let mut scenario = board();
+    let cadet = scenario.add_real_card(P0, "Eager Cadet", Zone::Battlefield, db());
+    let grace = scenario.add_real_card(P0, "Radiant Grace", Zone::Battlefield, db());
+    let murder = instant(&mut scenario, "Murder", MURDER);
+    let mut runner = scenario.build();
+    attach_to(runner.state_mut(), grace, cadet);
+    kill(&mut runner, murder, cadet);
+    let object = &runner.state().objects[&grace];
+    assert_eq!(object.zone, Zone::Battlefield);
+    assert_eq!(object.name, "Radiant Restraints");
+    assert_eq!(
+        object.attached_to.and_then(|host| host.as_player()),
+        Some(P1)
     );
 }
