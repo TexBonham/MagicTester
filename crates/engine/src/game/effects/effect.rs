@@ -2118,6 +2118,25 @@ pub(crate) fn snapshot_transient_modifications(
             },
             ContinuousModification::AddKeyword {
                 keyword:
+                    crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::ChosenCardType,
+                    ),
+            } => match crate::game::effects::choose::resolution_chosen_card_type(
+                state,
+                ability.source_id,
+            )
+            .and_then(crate::types::card_type::CoreType::protection_quality_str)
+            {
+                Some(quality) => ContinuousModification::AddKeyword {
+                    keyword: crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::CardType(quality.to_string()),
+                    ),
+                },
+                // CR 609.3: as in the color arm above.
+                None => modification.clone(),
+            },
+            ContinuousModification::AddKeyword {
+                keyword:
                     crate::types::keywords::Keyword::HexproofFrom(
                         crate::types::keywords::HexproofFilter::ChosenColor,
                     ),

@@ -3982,10 +3982,13 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         "the chosen color"
         | "chosen color"
         | "the color of your choice"
-        | "color of your choice" => ProtectionTarget::ChosenColor,
+        | "color of your choice"
+        | "the color of its controller's choice" => ProtectionTarget::ChosenColor,
         // CR 702.16 + CR 205.2: "the chosen card type" resolves at
         // runtime from the source permanent's chosen `CardType` attribute.
-        "the chosen card type" | "chosen card type" => ProtectionTarget::ChosenCardType,
+        "the chosen card type" | "chosen card type" | "the card type of your choice" => {
+            ProtectionTarget::ChosenCardType
+        }
         // CR 702.16a + CR 201.2: "the chosen card name" resolves at runtime
         // from the source permanent's chosen `CardName` attribute.
         "the chosen card name" | "chosen card name" | "the chosen name" | "chosen name" => {

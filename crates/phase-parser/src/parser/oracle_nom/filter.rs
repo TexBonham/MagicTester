@@ -775,10 +775,26 @@ fn parse_independent_chosen_color_grant(input: &str) -> OracleResult<'_, ()> {
                 tag("the color of your choice"),
                 tag("a color of your choice"),
                 tag("color of your choice"),
+                tag("the color of its controller's choice"),
             )),
         ),
     )
     .parse(input)
+}
+
+/// CR 608.2d: whether the controller of the target, not that of the ability,
+/// chooses the quality that a grant prints ("protection from the color of its
+/// controller's choice", Wishmonger).
+pub(crate) fn grant_is_chosen_by_the_targets_controller(clause_text: &str) -> bool {
+    let lower = clause_text.to_ascii_lowercase();
+    super::primitives::scan_at_word_boundaries(&lower, |input| {
+        preceded(
+            parse_chosen_color_grant_prefix,
+            tag("the color of its controller's choice"),
+        )
+        .parse(input)
+    })
+    .is_some()
 }
 
 /// SINGLE AUTHORITY for a clause's chosen-colour grant provenance. `None` = the

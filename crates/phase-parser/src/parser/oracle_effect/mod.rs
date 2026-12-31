@@ -52569,28 +52569,48 @@ fn choose_on_activation_as_any_one_color(effect: &mut Effect) {
 /// head onto the carrying clause's OWN node, which removes the decorated-head
 /// case rather than patching around it.
 fn wrap_in_color_choice(def: &mut AbilityDefinition) {
-    let displaced_effect = std::mem::replace(
-        &mut def.effect,
-        Box::new(Effect::Choose {
-            chooser: crate::types::ability::ControllerRef::You,
-            choice_type: ChoiceType::color(),
-            // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
-            // carries exact source authority into `WaitingFor::NamedChoice`;
-            // answering it then routes through `bind_named_choice`, which writes
-            // `ChosenAttribute::Color` onto the granting source and re-runs
-            // layers. A grant latches this resolution's answer
-            // (`choose::resolution_chosen_color`) and does not depend on
-            // persistence. An object filter's `FilterProp::IsChosenColor` does:
-            // it is a fail-closed read of the source's `ChosenAttribute::Color`,
-            // so without `persist: true` it matches nothing.
-            persist: true,
-            selection: crate::types::ability::TargetSelectionMode::Chosen,
-        }),
-    );
+    wrap_in_quality_choice(def, ChoiceType::color(), &ControllerRef::You);
+}
+
+/// [`wrap_in_color_choice`] for any quality and chooser. Where the controller of the
+/// target chooses, the target comes first, so that the choice can read it (CR 608.2c).
+fn wrap_in_quality_choice(
+    def: &mut AbilityDefinition,
+    choice_type: ChoiceType,
+    chooser: &ControllerRef,
+) {
+    let choose = Effect::Choose {
+        chooser: chooser.clone(),
+        choice_type,
+        // CR 607.2d + CR 613.1: `persist: true` so the choice resolver
+        // carries exact source authority into `WaitingFor::NamedChoice`;
+        // answering it then routes through `bind_named_choice`, which writes
+        // `ChosenAttribute::Color` onto the granting source and re-runs
+        // layers. A grant latches this resolution's answer
+        // (`choose::resolution_chosen_color`) and does not depend on
+        // persistence. An object filter's `FilterProp::IsChosenColor` does:
+        // it is a fail-closed read of the source's `ChosenAttribute::Color`,
+        // so without `persist: true` it matches nothing.
+        persist: true,
+        selection: crate::types::ability::TargetSelectionMode::Chosen,
+    };
+    let mut displaced_effect = std::mem::replace(&mut def.effect, Box::new(choose));
+    let target = match (&mut *displaced_effect, chooser) {
+        (Effect::GenericEffect { target, .. }, ControllerRef::ParentTargetController) => {
+            target.take()
+        }
+        _ => None,
+    };
     let prior_sub = def.sub_ability.take();
     let mut displaced_ability = AbilityDefinition::new(AbilityKind::Spell, *displaced_effect);
     displaced_ability.sub_ability = prior_sub;
     def.sub_ability = Some(Box::new(displaced_ability));
+    if let Some(target) = target {
+        let choose = std::mem::replace(&mut def.effect, Box::new(Effect::TargetOnly { target }));
+        let mut chosen = AbilityDefinition::new(AbilityKind::Spell, *choose);
+        chosen.sub_ability = def.sub_ability.take();
+        def.sub_ability = Some(Box::new(chosen));
+    }
 }
 
 /// CR 608.2c: how the clause that PRINTED "of the color of your choice" sits
@@ -52859,9 +52879,10 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 
 /// CR 105.4 + CR 702.16 + CR 702.11d: supply the colour choice a
 /// `Protection`/`HexproofFrom(ChosenColor)` grant needs, so the grant has an
-/// answer to latch when it is applied (`choose::resolution_chosen_color`).
+/// answer to latch when it is applied (`choose::resolution_chosen_color`). The same
+/// goes for a chosen card type. `chooser` is who the clause says chooses.
 ///
-/// CR 607.2d: linkage is OBJECT-scoped, not chain-scoped. `parent_is_color_choice`
+/// CR 607.2d: linkage is OBJECT-scoped, not chain-scoped. `parent_is_choice`
 /// answers "a colour choice already stands in THIS chain"; `injected` answers the
 /// half this function cannot see — "a colour choice already stands on this
 /// OBJECT, made by a LINKED ability" (Floating Shield's as-enters choice, read
@@ -52885,8 +52906,9 @@ fn refuse_printed_color_choice(def: &mut AbilityDefinition, name: &str, fragment
 /// independent grant on one object → 0 of 35,961 faces, reach-guard 110).
 fn inject_chosen_color_choice_grant(
     def: &mut AbilityDefinition,
-    parent_is_color_choice: bool,
+    parent_is_choice: bool,
     injected: InjectedColorChoice,
+    chooser: &ControllerRef,
 ) {
     // CR 607.2d: a linked ability elsewhere on this object already made the
     // choice this chain reads back. Withholding the injection is the whole fix —
@@ -52894,13 +52916,13 @@ fn inject_chosen_color_choice_grant(
     if matches!(injected, InjectedColorChoice::SuppressedByLinkedAbility) {
         return;
     }
-    if !parent_is_color_choice && effect_grants_chosen_color_keyword(&def.effect) {
-        wrap_in_color_choice(def);
+    if let Some(choice_type) = chosen_quality_of_grant(&def.effect).filter(|_| !parent_is_choice) {
+        wrap_in_quality_choice(def, choice_type, chooser);
         // The grant is now a leaf beneath the choice; recurse into it with the
         // parent flag set so it is not re-wrapped, while any prior downstream
         // chain it carries is still visited.
         if let Some(sub) = def.sub_ability.as_mut() {
-            inject_chosen_color_choice_grant(sub, true, injected);
+            inject_chosen_color_choice_grant(sub, true, injected, chooser);
         }
         return;
     }
@@ -52914,19 +52936,19 @@ fn inject_chosen_color_choice_grant(
     // not instead of — the sub_ability recursion below.
     if let Effect::ChooseOneOf { branches, .. } = &mut *def.effect {
         for branch in branches.iter_mut() {
-            inject_chosen_color_choice_grant(branch, false, injected);
+            inject_chosen_color_choice_grant(branch, false, injected, chooser);
         }
     }
 
-    let child_under_color_choice = matches!(
+    let child_under_choice = matches!(
         &*def.effect,
         Effect::Choose {
-            choice_type: ChoiceType::Color { .. },
+            choice_type: ChoiceType::Color { .. } | ChoiceType::CardType { .. },
             ..
         }
     );
     if let Some(sub) = def.sub_ability.as_mut() {
-        inject_chosen_color_choice_grant(sub, child_under_color_choice, injected);
+        inject_chosen_color_choice_grant(sub, child_under_choice, injected, chooser);
     }
 }
 
@@ -52958,26 +52980,36 @@ pub(crate) fn ability_chain_grants_chosen_color_keyword(def: &AbilityDefinition)
 /// the chosen color via a continuous `AddKeyword` modification (CR 702.16 /
 /// CR 702.11d).
 fn effect_grants_chosen_color_keyword(effect: &Effect) -> bool {
+    matches!(
+        chosen_quality_of_grant(effect),
+        Some(ChoiceType::Color { .. })
+    )
+}
+
+/// The choice that a grant of protection or hexproof from a chosen quality reads:
+/// a color, or a card type (CR 702.16, Pippin, Guard of the Citadel).
+fn chosen_quality_of_grant(effect: &Effect) -> Option<ChoiceType> {
     use crate::types::keywords::{HexproofFilter, Keyword, ProtectionTarget};
     let Effect::GenericEffect {
         static_abilities, ..
     } = effect
     else {
-        return false;
+        return None;
     };
-    static_abilities.iter().any(|s| {
-        s.modifications.iter().any(|m| {
-            matches!(
-                m,
-                ContinuousModification::AddKeyword { keyword }
-                    if matches!(
-                        keyword,
-                        Keyword::Protection(ProtectionTarget::ChosenColor)
-                            | Keyword::HexproofFrom(HexproofFilter::ChosenColor)
-                    )
-            )
+    static_abilities
+        .iter()
+        .flat_map(|s| &s.modifications)
+        .find_map(|modification| match modification {
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::ChosenColor)
+                    | Keyword::HexproofFrom(HexproofFilter::ChosenColor),
+            } => Some(ChoiceType::color()),
+            ContinuousModification::AddKeyword {
+                keyword: Keyword::Protection(ProtectionTarget::ChosenCardType),
+            } => Some(ChoiceType::card_type()),
+            _ => None,
         })
-    })
 }
 
 fn parse_that_type_mana_count(text: &str) -> Option<QuantityExpr> {

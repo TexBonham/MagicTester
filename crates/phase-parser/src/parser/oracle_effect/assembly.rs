@@ -5886,7 +5886,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // make a second one. That fact is cross-item, so it cannot be seen from
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
-    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    let chooser = if ir.clauses.iter().any(|clause| {
+        clause.source.fragment().is_some_and(
+            crate::parser::oracle_nom::filter::grant_is_chosen_by_the_targets_controller,
+        )
+    }) {
+        ControllerRef::ParentTargetController
+    } else {
+        ControllerRef::You
+    };
+    inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice, &chooser);
     rewrite_that_type_mana_instead(&mut result);
 
     fold_token_it_has_grants_into_token_statics(&mut result);
