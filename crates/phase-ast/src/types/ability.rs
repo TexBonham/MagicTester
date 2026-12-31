@@ -27550,15 +27550,14 @@ pub enum Effect {
     /// choose one of them, and apply a sub-effect to the chosen pile. The
     /// canonical "two piles" primitive — covers Make an Example (each opponent
     /// partitions their own creatures, you choose, they sacrifice the chosen
-    /// pile) and is built so Liliana of the Veil −6 ("target player") and the
-    /// Fact or Fiction family can extend it via leaf parameterization.
+    /// pile), Liliana of the Veil −6 (you partition a targeted player's permanents, that
+    /// player chooses) and the Fact or Fiction family.
     ///
     /// Resolution is fully interactive: the partitioner submits one pile (pile
     /// A); pile B is derived as `eligible \ pile_a` (CR 700.3a — exhaustive
     /// disjoint partition, CR 700.3d — piles may be empty). The chooser then
-    /// picks A or B per subject. Finally `chosen_pile_effect` resolves once
-    /// for each object in each chosen pile, scoped to that subject as
-    /// controller.
+    /// picks A or B per subject. Once every pile is chosen, `chosen_pile_effect`
+    /// resolves for all objects of the chosen piles together.
     ///
     /// Per CR 700.3b a pile is not a `GameObject`; the runtime carries piles
     /// as transient `im::Vector<ObjectId>` on the relevant `WaitingFor`
@@ -27566,14 +27565,16 @@ pub enum Effect {
     /// during the partition/choice steps — only the final sub-effect acts on
     /// them.
     SeparateIntoPiles {
-        /// CR 101.4 + CR 800.4g: Which players partition their own objects.
-        /// `EachOpponent` is the Make-an-Example shape; Liliana −6 will
-        /// extend this with a `TargetPlayers`-style variant on `VoterScope`.
+        /// CR 101.4 + CR 800.4g: Whose objects are separated, by themselves unless
+        /// `separator` names another player. `EachOpponent` is the Make-an-Example shape.
+        /// "All permanents target player controls" is `AllPlayers` with the targeted player as
+        /// the controller in `object_filter`.
         partition_subject: VoterScope,
-        /// CR 608.2d / CR 115.1: Explicit separator role for private library piles.
+        /// CR 608.2d / CR 115.1: Who separates the objects. `None`: each subject separates
+        /// their own permanents, or an opponent the revealed or exiled cards.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         separator: Option<PileSeparator>,
-        /// CR 608.2d: Explicit chooser role for private library piles.
+        /// CR 608.2d: Who chooses a pile, when it isn't `chooser`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pile_chooser: Option<PileChooser>,
         /// CR 700.3: Face assignment for the two piles.
@@ -27587,15 +27588,15 @@ pub enum Effect {
         /// CR 700.3 + CR 608.2c: Which player chooses one pile per subject.
         /// `Controller` covers "you choose" — the spell controller.
         chooser: PlayerScope,
-        /// CR 608.2c: Sub-effect applied to each chosen pile, once per object,
-        /// with the subject rebound as controller. Sacrifice for Make an
-        /// Example; the building block accepts any per-object effect.
+        /// CR 608.2c: Sub-effect applied to the objects of the chosen piles together.
+        /// Sacrifice for Make an Example, each permanent by its controller; the building
+        /// block accepts any effect on a `ParentTarget`.
         chosen_pile_effect: Box<AbilityDefinition>,
         /// CR 700.3: Where the objects come from. `Battlefield` is the Make an
         /// Example shape; `RevealedFromLibraryTop` is the Fact or Fiction shape.
         #[serde(default = "default_pile_source_battlefield")]
         pile_source: PileSource,
-        /// CR 608.2c: Optional sub-effect applied to each unchosen pile object.
+        /// CR 608.2c: Optional sub-effect applied to the objects of the unchosen piles.
         /// `None` for Make an Example (unchosen pile stays); `Some(ChangeZone)`
         /// for Fact or Fiction (unchosen pile goes to graveyard).
         #[serde(default)]
@@ -30803,6 +30804,12 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::ChangeZoneAll { target, .. }
         // CR 701.15a + CR 115.1: "goad each creature target player controls" (Geode Rager).
         | Effect::GoadAll { target }
+        // CR 700.3 + CR 115.1: "separate all permanents target player controls into two
+        // piles" (Liliana of the Veil).
+        | Effect::SeparateIntoPiles {
+            object_filter: target,
+            ..
+        }
         // CR 701.19a + CR 115.10a: mass regeneration reads its population at
         // resolution; "each creature target player controls" still needs the
         // companion player slot.
@@ -34509,7 +34516,7 @@ pub enum PileFaceAssignment {
     FaceDownFirst,
 }
 
-/// CR 700.3: The player who separates private library cards.
+/// CR 700.3: The player who separates the objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum PileSeparator {
@@ -34521,13 +34528,16 @@ pub enum PileSeparator {
     TargetOpponent { target: TargetFilter },
 }
 
-/// CR 608.2d: The player who chooses a private library pile.
+/// CR 608.2d: The player who chooses a pile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PileChooser {
     /// CR 608.2d: The controller chooses the pile.
     Controller,
     /// CR 608.2d: The controller chooses an opponent to choose the pile.
     ElectedOpponent,
+    /// CR 608.2d: The player whose permanents were separated ("that player ... the pile of
+    /// their choice").
+    SeparatedPlayer,
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).

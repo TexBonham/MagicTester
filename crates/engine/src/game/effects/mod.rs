@@ -8267,19 +8267,13 @@ pub(super) fn waits_for_instruction_choice(waiting_for: &WaitingFor) -> bool {
         | WaitingFor::RemoveCountersChoice { .. }
         | WaitingFor::RetargetChoice { .. }
         | WaitingFor::ReturnAsAuraTarget { .. }
+        // CR 608.2c + CR 700.3: separating the piles and choosing one are one instruction; what is
+        // printed after it waits until the piles are where they go.
+        | WaitingFor::SeparatePilesChooseOpponent { .. }
+        | WaitingFor::SeparatePilesPartition { .. }
+        | WaitingFor::SeparatePilesChoice { .. }
         // CR 608.2c: token creation still needs its host, then any entry replacement choices.
         | WaitingFor::ChooseTokenHost { .. } => true,
-        // CR 608.2c + CR 608.2d: the private library pile instruction owns
-        // every prompt through disposition. Its sibling instruction must wait.
-        WaitingFor::SeparatePilesChooseOpponent { pile_source, .. }
-        | WaitingFor::SeparatePilesPartition { pile_source, .. }
-        | WaitingFor::SeparatePilesChoice { pile_source, .. } => matches!(
-            pile_source,
-            crate::types::ability::PileSource::RevealedFromLibraryTop {
-                disclosure: crate::types::ability::LibraryTopDisclosure::LookedAtBySeparator,
-                ..
-            }
-        ),
         WaitingFor::DigRestSplitChoice {
             completion: Some(crate::types::game_state::LibraryPlacementContinuation::Requests(completion)),
             ..

@@ -19,11 +19,14 @@ pub(crate) mod private_library;
 
 use crate::game::players::apnap_order_from;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, LibraryTopDisclosure, PileSource, PlayerScope,
-    ResolvedAbility, VoterScope,
+    AbilityDefinition, Effect, EffectError, EffectKind, LibraryTopDisclosure, PileChooser,
+    PileSeparator, PileSource, PlayerScope, ResolvedAbility, SubAbilityLink, TargetFilter,
+    TargetRef, VoterScope,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, PileResult, WaitingFor};
+use crate::types::game_state::{
+    DecidedPile, GameState, PileElectionPurpose, PileResult, PileSide, WaitingFor,
+};
 use crate::types::identifiers::ObjectId;
 use crate::types::player::PlayerId;
 
@@ -79,7 +82,7 @@ pub fn resolve(
         );
     }
 
-    if separator.is_some() || pile_chooser.is_some() || pile_faces.is_some() {
+    if pile_faces.is_some() {
         return Err(EffectError::InvalidParam(
             "private library pile resolution is unavailable".into(),
         ));
@@ -87,6 +90,39 @@ pub fn resolve(
 
     let controller = ability.controller;
     let chooser_id = resolve_chooser(state, ability, chooser.clone()).unwrap_or(controller);
+    if separator.is_some() || pile_chooser.is_some() {
+        return match (separator, pile_chooser, pile_source) {
+            // "Separate all permanents target player controls into two piles. That player
+            // sacrifices all permanents in the pile of their choice."
+            (
+                Some(PileSeparator::Controller),
+                Some(PileChooser::SeparatedPlayer),
+                PileSource::Battlefield,
+            ) => {
+                separate_a_players_objects(state, ability, events, object_filter);
+                Ok(())
+            }
+            // "... and separate them into two piles. An opponent chooses one of those piles."
+            (Some(PileSeparator::Controller), Some(PileChooser::ElectedOpponent), source) => {
+                let cards = match source {
+                    PileSource::RevealedFromLibraryTop { count, .. } => {
+                        reveal_library_top(state, controller, *count, events)
+                    }
+                    PileSource::ExiledThisWay => exiled_this_way(state, ability.source_id),
+                    PileSource::Battlefield => {
+                        return Err(EffectError::InvalidParam(
+                            "no pile of permanents is chosen by an elected opponent".into(),
+                        ));
+                    }
+                };
+                separate_for_an_opponent(state, ability, events, cards);
+                Ok(())
+            }
+            _ => Err(EffectError::InvalidParam(
+                "unsupported combination of pile roles".into(),
+            )),
+        };
+    }
 
     match pile_source {
         PileSource::Battlefield => resolve_battlefield(
@@ -238,46 +274,11 @@ fn resolve_revealed_from_library_top(
     unchosen_pile_effect: &Option<Box<crate::types::ability::AbilityDefinition>>,
 ) -> Result<(), EffectError> {
     let controller = ability.controller;
-
-    // CR 609.3: If an effect attempts to do something impossible, it does only as much as possible.
-    let player = state
-        .players
-        .iter()
-        .find(|p| p.id == controller)
-        .ok_or(EffectError::PlayerNotFound)?;
-    let reveal_count = (count as usize).min(state.library_of(player.id).len());
-
-    if reveal_count == 0 {
-        events.push(GameEvent::EffectResolved {
-            kind: EffectKind::SeparateIntoPiles,
-            source_id: ability.source_id,
-            subject: None,
-        });
+    let revealed_ids = reveal_library_top(state, controller, count, events);
+    if revealed_ids.is_empty() {
+        events.push(nothing_to_separate(ability));
         return Ok(());
     }
-
-    let revealed_ids: Vec<ObjectId> = state
-        .library_of(player.id)
-        .iter()
-        .take(reveal_count)
-        .copied()
-        .collect();
-
-    // CR 701.20a: Mark cards as revealed and emit CardsRevealed event.
-    for &card_id in &revealed_ids {
-        state.revealed_cards.insert(card_id);
-    }
-    state.last_revealed_ids = revealed_ids.clone();
-    let card_names: Vec<String> = revealed_ids
-        .iter()
-        .filter_map(|id| state.objects.get(id).map(|o| o.name.clone()))
-        .collect();
-    events.push(GameEvent::CardsRevealed {
-        player: controller,
-        occurrences: state.disclosed_occurrences(&revealed_ids),
-        card_ids: revealed_ids.clone(),
-        card_names,
-    });
 
     // CR 608.2d + CR 700.3: "An opponent" — the controller chooses which opponent
     // performs the partition. With a single opponent the choice is trivial. A CHOICE,
@@ -330,6 +331,166 @@ fn resolve_revealed_from_library_top(
     Ok(())
 }
 
+fn nothing_to_separate(ability: &ResolvedAbility) -> GameEvent {
+    GameEvent::EffectResolved {
+        kind: EffectKind::SeparateIntoPiles,
+        source_id: ability.source_id,
+        subject: None,
+    }
+}
+
+/// CR 701.20a + CR 609.3: reveal the top `count` cards of `player`'s library, or as many as
+/// there are.
+fn reveal_library_top(
+    state: &mut GameState,
+    player: PlayerId,
+    count: u32,
+    events: &mut Vec<GameEvent>,
+) -> Vec<ObjectId> {
+    let revealed_ids: Vec<ObjectId> = state
+        .library_of(player)
+        .iter()
+        .take(count as usize)
+        .copied()
+        .collect();
+    if revealed_ids.is_empty() {
+        return revealed_ids;
+    }
+    for &card_id in &revealed_ids {
+        state.revealed_cards.insert(card_id);
+    }
+    state.last_revealed_ids = revealed_ids.clone();
+    let card_names: Vec<String> = revealed_ids
+        .iter()
+        .filter_map(|id| state.objects.get(id).map(|o| o.name.clone()))
+        .collect();
+    events.push(GameEvent::CardsRevealed {
+        player,
+        occurrences: state.disclosed_occurrences(&revealed_ids),
+        card_ids: revealed_ids.clone(),
+        card_names,
+    });
+    revealed_ids
+}
+
+/// CR 607.2a: the cards that the preceding exile instruction of `source_id` exiled.
+fn exiled_this_way(state: &GameState, source_id: ObjectId) -> Vec<ObjectId> {
+    crate::game::players::linked_exile_cards_for_source(state, source_id)
+        .iter()
+        .map(|entry| entry.exiled_id)
+        .collect()
+}
+
+/// CR 700.3 + CR 608.2d: the controller separates the permanents of the player the
+/// instruction targets, and that player chooses the pile.
+fn separate_a_players_objects(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    object_filter: &TargetFilter,
+) {
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    let eligible: crate::im::Vector<ObjectId> = state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| crate::game::filter::matches_target_filter(state, *id, object_filter, &ctx))
+        .collect();
+    let subject = eligible
+        .front()
+        .and_then(|id| state.objects.get(id))
+        .map(|object| object.controller);
+    match subject {
+        Some(subject) => ask_controller_to_separate(state, ability, eligible, subject),
+        None => events.push(nothing_to_separate(ability)),
+    }
+}
+
+/// CR 700.3 + CR 608.2d: the controller separates `cards`, and an opponent of their choice
+/// chooses a pile. Nothing happens between the two decisions of the controller, so the opponent
+/// is named first and the separation can say who will choose.
+fn separate_for_an_opponent(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    cards: Vec<ObjectId>,
+) {
+    let candidates = crate::game::players::choosable_opponents(state, ability.controller);
+    let eligible: crate::im::Vector<ObjectId> = cards.into_iter().collect();
+    if eligible.is_empty() {
+        events.push(nothing_to_separate(ability));
+        return;
+    }
+    match candidates.as_slice() {
+        [] => events.push(nothing_to_separate(ability)),
+        [opponent] => ask_controller_to_separate(state, ability, eligible, *opponent),
+        _ => {
+            let Some((chosen_pile_effect, unchosen_pile_effect, pile_source)) =
+                pile_effects(ability)
+            else {
+                return;
+            };
+            state.set_waiting_for(WaitingFor::SeparatePilesChooseOpponent {
+                purpose: Some(PileElectionPurpose::Chooser),
+                player: ability.controller,
+                candidates,
+                eligible,
+                chooser: ability.controller,
+                chosen_pile_effect,
+                unchosen_pile_effect,
+                source_id: ability.source_id,
+                pile_source,
+            });
+        }
+    }
+}
+
+type PileEffects = (
+    Box<AbilityDefinition>,
+    Option<Box<AbilityDefinition>>,
+    PileSource,
+);
+
+fn pile_effects(ability: &ResolvedAbility) -> Option<PileEffects> {
+    let Effect::SeparateIntoPiles {
+        chosen_pile_effect,
+        unchosen_pile_effect,
+        pile_source,
+        ..
+    } = &ability.effect
+    else {
+        return None;
+    };
+    Some((
+        chosen_pile_effect.clone(),
+        unchosen_pile_effect.clone(),
+        *pile_source,
+    ))
+}
+
+fn ask_controller_to_separate(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    eligible: crate::im::Vector<ObjectId>,
+    chooser: PlayerId,
+) {
+    let Some((chosen_pile_effect, unchosen_pile_effect, pile_source)) = pile_effects(ability)
+    else {
+        return;
+    };
+    state.set_waiting_for(WaitingFor::SeparatePilesPartition {
+        player: ability.controller,
+        eligible,
+        remaining_subjects: crate::im::Vector::new(),
+        completed: crate::im::Vector::new(),
+        chooser: crate::types::game_state::PileChooserRole::Seat(chooser),
+        chosen_pile_effect,
+        unchosen_pile_effect,
+        source_id: ability.source_id,
+        pile_source,
+    });
+}
+
 /// CR 700.3 + CR 607.2a: ExiledThisWay pile source — the Boneyard Parley
 /// path. The eligible set is derived from `exile_links` keyed on the
 /// ability's source, which were populated by the preceding exile instruction
@@ -344,14 +505,9 @@ fn resolve_exiled_this_way(
 ) -> Result<(), EffectError> {
     let controller = ability.controller;
 
-    // CR 607.2a: Collect cards exiled by this source during the current
-    // resolution chain. The preceding exile instruction populates
-    // `exile_links` before the pile step runs.
-    let eligible: crate::im::Vector<ObjectId> =
-        crate::game::players::linked_exile_cards_for_source(state, ability.source_id)
-            .iter()
-            .map(|entry| entry.exiled_id)
-            .collect();
+    let eligible: crate::im::Vector<ObjectId> = exiled_this_way(state, ability.source_id)
+        .into_iter()
+        .collect();
 
     if eligible.is_empty() {
         events.push(GameEvent::EffectResolved {
@@ -405,50 +561,78 @@ fn resolve_exiled_this_way(
     Ok(())
 }
 
-/// CR 700.3 + CR 109.4: Apply the chosen-pile sub-effect across every
-/// completed subject.
-pub fn apply_pile_effect(
+/// CR 700.3 + CR 101.4 + CR 608.2c: every pile is chosen. The chosen-pile effect happens to
+/// the objects of all chosen piles together, then the unchosen-pile effect to the others.
+/// May leave a prompt of its own in `state.waiting_for`; what is still owed is parked then.
+pub fn apply_decided_piles(
     state: &mut GameState,
     source_id: ObjectId,
-    chosen_pile_effect: &crate::types::ability::AbilityDefinition,
-    results: &[(PileResult, crate::types::game_state::PileSide)],
+    chosen_pile_effect: &AbilityDefinition,
+    unchosen_pile_effect: Option<&AbilityDefinition>,
+    decided: &crate::im::Vector<DecidedPile>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    // CR 608.2c + CR 110.2a: The sub-effect controller must be the source's
-    // controller (the spell caster), NOT `result.subject` (the partitioner).
-    // `ControllerRef::You` on an `enters_under` field resolves against
-    // `ability.controller`; using the partitioner would put cards onto the
-    // battlefield under the opponent's control instead of the caster's.
-    // If the source left the battlefield/stack, fall back to the chooser
-    // stored in `WaitingFor::SeparatePilesChoice` (guaranteed to be the
-    // spell controller during this resolution window).
-    let source_controller = state
-        .objects
-        .get(&source_id)
-        .map(|o| o.controller)
+    // CR 608.2c + CR 110.2a: the controller of the spell or ability carries the piles'
+    // effects out, not a player who separated or chose. `ControllerRef::You` on an
+    // `enters_under` field resolves against it.
+    let controller = state
+        .resolving_stack_entry
+        .as_ref()
+        .filter(|entry| entry.source_id == source_id)
+        .map(|entry| entry.controller)
         .or_else(|| {
-            if let WaitingFor::SeparatePilesChoice { player, .. } = state.waiting_for {
-                Some(player)
-            } else {
-                results.first().map(|(r, _)| r.subject)
-            }
+            state
+                .objects
+                .get(&source_id)
+                .map(|object| object.controller)
         })
+        .or_else(|| decided.front().map(|pile| pile.result.subject))
         .ok_or(EffectError::PlayerNotFound)?;
-    for (result, side) in results {
-        let chosen: &crate::im::Vector<ObjectId> = match side {
-            crate::types::game_state::PileSide::A => &result.pile_a,
-            crate::types::game_state::PileSide::B => &result.pile_b,
-        };
-        if chosen.is_empty() {
+    let side_of = |chosen: bool| -> Vec<ObjectId> {
+        decided
+            .iter()
+            .flat_map(|DecidedPile { result, side }| match (side, chosen) {
+                (PileSide::A, true) | (PileSide::B, false) => &result.pile_a,
+                (PileSide::B, true) | (PileSide::A, false) => &result.pile_b,
+            })
+            .copied()
+            .collect()
+    };
+    let steps = [
+        Some((chosen_pile_effect, side_of(true))),
+        unchosen_pile_effect.map(|effect| (effect, side_of(false))),
+    ];
+    let before = events.len();
+    let mut chain: Option<ResolvedAbility> = None;
+    for (definition, objects) in steps.into_iter().flatten() {
+        if objects.is_empty() {
             continue;
         }
-        for &object_id in chosen.iter() {
-            let mut chain =
-                sub_effect_as_resolved(chosen_pile_effect, source_id, source_controller);
-            chain.set_unpinned_targets(vec![crate::types::ability::TargetRef::Object(object_id)]);
-            super::resolve_ability_chain(state, &chain, events, 1)?;
+        if matches!(&*definition.effect, Effect::Sacrifice { .. }) {
+            sacrifice_piles(state, source_id, controller, objects, events)?;
+            continue;
+        }
+        let mut step = sub_effect_as_resolved(definition, source_id, controller);
+        step.set_unpinned_targets(objects.into_iter().map(TargetRef::Object).collect());
+        step.sub_link = SubAbilityLink::SequentialSibling;
+        match chain.as_mut() {
+            Some(first) => crate::game::ability_utils::append_to_sub_chain(first, step),
+            None => chain = Some(step),
         }
     }
+    if let Some(chain) = chain {
+        super::resolve_ability_chain(state, &chain, events, 1)?;
+    }
+    // CR 608.2c: "for each card put into your graveyard this way" (Intrude on the Mind) counts what
+    // the piles' effects moved.
+    let moved = events[before..]
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::ZoneChanged { object_id, .. } => Some(*object_id),
+            _ => None,
+        })
+        .collect();
+    super::publish_fresh_tracked_set(state, moved);
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::SeparateIntoPiles,
         source_id,
@@ -457,44 +641,34 @@ pub fn apply_pile_effect(
     Ok(())
 }
 
-/// CR 700.3 + CR 608.2c: Apply the unchosen-pile sub-effect across the
-/// unchosen pile objects.
-pub fn apply_unchosen_pile_effect(
+/// CR 701.21a + CR 101.4: every player sacrifices their permanents of the chosen piles, all of
+/// them at the same time.
+fn sacrifice_piles(
     state: &mut GameState,
     source_id: ObjectId,
-    unchosen_pile_effect: &crate::types::ability::AbilityDefinition,
-    results: &[(PileResult, crate::types::game_state::PileSide)],
+    controller: PlayerId,
+    objects: Vec<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    // CR 608.2c: Same source-controller reasoning as `apply_pile_effect`.
-    let source_controller = state
-        .objects
-        .get(&source_id)
-        .map(|o| o.controller)
-        .or_else(|| {
-            if let WaitingFor::SeparatePilesChoice { player, .. } = state.waiting_for {
-                Some(player)
-            } else {
-                results.first().map(|(r, _)| r.subject)
-            }
-        })
-        .ok_or(EffectError::PlayerNotFound)?;
-    for (result, chosen_side) in results {
-        let unchosen: &crate::im::Vector<ObjectId> = match chosen_side {
-            crate::types::game_state::PileSide::A => &result.pile_b,
-            crate::types::game_state::PileSide::B => &result.pile_a,
-        };
-        if unchosen.is_empty() {
+    let mut selections: Vec<(PlayerId, Vec<ObjectId>)> = Vec::new();
+    for id in objects {
+        let Some(player) = state.objects.get(&id).map(|object| object.controller) else {
             continue;
-        }
-        for &object_id in unchosen.iter() {
-            let mut chain =
-                sub_effect_as_resolved(unchosen_pile_effect, source_id, source_controller);
-            chain.set_unpinned_targets(vec![crate::types::ability::TargetRef::Object(object_id)]);
-            super::resolve_ability_chain(state, &chain, events, 1)?;
+        };
+        match selections.iter_mut().find(|(seat, _)| *seat == player) {
+            Some((_, permanents)) => permanents.push(id),
+            None => selections.push((player, vec![id])),
         }
     }
-    Ok(())
+    super::perform_collected_player_scope_sacrifices_with_completion(
+        state,
+        source_id,
+        controller,
+        selections,
+        Default::default(),
+        events,
+    )
+    .map(|_| ())
 }
 
 /// Convert a parsed `AbilityDefinition` into a `ResolvedAbility`.
@@ -521,11 +695,10 @@ fn sub_effect_as_resolved(
     resolved.cant_be_copied = def.cant_be_copied;
     resolved.illegal_targets_disposition = def.illegal_targets_disposition;
     resolved.forward_result = def.forward_result;
-    // CR 700.3: The per-object loop in `apply_pile_effect` already iterates
-    // over each pile member — the parsed `player_scope` (e.g. "Each opponent")
+    // CR 700.3: `apply_decided_piles` names every pile member — the parsed `player_scope` (e.g. "Each opponent")
     // is the pile-separation iteration, NOT a per-effect fan-out. Carrying it
     // through would cause `resolve_chain_body` to re-enter the player_scope
-    // sacrifice-collection path, ignoring the explicit `TargetRef::Object` we
+    // sacrifice-collection path, ignoring the explicit `TargetRef::Object`s we
     // set. Clear it so the sub-effect resolves as a direct targeted sacrifice.
     resolved.player_scope = None;
     resolved.starting_with = def.starting_with.clone();

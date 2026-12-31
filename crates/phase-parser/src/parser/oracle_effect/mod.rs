@@ -132,9 +132,7 @@ use super::oracle_util::{
 };
 use crate::parser::oracle_effect::subject::parse_subject_application;
 use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
-use crate::parser::oracle_separate_piles::{
-    parse_private_library_piles, parse_private_pile_separator_head,
-};
+use crate::parser::oracle_separate_piles::{parse_pile_instruction, parse_pile_instruction_head};
 use crate::types::ability::AttackDefenderMatch;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
@@ -58536,7 +58534,7 @@ fn parse_effect_chain_ir_body(
 
         // CR 700.3: A private library partition consumes its disposition,
         // leaving any later chunks to the regular sequence parser.
-        if let Some(last_idx) = push_private_pile_chunks(
+        if let Some(last_idx) = push_pile_chunks(
             &mut builder,
             text,
             &chunks,
@@ -67448,7 +67446,7 @@ fn is_counter_spell_clause(lower: &str) -> bool {
 /// Keep the effect and clause builder temporaries out of the recursive
 /// chain parser's debug stack frame.
 #[inline(never)]
-fn push_private_pile_chunks(
+fn push_pile_chunks(
     builder: &mut ClauseIrBuilder,
     text: &str,
     chunks: &[ClauseChunk],
@@ -67457,13 +67455,30 @@ fn push_private_pile_chunks(
     starting_with: Option<&TurnOrderAnchor>,
 ) -> Option<usize> {
     let first = strip_leading_sequence_connector(&chunks[first_idx].text).trim();
-    parse_private_pile_separator_head(first).ok()?;
+    parse_pile_instruction_head(first).ok()?;
 
     let before = chunks[..first_idx].iter().try_fold(0, |cursor, chunk| {
         locate_chunk_start(text, cursor, &chunk.text).map(|start| start + chunk.text.len())
     })?;
     let start = locate_chunk_start(text, before, first)?;
-    let (tail, effect) = parse_private_library_piles(&text[start..], kind).ok()?;
+    let (tail, effect) = parse_pile_instruction(&text[start..], kind).ok()?;
+    // CR 700.3 + CR 607.2a: "separate them" names the cards that the instruction before exiled.
+    let separates_exiled_cards = matches!(
+        &effect,
+        Effect::SeparateIntoPiles {
+            pile_source: crate::types::ability::PileSource::ExiledThisWay,
+            ..
+        }
+    );
+    let follows_an_exile = first_idx.checked_sub(1).is_some_and(|before| {
+        let before = strip_leading_sequence_connector(&chunks[before].text).trim();
+        tag_no_case::<_, _, OracleError<'_>>("exile ")
+            .parse(before)
+            .is_ok()
+    });
+    if separates_exiled_cards && !follows_an_exile {
+        return None;
+    }
     let end = text.len() - tail.len();
     let mut cursor = start + first.len();
     if cursor > end {

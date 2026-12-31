@@ -704,6 +704,7 @@ mod phyrexian_fleshgorger_ward;
 mod phyrexian_processor_entry_payment;
 mod phyrexian_symbol_left_to_life;
 mod physical_contest;
+mod piles_that_you_separate;
 mod pitfall_trap_attacking_count_alt_cost;
 mod plagon_toughness_combat_damage;
 mod plague_drone_gain_life_lose_life;

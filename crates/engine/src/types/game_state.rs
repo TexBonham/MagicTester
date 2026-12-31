@@ -34441,7 +34441,7 @@ pub enum WaitingFor {
     /// multiple simultaneous choices in any order; the engine drains the
     /// `pending` queue in completion order and the chooser submits one
     /// `GameAction::ChoosePile` per step. When the queue empties, the
-    /// chosen-pile sub-effect resolves once per object in each chosen pile.
+    /// chosen-pile sub-effect resolves for all chosen piles together.
     SeparatePilesChoice {
         /// The chooser (typically the spell controller).
         player: PlayerId,
@@ -34450,6 +34450,10 @@ pub enum WaitingFor {
         /// The subject currently being chosen for (head of the original
         /// completed queue).
         current: PileResult,
+        /// CR 101.4: the piles chosen so far. Nothing happens to any of them
+        /// until the last one is chosen.
+        #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+        decided: im::Vector<DecidedPile>,
         /// CR 608.2c: Sub-effect applied to each chosen pile, once per
         /// object, with the subject rebound as controller.
         chosen_pile_effect: Box<super::ability::AbilityDefinition>,
@@ -62656,6 +62660,13 @@ mod active_search_provenance_tests {
         });
         assert!(serde_json::from_value::<ActiveSearchDecisionControls>(decision).is_err());
     }
+}
+
+/// CR 700.3 + CR 608.2d: one subject's piles and the side that was chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecidedPile {
+    pub result: PileResult,
+    pub side: PileSide,
 }
 
 /// CR 608.2d: A partition can precede election of the player who chooses a pile.

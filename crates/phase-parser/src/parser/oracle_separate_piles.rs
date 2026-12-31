@@ -24,11 +24,12 @@
 
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case};
-use nom::combinator::{opt, value};
-use nom::sequence::{preceded, terminated};
+use nom::character::complete::multispace0;
+use nom::combinator::{eof, opt, value};
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
-use crate::parser::oracle_nom::error::{OracleError, OracleResult};
+use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
@@ -42,6 +43,7 @@ use super::oracle_effect::parse_effect_chain_with_context_and_provenance;
 use super::oracle_ir::context::ParseContext;
 use super::oracle_ir::history_provenance::{InstructionStep, PendingHistory, PileDisposition};
 use super::oracle_ir::trigger::PileIr;
+use super::oracle_target::parse_type_phrase_folding;
 
 /// CR 700.3: Detect and parse the full pile-separation block into typed trigger
 /// IR, or return `None` if the input doesn't match.
@@ -60,12 +62,14 @@ use super::oracle_ir::trigger::PileIr;
 ///    into your hand and the other into your graveyard." The disposition seam
 ///    also accepts the sibling wording "the rest".
 /// 3. **Private library look** with an optional tail after the disposition.
+/// 4. **Piles that you separate**: a targeted player's permanents, or cards of which an
+///    opponent chooses a pile.
 pub(crate) fn parse_separate_into_piles_ir<'a>(
     text: &'a str,
     kind: AbilityKind,
     ctx: &ParseContext,
 ) -> Option<(PileIr, &'a str)> {
-    if let Ok((tail, effect)) = parse_private_library_piles(text, kind) {
+    if let Ok((tail, effect)) = parse_pile_instruction(text, kind) {
         let source = text[..text.len() - tail.len()].trim_end();
         return Some((
             PileIr::new(effect).with_source(source).with_context(ctx),
@@ -220,12 +224,157 @@ fn rewrite_sub_effect_target_to_parent(effect: &mut Effect) {
     }
 }
 
+/// CR 700.3: the start of every pile instruction whose separator or chooser is named in the
+/// same sentence or the next one: a private look, or piles that you separate.
+pub(super) fn parse_pile_instruction_head(input: &str) -> OracleResult<'_, ()> {
+    alt((
+        value((), parse_private_pile_separator_head),
+        value((), tag_no_case("separate all ")),
+        value((), tag_no_case("separate them into two piles")),
+        value((), tag_no_case("reveal the top ")),
+    ))
+    .parse(input)
+}
+
+/// CR 700.3: a whole pile instruction from its first sentence to the disposition of the
+/// piles. Returns the first instruction after it.
+pub(super) fn parse_pile_instruction(input: &str, kind: AbilityKind) -> OracleResult<'_, Effect> {
+    alt((
+        |i| parse_private_library_piles(i, kind),
+        |i| parse_piles_of_a_targeted_player(i, kind),
+        |i| parse_piles_an_opponent_chooses(i, kind),
+    ))
+    .parse(input)
+}
+
+/// CR 700.3 + CR 115.1: "Separate all permanents target player controls into two piles. That
+/// player sacrifices all permanents in the pile of their choice." (Liliana of the Veil), or
+/// "Destroy all creatures in the pile of that player's choice." (Do or Die).
+fn parse_piles_of_a_targeted_player(input: &str, kind: AbilityKind) -> OracleResult<'_, Effect> {
+    let (rest, _) = tag_no_case("separate all ").parse(input)?;
+    let (object_filter, rest) = parse_type_phrase_folding(rest);
+    let owned_by_the_target = matches!(
+        &object_filter,
+        TargetFilter::Typed(TypedFilter {
+            controller: Some(ControllerRef::TargetPlayer),
+            ..
+        })
+    );
+    if !owned_by_the_target {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = (
+        multispace0,
+        tag_no_case("into two piles"),
+        pile_sentence_boundary,
+    )
+        .parse(rest)?;
+    let (rest, sacrificed) = alt((
+        value(true, tag_no_case("that player sacrifices all ")),
+        value(false, tag_no_case("destroy all ")),
+    ))
+    .parse(rest)?;
+    let (_, rest) = parse_type_phrase_folding(rest);
+    let (rest, _) = (
+        multispace0,
+        tag_no_case("in the pile of "),
+        alt((tag_no_case("their"), tag_no_case("that player's"))),
+        tag_no_case(" choice"),
+        alt((value((), pile_sentence_boundary), value((), eof))),
+    )
+        .parse(rest)?;
+    let (tail, cant_regenerate) = if sacrificed {
+        (rest, None)
+    } else {
+        opt((
+            tag_no_case("they can't be regenerated"),
+            alt((value((), pile_sentence_boundary), value((), eof))),
+        ))
+        .parse(rest)?
+    };
+    let chosen = if sacrificed {
+        Effect::Sacrifice {
+            target: TargetFilter::ParentTarget,
+            count: QuantityExpr::Fixed { value: 1 }.into(),
+            min_count: 0,
+        }
+    } else {
+        Effect::Destroy {
+            target: TargetFilter::ParentTarget,
+            cant_regenerate: cant_regenerate.is_some(),
+        }
+    };
+    Ok((
+        tail,
+        Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::AllPlayers,
+            separator: Some(PileSeparator::Controller),
+            pile_chooser: Some(PileChooser::SeparatedPlayer),
+            pile_faces: None,
+            object_filter,
+            chooser: PlayerScope::Controller,
+            chosen_pile_effect: Box::new(AbilityDefinition::new(kind, chosen)),
+            pile_source: PileSource::Battlefield,
+            unchosen_pile_effect: None,
+        },
+    ))
+}
+
+/// CR 700.3 + CR 608.2d: "[Reveal the top five cards of your library and] separate them into
+/// two piles. An opponent chooses one of those piles. Put that pile into your hand and the
+/// other into your graveyard." (Steam Augury; without the reveal the piles are the cards that
+/// the sentence before exiled, Split the Spoils).
+fn parse_piles_an_opponent_chooses(input: &str, kind: AbilityKind) -> OracleResult<'_, Effect> {
+    let (rest, revealed) = opt(delimited(
+        tag_no_case("reveal the top "),
+        parse_number,
+        (
+            alt((tag_no_case(" cards"), tag_no_case(" card"))),
+            tag_no_case(" of your library and "),
+        ),
+    ))
+    .parse(input)?;
+    let (tail, _) = (
+        tag_no_case("separate them into two piles"),
+        pile_sentence_boundary,
+        tag_no_case("an opponent chooses one of "),
+        alt((tag_no_case("those"), tag_no_case("the"))),
+        tag_no_case(" piles"),
+        pile_sentence_boundary,
+        tag_no_case("put that pile into your hand and the other into your graveyard"),
+        alt((value((), pile_sentence_boundary), value((), eof))),
+    )
+        .parse(rest)?;
+    Ok((
+        tail,
+        Effect::SeparateIntoPiles {
+            partition_subject: VoterScope::AnOpponent,
+            separator: Some(PileSeparator::Controller),
+            pile_chooser: Some(PileChooser::ElectedOpponent),
+            pile_faces: None,
+            object_filter: TargetFilter::Any,
+            chooser: PlayerScope::Controller,
+            chosen_pile_effect: Box::new(AbilityDefinition::new(
+                kind,
+                make_change_zone_effect(Zone::Hand),
+            )),
+            pile_source: revealed.map_or(PileSource::ExiledThisWay, |count| {
+                PileSource::RevealedFromLibraryTop {
+                    count,
+                    disclosure: LibraryTopDisclosure::Revealed,
+                }
+            }),
+            unchosen_pile_effect: Some(Box::new(AbilityDefinition::new(
+                kind,
+                make_change_zone_effect(Zone::Graveyard),
+            ))),
+        },
+    ))
+}
+
 /// CR 700.3 + CR 701.20e: Look privately, partition, then dispose of the two piles.
 /// Returns the first instruction after the disposition.
-pub(super) fn parse_private_library_piles(
-    input: &str,
-    kind: AbilityKind,
-) -> OracleResult<'_, Effect> {
+fn parse_private_library_piles(input: &str, kind: AbilityKind) -> OracleResult<'_, Effect> {
     let (rest, separator) = parse_private_pile_separator_head(input)?;
     let rest = match separator {
         PileSeparator::ElectedOpponent => {
@@ -329,7 +478,7 @@ pub(super) fn parse_private_library_piles(
     ))
 }
 
-pub(super) fn parse_private_pile_separator_head(input: &str) -> OracleResult<'_, PileSeparator> {
+fn parse_private_pile_separator_head(input: &str) -> OracleResult<'_, PileSeparator> {
     alt((
         value(PileSeparator::Controller, tag_no_case("look at the top ")),
         value(
@@ -1102,6 +1251,32 @@ mod tests {
             parse_separate_into_piles_ir(text, AbilityKind::Spell, &ParseContext::default())
                 .is_none()
         );
+    }
+
+    /// CR 700.3 + CR 607.2a: "separate them" names cards only when the sentence before exiled them
+    /// (Split the Spoils); behind a reveal that isn't read as one it stays unread (Epiphany at the
+    /// Drownyard's "top X plus one cards").
+    #[test]
+    fn them_are_the_cards_exiled_before() {
+        let separates = |first: &str| {
+            let text = format!("{first} and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard.");
+            let chain = crate::parser::oracle_effect::parse_effect_chain(&text, AbilityKind::Spell);
+            let mut node = Some(&chain);
+            while let Some(def) = node {
+                if matches!(&*def.effect, Effect::SeparateIntoPiles { .. }) {
+                    return true;
+                }
+                node = def.sub_ability.as_deref();
+            }
+            false
+        };
+        assert!(separates(
+            "Exile up to five target permanent cards from your graveyard"
+        ));
+        assert!(separates("Reveal the top five cards of your library"));
+        assert!(!separates(
+            "Reveal the top X plus one cards of your library"
+        ));
     }
 
     /// CR 700.3 + CR 608.2c: Boneyard Parley mid-chain shape parses to

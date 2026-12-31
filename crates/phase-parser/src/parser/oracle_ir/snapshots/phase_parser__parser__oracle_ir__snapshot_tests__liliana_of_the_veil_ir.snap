@@ -252,11 +252,11 @@ expression: "&ir"
                     "first_line": 0,
                     "last_line": 0,
                     "start_byte": 0,
-                    "end_byte": 61,
+                    "end_byte": 129,
                     "precision": "ChainRelative",
                     "ordinal_within_span": 0
                   },
-                  "fragment": "Separate all permanents target player controls into two piles"
+                  "fragment": "Separate all permanents target player controls into two piles. That player sacrifices all permanents in the pile of their choice."
                 },
                 "disposition": {
                   "Emit": {
@@ -266,79 +266,51 @@ expression: "&ir"
                 },
                 "parsed": {
                   "effect": {
-                    "type": "Unimplemented",
-                    "name": "unrecognized_clause_head",
-                    "description": "Separate all permanents target player controls into two piles"
-                  },
-                  "duration": null,
-                  "sub_ability": null,
-                  "distribute": null,
-                  "multi_target": null,
-                  "condition": null,
-                  "optional": false,
-                  "unless_pay": null
-                },
-                "boundary": "Sentence",
-                "condition": null,
-                "is_optional": false,
-                "opponent_may_scope": null,
-                "repeat_for": null,
-                "player_scope": null,
-                "starting_with": null,
-                "delayed_condition": null,
-                "prefix_delayed_condition": null,
-                "multi_target": null,
-                "where_x_expression": null,
-                "unless_pay": null
-              },
-              {
-                "id": 1,
-                "source": {
-                  "id": {
-                    "item": 0,
-                    "ordinal": 2
-                  },
-                  "span": {
-                    "first_line": 0,
-                    "last_line": 0,
-                    "start_byte": 63,
-                    "end_byte": 128,
-                    "precision": "ChainRelative",
-                    "ordinal_within_span": 1
-                  },
-                  "fragment": "That player sacrifices all permanents in the pile of their choice"
-                },
-                "disposition": {
-                  "Emit": {
-                    "followup": null,
-                    "intrinsic": null
-                  }
-                },
-                "parsed": {
-                  "effect": {
-                    "type": "Sacrifice",
-                    "target": {
+                    "type": "SeparateIntoPiles",
+                    "partition_subject": {
+                      "type": "AllPlayers"
+                    },
+                    "separator": {
+                      "type": "Controller"
+                    },
+                    "pile_chooser": "SeparatedPlayer",
+                    "object_filter": {
                       "type": "Typed",
                       "type_filters": [
                         "Permanent"
                       ],
-                      "controller": "ParentTargetController",
+                      "controller": "TargetPlayer",
                       "properties": []
                     },
-                    "count": {
-                      "type": "Ref",
-                      "qty": {
-                        "type": "ObjectCount",
-                        "filter": {
-                          "type": "Typed",
-                          "type_filters": [
-                            "Permanent"
-                          ],
-                          "controller": null,
-                          "properties": []
+                    "chooser": {
+                      "type": "Controller"
+                    },
+                    "chosen_pile_effect": {
+                      "kind": "Activated",
+                      "effect": {
+                        "type": "Sacrifice",
+                        "target": {
+                          "type": "ParentTarget"
+                        },
+                        "count": {
+                          "type": "Fixed",
+                          "value": 1
                         }
-                      }
-                    }
+                      },
+                      "cost": null,
+                      "sub_ability": null,
+                      "duration": null,
+                      "description": null,
+                      "target_prompt": null,
+                      "condition": null,
+                      "optional_targeting": false,
+                      "optional": false,
+                      "forward_result": false
+                    },
+                    "pile_source": {
+                      "type": "Battlefield"
+                    },
+                    "unchosen_pile_effect": null
                   },
                   "duration": null,
                   "sub_ability": null,
