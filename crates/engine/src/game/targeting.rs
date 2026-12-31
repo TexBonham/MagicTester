@@ -2080,12 +2080,13 @@ pub(crate) fn resolved_targets_with(
         target_filter,
         TargetFilter::SelfRef | TargetFilter::GrantingObject { .. }
     ) {
-        // CR 400.7: A self-reference resolves to the exact source, except that
-        // a departure trigger may follow its own immediate recorded event
-        // successor ("it" in the graveyard). A later same-id return remains a
-        // new object and finds nothing.
+        // CR 400.7: A self-reference resolves to the exact source or to the new
+        // object one of the exceptions lets the ability find: a departure trigger's
+        // own immediate recorded event successor ("it" in the graveyard), or the card
+        // an Aura became when the permanent it enchanted left (CR 400.7f, Journey to
+        // Eternity). A later same-id return remains a new object and finds nothing.
         let source_is_current = match target_filter {
-            TargetFilter::SelfRef => ability.self_ref_is_current(state),
+            TargetFilter::SelfRef => ability.finds_source_successor(state),
             TargetFilter::GrantingObject { .. } => ability.source_is_current(state),
             _ => unreachable!("self-reference branch only handles SelfRef or GrantingObject"),
         };
@@ -3202,13 +3203,13 @@ pub(crate) fn resolved_object_ids_for_filter_with_context(
     ctx: &super::filter::FilterContext<'_>,
 ) -> Vec<ObjectId> {
     match filter {
-        // CR 400.7: self-reference resolves only to the exact source or its own
-        // immediate recorded event successor; a blinked-and-returned source
-        // (higher incarnation) finds nothing.
+        // CR 400.7: self-reference resolves only to the exact source or the new object
+        // the ability can find (`ResolvedAbility::finds_source_successor`); a
+        // blinked-and-returned source (higher incarnation) finds nothing.
         // CR 201.5: an unstamped `GrantingObject` resolves to the exact current
         // ability source.
         TargetFilter::SelfRef => ability
-            .self_ref_is_current(state)
+            .finds_source_successor(state)
             .then_some(ability.source_id)
             .into_iter()
             .collect(),
