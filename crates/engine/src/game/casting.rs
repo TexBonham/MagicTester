@@ -37064,8 +37064,11 @@ fn activation_cost_at_x_floor(cost: &AbilityCost, floor: u32) -> Option<AbilityC
 
 /// `cost` with the announced X in its mana and in every other leg that reads X.
 fn activation_cost_at_x(cost: &AbilityCost, x: u32) -> AbilityCost {
-    casting_costs::concretize_chosen_x_cost(
-        &super::mana_abilities::concretize_announced_mana_x(cost, x),
+    casting_costs::bind_activation_tap_count(
+        &casting_costs::concretize_chosen_x_cost(
+            &super::mana_abilities::concretize_announced_mana_x(cost, x),
+            x,
+        ),
         x,
     )
 }
