@@ -4206,7 +4206,9 @@ fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferen
         ItsReferent::Target
     } else {
         match ctx.subject {
-            // CR 201.5: in "whenever ~ attacks" the pronoun names ~ (Witch-Maw Nephilim).
+            // CR 201.5: in "whenever ~ attacks" the pronoun names ~ (Witch-Maw Nephilim). An
+            // instruction about another creature of the event ("destroy that creature if its
+            // power is 2 or less") would be read wrongly here; no card says that.
             Some(TargetFilter::SelfRef)
             | Some(TargetFilter::Controller)
             | Some(TargetFilter::Player)

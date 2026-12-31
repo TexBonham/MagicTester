@@ -60755,9 +60755,10 @@ fn parse_effect_chain_ir_body(
         // CR 608.2c: an "Otherwise" sentence behind it reads the same gate, which then
         // chooses between the two instructions before anything is delayed.
         let chooses_a_branch = chunks.get(chunk_idx + 1).is_some_and(|next| {
-            tag_no_case::<_, _, OracleError<'_>>("otherwise")
-                .parse(next.text.trim_start())
-                .is_ok()
+            crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+                &next.text.trim_start().to_lowercase(),
+            )
+            .is_ok()
         });
         let trailing_gate_timing = if chooses_a_branch {
             DelayedGateTiming::AtCreation
