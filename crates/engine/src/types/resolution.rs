@@ -9288,7 +9288,7 @@ fn refuse_legacy_slot_keyed_activated_resolution_counts(state: &GameState) -> Re
         .ability_resolutions_this_turn
         .keys()
         .any(|key| match key {
-            AbilityResolutionKey::Activated(_) => false,
+            AbilityResolutionKey::Activated(_) | AbilityResolutionKey::Triggered(_) => false,
             AbilityResolutionKey::Indexed { .. } => true,
         });
     if slot_keyed {

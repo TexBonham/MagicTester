@@ -34,9 +34,9 @@ use engine::types::card::CardFace;
 use engine::types::counter::{CounterMatch, CounterType};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, GameState, ManaChoice, NamedChoiceSource, NamedChoiceSourceBinding,
-    PendingTriggerSummary, PersistedGameState, PersistedRestoreError, PersistedRestoreFinalization,
-    WaitingFor,
+    AbilityResolutionKey, CastPaymentMode, GameState, ManaChoice, NamedChoiceSource,
+    NamedChoiceSourceBinding, PendingTriggerSummary, PersistedGameState, PersistedRestoreError,
+    PersistedRestoreFinalization, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType};
@@ -545,6 +545,20 @@ pub fn accept_shortcut(runner: &mut GameRunner, n: u32) -> Vec<GameEvent> {
         runner.state().waiting_for
     );
     events
+}
+
+/// CR 113.2c: how often each ability of this object that triggered has resolved this turn, one count
+/// for each of them that has.
+pub fn triggered_resolutions(state: &GameState, source: ObjectId) -> Vec<u32> {
+    state
+        .ability_resolutions_this_turn
+        .iter()
+        .filter(|(key, _)| {
+            matches!(key, AbilityResolutionKey::Triggered(reference)
+                if reference.source.object_id == source)
+        })
+        .map(|(_, count)| *count)
+        .collect()
 }
 
 /// Counts battlefield permanents with exact name `name`.

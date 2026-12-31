@@ -6354,6 +6354,7 @@ fn share_split_limit(results: &mut [TriggerIr]) {
             .constraint
             .as_ref()
             .is_some_and(constraint_counts_per_definition)
+            || body_counts_its_resolutions(ir)
     });
     if !shares_limit {
         return;
@@ -6361,6 +6362,26 @@ fn share_split_limit(results: &mut [TriggerIr]) {
     for (i, ir) in results.iter_mut().enumerate() {
         ir.partial_def.limit_leader_offset = NonZeroUsize::new(i);
     }
+}
+
+/// CR 113.2c: whether the body asks how often "this ability has resolved this turn" (Victor,
+/// Valgavoth's Seneschal). The halves of the ability count together, under the leading one.
+fn body_counts_its_resolutions(ir: &TriggerIr) -> bool {
+    fn counts(condition: &AbilityCondition) -> bool {
+        match condition {
+            AbilityCondition::AbilityUseCountThisTurn { .. } => true,
+            AbilityCondition::Not { condition } => counts(condition),
+            AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+                conditions.iter().any(counts)
+            }
+            _ => false,
+        }
+    }
+    matches!(
+        &ir.body,
+        Some(TriggerBody::EffectChain(chain))
+            if chain.clauses.iter().any(|clause| clause.condition.as_ref().is_some_and(counts))
+    )
 }
 
 /// Whether `constraint` keeps a per-trigger-definition ledger. The four

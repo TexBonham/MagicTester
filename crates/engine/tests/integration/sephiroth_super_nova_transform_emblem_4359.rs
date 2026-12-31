@@ -167,15 +167,8 @@ fn sephiroth_fourth_resolution_transform_grants_functioning_super_nova_emblem() 
     // emblem exists yet. The "no emblem" check is a negative whose paired
     // positive is the ledger assertion on the same line.
     assert_eq!(
-        runner
-            .state()
-            .ability_resolutions_this_turn
-            .get(&engine::types::game_state::AbilityResolutionKey::Indexed {
-                source: seph,
-                ability_index: 1,
-            })
-            .copied(),
-        Some(3),
+        crate::support::triggered_resolutions(runner.state(), seph),
+        vec![3],
         "reach guard: ledger must read 3 after three resolutions"
     );
     assert!(
@@ -286,15 +279,8 @@ fn sephiroth_super_nova_emblem_goes_to_the_controller_not_the_owner() {
             .resolve();
     }
     assert_eq!(
-        runner
-            .state()
-            .ability_resolutions_this_turn
-            .get(&engine::types::game_state::AbilityResolutionKey::Indexed {
-                source: seph,
-                ability_index: 1,
-            })
-            .copied(),
-        Some(3),
+        crate::support::triggered_resolutions(runner.state(), seph),
+        vec![3],
         "reach guard: ledger must read 3 before the control change"
     );
 
