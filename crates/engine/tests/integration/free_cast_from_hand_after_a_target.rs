@@ -1,16 +1,15 @@
 //! "You may cast a spell with mana value N or less from your hand without paying its mana cost"
 //! behind an instruction with a target: the card is chosen from the hand while the spell
 //! resolves. The object that the first instruction aimed at is never that card, though the words
-//! may compare with it (Press the Enemy, Counterlash).
+//! may compare with it (Press the Enemy, Reinterpret, Counterlash).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaColor::Red;
-use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
-use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 use crate::support::deck_play::{cast, zone, Answers};
@@ -19,6 +18,7 @@ const ELECTRODOMINANCE: &str = "Electrodominance deals X damage to any target. Y
 const BARALS_EXPERTISE: &str = "Return up to three target artifacts and/or creatures to their owners' hands.\nYou may cast a spell with mana value 4 or less from your hand without paying its mana cost.";
 const KARI_ZEVS_EXPERTISE: &str = "Gain control of target creature or Vehicle until end of turn. Untap it. It gains haste until end of turn.\nYou may cast a spell with mana value 2 or less from your hand without paying its mana cost.";
 const PRESS_THE_ENEMY: &str = "Return target spell or nonland permanent an opponent controls to its owner's hand. You may cast an instant or sorcery spell with equal or lesser mana value from your hand without paying its mana cost.";
+const REINTERPRET: &str = "Counter target spell. You may cast a spell with equal or lesser mana value from your hand without paying its mana cost.";
 const COUNTERLASH: &str = "Counter target spell. You may cast a spell that shares a card type with it from your hand without paying its mana cost.";
 
 struct Table {
@@ -195,6 +195,64 @@ fn press_the_enemy_compares_with_what_it_returned() {
     assert_eq!(zone(&runner, table.opportunity), Zone::Hand);
 }
 
+/// The opponent casts `spell` on my turn, and I have priority again.
+fn opponent_casts(runner: &mut GameRunner, spell: ObjectId) {
+    while runner.state().waiting_for.acting_player() != Some(P1) {
+        runner.act(GameAction::PassPriority).expect("no response");
+    }
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id: runner.state().objects[&spell].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("it is cast");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("the opponent waits");
+}
+
+/// Ruling: a spell that can't be countered isn't, but its mana value still counts.
+#[test]
+fn reinterpret_compares_with_the_spell_it_aimed_at() {
+    for (text, countered) in [
+        ("Flash", true),
+        ("Flash\nThis spell can't be countered.", false),
+    ] {
+        let mut table = table();
+        let equal = table
+            .scenario
+            .add_creature_to_hand(P0, "Hill Giant", 3, 3)
+            .with_mana_cost(generic(4))
+            .id();
+        let theirs = table
+            .scenario
+            .add_creature_to_hand_from_oracle(P1, "Briarpack Alpha", 3, 3, text)
+            .with_mana_cost(generic(4))
+            .id();
+        let colorless = ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]);
+        table.scenario.with_mana_pool(P1, vec![colorless; 4]);
+        let reinterpret = spell(&mut table.scenario, "Reinterpret", REINTERPRET);
+        let mut runner = table.scenario.build();
+        opponent_casts(&mut runner, theirs);
+        let mut answers = accepting(vec![TargetRef::Object(theirs)], equal);
+        cast(&mut runner, reinterpret, &mut answers);
+        assert_eq!(
+            zone(&runner, theirs),
+            if countered {
+                Zone::Graveyard
+            } else {
+                Zone::Battlefield
+            }
+        );
+        let mut castable = [table.merfolk, table.divination, equal];
+        castable.sort_unstable();
+        assert_eq!(offered(&answers), castable, "countered: {countered}");
+        assert_eq!(zone(&runner, equal), Zone::Battlefield);
+    }
+}
+
 #[test]
 fn counterlash_offers_the_types_of_the_spell_it_countered() {
     let mut table = table();
@@ -205,23 +263,7 @@ fn counterlash_offers_the_types_of_the_spell_it_countered() {
         .id();
     let counterlash = spell(&mut table.scenario, "Counterlash", COUNTERLASH);
     let mut runner = table.scenario.build();
-    let cast_now = |runner: &mut GameRunner, player: PlayerId, spell: ObjectId| {
-        while runner.state().waiting_for.acting_player() != Some(player) {
-            runner.act(GameAction::PassPriority).expect("no response");
-        }
-        runner
-            .act(GameAction::CastSpell {
-                object_id: spell,
-                card_id: runner.state().objects[&spell].card_id,
-                targets: vec![],
-                payment_mode: Default::default(),
-            })
-            .expect("it is cast");
-    };
-    cast_now(&mut runner, P1, theirs);
-    runner
-        .act(GameAction::PassPriority)
-        .expect("the opponent waits");
+    opponent_casts(&mut runner, theirs);
     let mut answers = accepting(vec![TargetRef::Object(theirs)], table.giant);
     cast(&mut runner, counterlash, &mut answers);
     assert_eq!(zone(&runner, theirs), Zone::Graveyard);
