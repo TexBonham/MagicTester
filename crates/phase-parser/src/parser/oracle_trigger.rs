@@ -21075,6 +21075,15 @@ fn try_parse_event(
         }))
     }
     fn parse_becomes_blocked_by_filter(input: &str) -> Option<TargetFilter> {
+        // CR 509.3d: "becomes blocked by this creature" (Mirror Shield).
+        if let Ok((rest, ())) = preceded(
+            tag::<_, _, OracleError<'_>>(" by "),
+            parse_self_reference_subject,
+        )
+        .parse(input)
+        {
+            return rest.trim().is_empty().then_some(TargetFilter::SelfRef);
+        }
         let (type_phrase, _) = alt((tag::<_, _, OracleError<'_>>(" by a "), tag(" by an ")))
             .parse(input)
             .ok()?;
@@ -21105,6 +21114,12 @@ fn try_parse_event(
     /// CR 509.3b: "blocks a <filter>" carries a target-side (attacker) qualifier —
     /// mirrors `parse_becomes_blocked_by_filter`'s blocker-side qualifier exactly.
     fn parse_blocks_a_filter(input: &str) -> Option<TargetFilter> {
+        // CR 509.3b: "blocks this creature" (Extraction Integrant).
+        if let Ok((rest, ())) =
+            preceded(space1::<_, OracleError<'_>>, parse_self_reference_subject).parse(input)
+        {
+            return rest.trim().is_empty().then_some(TargetFilter::SelfRef);
+        }
         let (type_phrase, _) = alt((tag::<_, _, OracleError<'_>>(" a "), tag(" an ")))
             .parse(input)
             .ok()?;
