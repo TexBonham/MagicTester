@@ -3653,32 +3653,56 @@ fn retarget_creature_type_choice_trigger_filters(trigger: &mut TriggerDefinition
     complete
 }
 
-/// CR 702.26a + CR 603.7c: Upgrade bare one-shot `PhaseOut` ETB effects that
-/// carry a host-bound re-entry rider ("Tap that creature as it phases in this
-/// way", Oubliette) into PhaseOut + CantPhaseIn + delayed PhaseIn/Tap.
+/// CR 702.26a + CR 603.7c: Upgrade a one-shot `PhaseOut` that lasts until its host leaves the
+/// battlefield (Oubliette, The Moment) into PhaseOut + CantPhaseIn + delayed PhaseIn, with a
+/// Tap where the text has it ("Tap that creature as it phases in this way", Oubliette).
 fn reconcile_host_bound_phase_outs(result: &mut ParsedAbilities) {
     for ability in &mut result.abilities {
-        reconcile_host_bound_phase_outs_in_ability(ability);
+        reconcile_host_bound_phase_outs_in_ability(ability, PhasedOut::OneObject);
     }
     for trigger in &mut result.triggers {
         if let Some(execute) = trigger.execute.as_mut() {
-            reconcile_host_bound_phase_outs_in_ability(execute);
+            reconcile_host_bound_phase_outs_in_ability(execute, PhasedOut::OneObject);
         }
     }
 }
 
-fn reconcile_host_bound_phase_outs_in_ability(def: &mut AbilityDefinition) {
-    let should_upgrade = matches!(*def.effect, Effect::PhaseOut { .. })
-        && def
-            .sub_ability
-            .as_ref()
-            .is_some_and(|sub| chain_contains_host_bound_tap_rider(sub.as_ref()));
-    if should_upgrade {
+/// What "it" or "those creatures" names for a `PhaseOut` behind another instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PhasedOut {
+    OneObject,
+    /// The lock and the return bind one object only, so a group keeps the bare `PhaseOut`
+    /// ("untap all creatures, then those creatures phase out", Out of Time).
+    Group,
+}
+
+fn reconcile_host_bound_phase_outs_in_ability(def: &mut AbilityDefinition, referent: PhasedOut) {
+    let has_tap_rider = def
+        .sub_ability
+        .as_ref()
+        .is_some_and(|sub| chain_contains_host_bound_tap_rider(sub.as_ref()));
+    let host_bound = def.duration == Some(Duration::UntilHostLeavesPlay)
+        && match &*def.effect {
+            Effect::PhaseOut {
+                target: TargetFilter::ParentTarget,
+                ..
+            } => referent == PhasedOut::OneObject,
+            Effect::PhaseOut { scope, .. } => *scope == EffectScope::Single,
+            _ => false,
+        };
+    if matches!(*def.effect, Effect::PhaseOut { .. }) && (has_tap_rider || host_bound) {
         upgrade_host_bound_phase_out_at_head(def);
         return;
     }
+    let referent = match &*def.effect {
+        Effect::SetTapState {
+            scope: EffectScope::All,
+            ..
+        } => PhasedOut::Group,
+        _ => referent,
+    };
     if let Some(sub) = def.sub_ability.as_mut() {
-        reconcile_host_bound_phase_outs_in_ability(sub);
+        reconcile_host_bound_phase_outs_in_ability(sub, referent);
     }
 }
 
@@ -4026,11 +4050,7 @@ fn upgrade_host_bound_phase_out_at_head(def: &mut AbilityDefinition) {
         return;
     };
 
-    let (tail, removed_rider) = remove_host_bound_tap_rider_from_chain(def.sub_ability.take());
-    if !removed_rider {
-        def.sub_ability = tail;
-        return;
-    }
+    let (tail, phases_in_tapped) = remove_host_bound_tap_rider_from_chain(def.sub_ability.take());
 
     let cant_phase_in = Effect::GenericEffect {
         static_abilities: vec![StaticDefinition::new(StaticMode::CantPhaseIn)
@@ -4052,14 +4072,16 @@ fn upgrade_host_bound_phase_out_at_head(def: &mut AbilityDefinition) {
             scope: EffectScope::Single,
         },
     );
-    return_ability.sub_ability = Some(Box::new(AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::SetTapState {
-            target: TargetFilter::ParentTarget,
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        },
-    )));
+    if phases_in_tapped {
+        return_ability.sub_ability = Some(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::SetTapState {
+                target: TargetFilter::ParentTarget,
+                scope: EffectScope::Single,
+                state: TapStateChange::Tap,
+            },
+        )));
+    }
 
     let mut delayed = AbilityDefinition::new(
         AbilityKind::Spell,

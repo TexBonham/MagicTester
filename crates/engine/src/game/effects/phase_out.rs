@@ -47,6 +47,17 @@ pub fn resolve(
         _ => return Ok(()),
     };
 
+    // CR 610.3a + CR 610.3b: "If Oubliette leaves the battlefield before its triggered ability
+    // resolves, the target creature won't be phased out or tapped" (its ruling).
+    if super::change_zone::until_event_already_occurred(state, ability, events) {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::PhaseOut,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     // Player-phasing branch. Only a filter that itself names players
     // contributes player ids: a player-typed mass filter (`Controller`,
     // `Typed { type_filters: [], … }`, `Player`) expands to the matching set,
