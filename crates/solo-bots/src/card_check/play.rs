@@ -318,10 +318,10 @@ impl Director {
         )
     }
 
-    /// The card is gone and nothing has happened with it for two turns.
+    /// The card is gone and nothing has happened with it, also not in my next turn.
     fn is_quiet(&self, state: &GameState, recorder: &Recorder) -> bool {
         self.arrived.is_some()
-            && state.turn_number >= recorder.last_seen() + 2
+            && state.turn_number >= recorder.last_seen() + 3
             && !self.copies.iter().any(|id| {
                 state.objects.get(id).is_some_and(|card| {
                     matches!(
@@ -614,8 +614,16 @@ impl Director {
             action,
             GameAction::ActivateAbility { .. } | GameAction::TurnFaceUp { .. }
         );
-        Self::zone_of(state, id) == Some(Zone::Battlefield)
-            && (self.is_copy(id) || is_ability && !self.busy.contains(&id))
+        let is_play = matches!(
+            action,
+            GameAction::CastSpell { .. } | GameAction::PlayLand { .. }
+        );
+        match Self::zone_of(state, id) {
+            Some(Zone::Battlefield) => self.is_copy(id) || is_ability && !self.busy.contains(&id),
+            // Nothing of the table's own can be played from there.
+            Some(Zone::Exile | Zone::Graveyard | Zone::Library) => is_play && !self.is_copy(id),
+            _ => false,
+        }
     }
 
     /// Whether to do it now: each of the card's own abilities once a turn, a few of others.
@@ -1001,6 +1009,20 @@ impl Director {
             },
             GameAction::SelectTargets { targets } => -size(targets.len()),
 
+            GameAction::ChooseDamageSource { source } => {
+                let is_on_the_stack = state.stack.iter().any(|entry| entry.id == *source);
+                let object = state.objects.get(source);
+                let is_foes = object.is_some_and(|object| object.controller == FOE);
+                let strikes = object
+                    .and_then(|object| object.power(Reader::Outside))
+                    .is_some_and(|power| power > 0);
+                match (is_foes, is_on_the_stack, strikes) {
+                    (true, true, _) => 0,
+                    (true, false, true) => 1,
+                    (true, false, false) => 2,
+                    (false, _, _) => 3,
+                }
+            }
             GameAction::ChooseX { value } => (i64::from(*value) - self.number()).abs(),
             GameAction::SubmitPayAmount { amount } => {
                 let is_life = matches!(

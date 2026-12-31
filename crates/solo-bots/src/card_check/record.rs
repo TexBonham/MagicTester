@@ -195,7 +195,9 @@ impl Recorder {
     }
 
     fn star(&self, name: &str, id: ObjectId) -> String {
-        if self.copies.contains(&id) {
+        if name.is_empty() {
+            "a face-down card".to_string()
+        } else if self.copies.contains(&id) {
             format!("*{name}*")
         } else {
             name.to_string()
@@ -243,6 +245,11 @@ impl Recorder {
             GameAction::SelectCards { cards } => self.list(cards, |id| self.object(state, *id)),
             GameAction::ChooseOption { choice } => choice.clone(),
             GameAction::ChooseX { value } => format!("X = {value}"),
+            GameAction::ChooseDamageSource { source } => self.object(state, *source),
+            GameAction::ChooseModalFace { back_face: false }
+            | GameAction::ChooseAdventureFace { creature: true } => "the front".to_string(),
+            GameAction::ChooseModalFace { back_face: true }
+            | GameAction::ChooseAdventureFace { creature: false } => "the back".to_string(),
             GameAction::SubmitPayAmount { amount } => amount.to_string(),
             GameAction::SelectModes { indices } => {
                 let modes: Vec<String> = indices.iter().map(|i| (i + 1).to_string()).collect();
@@ -365,7 +372,11 @@ fn keyword(keyword: &Keyword) -> String {
 }
 
 fn row(state: &GameState, permanent: &GameObject) -> String {
-    let mut row = format!("{}: {}", name_of(permanent.controller), permanent.name);
+    let name = match permanent.name.as_str() {
+        "" => "a face-down card",
+        name => name,
+    };
+    let mut row = format!("{}: {name}", name_of(permanent.controller));
     if let (Some(power), Some(toughness)) = (
         permanent.power(Reader::Outside),
         permanent.toughness(Reader::Outside),
@@ -397,7 +408,10 @@ fn row(state: &GameState, permanent: &GameObject) -> String {
     }
     for (is_so, word) in [
         (permanent.tapped, "tapped"),
-        (permanent.face_down, "face down"),
+        (
+            permanent.face_down && !permanent.name.is_empty(),
+            "face down",
+        ),
         (permanent.is_phased_out(), "phased out"),
         (permanent.is_token, "token"),
     ] {

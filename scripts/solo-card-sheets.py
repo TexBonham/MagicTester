@@ -22,10 +22,10 @@ SAMPLE = 3000
 
 # In characters. A card has about SHEET_LIMIT, of which the tables share what its text and
 # its reading leave over.
-SHEET_LIMIT = 4800
-RAW_LIMIT = 1300
+SHEET_LIMIT = 5000
+RAW_LIMIT = 1200
 READ_LIMIT = 1000
-LEAST_FOR_A_TABLE = 750
+LEAST_FOR_A_TABLE = 900
 BOARD_LIMIT = 260
 STEP_LIMIT = 420
 ABILITY_LIMIT = 60
@@ -41,9 +41,16 @@ NAME = re.compile(r"\*[^*/]+\*")
 LINE = re.compile(r"^T(\d+) (\w+): (.*)$")
 # Said twice by the engine, or by the line before.
 ECHOES = re.compile(
-    r" (?:is targeted by .*|commits a crime|moves from Hand to Stack"
-    r"|enters Battlefield)$|^No blockers declared$|^Damage cleared from "
+    r" (?:is targeted by .*|commits a crime|moves from Hand to Stack|enters Battlefield)$"
+    r"|^\w+ activates ability: |^No blockers declared$|^Damage cleared from |^Turn \d+ "
 )
+# What happens to other permanents and hands in the course of every turn.
+ROUTINE = {
+    "Untap": re.compile(r"^[^*]* untapped$"),
+    "DeclareAttackers": re.compile(r"^[^*]* tapped$"),
+    "Cleanup": re.compile(r"^[^*]*(?:DiscardToHandSize| discards |from Hand to Graveyard)[^*]*$"),
+}
+LEAVES = re.compile(r"^(.*) moves from Battlefield to Graveyard$")
 # What the card does at a table when nothing about it is special.
 USUAL = {
     "attacks": re.compile(r"\*[^*]+\* attacks "),
@@ -88,6 +95,19 @@ def rows(board):
     return [f"+ {row}" for row in board["new"]] + [f"- {row}" for row in board["gone"]]
 
 
+def changes(board, common):
+    """The rows that this card brought about. Whether something is tapped the log says."""
+    new, gone = (
+        [row.replace(", tapped", "") for row in board[side] if f"{sign} {row}" not in common]
+        for side, sign in (("new", "+"), ("gone", "-"))
+    )
+    for row in list(new):
+        if row in gone:
+            new.remove(row)
+            gone.remove(row)
+    return [f"+ {row}" for row in new] + [f"- {row}" for row in gone]
+
+
 def starred_only(line):
     """The line with the tested card's name taken out, to compare the games of all cards."""
     return NAME.sub("*", line)
@@ -124,10 +144,10 @@ def told(log, common):
         turn, step, text = match.groups() if match else ("", "", line)
         if starred_only(line) in common or ANSWERS.search(line):
             for name, pattern in USUAL.items():
-                if pattern.search(text):
+                if not text.startswith("?") and pattern.search(text):
                     usual.setdefault(name, []).append(turn)
             continue
-        if ECHOES.search(text) or re.match(r"Turn \d+ ", text):
+        if ECHOES.search(text) or (step in ROUTINE and ROUTINE[step].search(text)):
             continue
         if text.startswith("> "):
             text = cut(text, ABILITY_LIMIT)
@@ -135,6 +155,10 @@ def told(log, common):
         if not steps or steps[-1][0] != place:
             steps.append((place, []))
         said = steps[-1][1]
+        # It's destroyed or sacrificed, so where it goes is clear.
+        leaver = LEAVES.match(said[-1][0]) if said else None
+        if leaver and text in (f"{leaver[1]} is destroyed", f"Me sacrifices {leaver[1]}", f"Foe sacrifices {leaver[1]}"):
+            said.pop()
         if said and said[-1][0] == text:
             said[-1][1] += 1
         else:
@@ -180,12 +204,12 @@ def table_text(name, game, common, limit):
     ]
     board_lines = []
     for board in game["boards"][1:]:
-        changes = [row for row in rows(board) if row not in common]
+        changed = changes(board, common)
         # The numbers of the players only at the end: the log tells how they came about.
         if board["when"] == "end":
             board_lines.append(f"[end] {board['players']}")
-        if changes:
-            board_lines.append(cut(f"[{board['when']}] " + "; ".join(changes), BOARD_LIMIT))
+        if changed:
+            board_lines.append(cut(f"[{board['when']}] " + "; ".join(changed), BOARD_LIMIT))
     room = limit - sum(len(line) + 1 for line in lines + board_lines)
     lines += shortened(steps, max(room, 300))
     return lines + board_lines
