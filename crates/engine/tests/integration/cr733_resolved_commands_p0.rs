@@ -278,6 +278,32 @@ fn authority_matrix() -> Value {
             "excluded_clone_site_ids": [],
             "excluded_non_gamestate_site_ids": []
         }));
+    // The compressed P0 snapshot also predates the choice between two rolled
+    // results. The choice writes it, a new roll and the stack-entry boundaries
+    // clear it, and later clauses of the same resolution read it ("equal to that
+    // result", "equal to the other result").
+    matrix["fields"]
+        .as_array_mut()
+        .expect("CR733 authority matrix must contain a fields array")
+        .push(serde_json::json!({
+            "field": "chosen_die_result_this_resolution",
+            "classification": "proposed_authority",
+            "reason": "Later clauses of the same stack resolution read the chosen die result. The choice writes it, and a new roll and the start and end of a stack-entry resolution clear it.",
+            "authority_status": "proposed_p2_seam",
+            "owning_module": "crates/engine/src/game/ledger.rs",
+            "final_authority": "crate::game::ledger::apply_resolved_ledger_edit",
+            "command_family": "Ledgers and once-per-* facts",
+            "command_scopes": [{
+                "family": "Ledgers and once-per-* facts",
+                "scope": "the die result chosen among those of the latest roll, scoped to the resolving stack entry."
+            }],
+            "composition_policy": "Each choice replaces the result; a roll and the stack-entry boundaries clear it. Nested depth-0 chains inside the resolution leave it intact.",
+            "census_site_count": 0,
+            "reachable_site_count": 0,
+            "reroute_site_ids": [],
+            "excluded_clone_site_ids": [],
+            "excluded_non_gamestate_site_ids": []
+        }));
     // The compressed P0 snapshot also predates the reaction-aware Pass turn
     // record. Its writers are the direct auto-pass install (a player's own
     // action) and the scrubs that end the request with it (cancel, finish, turn

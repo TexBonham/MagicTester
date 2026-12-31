@@ -907,6 +907,7 @@ fn reads_suffix_result(producer: &Effect, reader: &Effect) -> bool {
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::VoteCount { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. } => false,
         });
     });

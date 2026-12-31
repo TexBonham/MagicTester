@@ -35,7 +35,7 @@ use crate::types::ability::{
     CombatHistoryScope, CommanderOwnership, Comparator, ContinuousEffectOnset,
     ContinuousModification, ControllerRef, CountScope, CounterKindChooser, CounterKindDomain,
     CounterSourceRider, CrewRelation, DamageAssignmentBasis, DamageSource, DelayedTriggerCondition,
-    DelayedTriggerLifetime, DieResultTally, DieRollModifier, DoublePTMode, Duration,
+    DelayedTriggerLifetime, DieResultSide, DieResultTally, DieRollModifier, DoublePTMode, Duration,
     EachDamageRecipient, Effect, EffectOutcomeSignal, EffectScope, FilterProp,
     ForEachCategoryAction, GameRestriction, LetterQuery, LibraryPosition, LibraryShuffleMode,
     ManaProduction, NameStickerSet, NumberQuality, ObjectProperty, ObjectScope,
@@ -2238,6 +2238,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 None => format!("# of {noun}"),
             }
         }
+        QuantityRef::ChosenDieResult { side } => match side {
+            DieResultSide::Chosen => "chosen die result".to_string(),
+            DieResultSide::Other => "other die result".to_string(),
+        },
         QuantityRef::CoinFlipCount { filter } => format!("# of coin flips matching {filter:?}"),
         QuantityRef::InstructionResultAmount { producer } => {
             format!("instruction result amount {producer:?}")
@@ -2915,6 +2919,7 @@ fn fmt_choice_type(ct: &ChoiceType) -> String {
             }
         }
         ChoiceType::OddOrEven => "odd or even",
+        ChoiceType::DieResult => "die result",
         ChoiceType::BasicLandType => "basic land type",
         ChoiceType::CardType { options } => {
             if options.is_empty() {
@@ -13110,6 +13115,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => Handled,
     }
@@ -13614,6 +13620,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::DistinctCounterKindsAmong { .. } => ("DistinctCounterKindsAmong", Handled),
         QuantityRef::VoteCount { .. } => ("VoteCount", Handled),
         QuantityRef::DieResultCount { .. } => ("DieResultCount", Handled),
+        QuantityRef::ChosenDieResult { .. } => ("ChosenDieResult", Handled),
         QuantityRef::CoinFlipCount { .. } => ("CoinFlipCount", Handled),
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::InstructionResultAmount { .. } => ("InstructionResultAmount", Handled),

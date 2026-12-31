@@ -4846,6 +4846,8 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // CR 700.3: "Exile up to five target permanent cards from your graveyard and separate them
     // into two piles."
     .or(value((), tag("separate them into two piles")))
+    // CR 706.4 + CR 608.2d: "Roll two d12 and choose one result."
+    .or(value((), tag("choose one result")))
     // CR 701.34a + CR 608.2c: "draw a card and proliferate" is two
     // independent instructions. `proliferate` is intransitive, so it has no
     // trailing space; keep it in the bare-and splitter instead of letting the

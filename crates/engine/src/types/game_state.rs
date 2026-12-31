@@ -42903,6 +42903,11 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub die_results_this_resolution: Vec<u8>,
 
+    /// CR 706.4 + CR 608.2d: the one of `die_results_this_resolution` that a player chose ("Roll
+    /// two d12 and choose one result"). Emptied with those results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_die_result_this_resolution: Option<u8>,
+
     /// CR 705.2 + CR 608.2c: What the kept coin of each flip showed, for the most recent
     /// `Effect::FlipCoins` instruction within the current top-level resolution,
     /// in flip order. `flip_coin` empties it when the instruction starts and
@@ -55060,6 +55065,7 @@ impl GameState {
             exile_rider_countered_ids: Vec::new(),
             last_vote_ballots: im::Vector::new(),
             die_results_this_resolution: Vec::new(),
+            chosen_die_result_this_resolution: None,
             coin_flips_this_resolution: Vec::new(),
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
@@ -60002,6 +60008,7 @@ impl GameState {
             exile_rider_countered_ids: _,
             last_vote_ballots: _,
             die_results_this_resolution: _,
+            chosen_die_result_this_resolution: _,
             coin_flips_this_resolution: _,
             player_actions_this_way: _,
             settled_discards_this_way: _,
@@ -61559,6 +61566,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         exile_rider_countered_ids: _,
         last_vote_ballots: _,
         die_results_this_resolution: _,
+        chosen_die_result_this_resolution: _,
         coin_flips_this_resolution: _,
         player_actions_this_way: _,
         settled_discards_this_way: _,
@@ -62338,6 +62346,7 @@ impl PartialEq for GameState {
             && self.exile_rider_countered_ids == other.exile_rider_countered_ids
             && self.last_vote_ballots == other.last_vote_ballots
             && self.die_results_this_resolution == other.die_results_this_resolution
+            && self.chosen_die_result_this_resolution == other.chosen_die_result_this_resolution
             && self.coin_flips_this_resolution == other.coin_flips_this_resolution
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way

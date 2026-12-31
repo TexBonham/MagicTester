@@ -1592,6 +1592,10 @@ pub enum ChoiceType {
     CounterKind {
         options: Vec<CounterType>,
     },
+    /// CR 706.4 + CR 608.2d: "Roll two d12 and choose one result": one of the results that
+    /// this resolution's last roll gave. The options come from the roll, and the answer lives as
+    /// long as the roll's results ([`QuantityRef::ChosenDieResult`]).
+    DieResult,
 }
 
 /// A predicate option that can be chosen or guessed for a card revealed during
@@ -2058,6 +2062,7 @@ impl Serialize for ChoiceType {
                 }
             }
             Self::TwoColors => serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors"),
+            Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 19, "DieResult"),
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::Keyword { options, count } => {
@@ -2187,6 +2192,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "TwoColors" => Ok(Self::TwoColors),
                 "Word" => Ok(Self::Word),
                 "Artist" => Ok(Self::Artist),
+                "DieResult" => Ok(Self::DieResult),
                 other => Err(de::Error::unknown_variant(
                     other,
                     &[
@@ -2202,6 +2208,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "TwoColors",
                         "Word",
                         "Artist",
+                        "DieResult",
                     ],
                 )),
             },
@@ -3556,7 +3563,9 @@ impl ChoiceValue {
             }
             ChoiceType::OddOrEven => value.parse::<Parity>().ok().map(Self::OddOrEven),
             ChoiceType::CardName { .. } => Some(Self::CardName(value.to_string())),
-            ChoiceType::NumberRange { .. } => value.parse::<u32>().ok().map(Self::Number),
+            ChoiceType::NumberRange { .. } | ChoiceType::DieResult => {
+                value.parse::<u32>().ok().map(Self::Number)
+            }
             ChoiceType::Labeled { .. } => Some(Self::Label(value.to_string())),
             ChoiceType::CardPredicate { options } | ChoiceType::CardPredicateGuess { options } => {
                 let predicate = CardPredicateChoice::from_label(value)?;
@@ -11348,6 +11357,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,
     }
@@ -12241,6 +12251,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => {}
     }
@@ -14994,6 +15005,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::CrimesCommittedThisTurn
@@ -16932,6 +16944,9 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "is_default_die_result_tally")]
         tally: DieResultTally,
     },
+    /// CR 706.4 + CR 608.2d: "Roll two d12 and choose one result": the result that was
+    /// chosen ("that result") or the one that wasn't ("the other result"). 0 before the choice.
+    ChosenDieResult { side: DieResultSide },
     /// CR 705.2 + CR 608.2c: Number of flips of the most recent coin-flip
     /// instruction in this resolution that match `filter` ("for each flip you
     /// win", "if you won five flips this way" — Yusri, Fortune's Flame).
@@ -17098,6 +17113,7 @@ impl QuantityRef {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
@@ -17266,6 +17282,7 @@ impl QuantityRef {
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => false,
         }
@@ -17391,6 +17408,7 @@ impl QuantityRef {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
@@ -18408,6 +18426,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { of: None }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
     }
@@ -33180,6 +33199,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => RecipientRead::Unread,
     }
@@ -47831,6 +47851,13 @@ impl DieResultFilter {
             DieResultFilter::Parity(parity) => parity.matches(i64::from(result)),
         }
     }
+}
+
+/// CR 706.4 + CR 608.2d: which of two rolled results a [`QuantityRef::ChosenDieResult`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DieResultSide {
+    Chosen,
+    Other,
 }
 
 /// CR 706.4: how a [`QuantityRef::DieResultCount`] counts equal results.

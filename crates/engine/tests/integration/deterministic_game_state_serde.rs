@@ -1822,6 +1822,7 @@ const KEPT_SCALAR_OPTION_OR_ALLOCATOR: &[&str] = &[
     "turn_decision_control_timestamp",
     "active_full_turn_control",
     "active_combat_phase_control",
+    "chosen_die_result_this_resolution",
     "next_delayed_trigger_token",
     "next_delayed_trigger_instance",
     "next_resolution_cast_offer_id",

@@ -14509,6 +14509,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::CardType { .. }
         | ChoiceType::CardName { .. }
         | ChoiceType::NumberRange { .. }
+        | ChoiceType::DieResult
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { .. }

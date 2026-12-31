@@ -72,6 +72,22 @@ fn scan_preceded<'a, T>(
     None
 }
 
+/// CR 701.23d + CR 107.1: "a number of basic land cards equal to <quantity>": the cards to look
+/// for, and how many of them. The quantity ends the clause.
+fn parse_number_of_cards_equal_to(input: &str) -> OracleResult<'_, (&str, QuantityExpr)> {
+    preceded(
+        tag("a number of "),
+        pair(
+            terminated(take_until(" equal to "), tag(" equal to ")),
+            map_opt(
+                alt((take_until(","), rest)),
+                oracle_quantity::parse_cda_quantity,
+            ),
+        ),
+    )
+    .parse(input)
+}
+
 pub(super) fn parse_search_library_details(
     lower: &str,
     ctx: &mut ParseContext,
@@ -179,7 +195,12 @@ pub(super) fn parse_search_library_details(
     // the filter tail on this conjunction BEFORE parsing so each side becomes a
     // distinct `TargetFilter` and the suffix parser for the primary filter does
     // not consume the extras as a dangling "and a ..." fragment.
-    let (mut filter, extra_filters) = if let Some(type_start) = count_end_in_for {
+    let (mut filter, extra_filters) = if let Some(((cards, number), _)) =
+        scan_preceded(lower, "for ", parse_number_of_cards_equal_to)
+    {
+        count = number;
+        (parse_search_filter(cards, ctx), Vec::new())
+    } else if let Some(type_start) = count_end_in_for {
         // "for up to five creature cards" or "for any number of dragon creature cards"
         // — type text starts after the number / quantity phrase. Multi-filter is
         // not supported for explicit-count searches (grammar always uses "a X and a Y").
@@ -4877,6 +4898,35 @@ mod tests {
             }
             ref other => panic!("expected Typed creature filter, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn search_a_number_of_cards_equal_to_a_quantity_reads_both() {
+        let read = |text: &str| parse_search_library_details(text, &mut ParseContext::default());
+        let lands = read("search your library for a basic land card, put it onto the battlefield tapped, then shuffle").filter;
+        let wild = read("search your library for a number of basic land cards equal to the other result, put them onto the battlefield tapped, then shuffle");
+        assert_eq!(
+            (wild.count, wild.filter, wild.up_to),
+            (
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenDieResult {
+                        side: crate::types::ability::DieResultSide::Other
+                    }
+                },
+                lands,
+                false
+            )
+        );
+        let hand = read("search your library for a number of basic land cards equal to the number of cards in your hand");
+        assert!(matches!(
+            hand.count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::HandSize { .. }
+            }
+        ));
+        // A quantity that isn't read leaves the whole phrase unread.
+        let unread = read("search your library for a number of plains cards equal to the difference, reveal those cards");
+        assert_eq!(unread.count, QuantityExpr::Fixed { value: 1 });
     }
 
     #[test]

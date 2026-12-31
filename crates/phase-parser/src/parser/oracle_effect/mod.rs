@@ -19528,6 +19528,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,
     }
@@ -29343,6 +29344,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => false,
         },
@@ -48228,6 +48230,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         Some(ChoiceType::color())
     } else if tag::<_, _, E>("odd or even").parse(rest).is_ok() {
         Some(ChoiceType::OddOrEven)
+    } else if tag::<_, _, E>("one result").parse(rest).is_ok() {
+        Some(ChoiceType::DieResult)
     } else if tag::<_, _, E>("a basic land type").parse(rest).is_ok() {
         Some(ChoiceType::BasicLandType)
     } else if tag::<_, _, E>("a card type other than ")
@@ -55452,6 +55456,46 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     fold_additional_combat_attacker_restriction(def);
     normalize_each_player_search_shuffle(def);
     normalize_optional_scoped_search_shuffle(def);
+    refuse_die_results_nobody_chose(def);
+}
+
+/// CR 706.4 + CR 608.2d: "that result" and "the other result" are the two sides of "choose one
+/// result". Without that choice the words name something else ("If both results are the same, ...
+/// where X is that result"), which stays unread.
+fn refuse_die_results_nobody_chose(def: &mut AbilityDefinition) {
+    let mut current = Some(def);
+    while let Some(node) = current {
+        if matches!(
+            &*node.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::DieResult,
+                ..
+            }
+        ) {
+            return;
+        }
+        let mut read = false;
+        let mut look = |expr: &mut QuantityExpr| {
+            each_quantity_ref_mut(expr, &mut |qty| {
+                read |= matches!(qty, QuantityRef::ChosenDieResult { .. });
+            });
+        };
+        if let Effect::Pump {
+            power, toughness, ..
+        } = &mut *node.effect
+        {
+            for value in [power, toughness] {
+                if let PtValue::Quantity(expr) = value {
+                    look(expr);
+                }
+            }
+        }
+        each_quantity_expr_mut(&mut node.effect, &mut look);
+        if read {
+            *node.effect = Effect::unimplemented("unparsed_quantity", "that result");
+        }
+        current = node.sub_ability.as_deref_mut();
+    }
 }
 
 /// CR 701.23i + CR 701.24a: When the affected players may each search their own

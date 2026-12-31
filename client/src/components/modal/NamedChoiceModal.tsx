@@ -37,6 +37,7 @@ const CHOICE_TYPE_TITLE_KEYS: ReadonlyMap<string, ParseKeys<"game">> = new Map([
   ["Player", "namedChoice.title.player"],
   ["TwoColors", "namedChoice.title.twoColors"],
   ["NumberRange", "namedChoice.title.numberRange"],
+  ["DieResult", "namedChoice.title.numberRange"],
   ["Labeled", "namedChoice.title.labeled"],
   ["CardPredicate", "namedChoice.title.cardPredicate"],
   ["CardPredicateGuess", "namedChoice.title.cardPredicateGuess"],

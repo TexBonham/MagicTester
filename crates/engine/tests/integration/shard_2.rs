@@ -376,6 +376,7 @@ mod choose_another_target_player;
 mod choose_any_number_of_modes;
 mod choose_flip_context_coverage;
 mod choose_from_zone_exiled_this_way_anaphor;
+mod choose_one_of_two_rolled_results;
 mod chord_of_calling;
 mod chosen_ability_is_fixed_when_given;
 mod chosen_color_latched_grants;

@@ -171,6 +171,17 @@ pub fn resolve(
         return Ok(());
     }
 
+    // CR 706.4 + CR 608.2d: two equal results leave nothing to choose.
+    if let (ChoiceType::DieResult, [only]) = (&choice_type, options.as_slice()) {
+        bind_named_choice(state, &choice_type, only, None, None, None);
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     let (source, persist_player) = named_choice_authority(state, ability, persist, &choice_type);
     register_exact_named_choice_source(state, source.as_ref());
 
@@ -439,6 +450,10 @@ pub(crate) fn bind_named_choice(
                 ChoiceValue::Counter(kind) => Some(kind),
                 _ => None,
             });
+    }
+    // CR 706.4 + CR 608.2d: "that result" and "the other result" later in this resolution.
+    if let (ChoiceType::DieResult, Some(ChoiceValue::Number(result))) = (choice_type, &answer) {
+        state.chosen_die_result_this_resolution = u8::try_from(*result).ok();
     }
     // CR 105.4 + CR 608.2c: "that color" later in this resolution names this
     // answer, whether or not the chooser persists it and whatever other kind
@@ -1269,6 +1284,13 @@ pub(crate) fn compute_options(
             .map(|color| color_name(*color).to_string())
             .collect(),
         ChoiceType::OddOrEven => to_strings(ODD_OR_EVEN),
+        // CR 706.4: the results of the roll before this choice, equal ones once.
+        ChoiceType::DieResult => {
+            let mut results = state.die_results_this_resolution.clone();
+            results.sort_unstable();
+            results.dedup();
+            results.iter().map(u8::to_string).collect()
+        }
         // CR 305.6: The basic land types are Plains, Island, Swamp, Mountain, and Forest.
         ChoiceType::BasicLandType => to_strings(BASIC_LAND_TYPES),
         // CR 205.2a: exact listed choices preserve printed order; the empty

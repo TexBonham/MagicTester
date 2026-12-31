@@ -12,8 +12,9 @@ use crate::parser::oracle_ir::trigger::TriggerNodeIr;
 use crate::parser::{parse_oracle_text, parse_oracle_text_traced};
 use crate::types::ability::MultiTargetSpec;
 use crate::types::ability::{
-    AbilityCost, ActivationRestriction, ControllerRef, Effect, FilterProp, QuantityExpr,
-    QuantityRef, TargetChoiceTiming, TargetFilter, TriggerCondition, TypedFilter,
+    AbilityCost, ActivationRestriction, ChoiceType, ControllerRef, DieResultSide, Effect,
+    FilterProp, QuantityExpr, QuantityRef, TargetChoiceTiming, TargetFilter, TriggerCondition,
+    TypedFilter,
 };
 use crate::types::game_state_kinds::DistributionUnit;
 use crate::types::mana::{ManaCost, ManaCostShard};
@@ -3823,52 +3824,60 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
     );
 }
 
-/// Row D-2 — CR 706.1: the roll-and-choose header (Reckless Endeavor, Phase 6's
-/// shape) still refuses honestly through the consolidated authority. Verbatim
-/// card text, taken from `card-data.json` at the base. The first production
-/// branch reached is the honest refusal marker on ability[0] (rebase taxonomy:
-/// `unparsed_verb_arguments`); the paired reach-guard is the rest of the
-/// chain (`deal`, `create`), proving the fixture reaches dispatch rather
-/// than going inert.
+/// Row D-2 — CR 706.4 + CR 608.2d: the roll-and-choose header (Reckless Endeavor) is a roll, a
+/// choice between its results, and two instructions that read one side each.
 #[test]
-fn roll_and_choose_header_refuses_honestly() {
+fn roll_and_choose_header_reads_both_sides_of_the_choice() {
     let (_, lowered) = parse_two_layer(
         "Roll two d12 and choose one result. Reckless Endeavor deals damage equal to that result to each creature. Then create a number of Treasure tokens equal to the other result.",
         "Reckless Endeavor",
         &["Sorcery"],
         &[],
     );
-    assert!(
-        !lowered_has_roll_die(&lowered),
-        "the multi-die roll-and-choose header must stay refused (Phase 6 owns it); got {:?}",
-        lowered.abilities
-    );
-    let Effect::Unimplemented { name, description } = lowered.abilities[0].effect.as_ref() else {
-        panic!(
-            "ability[0] must be the honest refusal marker, got {:?}",
-            lowered.abilities[0].effect
-        );
+    assert!(lowered_has_roll_die(&lowered));
+    assert_eq!(collect_unimplemented_names(&lowered), Vec::<String>::new());
+    let choice = lowered.abilities[0].sub_ability.as_deref().unwrap();
+    assert!(matches!(
+        &*choice.effect,
+        Effect::Choose {
+            choice_type: ChoiceType::DieResult,
+            ..
+        }
+    ));
+    let side = |quantity: &QuantityExpr| match quantity {
+        QuantityExpr::Ref {
+            qty: QuantityRef::ChosenDieResult { side },
+        } => *side,
+        other => panic!("a side of the choice: {other:?}"),
     };
-    // Rebase taxonomy note: main's evolved header vocabulary names this
-    // `unparsed_verb_arguments` where our tree said `roll` — equally red; the
-    // no-RollDie assert above and the trailing-clause description below are unchanged.
-    assert_eq!(name, "unparsed_verb_arguments");
-    assert!(
-        description
-            .as_deref()
-            .is_some_and(|d| d.contains("choose one result")),
-        "the marker must carry the trailing choice clause (the shape Phase 6 will lower), got {description:?}"
-    );
-    // Rebase taxonomy note: both clauses refuse on their unbound result
-    // quantities ("equal to that/other result" — the roll result Phase 6 will
-    // park) rather than on the `deal`/`create` verbs our tree named. Still
-    // honestly red per clause; the chain still reaches dispatch per clause.
-    let names = collect_unimplemented_names(&lowered);
+    let damage = choice.sub_ability.as_deref().unwrap();
+    let Effect::DamageAll { amount, .. } = &*damage.effect else {
+        panic!("damage to each creature: {:?}", damage.effect);
+    };
+    let treasures = damage.sub_ability.as_deref().unwrap();
+    let Effect::Token { count, .. } = &*treasures.effect else {
+        panic!("Treasure tokens: {:?}", treasures.effect);
+    };
     assert_eq!(
-        names.iter().filter(|n| *n == "unparsed_quantity").count(),
-        2,
-        "both the damage and the Treasure clause must refuse on their result quantity, got {names:?}"
+        [side(amount), side(count)],
+        [DieResultSide::Chosen, DieResultSide::Other]
     );
+}
+
+/// CR 706.4: "that result" without a choice between results names something else (Free-Range
+/// Chicken's two equal results) and stays unread.
+#[test]
+fn that_result_without_a_choice_stays_unread() {
+    let (_, lowered) = parse_two_layer(
+        "{1}{G}: Roll two six-sided dice. If both results are the same, this creature gets +X/+X until end of turn, where X is that result. If the total of those results is equal to any other total you have rolled this turn for this ability, sacrifice it.",
+        "Free-Range Chicken",
+        &["Creature"],
+        &["Chicken"],
+    );
+    assert!(lowered_has_roll_die(&lowered));
+    assert!(collect_unimplemented_names(&lowered)
+        .iter()
+        .any(|name| name == "unparsed_quantity"));
 }
 
 #[test]
