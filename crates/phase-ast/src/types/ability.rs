@@ -42140,6 +42140,9 @@ pub enum AbilityTag {
     Augment,
     /// CR 702.43a: This ability originated from a Modular keyword definition — stamped only on the dies-transfer triggered ability, never on the "enters with N +1/+1 counters" static half.
     Modular,
+    /// CR 717.2a: "[Cost]: Level N" of a Class. No keyword, but mana can be restricted to it
+    /// ("to gain a Class level", Sorcerer Class).
+    ClassLevel,
 }
 
 impl AbilityTag {
@@ -42159,6 +42162,7 @@ impl AbilityTag {
             AbilityTag::Equip => "equip",
             AbilityTag::Augment => "augment",
             AbilityTag::Modular => "modular",
+            AbilityTag::ClassLevel => "class level",
         }
     }
 
@@ -42176,6 +42180,7 @@ impl AbilityTag {
             "equip" => Some(AbilityTag::Equip),
             "augment" => Some(AbilityTag::Augment),
             "modular" => Some(AbilityTag::Modular),
+            "class level" => Some(AbilityTag::ClassLevel),
             _ => None,
         }
     }

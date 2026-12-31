@@ -138,6 +138,9 @@ expression: "&ir"
               }
             }
           ],
+          "ability_tag": {
+            "type": "ClassLevel"
+          },
           "condition": null,
           "optional_targeting": false,
           "optional": false,
@@ -191,29 +194,26 @@ expression: "&ir"
                         "Blue",
                         "Red"
                       ]
-                    }
+                    },
+                    "restrictions": [
+                      {
+                        "Any": [
+                          {
+                            "SpellType": "Instant or Sorcery"
+                          },
+                          {
+                            "ActivateTagged": {
+                              "type": "ClassLevel"
+                            }
+                          }
+                        ]
+                      }
+                    ]
                   },
                   "cost": {
                     "type": "Tap"
                   },
-                  "sub_ability": {
-                    "kind": "Spell",
-                    "effect": {
-                      "type": "Unimplemented",
-                      "name": "unparsed_verb_arguments",
-                      "description": "Spend this mana only to cast an instant or sorcery spell or to gain a Class level"
-                    },
-                    "cost": null,
-                    "sub_ability": null,
-                    "duration": null,
-                    "description": null,
-                    "target_prompt": null,
-                    "condition": null,
-                    "optional_targeting": false,
-                    "optional": false,
-                    "forward_result": false,
-                    "sub_link": "SequentialSibling"
-                  },
+                  "sub_ability": null,
                   "duration": null,
                   "description": "{T}: Add {U} or {R}. Spend this mana only to cast an instant or sorcery spell or to gain a Class level.",
                   "target_prompt": null,
@@ -290,6 +290,9 @@ expression: "&ir"
               }
             }
           ],
+          "ability_tag": {
+            "type": "ClassLevel"
+          },
           "condition": null,
           "optional_targeting": false,
           "optional": false,

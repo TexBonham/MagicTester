@@ -2535,9 +2535,29 @@ fn parse_face_down_spell_clause(clause: &str, clause_lower: &str) -> Option<Mana
     .map(|(restriction, _)| restriction)
 }
 
+/// CR 106.6 + CR 717.2a: Recognize the "gain a Class level" clause of a disjunctive
+/// spend restriction (Sorcerer Class: "cast an instant or sorcery spell or to gain a
+/// Class level"), the payment for a level ability of any Class.
+fn parse_class_level_clause(clause_lower: &str) -> Option<ManaSpendRestriction> {
+    all_consuming(value(
+        ManaSpendRestriction::ActivateTagged(AbilityTag::ClassLevel),
+        (
+            opt(tag::<_, _, OracleError<'_>>("to ")),
+            tag("gain a class level"),
+        ),
+    ))
+    .parse(clause_lower)
+    .ok()
+    .map(|(_, restriction)| restriction)
+}
+
 fn parse_disjunctive_clause(clause: &str) -> Option<ManaSpendRestriction> {
     let clause = clause.trim();
     let clause_lower = clause.to_lowercase();
+
+    if let Some(restriction) = parse_class_level_clause(&clause_lower) {
+        return Some(restriction);
+    }
 
     // CR 116.2m + CR 709.5e: Non-cast door-unlock special-action clause — tried
     // before the cast/activate arms so "unlock doors" isn't mistaken for a cast

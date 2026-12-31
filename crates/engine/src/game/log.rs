@@ -1741,6 +1741,7 @@ fn format_segments_inner(
                 AbilityTag::Augment => " activates augment: ",
                 // CR 702.43a: Modular's tagged ability is triggered — it never emits a KeywordAbilityActivated event, so this arm is unreachable.
                 AbilityTag::Modular => " activates modular: ",
+                AbilityTag::ClassLevel => " activates a Class level: ",
             };
             vec![
                 player_seg(state, *player_id),

@@ -35431,7 +35431,8 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::Backup
         | AbilityTag::PowerUp
         | AbilityTag::Augment
-        | AbilityTag::Modular => None,
+        | AbilityTag::Modular
+        | AbilityTag::ClassLevel => None,
     }
 }
 
