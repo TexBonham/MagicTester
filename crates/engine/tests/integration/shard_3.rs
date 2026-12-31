@@ -323,6 +323,7 @@ mod fold_into_aether_counter_put;
 mod for_each_player_choose_target_group;
 mod for_each_player_target_fanout;
 mod for_each_put_counter_head;
+mod for_each_repeats_only_its_sentence;
 mod for_the_ancestors_chosen_creature_type_4834;
 mod forage_own_graveyard;
 mod forced_discard_tracked_set_draw;

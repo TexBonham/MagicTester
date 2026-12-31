@@ -24308,6 +24308,9 @@ fn pin_parked_mass_pump_to_chain_set(
 /// library for a basic land card and put it onto the battlefield. Then each player
 /// who searched their library this way shuffles." (From the Ashes). Those steps
 /// belong to each repetition and stay.
+///
+/// CR 608.2c: and the same for a "for each" repeat that asks nothing
+/// ([`sentence_after_for_each`]).
 fn strip_sibling_tail_before_last_member(
     ability: &mut ResolvedAbility,
     iteration: usize,
@@ -24316,8 +24319,8 @@ fn strip_sibling_tail_before_last_member(
     let asks_for_each_published_member = ability.unless_pay.is_some()
         || (ability.optional && ability.context.parent_target_iteration_members.is_some());
     if iteration + 1 >= total_iterations
-        || !asks_for_each_published_member
-        || sentence_after_question(ability).is_none()
+        || !((asks_for_each_published_member && sentence_after_question(ability).is_some())
+            || sentence_after_for_each(ability).is_some())
     {
         return;
     }
@@ -24333,6 +24336,25 @@ fn strip_sibling_tail_before_last_member(
             .expect("the loop's condition found a step");
     }
     last_step.sub_ability = None;
+}
+
+/// CR 608.2c: the sentence after "For each <thing>, do A and B." ("Then each player draws a card.",
+/// Selvala, Explorer Returned). The repetition covers its own sentence only, so the next one is
+/// performed once, however often the first was, zero times included. `None` for "repeat this
+/// process" (the process is everything printed before it), for a next sentence that reads this
+/// repetition's answer or object, and where the first step is a sentence of its own (the callers
+/// keep those rules).
+fn sentence_after_for_each(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
+    let has_steps = ability
+        .sub_ability
+        .as_deref()
+        .is_some_and(|step| !starts_independent_instruction(step));
+    if ability.repeat_timing != crate::types::ability::RepeatForTiming::SimultaneousInstances
+        || !has_steps
+    {
+        return None;
+    }
+    sentence_after_question(ability).filter(|sentence| !effect_refs_parent_target(&sentence.effect))
 }
 
 /// The next sentence after `ability` and its own steps, unless it reads the answer
@@ -37611,7 +37633,7 @@ fn resolve_chain_body(
                     if iteration > 0 && member.is_none() {
                         forget_pre_loop_object_choice(&mut full_chain_iteration);
                     }
-                    if member_driven {
+                    if member_driven || sentence_after_for_each(&full_chain_iteration).is_some() {
                         strip_sibling_tail_before_last_member(
                             &mut full_chain_iteration,
                             iteration,
@@ -37972,7 +37994,15 @@ fn resolve_chain_body(
                 iteration += 1;
             }
             if repeated_full_chain {
-                return Ok(progress);
+                // CR 608.2c: repeated zero times, the "for each" sentence does nothing, and the
+                // sentence after it is still performed.
+                let Some(sentence) = sentence_after_for_each(effective).filter(|_| iterations == 0)
+                else {
+                    return Ok(progress);
+                };
+                let mut skipped = effective.clone();
+                skipped.sub_ability = Some(Box::new(sentence.clone()));
+                joined_run_tail = Some(Box::new(skipped));
             }
             if publishes_created_union && !progress.is_pending() {
                 publish_created_token_pins(state, &repetition_created);
