@@ -15860,8 +15860,8 @@ fn parse_effect_clause_fallback(
         return clause;
     }
 
-    // CR 701.20a: "reveal it" / "reveal them" — standalone reveal of a referenced object
-    // (e.g., the card looked at via a dig effect). Maps to RevealTop { count: 1 }.
+    // CR 701.20a: "reveal it" / "reveal them" — standalone reveal of a referenced object:
+    // the cards just drawn, or the card looked at via a dig effect (RevealTop { count: 1 }).
     if let Ok((rest, _)) =
         alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))).parse(tp.lower)
     {
@@ -15872,6 +15872,13 @@ fn parse_effect_clause_fallback(
         .parse(rest.trim_end_matches('.'))
         .is_ok()
         {
+            // CR 608.2c: "draw a card and reveal it" shows the card drawn, which is in the
+            // hand by now.
+            if ctx.prior_clause_draws {
+                return parsed_clause(Effect::Reveal {
+                    target: TargetFilter::ParentTarget,
+                });
+            }
             return parsed_clause(Effect::RevealTop {
                 player: TargetFilter::Controller,
                 count: 1,
@@ -62165,6 +62172,10 @@ fn parse_effect_chain_ir_body(
             // chain is attachable, so the pronoun cannot name the chosen target.
             source_becomes_attachment_in_chain: chain_source_becomes_attachment(builder.clauses()),
             prior_clause_moves_to_battlefield: prior_clause_moves_to_battlefield(builder.clauses()),
+            prior_clause_draws: matches!(
+                prior_emitted_effect(builder.clauses()),
+                Some(Effect::Draw { .. })
+            ),
             prior_battlefield_arrivals: matches!(
                 prior_emitted_effect(builder.clauses()),
                 Some(

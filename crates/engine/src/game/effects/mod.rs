@@ -7716,7 +7716,8 @@ fn inherit_missing_parent_referent(child: &mut ResolvedAbility, parent: &Resolve
         | ParentTargetMissingReason::RevealHandChoice
         | ParentTargetMissingReason::ExileTop
         | ParentTargetMissingReason::RevealUntil
-        | ParentTargetMissingReason::SearchLibrary),
+        | ParentTargetMissingReason::SearchLibrary
+        | ParentTargetMissingReason::Draw),
     ) = parent.parent_target_missing_reason
     {
         if child.targets.is_empty() {
@@ -40752,14 +40753,14 @@ fn resolve_chain_body(
             }
             progress = resolve_ability_chain_step(state, &payment, events, depth + 1)?;
         } else if sub.targets.is_empty()
-            && !state.last_zone_changed_ids.is_empty()
             && matches!(ability.effect, Effect::Draw { .. })
             && matches!(sub.effect, Effect::Reveal { .. })
         {
             // CR 701.20a: "Draw N cards and reveal them" — the pronoun refers to
             // the cards that just moved into the hand, not a separate library
             // reveal. Forward the draw's ZoneChanged objects as reveal targets
-            // (Mad Wizard's Lair and the same draw-then-reveal class).
+            // (Mad Wizard's Lair and the same draw-then-reveal class). CR 609.3:
+            // nothing drawn, nothing revealed.
             let mut sub_with_targets = sub.as_ref().clone();
             sub_with_targets.set_unpinned_targets(
                 state
@@ -40774,6 +40775,10 @@ fn resolve_chain_body(
                 effect_context_object.as_ref(),
                 state,
             );
+            if sub_with_targets.targets.is_empty() {
+                sub_with_targets.parent_target_missing_reason =
+                    Some(crate::types::ability::ParentTargetMissingReason::Draw);
+            }
             progress = resolve_ability_chain_step(state, &sub_with_targets, events, depth + 1)?;
         } else if sub.targets.is_empty()
             && !state.last_zone_changed_ids.is_empty()

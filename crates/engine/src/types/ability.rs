@@ -3579,6 +3579,9 @@ pub enum ParentTargetMissingReason {
     /// `ParentTarget` falls back to the ability source, and an Archdruid's Charm
     /// that found nothing would put itself into its owner's hand.
     SearchLibrary,
+    /// CR 609.3 + CR 608.2c: a `Draw` drew no card (an empty library, or something else happened
+    /// instead), so the `Reveal` behind it ("draw a card and reveal it") has nothing to show.
+    Draw,
     /// CR 608.2b: legality validation emptied an announced binding. Its
     /// inherited anaphors remain bound to that unavailable announcement.
     IllegalAnnouncement { origin: TargetReadOrigin },
@@ -3602,6 +3605,7 @@ impl ParentTargetMissingReason {
             Self::ExileTop => Self::ExileTop,
             Self::RevealUntil => Self::RevealUntil,
             Self::SearchLibrary => Self::SearchLibrary,
+            Self::Draw => Self::Draw,
         }
     }
 }
@@ -3622,6 +3626,7 @@ mod parent_target_missing_reason_tests {
             ParentTargetMissingReason::ExileTop,
             ParentTargetMissingReason::RevealUntil,
             ParentTargetMissingReason::SearchLibrary,
+            ParentTargetMissingReason::Draw,
         ] {
             let json = serde_json::to_string(&Some(reason)).unwrap();
             assert_eq!(
