@@ -22003,6 +22003,23 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
             )));
             clause
         }
+        // CR 601.2c: the attacker of "blocks target creature" is announced after the blocker.
+        ImperativeFamilyAst::ForceBlock {
+            attacker,
+            attacker_target: Some(target),
+            duration,
+        } => {
+            let mut clause = parsed_clause(Effect::ForceBlock {
+                target: TargetFilter::Any,
+                attacker,
+                duration,
+            });
+            clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::TargetOnly { target },
+            )));
+            clause
+        }
         // All other arms produce a bare Effect with no sub_ability chain.
         other => parsed_clause(lower_imperative_family_effect(other)),
     }
@@ -22031,62 +22048,74 @@ fn parse_force_block_ast(input: &str, ctx: &ParseContext) -> Option<ImperativeFa
         .map(|(_, duration)| duration)
     };
 
-    if let Some(duration) = parse_duration(rest) {
-        return Some(ImperativeFamilyAst::ForceBlock {
-            attacker: None,
-            duration,
-        });
+    let blocks = |attacker, duration| ImperativeFamilyAst::ForceBlock {
+        attacker,
+        attacker_target: None,
+        duration,
+    };
+
+    // "blocks this turn if able"; "it blocks each attacking creature this turn if able" (Blaze of
+    // Glory) asks for one block at least, too.
+    let (any_attacker, _) = opt(tag::<_, _, OracleError<'_>>("each attacking creature "))
+        .parse(rest)
+        .ok()?;
+    if let Some(duration) = parse_duration(any_attacker) {
+        return Some(blocks(None, duration));
     }
     if let Ok((tail, _)) =
         alt((tag::<_, _, OracleError<'_>>("~ "), tag("this creature "))).parse(rest)
     {
-        if let Some(duration) = parse_duration(tail) {
-            return Some(ImperativeFamilyAst::ForceBlock {
-                attacker: Some(ForceBlockAttackerRef::Source),
-                duration,
-            });
-        }
+        return Some(blocks(
+            Some(ForceBlockAttackerRef::Source),
+            parse_duration(tail)?,
+        ));
     }
     if let Ok((tail, _)) = tag::<_, _, OracleError<'_>>("it ").parse(rest) {
-        if ctx.in_trigger && matches!(ctx.subject.as_ref(), Some(TargetFilter::Typed(_))) {
-            if let Some(duration) = parse_duration(tail) {
-                return Some(ImperativeFamilyAst::ForceBlock {
-                    attacker: Some(ForceBlockAttackerRef::EventSource),
-                    duration,
-                });
-            }
-        }
+        return Some(blocks(
+            Some(force_block_pronoun_attacker(ctx)?),
+            parse_duration(tail)?,
+        ));
+    }
+    // CR 601.2c: "target creature blocks target creature this turn if able" (Hunt Down) announces
+    // the blocker first and the attacker second.
+    if tag::<_, _, OracleError<'_>>("target ").parse(rest).is_ok() {
+        let (filter, tail) = parse_target(rest);
+        return Some(ImperativeFamilyAst::ForceBlock {
+            attacker: Some(ForceBlockAttackerRef::DeclaredTarget { index: 1 }),
+            attacker_target: Some(filter),
+            duration: parse_duration(tail.trim_start())?,
+        });
     }
     // CR 603.2 + CR 506.3: an event-referential demonstrative needs a typed
     // attacking-creature antecedent from a trigger. The shared nom production
     // rejects arbitrary text and non-attacker nouns before this effect is built.
+    // Any other words between "block" and the duration stay unread: a requirement
+    // to block just any attacker is not what they ask for.
     if ctx.in_trigger && matches!(ctx.subject.as_ref(), Some(TargetFilter::Typed(_))) {
-        if let Ok((tail, _referent)) = nom_target::parse_demonstrative_attacker_referent(rest) {
-            if let Some(duration) = parse_duration(tail) {
-                return Some(ImperativeFamilyAst::ForceBlock {
-                    attacker: Some(ForceBlockAttackerRef::EventSource),
-                    duration,
-                });
-            }
-        }
+        let (tail, _referent) = nom_target::parse_demonstrative_attacker_referent(rest).ok()?;
+        return Some(blocks(
+            Some(ForceBlockAttackerRef::EventSource),
+            parse_duration(tail)?,
+        ));
     }
+    None
+}
 
-    // Preserve the existing generic grammar: modifiers between "block(s)" and
-    // the duration still produce an attacker-agnostic requirement. Exact
-    // source/event referents above take precedence when their typed forms match.
-    if nom_primitives::scan_contains(rest, "this turn if able") {
-        Some(ImperativeFamilyAst::ForceBlock {
-            attacker: None,
-            duration: Duration::UntilEndOfTurn,
-        })
-    } else if nom_primitives::scan_contains(rest, "this combat if able") {
-        Some(ImperativeFamilyAst::ForceBlock {
-            attacker: None,
-            duration: Duration::UntilEndOfCombat,
-        })
-    } else {
-        None
+/// CR 509.1c: the attacker that "blocks it" names: in a trigger the creature that the condition is
+/// about (this creature itself; the one that attacks, which for an Equipment is the one that was
+/// equipped then, per the rulings on Grappling Hook), otherwise the target of the sentence before.
+fn force_block_pronoun_attacker(ctx: &ParseContext) -> Option<ForceBlockAttackerRef> {
+    if ctx.in_trigger {
+        return match ctx.subject.as_ref()? {
+            TargetFilter::SelfRef => Some(ForceBlockAttackerRef::Source),
+            TargetFilter::Typed(_) | TargetFilter::AttachedTo => {
+                Some(ForceBlockAttackerRef::EventSource)
+            }
+            _ => None,
+        };
     }
+    ctx.parent_target_available
+        .then_some(ForceBlockAttackerRef::DeclaredTarget { index: 0 })
 }
 
 fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
@@ -22105,7 +22134,11 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
         ImperativeFamilyAst::Assimilate { .. } => {
             unreachable!("Assimilate lowering constructs a sub-ability chain")
         }
-        ImperativeFamilyAst::ForceBlock { attacker, duration } => Effect::ForceBlock {
+        ImperativeFamilyAst::ForceBlock {
+            attacker,
+            attacker_target: _,
+            duration,
+        } => Effect::ForceBlock {
             target: TargetFilter::Any,
             attacker,
             duration,

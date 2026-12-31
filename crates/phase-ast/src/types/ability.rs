@@ -5167,6 +5167,11 @@ pub enum ForceBlockAttackerRef {
     Source,
     /// "blocks that Wolf if able" from a narrowed attack trigger event.
     EventSource,
+    /// CR 601.2c + CR 608.2c: a target that the spell or ability announced, by its place among
+    /// them: the creature that an earlier sentence targeted ("Up to one other target creature
+    /// blocks it", Monstrous Step) or the second one of "target creature blocks target creature"
+    /// (Hunt Down).
+    DeclaredTarget { index: usize },
 }
 
 // ---------------------------------------------------------------------------

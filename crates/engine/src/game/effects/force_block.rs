@@ -1,7 +1,8 @@
 use crate::game::game_object::ObjectIncarnationRefExt;
-use crate::game::targeting::resolved_object_ids_for_filter;
+use crate::game::targeting::{resolve_live_parent_slot_from_root, resolved_object_ids_for_filter};
 use crate::types::ability::{
-    ContinuousModification, Effect, EffectError, EffectKind, ResolvedAbility, TargetFilter,
+    ContinuousModification, Effect, EffectError, EffectKind, ForceBlockAttackerRef,
+    ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, TransientContinuousEffectBindings};
@@ -34,13 +35,25 @@ pub fn resolve(
         } => (
             target,
             ability.force_block_attacker.or_else(|| match attacker {
-                Some(crate::types::ability::ForceBlockAttackerRef::Source) => ability
-                    .source_incarnation
-                    .map(|incarnation| ObjectIncarnationRef {
-                        object_id: ability.source_id,
-                        incarnation,
-                    }),
-                _ => None,
+                Some(ForceBlockAttackerRef::Source) => {
+                    ability
+                        .source_incarnation
+                        .map(|incarnation| ObjectIncarnationRef {
+                            object_id: ability.source_id,
+                            incarnation,
+                        })
+                }
+                // CR 608.2b: a target that is illegal by now names no attacker.
+                Some(ForceBlockAttackerRef::DeclaredTarget { index }) => {
+                    match resolve_live_parent_slot_from_root(state, ability, *index) {
+                        Some(TargetRef::Object(id)) => state
+                            .objects
+                            .get(&id)
+                            .map(ObjectIncarnationRef::from_object),
+                        Some(TargetRef::Player(_)) | None => None,
+                    }
+                }
+                Some(ForceBlockAttackerRef::EventSource) | None => None,
             }),
             attacker.is_some(),
             duration,

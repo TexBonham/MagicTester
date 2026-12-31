@@ -6093,6 +6093,8 @@ impl ResolvedAbility {
                     .as_ref()
                     .map(|source| source.identity.reference),
                 ForceBlockAttackerRef::EventSource => event_attacker,
+                // Read from the announced targets as the instruction resolves.
+                ForceBlockAttackerRef::DeclaredTarget { .. } => None,
             };
         }
         for (_, child) in self.child_links_mut() {
