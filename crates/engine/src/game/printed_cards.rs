@@ -781,14 +781,33 @@ pub fn intrinsic_copiable_values(obj: &GameObject) -> CopiableValues {
             Arc::clone(&obj.base_static_definitions),
         ),
     };
+    // CR 719.3b + CR 707.2: a spell cast prototyped, and the permanent it becomes, has the
+    // prototype's mana cost, color, power and toughness, and a copy has them too.
+    let prototype = obj.prototype_form.as_ref().filter(|_| !obj.face_down);
+    let (mana_cost, color, power, toughness, perpetual_base_pt) = match prototype {
+        Some(form) => (
+            form.mana_cost.clone(),
+            form.colors.clone(),
+            Some(form.power),
+            Some(form.toughness),
+            None,
+        ),
+        None => (
+            obj.base_mana_cost.clone(),
+            obj.base_color.clone(),
+            obj.copiable_base_power(Reader::Bookkeeping),
+            obj.copiable_base_toughness(Reader::Bookkeeping),
+            obj.shown_perpetual_base(),
+        ),
+    };
     CopiableValues {
         name: obj.base_name.clone(),
-        mana_cost: obj.base_mana_cost.clone(),
-        color: obj.base_color.clone(),
+        mana_cost,
+        color,
         card_types: obj.base_card_types.clone(),
-        power: obj.copiable_base_power(Reader::Bookkeeping),
-        toughness: obj.copiable_base_toughness(Reader::Bookkeeping),
-        perpetual_base_pt: obj.shown_perpetual_base(),
+        power,
+        toughness,
+        perpetual_base_pt,
         loyalty: obj.base_loyalty,
         printed_loyalty: obj.base_printed_loyalty,
         keywords: obj.base_keywords.clone(),
