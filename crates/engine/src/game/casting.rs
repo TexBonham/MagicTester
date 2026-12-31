@@ -9660,20 +9660,73 @@ fn cast_free_origin_admits_object(
     obj: &crate::game::game_object::GameObject,
     origin: CastFreeOrigin,
 ) -> bool {
-    if obj.owner != player {
+    match (origin, obj.zone) {
+        (_, Zone::Hand) => obj.owner == player,
+        (CastFreeOrigin::Hand, _) => false,
+        (CastFreeOrigin::DefaultCastPermission, Zone::Command) => {
+            obj.owner == player
+                && state.format_config.command_zone
+                && (obj.is_commander
+                    || (obj.is_signature_spell() && oathbreaker_on_battlefield(state, player)))
+        }
+        (CastFreeOrigin::DefaultCastPermission, _) => {
+            castable_there_for_its_mana_cost(state, player, obj)
+        }
+    }
+}
+
+/// CR 118.9a + CR 601.2b: whether something lets `player` cast this card from exile, a library or
+/// a graveyard for its mana cost, whoever owns it. "You may cast Dragon spells without paying
+/// their mana costs" (Dracogenesis) names no zone, so it can stand in for that cost there, too.
+/// It can't where the permission is an alternative cost itself (flashback, another "without
+/// paying", life instead of mana): only one can be applied. A cost with {X} is left as it is,
+/// because no choice is offered there and X would have to be 0.
+fn castable_there_for_its_mana_cost(
+    state: &GameState,
+    player: PlayerId,
+    obj: &crate::game::game_object::GameObject,
+) -> bool {
+    use crate::types::statics::{CastCostMode, CastExtraCost, ExileCastCost};
+    if casting_costs::cost_has_x(&obj.mana_cost) {
         return false;
     }
-    match origin {
-        CastFreeOrigin::Hand => obj.zone == Zone::Hand,
-        CastFreeOrigin::DefaultCastPermission => match obj.zone {
-            Zone::Hand => true,
-            Zone::Command => {
-                state.format_config.command_zone
-                    && (obj.is_commander
-                        || (obj.is_signature_spell() && oathbreaker_on_battlefield(state, player)))
-            }
-            _ => false,
-        },
+    let replaces_mana = |extra: &Option<CastExtraCost>| {
+        matches!(
+            extra,
+            Some(CastExtraCost {
+                mode: CastCostMode::Alternative,
+                ..
+            })
+        )
+    };
+    let by_a_grant_on_the_card = || {
+        play_from_exile_permission_source(
+            state,
+            obj,
+            player,
+            state.turn_number,
+            Some(CardPlayMode::Cast),
+        )
+        .is_some()
+    };
+    match obj.zone {
+        Zone::Exile => {
+            by_a_grant_on_the_card()
+                || exile_cast_permission_source_full(state, player, obj.id, None).is_some_and(
+                    |source| {
+                        source.cost == ExileCastCost::PayNormalCost
+                            && !replaces_mana(source.extra_cost)
+                    },
+                )
+        }
+        Zone::Library => top_of_library_grant_for_object(state, player, obj.id, CardPlayMode::Cast)
+            .is_some_and(|grant| grant.alt_cost.is_none()),
+        Zone::Graveyard => {
+            by_a_grant_on_the_card()
+                || graveyard_permission_source(state, player, obj.id)
+                    .is_some_and(|source| !replaces_mana(source.extra_cost))
+        }
+        _ => false,
     }
 }
 
@@ -9866,7 +9919,17 @@ fn unlimited_hand_cast_free_applies(
     obj: &crate::game::game_object::GameObject,
     casting_variant: CastingVariant,
 ) -> bool {
+    // CR 118.9a: from any other zone only a cast for the mana cost can become free; flashback and
+    // the like are alternative costs already.
+    let pays_the_mana_cost = matches!(obj.zone, Zone::Hand | Zone::Command)
+        || matches!(
+            casting_variant,
+            CastingVariant::Normal
+                | CastingVariant::GraveyardPermission { .. }
+                | CastingVariant::ExilePermission { .. }
+        );
     !matches!(casting_variant, CastingVariant::HandPermission { .. })
+        && pays_the_mana_cost
         && unlimited_hand_cast_free_source(state, player, obj).is_some()
 }
 

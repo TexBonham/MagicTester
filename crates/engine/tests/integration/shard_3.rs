@@ -335,6 +335,7 @@ mod fractalize;
 mod frameless_discard_pause_records_discard;
 mod frantic_inventory_graveyard_count;
 mod free_cast_from_hand_after_a_target;
+mod free_dragons_from_any_zone;
 mod freeform_deck_rules;
 mod frodo_ringbearer_must_be_blocked_gate;
 mod frontline_heroism;
