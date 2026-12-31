@@ -597,6 +597,7 @@ face = [
   { key = "ghastly conscription", class = "wrong_count", clauses = ["Exile all creature cards from target player's graveyard in a face-down pile", "then manifest those cards."] },
   { key = "ghost of ramirez depietro", class = "dropped_qualifier", clauses = ["Whenever Ghost of Ramirez DePietro deals combat damage to a player, choose up to one target card in a graveyard that was discarded or put there from a library this turn."] },
   { key = "ghosts of the innocent", class = "missing_effect", clauses = ["If a source would deal damage to a permanent or player, it deals half that damage, rounded down, to that permanent or player instead."] },
+  { key = "ghouls' night out", class = "wrong_duration", clauses = ["For each player, choose a creature card in that player's graveyard. Put those cards onto the battlefield under your control. They're black Zombies in addition to their other colors and types and they gain decayed."] },
   { key = "giant fire beetles", class = "extra_effect", clauses = ["double team"] },
   { key = "giant oyster", class = "missing_effect", clauses = ["and at the beginning of each of your draw steps, put a -1/-1 counter on that creature."] },
   { key = "giant shark", class = "trigger_wrong", clauses = ["Whenever this creature blocks or becomes blocked by a creature that has been dealt damage this turn, this creature gets +2/+0 and gains trample until end of turn."] },
