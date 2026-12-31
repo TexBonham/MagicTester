@@ -667,6 +667,7 @@ mod x_ceiling_of_a_spell;
 mod x_in_mana_cost_filter;
 mod x_mana_graveyard_exile_cost;
 mod x_mana_sacrifice_residual;
+mod x_paid_with_one_color;
 mod x_prevention_amount;
 mod x_tap_activation;
 mod xantid_swarm_defending_player_cant_cast;

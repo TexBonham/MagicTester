@@ -30620,8 +30620,13 @@ fn counted_max_x_value(
     // than for `{C}` (Forsaken Monument), or a color costs life that {X} would need, the
     // colored part of the cost decides as well. Then the payment itself is asked, for a
     // spell that nothing but mana helps to pay.
-    let colors_decide =
-        mana_sources::life_is_short_for_mana(state, player) || mana_from_taps.depends_on_the_type();
+    // CR 601.2b + CR 601.2h: "spend only black mana on X" lets only that mana raise X.
+    let x_colors = super::casting::spend_only_on_x_info(state, pending.object_id)
+        .0
+        .filter(|_| pending.activation_ability_index.is_none());
+    let colors_decide = x_colors.is_some()
+        || mana_sources::life_is_short_for_mana(state, player)
+        || mana_from_taps.depends_on_the_type();
     let only_mana_pays = tap_mode.is_none()
         && delve_capacity == 0
         && exile_reduction_capacity == 0
@@ -30630,15 +30635,47 @@ fn counted_max_x_value(
         return by_amount;
     }
     largest_x_satisfying_at_most(by_amount, |x| {
+        let mut total =
+            super::casting::recompute_pending_mana_total(state, player, pending, Some(x));
+        if let Some(colors) = &x_colors {
+            demand_colors_for_x(state, pending, x, &mut total, colors);
+        }
         super::casting::can_feasibly_pay_mana_cost_with_options(
             state,
             player,
             object_id,
-            &super::casting::recompute_pending_mana_total(state, player, pending, Some(x)),
+            &total,
             super::casting::PausedManaPayment::Resumable,
             mana_sources::CapacityUse::Castability,
         )
     })
+}
+
+/// CR 601.2h: a mana total in which the part that {X} stands for asks for one of `colors`, as
+/// colored symbols do, so that the ordinary check answers for "spend only black mana on X". How
+/// much of the total that part is, after the reductions, the payment itself counts.
+fn demand_colors_for_x(
+    state: &GameState,
+    pending: &PendingCast,
+    x: u32,
+    total: &mut ManaCost,
+    colors: &[crate::types::mana::ManaColor],
+) {
+    let (Some(shard), Some(object)) = (
+        ManaCostShard::for_colors(colors),
+        state.objects.get(&pending.object_id),
+    ) else {
+        return;
+    };
+    let mut at_x = pending.clone();
+    at_x.ability.set_chosen_x_recursive(x);
+    at_x.cost = total.clone();
+    let count = super::casting::compute_spend_only_on_x_generic_count(state, object, &at_x);
+    if let ManaCost::Cost { shards, generic } = total {
+        let count = count.min(*generic);
+        *generic -= count;
+        shards.extend(std::iter::repeat_n(shard, count as usize));
+    }
 }
 
 /// Largest `x` for which `predicate(x)` holds, given `predicate` is a monotone
