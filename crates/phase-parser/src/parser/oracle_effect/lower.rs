@@ -502,6 +502,61 @@ pub(super) fn let_the_payer_copy_this_spell(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 701.20e + CR 608.2c: "Look at the top twenty cards of your library. You may reveal up to two
+/// creature cards from among them. If this spell was bargained, put the revealed cards onto the
+/// battlefield. Otherwise, put the revealed cards into your hand." (Thunderous Debut). The next
+/// sentences move the revealed cards from the library, where a look leaves them, and none names the
+/// other cards, so those stay in the library too.
+pub(super) fn keep_a_look_in_the_library(def: &mut AbilityDefinition) {
+    fn moves_the_revealed_cards(node: &AbilityDefinition) -> bool {
+        matches!(
+            &*node.effect,
+            Effect::ChangeZoneAll {
+                origin: None | Some(Zone::Exile),
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
+    }
+
+    let mut next = Some(def);
+    while let Some(node) = next {
+        if let Effect::Dig {
+            keep_count: Some(1..),
+            destination: None,
+            rest_destination: None,
+            rest_split_top_count: None,
+            rest_remainder,
+            ..
+        } = &mut *node.effect
+        {
+            if let Some(then) = node.sub_ability.as_deref_mut().filter(|then| {
+                moves_the_revealed_cards(then)
+                    && then
+                        .else_ability
+                        .as_deref()
+                        .is_none_or(moves_the_revealed_cards)
+            }) {
+                *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                for step in [
+                    Some(&mut *then.effect),
+                    then.else_ability
+                        .as_deref_mut()
+                        .map(|other| &mut *other.effect),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if let Effect::ChangeZoneAll { origin, .. } = step {
+                        *origin = None;
+                    }
+                }
+            }
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2c: After a "choose a card …" interactive selection, the chained
 /// "… {remove|put} that many counters {from|on} it" continuation's "it" refers to
 /// the chosen card. The standalone continuation clause lowers its "it" anaphor to

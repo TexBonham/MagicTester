@@ -385,6 +385,7 @@ mod lone_pick_follow_up_instructions;
 mod look_and_exile_anaphor_bindings;
 mod look_at_prompt_departure;
 mod look_reveals_only_the_kept;
+mod looked_at_cards_stay_or_go_as_named;
 mod loop_only_dependency_fallback;
 mod loot_anomaly_positive_power;
 mod lose_control_this_turn_delayed_trigger;

@@ -6154,6 +6154,8 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // CR 608.2c + CR 122.1: bind a mass `PutCounterAll` head's chained "untap
     // them" to the countered set (Lulu, Loyal Hollyphant).
     patch_population_head_tap_anaphor(&mut result);
+    // CR 701.20e: a look moves no card that no sentence names.
+    super::lower::keep_a_look_in_the_library(&mut result);
     // CR 608.2c: "If the player does, they may copy this spell".
     super::lower::let_the_payer_copy_this_spell(&mut result);
     // CR 608.2c: bind a "choose a card …, then {put|remove} counters {on|from} it"
