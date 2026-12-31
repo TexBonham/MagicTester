@@ -209,6 +209,7 @@ mod become_prepared_declared_target;
 mod becomes_target_counters_what_targeted;
 mod becomes_target_of_an_opponents_spell;
 mod becomes_target_paused_cast_triggers;
+mod becoming_a_creature_type_keeps_card_types;
 mod before_combat_step_windows;
 mod behold_chosen_object_power_damage;
 mod belbe_thornbow_life_loss;

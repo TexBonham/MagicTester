@@ -573,7 +573,6 @@ face = [
   { key = "gideon's triumph", class = "wrong_object", clauses = ["If you control a Gideon planeswalker, that player sacrifices two of those creatures of their choice instead."] },
   { key = "gideon, the oathsworn", class = "wrong_object", clauses = ["Whenever you attack with two or more non-Gideon creatures, put a +1/+1 counter on each of those creatures."] },
   { key = "gift of the deity", class = "missing_effect", clauses = ["As long as enchanted creature is green, it gets +1/+1 and all creatures able to block it do so."] },
-  { key = "gift of tusks", class = "extra_effect", clauses = ["Until end of turn, target creature loses all abilities and becomes a green Elephant with base power and toughness 3/3."] },
   { key = "gifts given", class = "wrong_zone", clauses = ["That player chooses two of those cards.", "Put the chosen cards into the player's graveyard and the rest into your hand."] },
   { key = "gilt-leaf winnower", class = "dropped_qualifier", clauses = ["When this creature enters, you may destroy target non-Elf creature whose power and toughness aren't equal."] },
   { key = "glacial crevasses", class = "dropped_qualifier", clauses = ["Prevent all combat damage that would be dealt this turn."] },

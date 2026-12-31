@@ -1831,52 +1831,14 @@ pub(crate) fn parse_bare_becomes_type_replacement_modifications(
     ) else {
         return Vec::new();
     };
-    let animation_modifications = super::oracle_effect::animation::animation_modifications(&spec);
     if let Some(core_type) = retained_core_type {
-        let mut modifications = animation_modifications;
+        let mut modifications = super::oracle_effect::animation::animation_modifications(&spec);
         if !modifications.contains(&ContinuousModification::AddType { core_type }) {
             modifications.push(ContinuousModification::AddType { core_type });
         }
         return modifications;
     }
-
-    let core_types: Vec<CoreType> = animation_modifications
-        .iter()
-        .filter_map(|modification| match modification {
-            ContinuousModification::AddType { core_type } => Some(*core_type),
-            _ => None,
-        })
-        .collect();
-    let keep_additive_core_types = core_types.len() == 2
-        && core_types.contains(&CoreType::Artifact)
-        && core_types.contains(&CoreType::Creature);
-
-    let mut modifications = Vec::new();
-    let mut set_core_types = false;
-    let mut removed_subtype_sets = Vec::new();
-    for modification in animation_modifications {
-        if matches!(modification, ContinuousModification::AddType { .. }) {
-            if core_types.is_empty() || keep_additive_core_types {
-                modifications.push(modification);
-            } else if !set_core_types {
-                modifications.push(ContinuousModification::SetCardTypes {
-                    core_types: core_types.clone(),
-                });
-                set_core_types = true;
-            }
-            continue;
-        }
-
-        if let ContinuousModification::AddSubtype { subtype } = &modification {
-            let set = noncreature_subtype_set(subtype).unwrap_or(SubtypeSet::Creature);
-            if !removed_subtype_sets.contains(&set) {
-                modifications.push(ContinuousModification::RemoveAllSubtypes { set });
-                removed_subtype_sets.push(set);
-            }
-        }
-        modifications.push(modification);
-    }
-    modifications
+    super::oracle_effect::animation::animation_modifications_with_replacement(&spec, false)
 }
 
 /// CR 613.1f (Layer 6): resolve an animation conjunct tail to the modifications
