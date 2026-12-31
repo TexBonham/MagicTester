@@ -21270,6 +21270,18 @@ fn pump_run_feeds_tracked_set_grant(ability: &ResolvedAbility) -> bool {
     false
 }
 
+/// CR 608.2b: the objects among `ability`'s targets that are still legal now.
+fn live_object_target_ids(state: &GameState, ability: &ResolvedAbility) -> Vec<ObjectId> {
+    ability
+        .live_object_targets(state)
+        .into_iter()
+        .filter_map(|target| match target {
+            TargetRef::Object(id) => Some(id),
+            TargetRef::Player(_) => None,
+        })
+        .collect()
+}
+
 /// CR 608.2c: does the effect of the instruction right after `ability` read the
 /// chain's tracked set ("a copy of that card", "return those creatures")? A
 /// delayed trigger that only carries the set forward (`uses_tracked_set`) or a
@@ -21910,14 +21922,12 @@ fn affected_objects_from_events(
                 && next_effect_reads_chain_set(ability)
                 && is_sole_chain_producer(state, ability) =>
         {
-            ability
-                .live_object_targets(state)
-                .into_iter()
-                .filter_map(|target| match target {
-                    TargetRef::Object(id) => Some(id),
-                    TargetRef::Player(_) => None,
-                })
-                .collect()
+            live_object_target_ids(state, ability)
+        }
+        // CR 608.2c: "X target attacking creatures become blocked. … deals 1 damage to each of
+        // those creatures" (Choking Vines) names the targets, also one that was blocked already.
+        Effect::BecomeBlocked { .. } if next_effect_reads_chain_set(ability) => {
+            live_object_target_ids(state, ability)
         }
         _ => {
             let dest_zone = match effect {
