@@ -7299,6 +7299,7 @@ pub(super) fn prepare_joined_damage_run(
         )
         && !replacement::damage_may_have_one_shot_source_replacement(state, source.source_id)
         && !replacement::damage_replacements_need_joined_run(state, proposals)
+        && !crate::game::triggers::damage_instructions_are_counted(state)
     {
         return None;
     }
