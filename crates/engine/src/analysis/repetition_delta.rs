@@ -4210,6 +4210,7 @@ impl AdvanceOperands for ZoneChangeCombatStatus {
             defending_player: _,
             attack_target,
             attack_target_identity,
+            goaded: _,
         } = self;
         attack_target.operands(f);
         attack_target_identity.operands(f);

@@ -24,6 +24,7 @@ mod a_countered_ability_is_no_countered_spell;
 mod a_dead_copy_does_not_watch_others;
 mod a_false_if_does_not_trigger;
 mod a_girl_and_her_dogs;
+mod a_goaded_creature_or_a_commander_dies;
 mod a_killer_among_us;
 mod a_player_attacks_you_with_creatures;
 mod aang_compound_tail;

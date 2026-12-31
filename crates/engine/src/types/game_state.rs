@@ -3712,6 +3712,10 @@ pub struct ZoneChangeCombatStatus {
     /// CR 400.7: exact permanent recipient at capture; never rebound on reads.
     #[serde(default)]
     pub attack_target_identity: Option<ObjectIncarnationRef>,
+    /// CR 701.15b + CR 603.10a: whether the object was goaded, in or out of combat. A
+    /// source that goads by a static ability may leave in the same event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goaded: bool,
 }
 
 /// CR 508.1a: Snapshot of a creature's public characteristics when it was
