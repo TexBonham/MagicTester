@@ -1,10 +1,12 @@
 //! CR 509.3 + CR 608.2c: "Whenever this creature blocks a creature, that creature doesn't untap
 //! during its controller's next untap step" holds the attacker, not the blocker. With "blocks or
-//! becomes blocked by a creature", "that creature" is always the other one.
+//! becomes blocked by a creature", "that creature" is always the other one, for damage and for
+//! +1/+1 as well.
 
 use engine::game::combat::AttackTarget;
 use engine::game::effects::attach::attach_to;
 use engine::game::keywords::has_keyword;
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
@@ -17,6 +19,11 @@ const WALL_OF_FROST: &str = "Defender\nWhenever this creature blocks a creature,
 const VERTIGO_SPAWN: &str = "Defender\nWhenever this creature blocks a creature, tap that creature. That creature doesn't untap during its controller's next untap step.";
 const SHIELD_OF_THE_RIGHTEOUS: &str = "Equipped creature gets +0/+2 and has vigilance.\nWhenever equipped creature blocks a creature, that creature doesn't untap during its controller's next untap step.\nEquip {2}";
 const BARROW_BLADE: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature blocks or becomes blocked by a creature, that creature loses all abilities until end of turn.\nEquip {1}";
+const SKEWER_SLINGER: &str = "Reach\nWhenever this creature blocks or becomes blocked by a creature, this creature deals 1 damage to that creature.";
+const ASSEMBLED_ALPHAS: &str = "Whenever this creature blocks or becomes blocked by a creature, this creature deals 3 damage to that creature and 3 damage to that creature's controller.";
+const FLAILING_DRAKE: &str = "Flying\nWhenever this creature blocks or becomes blocked by a creature, that creature gets +1/+1 until end of turn.";
+const SAWTOOTH_OGRE: &str = "Whenever this creature blocks or becomes blocked by a creature, this creature deals 1 damage to that creature at end of combat.";
+const FEROCITY: &str = "Enchant creature\nWhenever enchanted creature blocks or becomes blocked, you may put a +1/+1 counter on it.";
 
 fn board() -> GameScenario {
     let mut scenario = GameScenario::new();
@@ -145,6 +152,108 @@ fn barrow_blade_takes_the_abilities_of_the_other_creature() {
         assert_eq!(
             has_keyword(&objects[&reacher], &Keyword::Reach),
             !equipped_attacks
+        );
+    }
+}
+
+/// The creature with `text` and a 5/5 meet in a block, once as attacker and once as blocker. Calls
+/// `check` with the game after the triggers, the creature and the other one.
+fn in_both_roles(
+    (name, power, toughness, text): (&str, i32, i32, &str),
+    check: impl Fn(&mut GameRunner, ObjectId, ObjectId, PlayerId),
+) {
+    for attacks in [true, false] {
+        let mut scenario = board();
+        let (own, others) = if attacks { (P0, P1) } else { (P1, P0) };
+        let creature = scenario
+            .add_creature_from_oracle(own, name, power, toughness, text)
+            .id();
+        let other = scenario
+            .add_creature(others, "Test Archer", 5, 5)
+            .reach()
+            .id();
+        let mut runner = scenario.build();
+        if attacks {
+            block(&mut runner, creature, other);
+        } else {
+            block(&mut runner, other, creature);
+        }
+        check(&mut runner, creature, other, others);
+    }
+}
+
+fn damage(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id].damage_marked(Reader::Outside)
+}
+
+#[test]
+fn the_other_creature_is_dealt_the_damage() {
+    in_both_roles(
+        ("Skewer Slinger", 1, 3, SKEWER_SLINGER),
+        |runner, slinger, giant, _| {
+            assert_eq!((damage(runner, slinger), damage(runner, giant)), (0, 1));
+        },
+    );
+    in_both_roles(
+        ("Assembled Alphas", 5, 5, ASSEMBLED_ALPHAS),
+        |runner, alphas, giant, others| {
+            assert_eq!((damage(runner, alphas), damage(runner, giant)), (0, 3));
+            let lives = [P0, P1].map(|player| runner.life(player));
+            let expected = [P0, P1].map(|player| if player == others { 17 } else { 20 });
+            assert_eq!(lives, expected);
+        },
+    );
+}
+
+#[test]
+fn the_other_creature_gets_the_bonus() {
+    in_both_roles(
+        ("Flailing Drake", 2, 3, FLAILING_DRAKE),
+        |runner, drake, giant, _| {
+            let power = |id: ObjectId| runner.state().objects[&id].power(Reader::Outside);
+            assert_eq!((power(drake), power(giant)), (Some(2), Some(6)));
+        },
+    );
+}
+
+/// Sawtooth Ogre's 1 comes at end of combat, after both have dealt their combat damage.
+#[test]
+fn the_other_creature_is_dealt_the_damage_at_end_of_combat() {
+    in_both_roles(
+        ("Sawtooth Ogre", 0, 6, SAWTOOTH_OGRE),
+        |runner, ogre, giant, _| {
+            assert_eq!((damage(runner, ogre), damage(runner, giant)), (0, 0));
+            runner.combat_damage();
+            runner.advance_until_stack_empty();
+            assert_eq!((damage(runner, ogre), damage(runner, giant)), (5, 1));
+        },
+    );
+}
+
+/// Without "a creature" the only one there is "it": the enchanted creature.
+#[test]
+fn ferocity_strengthens_the_enchanted_creature() {
+    for enchanted_attacks in [true, false] {
+        let mut scenario = board();
+        let attacker = scenario.add_creature(P0, "Hill Giant", 3, 3).id();
+        let blocker = scenario.add_creature(P1, "Gray Ogre", 2, 2).id();
+        let aura = scenario
+            .add_enchantment_from_oracle(P0, "Ferocity", FEROCITY)
+            .with_subtypes(vec!["Aura"])
+            .id();
+        let mut runner = scenario.build();
+        let host = if enchanted_attacks { attacker } else { blocker };
+        attach_to(runner.state_mut(), aura, host);
+        block(&mut runner, attacker, blocker);
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("P0 says yes");
+        runner.advance_until_stack_empty();
+        let power = |id: ObjectId| runner.state().objects[&id].power(Reader::Outside);
+        let expected = if enchanted_attacks { (4, 2) } else { (3, 3) };
+        assert_eq!(
+            (power(attacker), power(blocker)),
+            (Some(expected.0), Some(expected.1))
         );
     }
 }

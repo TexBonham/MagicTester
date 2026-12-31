@@ -4343,7 +4343,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     ) && def.valid_target.is_some()
     {
         if let Some(execute) = def.execute.as_deref_mut() {
-            rebind_grants_to_other_creature_of_block(execute);
+            rebind_to_other_creature_of_block(execute);
         }
     }
 
@@ -5337,24 +5337,36 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
     }
 }
 
-/// CR 608.2c: points the grants of a block trigger that name "that creature" at the parent anaphor,
-/// which the engine reads as the other creature of the block (`blocked_attacker_from_event`), as
-/// every other instruction there does ("tap that creature", "destroy that creature").
-fn rebind_grants_to_other_creature_of_block(ability: &mut AbilityDefinition) {
+/// CR 608.2c: points what a block trigger does to "that creature" (a grant, damage, +N/+N, now or
+/// at the end of combat) at the parent anaphor, which the engine reads as the other creature of the
+/// block (`blocked_attacker_from_event`), as every other instruction there does ("tap that
+/// creature", "destroy that creature").
+fn rebind_to_other_creature_of_block(ability: &mut AbilityDefinition) {
     let mut node = Some(ability);
     while let Some(link) = node {
-        if let Effect::GenericEffect {
-            target: Some(target @ TargetFilter::TriggeringSource),
-            static_abilities,
-            ..
-        } = link.effect.as_mut()
-        {
-            if static_abilities
+        match link.effect.as_mut() {
+            Effect::GenericEffect {
+                target: Some(target @ TargetFilter::TriggeringSource),
+                static_abilities,
+                ..
+            } if static_abilities
                 .iter()
-                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget))
+                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget)) =>
             {
                 *target = TargetFilter::ParentTarget;
             }
+            Effect::DealDamage {
+                target: target @ TargetFilter::TriggeringSource,
+                ..
+            }
+            | Effect::Pump {
+                target: target @ TargetFilter::TriggeringSource,
+                ..
+            } => *target = TargetFilter::ParentTarget,
+            Effect::CreateDelayedTrigger { effect, .. } => {
+                rebind_to_other_creature_of_block(effect);
+            }
+            _ => {}
         }
         node = link.sub_ability.as_deref_mut();
     }
