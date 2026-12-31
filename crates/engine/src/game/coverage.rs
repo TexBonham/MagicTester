@@ -51,7 +51,9 @@ use crate::types::ability::{
 use crate::types::ability::{
     CastFromZoneDriver, ChosenColorBy, ChosenCreatureTypeBy, LingeringCastBudget,
 };
-use crate::types::ability_visit::{ability_tree_any, visit_direct_effect_ability_payloads};
+use crate::types::ability_visit::{
+    ability_tree_any, visit_direct_effect_ability_payloads, visit_replacement,
+};
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, SubtypeSet};
 use crate::types::confirmed_misparse::{ConfirmedMisparses, MisparseClass};
@@ -10038,12 +10040,29 @@ fn trigger_mode_is_supported(
     mode: &TriggerMode,
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
-    !matches!(mode, TriggerMode::Unknown(_))
-        && (trigger_registry.contains_key(mode)
-            || matches!(
-                mode,
-                TriggerMode::StateCondition | TriggerMode::AsSetInMotion
-            ))
+    trigger_mode_has_matcher(mode, trigger_registry)
+        || matches!(
+            mode,
+            TriggerMode::StateCondition | TriggerMode::AsSetInMotion
+        )
+}
+
+/// Whether an event matcher answers `mode`. The registry lists one key per mode, but the
+/// observer mode's key holds an open payload ("whenever a creature entering ...", "a
+/// permanent entering ..."): one matcher reads every cause filter, so the registry can only
+/// name examples of it. What bounds the matcher is whether it can name a subject for the
+/// cause (`cause_names_subjects`).
+fn trigger_mode_has_matcher(
+    mode: &TriggerMode,
+    trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
+) -> bool {
+    match mode {
+        TriggerMode::Unknown(_) => false,
+        TriggerMode::AbilityTriggered { cause, .. } => {
+            crate::game::trigger_matchers::cause_names_subjects(cause)
+        }
+        _ => trigger_registry.contains_key(mode),
+    }
 }
 
 /// CR 603.7 + CR 603.8: a delayed trigger fires only through an event matcher
@@ -10055,7 +10074,7 @@ fn delayed_trigger_mode_is_supported(
     mode: &TriggerMode,
     trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
 ) -> bool {
-    !matches!(mode, TriggerMode::Unknown(_)) && trigger_registry.contains_key(mode)
+    trigger_mode_has_matcher(mode, trigger_registry)
 }
 
 /// CR 603.7: the trigger definitions a delayed trigger this effect creates is
@@ -11512,9 +11531,7 @@ fn is_card_supported(
     }
     // Check triggers
     for trig in &face.triggers {
-        if matches!(&trig.mode, TriggerMode::Unknown(_))
-            || !trigger_registry.contains_key(&trig.mode)
-        {
+        if !trigger_mode_has_matcher(&trig.mode, trigger_registry) {
             return false;
         }
         if let Some(execute) = &trig.execute {
@@ -11974,12 +11991,46 @@ fn extract_card_features(face: &CardFace, features: &mut HashMap<String, Feature
             emit_structural(features, StructuralFeature::InertProtectionQualityGrant);
         }
     }
+    // CR 607.2d: "the chosen number" is read off the source (`ChosenAttribute::Number`),
+    // and only a persisting choice writes it there. A card that makes that choice as it
+    // enters ("read ahead") reads what was chosen; one that chooses in a cost (Liquid Fire)
+    // keeps nothing and reads 0, so its reference stays unhandled.
+    if face_keeps_a_chosen_number(face) {
+        if let Some(support) =
+            features.get_mut(&ResolverFeatureFamily::QuantityRef.key("ChosenNumber"))
+        {
+            *support = FeatureSupport::Handled;
+        }
+    }
     if face.additional_cost.is_some() {
         emit_structural(features, StructuralFeature::AdditionalCost);
     }
     if face.modal.is_some() {
         emit_structural(features, StructuralFeature::SpellModal);
     }
+}
+
+/// Whether the card stores a chosen number on itself: an `Effect::Choose` over a range of
+/// numbers with `persist`, in one of its replacement effects ("as ~ enters, choose a
+/// number", "read ahead").
+fn face_keeps_a_chosen_number(face: &CardFace) -> bool {
+    face.replacements.iter().any(|replacement| {
+        visit_replacement(replacement, &mut |effect| {
+            if matches!(
+                effect,
+                Effect::Choose {
+                    choice_type: ChoiceType::NumberRange { .. },
+                    persist: true,
+                    ..
+                }
+            ) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
+    })
 }
 
 fn extract_replacement_features(
@@ -33724,5 +33775,131 @@ mod swallow_provenance_tests {
                 FeatureSupport::Unhandled
             );
         }
+    }
+}
+
+/// Two features whose support depends on what the card does with them, not on the tag alone:
+/// the observer trigger mode (one matcher, an open cause payload) and the chosen number
+/// (readable only where a choice was kept).
+#[cfg(test)]
+mod payload_dependent_support_tests {
+    use super::*;
+    use crate::types::statics::TriggerCause;
+    use crate::types::triggers::CausedAbilitySource;
+
+    const ABOLETH_SPAWN: &str = "Flash\nWard {2}\nProbing Telepathy \u{2014} Whenever a creature entering under an opponent's control causes a triggered ability of that creature to trigger, you may copy that ability. You may choose new targets for the copy.";
+    const CRUELTY_OF_GIX: &str = "Read ahead (Choose a chapter and start with that many lore counters. Add one after your draw step. Skipped chapters don't trigger. Sacrifice after III.)\nI \u{2014} Target opponent reveals their hand. You choose a creature or planeswalker card from it. That player discards that card.\nII \u{2014} Search your library for a card, put that card into your hand, then shuffle. You lose 3 life.\nIII \u{2014} Put target creature card from a graveyard onto the battlefield under your control.";
+    const LIQUID_FIRE: &str = "As an additional cost to cast this spell, choose a number between 0 and 5.\nLiquid Fire deals X damage to target creature and 5 minus X damage to that creature's controller, where X is the chosen number.";
+
+    fn parsed_face(
+        name: &str,
+        oracle: &str,
+        keywords: &[&str],
+        types: &[&str],
+        subtypes: &[&str],
+    ) -> CardFace {
+        let owned = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let parsed = crate::parser::parse_oracle_text(
+            oracle,
+            name,
+            &owned(keywords),
+            &owned(types),
+            &owned(subtypes),
+        );
+        CardFace {
+            name: name.to_string(),
+            oracle_text: Some(oracle.to_string()),
+            abilities: parsed.abilities,
+            triggers: parsed.triggers,
+            static_abilities: parsed.statics,
+            replacements: parsed.replacements,
+            keywords: parsed.extracted_keywords,
+            additional_cost: parsed.additional_cost,
+            ..Default::default()
+        }
+    }
+
+    fn chosen_number_support(face: &CardFace) -> Option<FeatureSupport> {
+        let mut features = HashMap::new();
+        extract_card_features(face, &mut features);
+        features
+            .get(&ResolverFeatureFamily::QuantityRef.key("ChosenNumber"))
+            .copied()
+    }
+
+    /// The registry holds the observer mode with "a permanent entering" (Strict Proctor);
+    /// the matcher reads any entrant phrase, so Aboleth Spawn's "a creature entering" is
+    /// the same mode.
+    #[test]
+    fn an_observer_of_any_entrant_is_supported() {
+        let face = parsed_face(
+            "Aboleth Spawn",
+            ABOLETH_SPAWN,
+            &["Flash", "Ward"],
+            &["Creature"],
+            &["Fish", "Horror"],
+        );
+        let observer = face
+            .triggers
+            .iter()
+            .find(|trigger| matches!(trigger.mode, TriggerMode::AbilityTriggered { .. }))
+            .expect("reach guard: Aboleth Spawn reads as an observer of triggered abilities");
+        assert!(!trigger_registry().contains_key(&observer.mode));
+        assert!(trigger_mode_is_supported(
+            &observer.mode,
+            trigger_registry()
+        ));
+        assert!(delayed_trigger_mode_is_supported(
+            &observer.mode,
+            trigger_registry()
+        ));
+        let gaps = card_face_gaps(&face);
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+
+    /// A cause for which the matcher names no subject never fires the observer.
+    #[test]
+    fn an_observer_of_a_cause_without_a_subject_stays_a_gap() {
+        for cause in [TriggerCause::CreatureDying, TriggerCause::RoomEntered] {
+            let mode = TriggerMode::AbilityTriggered {
+                cause,
+                source: CausedAbilitySource::Any,
+            };
+            assert!(
+                !trigger_mode_is_supported(&mode, trigger_registry()),
+                "{mode:?}"
+            );
+        }
+    }
+
+    /// "Read ahead": the Saga keeps the number chosen as it enters, and enters with that
+    /// many lore counters.
+    #[test]
+    fn a_number_chosen_as_the_card_enters_can_be_read() {
+        let mut face = parsed_face(
+            "The Cruelty of Gix",
+            CRUELTY_OF_GIX,
+            &["Read ahead"],
+            &["Enchantment"],
+            &["Saga"],
+        );
+        face.keywords = vec![Keyword::ReadAhead];
+        crate::database::synthesis::synthesize_read_ahead(&mut face);
+        assert_eq!(chosen_number_support(&face), Some(FeatureSupport::Handled));
+    }
+
+    /// Liquid Fire's number is an additional cost; the choice is not kept, so the spell
+    /// reads 0 whatever the player wanted. That is a real gap.
+    #[test]
+    fn a_number_chosen_as_a_cost_is_not_kept() {
+        let face = parsed_face("Liquid Fire", LIQUID_FIRE, &[], &["Sorcery"], &[]);
+        assert!(
+            face.additional_cost.is_some(),
+            "reach guard: the choice is the additional cost"
+        );
+        assert_eq!(
+            chosen_number_support(&face),
+            Some(FeatureSupport::Unhandled)
+        );
     }
 }

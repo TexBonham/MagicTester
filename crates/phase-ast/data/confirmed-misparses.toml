@@ -586,6 +586,8 @@ face = [
   { key = "form of the mulldrifter", class = "missing_effect", clauses = ["You may cast creature cards from your hand as though they were the card Mulldrifter."] },
   { key = "fortune teller's talent", class = "wrong_zone", clauses = ["You may look at the top card of your library any time."] },
   { key = "fossil find", class = "missing_effect", clauses = ["then reorder your graveyard as you choose."] },
+  # Manual: chapter III lets the player cast the exiled card itself, at any later time, instead of a copy while the ability resolves.
+  { key = "founding the third path", class = "wrong_object", clauses = ["Copy it. You may cast the copy."] },
   { key = "fraction jackson", class = "dropped_qualifier", clauses = ["{G}, {T}: Return target card with a ½ on it from your graveyard to your hand."] },
   { key = "fragment reality", class = "dropped_qualifier", clauses = ["Its controller puts a random creature card with lesser mana value from their library onto the battlefield tapped."] },
   { key = "framed!", class = "dropped_qualifier", clauses = ["Tap all untapped permanents with art by that artist or untap all tapped permanents with art by that artist."] },

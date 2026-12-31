@@ -2987,6 +2987,23 @@ pub(super) fn match_ability_triggered(
     }
 }
 
+/// Whether `cause_subjects` names a subject for this kind of cause, so that an
+/// observer of it can fire at all. The coverage report asks this: the registry
+/// lists examples of the observer mode, not every cause filter it accepts.
+pub(crate) fn cause_names_subjects(cause: &TriggerCause) -> bool {
+    match cause {
+        TriggerCause::CreatureAttacking | TriggerCause::EntersBattlefield { .. } => true,
+        TriggerCause::Any
+        | TriggerCause::CreatureDying
+        | TriggerCause::ControlledCreature { .. }
+        | TriggerCause::ControllerCastOrCopiedSpell { .. }
+        | TriggerCause::RoomEntered
+        | TriggerCause::PlayerAction { .. }
+        | TriggerCause::TurnedFaceUp
+        | TriggerCause::BattlefieldTransition { .. } => false,
+    }
+}
+
 /// CR 508.1a + CR 603.6a: the cause subjects one recorded cause event names
 /// for `cause`: the declared attackers of an attack declaration, or the
 /// entering object of a battlefield entry. Every other cause names no subject
