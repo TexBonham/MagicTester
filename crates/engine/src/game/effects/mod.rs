@@ -43727,10 +43727,16 @@ fn evaluate_condition_for_reader(
             // trigger path (the legacy kicker/Gift/Buyback/Casualty/Replicate class).
             crate::types::ability::ObjectScope::Source
             | crate::types::ability::ObjectScope::Anaphoric
-            | crate::types::ability::ObjectScope::Demonstrative => ability
-                .context
-                .own_additional_cost_paid(condition)
-                .unwrap_or(false),
+            | crate::types::ability::ObjectScope::Demonstrative => {
+                ability
+                    .context
+                    .own_additional_cost_paid(condition)
+                    .unwrap_or(false)
+                    // CR 702.78a: conspire's own copy asks without naming its cost.
+                    || (ability.trigger_source.is_some()
+                        && ability.context.additional_cost_paid
+                        && *condition == AbilityCondition::additional_cost_paid_any())
+            }
             // CR 115.1 + CR 608.2c + CR 702.33d: Target-relative payments — "counter
             // target spell if it was kicked" (Ertai's Trickery): "it" anaphors to the
             // first object target (the countered spell), so we read that object's
