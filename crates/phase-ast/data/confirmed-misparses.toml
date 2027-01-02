@@ -250,7 +250,6 @@ face = [
   { key = "concealed weapon", class = "wrong_object", clauses = ["When this Equipment is turned face up, attach it to target creature you control."] },
   { key = "concerted effort", class = "condition_wrong", clauses = ["At the beginning of each upkeep, creatures you control gain flying until end of turn if a creature you control has flying.", "The same is true for fear, first strike, double strike, landwalk, protection, trample, and vigilance."] },
   { key = "conductive current", class = "missing_effect", clauses = ["Conductive Current deals 3 damage to each creature.", "Choose an instant or sorcery card in your hand.", "It perpetually gains \"If this spell would deal noncombat damage to a permanent or player, it deals that much damage plus 2 instead.\""] },
-  { key = "consecrate land", class = "dropped_qualifier", clauses = ["and can't be enchanted by other Auras."] },
   { key = "conspicuous snoop", class = "missing_effect", clauses = ["As long as the top card of your library is a Goblin card, this creature has all activated abilities of that card."] },
   { key = "consulate surveillance", class = "dropped_qualifier", clauses = ["Pay {E}{E}: Prevent all damage that would be dealt to you this turn by a source of your choice."] },
   { key = "consuming oni", class = "wrong_count", clauses = ["At the beginning of your end step, a random nonland card in your hand perpetually gains \"When you cast this spell, you lose 3 life.\""] },

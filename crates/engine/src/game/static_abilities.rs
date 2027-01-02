@@ -2954,6 +2954,16 @@ fn all_matching_player_protections(
 /// constructing `StaticMode::Other(name.to_string())` on every call would
 /// allocate in potentially hot paths (damage resolution, sacrifice loops).
 fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticCheckContext) -> bool {
+    check_static_other_by_name_except(state, name, context, None)
+}
+
+/// [`check_static_other_by_name`], leaving out the abilities of the object `exempt`.
+fn check_static_other_by_name_except(
+    state: &GameState,
+    name: &str,
+    context: &StaticCheckContext,
+    exempt: Option<ObjectId>,
+) -> bool {
     // CR 604.1: O(1) presence gate on the battlefield/command-zone `Other` static
     // authority ONLY. The `transient_grants_other_static_to_context` fall-through below
     // is a separate authority the index does not fold, so wrap the loop rather than
@@ -2966,6 +2976,9 @@ fn check_static_other_by_name(state: &GameState, name: &str, context: &StaticChe
             match &def.mode {
                 StaticMode::Other(s) if s == name => {}
                 _ => continue,
+            }
+            if exempt == Some(source_obj.id) {
+                continue;
             }
             if let Some(ref affected) = def.affected {
                 if !static_filter_matches(state, context, affected, source_obj.id) {
@@ -3178,6 +3191,26 @@ pub fn object_has_static_other(state: &GameState, object_id: ObjectId, name: &st
             target_id: Some(object_id),
             ..Default::default()
         },
+    )
+}
+
+/// CR 303.4c: whether an ability named `name` ("can't be enchanted") keeps `attachment` off
+/// `host`. An Aura that lets no other Aura on its creature ("can't be enchanted by other
+/// Auras", Anti-Magic Aura) doesn't keep itself off.
+pub(crate) fn host_prohibits_attachment(
+    state: &GameState,
+    host: ObjectId,
+    attachment: ObjectId,
+    name: &str,
+) -> bool {
+    check_static_other_by_name_except(
+        state,
+        name,
+        &StaticCheckContext {
+            target_id: Some(host),
+            ..Default::default()
+        },
+        Some(attachment),
     )
 }
 

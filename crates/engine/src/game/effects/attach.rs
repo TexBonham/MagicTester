@@ -2879,7 +2879,12 @@ pub(crate) fn attachment_illegality_projected(
     }
     // CR 701.3a: `CantBeAttached` blocks any attachment from being attached to
     // the host.
-    if crate::game::static_abilities::object_has_static_other(state, host_id, "CantBeAttached") {
+    if crate::game::static_abilities::host_prohibits_attachment(
+        state,
+        host_id,
+        attachment_id,
+        "CantBeAttached",
+    ) {
         return Some(AttachIllegality::Prohibited);
     }
     let (attacher_is_aura, attacher_is_equipment) = attachment.map_or((false, false), |obj| {
@@ -2890,13 +2895,23 @@ pub(crate) fn attachment_illegality_projected(
     });
     // CR 303.4c: Other applicable effects can make an Aura's host illegal.
     if attacher_is_aura
-        && crate::game::static_abilities::object_has_static_other(state, host_id, "CantBeEnchanted")
+        && crate::game::static_abilities::host_prohibits_attachment(
+            state,
+            host_id,
+            attachment_id,
+            "CantBeEnchanted",
+        )
     {
         return Some(AttachIllegality::Prohibited);
     }
     // CR 701.3a: Equipment can't be attached to an object it can't equip.
     if attacher_is_equipment
-        && crate::game::static_abilities::object_has_static_other(state, host_id, "CantBeEquipped")
+        && crate::game::static_abilities::host_prohibits_attachment(
+            state,
+            host_id,
+            attachment_id,
+            "CantBeEquipped",
+        )
     {
         return Some(AttachIllegality::Prohibited);
     }
