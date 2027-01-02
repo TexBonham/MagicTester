@@ -1717,7 +1717,8 @@ export type UnlessCost =
   | { type: "PayLife"; amount: number }
   | { type: "DiscardCard" }
   | { type: "Sacrifice"; count: number; filter: TargetFilter }
-  | { type: "ReturnToHand"; count: number; filter: TargetFilter };
+  | { type: "ReturnToHand"; count: number; filter: TargetFilter }
+  | { type: "TapCreatures"; requirement: { requirement: string; count?: number }; filter: TargetFilter; tap_display?: TapOneDisplay };
 
 // CR 118.12a: Player decision at an `UnlessPaymentChooseCost` prompt. Mirrors
 // the Rust `UnlessCostBranch` enum (`crates/engine/src/types/actions.rs`).

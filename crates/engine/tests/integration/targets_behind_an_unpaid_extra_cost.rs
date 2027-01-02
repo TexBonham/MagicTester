@@ -4,19 +4,22 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaType};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
-use crate::support::deck_play::{can_cast, cast, zone, Answers, Table};
+use crate::support::deck_play::{can_cast, cast, cast_until, settle, zone, Answers, Table};
 
 const RUSHING_RIVER: &str = "Kicker—Sacrifice a land. (You may sacrifice a land in addition to any other costs as you cast this spell.)\nReturn target nonland permanent to its owner's hand. If this spell was kicked, return another target nonland permanent to its owner's hand.";
 const JILT: &str = "Kicker {1}{R} (You may pay an additional {1}{R} as you cast this spell.)\nReturn target creature to its owner's hand. If this spell was kicked, it deals 2 damage to another target creature.";
 const PROBE: &str = "Kicker {1}{B} (You may pay an additional {1}{B} as you cast this spell.)\nDraw three cards, then discard two cards. If this spell was kicked, target player discards two cards.";
 const CONSUMED_BY_GREED: &str = "Gift a card (You may promise an opponent a gift as you cast this spell. If you do, they draw a card before its other effects.)\nTarget opponent sacrifices a creature with the greatest power among creatures they control. If the gift was promised, return target creature card from your graveyard to your hand.";
 const HULKS_THUNDERCLAP: &str = "As an additional cost to cast this spell, you may behold a Gamma creature. (You may choose a Gamma creature you control or reveal a Gamma creature card from your hand.)\nTarget creature you control deals damage equal to its power to another target creature. If this spell's additional cost was paid, destroy target noncreature artifact or noncreature enchantment.";
+const DEADLY_COVER_UP: &str = "As an additional cost to cast this spell, you may collect evidence 6.\nDestroy all creatures. If evidence was collected, exile a card from an opponent's graveyard. Then search its owner's graveyard, hand, and library for any number of cards with that name and exile them. That player shuffles, then draws a card for each card exiled from their hand this way.";
+const SILVERQUILL: &str = "Flying, vigilance\nEach instant and sorcery spell you cast has casualty 1. (As you cast that spell, you may sacrifice a creature with power 1 or greater. When you do, copy the spell and you may choose new targets for the copy.)";
 
 fn table() -> GameScenario {
     let mut scenario = GameScenario::new();
@@ -274,5 +277,121 @@ fn hulks_thunderclap_asks_what_to_destroy_only_when_the_creature_is_beheld() {
             };
             assert_eq!(zone(&runner, relic), expected);
         }
+    }
+}
+
+/// Silverquill, which lends P0's spells a casualty, and a creature to sacrifice for it.
+fn silverquill(scenario: &mut GameScenario) -> ObjectId {
+    scenario.add_creature_from_oracle(P0, "Silverquill, the Disputant", 4, 4, SILVERQUILL);
+    scenario.add_creature(P0, "Elite Vanguard", 2, 1).id()
+}
+
+/// Casts a spell with a lent casualty: first that is asked about, then the spell's own extra cost.
+fn cast_with_casualty(
+    runner: &mut GameRunner,
+    spell: ObjectId,
+    [casualty, own]: [bool; 2],
+    answers: &mut Answers,
+) {
+    cast_until(runner, spell, "OptionalCostChoice", answers);
+    runner
+        .act(GameAction::DecideOptionalCost {
+            index: usize::from(!casualty),
+        })
+        .expect("the casualty is decided");
+    answers.accept = own;
+    settle(runner, answers);
+    assert_eq!(answers.count("OptionalCostChoice"), 1);
+}
+
+const CASUALTY_AND_OWN_COST: [[bool; 2]; 4] =
+    [[false, false], [false, true], [true, false], [true, true]];
+
+#[test]
+fn hulks_thunderclap_asks_what_to_destroy_behind_a_lent_casualty() {
+    for costs in CASUALTY_AND_OWN_COST {
+        let [casualty, beholds] = costs;
+        let mut scenario = table();
+        let vanguard = silverquill(&mut scenario);
+        let hulk = scenario
+            .add_creature(P0, "She-Hulk", 5, 5)
+            .with_subtypes(vec!["Gamma"])
+            .id();
+        let bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let relic = scenario.add_artifact_from_oracle(P1, "Test Relic", "").id();
+        let clap = spell(&mut scenario, "Hulk's Thunderclap", "", HULKS_THUNDERCLAP);
+        let mut runner = scenario.build();
+        let mut answers = Answers {
+            picks: vec![vanguard, hulk],
+            ..Answers::targeting(&[hulk, bears, relic])
+        };
+        cast_with_casualty(&mut runner, clap, costs, &mut answers);
+        assert_eq!(answers.count("TargetSelection"), 2 + usize::from(beholds));
+        assert_eq!(answers.count("CopyRetarget"), usize::from(casualty));
+        assert_eq!(zone(&runner, vanguard) == Zone::Graveyard, casualty);
+        assert_eq!(zone(&runner, bears), Zone::Graveyard);
+        assert_eq!(zone(&runner, relic) == Zone::Graveyard, beholds);
+    }
+}
+
+#[test]
+fn deadly_cover_up_asks_for_the_card_behind_a_lent_casualty() {
+    for costs in CASUALTY_AND_OWN_COST {
+        let [casualty, collects] = costs;
+        let mut scenario = table();
+        let vanguard = silverquill(&mut scenario);
+        let wurm = scenario
+            .add_creature_to_graveyard(P0, "Craw Wurm", 6, 4)
+            .with_mana_cost(ManaCost::generic(6))
+            .id();
+        let bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let bolt = scenario
+            .add_spell_to_graveyard(P1, "Lightning Bolt", true)
+            .id();
+        scenario.add_spell_to_graveyard(P1, "Second Card", true);
+        let held = scenario.add_spell_to_hand(P1, "Lightning Bolt", true).id();
+        let cover_up = spell(&mut scenario, "Deadly Cover-Up", "", DEADLY_COVER_UP);
+        let mut runner = scenario.build();
+        let mut answers = Answers {
+            picks: vec![vanguard, wurm, held],
+            ..Answers::targeting(&[bolt])
+        };
+        cast_with_casualty(&mut runner, cover_up, costs, &mut answers);
+        assert_eq!(answers.count("TargetSelection"), usize::from(collects));
+        assert_eq!(
+            answers.count("CollectEvidenceChoice"),
+            usize::from(collects)
+        );
+        assert_eq!(zone(&runner, bears), Zone::Graveyard);
+        for card in [wurm, bolt, held] {
+            assert_eq!(zone(&runner, card) == Zone::Exile, collects);
+        }
+        assert_eq!(
+            answers.count("CopyRetarget"),
+            usize::from(casualty && collects)
+        );
+    }
+}
+
+/// A casualty is no kicker.
+#[test]
+fn rushing_river_returns_one_permanent_for_a_lent_casualty() {
+    for costs in CASUALTY_AND_OWN_COST {
+        let [_, kicked] = costs;
+        let mut scenario = table();
+        let vanguard = silverquill(&mut scenario);
+        let land = scenario.add_basic_land(P0, ManaColor::Red);
+        let bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let giant = scenario.add_creature(P1, "Hill Giant", 3, 3).id();
+        let river = spell(&mut scenario, "Rushing River", "Kicker", RUSHING_RIVER);
+        let mut runner = scenario.build();
+        let mut answers = Answers {
+            picks: vec![vanguard, land],
+            ..Answers::targeting(&[bears, giant])
+        };
+        cast_with_casualty(&mut runner, river, costs, &mut answers);
+        assert_eq!(answers.count("TargetSelection"), 1 + usize::from(kicked));
+        assert_eq!(zone(&runner, bears), Zone::Hand);
+        assert_eq!(zone(&runner, giant) == Zone::Hand, kicked);
     }
 }

@@ -26531,6 +26531,7 @@ fn continue_with_prepared(
                     resolved,
                     prepared.mana_cost,
                     Some(prepared.base_mana_cost.clone()),
+                    Vec::new(),
                     offering_cost,
                     SpellCostSource::Offering,
                     prepared.casting_variant,

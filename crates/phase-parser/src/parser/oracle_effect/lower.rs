@@ -1696,6 +1696,45 @@ pub(super) fn widen_sentinel_move_after_mass_move(prior: &Effect, next: &mut Eff
     );
 }
 
+/// CR 608.2c: "those creatures" of an override ("If you have the city's blessing, those
+/// creatures get +2/+2 until end of turn instead", Pride of Conquerors) are the group of the
+/// instruction that it replaces. That instruction chooses no target and does nothing once it is
+/// replaced, so the override pumps the group itself. Where a target player describes the group
+/// ("Creatures target player controls get -1/-1", Marsh Casualties), the override means the same
+/// player and chooses none.
+pub(super) fn pump_the_group_of_the_replaced_instruction(
+    override_effect: &mut Effect,
+    replaced: &Effect,
+) {
+    let Effect::Pump {
+        power,
+        toughness,
+        target: TargetFilter::ParentTarget,
+    } = override_effect
+    else {
+        return;
+    };
+    let Some(group) = super::mass_population_filter(replaced)
+        .or_else(|| super::continuous_grant_population(replaced))
+    else {
+        return;
+    };
+    let mut group = group.clone();
+    if let TargetFilter::Typed(typed) = &mut group {
+        if matches!(
+            typed.controller,
+            Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+        ) {
+            typed.controller = Some(ControllerRef::ParentTargetController);
+        }
+    }
+    *override_effect = Effect::PumpAll {
+        power: power.clone(),
+        toughness: toughness.clone(),
+        target: group,
+    };
+}
+
 /// CR 614.1a + CR 608.2n: Fold a "if that spell would be put into a graveyard,
 /// [put it on the library / return it to its owner's hand] instead" rider onto
 /// the immediately-preceding optional `CastFromZone` as its canonical

@@ -32,6 +32,7 @@ import type {
   AiDecisionDiagnosticReceipt,
   TakebackEvent,
   TakebackResolution,
+  TapOneDisplay,
 } from "../adapter/types";
 import {
   AdapterError,
@@ -5153,6 +5154,9 @@ function formatUnlessCost(
         repetitions?: number;
         /** Delivery pace; a `Quickly` pace carries the engine's window. */
         pace?: PhrasePace;
+        /** `TapCreatures`: how many, and what the engine calls them. */
+        requirement?: { requirement: string; count?: number };
+        tap_display?: TapOneDisplay;
       },
   t: TFunction<"game">,
 ): string {
@@ -5221,6 +5225,10 @@ function formatUnlessCost(
     }
     case "PayEnergy":
       return t("gamePage.cost.energy", { amount: cost.amount ?? 0 });
+    case "TapCreatures":
+      return cost.tap_display?.type === "Creature"
+        ? t("gamePage.cost.tapCreature")
+        : t("gamePage.cost.tapPermanents", { count: cost.requirement?.count ?? 1 });
     default:
       return t("gamePage.cost.generic");
   }

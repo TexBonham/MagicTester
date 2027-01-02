@@ -578,7 +578,6 @@ face = [
   { key = "goblin wardriver", class = "wrong_duration", clauses = ["Battle cry"] },
   { key = "godhunter octopus", class = "condition_wrong", clauses = ["This creature can't attack unless defending player controls an enchantment or an enchanted permanent."] },
   { key = "goldbug, scrappy scout", class = "dropped_qualifier", clauses = ["Whenever Goldbug and at least one Human attack, draw a card and convert Goldbug."] },
-  # The engine grants the city's blessing only from permanents with ascend, not from a resolving spell (CR 702.131a).
   { key = "goliath daydreamer", class = "missing_effect", clauses = ["Whenever you cast an instant or sorcery spell from your hand, exile that card with a dream counter on it instead of putting it into your graveyard as it resolves.", "Whenever this creature attacks, you may cast a spell from among cards you own in exile with dream counters on them without paying its mana cost."] },
   { key = "gomazoa", class = "wrong_object", clauses = ["{T}: Put this creature and each creature it's blocking on top of their owners' libraries, then those players shuffle."] },
   { key = "gonti, canny acquisitor", class = "dropped_qualifier", clauses = ["Spells you cast but don't own cost {1} less to cast.", "Whenever one or more creatures you control deal combat damage to a player, look at the top card of that player's library, then exile it face down."] },
@@ -1263,7 +1262,7 @@ face = [
   { key = "sarulf, realm eater", class = "dropped_qualifier", clauses = ["At the beginning of your upkeep, if Sarulf has one or more +1/+1 counters on it, you may remove all of them."] },
   { key = "saving grace", class = "wrong_duration", clauses = ["When this Aura enters, all damage that would be dealt this turn to you and permanents you control is dealt to enchanted creature instead."] },
   { key = "saw", class = "dropped_qualifier", clauses = ["Whenever equipped creature attacks, you may sacrifice a permanent other than that creature or this Equipment."] },
-  { key = "sazacap's brew", class = "condition_wrong", clauses = ["If the gift was promised, target creature you control gets +2/+0 until end of turn."] },
+  { key = "sazacap's brew", class = "missing_effect", clauses = ["Gift a tapped Fish"] },
   { key = "scalar scholar", class = "dropped_qualifier", clauses = ["When this creature enters, each card you own with {X} in its mana cost perpetually gains \"This spell costs {1} less to cast.\""] },
   { key = "scaled destruction", class = "dropped_qualifier", clauses = ["Destroy all small creatures.", "Destroy all medium creatures.", "Destroy all large creatures."] },
   { key = "scampire", class = "dropped_qualifier", clauses = ["{3}{B}: Return target creature card with a sticker on it from your graveyard to the battlefield."] },

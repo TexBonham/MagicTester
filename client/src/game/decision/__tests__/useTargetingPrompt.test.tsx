@@ -146,6 +146,24 @@ describe("useTargetingPrompt", () => {
       expect(dispatch).toHaveBeenCalledWith({ type: "SelectCards", data: { cards: [10, 12] } });
     });
 
+    it("says what a tap cost may tap: creatures, or any permanents", () => {
+      const tap = (choices: number[], count: number) => payCostWaitingForFactory.withData({
+        player: 0, kind: { type: "TapCreatures", mode: "Fixed" }, choices, count, min_count: count,
+      }).build();
+      const land = buildGameObjectWithCoreTypes(["Land"], { id: 20, name: "Plains", zone: "Battlefield", controller: 0 });
+      const objects = buildObjectMap(bear(10), bear(11), land);
+      const text = (choices: number[], count: number) => {
+        ask(tap(choices, count), { objects });
+        const prompt = shown(mount());
+        cleanup();
+        return prompt.text;
+      };
+
+      expect(text([10, 11], 2)).toBe("Tap 2 untapped creatures");
+      expect(text([10, 20], 1)).toBe("Tap 1 untapped permanent");
+      expect(text([20], 1)).toBe("Tap 1 untapped permanent");
+    });
+
     it("starts every question without picks, and keeps them when another view takes over", () => {
       ask(sacrifice);
       const Owner = () => {
