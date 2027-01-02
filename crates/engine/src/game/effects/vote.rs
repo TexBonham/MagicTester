@@ -19,8 +19,9 @@
 //! sub-effects.
 
 use crate::types::ability::{
-    AbilityDefinition, ControllerRef, Effect, EffectError, EffectKind, QuantityExpr,
-    ResolvedAbility, TargetFilter, TargetRef, TieResolution, VoteSubject, VoteTally, VoterScope,
+    AbilityDefinition, ControllerRef, Effect, EffectError, EffectKind, PerPlayerScope,
+    QuantityExpr, ResolvedAbility, TargetFilter, TargetRef, TieResolution, VoteSubject, VoteTally,
+    VoterScope, ZoneOwner,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -400,6 +401,24 @@ pub(crate) fn resolve_tally_step(
     )
 }
 
+/// Whether `template` is followed exactly once for all ballots of its choice: the scope driver
+/// does its own fan-out, a choice per voter walks the voters itself, and an aggregate count reads
+/// every matching ballot.
+fn reads_every_ballot(template: &AbilityDefinition) -> bool {
+    template.player_scope.is_some()
+        || matches!(
+            &*template.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(PerPlayerScope::VotedFor { .. }),
+                ..
+            }
+        )
+        || template
+            .effect
+            .count_expr()
+            .is_some_and(QuantityExpr::contains_vote_count)
+}
+
 /// CR 608.2c + CR 117.2e: finish the current slot's ballots before starting
 /// later instructions. Park below the entire child stack whether it can drain
 /// immediately or must first wait for a player to answer a choice.
@@ -421,14 +440,7 @@ fn drive_per_vote_tally<'a>(
         let (template, dispatches) = if let Some((template, voters)) = interrupted.take() {
             (template, voters.into_iter().map(Some).collect::<Vec<_>>())
         } else if let Some((index, template)) = slots.next() {
-            // The scope driver does its own fan-out. An aggregate count already
-            // reads every matching ballot, so it too runs exactly once.
-            let dispatches = if template.player_scope.is_some()
-                || template
-                    .effect
-                    .count_expr()
-                    .is_some_and(QuantityExpr::contains_vote_count)
-            {
+            let dispatches = if reads_every_ballot(template) {
                 vec![None]
             } else {
                 ballots

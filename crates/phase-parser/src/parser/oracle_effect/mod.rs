@@ -132,9 +132,7 @@ use super::oracle_util::{
 };
 use crate::parser::oracle_effect::subject::parse_subject_application;
 use crate::parser::oracle_ir::diagnostic::{ClauseGapKind, OracleDiagnostic};
-use crate::parser::oracle_separate_piles::{
-    parse_private_library_piles, parse_private_pile_separator_head,
-};
+use crate::parser::oracle_separate_piles::{parse_pile_instruction, parse_pile_instruction_head};
 use crate::types::ability::AttackDefenderMatch;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::LifeGainBasis;
@@ -15870,8 +15868,8 @@ fn parse_effect_clause_fallback(
         return clause;
     }
 
-    // CR 701.20a: "reveal it" / "reveal them" — standalone reveal of a referenced object
-    // (e.g., the card looked at via a dig effect). Maps to RevealTop { count: 1 }.
+    // CR 701.20a: "reveal it" / "reveal them" — standalone reveal of a referenced object:
+    // the cards just drawn, or the card looked at via a dig effect (RevealTop { count: 1 }).
     if let Ok((rest, _)) =
         alt((tag::<_, _, OracleError<'_>>("reveal "), tag("reveals "))).parse(tp.lower)
     {
@@ -15882,6 +15880,13 @@ fn parse_effect_clause_fallback(
         .parse(rest.trim_end_matches('.'))
         .is_ok()
         {
+            // CR 608.2c: "draw a card and reveal it" shows the card drawn, which is in the
+            // hand by now.
+            if ctx.prior_clause_draws {
+                return parsed_clause(Effect::Reveal {
+                    target: TargetFilter::ParentTarget,
+                });
+            }
             return parsed_clause(Effect::RevealTop {
                 player: TargetFilter::Controller,
                 count: 1,
@@ -19531,6 +19536,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,
     }
@@ -29346,6 +29352,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => false,
         },
@@ -30945,7 +30952,8 @@ struct CompoundSubjectPrefix {
 /// the clause chunker (`remainder_trimmed_starts_with_compound_subject_each`) so
 /// its no-split guard and this distributor recognize the same forms: "that
 /// player", "that opponent", "target opponent", "the attacking player", "target
-/// player", "that creature", "[the] defending player" and "those players".
+/// player", "that creature", "[the] defending player", "those players", "the
+/// controller of those creatures" and "another target player".
 fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetFilter> {
     alt((
         value(
@@ -30987,8 +30995,26 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
             },
             tag("those players each "),
         ),
+        // CR 603.2: "those creatures" of a combat damage head (Nelly Borca, Impulsive Accuser):
+        // one combat has one attacking player, so they have one controller.
+        value(
+            TargetFilter::TriggeringSourceController,
+            tag("the controller of those creatures each "),
+        ),
+        value(another_target_player(), tag("another target player each ")),
     ))
     .parse(lower)
+}
+
+/// CR 115.1: "you and another target player each draw a card" (Splinter, Aging Champion): any
+/// player but you.
+fn another_target_player() -> TargetFilter {
+    TargetFilter::PlayerMatching {
+        player: Box::new(PlayerFilter::AllExcept {
+            exclude: Box::new(PlayerFilter::Controller),
+            relation: PlayerRelation::All,
+        }),
+    }
 }
 
 fn parse_static_compound_subject_prefix(lower: &str) -> Option<CompoundSubjectPrefix> {
@@ -31341,9 +31367,13 @@ fn try_parse_compound_subject_each(
     }
 
     // CR 508.6: "those players" names a player SET; only the coordinated channel
-    // carries it. A conjunct the channel declined stays the unbound gap and never
-    // reaches the halves rewrite, which would bind the set as one recipient.
-    if matches!(second_filter, TargetFilter::PlayerMatching { .. }) {
+    // carries it, as it does the controller of an event's creatures. A conjunct the
+    // channel declined stays the unbound gap and never reaches the halves rewrite,
+    // which would bind the set as one recipient.
+    if matches!(
+        second_filter,
+        TargetFilter::PlayerMatching { .. } | TargetFilter::TriggeringSourceController
+    ) {
         return Some(parsed_clause(Effect::unimplemented(
             subject::UNBOUND_SUBJECT_GAP,
             text,
@@ -36418,6 +36448,36 @@ fn separate_own_instruction_from_host_possessor(clauses: &mut [ClauseIr]) {
     }
 }
 
+/// CR 608.2c: "Incubate 2 five times, then transform all Incubator tokens you control" — the
+/// count belongs to the words before it, so what follows is an instruction of its own, done once
+/// when the repetitions are over. A leading "for each ..." or "repeat this process" covers all
+/// of what it is said about instead. "Those creatures" after "manifest dread X times" are what
+/// all repetitions put onto the battlefield (Valgavoth's Onslaught).
+fn separate_instruction_after_a_counted_one(clauses: &mut [ClauseIr]) {
+    for index in 1..clauses.len() {
+        let counted = &clauses[index - 1];
+        let makes_the_referent = publishes_chain_created_referent(&counted.parsed.effect);
+        if counted.repeat_for.is_some()
+            && counted
+                .source
+                .fragment()
+                .is_some_and(|fragment| strip_repeat_count_suffix(fragment.trim()).0.is_some())
+        {
+            let following = &mut clauses[index];
+            following.incoming_link = Some(SubAbilityLink::SequentialSibling);
+            if let Effect::PutCounterAll {
+                target: target @ TargetFilter::TrackedSet { .. },
+                ..
+            } = &mut following.parsed.effect
+            {
+                if makes_the_referent {
+                    *target = TargetFilter::LastCreated;
+                }
+            }
+        }
+    }
+}
+
 /// A bare choice repeated by the for-each prefix ("For each opponent, choose a
 /// creature you control.") keeps the timing it had before the bare-choice
 /// producer existed: no printed card repeats one, and the resolution-time
@@ -38683,6 +38743,17 @@ fn lower_subject_predicate_ast_body(
                     return lower_subject_exile_objects(objects, &affected, &subject, ctx, &text);
                 }
             }
+            // CR 701.62a + CR 608.2c: "Its controller manifests dread" (Unwanted Remake).
+            if all_consuming((
+                alt((tag::<_, _, OracleError<'_>>("manifest"), tag("manifests"))),
+                tag(" dread"),
+                opt(tag(".")),
+            ))
+            .parse(pred_lower.trim())
+            .is_ok()
+            {
+                return parsed_clause(Effect::ManifestDread { target: affected });
+            }
             // CR 701.40a + CR 608.2c: "<player> manifests the top [N] card(s) of
             // their library" — Reality Shift's "its controller manifests the top
             // card of their library" routes through this arm so the acting
@@ -39823,6 +39894,11 @@ fn coordinated_player_member(second: &TargetFilter, ctx: &ParseContext) -> Optio
         TargetFilter::DefendingPlayer {
             reading: AttackRelationReading::AsDeclared,
         } => None,
+        // CR 603.2: "those creatures" are the sources of the event only in a
+        // trigger whose event is about creatures.
+        TargetFilter::TriggeringSourceController => (ctx.in_trigger
+            && !subject::trigger_subject_is_player(ctx))
+        .then_some(PlayerFilter::TriggeringSourceController),
         // CR 508.6: "those players" names the attacked players only inside an
         // attack trigger — the head's `DefendingPlayer { .. }` (either reading)
         // antecedent.
@@ -39852,11 +39928,11 @@ pub(super) fn declared_player_controller_ref(filter: &TargetFilter) -> Option<Co
     }
 }
 
-/// CR 115.1: True for the two conjuncts that declare their own player target
-/// ("target player", "target opponent"). Shared by the member mapping and the
-/// `TargetOnly` head rule so both read one decision.
+/// CR 115.1: True for the conjuncts that declare their own player target
+/// ("target player", "target opponent", "another target player"). Shared by the
+/// member mapping and the `TargetOnly` head rule so both read one decision.
 fn is_targeted_player_conjunct(second: &TargetFilter) -> bool {
-    declared_player_controller_ref(second).is_some()
+    declared_player_controller_ref(second).is_some() || *second == another_target_player()
 }
 
 /// CR 101.4 + CR 101.4a + CR 101.4b + CR 608.2e: True when a coordinated body may
@@ -44094,8 +44170,8 @@ fn try_parse_activate_as_instant_permission(
 }
 
 /// CR 608.2g + CR 601.2 + CR 118.9 + CR 202.3: Parse the free-cast window class —
-/// "you may cast up to N [instant and/or sorcery] spells [with total mana value
-/// M or less] from your graveyard and/or hand without paying their mana costs".
+/// "you may cast [up to N | any number of] [red] [instant and/or sorcery] spells [with total
+/// mana value M or less] from your graveyard and/or hand without paying their mana costs".
 /// The type phrase is optional: the bare "up to N spells" (Power Without
 /// Equal) admits any castable face.
 ///
@@ -44104,18 +44180,18 @@ fn try_parse_activate_as_instant_permission(
 /// your graveyard, exile them instead" rider (CR 614.1a) is absorbed by
 /// `parse_effect_chain_ir` so this parser stays at the per-clause seam.
 ///
-/// Built from composed nom combinators: a fixed "you may cast up to " / "cast up
-/// to " prefix, `parse_number` for the count, an `alt()` over the candidate type
-/// phrase, an optional "with total mana value M or less" budget, and the
-/// graveyard-and/or-hand zone tail. Distinct from `try_parse_cast_effect` (which
-/// grants a `CastFromZone` permission on a single targeted/anaphoric card).
+/// Built from composed nom combinators: a fixed "[you may] cast " prefix, the
+/// quantifier, an `alt()` over the candidate type phrase, an optional "with total mana
+/// value M or less" budget, and the graveyard-and/or-hand zone tail. Distinct from
+/// `try_parse_cast_effect` (which grants a `CastFromZone` permission on a single
+/// targeted/anaphoric card).
 fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     type E<'a> = OracleError<'a>;
 
-    // CR 601.2: "[you may] cast up to N " — fixed prefix + count. The chain
-    // parser strips a leading optional "you may" before imperative dispatch, so
-    // the per-clause parser accepts both the printed and stripped forms here.
-    let (rest, _) = alt((tag::<_, _, E>("you may cast up to "), tag("cast up to ")))
+    // CR 601.2: "[you may] cast " — the chain parser strips a leading optional "you may"
+    // before imperative dispatch, so the per-clause parser accepts both the printed and
+    // stripped forms here.
+    let (rest, _) = (opt(tag::<_, _, E>("you may ")), tag("cast "))
         .parse(lower)
         .ok()?;
     // CR 608.2c (strict lowering): the shared cap authority refuses `0` and any
@@ -44123,14 +44199,16 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     // followed by `count as u8`, which wrapped a printed "up to 300" to 44 — a
     // silent rules error. An out-of-range literal now fails the parse and the
     // clause falls through unlowered rather than casting a fabricated bound.
-    let (rest, count) = parse_representable_cast_count(rest).ok()?;
-    // This arm matched a printed "up to N", so the bound is stated — `Some`.
-    // `None` (unbounded "any number of spells") is produced only by the
-    // `ResolutionCastWindow` route, which does not pass through here.
-    let count = Some(count);
-    // `parse_number` leaves the trailing word boundary; consume the space
-    // before the candidate type phrase.
-    let (rest, _) = tag::<_, _, E>(" ").parse(rest).ok()?;
+    // CR 107.1c: "any number of spells" states no bound — `None`.
+    let (rest, count) = alt((
+        value(None, tag::<_, _, E>("any number of ")),
+        map(
+            delimited(tag("up to "), parse_representable_cast_count, tag(" ")),
+            Some,
+        ),
+    ))
+    .parse(rest)
+    .ok()?;
 
     // CR 601.2a: candidate type phrase. Compose the union over the published
     // surface forms ("instant and/or sorcery", "instant or sorcery") plus the
@@ -44165,19 +44243,15 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 
     // CR 601.2a: zone tail — "from your graveyard and/or hand" (either order) or
     // a single-zone variant. Parse the zone set from the remainder.
-    let zones = parse_free_cast_zone_tail(rest)?;
+    let (rest, zones) = parse_free_cast_zone_tail(rest)?;
 
     // CR 118.9: `Effect::FreeCastFromZones` is a *free* cast — only lower a
     // "cast up to N ... from graveyard/hand" clause to it when the spell actually
     // grants the cast without its mana cost. A hypothetical pay-required
     // "cast up to N from your graveyard" (the controller still pays) must NOT be
-    // treated as free, so require the "without paying their mana cost(s)" clause
-    // (singular for a single-cast variant, plural for "up to N") in this clause.
-    if !nom_primitives::scan_contains(rest, "without paying their mana cost")
-        && !nom_primitives::scan_contains(rest, "without paying its mana cost")
-    {
-        return None;
-    }
+    // treated as free, so the clause must end in "without paying their mana cost(s)"
+    // (singular for a single-cast variant, plural for "up to N").
+    parse_without_paying_mana_cost_tail(rest).ok()?;
 
     Some(Effect::FreeCastFromZones {
         count,
@@ -44194,8 +44268,23 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 /// class is not Invoke-Calamity-only.
 fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)> {
     type E<'a> = OracleError<'a>;
-    let instant = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant));
-    let sorcery = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery));
+    // CR 105.2: a color before the types holds for each of them ("red instant and/or
+    // sorcery cards").
+    let (input, color) = opt(terminated(nom_primitives::parse_color, tag::<_, _, E>(" ")))
+        .parse(input)
+        .ok()?;
+    let typed = |card_type| {
+        TargetFilter::Typed(
+            TypedFilter::new(card_type).properties(
+                color
+                    .map(|color| FilterProp::HasColor { color })
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+    };
+    let instant = || typed(TypeFilter::Instant);
+    let sorcery = || typed(TypeFilter::Sorcery);
     let both = || TargetFilter::Or {
         filters: vec![instant(), sorcery()],
     };
@@ -44219,6 +44308,9 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     // than by this filter. Consumes the noun itself, plurals first; the zone
     // tail's leading-space tag is the word-boundary check, so anything else
     // fails closed back to the tail-branch refusal.
+    if color.is_some() {
+        return None;
+    }
     alt((
         value(TargetFilter::Any, tag::<_, _, E>("spells")),
         value(TargetFilter::Any, tag("spell")),
@@ -44229,15 +44321,15 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     .ok()
 }
 
-/// CR 601.2a: Parse the "from <zones>" tail of a free-cast window, returning the
-/// controller-owned zones to draw candidates from. Accepts the graveyard/hand
-/// union in either order plus the single-zone variants.
-fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
+/// CR 601.2a: Parse the "from <zones>" part of a free-cast window, returning what
+/// follows it and the controller-owned zones to draw candidates from. Accepts the
+/// graveyard/hand union in either order plus the single-zone variants.
+fn parse_free_cast_zone_tail(input: &str) -> Option<(&str, Vec<Zone>)> {
     type E<'a> = OracleError<'a>;
 
     let (rest, _) = tag::<_, _, E>(" from your ").parse(input).ok()?;
     let (rest, first) = parse_free_cast_zone_word(rest).ok()?;
-    let (_, second) = opt(preceded(
+    let (rest, second) = opt(preceded(
         alt((tag::<_, _, E>(" and/or "), tag(" or "))),
         preceded(opt(tag("your ")), parse_free_cast_zone_word),
     ))
@@ -44248,7 +44340,7 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
         (&first, second.as_ref()),
         (Zone::Graveyard, Some(Zone::Hand)) | (Zone::Hand, Some(Zone::Graveyard))
     ) {
-        return Some(vec![Zone::Graveyard, Zone::Hand]);
+        return Some((rest, vec![Zone::Graveyard, Zone::Hand]));
     }
 
     let mut zones = vec![first];
@@ -44257,7 +44349,7 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
             zones.push(zone);
         }
     }
-    Some(zones)
+    Some((rest, zones))
 }
 
 fn parse_free_cast_zone_word(input: &str) -> OracleResult<'_, Zone> {
@@ -48222,6 +48314,8 @@ pub(crate) fn parse_named_choice_object_with_text(
         Some(ChoiceType::color())
     } else if tag::<_, _, E>("odd or even").parse(rest).is_ok() {
         Some(ChoiceType::OddOrEven)
+    } else if tag::<_, _, E>("one result").parse(rest).is_ok() {
+        Some(ChoiceType::DieResult)
     } else if tag::<_, _, E>("a basic land type").parse(rest).is_ok() {
         Some(ChoiceType::BasicLandType)
     } else if tag::<_, _, E>("a card type other than ")
@@ -50938,6 +51032,7 @@ pub fn each_target_filter_mut(effect: &mut Effect, f: &mut impl FnMut(&mut Targe
         // same player slot as `RevealTop`'s.
         | Effect::RevealUntil { player: target, .. }
         | Effect::Manifest { target, .. }
+        | Effect::ManifestDread { target }
         // CR 701.60a: Suspect acts on a target permanent; expose its filter so
         // anaphor rewrites (e.g. self-targeting "Otherwise, suspect it") reach it.
         | Effect::Suspect { target, .. }
@@ -52359,7 +52454,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::ExtraTurn { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
@@ -55445,6 +55540,46 @@ pub(crate) fn finalize_effect_chain(def: &mut AbilityDefinition) {
     fold_additional_combat_attacker_restriction(def);
     normalize_each_player_search_shuffle(def);
     normalize_optional_scoped_search_shuffle(def);
+    refuse_die_results_nobody_chose(def);
+}
+
+/// CR 706.4 + CR 608.2d: "that result" and "the other result" are the two sides of "choose one
+/// result". Without that choice the words name something else ("If both results are the same, ...
+/// where X is that result"), which stays unread.
+fn refuse_die_results_nobody_chose(def: &mut AbilityDefinition) {
+    let mut current = Some(def);
+    while let Some(node) = current {
+        if matches!(
+            &*node.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::DieResult,
+                ..
+            }
+        ) {
+            return;
+        }
+        let mut read = false;
+        let mut look = |expr: &mut QuantityExpr| {
+            each_quantity_ref_mut(expr, &mut |qty| {
+                read |= matches!(qty, QuantityRef::ChosenDieResult { .. });
+            });
+        };
+        if let Effect::Pump {
+            power, toughness, ..
+        } = &mut *node.effect
+        {
+            for value in [power, toughness] {
+                if let PtValue::Quantity(expr) = value {
+                    look(expr);
+                }
+            }
+        }
+        each_quantity_expr_mut(&mut node.effect, &mut look);
+        if read {
+            *node.effect = Effect::unimplemented("unparsed_quantity", "that result");
+        }
+        current = node.sub_ability.as_deref_mut();
+    }
 }
 
 /// CR 701.23i + CR 701.24a: When the affected players may each search their own
@@ -57028,7 +57163,11 @@ fn is_search_result_delivery(body: &ParsedEffectClause) -> bool {
             ..
         }
     ) && body.multi_target.is_none()
-        && body.sub_ability.is_none()
+        && body.sub_ability.as_deref().is_none_or(|sub| {
+            // "... put that Aura card onto the battlefield attached to it" (Auratouched Mage)
+            // moves the card with its host.
+            matches!(&*sub.effect, Effect::Attach { .. }) && sub.sub_ability.is_none()
+        })
         && !is_ownership_candidate(GuardReading::State, body)
 }
 
@@ -58604,7 +58743,7 @@ fn parse_effect_chain_ir_body(
 
         // CR 700.3: A private library partition consumes its disposition,
         // leaving any later chunks to the regular sequence parser.
-        if let Some(last_idx) = push_private_pile_chunks(
+        if let Some(last_idx) = push_pile_chunks(
             &mut builder,
             text,
             &chunks,
@@ -62228,6 +62367,10 @@ fn parse_effect_chain_ir_body(
             // chain is attachable, so the pronoun cannot name the chosen target.
             source_becomes_attachment_in_chain: chain_source_becomes_attachment(builder.clauses()),
             prior_clause_moves_to_battlefield: prior_clause_moves_to_battlefield(builder.clauses()),
+            prior_clause_draws: matches!(
+                prior_emitted_effect(builder.clauses()),
+                Some(Effect::Draw { .. })
+            ),
             prior_battlefield_arrivals: matches!(
                 prior_emitted_effect(builder.clauses()),
                 Some(
@@ -66001,6 +66144,7 @@ fn parse_effect_chain_ir_body(
     // withheld choice is bound exactly as it was before the bare-choice producer
     // existed.
     separate_own_instruction_from_host_possessor(builder.clauses_mut());
+    separate_instruction_after_a_counted_one(builder.clauses_mut());
     withhold_resolution_timing_from_repeated_choices(builder.clauses_mut());
     withhold_resolution_timing_beside_a_cast_time_choice(builder.clauses_mut(), ctx);
     withhold_resolution_timing_from_choices_feeding_printed_targets(builder.clauses_mut());
@@ -66467,9 +66611,7 @@ pub(super) struct PutZoneChangeParts {
     /// bound controller and an honest `Effect::unimplemented`.
     pub(super) enters_under: EntersUnderSpec,
     /// CR 303.4i + CR 608.2c: the object the moved permanent enters attached to
-    /// — `Some` only for "... onto the battlefield attached to it" inside a
-    /// per-member iteration, where "it" is the iterated member
-    /// ([`ParseContext::iterated_member_ref`]).
+    /// ("... onto the battlefield attached to it", [`parse_put_attach_host_tail`]).
     pub(super) attach_host: Option<TargetFilter>,
     /// CR 608.2c: `Singular` when a tracked-set anaphor is named by an
     /// indefinite singular noun phrase ("a creature card exiled this way",
@@ -66491,19 +66633,46 @@ fn parse_put_object_determiner_number(target_lower: &str) -> AnaphorNumber {
 }
 
 /// CR 303.4i + CR 608.2c: the post-destination tail "[tapped] [under your
-/// control] attached to it" of a put-onto-the-battlefield clause, consumed to
-/// the end of the clause. Only the iteration-member "it" is recognized; a
-/// self-reference or named host ("attached to this creature") is not.
-fn parse_put_attached_to_iterated_member_tail(after_lower: &str) -> bool {
-    (
-        opt(tag::<_, _, OracleError<'_>>(" tapped")),
-        opt(tag(" under your control")),
-        preceded(tag(" attached to "), tag("it")),
-        opt(tag(".")),
-        eof,
+/// control] attached to <host>" of a put-onto-the-battlefield clause, consumed to
+/// the end of the clause. The host is the source ("this creature", its name), the object
+/// that "that creature" names, or the referent of "it": the member of a per-member
+/// iteration, the object the trigger is about, a chosen object, else the source.
+fn parse_put_attach_host_tail(after_lower: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    let (_, host) = delimited(
+        (
+            opt(tag::<_, _, OracleError<'_>>(" tapped")),
+            opt(tag(" under your control")),
+            tag(" attached to "),
+        ),
+        alt((
+            value(
+                TargetFilter::SelfRef,
+                alt((tag("~"), tag("this creature"), tag("this permanent"))),
+            ),
+            value(
+                TargetFilter::ParentTarget,
+                alt((tag("that creature"), tag("that permanent"))),
+            ),
+            map(tag("it"), |it| put_attach_host_of_pronoun(it, ctx)),
+        )),
+        (opt(tag(".")), eof),
     )
-        .parse(after_lower)
-        .is_ok()
+    .parse(after_lower)
+    .ok()?;
+    Some(host)
+}
+
+/// CR 608.2c + CR 608.2k: what "attached to it" names in a put clause.
+fn put_attach_host_of_pronoun(pronoun: &str, ctx: &ParseContext) -> TargetFilter {
+    if let Some(member) = &ctx.iterated_member_ref {
+        return member.clone();
+    }
+    match super::oracle_target::resolve_pronoun_target(&mut ctx.clone(), pronoun) {
+        // Nothing was chosen that "it" could name: the source, also after "return this
+        // card to the battlefield" (Evershrike).
+        TargetFilter::ParentTarget if !ctx.parent_target_available => TargetFilter::SelfRef,
+        referent => referent,
+    }
 }
 
 /// CR 109.5 + CR 400.1: a possessive origin phrase inside a put target span
@@ -66978,14 +67147,11 @@ fn try_parse_put_zone_change_parts(
                     tracked_set_number: AnaphorNumber::Plural,
                 });
             }
-            // CR 303.4i + CR 608.2c: "put <Aura card> onto the battlefield
-            // attached to it" under a per-member iteration — the host is the
-            // iterated member. Tried only when an iterated member exists, so
-            // every other put clause lowers exactly as before.
+            // CR 303.4i + CR 608.2c: "put <Aura card> onto the battlefield attached to
+            // <host>".
             let attach_host = (destination == Zone::Battlefield)
-                .then(|| ctx.iterated_member_ref.clone())
-                .flatten()
-                .filter(|_| parse_put_attached_to_iterated_member_tail(after.lower));
+                .then(|| parse_put_attach_host_tail(after.lower, ctx))
+                .flatten();
             return Some(PutZoneChangeParts {
                 effect: Effect::ChangeZone {
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -67513,7 +67679,7 @@ fn is_counter_spell_clause(lower: &str) -> bool {
 /// Keep the effect and clause builder temporaries out of the recursive
 /// chain parser's debug stack frame.
 #[inline(never)]
-fn push_private_pile_chunks(
+fn push_pile_chunks(
     builder: &mut ClauseIrBuilder,
     text: &str,
     chunks: &[ClauseChunk],
@@ -67522,13 +67688,30 @@ fn push_private_pile_chunks(
     starting_with: Option<&TurnOrderAnchor>,
 ) -> Option<usize> {
     let first = strip_leading_sequence_connector(&chunks[first_idx].text).trim();
-    parse_private_pile_separator_head(first).ok()?;
+    parse_pile_instruction_head(first).ok()?;
 
     let before = chunks[..first_idx].iter().try_fold(0, |cursor, chunk| {
         locate_chunk_start(text, cursor, &chunk.text).map(|start| start + chunk.text.len())
     })?;
     let start = locate_chunk_start(text, before, first)?;
-    let (tail, effect) = parse_private_library_piles(&text[start..], kind).ok()?;
+    let (tail, effect) = parse_pile_instruction(&text[start..], kind).ok()?;
+    // CR 700.3 + CR 607.2a: "separate them" names the cards that the instruction before exiled.
+    let separates_exiled_cards = matches!(
+        &effect,
+        Effect::SeparateIntoPiles {
+            pile_source: crate::types::ability::PileSource::ExiledThisWay,
+            ..
+        }
+    );
+    let follows_an_exile = first_idx.checked_sub(1).is_some_and(|before| {
+        let before = strip_leading_sequence_connector(&chunks[before].text).trim();
+        tag_no_case::<_, _, OracleError<'_>>("exile ")
+            .parse(before)
+            .is_ok()
+    });
+    if separates_exiled_cards && !follows_an_exile {
+        return None;
+    }
     let end = text.len() - tail.len();
     let mut cursor = start + first.len();
     if cursor > end {
@@ -75927,55 +76110,54 @@ mod token_population_walk_tests {
         );
     }
 
-    /// CR 303.4i: the put host tail recognizes only the iteration member "it",
-    /// to the end of the clause.
+    /// CR 303.4i: the put host tail names the source or the referent of its pronoun, to the
+    /// end of the clause.
     #[test]
-    fn put_attach_tail_recognizes_only_the_member_pronoun() {
+    fn put_attach_tail_names_its_host() {
+        let read = |tail: &str| parse_put_attach_host_tail(tail, &ParseContext::default());
         for tail in [
             " attached to it",
             " attached to it.",
             " tapped attached to it",
             " under your control attached to it",
-        ] {
-            assert!(parse_put_attached_to_iterated_member_tail(tail), "{tail:?}");
-        }
-        for tail in [
             " attached to this creature",
-            " attached to that token",
+            " attached to ~.",
+        ] {
+            assert_eq!(read(tail), Some(TargetFilter::SelfRef), "{tail:?}");
+        }
+        assert_eq!(
+            read(" attached to that creature"),
+            Some(TargetFilter::ParentTarget)
+        );
+        for tail in [
+            " attached to a creature you control",
             " attached to its",
             " attached to it, then shuffle",
             "",
         ] {
-            assert!(
-                !parse_put_attached_to_iterated_member_tail(tail),
-                "{tail:?}"
-            );
+            assert_eq!(read(tail), None, "{tail:?}");
         }
     }
 
-    /// CR 608.2c: the put host is produced only under an iterated member.
+    /// CR 608.2c: under a per-member iteration "it" is the member; a self-reference never is.
     #[test]
-    fn put_attach_host_requires_an_iterated_member() {
-        let text =
-            "put an Aura card from your hand and/or graveyard onto the battlefield attached to it";
-        let lower = text.to_lowercase();
-        let unbound = try_parse_put_zone_change_parts(&lower, text, &ParseContext::default())
-            .expect("the put parses");
-        assert!(matches!(unbound.effect, Effect::ChangeZone { .. }));
-        assert_eq!(unbound.attach_host, None);
+    fn put_attach_host_of_an_iteration_is_the_member() {
         let ctx = ParseContext {
             iterated_member_ref: Some(TargetFilter::ParentTarget),
             ..ParseContext::default()
         };
-        let bound = try_parse_put_zone_change_parts(&lower, text, &ctx).expect("the put parses");
-        assert_eq!(bound.attach_host, Some(TargetFilter::ParentTarget));
-        // A self-reference host is never the iteration member.
-        let self_text =
-            "put an Aura card from your hand onto the battlefield attached to this creature";
-        let self_lower = self_text.to_lowercase();
-        let self_host =
-            try_parse_put_zone_change_parts(&self_lower, self_text, &ctx).expect("the put parses");
-        assert_eq!(self_host.attach_host, None);
+        for (tail, host) in [
+            ("attached to it", TargetFilter::ParentTarget),
+            ("attached to this creature", TargetFilter::SelfRef),
+        ] {
+            let text = format!(
+                "put an Aura card from your hand and/or graveyard onto the battlefield {tail}"
+            );
+            let put = try_parse_put_zone_change_parts(&text.to_lowercase(), &text, &ctx)
+                .expect("the put parses");
+            assert!(matches!(put.effect, Effect::ChangeZone { .. }));
+            assert_eq!(put.attach_host, Some(host));
+        }
     }
 
     /// CR 608.2k: the put clause of Shadowfax, Lord of Horses reads "lesser

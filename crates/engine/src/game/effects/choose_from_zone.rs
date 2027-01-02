@@ -2985,6 +2985,10 @@ fn player_in_iteration_scope(
         // disposes immediately and the parked continuation runs with an empty
         // tracked set.
         PerPlayerScope::TargetedPlayers => ability.targets.contains(&TargetRef::Player(player)),
+        PerPlayerScope::VotedFor { choice_index } => state
+            .last_vote_ballots
+            .iter()
+            .any(|ballot| *ballot == (player, choice_index)),
     }
 }
 

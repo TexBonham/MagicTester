@@ -47,11 +47,11 @@ use crate::types::ability::{
     NameStickerSet, ObjectProperty, ObjectScope, ObjectSelectionCardinality, OpponentMayScope,
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
-    RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    RevealUntilDisposition, SacrificeCost, SacrificeRequirement, ScopedMay,
+    SearchSelectionConstraint, SharedQuality, SharedQualityRelation, SiblingCondition,
+    SpellContext, StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -267,6 +267,7 @@ pub mod sacrifice;
 pub mod saddle;
 pub mod scoped_discard;
 pub mod scoped_library_search;
+pub(crate) mod scoped_may;
 pub mod scry;
 pub mod search_library;
 pub mod search_outside_game;
@@ -7721,7 +7722,8 @@ fn inherit_missing_parent_referent(child: &mut ResolvedAbility, parent: &Resolve
         | ParentTargetMissingReason::RevealHandChoice
         | ParentTargetMissingReason::ExileTop
         | ParentTargetMissingReason::RevealUntil
-        | ParentTargetMissingReason::SearchLibrary),
+        | ParentTargetMissingReason::SearchLibrary
+        | ParentTargetMissingReason::Draw),
     ) = parent.parent_target_missing_reason
     {
         if child.targets.is_empty() {
@@ -7828,6 +7830,9 @@ fn bind_parent_chain_context(
     // CR 101.4b: only the scoped producer legs publish seat answers. A later
     // ordinary choice cannot inherit that authority from the parent.
     let child_table_quality_choice_seat = child.context.table_quality_choice_seat;
+    // CR 101.4 + CR 608.2d: an answer belongs to its seat's own leg. A leg that waits behind
+    // another one keeps its own, and nothing below a leg takes the leg's for its own "may".
+    let child_scoped_may = child.context.scoped_may.take();
     let child_table_quality_choice_team =
         std::mem::take(&mut child.context.table_quality_choice_team);
     let copy_result = child.context.forwarded_result_context.take();
@@ -7837,6 +7842,7 @@ fn bind_parent_chain_context(
     }
     child.context.table_quality_choice_team = child_table_quality_choice_team;
     child.context.table_quality_choice_seat = child_table_quality_choice_seat;
+    child.context.scoped_may = child_scoped_may;
     child.context.revealed_cards_by_player = child_revealed_cards_by_player;
     // Unscoped handoffs can lead into an already-bound player iteration.
     child.context.resolving_controller =
@@ -8268,19 +8274,13 @@ pub(super) fn waits_for_instruction_choice(waiting_for: &WaitingFor) -> bool {
         | WaitingFor::RemoveCountersChoice { .. }
         | WaitingFor::RetargetChoice { .. }
         | WaitingFor::ReturnAsAuraTarget { .. }
+        // CR 608.2c + CR 700.3: separating the piles and choosing one are one instruction; what is
+        // printed after it waits until the piles are where they go.
+        | WaitingFor::SeparatePilesChooseOpponent { .. }
+        | WaitingFor::SeparatePilesPartition { .. }
+        | WaitingFor::SeparatePilesChoice { .. }
         // CR 608.2c: token creation still needs its host, then any entry replacement choices.
         | WaitingFor::ChooseTokenHost { .. } => true,
-        // CR 608.2c + CR 608.2d: the private library pile instruction owns
-        // every prompt through disposition. Its sibling instruction must wait.
-        WaitingFor::SeparatePilesChooseOpponent { pile_source, .. }
-        | WaitingFor::SeparatePilesPartition { pile_source, .. }
-        | WaitingFor::SeparatePilesChoice { pile_source, .. } => matches!(
-            pile_source,
-            crate::types::ability::PileSource::RevealedFromLibraryTop {
-                disclosure: crate::types::ability::LibraryTopDisclosure::LookedAtBySeparator,
-                ..
-            }
-        ),
         WaitingFor::DigRestSplitChoice {
             completion: Some(crate::types::game_state::LibraryPlacementContinuation::Requests(completion)),
             ..
@@ -8558,7 +8558,7 @@ fn settle_entries_before_repeat_occurrence(
         Effect::Populate
             | Effect::Investigate
             | Effect::Incubate { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Manifest { .. }
             | Effect::Cloak { .. }
             | Effect::Amass { .. }
@@ -8589,7 +8589,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::Incubate { .. }
         | Effect::Populate
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. } => true,
         Effect::ChangeZone { destination, .. }
         | Effect::ChangeZoneAll { destination, .. }
@@ -9470,7 +9470,7 @@ impl MovedObjectsSource {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -9960,7 +9960,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -10364,7 +10364,7 @@ fn node_with_entry_modifications(
         | Effect::MadnessCast { .. }
         | Effect::Mana { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Meld { .. }
         | Effect::Mill { .. }
         | Effect::MiracleCast { .. }
@@ -10472,6 +10472,65 @@ pub(super) fn resolve_optional_effect_decision(
     resolve_optional_effect_decision_step(state, ability, choice, events, depth).map(|_| ())
 }
 
+/// CR 608.2c: what `ability` does when its "may" is answered with no, bound to the declined
+/// instruction's targets and context.
+fn declined_branch(state: &GameState, ability: &ResolvedAbility) -> Option<ResolvedAbility> {
+    optional_decline_branch(state, ability)
+        .map(|branch| bind_declined_branch(ability, branch.into_owned()))
+}
+
+/// CR 608.2c: hand the declined instruction's targets and context to its decline `branch`.
+fn bind_declined_branch(
+    ability: &ResolvedAbility,
+    mut resolved: ResolvedAbility,
+) -> ResolvedAbility {
+    // CR 608.2c: inherit the parent's resolved object targets ONLY
+    // when the decline clause's effect actually anaphors the parent
+    // target (`ParentTarget`) — e.g. Omnath, Locus of All's "if you
+    // don't, put IT into your hand", where the looked-at card is the
+    // parent's target. Mirrors the sub-ability target threading the
+    // condition-false descent applies in `resolve_ability_chain`,
+    // required here because an extracted nested decline clause is
+    // resolved directly rather than reached through that descent. The
+    // `effect_refs_parent_target` guard keeps a decline clause that
+    // carries its OWN target filter (e.g. a Chaos-Wand cleanup that
+    // returns `ExiledBySource` cards) from being clobbered with the
+    // parent's targets.
+    if should_propagate_parent_targets(ability, &resolved)
+        && effect_refs_parent_target(&resolved.effect)
+    {
+        resolved.mirror_targets_from(ability);
+    }
+    // CR 101.4: the branch may be the leg of the next player, who has an answer of their own.
+    let scoped_may = resolved.context.scoped_may.take();
+    resolved.context = ability.context.clone();
+    resolved.context.scoped_may = scoped_may;
+    inherit_missing_parent_referent(&mut resolved, ability);
+    if resolved.targets.is_empty() && move_picks_its_object_on_resolution(ability) {
+        resolved
+            .parent_target_missing_reason
+            .get_or_insert(ParentTargetMissingReason::ChooseFromZone);
+    }
+    // CR 608.2c: This optional effect was DECLINED — the decline
+    // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
+    // relative to *this* decision, not a stale `true` inherited
+    // from an enclosing optional effect that was accepted (e.g.
+    // Braids: the controller accepted the outer sacrifice, so the
+    // chain context carries `optional_effect_performed = true` —
+    // but each opponent's own decline must read `false`).
+    resolved.context.optional_effect_performed = false;
+    // CR 608.2c: The `Not(OptionalEffectPerformed)` gate's role — run
+    // this branch only because the PARENT optional was declined — is
+    // now fulfilled by the selection above. If the branch is ITSELF an
+    // optional ("If you don't, you MAY put a land" — Kellan, the Kid),
+    // accepting its own "may" latches `optional_effect_performed = true`,
+    // which would re-trip this same gate on the accept re-entry and
+    // silently skip the branch's effect. Strip the consumed gate so the
+    // branch resolves on its own optional decision.
+    strip_consumed_decline_performed_gate(&mut resolved);
+    resolved
+}
+
 /// CR 608.2d: preserve the requirements of any remaining object choice
 /// when accepting an optional instruction.
 pub(super) fn lower_accepted_optional_effect(ability: &mut ResolvedAbility) {
@@ -10491,6 +10550,10 @@ fn resolve_optional_effect_decision_step(
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<ResolutionProgress, EffectError> {
+    // CR 101.4: one seat's answer to "each player may ..." waits for the others.
+    if scoped_may::is_asking(&ability) {
+        return scoped_may::record_answer(state, ability, choice, events, depth);
+    }
     // CR 608.2c: qualification is read from the state the prompt parked, before
     // the answer lowers optionality and strips the enclosing repeat driver.
     // CR 118.3 + CR 608.2d: an accepted "you may <A> and <B>" option still
@@ -10718,48 +10781,7 @@ fn resolve_optional_effect_decision_step(
                 }
             }
             if let Some(branch) = decline_branch {
-                let mut resolved = branch.into_owned();
-                // CR 608.2c: inherit the parent's resolved object targets ONLY
-                // when the decline clause's effect actually anaphors the parent
-                // target (`ParentTarget`) — e.g. Omnath, Locus of All's "if you
-                // don't, put IT into your hand", where the looked-at card is the
-                // parent's target. Mirrors the sub-ability target threading the
-                // condition-false descent applies in `resolve_ability_chain`,
-                // required here because an extracted nested decline clause is
-                // resolved directly rather than reached through that descent. The
-                // `effect_refs_parent_target` guard keeps a decline clause that
-                // carries its OWN target filter (e.g. a Chaos-Wand cleanup that
-                // returns `ExiledBySource` cards) from being clobbered with the
-                // parent's targets.
-                if should_propagate_parent_targets(&ability, &resolved)
-                    && effect_refs_parent_target(&resolved.effect)
-                {
-                    resolved.mirror_targets_from(&ability);
-                }
-                resolved.context = ability.context.clone();
-                inherit_missing_parent_referent(&mut resolved, &ability);
-                if resolved.targets.is_empty() && move_picks_its_object_on_resolution(&ability) {
-                    resolved
-                        .parent_target_missing_reason
-                        .get_or_insert(ParentTargetMissingReason::ChooseFromZone);
-                }
-                // CR 608.2c: This optional effect was DECLINED — the decline
-                // branch's `Not{IfYouDo}` / `IfYouDo` gate must evaluate
-                // relative to *this* decision, not a stale `true` inherited
-                // from an enclosing optional effect that was accepted (e.g.
-                // Braids: the controller accepted the outer sacrifice, so the
-                // chain context carries `optional_effect_performed = true` —
-                // but each opponent's own decline must read `false`).
-                resolved.context.optional_effect_performed = false;
-                // CR 608.2c: The `Not(OptionalEffectPerformed)` gate's role — run
-                // this branch only because the PARENT optional was declined — is
-                // now fulfilled by the selection above. If the branch is ITSELF an
-                // optional ("If you don't, you MAY put a land" — Kellan, the Kid),
-                // accepting its own "may" latches `optional_effect_performed = true`,
-                // which would re-trip this same gate on the accept re-entry and
-                // silently skip the branch's effect. Strip the consumed gate so the
-                // branch resolves on its own optional decision.
-                strip_consumed_decline_performed_gate(&mut resolved);
+                let resolved = bind_declined_branch(&ability, branch.into_owned());
                 // CR 608.2c + CR 101.4: the declined instruction is complete, so the entries
                 // held for it (the tokens earlier seats accepted) are one entry event, observed
                 // before the surviving branch runs, as at the boundary of an accepted one.
@@ -13046,7 +13068,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -14286,6 +14308,7 @@ fn effect_fields_read_filter_population(
                 || object_source.as_ref().is_some_and(has_filter)
                 || profile.as_ref().is_some_and(has_face_down)
         }
+        Effect::ManifestDread { target } => has_filter(target),
         Effect::Cloak {
             target,
             object_source,
@@ -14375,7 +14398,6 @@ fn effect_fields_read_filter_population(
         | Effect::MiracleCast { .. }
         | Effect::MadnessCast { .. }
         | Effect::GiftDelivery { .. }
-        | Effect::ManifestDread
         | Effect::RuntimeHandled { .. }
         | Effect::Incubate { .. }
         | Effect::EmpowerJace { .. }
@@ -14524,6 +14546,7 @@ fn choice_type_reads_filter_population(
         | ChoiceType::CardType { .. }
         | ChoiceType::CardName { .. }
         | ChoiceType::NumberRange { .. }
+        | ChoiceType::DieResult
         | ChoiceType::Labeled { .. }
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { .. }
@@ -16089,6 +16112,24 @@ fn effect_manages_own_outcome_flag(effect: &Effect) -> bool {
     )
 }
 
+/// CR 303.4f: whether this `Attach` is the "attached to <host>" of the put before it, which moved
+/// the object that this step names.
+fn attached_by_its_entry(ability: &ResolvedAbility) -> bool {
+    ability.sub_link == SubAbilityLink::ContinuationStep
+        && matches!(
+            &ability.effect,
+            Effect::Attach {
+                attachment: TargetFilter::SelfRef,
+                ..
+            }
+        )
+        && ability
+            .context
+            .forwarded_result_context
+            .as_ref()
+            .is_some_and(|put| !put.object_incarnations.is_empty())
+}
+
 /// CR 608.2c: the resolver's own verdict on whether its instruction was
 /// actually performed, for the effect classes that can resolve as a legitimate
 /// no-op while a printed tail gates on the outcome.
@@ -16168,6 +16209,14 @@ fn resolver_performed_outcome(
             &ability.effect,
             effect_events,
         )),
+        // CR 303.4f + CR 608.2c: "put it onto the battlefield attached to <host>" is one
+        // instruction. The entry attached the object, so its "if you do" asks for the put.
+        Effect::Attach { .. }
+            if attached_by_its_entry(ability)
+                && !mandatory_parent_effect_performed(&ability.effect, effect_events) =>
+        {
+            None
+        }
         // CR 701.3b: an attach that attached nothing was not done.
         Effect::Attach { .. } => Some(mandatory_parent_effect_performed(
             &ability.effect,
@@ -19425,7 +19474,7 @@ fn resolve_legacy_effect(
         Effect::Adapt { .. } => adapt::resolve(state, ability, events),
         Effect::Bolster { .. } => bolster::resolve(state, ability, events),
         Effect::Manifest { .. } => manifest::resolve(state, ability, events),
-        Effect::ManifestDread => manifest_dread::resolve(state, ability, events),
+        Effect::ManifestDread { .. } => manifest_dread::resolve(state, ability, events),
         Effect::Cloak { .. } => cloak::resolve(state, ability, events),
         Effect::TurnFaceUp { .. } => turn_face_up::resolve(state, ability, events),
         Effect::TurnFaceDown { .. } => turn_face_down::resolve(state, ability, events),
@@ -24808,6 +24857,9 @@ fn optional_pay_cost_affordability_is_decidable(cost: &AbilityCost) -> bool {
         AbilityCost::TapCreatures { .. } | AbilityCost::SayPhrase { .. }
     ) || matches!(cost, AbilityCost::PayLife { amount }
             if !crate::types::ability::is_pay_any_amount(amount))
+        // CR 107.14: "one or more {E}" is impossible without energy.
+        || matches!(cost, AbilityCost::PayEnergy { amount }
+            if crate::types::ability::chosen_payment_minimum(amount).is_some_and(|min| min > 0))
         || matches!(cost, AbilityCost::Mana { cost }
             if !crate::game::casting_costs::cost_has_x(cost))
 }
@@ -25546,6 +25598,15 @@ fn optional_instruction_is_infeasible(
             let effective = hydrate_event_context_targets(state, ability);
             counters::remove_counter_optional_is_infeasible(state, effective.as_ref())
         }
+        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
+        Effect::SetTapState {
+            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
+        }
         // CR 608.2d: "you may tap an untapped artifact you control. If you do, …" with no such
         // artifact, "you may create a token that's a copy of an enchantment you control" with
         // no enchantment.
@@ -25599,15 +25660,6 @@ fn optional_instruction_is_infeasible(
             target: TargetFilter::SelfRef,
             ..
         } => transform_effect::optional_self_transform_is_impossible(state, ability),
-        // CR 608.2d + CR 701.26a: a permanent that is tapped already can't be tapped.
-        Effect::SetTapState {
-            target: target @ (TargetFilter::SelfRef | TargetFilter::TriggeringSource),
-            scope: EffectScope::Single,
-            state: TapStateChange::Tap,
-        } => {
-            let effective = hydrate_event_context_targets(state, ability);
-            tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
-        }
         // CR 608.2d: "you may <A> or <B>" offers nothing when neither can be done.
         Effect::ChooseOneOf { .. } => choose_one_of::every_option_is_impossible(state, ability),
         // CR 702.110a + CR 608.2d: with nothing to sacrifice, exploiting isn't offered.
@@ -35460,6 +35512,19 @@ fn resolve_chain_body(
                 );
             }
         }
+        // CR 101.4 + CR 608.2d: "each player may ..." — everybody answers before anybody acts.
+        let polled = scoped_may::take_answers(ability);
+        if polled.is_none() && ability.optional {
+            let (template, _) = split_player_scope_chain(ability, scope);
+            if let Some(progress) =
+                scoped_may::open(state, ability, &template, &matching_players, events, depth)?
+            {
+                return Ok(progress);
+            }
+        }
+        let was_polled = polled.is_some();
+        let (answers, unpolled) = polled.unzip();
+        let ability = unpolled.as_ref().unwrap_or(ability);
         // Inspect the original child chain before splitting it. The splitter
         // intentionally detaches a final searched-this-way shuffle, but it can
         // also detach arbitrary delivery riders; only the former is explicitly
@@ -35478,6 +35543,25 @@ fn resolve_chain_body(
         // the performance this hand-off carries.
         if let Some(tail) = after_scope.as_deref_mut() {
             apply_parent_chain_context(tail, ability, None, state);
+        }
+        let mut matching_players = matching_players;
+        let taken_together = answers.as_deref().and_then(|answers| {
+            scoped_may::taken_together(
+                state,
+                &scoped_template,
+                &matching_players,
+                answers,
+                after_scope.as_deref(),
+            )
+        });
+        let choices_are_collected = taken_together.is_some();
+        if let Some(taken) = taken_together {
+            scoped_may::record_takers(state, &taken.takers);
+            scoped_template = taken.instruction;
+            matching_players = taken.takers;
+            after_scope = taken.rest;
+        } else {
+            scoped_template.context.scoped_may = answers.map(ScopedMay::Answered);
         }
         // CR 608.2e: prove the per-seat created-referent partition at
         // split time, before any completion route (sync, sidecar, sacrifice,
@@ -35571,7 +35655,10 @@ fn resolve_chain_body(
                     .as_ref()
                     .is_some_and(condition_references_scoped_player)
         });
-        if (after_scope.is_none() || scoped_template.optional || after_scope_is_own_scoped_tail)
+        if (after_scope.is_none()
+            || scoped_template.optional
+            || after_scope_is_own_scoped_tail
+            || choices_are_collected)
             && scoped_discard::should_collect_player_scope_choices(&scoped_template)
         {
             progress = scoped_discard::start_player_scope_choices(
@@ -36097,6 +36184,11 @@ fn resolve_chain_body(
                     );
                 }
                 bind_resolution_exile_batch_paths(&mut after_scope, &batches.linked_exile);
+                // CR 603.6a + CR 608.2c: with every answer given beforehand no question separates
+                // the seats' entries from those of the next instruction, so they are observed here.
+                if was_polled {
+                    settle_entries_before_instruction(state, events, &after_scope, None);
+                }
                 progress = resolve_after_scope_with_created_seats(
                     state,
                     &after_scope,
@@ -36735,6 +36827,18 @@ fn resolve_chain_body(
             )?;
             return Ok(progress);
         };
+        // CR 101.4: this seat announced its answer before anybody acted.
+        if let Some(choice) = scoped_may::settled_answer(ability) {
+            let mut answered = ability_with_event_context_targets(state, ability);
+            answered.context.scoped_may = None;
+            return resolve_optional_effect_decision_step(
+                state,
+                answered,
+                choice,
+                events,
+                depth + 1,
+            );
+        }
         // The executable half of the `optional_for` coupling note above: this branch is
         // reachable only because the CR 101.4 fan-out already returned, so the authority's
         // `optional_for.is_some() ⇒ None` conjunct can never be the thing that admits an
@@ -36999,6 +37103,11 @@ fn resolve_chain_body(
         }
         _ => ability,
     };
+
+    // CR 608.2d: "an opponent of your choice gains control of it" asks which one first.
+    if let Some(choice) = gain_control::recipient_choice(state, ability) {
+        return resolve_chain_body(state, &choice, events, depth, payment_choice, None);
+    }
 
     // CR 608.2d + CR 115.10a: An untargeted `PutCounter` recipient ("any
     // creature you control", no literal "target") or the object whose counter
@@ -37817,14 +37926,16 @@ fn resolve_chain_body(
             // CR 608.2f: the controller orders per-member unless payments
             // such as Sword-Point Diplomacy one member at a time.
             let order_fixed = has_tracked_set_unless_member_loop(effective).then_some(0);
-            // CR 608.2c + CR 603.7c: a counted repeat of a token instruction is one
+            // CR 608.2c + CR 603.7c: a counted repeat of a token or manifest instruction is one
             // instruction. When a following instruction reads its created referent
             // ("the tokens", "them", "those tokens"), that referent is every token its
             // repetitions created (none when it repeated zero times), and the
             // following instruction is performed once, after the repetition.
             let publishes_created_union = ability.repeat_for.is_some()
                 && !repeated_full_chain
-                && effective.effect.is_token_creator()
+                // CR 701.62a: "manifest dread X times ... each of those creatures".
+                && (effective.effect.is_token_creator()
+                    || matches!(effective.effect, Effect::ManifestDread { .. }))
                 && effective
                     .sub_ability
                     .as_deref()
@@ -40940,14 +41051,14 @@ fn resolve_chain_body(
             }
             progress = resolve_ability_chain_step(state, &payment, events, depth + 1)?;
         } else if sub.targets.is_empty()
-            && !state.last_zone_changed_ids.is_empty()
             && matches!(ability.effect, Effect::Draw { .. })
             && matches!(sub.effect, Effect::Reveal { .. })
         {
             // CR 701.20a: "Draw N cards and reveal them" — the pronoun refers to
             // the cards that just moved into the hand, not a separate library
             // reveal. Forward the draw's ZoneChanged objects as reveal targets
-            // (Mad Wizard's Lair and the same draw-then-reveal class).
+            // (Mad Wizard's Lair and the same draw-then-reveal class). CR 609.3:
+            // nothing drawn, nothing revealed.
             let mut sub_with_targets = sub.as_ref().clone();
             sub_with_targets.set_unpinned_targets(
                 state
@@ -40962,6 +41073,10 @@ fn resolve_chain_body(
                 effect_context_object.as_ref(),
                 state,
             );
+            if sub_with_targets.targets.is_empty() {
+                sub_with_targets.parent_target_missing_reason =
+                    Some(crate::types::ability::ParentTargetMissingReason::Draw);
+            }
             progress = resolve_ability_chain_step(state, &sub_with_targets, events, depth + 1)?;
         } else if sub.targets.is_empty()
             && !state.last_zone_changed_ids.is_empty()

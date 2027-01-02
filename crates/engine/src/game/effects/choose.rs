@@ -171,6 +171,17 @@ pub fn resolve(
         return Ok(());
     }
 
+    // CR 706.4 + CR 608.2d: two equal results leave nothing to choose.
+    if let (ChoiceType::DieResult, [only]) = (&choice_type, options.as_slice()) {
+        bind_named_choice(state, &choice_type, only, None, None, None);
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     let (source, persist_player) = named_choice_authority(state, ability, persist, &choice_type);
     register_exact_named_choice_source(state, source.as_ref());
 
@@ -440,6 +451,10 @@ pub(crate) fn bind_named_choice(
                 _ => None,
             });
     }
+    // CR 706.4 + CR 608.2d: "that result" and "the other result" later in this resolution.
+    if let (ChoiceType::DieResult, Some(ChoiceValue::Number(result))) = (choice_type, &answer) {
+        state.chosen_die_result_this_resolution = u8::try_from(*result).ok();
+    }
     // CR 105.4 + CR 608.2c: "that color" later in this resolution names this
     // answer, whether or not the chooser persists it and whatever other kind
     // of choice comes between (`named_color_this_resolution`).
@@ -603,6 +618,22 @@ pub(crate) fn resolution_chosen_card_type(
     match &state.last_named_choice {
         Some(ChoiceValue::CardType(card_type)) => Some(*card_type),
         _ => state.objects.get(&source_id)?.chosen_card_type(),
+    }
+}
+
+/// CR 608.2d then CR 607.2d, in that order: the keywords that a grant created by THIS
+/// resolution gives ("creatures you control gain that ability").
+pub(crate) fn resolution_chosen_keywords(
+    state: &GameState,
+    source_id: crate::types::identifiers::ObjectId,
+) -> Vec<crate::types::keywords::Keyword> {
+    match &state.last_named_choice {
+        Some(ChoiceValue::Keyword(keyword)) => vec![keyword.clone()],
+        _ => state
+            .objects
+            .get(&source_id)
+            .map(|source| source.chosen_keywords().into_iter().cloned().collect())
+            .unwrap_or_default(),
     }
 }
 
@@ -1253,6 +1284,13 @@ pub(crate) fn compute_options(
             .map(|color| color_name(*color).to_string())
             .collect(),
         ChoiceType::OddOrEven => to_strings(ODD_OR_EVEN),
+        // CR 706.4: the results of the roll before this choice, equal ones once.
+        ChoiceType::DieResult => {
+            let mut results = state.die_results_this_resolution.clone();
+            results.sort_unstable();
+            results.dedup();
+            results.iter().map(u8::to_string).collect()
+        }
         // CR 305.6: The basic land types are Plains, Island, Swamp, Mountain, and Forest.
         ChoiceType::BasicLandType => to_strings(BASIC_LAND_TYPES),
         // CR 205.2a: exact listed choices preserve printed order; the empty
@@ -3133,10 +3171,11 @@ mod tests {
             has_kw(&mut runner, ally, &Keyword::Lifelink),
             "after choosing Lifelink, the ally must have it"
         );
+        // "Creatures you control gain that ability until end of turn": the first grant lasts
+        // until end of turn whatever is chosen later.
         assert!(
-            !has_kw(&mut runner, ally, &Keyword::FirstStrike),
-            "the FIRST choice (First Strike) must NO LONGER be granted — a keyword \
-             choice represents the current answer set, not an accumulation"
+            has_kw(&mut runner, ally, &Keyword::FirstStrike),
+            "the first grant (First Strike) lasts until end of turn"
         );
     }
 

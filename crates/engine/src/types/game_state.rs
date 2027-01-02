@@ -34444,7 +34444,7 @@ pub enum WaitingFor {
     /// multiple simultaneous choices in any order; the engine drains the
     /// `pending` queue in completion order and the chooser submits one
     /// `GameAction::ChoosePile` per step. When the queue empties, the
-    /// chosen-pile sub-effect resolves once per object in each chosen pile.
+    /// chosen-pile sub-effect resolves for all chosen piles together.
     SeparatePilesChoice {
         /// The chooser (typically the spell controller).
         player: PlayerId,
@@ -34453,6 +34453,10 @@ pub enum WaitingFor {
         /// The subject currently being chosen for (head of the original
         /// completed queue).
         current: PileResult,
+        /// CR 101.4: the piles chosen so far. Nothing happens to any of them
+        /// until the last one is chosen.
+        #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
+        decided: im::Vector<DecidedPile>,
         /// CR 608.2c: Sub-effect applied to each chosen pile, once per
         /// object, with the subject rebound as controller.
         chosen_pile_effect: Box<super::ability::AbilityDefinition>,
@@ -42901,6 +42905,11 @@ declare_game_state! {
     /// token's "enter as a copy" answer) does not clear it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub die_results_this_resolution: Vec<u8>,
+
+    /// CR 706.4 + CR 608.2d: the one of `die_results_this_resolution` that a player chose ("Roll
+    /// two d12 and choose one result"). Emptied with those results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_die_result_this_resolution: Option<u8>,
 
     /// CR 705.2 + CR 608.2c: What the kept coin of each flip showed, for the most recent
     /// `Effect::FlipCoins` instruction within the current top-level resolution,
@@ -55059,6 +55068,7 @@ impl GameState {
             exile_rider_countered_ids: Vec::new(),
             last_vote_ballots: im::Vector::new(),
             die_results_this_resolution: Vec::new(),
+            chosen_die_result_this_resolution: None,
             coin_flips_this_resolution: Vec::new(),
             player_actions_this_way: HashSet::new(),
             settled_discards_this_way: None,
@@ -60001,6 +60011,7 @@ impl GameState {
             exile_rider_countered_ids: _,
             last_vote_ballots: _,
             die_results_this_resolution: _,
+            chosen_die_result_this_resolution: _,
             coin_flips_this_resolution: _,
             player_actions_this_way: _,
             settled_discards_this_way: _,
@@ -61558,6 +61569,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         exile_rider_countered_ids: _,
         last_vote_ballots: _,
         die_results_this_resolution: _,
+        chosen_die_result_this_resolution: _,
         coin_flips_this_resolution: _,
         player_actions_this_way: _,
         settled_discards_this_way: _,
@@ -62337,6 +62349,7 @@ impl PartialEq for GameState {
             && self.exile_rider_countered_ids == other.exile_rider_countered_ids
             && self.last_vote_ballots == other.last_vote_ballots
             && self.die_results_this_resolution == other.die_results_this_resolution
+            && self.chosen_die_result_this_resolution == other.chosen_die_result_this_resolution
             && self.coin_flips_this_resolution == other.coin_flips_this_resolution
             && self.player_actions_this_way == other.player_actions_this_way
             && self.settled_discards_this_way == other.settled_discards_this_way
@@ -62659,6 +62672,13 @@ mod active_search_provenance_tests {
         });
         assert!(serde_json::from_value::<ActiveSearchDecisionControls>(decision).is_err());
     }
+}
+
+/// CR 700.3 + CR 608.2d: one subject's piles and the side that was chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecidedPile {
+    pub result: PileResult,
+    pub side: PileSide,
 }
 
 /// CR 608.2d: A partition can precede election of the player who chooses a pile.

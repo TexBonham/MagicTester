@@ -30469,7 +30469,7 @@ mod bounded_offer_conjunct_tests {
             // instruction without re-probing.
             (format!("optional_effect_is{}infeasible(", '_'), 1),
             // ASSEMBLED from two literals, so this row's line cannot contain it.
-            (format!("{}_infeasibility(", "optional_effect"), 2),
+            (format!("{}_infeasibility(", "optional_effect"), 3),
         ];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -30550,7 +30550,8 @@ mod bounded_offer_conjunct_tests {
              \"may\" would ask so Phase D orders the choices in APNAP order (CR 101.4), \
              `direct_optional_sacrifice_is_admitted`, which only names the announced \
              chooser to prove ownership of the already-open direct sacrifice picker at \
-             departure, and the `Mill` arm of `optional_instruction_is_infeasible`, which only \
+             departure, `scoped_may::offered_leg`, which asks the up-front gate for each \
+             seat's leg before the poll of \"each player may\" (CR 101.4), and the `Mill` arm of `optional_instruction_is_infeasible`, which only \
              asks whether the chooser is the player who mills (CR 701.17b). A NEW site is a decision to adjudicate here and not a number to \
              move. Within the gate family \
              itself, moving a site between the wrapper spelling (`optional_effect_is_infeasible`) \

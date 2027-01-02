@@ -2,7 +2,7 @@ use crate::game::costs::{self, PaymentFailure, PaymentOutcome};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting::resolve_effect_player_ref;
 use crate::game::{casting, casting_costs};
-use crate::types::ability::{is_pay_any_amount, AbilityCost, Effect};
+use crate::types::ability::{chosen_payment_minimum, is_pay_any_amount, AbilityCost, Effect};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, ManaAmountComposition, PayableResource, ResolutionPaymentOrigin, WaitingFor,
@@ -268,7 +268,8 @@ pub fn resolve(
         // continuation so the subsequent "that much damage" effect reads the
         // player's chosen value. This X-prompt stays adapter-side; the authority
         // pays a concrete `PayEnergy` amount only.
-        AbilityCost::PayEnergy { amount } if is_pay_any_amount(amount) => {
+        AbilityCost::PayEnergy { amount } if chosen_payment_minimum(amount).is_some() => {
+            let min = chosen_payment_minimum(amount).unwrap_or(0);
             // CR 107.14: the maximum is what one CHECKED payment can remove — the reserve AND
             // the per-turn paid-or-lost tally's remaining room — not the bare reserve, so the
             // prompt never offers an amount its own settlement would refuse.
@@ -278,10 +279,15 @@ pub fn resolve(
                 .find(|p| p.id == payer)
                 .map(crate::game::effects::life::max_representable_energy_spend)
                 .unwrap_or(0);
+            // CR 118.3: "one or more {E}" can't be paid by a player without energy.
+            if max < min {
+                state.cost_payment_failed_flag = true;
+                return Ok(());
+            }
             state.set_waiting_for(WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Energy,
-                min: 0,
+                min,
                 max,
                 accumulated: 0,
                 source_id: ability.source_id,

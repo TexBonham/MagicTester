@@ -14,6 +14,8 @@
 #![allow(clippy::large_unopt_stack_frames)]
 
 mod copied_card_data_replay;
+mod double_the_counters_you_have;
+mod draw_a_card_and_reveal_it;
 mod empty_declaration_settlement;
 mod fizzle_resolution_outcome;
 pub mod support;
@@ -159,6 +161,7 @@ mod each_counter_triggers_alone;
 mod each_of_those_creatures_retaliates;
 mod each_opponent_after_elimination_cost_rider;
 mod each_player_chooses_quality;
+mod each_player_decides_before_anyone_acts;
 mod each_player_sacrifices_or_cannot;
 mod each_player_they_control_scope;
 mod eagles_delayed_result_phase3;
@@ -342,6 +345,7 @@ mod forge_anew_equip_timing;
 mod forge_of_heroes_commander_target;
 mod forgotten_cellar_9467;
 mod found_card_enters_with_counters;
+mod found_cards_are_split_between_battlefield_and_hand;
 mod fra_bloodline_recollector;
 mod fractalize;
 mod frameless_discard_pause_records_discard;

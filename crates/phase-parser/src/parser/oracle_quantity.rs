@@ -2257,7 +2257,12 @@ pub(crate) fn parse_event_context_quantity_with_context(
     // "that many" use (Adorable Kitten "You gain life equal to the result"
     // after roll-a-die). Both compile to the same runtime resolver. The whole
     // phrase only: a remainder falls through to the `Offset` arms.
-    if let Ok(("", qty)) = nom_quantity::parse_die_result_ref(lower) {
+    if let Ok(("", qty)) = alt((
+        nom_quantity::parse_die_result_ref,
+        nom_quantity::parse_chosen_die_result_ref,
+    ))
+    .parse(lower)
+    {
         return Some(QuantityExpr::Ref { qty });
     }
 

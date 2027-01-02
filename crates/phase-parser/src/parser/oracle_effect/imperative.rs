@@ -1478,7 +1478,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -16414,7 +16414,8 @@ fn pay_mana_symbols(i: &str) -> OracleResult<'_, crate::types::mana::ManaCost> {
         .ok_or_else(|| oracle_err(i))
 }
 
-/// CR 107.1c + CR 107.3f + CR 118.1: the `any amount of …` payments, nested
+/// CR 107.1c + CR 107.3f + CR 118.1: the payments whose payer chooses the amount as they
+/// pay: `one or more {e}`, and the `any amount of …` ones, nested
 /// under their shared prefix — one `alt` arm per resource:
 /// - `life` (CR 119.4) and `mana` (Join forces) → the variable amount lives in
 ///   the cost itself (`PayLife { X }` / `Mana { {X} }`), no scale;
@@ -16425,7 +16426,7 @@ fn pay_mana_symbols(i: &str) -> OracleResult<'_, crate::types::mana::ManaCost> {
 ///   {G}` declines instead of silently dropping `and {G}`, and the per-unit
 ///   cost may not itself carry an `{X}` shard.
 fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
-    preceded(
+    let any_amount = preceded(
         tag("any amount of "),
         alt((
             map(terminated(tag("life"), word_boundary), |_| PayResidueCost {
@@ -16462,8 +16463,18 @@ fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
                 },
             ),
         )),
-    )
-    .parse(i)
+    );
+    // CR 107.14: "one or more {E}" is the same choice without zero.
+    let one_or_more = map(tag("one or more {e}"), |_| PayResidueCost {
+        cost: AbilityCost::PayEnergy {
+            amount: QuantityExpr::ClampMin {
+                inner: Box::new(any_amount_variable_x()),
+                minimum: 1,
+            },
+        },
+        scale: None,
+    });
+    alt((any_amount, one_or_more)).parse(i)
 }
 
 /// CR 118.1 + CR 119.4 + CR 107.1c: parse the residue after a `pay ` prefix
@@ -22211,7 +22222,7 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             profile: None,
             enters_under,
         },
-        ImperativeFamilyAst::ManifestDread => Effect::ManifestDread,
+        ImperativeFamilyAst::ManifestDread => Effect::manifest_dread(),
         // CR 701.58a: Cloak the top card(s) of a library (face-down 2/2 + ward
         // {2}). The from-hand form (`from_zone: Some`) is intercepted upstream in
         // `lower_imperative_family_ast`; only the library-top source reaches here.
@@ -38981,24 +38992,22 @@ mod tests {
         ));
     }
 
-    /// PR #10008 round 2 (B3): "pay one or more {E}" is DELIBERATELY declined
-    /// (an honest `unparsed_verb_arguments` downstream) rather than reduced to
-    /// a fixed payment. The five corpus cards carrying the range — Aether
-    /// Refinery, Localized Destruction, Pia Nalaar Chief Mechanic, Rampaging
-    /// Aetherhood, Territorial Aetherkite — all read "you may pay one or more
-    /// {E}. If/When you do, <X is the amount paid>", a min-1 variable payment
-    /// needing prompt-min machinery the engine does not have yet; the old
-    /// `parse_number` rest-discard silently stamped fixed 1, which was wrong.
-    /// The reach-guard pins the neighboring forms so the decline is proven
-    /// deliberate, not a broken extractor.
+    /// CR 107.14 + CR 608.2d: "pay one or more {E}" (Aether Refinery, Localized
+    /// Destruction, Pia Nalaar, Rampaging Aetherhood, Territorial Aetherkite) is a chosen
+    /// amount of at least one, never a fixed one.
     #[test]
-    fn one_or_more_energy_range_declines_while_neighbors_parse() {
+    fn one_or_more_energy_is_a_chosen_amount_of_at_least_one() {
+        let cost = parse_pay_residue_cost("one or more {e}", "one or more {E}")
+            .expect("the range parses")
+            .cost;
+        let AbilityCost::PayEnergy { amount } = cost else {
+            panic!("an energy payment: {cost:?}");
+        };
         assert_eq!(
-            parse_pay_residue_cost("one or more {e}", "one or more {E}"),
-            None,
-            "the min-1 range declines honestly instead of reducing to fixed 1"
+            crate::types::ability::chosen_payment_minimum(&amount),
+            Some(1)
         );
-        // Reach-guard: the neighboring energy forms still parse.
+        // The neighboring energy forms keep their amounts.
         assert_eq!(
             parse_pay_residue_cost("{e}{e}", "{E}{E}").map(|r| r.cost),
             Some(AbilityCost::PayEnergy {

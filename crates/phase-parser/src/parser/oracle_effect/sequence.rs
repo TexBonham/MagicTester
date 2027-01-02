@@ -2900,29 +2900,39 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                             // gate keeps multi-keyword lists ("gains flying and haste")
                             // — which do NOT match the recognizer — on the untouched
                             // single-clause path.
-                            if let Some(prepend) =
-                                combat_requirement_conjunct_prepend(before_and, remainder_trimmed)
-                                    .or_else(|| {
-                                        exile_conjunct_prepend(&before_lower, remainder_trimmed)
-                                    })
-                                    .or_else(|| {
-                                        mana_spent_amount_conjunct_prepend(
-                                            before_and,
-                                            remainder_trimmed,
-                                        )
-                                    })
-                                    .or_else(|| {
-                                        untap_restriction_conjunct_prepend(
-                                            before_and,
-                                            remainder_trimmed,
-                                        )
-                                    })
+                            let own_condition =
+                                gated_counter_conjunct_prepend(&before_lower, remainder_trimmed);
+                            // CR 608.2c: two instructions with a condition each don't depend on
+                            // one another, like two sentences.
+                            let boundary = if own_condition.is_some() {
+                                ClauseBoundary::Sentence
+                            } else {
+                                ClauseBoundary::Comma
+                            };
+                            if let Some(prepend) = own_condition
+                                .or_else(|| {
+                                    combat_requirement_conjunct_prepend(
+                                        before_and,
+                                        remainder_trimmed,
+                                    )
+                                })
+                                .or_else(|| {
+                                    exile_conjunct_prepend(&before_lower, remainder_trimmed)
+                                })
+                                .or_else(|| {
+                                    mana_spent_amount_conjunct_prepend(
+                                        before_and,
+                                        remainder_trimmed,
+                                    )
+                                })
+                                .or_else(|| {
+                                    untap_restriction_conjunct_prepend(
+                                        before_and,
+                                        remainder_trimmed,
+                                    )
+                                })
                             {
-                                push_clause_chunk(
-                                    &mut chunks,
-                                    before_and,
-                                    Some(ClauseBoundary::Comma),
-                                );
+                                push_clause_chunk(&mut chunks, before_and, Some(boundary));
                                 current.clear();
                                 compound_subject_each_sticky = false;
                                 self_possessive_holds_bare_and = false;
@@ -4833,6 +4843,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     .or(parse_terminal_repeat_process_directive)
     .or(value((), tag("cloak ")))
     .or(value((), tag("convert ")))
+    // CR 700.3: "Exile up to five target permanent cards from your graveyard and separate them
+    // into two piles."
+    .or(value((), tag("separate them into two piles")))
+    // CR 706.4 + CR 608.2d: "Roll two d12 and choose one result."
+    .or(value((), tag("choose one result")))
     // CR 701.34a + CR 608.2c: "draw a card and proliferate" is two
     // independent instructions. `proliferate` is intransitive, so it has no
     // trailing space; keep it in the bare-and splitter instead of letting the
@@ -5489,6 +5504,32 @@ fn mana_spent_amount_conjunct_prepend(before_and: &str, remainder_trimmed: &str)
         return None;
     }
     Some(before_and[..before_lower.len() - after_head.len()].to_string())
+}
+
+/// CR 122.1 + CR 608.2c: "put a <kind> counter on <object> if <condition> and a <kind> counter on
+/// <object> if <condition>": the second conjunct leaves out "put", and each has its own condition.
+/// Returns the verb the second one needs as a clause of its own.
+fn gated_counter_conjunct_prepend(before_lower: &str, remainder_trimmed: &str) -> Option<String> {
+    fn gated_counters(input: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            (
+                nom_primitives::parse_number,
+                tag(" "),
+                nom_primitives::parse_counter_type_typed,
+                alt((tag(" counters on "), tag(" counter on "))),
+                take_until(" if "),
+            ),
+        )
+        .parse(input)
+    }
+
+    let remainder_lower = remainder_trimmed.to_ascii_lowercase();
+    preceded(tag("put "), gated_counters)
+        .parse(before_lower.trim_start())
+        .ok()?;
+    gated_counters(before_sentence_boundary(&remainder_lower)).ok()?;
+    Some("put ".to_string())
 }
 
 fn combat_requirement_conjunct_prepend(
@@ -11071,7 +11112,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::ExtraTurn { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
@@ -11570,7 +11611,7 @@ pub(super) fn parse_followup_continuation_ast_with_provenance(
     match previous_effect {
         Effect::ChooseAndSacrificeRest { .. } => parse_choose_and_sacrifice_rest_followup(&lower),
         Effect::SearchLibrary { split: Some(_), .. }
-            if super::search::is_zone_pair_search_split_clause(&lower) =>
+            if super::search::is_search_split_clause(&lower) =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }
@@ -16221,6 +16262,27 @@ mod tests {
                 "~ deals 2 damage to each creature with flying if {G} was spent to cast this spell",
             ]
         );
+    }
+
+    // CR 122.1 + CR 608.2c: two counters with a condition each are two clauses, and the second one
+    // gets its "put" back. Without a condition of its own the second stays with the first.
+    #[test]
+    fn a_second_counter_with_its_own_condition_is_its_own_clause() {
+        assert_eq!(
+            clause_texts(
+                "Put a +1/+1 counter on it if it's a creature and two loyalty counters on it if it's a planeswalker"
+            ),
+            vec![
+                "Put a +1/+1 counter on it if it's a creature",
+                "put two loyalty counters on it if it's a planeswalker",
+            ]
+        );
+        for one_clause in [
+            "Put a +1/+1 counter on it and a loyalty counter on it if it's a planeswalker",
+            "Put a +1/+1 counter on it if it's a creature and a planeswalker",
+        ] {
+            assert_eq!(clause_texts(one_clause), vec![one_clause]);
+        }
     }
 
     // CR 119.3 + CR 601.2h: the elided "<subject> <verb>" head is restored for a

@@ -45,7 +45,8 @@ use crate::types::ability::{
     ForwardedResultContext, GameRestriction, GrantedActivationManaSpending,
     GrantedActivationPaymentSnapshot, KeywordAction, NotedManaPayment, PendingForwardedZoneResult,
     QuantityExpr, ReplacementDefinition, ResolvedAbility, ResolvedCoinBranches, RestrictionScope,
-    SpellContext, TargetFilter, TargetRef, ThisWayCause, TriggerDefinition, TriggerDefinitionRef,
+    ScopedMay, ScopedMayPoll, SpellContext, TargetFilter, TargetRef, ThisWayCause,
+    TriggerDefinition, TriggerDefinitionRef,
 };
 use crate::types::actions::GameAction;
 use crate::types::counter::CounterType;
@@ -938,6 +939,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         exile_rider_countered_ids,
         last_vote_ballots,
         die_results_this_resolution,
+        chosen_die_result_this_resolution,
         coin_flips_this_resolution,
         player_actions_this_way,
         settled_discards_this_way,
@@ -1140,7 +1142,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         last_parent_target_missing_reason, last_searched_zone_owner, private_look_ids,
         private_look_player, last_zone_changed_ids, last_put_at_library_position_arrived,
         exile_rider_countered_ids, last_vote_ballots, die_results_this_resolution,
-        coin_flips_this_resolution, last_effect_amount,
+        chosen_die_result_this_resolution, coin_flips_this_resolution, last_effect_amount,
         last_effect_excess_amount, die_result_this_resolution, die_result_publication,
         last_effect_count, control_change_captures, next_control_change_capture_id,
         control_change_observations, next_control_change_observation_id,
@@ -4529,6 +4531,7 @@ impl AdvanceOperands for SpellContext {
             prior_player_choices: _,
             table_quality_choice_seat: _,
             table_quality_choice_team: _,
+            scoped_may,
             object_player_assignment: _,
             pending_choice_member,
             trigger_bound_player: _,
@@ -4550,6 +4553,7 @@ impl AdvanceOperands for SpellContext {
         triggering_spell_target.operands(f);
         linked_exile_reader.operands(f);
         pending_choice_member.operands(f);
+        scoped_may.operands(f);
         for tapped in cost_tapped_permanents.iter_mut().flatten() {
             tapped.operands(f);
         }
@@ -4558,6 +4562,22 @@ impl AdvanceOperands for SpellContext {
             .flat_map(|revealed| revealed.cards.iter_mut())
         {
             card.operands(f);
+        }
+    }
+}
+
+impl AdvanceOperands for ScopedMay {
+    fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
+        match self {
+            Self::Asking(poll) => {
+                let ScopedMayPoll {
+                    instruction,
+                    remaining: _,
+                    answers: _,
+                } = &mut **poll;
+                instruction.operands(f);
+            }
+            Self::Answered(_) => {}
         }
     }
 }

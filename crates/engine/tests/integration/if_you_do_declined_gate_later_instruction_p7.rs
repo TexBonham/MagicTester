@@ -380,22 +380,12 @@ fn localized_destruction_declined_destroys_every_creature() {
     assert_eq!(runner.state().objects[&o1].zone, Zone::Graveyard);
 }
 
-/// J-2e VACUITY PIN (PR #10008 round 2, B3a): the "pay one or more {E}" clause
-/// is deliberately unimplemented — a min-1 variable payment needing prompt-min
-/// machinery (see `one_or_more_energy_range_declines_while_neighbors_parse` in
-/// `parser::oracle_effect::imperative`). Accepting the optional therefore
-/// spends no energy and applies no power filter: c1's survival rides the
-/// pre-existing unfiltered indestructible grant, a filter gap that pre-dates
-/// this PR (report for triage; out of scope here). This row pins the decline:
-/// energy kept plus the resolution assertions that still hold.
+/// J-2e: accepted, one {E} is paid, and the creature with power 1 survives "Destroy all
+/// creatures."
 #[test]
-fn localized_destruction_accepted_pay_unimplemented_energy_kept() {
+fn localized_destruction_accepted_spares_the_creatures_of_the_power_paid() {
     let (runner, c1, o1) = localized_destruction(true);
-    assert_eq!(
-        runner.state().players[0].energy,
-        1,
-        "no energy spent: the pay clause is unimplemented"
-    );
+    assert_eq!(runner.state().players[0].energy, 0, "the energy is paid");
     assert_eq!(runner.state().objects[&c1].zone, Zone::Battlefield);
     assert_eq!(runner.state().objects[&o1].zone, Zone::Graveyard);
 }

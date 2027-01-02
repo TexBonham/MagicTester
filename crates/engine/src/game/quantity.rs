@@ -34,11 +34,11 @@ use crate::types::ability::{
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
     CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope,
     ContinuousModification, ControllerRef, CostPaidObjectSnapshot, CountScope, CrewRelation,
-    DamageChannel, DieResultTally, Duration, Effect, FilterProp, ModalSelectionCondition,
-    ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope, ObjectScopeRead,
-    ParentTargetMissingReason, ParsedCondition, PlayerFilter, PlayerScope, PossessionAxis,
-    QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation, ResolvedAbility, RoundingMode,
-    SpellCastingOption, StaticCondition, StaticDefinition, SubtypeExclusion,
+    DamageChannel, DieResultSide, DieResultTally, Duration, Effect, FilterProp,
+    ModalSelectionCondition, ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope,
+    ObjectScopeRead, ParentTargetMissingReason, ParsedCondition, PlayerFilter, PlayerScope,
+    PossessionAxis, QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation, ResolvedAbility,
+    RoundingMode, SpellCastingOption, StaticCondition, StaticDefinition, SubtypeExclusion,
     TargetDamageSourceBinding, TargetFilter, TargetRef, ThisWayCause, TrackedAnaphorSource,
     TriggerCondition, TriggerDefinition, TurnJournalKind, TurnWindow, TypeFilter, TypedFilter,
     ZoneRef,
@@ -2802,6 +2802,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::DistinctColorsAmong { .. }
@@ -3165,6 +3166,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
@@ -3513,6 +3515,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => CharacteristicKinds::EMPTY,
     }
@@ -3818,6 +3821,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::CommanderCastFromCommandZoneCount { .. } => false,
@@ -7538,6 +7542,24 @@ fn resolve_ref_exact(
                 DieResultTally::EveryResult => matching.count(),
                 DieResultTally::DifferentResults => matching.collect::<HashSet<u8>>().len(),
             })
+        }
+        // CR 706.4 + CR 608.2d: "that result" and "the other result" of a roll of two dice
+        // after one of them was chosen. Nothing was chosen: neither names a number.
+        QuantityRef::ChosenDieResult { side } => {
+            state
+                .chosen_die_result_this_resolution
+                .map_or(0, |chosen| match side {
+                    DieResultSide::Chosen => i32::from(chosen),
+                    DieResultSide::Other => {
+                        let all: i32 = state
+                            .die_results_this_resolution
+                            .iter()
+                            .copied()
+                            .map(i32::from)
+                            .sum();
+                        all - i32::from(chosen)
+                    }
+                })
         }
         // CR 705.2 + CR 608.2c: count the kept flips of this resolution's most
         // recent coin-flip instruction that match `filter`.

@@ -2457,6 +2457,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::DieResultCount { filter: _, tally: _ }
+        | QuantityRef::ChosenDieResult { side: _ }
         | QuantityRef::CoinFlipCount { filter: _ }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::ZoneCardCount { .. }
@@ -3898,6 +3899,7 @@ fn legacy_effect(x: &Effect) -> bool {
             enters_under,
             ..
         } => legacy_target_filter(target) || legacy_quantity_expr(count) || ocr(enters_under),
+        Effect::ManifestDread { target } => legacy_target_filter(target),
         Effect::RevealUntil {
             player,
             filter,
@@ -4161,7 +4163,6 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Ripple { .. }
         | Effect::MiracleCast { .. }
         | Effect::MadnessCast { .. }
-        | Effect::ManifestDread
         | Effect::Choose { .. }
         | Effect::ApplyPostReplacementDamage { .. }
         | Effect::ResumeDamageBatch { .. }
@@ -4206,6 +4207,7 @@ fn legacy_choice_type(choice_type: &crate::types::ability::ChoiceType) -> bool {
         | crate::types::ability::ChoiceType::CardType { .. }
         | crate::types::ability::ChoiceType::CardName { .. }
         | crate::types::ability::ChoiceType::NumberRange { .. }
+        | crate::types::ability::ChoiceType::DieResult
         | crate::types::ability::ChoiceType::Labeled { .. }
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
@@ -6353,7 +6355,7 @@ fn rw_effect(
             }
             (p, None)
         }
-        Effect::ManifestDread => {
+        Effect::ManifestDread { .. } => {
             let mut p = ext_write(StateKind::SetMembership);
             p.writes_external.set(StateKind::HandLibrary);
             p.writes_membership_external_census.merge(Census::Any);
@@ -7493,6 +7495,7 @@ fn rw_choice_type(choice_type: &crate::types::ability::ChoiceType) -> RwProfile 
         | crate::types::ability::ChoiceType::CardType { .. }
         | crate::types::ability::ChoiceType::CardName { .. }
         | crate::types::ability::ChoiceType::NumberRange { .. }
+        | crate::types::ability::ChoiceType::DieResult
         | crate::types::ability::ChoiceType::Labeled { .. }
         | crate::types::ability::ChoiceType::LandType
         | crate::types::ability::ChoiceType::CardPredicate { .. }
@@ -7704,6 +7707,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         | QuantityRef::ConvokedCreatureCount
         | QuantityRef::CrewHistoryCount { relation: _ }
         | QuantityRef::DieResultCount { filter: _, tally: _ }
+        | QuantityRef::ChosenDieResult { side: _ }
         | QuantityRef::CoinFlipCount { filter: _ }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::InstructionResultAmount { producer: _ } => {

@@ -2,7 +2,9 @@ use crate::parser::oracle_nom::error::{oracle_err, OracleError, OracleResult};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::{anychar, space1};
-use nom::combinator::{all_consuming, eof, map, opt, peek, recognize, rest, value, verify};
+use nom::combinator::{
+    all_consuming, eof, map, map_opt, opt, peek, recognize, rest, value, verify,
+};
 use nom::multi::{many0, many_till, separated_list1};
 use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
@@ -68,6 +70,22 @@ fn scan_preceded<'a, T>(
         search_from = idx + 1;
     }
     None
+}
+
+/// CR 701.23d + CR 107.1: "a number of basic land cards equal to <quantity>": the cards to look
+/// for, and how many of them. The quantity ends the clause.
+fn parse_number_of_cards_equal_to(input: &str) -> OracleResult<'_, (&str, QuantityExpr)> {
+    preceded(
+        tag("a number of "),
+        pair(
+            terminated(take_until(" equal to "), tag(" equal to ")),
+            map_opt(
+                alt((take_until(","), rest)),
+                oracle_quantity::parse_cda_quantity,
+            ),
+        ),
+    )
+    .parse(input)
 }
 
 pub(super) fn parse_search_library_details(
@@ -177,7 +195,12 @@ pub(super) fn parse_search_library_details(
     // the filter tail on this conjunction BEFORE parsing so each side becomes a
     // distinct `TargetFilter` and the suffix parser for the primary filter does
     // not consume the extras as a dangling "and a ..." fragment.
-    let (mut filter, extra_filters) = if let Some(type_start) = count_end_in_for {
+    let (mut filter, extra_filters) = if let Some(((cards, number), _)) =
+        scan_preceded(lower, "for ", parse_number_of_cards_equal_to)
+    {
+        count = number;
+        (parse_search_filter(cards, ctx), Vec::new())
+    } else if let Some(type_start) = count_end_in_for {
         // "for up to five creature cards" or "for any number of dragon creature cards"
         // — type text starts after the number / quantity phrase. Multi-filter is
         // not supported for explicit-count searches (grammar always uses "a X and a Y").
@@ -2928,7 +2951,7 @@ fn parse_search_enchant_keyword_suffix(
 ///
 /// All-nom; consumes via `scan_preceded`, which strips the leading "put ".
 fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
-    let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, primary_count) = parse_split_primary_count(input)?;
     // Primary is always the battlefield for the A/B/C split cluster.
     let (input, _) =
         alt((tag(" onto the battlefield"), tag(" to the battlefield"))).parse(input)?;
@@ -2950,8 +2973,18 @@ fn parse_search_split_destination(input: &str) -> OracleResult<'_, SearchDestina
     ))
 }
 
+/// How many of the found cards the first destination takes: "one", "two of them", "one of
+/// those cards".
+fn parse_split_primary_count(input: &str) -> OracleResult<'_, u32> {
+    terminated(
+        nom_primitives::parse_number,
+        opt(alt((tag(" of them"), tag(" of those cards")))),
+    )
+    .parse(input)
+}
+
 fn parse_zone_pair_search_split(input: &str) -> OracleResult<'_, SearchDestinationSplit> {
-    let (input, primary_count) = nom_primitives::parse_number(input)?;
+    let (input, primary_count) = parse_split_primary_count(input)?;
     let (input, primary_destination) = parse_choice_partition_destination(input)?;
     let (input, _) = tag(" and ").parse(input)?;
     let (input, _) = opt(tag("put ")).parse(input)?;
@@ -2979,9 +3012,10 @@ fn detect_search_split_destination(lower: &str) -> Option<SearchDestinationSplit
 }
 
 /// Whether `lower` is a standalone put-destination clause already handled by a
-/// preceding `SearchLibrary { split: Some(_) }` effect (Final Parting class).
-pub(super) fn is_zone_pair_search_split_clause(lower: &str) -> bool {
-    scan_preceded(lower, "put ", parse_zone_pair_search_split).is_some()
+/// preceding `SearchLibrary { split: Some(_) }` effect (Final Parting, Viewpoint
+/// Synchronization).
+pub(super) fn is_search_split_clause(lower: &str) -> bool {
+    detect_search_split_destination(lower).is_some()
 }
 
 /// CR 701.23a + CR 608.2c: a search puts its card where the first destination phrase in
@@ -4864,6 +4898,35 @@ mod tests {
             }
             ref other => panic!("expected Typed creature filter, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn search_a_number_of_cards_equal_to_a_quantity_reads_both() {
+        let read = |text: &str| parse_search_library_details(text, &mut ParseContext::default());
+        let lands = read("search your library for a basic land card, put it onto the battlefield tapped, then shuffle").filter;
+        let wild = read("search your library for a number of basic land cards equal to the other result, put them onto the battlefield tapped, then shuffle");
+        assert_eq!(
+            (wild.count, wild.filter, wild.up_to),
+            (
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenDieResult {
+                        side: crate::types::ability::DieResultSide::Other
+                    }
+                },
+                lands,
+                false
+            )
+        );
+        let hand = read("search your library for a number of basic land cards equal to the number of cards in your hand");
+        assert!(matches!(
+            hand.count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::HandSize { .. }
+            }
+        ));
+        // A quantity that isn't read leaves the whole phrase unread.
+        let unread = read("search your library for a number of plains cards equal to the difference, reveal those cards");
+        assert_eq!(unread.count, QuantityExpr::Fixed { value: 1 });
     }
 
     #[test]

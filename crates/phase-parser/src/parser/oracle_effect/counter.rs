@@ -1141,6 +1141,31 @@ pub(super) fn parse_counter_anaphor(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
+/// CR 122.1 + CR 608.2h: the rest of "remove a number of <kind> counters equal to <quantity>
+/// from <one permanent>" (Jace, Mirror Mage).
+fn parse_remove_counters_equal_to(input: &str, ctx: &mut ParseContext) -> Option<Effect> {
+    let (rest, counter_type) = nom_primitives::parse_counter_type_typed(input).ok()?;
+    let (target_text, count) = preceded(
+        tag::<_, _, OracleError<'_>>(" counters "),
+        terminated(nom_quantity::parse_equal_to, tag(" from ")),
+    )
+    .parse(rest)
+    .ok()?;
+    if classify_removal_source(target_text) == RemovalSource::Mass {
+        return None;
+    }
+    let (target, remainder) = resolve_counter_target_with_remainder(target_text, ctx);
+    let (_, _) = (opt(tag::<_, _, OracleError<'_>>(".")), eof)
+        .parse(remainder.trim())
+        .ok()?;
+    Some(Effect::RemoveCounter {
+        counter_type: Some(counter_type),
+        count,
+        target,
+        scope: CounterRemovalScope::Single,
+    })
+}
+
 pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> Option<Effect> {
     // "remove N {type} counter(s) from {target}" or "remove all counters from {target}"
     // CR 122.1: Counter type is optional — "remove all counters" removes every type.
@@ -1168,6 +1193,10 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
             target: TargetFilter::SelfRef,
             scope: CounterRemovalScope::Single,
         });
+    }
+
+    if let Some(rest) = try_strip_a_number_of(after_remove) {
+        return parse_remove_counters_equal_to(rest, ctx);
     }
 
     // CR 122.1: "remove all" uses sentinel count -1, resolved to actual count at runtime.
@@ -1929,6 +1958,19 @@ pub(super) fn try_parse_double_effect(lower: &str, ctx: &mut ParseContext) -> Op
                 modification: XModification::DOUBLE,
             },
             _ => Effect::unimplemented("double_value_of_x_without_triggering_spell", lower),
+        });
+    }
+    // CR 122.1 + CR 701.10e: "double the number of each kind of counter you have" names the
+    // counters on the player: energy, poison, experience and so on.
+    if all_consuming(tag::<_, _, OracleError<'_>>(
+        "double the number of each kind of counter you have",
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(Effect::Double {
+            target_kind: DoubleTarget::Counters { counter_type: None },
+            target: TargetFilter::Controller,
         });
     }
     // CR 701.10e: "double the number of each kind of counter on ..." → all counter

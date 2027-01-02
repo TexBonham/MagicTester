@@ -176,7 +176,10 @@ fn offer_election(
 fn chooser_role(frame: &PrivateLibraryPiles) -> crate::types::game_state::PileChooserRole {
     use crate::types::game_state::PileChooserRole;
     match frame.chooser {
-        PileChooser::Controller => PileChooserRole::Seat(frame.context.controller),
+        // CR 700.3: nobody's permanents are separated here, so "that player" is no role.
+        PileChooser::Controller | PileChooser::SeparatedPlayer => {
+            PileChooserRole::Seat(frame.context.controller)
+        }
         PileChooser::ElectedOpponent => PileChooserRole::Opponent,
     }
 }
@@ -214,6 +217,7 @@ fn bind_chooser(state: &mut GameState, player: PlayerId) {
             .partition
             .clone()
             .expect("pile chooser follows submission"),
+        decided: Default::default(),
         chosen_pile_effect: frame.chosen.clone(),
         unchosen_pile_effect: Some(frame.other.clone()),
         source_id: frame.context.source_id,
@@ -413,7 +417,7 @@ fn partition(
     frame.partition_submitter = Some(partition_submitter);
     frame.face_up = face_up;
     match frame.chooser {
-        PileChooser::Controller => bind_chooser(state, controller),
+        PileChooser::Controller | PileChooser::SeparatedPlayer => bind_chooser(state, controller),
         PileChooser::ElectedOpponent => {
             let candidates = players::choosable_opponents(state, controller);
             match candidates.as_slice() {
@@ -874,12 +878,14 @@ pub(crate) fn validate_restored_authority(state: &GameState) -> Result<(), Strin
             player,
             pending,
             current,
+            decided,
             chosen_pile_effect,
             unchosen_pile_effect,
             source_id,
             pile_source,
         } => {
-            frame.bound_chooser == Some(*player)
+            decided.is_empty()
+                && frame.bound_chooser == Some(*player)
                 && frame.substitute_for.is_none()
                 && frame.bottom_hand.is_none()
                 && pending.is_empty()

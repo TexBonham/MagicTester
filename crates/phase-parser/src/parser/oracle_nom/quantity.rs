@@ -47,9 +47,9 @@ use crate::types::ability::{
     AggregateFunction, AttachmentReferent, AttackDefenderMatch, AttackTally, BlockPairDirection,
     CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric, CombatRelation,
     CombatRelationSubject, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
-    DamageKindFilter, DevotionColors, DieResultFilter, DieResultTally, FilterProp, LetterQuery,
-    NameStickerSet, ObjectProperty, ObjectScope, Parity, PlayerFilter, PlayerRelation, PlayerScope,
-    PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    DamageKindFilter, DevotionColors, DieResultFilter, DieResultSide, DieResultTally, FilterProp,
+    LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, Parity, PlayerFilter, PlayerRelation,
+    PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
     SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
     TypeFilter, TypedFilter, ZoneRef,
 };
@@ -1277,6 +1277,19 @@ pub(crate) fn parse_die_result_ref(input: &str) -> OracleResult<'_, QuantityRef>
     .parse(input)
 }
 
+/// CR 706.4 + CR 608.2d: "Roll two d12 and choose one result. ~ deals damage equal to that result to
+/// each creature. Then create a number of Treasure tokens equal to the other result."
+pub(crate) fn parse_chosen_die_result_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(
+        alt((
+            value(DieResultSide::Chosen, tag("that result")),
+            value(DieResultSide::Other, tag("the other result")),
+        )),
+        |side| QuantityRef::ChosenDieResult { side },
+    )
+    .parse(input)
+}
+
 /// CR 608.2c + CR 122.1: the shared terminal for "… counter(s) removed this
 /// way" quantity references — an optional single-token counter kind (`+1/+1`,
 /// `charge`, `eyeball`, …) plus the bare plural/singular head. Both the
@@ -1405,6 +1418,7 @@ pub fn parse_quantity_ref(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_life_paid_as_entered_ref,
             parse_noted_number_ref,
             parse_paid_energy_this_way_ref,
+            parse_chosen_die_result_ref,
             parse_intensity_ref,
             // CR 120.10: must precede the generic damage/number arms so the
             // "excess" channel wins over a plain damage reading.

@@ -348,6 +348,7 @@ pub(crate) fn resolve_step(
         // reads the ledger without a preceding completed roll in its own
         // resolution.
         state.die_results_this_resolution.clear();
+        state.chosen_die_result_this_resolution = None;
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::RollDie,
             source_id: ability.source_id,
@@ -499,6 +500,7 @@ fn execute_roll(
             // any stale die result so "equal to the result" reads nothing.
             publish_die_result(state, None);
             state.die_results_this_resolution.clear();
+            state.chosen_die_result_this_resolution = None;
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::RollDie,
                 source_id: instruction.source_id,
@@ -1115,6 +1117,7 @@ pub(crate) fn resume_after_ignore(
     // (empty when every roll was ignored) for "for each even result" and
     // "if you rolled 6 exactly seven times" readers later in this resolution.
     state.die_results_this_resolution = rolled_results;
+    state.chosen_die_result_this_resolution = None;
 
     // CR 706.3b + CR 608.2c: restore the enclosing chain's tracked set on
     // completion so any post-roll sibling reads the pre-roll set rather than

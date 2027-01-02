@@ -35,8 +35,8 @@
 //! hand onto the battlefield attached to this creature.") and Stormkeld
 //! Curator ("When Stormkeld Curator enters, you may put any number of Aura
 //! cards from your graveyard and/or hand onto the battlefield attached to
-//! it.") print this shape, but their parse drops the host today, so no printed
-//! card's parse reaches it outside an iteration. Liberated Livestock ("For
+//! it.") print this shape; the rows that run on their parse live in
+//! `cards_put_onto_the_battlefield_attached.rs`. Liberated Livestock ("For
 //! each of those tokens, you may put an Aura card from your hand and/or
 //! graveyard onto the battlefield attached to it.") reaches the same seam
 //! inside its per-token iteration; its end-to-end rows live in
@@ -1020,10 +1020,10 @@ fn invincible_iron_man_put_artifact_enters_unattached() {
 
 // ---------------------------------------------------------------------------
 // Synthetic shape: a specified (context-reference) host on a standalone
-// untargeted pick. Printed on Academy Researchers and Stormkeld Curator, whose
-// parse drops the host today; Liberated Livestock reaches the same seam inside
-// its per-token iteration (its rows live in `liberated_livestock_token_run.rs`
-// and run on its parse).
+// untargeted pick. Printed on Academy Researchers and Stormkeld Curator (their
+// rows live in `cards_put_onto_the_battlefield_attached.rs`); Liberated
+// Livestock reaches the same seam inside its per-token iteration (its rows live
+// in `liberated_livestock_token_run.rs` and run on its parse).
 // ---------------------------------------------------------------------------
 
 /// How the synthetic pick's Attach sub names its host.
@@ -1521,9 +1521,8 @@ fn untargeted_pick_without_host_beside_outer_host_is_not_given_it() {
 //
 // Iridescent Drake: "Flying / When this creature enters, put target Aura card
 // from a graveyard onto the battlefield under your control attached to this
-// creature." Its parse drops "attached to this creature", so its entry reaches
-// the CR 303.4f consult with no host; the Drake is the sole creature, so it is
-// the only possible host.
+// creature." The Drake is the host the effect names (CR 303.4i), and the sole
+// creature on the battlefield.
 //
 // Encroaching Mycosynth: "Nonland permanents you control are artifacts in
 // addition to their other types. The same is true for permanent spells you

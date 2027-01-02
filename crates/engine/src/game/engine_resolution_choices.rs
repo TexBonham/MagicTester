@@ -6680,8 +6680,8 @@ pub(super) fn handle_resolution_choice(
         // partition. Validate the choice and transition to SeparatePilesPartition.
         (
             WaitingFor::SeparatePilesChooseOpponent {
-                player: _,
-                purpose: _,
+                player: controller,
+                purpose,
                 candidates,
                 eligible,
                 chooser,
@@ -6697,8 +6697,16 @@ pub(super) fn handle_resolution_choice(
                     "Chosen pile opponent {opponent:?} is not a legal opponent"
                 )));
             }
+            let (separator, chooser) = match purpose {
+                Some(crate::types::game_state::PileElectionPurpose::Chooser) => {
+                    (controller, opponent)
+                }
+                Some(crate::types::game_state::PileElectionPurpose::Separator) | None => {
+                    (opponent, chooser)
+                }
+            };
             state.set_waiting_for(WaitingFor::SeparatePilesPartition {
-                player: opponent,
+                player: separator,
                 eligible,
                 remaining_subjects: crate::im::Vector::new(),
                 completed: crate::im::Vector::new(),
@@ -6760,8 +6768,17 @@ pub(super) fn handle_resolution_choice(
                 .copied()
                 .filter(|id| !seen.contains(id))
                 .collect();
+            // CR 700.3: the piles of permanents are their controller's, whoever separated them.
+            let subject = match pile_source {
+                crate::types::ability::PileSource::Battlefield => eligible
+                    .front()
+                    .and_then(|id| state.objects.get(id))
+                    .map_or(player, |permanent| permanent.controller),
+                crate::types::ability::PileSource::RevealedFromLibraryTop { .. }
+                | crate::types::ability::PileSource::ExiledThisWay => player,
+            };
             completed.push_back(crate::types::game_state::PileResult {
-                subject: player,
+                subject,
                 pile_a: pile_a_vec,
                 pile_b: pile_b_vec,
             });
@@ -6785,6 +6802,7 @@ pub(super) fn handle_resolution_choice(
                     player: chooser_seat,
                     pending,
                     current,
+                    decided: crate::im::Vector::new(),
                     chosen_pile_effect,
                     unchosen_pile_effect,
                     source_id,
@@ -6793,17 +6811,15 @@ pub(super) fn handle_resolution_choice(
                 ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
             }
         }
-        // CR 700.3 + CR 101.4c: Chooser picks pile A or B for the current
-        // subject. The chooser may resolve multiple subjects "in any order"
-        // (CR 101.4c) — the engine drains `pending` in completion order and
-        // each `ChoosePile` advances one step. When `pending` empties, the
-        // sub-effect (sacrifice for Make an Example) fans out over every
-        // chosen pile, scoped per subject as controller.
+        // CR 700.3 + CR 101.4 + CR 101.4c: Chooser picks pile A or B for the current
+        // subject, then for the next one. Once every pile is chosen, the sub-effects
+        // happen to all of them together.
         (
             WaitingFor::SeparatePilesChoice {
                 player,
                 mut pending,
                 current,
+                mut decided,
                 chosen_pile_effect,
                 unchosen_pile_effect,
                 source_id,
@@ -6811,46 +6827,39 @@ pub(super) fn handle_resolution_choice(
             },
             GameAction::ChoosePile { pile },
         ) => {
-            // CR 101.4c: Resolve this subject's chosen pile NOW (one
-            // `Sacrifice` per object), then either park for the next
-            // subject's choice or finish. Per-decision resolution matches
-            // CR 101.4c ("in any order they choose") — the chooser's
-            // submission order IS that order.
-            effects::separate_piles::apply_pile_effect(
-                state,
-                source_id,
-                &chosen_pile_effect,
-                &[(current.clone(), pile)],
-                events,
-            )
-            .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
-            // CR 608.2c: Apply unchosen pile sub-effect if present.
-            if let Some(ref unchosen_def) = unchosen_pile_effect {
-                effects::separate_piles::apply_unchosen_pile_effect(
-                    state,
-                    source_id,
-                    unchosen_def,
-                    &[(current, pile)],
-                    events,
-                )
-                .map_err(|e| {
-                    EngineError::InvalidAction(format!("unchosen pile sub-effect: {e:?}"))
-                })?;
-            }
+            decided.push_back(crate::types::game_state::DecidedPile {
+                result: current,
+                side: pile,
+            });
             if let Some(next) = pending.pop_front() {
                 state.set_waiting_for(WaitingFor::SeparatePilesChoice {
                     player,
                     pending,
                     current: next,
+                    decided,
                     chosen_pile_effect,
                     unchosen_pile_effect,
                     source_id,
                     pile_source,
                 });
-                ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
-            } else {
-                ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, player, events))
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    state.waiting_for.clone(),
+                ));
             }
+            super::engine_payment_choices::set_active_priority(state);
+            effects::separate_piles::apply_decided_piles(
+                state,
+                source_id,
+                &chosen_pile_effect,
+                unchosen_pile_effect.as_deref(),
+                &decided,
+                events,
+            )
+            .map_err(|e| EngineError::InvalidAction(format!("pile sub-effect: {e:?}")))?;
+            // CR 608.2c: an effect that asks something of its own keeps its prompt; the
+            // instructions after the piles follow its answer.
+            super::engine::resume_pending_continuation_if_priority(state, events)?;
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
         // CR 401.2 + CR 401.4 + CR 608.2d + CR 701.20e: The looking player
         // arranges a Telling Time-class remainder across the top and the

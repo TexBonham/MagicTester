@@ -2988,7 +2988,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
-        Effect::ManifestDread => Axes::NONE,
+        Effect::ManifestDread { target } => scan_target_filter(target, target_ctx, mode),
         Effect::Cloak {
             target,
             count,
@@ -3542,6 +3542,7 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
             distinctness: _,
         }
         | ChoiceType::NumberRange { .. }
+        | ChoiceType::DieResult
         | ChoiceType::Labeled { options: _ }
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { options: _ }
@@ -4685,6 +4686,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             filter: _,
             tally: _,
         } => Axes::NONE,
+        QuantityRef::ChosenDieResult { side: _ } => Axes::NONE,
         QuantityRef::CoinFlipCount { filter: _ } => Axes::NONE,
     }
 }
@@ -8128,7 +8130,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -11519,7 +11521,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::ExtraTurn { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }
@@ -11966,7 +11968,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::ExtraTurn { .. }
         | Effect::GrantExtraLoyaltyActivations { .. }

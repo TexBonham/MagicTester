@@ -871,6 +871,11 @@ pub enum PerPlayerScope {
     /// ability. CR 601.2c: an "up to N" selection may be empty, which disposes
     /// the iteration immediately.
     TargetedPlayers,
+    /// CR 608.2c: every player who chose `choices[choice_index]` in the vote or
+    /// choice this instruction belongs to: the population of "for each player who
+    /// chose fame" (Seize the Spotlight). Reads the same ledger as
+    /// [`PlayerFilter::VotedFor`].
+    VotedFor { choice_index: u32 },
 }
 
 /// CR 400.1 + CR 608.2c: Which player's zone supplies cards for a direct
@@ -1587,6 +1592,10 @@ pub enum ChoiceType {
     CounterKind {
         options: Vec<CounterType>,
     },
+    /// CR 706.4 + CR 608.2d: "Roll two d12 and choose one result": one of the results that
+    /// this resolution's last roll gave. The options come from the roll, and the answer lives as
+    /// long as the roll's results ([`QuantityRef::ChosenDieResult`]).
+    DieResult,
 }
 
 /// A predicate option that can be chosen or guessed for a card revealed during
@@ -2053,6 +2062,7 @@ impl Serialize for ChoiceType {
                 }
             }
             Self::TwoColors => serializer.serialize_unit_variant("ChoiceType", 11, "TwoColors"),
+            Self::DieResult => serializer.serialize_unit_variant("ChoiceType", 19, "DieResult"),
             Self::Word => serializer.serialize_unit_variant("ChoiceType", 12, "Word"),
             Self::Artist => serializer.serialize_unit_variant("ChoiceType", 13, "Artist"),
             Self::Keyword { options, count } => {
@@ -2182,6 +2192,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 "TwoColors" => Ok(Self::TwoColors),
                 "Word" => Ok(Self::Word),
                 "Artist" => Ok(Self::Artist),
+                "DieResult" => Ok(Self::DieResult),
                 other => Err(de::Error::unknown_variant(
                     other,
                     &[
@@ -2197,6 +2208,7 @@ impl<'de> Deserialize<'de> for ChoiceType {
                         "TwoColors",
                         "Word",
                         "Artist",
+                        "DieResult",
                     ],
                 )),
             },
@@ -3551,7 +3563,9 @@ impl ChoiceValue {
             }
             ChoiceType::OddOrEven => value.parse::<Parity>().ok().map(Self::OddOrEven),
             ChoiceType::CardName { .. } => Some(Self::CardName(value.to_string())),
-            ChoiceType::NumberRange { .. } => value.parse::<u32>().ok().map(Self::Number),
+            ChoiceType::NumberRange { .. } | ChoiceType::DieResult => {
+                value.parse::<u32>().ok().map(Self::Number)
+            }
             ChoiceType::Labeled { .. } => Some(Self::Label(value.to_string())),
             ChoiceType::CardPredicate { options } | ChoiceType::CardPredicateGuess { options } => {
                 let predicate = CardPredicateChoice::from_label(value)?;
@@ -3724,7 +3738,8 @@ impl ZoneRef {
 #[serde(tag = "type", content = "data")]
 pub enum DoubleTarget {
     /// CR 701.10e: Double the number of a kind of counter on a permanent.
-    /// None = all counter types on the permanent.
+    /// None = all counter types on the permanent. With `TargetFilter::Controller` as the
+    /// effect's target: all kinds of counters that player has (CR 122.1).
     Counters { counter_type: Option<CounterType> },
     /// CR 701.10d: Double a player's life total.
     LifeTotal,
@@ -11342,6 +11357,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => false,
     }
@@ -12235,6 +12251,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => {}
     }
@@ -13290,7 +13307,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -14988,6 +15005,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. }
         | QuantityRef::CrimesCommittedThisTurn
@@ -16926,6 +16944,9 @@ pub enum QuantityRef {
         #[serde(default, skip_serializing_if = "is_default_die_result_tally")]
         tally: DieResultTally,
     },
+    /// CR 706.4 + CR 608.2d: "Roll two d12 and choose one result": the result that was
+    /// chosen ("that result") or the one that wasn't ("the other result"). 0 before the choice.
+    ChosenDieResult { side: DieResultSide },
     /// CR 705.2 + CR 608.2c: Number of flips of the most recent coin-flip
     /// instruction in this resolution that match `filter` ("for each flip you
     /// win", "if you won five flips this way" — Yusri, Fortune's Flame).
@@ -17092,6 +17113,7 @@ impl QuantityRef {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
@@ -17260,6 +17282,7 @@ impl QuantityRef {
             | QuantityRef::CommanderCastFromCommandZoneCount { .. }
             | QuantityRef::CommanderManaValue { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => false,
         }
@@ -17385,6 +17408,7 @@ impl QuantityRef {
             | QuantityRef::DistinctColorsAmong { .. }
             | QuantityRef::DistinctCounterKindsAmong { .. }
             | QuantityRef::DieResultCount { .. }
+            | QuantityRef::ChosenDieResult { .. }
             | QuantityRef::CoinFlipCount { .. }
             | QuantityRef::VoteCount { .. } => None,
         }
@@ -18402,6 +18426,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ColorsInCommandersColorIdentity
         | QuantityRef::CommanderCastFromCommandZoneCount { of: None }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
     }
@@ -18691,7 +18716,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -19004,7 +19029,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -19069,6 +19094,18 @@ pub fn is_pay_any_amount(amount: &QuantityExpr) -> bool {
             qty: QuantityRef::Variable { name },
         } if name == "X"
     )
+}
+
+/// CR 107.1c + CR 107.14: the least amount its payer may choose for a payment whose amount is
+/// chosen as it is paid: 0 for "any amount of {E}" ([`is_pay_any_amount`]), 1 for "one or more
+/// {E}", which the parser reads as X clamped to a minimum. `None` for every other amount.
+pub fn chosen_payment_minimum(amount: &QuantityExpr) -> Option<u32> {
+    match amount {
+        QuantityExpr::ClampMin { inner, minimum } if is_pay_any_amount(inner) => {
+            u32::try_from(*minimum).ok()
+        }
+        amount => is_pay_any_amount(amount).then_some(0),
+    }
 }
 
 /// CR 107: Back-compatible `Deserialize` for [`QuantityExpr`]. Accepts BOTH the
@@ -27550,15 +27587,14 @@ pub enum Effect {
     /// choose one of them, and apply a sub-effect to the chosen pile. The
     /// canonical "two piles" primitive — covers Make an Example (each opponent
     /// partitions their own creatures, you choose, they sacrifice the chosen
-    /// pile) and is built so Liliana of the Veil −6 ("target player") and the
-    /// Fact or Fiction family can extend it via leaf parameterization.
+    /// pile), Liliana of the Veil −6 (you partition a targeted player's permanents, that
+    /// player chooses) and the Fact or Fiction family.
     ///
     /// Resolution is fully interactive: the partitioner submits one pile (pile
     /// A); pile B is derived as `eligible \ pile_a` (CR 700.3a — exhaustive
     /// disjoint partition, CR 700.3d — piles may be empty). The chooser then
-    /// picks A or B per subject. Finally `chosen_pile_effect` resolves once
-    /// for each object in each chosen pile, scoped to that subject as
-    /// controller.
+    /// picks A or B per subject. Once every pile is chosen, `chosen_pile_effect`
+    /// resolves for all objects of the chosen piles together.
     ///
     /// Per CR 700.3b a pile is not a `GameObject`; the runtime carries piles
     /// as transient `im::Vector<ObjectId>` on the relevant `WaitingFor`
@@ -27566,14 +27602,16 @@ pub enum Effect {
     /// during the partition/choice steps — only the final sub-effect acts on
     /// them.
     SeparateIntoPiles {
-        /// CR 101.4 + CR 800.4g: Which players partition their own objects.
-        /// `EachOpponent` is the Make-an-Example shape; Liliana −6 will
-        /// extend this with a `TargetPlayers`-style variant on `VoterScope`.
+        /// CR 101.4 + CR 800.4g: Whose objects are separated, by themselves unless
+        /// `separator` names another player. `EachOpponent` is the Make-an-Example shape.
+        /// "All permanents target player controls" is `AllPlayers` with the targeted player as
+        /// the controller in `object_filter`.
         partition_subject: VoterScope,
-        /// CR 608.2d / CR 115.1: Explicit separator role for private library piles.
+        /// CR 608.2d / CR 115.1: Who separates the objects. `None`: each subject separates
+        /// their own permanents, or an opponent the revealed or exiled cards.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         separator: Option<PileSeparator>,
-        /// CR 608.2d: Explicit chooser role for private library piles.
+        /// CR 608.2d: Who chooses a pile, when it isn't `chooser`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pile_chooser: Option<PileChooser>,
         /// CR 700.3: Face assignment for the two piles.
@@ -27587,15 +27625,15 @@ pub enum Effect {
         /// CR 700.3 + CR 608.2c: Which player chooses one pile per subject.
         /// `Controller` covers "you choose" — the spell controller.
         chooser: PlayerScope,
-        /// CR 608.2c: Sub-effect applied to each chosen pile, once per object,
-        /// with the subject rebound as controller. Sacrifice for Make an
-        /// Example; the building block accepts any per-object effect.
+        /// CR 608.2c: Sub-effect applied to the objects of the chosen piles together.
+        /// Sacrifice for Make an Example, each permanent by its controller; the building
+        /// block accepts any effect on a `ParentTarget`.
         chosen_pile_effect: Box<AbilityDefinition>,
         /// CR 700.3: Where the objects come from. `Battlefield` is the Make an
         /// Example shape; `RevealedFromLibraryTop` is the Fact or Fiction shape.
         #[serde(default = "default_pile_source_battlefield")]
         pile_source: PileSource,
-        /// CR 608.2c: Optional sub-effect applied to each unchosen pile object.
+        /// CR 608.2c: Optional sub-effect applied to the objects of the unchosen piles.
         /// `None` for Make an Example (unchosen pile stays); `Some(ChangeZone)`
         /// for Fact or Fiction (unchosen pile goes to graveyard).
         #[serde(default)]
@@ -30191,7 +30229,15 @@ pub enum Effect {
     },
     /// CR 701.62a: Manifest dread — look at top 2 cards of library, manifest one,
     /// put the rest into graveyard. Uses interactive WaitingFor::ManifestDreadChoice.
-    ManifestDread,
+    /// `target` is the player who does it, as in `Manifest`: `Controller`, or
+    /// `ParentTargetController` for "its controller manifests dread" (Unwanted Remake).
+    ManifestDread {
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "is_target_filter_controller"
+        )]
+        target: TargetFilter,
+    },
     /// CR 701.58a: Cloak — put card(s) onto the battlefield face down as a 2/2
     /// creature **with ward {2}**, turnable face up for its mana cost if it's a
     /// creature card. Distinct from `Manifest` (CR 701.40a): cloak grants ward
@@ -30803,6 +30849,12 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::ChangeZoneAll { target, .. }
         // CR 701.15a + CR 115.1: "goad each creature target player controls" (Geode Rager).
         | Effect::GoadAll { target }
+        // CR 700.3 + CR 115.1: "separate all permanents target player controls into two
+        // piles" (Liliana of the Veil).
+        | Effect::SeparateIntoPiles {
+            object_filter: target,
+            ..
+        }
         // CR 701.19a + CR 115.10a: mass regeneration reads its population at
         // resolution; "each creature target player controls" still needs the
         // companion player slot.
@@ -33147,6 +33199,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => RecipientRead::Unread,
     }
@@ -34509,7 +34562,7 @@ pub enum PileFaceAssignment {
     FaceDownFirst,
 }
 
-/// CR 700.3: The player who separates private library cards.
+/// CR 700.3: The player who separates the objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum PileSeparator {
@@ -34521,13 +34574,16 @@ pub enum PileSeparator {
     TargetOpponent { target: TargetFilter },
 }
 
-/// CR 608.2d: The player who chooses a private library pile.
+/// CR 608.2d: The player who chooses a pile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PileChooser {
     /// CR 608.2d: The controller chooses the pile.
     Controller,
     /// CR 608.2d: The controller chooses an opponent to choose the pile.
     ElectedOpponent,
+    /// CR 608.2d: The player whose permanents were separated ("that player ... the pile of
+    /// their choice").
+    SeparatedPlayer,
 }
 
 /// Default pile source is Battlefield (backward-compatible with Make an Example).
@@ -36121,6 +36177,13 @@ enum CreatedReferentPublisher {
 }
 
 impl Effect {
+    /// CR 701.62a: "Manifest dread", done by the ability's controller.
+    pub fn manifest_dread() -> Self {
+        Self::ManifestDread {
+            target: TargetFilter::Controller,
+        }
+    }
+
     /// CR 603.7a: an ambiguous object operand may name the creating instruction's set.
     pub fn create_delayed_trigger(
         condition: DelayedTriggerCondition,
@@ -36759,7 +36822,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -37016,7 +37079,7 @@ impl Effect {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -37654,7 +37717,7 @@ impl Effect {
             // player-declared target.
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -38194,7 +38257,7 @@ impl Effect {
             | Effect::FreeCastFromZones { .. }
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -38370,7 +38433,7 @@ impl Effect {
             | Effect::PutOnTopOrBottom { .. }
             // CR 701.62a: manifest dread "Look at the top two cards of your
             // library", then manifests one and bins the other.
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             // CR 701.48a: learn — "If you do, draw a card".
             | Effect::Learn
             // Randomly picks card(s) FROM a library matching a filter; the library
@@ -38990,7 +39053,7 @@ impl Effect {
             // 2/2 permanent onto the battlefield; `ChainReferentIntent::Publishes`
             // makes it the chain's referent.
             Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             // Digital-only (no CR entry): conjure and the spellbook draft (which
             // conjures the drafted card) assign the referent to the card they
@@ -39979,7 +40042,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::SetRoomDoorLock { .. }
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::Double { .. }
@@ -40335,7 +40398,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
@@ -40631,7 +40694,7 @@ impl Effect {
             | Effect::LoseTheGame { .. }
             | Effect::MadnessCast { .. }
             | Effect::Mana { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::MiracleCast { .. }
@@ -40910,7 +40973,7 @@ impl Effect {
             | Effect::LoseTheGame { .. }
             | Effect::MadnessCast { .. }
             | Effect::Mana { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }
             | Effect::MiracleCast { .. }
@@ -41184,7 +41247,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Bolster { .. } => "Bolster",
         Effect::Adapt { .. } => "Adapt",
         Effect::Manifest { .. } => "Manifest",
-        Effect::ManifestDread => "ManifestDread",
+        Effect::ManifestDread { .. } => "ManifestDread",
         Effect::Cloak { .. } => "Cloak",
         Effect::TurnFaceUp { .. } => "TurnFaceUp",
         Effect::TurnFaceDown { .. } => "TurnFaceDown",
@@ -41751,7 +41814,7 @@ impl From<&Effect> for EffectKind {
             Effect::Bolster { .. } => EffectKind::Bolster,
             Effect::Adapt { .. } => EffectKind::Adapt,
             Effect::Manifest { .. } => EffectKind::Manifest,
-            Effect::ManifestDread => EffectKind::ManifestDread,
+            Effect::ManifestDread { .. } => EffectKind::ManifestDread,
             Effect::Cloak { .. } => EffectKind::Cloak,
             Effect::TurnFaceUp { .. } => EffectKind::TurnFaceUp,
             Effect::TurnFaceDown { .. } => EffectKind::TurnFaceDown,
@@ -47794,6 +47857,13 @@ impl DieResultFilter {
             DieResultFilter::Parity(parity) => parity.matches(i64::from(result)),
         }
     }
+}
+
+/// CR 706.4 + CR 608.2d: which of two rolled results a [`QuantityRef::ChosenDieResult`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DieResultSide {
+    Chosen,
+    Other,
 }
 
 /// CR 706.4: how a [`QuantityRef::DieResultCount`] counts equal results.
@@ -62672,7 +62742,7 @@ mod created_referent_classification_tests {
             effect(
                 json!({ "type": "Manifest", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),
-            Effect::ManifestDread,
+            Effect::manifest_dread(),
             effect(
                 json!({ "type": "Cloak", "target": { "type": "Controller" }, "count": fixed(1) }),
             ),

@@ -17271,7 +17271,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::ExchangeControl { .. }
                 | Effect::ChangeTargets { .. }
                 | Effect::Manifest { .. }
-                | Effect::ManifestDread
+                | Effect::ManifestDread { .. }
                 | Effect::Cloak { .. }
                 | Effect::TurnFaceUp { .. }
                 | Effect::TurnFaceDown { .. }
@@ -22977,6 +22977,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         // CR 706.4 + CR 608.2c: the die-results ledger is published by the
         // resolution that rolled the dice.
         | QuantityRef::DieResultCount { .. }
+        | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         // CR 106.4: a mana pool the resolution's own costs and mana abilities
         // fill and empty; the fire-time reading is a different moment's pool.

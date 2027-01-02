@@ -938,7 +938,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
         | Effect::Manifest { .. }
-        | Effect::ManifestDread
+        | Effect::ManifestDread { .. }
         | Effect::Cloak { .. }
         | Effect::TurnFaceUp { .. }
         | Effect::TurnFaceDown { .. }
@@ -2930,6 +2930,10 @@ pub struct SpellContext {
     /// CR 805.6: outstanding teammates on the first leg of a table quality group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_quality_choice_team: Vec<PlayerId>,
+    /// CR 101.4 + CR 608.2d: where the "may" of an instruction for several players stands.
+    /// On a seat's own leg only; nothing below the leg inherits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_may: Option<ScopedMay>,
     /// CR 608.2c + CR 608.2d: the per-object player assignment this ability
     /// has made while resolving — for each member of a population its
     /// repetition iterated, the player its own choice chose for that member
@@ -2975,6 +2979,36 @@ pub struct SpellContext {
     )]
     pub performed_actions_this_way:
         crate::types::game_state::LazyBoxedVec<(PlayerId, crate::types::events::PlayerActionKind)>,
+}
+
+/// CR 101.4 + CR 608.2d: the "may" of an instruction that several players receive
+/// ("each player may discard their hand and draw seven cards"). Every one of them decides
+/// in APNAP order before any of them acts (`effects::scoped_may`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data")]
+pub enum ScopedMay {
+    /// This leg asks its seat; the instruction waits for the answers still owed.
+    Asking(Box<ScopedMayPoll>),
+    /// Every seat has answered; each leg takes the answer of its own seat.
+    Answered(Vec<ScopedMayAnswer>),
+}
+
+/// CR 101.4: an open poll of [`ScopedMay`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedMayPoll {
+    /// The whole instruction, carried out once every seat has answered.
+    pub instruction: ResolvedAbility,
+    /// The seats still to be asked, in turn order.
+    pub remaining: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<ScopedMayAnswer>,
+}
+
+/// CR 608.2d: one seat's announced answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedMayAnswer {
+    pub player: PlayerId,
+    pub choice: crate::types::game_state::AutoMayChoice,
 }
 
 /// CR 608.2c + CR 608.2d: one entry of a per-object player assignment — the
@@ -3545,6 +3579,9 @@ pub enum ParentTargetMissingReason {
     /// `ParentTarget` falls back to the ability source, and an Archdruid's Charm
     /// that found nothing would put itself into its owner's hand.
     SearchLibrary,
+    /// CR 609.3 + CR 608.2c: a `Draw` drew no card (an empty library, or something else happened
+    /// instead), so the `Reveal` behind it ("draw a card and reveal it") has nothing to show.
+    Draw,
     /// CR 608.2b: legality validation emptied an announced binding. Its
     /// inherited anaphors remain bound to that unavailable announcement.
     IllegalAnnouncement { origin: TargetReadOrigin },
@@ -3568,6 +3605,7 @@ impl ParentTargetMissingReason {
             Self::ExileTop => Self::ExileTop,
             Self::RevealUntil => Self::RevealUntil,
             Self::SearchLibrary => Self::SearchLibrary,
+            Self::Draw => Self::Draw,
         }
     }
 }
@@ -3588,6 +3626,7 @@ mod parent_target_missing_reason_tests {
             ParentTargetMissingReason::ExileTop,
             ParentTargetMissingReason::RevealUntil,
             ParentTargetMissingReason::SearchLibrary,
+            ParentTargetMissingReason::Draw,
         ] {
             let json = serde_json::to_string(&Some(reason)).unwrap();
             assert_eq!(
@@ -5545,7 +5584,7 @@ impl ResolvedAbility {
             | Effect::ExchangeControl { .. }
             | Effect::ChangeTargets { .. }
             | Effect::Manifest { .. }
-            | Effect::ManifestDread
+            | Effect::ManifestDread { .. }
             | Effect::Cloak { .. }
             | Effect::TurnFaceUp { .. }
             | Effect::TurnFaceDown { .. }

@@ -1,9 +1,10 @@
-use crate::types::ability::{EffectError, EffectKind, ResolvedAbility};
+use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, WaitingFor};
 
 /// CR 701.62a: Manifest dread — look at top 2 cards of library, manifest one,
-/// put the rest into graveyard.
+/// put the rest into graveyard. The player who does it is the effect's `target`, whose library,
+/// graveyard and battlefield are used.
 ///
 /// Sets WaitingFor::ManifestDreadChoice so the player can select which card to manifest.
 /// If fewer than 2 cards are available, uses what's there. If 0 cards, does nothing.
@@ -12,11 +13,23 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let player = ability.controller;
+    let Effect::ManifestDread { target } = &ability.effect else {
+        return Err(EffectError::MissingParam("target".to_string()));
+    };
     // CR 608.2c: this instruction owns the chain's referent slot from here on,
     // including the arm below where the library is empty and it produces
     // nothing.
     crate::game::morph::begin_face_down_referent_production(state);
+    let Some(player) = super::resolve_player_for_context_ref(state, ability, target) else {
+        return Ok(());
+    };
+    // "Whenever you manifest dread" reads the player who did it from the event's source, so
+    // another player's manifest dread (Unwanted Remake) isn't reported as the controller's.
+    let finished = (player == ability.controller).then(|| GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
 
     let player_state = state
         .players
@@ -27,11 +40,7 @@ pub fn resolve(
     let count = state.library_of(player_state.id).len().min(2);
     if count == 0 {
         // CR 701.62a: Nothing to manifest if library is empty
-        events.push(GameEvent::EffectResolved {
-            kind: EffectKind::from(&ability.effect),
-            source_id: ability.source_id,
-            subject: None,
-        });
+        events.extend(finished);
         return Ok(());
     }
 
@@ -74,11 +83,7 @@ pub fn resolve(
         });
     }
 
-    events.push(GameEvent::EffectResolved {
-        kind: EffectKind::from(&ability.effect),
-        source_id: ability.source_id,
-        subject: None,
-    });
+    events.extend(finished);
 
     Ok(())
 }
@@ -88,13 +93,12 @@ mod tests {
     use super::*;
     use crate::game::object_reads::Reader;
     use crate::game::zones::create_object;
-    use crate::types::ability::Effect;
     use crate::types::identifiers::{CardId, ObjectId};
     use crate::types::player::PlayerId;
     use crate::types::zones::Zone;
 
     fn make_manifest_dread_ability() -> ResolvedAbility {
-        ResolvedAbility::new(Effect::ManifestDread, vec![], ObjectId(100), PlayerId(0))
+        ResolvedAbility::new(Effect::manifest_dread(), vec![], ObjectId(100), PlayerId(0))
     }
 
     #[test]
