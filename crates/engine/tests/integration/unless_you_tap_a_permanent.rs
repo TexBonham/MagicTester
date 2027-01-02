@@ -49,10 +49,13 @@ fn command_bridge_stays_for_a_tapped_permanent() {
     assert_eq!(asked.offered, others);
 }
 
+/// The tapped Bridge is the only permanent: there is nothing to say yes to, so nothing is asked.
 #[test]
 fn command_bridge_is_sacrificed_without_a_permanent_to_tap() {
     let (mut runner, bridge, _) = bridge_with(0);
-    enter(&mut runner, bridge, &mut Answers::yes());
+    let mut answers = Answers::yes();
+    enter(&mut runner, bridge, &mut answers);
+    assert_eq!(answers.count("UnlessPayment"), 0);
     assert_eq!(zone(&runner, bridge), Zone::Graveyard);
 }
 

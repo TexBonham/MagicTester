@@ -396,7 +396,7 @@ export function useTargetingPrompt(): TargetingPrompt | null {
                 : boardChoice
                   ? boardChoicePrompt(boardChoice, selectedBoardChoiceIds, objects, t)
                   : isTapCreatureChoice
-                    ? t("targeting.tapUntappedCreatures", { count: waitingFor.data.count })
+                    ? tapCostPrompt(waitingFor.data.choices, waitingFor.data.count, objects, t)
                     : targetPrompt ?? (
                       targetSlots.length > 1
                         ? t("targeting.chooseTargetOf", { current: Math.min(currentTargetSlot + 1, targetSlots.length), total: targetSlots.length })
@@ -601,6 +601,18 @@ function targetPhrase(kind: TargetChoiceKind, frame: TargetFrame, t: TFunction<"
   }
 }
 
+/** "Tap 2 untapped creatures" where the engine offers creatures alone, else "… permanents"
+ *  (Command Bridge, a cost that taps artifacts). */
+function tapCostPrompt(
+  choices: number[],
+  count: number,
+  objects: Record<number, GameObject> | undefined,
+  t: TFunction<"game">,
+): string {
+  const creatures = choices.every((id) => objects?.[id]?.card_types.core_types.includes("Creature"));
+  return t(creatures ? "targeting.tapUntappedCreatures" : "targeting.tapUntappedPermanents", { count });
+}
+
 function boardChoicePrompt(
   choice: BoardChoiceView,
   selectedIds: number[],
@@ -621,6 +633,9 @@ function boardChoicePrompt(
     case "single":
       return t("boardChoice.prompt.single", { action });
     case "exactCount":
+      if (choice.intent === "tap") {
+        return tapCostPrompt(choice.objectIds, choice.selection.count, objects, t);
+      }
       return t("boardChoice.prompt.exactCount", {
         action,
         count: choice.selection.count,

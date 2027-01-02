@@ -1791,6 +1791,9 @@
       "returnToHand_other": "将{{count}}个永久物移回手牌",
       "sacrifice_one": "牺牲一个永久物",
       "sacrifice_other": "牺牲{{count}}个永久物",
+      "tapCreature": "横置一个未横置的生物",
+      "tapPermanents_one": "横置一个未横置的永久物",
+      "tapPermanents_other": "横置{{count}}个未横置的永久物",
       "draw": "抓一张牌",
       "drawCount_one": "抓{{count}}张牌",
       "drawCount_other": "抓{{count}}张牌"
@@ -4131,6 +4134,8 @@
     "slotProgress": "目标：第 {{current}} 个，共 {{total}} 个",
     "tapUntappedCreatures_one": "横置{{count}}个未横置的生物",
     "tapUntappedCreatures_other": "横置{{count}}个未横置的生物",
+    "tapUntappedPermanents_one": "横置{{count}}个未横置的永久物",
+    "tapUntappedPermanents_other": "横置{{count}}个未横置的永久物",
     "triggerDamageAmount": "此触发式异能：{{amount}}点伤害",
     "upToOne": {
       "creature": "至多一个生物",

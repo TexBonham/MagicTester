@@ -4685,7 +4685,9 @@ pub(crate) fn resolution_cost_includes_impossible_event(
 /// be put to `payer` as a choice: it includes no event that can't happen and no
 /// phrase `payer` hasn't opted in to say. The single authority for every place
 /// that publishes an unless payment, or a branch of one. Like
-/// [`resolution_cost_includes_impossible_event`], it is NOT an affordability test.
+/// [`resolution_cost_includes_impossible_event`], it is NOT an affordability test,
+/// but for permanents to tap: nothing that `payer` may still do before paying
+/// brings one (CR 118.3).
 ///
 /// A choice among costs is open when one branch is, whatever closes the others,
 /// so the two reasons are judged together on each branch.
@@ -4706,6 +4708,7 @@ pub(crate) fn unless_payment_is_choosable(
                 .all(|part| unless_payment_is_choosable(state, payer, part, ability))
                 && !resolution_cost_includes_impossible_event(state, payer, cost, ability)
         }
+        AbilityCost::TapCreatures { .. } => can_pay_resolution(state, payer, cost, ability),
         _ => {
             !resolution_cost_includes_impossible_event(state, payer, cost, ability)
                 && !cost_requires_unavailable_speech(state, payer, cost)

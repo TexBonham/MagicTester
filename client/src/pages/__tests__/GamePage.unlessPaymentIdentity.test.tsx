@@ -212,6 +212,24 @@ describe("GamePage unless-payment card identity", () => {
     });
   });
 
+  it("says what is to be tapped instead of a cost", async () => {
+    const tap = (display?: { type: "Creature" }) => ({
+      type: "UnlessPayment",
+      data: {
+        ...paymentPrompt(1, null).data,
+        cost: { type: "TapCreatures", requirement: { requirement: "count", count: 1 }, filter: {}, tap_display: display },
+      },
+    });
+    seedPrompt(tap(), 1);
+    render(gamePageTree());
+    expect(await screen.findByRole("button", { name: "Pay tap an untapped permanent" })).toBeInTheDocument();
+
+    act(() => {
+      useGameStore.setState({ waitingFor: tap({ type: "Creature" }) as never });
+    });
+    expect(await screen.findByRole("button", { name: "Pay tap an untapped creature" })).toBeInTheDocument();
+  });
+
   it("names the card in the disjunctive cost-choice prompt", async () => {
     seedPrompt(chooseCostPrompt(1, CARD_B), 1);
     render(gamePageTree());
