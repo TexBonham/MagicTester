@@ -17,14 +17,13 @@
 //!
 //! **The adversarial premise, stated because it is load-bearing.** The
 //! minimise-the-gap rule is correct only because the subject and the chooser
-//! are always adversaries here, and in this engine they are so by construction:
-//! `separate_piles.rs::resolve_chooser` resolves the chooser only to
-//! `Controller`, and `oracle_separate_piles.rs` only ever parses the
-//! partitioner as an opponent of that controller. Under that constraint the
-//! rule holds for both shapes of the class — chooser-keeps (Fact or Fiction,
-//! Sphinx of Uthuun, Unesh) and chooser-punishes (Make an Example, Boneyard
-//! Parley), since a fixed total makes "the chooser takes the best pile" and
-//! "the chooser leaves the worst pile" the same optimisation. If a
+//! are always adversaries here: either an opponent separates and the controller
+//! chooses (Fact or Fiction, Make an Example), or the controller separates and
+//! an opponent chooses (Steam Augury, Liliana of the Veil, Do or Die). Under
+//! that constraint the rule holds whatever happens to the chosen pile, since a
+//! fixed total makes "the chooser takes the best pile" and "the chooser leaves
+//! the worst pile" the same optimisation. The one exception is a controller who
+//! targets themself with Liliana or Do or Die, which no policy does on purpose. If a
 //! "separate them into two piles, then choose one" card ever lands — the
 //! subject choosing from its own piles — that card wants the gap MAXIMISED, and
 //! this policy must gain a chooser-vs-subject test before it is let near it.

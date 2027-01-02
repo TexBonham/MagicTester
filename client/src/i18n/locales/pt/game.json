@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Escolha quem faz esta escolha."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Escolher oponente",
+    "subtitle": "Escolha qual oponente separa os cards em pilhas.",
+    "chooserSubtitle": "Escolha qual oponente escolhe uma das pilhas."
   },
   "assist": {
     "choose": {
@@ -3796,7 +3797,8 @@
     "yes": "Sim",
     "no": "Não",
     "dontAskAgain": "Não perguntar novamente neste jogo",
-    "dontAskAgainForSameCard": "Usar esta escolha para cada cópia desta carta neste jogo"
+    "dontAskAgainForSameCard": "Usar esta escolha para cada cópia desta carta neste jogo",
+    "answersSoFar": "Respostas até agora"
   },
   "keywordDetail": {
     "protectionOr": " ou ",
@@ -3946,6 +3948,29 @@
     "partitionSubtitle": "Separe suas criaturas em duas pilhas. {{chooser}} escolherá uma.",
     "partitionSubtitleRemaining_one": "Separe suas criaturas em duas pilhas. {{chooser}} escolherá uma. ({{count}} jogador a mais depois de você)",
     "partitionSubtitleRemaining_other": "Separe suas criaturas em duas pilhas. {{chooser}} escolherá uma. ({{count}} jogadores a mais depois de você)",
+    "partitionCreaturesOf": "Separe as criaturas de {{owner}} em duas pilhas. {{chooser}} escolherá uma.",
+    "partitionPermanentsOf": "Separe as permanentes de {{owner}} em duas pilhas. {{chooser}} escolherá uma.",
+    "partitionYourPermanents": "Separe suas permanentes em duas pilhas. {{chooser}} escolherá uma.",
+    "chosenPile": {
+      "Sacrificed": "A pilha escolhida é sacrificada.",
+      "Destroyed": "A pilha escolhida é destruída.",
+      "Graveyard": "A pilha escolhida vai para o cemitério.",
+      "LibraryBottom": "A pilha escolhida vai para o fundo do grimório.",
+      "Hand": "A pilha escolhida vai para a mão de {{player}}.",
+      "yourHand": "A pilha escolhida vai para a sua mão.",
+      "Battlefield": "A pilha escolhida entra no campo de batalha sob o controle de {{player}}.",
+      "yourBattlefield": "A pilha escolhida entra no campo de batalha sob o seu controle."
+    },
+    "otherPile": {
+      "Sacrificed": "A outra pilha é sacrificada.",
+      "Destroyed": "A outra pilha é destruída.",
+      "Graveyard": "A outra pilha vai para o cemitério.",
+      "LibraryBottom": "A outra pilha vai para o fundo do grimório.",
+      "Hand": "A outra pilha vai para a mão de {{player}}.",
+      "yourHand": "A outra pilha vai para a sua mão.",
+      "Battlefield": "A outra pilha entra no campo de batalha sob o controle de {{player}}.",
+      "yourBattlefield": "A outra pilha entra no campo de batalha sob o seu controle."
+    },
     "partitionInstruction": "{{chooser}} escolhe uma",
     "partitionInstructionRemaining_one": "{{chooser}} escolhe uma ({{count}} jogador a mais depois de você)",
     "partitionInstructionRemaining_other": "{{chooser}} escolhe uma ({{count}} jogadores a mais depois de você)",

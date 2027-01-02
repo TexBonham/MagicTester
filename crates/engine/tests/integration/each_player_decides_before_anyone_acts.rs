@@ -2,9 +2,11 @@
 //! announce in turn order, and only when the last one has answered do the ones who said yes do it
 //! (the rulings of Ruin Grinder, Step Between Worlds and Fandaniel).
 
+use engine::game::derived_views::derive_filtered_views;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::actions::GameAction;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{AutoMayChoice, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -55,6 +57,20 @@ fn answer(runner: &mut GameRunner, asked: PlayerId, accept: bool) {
         .unwrap();
 }
 
+/// What the page tells `viewer` about the players asked before.
+fn answers_so_far(runner: &mut GameRunner, viewer: PlayerId) -> Vec<(PlayerId, bool)> {
+    assert!(next_question(runner).is_some());
+    let state = runner.state();
+    let filtered = filter_state_for_viewer(state, viewer);
+    derive_filtered_views(state, &filtered, Some(viewer))
+        .choice_presentation
+        .expect("a question")
+        .prior_answers
+        .into_iter()
+        .map(|answer| (answer.player, answer.choice == AutoMayChoice::Accept))
+        .collect()
+}
+
 /// Hand and graveyard of each player.
 fn cards(runner: &GameRunner) -> [(usize, usize); 3] {
     [0, 1, 2].map(|seat| {
@@ -79,11 +95,18 @@ fn no_hand_is_discarded_before_the_last_answer() {
     let mut runner = scenario.build();
     runner.cast(kill).target_object(grinder).commit();
 
+    assert_eq!(answers_so_far(&mut runner, P0), []);
     answer(&mut runner, P0, true);
     let undecided = [(2, 2), (2, 0), (2, 0)];
     assert_eq!(cards(&runner), undecided, "P1 decides before P0 discards");
+    assert_eq!(answers_so_far(&mut runner, P1), [(P0, true)]);
     answer(&mut runner, P1, false);
     assert_eq!(cards(&runner), undecided, "P2 decides before P0 discards");
+    assert_eq!(
+        answers_so_far(&mut runner, P2),
+        [(P0, true), (P1, false)],
+        "later players know who discards"
+    );
     answer(&mut runner, P2, true);
     assert!(next_question(&mut runner).is_none());
     assert_eq!(cards(&runner), [(7, 4), (2, 0), (7, 2)]);

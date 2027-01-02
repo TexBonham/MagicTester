@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Choisissez qui fait ce choix."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Choisir un adversaire",
+    "subtitle": "Choisissez quel adversaire sépare les cartes en tas.",
+    "chooserSubtitle": "Choisissez quel adversaire choisit l'un des tas."
   },
   "assist": {
     "choose": {
@@ -3796,7 +3797,8 @@
     "yes": "Oui",
     "no": "Non",
     "dontAskAgain": "Ne plus demander pendant cette partie",
-    "dontAskAgainForSameCard": "Utiliser ce choix pour chaque copie de cette carte dans cette partie"
+    "dontAskAgainForSameCard": "Utiliser ce choix pour chaque copie de cette carte dans cette partie",
+    "answersSoFar": "Réponses jusqu'ici"
   },
   "keywordDetail": {
     "protectionOr": " ou ",
@@ -3946,6 +3948,29 @@
     "partitionSubtitle": "Séparez vos créatures en deux tas. {{chooser}} en choisira un.",
     "partitionSubtitleRemaining_one": "Séparez vos créatures en deux tas. {{chooser}} en choisira un. ({{count}} joueur de plus après vous)",
     "partitionSubtitleRemaining_other": "Séparez vos créatures en deux tas. {{chooser}} en choisira un. ({{count}} joueurs de plus après vous)",
+    "partitionCreaturesOf": "Séparez les créatures de {{owner}} en deux tas. {{chooser}} en choisira un.",
+    "partitionPermanentsOf": "Séparez les permanents de {{owner}} en deux tas. {{chooser}} en choisira un.",
+    "partitionYourPermanents": "Séparez vos permanents en deux tas. {{chooser}} en choisira un.",
+    "chosenPile": {
+      "Sacrificed": "Le tas choisi est sacrifié.",
+      "Destroyed": "Le tas choisi est détruit.",
+      "Graveyard": "Le tas choisi va au cimetière.",
+      "LibraryBottom": "Le tas choisi va au-dessous de la bibliothèque.",
+      "Hand": "Le tas choisi va dans la main de {{player}}.",
+      "yourHand": "Le tas choisi va dans votre main.",
+      "Battlefield": "Le tas choisi arrive sur le champ de bataille sous le contrôle de {{player}}.",
+      "yourBattlefield": "Le tas choisi arrive sur le champ de bataille sous votre contrôle."
+    },
+    "otherPile": {
+      "Sacrificed": "L'autre tas est sacrifié.",
+      "Destroyed": "L'autre tas est détruit.",
+      "Graveyard": "L'autre tas va au cimetière.",
+      "LibraryBottom": "L'autre tas va au-dessous de la bibliothèque.",
+      "Hand": "L'autre tas va dans la main de {{player}}.",
+      "yourHand": "L'autre tas va dans votre main.",
+      "Battlefield": "L'autre tas arrive sur le champ de bataille sous le contrôle de {{player}}.",
+      "yourBattlefield": "L'autre tas arrive sur le champ de bataille sous votre contrôle."
+    },
     "partitionInstruction": "{{chooser}} en choisit un",
     "partitionInstructionRemaining_one": "{{chooser}} en choisit un ({{count}} joueur de plus après vous)",
     "partitionInstructionRemaining_other": "{{chooser}} en choisit un ({{count}} joueurs de plus après vous)",

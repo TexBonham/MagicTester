@@ -3400,7 +3400,8 @@
   },
   "pileOpponent": {
     "title": "対戦相手を選択",
-    "subtitle": "カードを束に分ける対戦相手を選択"
+    "subtitle": "カードを束に分ける対戦相手を選択",
+    "chooserSubtitle": "束を1つ選ぶ対戦相手を選択"
   },
   "assist": {
     "choose": {
@@ -3842,7 +3843,8 @@
     "yes": "はい",
     "no": "いいえ",
     "dontAskAgain": "このゲームでは再度確認しない",
-    "dontAskAgainForSameCard": "このゲームではこのカードのすべてのコピーにこの選択を使用"
+    "dontAskAgainForSameCard": "このゲームではこのカードのすべてのコピーにこの選択を使用",
+    "answersSoFar": "これまでの回答"
   },
   "keywordDetail": {
     "protectionOr": "または",
@@ -3992,6 +3994,29 @@
     "partitionSubtitle": "あなたのクリーチャーを2つの束に分ける。{{chooser}}が1つを選ぶ。",
     "partitionSubtitleRemaining_one": "あなたのクリーチャーを2つの束に分ける。{{chooser}}が1つを選ぶ。（あなたの後に残りプレイヤー{{count}}人）",
     "partitionSubtitleRemaining_other": "あなたのクリーチャーを2つの束に分ける。{{chooser}}が1つを選ぶ。（あなたの後に残りプレイヤー{{count}}人）",
+    "partitionCreaturesOf": "{{owner}}のクリーチャーを2つの束に分ける。{{chooser}}が1つを選ぶ。",
+    "partitionPermanentsOf": "{{owner}}のパーマネントを2つの束に分ける。{{chooser}}が1つを選ぶ。",
+    "partitionYourPermanents": "あなたのパーマネントを2つの束に分ける。{{chooser}}が1つを選ぶ。",
+    "chosenPile": {
+      "Sacrificed": "選ばれた束は生け贄に捧げられる。",
+      "Destroyed": "選ばれた束は破壊される。",
+      "Graveyard": "選ばれた束は墓地に置かれる。",
+      "LibraryBottom": "選ばれた束はライブラリーの一番下に置かれる。",
+      "Hand": "選ばれた束は{{player}}の手札に加えられる。",
+      "yourHand": "選ばれた束はあなたの手札に加えられる。",
+      "Battlefield": "選ばれた束は{{player}}のコントロール下で戦場に出る。",
+      "yourBattlefield": "選ばれた束はあなたのコントロール下で戦場に出る。"
+    },
+    "otherPile": {
+      "Sacrificed": "もう一方の束は生け贄に捧げられる。",
+      "Destroyed": "もう一方の束は破壊される。",
+      "Graveyard": "もう一方の束は墓地に置かれる。",
+      "LibraryBottom": "もう一方の束はライブラリーの一番下に置かれる。",
+      "Hand": "もう一方の束は{{player}}の手札に加えられる。",
+      "yourHand": "もう一方の束はあなたの手札に加えられる。",
+      "Battlefield": "もう一方の束は{{player}}のコントロール下で戦場に出る。",
+      "yourBattlefield": "もう一方の束はあなたのコントロール下で戦場に出る。"
+    },
     "partitionInstruction": "{{chooser}}が1つを選ぶ",
     "partitionInstructionRemaining_one": "{{chooser}}が1つを選ぶ（あなたの後に残りプレイヤー{{count}}人）",
     "partitionInstructionRemaining_other": "{{chooser}}が1つを選ぶ（あなたの後に残りプレイヤー{{count}}人）",

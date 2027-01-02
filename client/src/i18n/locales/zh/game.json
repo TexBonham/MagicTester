@@ -3503,7 +3503,8 @@
     "no": "否",
     "sourceFallback": "效果",
     "title": "{{name}} —— 可选效果",
-    "yes": "是"
+    "yes": "是",
+    "answersSoFar": "目前的回答"
   },
   "outsideGame": {
     "fromBoosterPack": "来自 {{setCode}} 补充包",
@@ -3673,7 +3674,8 @@
   },
   "pileOpponent": {
     "subtitle": "选择由哪位对手将这些牌分成牌堆。",
-    "title": "选择对手"
+    "title": "选择对手",
+    "chooserSubtitle": "选择由哪位对手选择其中一个牌堆。"
   },
   "planechase": {
     "active": "当前时空",
@@ -3957,6 +3959,29 @@
     "partitionSubtitle": "将你的生物分成两个牌堆。{{chooser}}将选择其中一个。",
     "partitionSubtitleRemaining_one": "将你的生物分成两个牌堆。{{chooser}}将选择其中一个。（你之后还有{{count}}名牌手）",
     "partitionSubtitleRemaining_other": "将你的生物分成两个牌堆。{{chooser}}将选择其中一个。（你之后还有{{count}}名牌手）",
+    "partitionCreaturesOf": "将{{owner}}的生物分成两个牌堆。{{chooser}}将选择其中一个。",
+    "partitionPermanentsOf": "将{{owner}}的永久物分成两个牌堆。{{chooser}}将选择其中一个。",
+    "partitionYourPermanents": "将你的永久物分成两个牌堆。{{chooser}}将选择其中一个。",
+    "chosenPile": {
+      "Sacrificed": "所选的牌堆会被牺牲。",
+      "Destroyed": "所选的牌堆会被消灭。",
+      "Graveyard": "所选的牌堆会置入坟墓场。",
+      "LibraryBottom": "所选的牌堆会置于牌库底。",
+      "Hand": "所选的牌堆会置于{{player}}手上。",
+      "yourHand": "所选的牌堆会置于你手上。",
+      "Battlefield": "所选的牌堆会在{{player}}的操控下进战场。",
+      "yourBattlefield": "所选的牌堆会在你的操控下进战场。"
+    },
+    "otherPile": {
+      "Sacrificed": "另一个牌堆会被牺牲。",
+      "Destroyed": "另一个牌堆会被消灭。",
+      "Graveyard": "另一个牌堆会置入坟墓场。",
+      "LibraryBottom": "另一个牌堆会置于牌库底。",
+      "Hand": "另一个牌堆会置于{{player}}手上。",
+      "yourHand": "另一个牌堆会置于你手上。",
+      "Battlefield": "另一个牌堆会在{{player}}的操控下进战场。",
+      "yourBattlefield": "另一个牌堆会在你的操控下进战场。"
+    },
     "partitionTitle": "分成两个牌堆",
     "pileALabel": "牌堆 A：",
     "pileAria": "{{name}} —— {{pile}} 号牌堆",

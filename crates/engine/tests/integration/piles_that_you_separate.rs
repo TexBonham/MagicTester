@@ -2,7 +2,11 @@
 //! sacrifices all permanents in the pile of their choice." You separate, somebody else chooses,
 //! and what the card says happens to the whole pile at once.
 
+use engine::game::derived_views::{
+    derive_filtered_views, PileFate, PilePromptDisplay, PiledObjects,
+};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
@@ -19,6 +23,7 @@ const STEAM_AUGURY: &str = "Reveal the top five cards of your library and separa
 const INTRUDE_ON_THE_MIND: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. Create a 0/0 colorless Thopter artifact creature token with flying, then put a +1/+1 counter on it for each card put into your graveyard this way.";
 const SPLIT_THE_SPOILS: &str = "Exile up to five target permanent cards from your graveyard and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. (Piles can be empty.)";
 const MAKE_AN_EXAMPLE: &str = "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)";
+const SIGARDA: &str = "Flying, hexproof\nSpells and abilities your opponents control can't cause you to sacrifice permanents.";
 const BLOOD_ARTIST: &str =
     "Whenever this creature or another creature dies, target player loses 1 life and you gain 1 life.";
 
@@ -68,6 +73,16 @@ fn choose_pile(runner: &mut GameRunner, chooser: PlayerId, pile: PileSide) {
     runner.act(GameAction::ChoosePile { pile }).unwrap();
 }
 
+/// What the page is told about the piles when `player` is asked.
+fn asked_about(runner: &mut GameRunner, player: PlayerId) -> PilePromptDisplay {
+    assert!(next_question(runner).is_some());
+    let state = runner.state();
+    let filtered = filter_state_for_viewer(state, player);
+    derive_filtered_views(state, &filtered, Some(player))
+        .pile_prompt
+        .expect("a question about piles")
+}
+
 fn zones<const N: usize>(runner: &GameRunner, ids: [ObjectId; N]) -> [Zone; N] {
     ids.map(|id| runner.state().objects[&id].zone)
 }
@@ -112,6 +127,14 @@ fn liliana_s_target_sacrifices_the_pile_of_their_choice() {
             P0,
             &[artist, bear, land, relic],
             &[artist, bear, land],
+        );
+        assert_eq!(
+            asked_about(&mut runner, P1),
+            PilePromptDisplay {
+                objects: PiledObjects::Permanents(P1),
+                chosen: Some(PileFate::Sacrificed),
+                other: None,
+            }
         );
         choose_pile(&mut runner, P1, pile);
 
@@ -169,7 +192,14 @@ fn do_or_die_destroys_the_chosen_pile() {
         .id();
     let mut runner = scenario.build();
     runner.cast(spell).target_player(P1).commit();
+    let piles = PilePromptDisplay {
+        objects: PiledObjects::Creatures(P1),
+        chosen: Some(PileFate::Destroyed),
+        other: None,
+    };
+    assert_eq!(asked_about(&mut runner, P0), piles);
     separate(&mut runner, P0, &[bear, ox, wall], &[ox]);
+    assert_eq!(asked_about(&mut runner, P1), piles);
     choose_pile(&mut runner, P1, PileSide::B);
     assert!(next_question(&mut runner).is_none());
     assert_eq!(
@@ -218,6 +248,14 @@ fn an_opponent_chooses_the_pile_that_goes_to_the_hand() {
             P1
         };
         separate(&mut runner, P0, &top[..5], &top[..2]);
+        assert_eq!(
+            asked_about(&mut runner, chooser),
+            PilePromptDisplay {
+                objects: PiledObjects::Cards,
+                chosen: Some(PileFate::Hand(P0)),
+                other: Some(PileFate::Graveyard),
+            }
+        );
         choose_pile(&mut runner, chooser, PileSide::A);
         assert!(next_question(&mut runner).is_none());
         assert_eq!(zones(&runner, [top[0], top[1]]), [Zone::Hand; 2]);
@@ -305,4 +343,34 @@ fn every_pile_is_chosen_before_anything_is_sacrificed() {
     choose_pile(&mut runner, P0, PileSide::A);
     assert!(next_question(&mut runner).is_none());
     assert_eq!(zones(&runner, [bear, ox]), [Zone::Graveyard; 2]);
+}
+
+#[test]
+fn a_player_who_cannot_be_made_to_sacrifice_keeps_the_chosen_pile() {
+    let mut scenario = GameScenario::new_n_player(3, 5);
+    scenario.at_phase(Phase::PreCombatMain);
+    let sigarda = scenario
+        .add_creature_from_oracle(P1, "Sigarda, Host of Herons", 5, 5, SIGARDA)
+        .id();
+    let [bear, ox, elk] =
+        [P1, P2, P2].map(|player| scenario.add_creature(player, "Bear", 2, 2).id());
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Make an Example", false, MAKE_AN_EXAMPLE)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).commit();
+    separate(&mut runner, P1, &[sigarda, bear], &[bear]);
+    separate(&mut runner, P2, &[ox, elk], &[ox]);
+    choose_pile(&mut runner, P0, PileSide::A);
+    choose_pile(&mut runner, P0, PileSide::A);
+    assert!(next_question(&mut runner).is_none());
+    assert_eq!(
+        zones(&runner, [sigarda, bear, ox, elk]),
+        [
+            Zone::Battlefield,
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Battlefield
+        ]
+    );
 }

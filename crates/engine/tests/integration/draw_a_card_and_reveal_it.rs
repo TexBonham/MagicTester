@@ -126,6 +126,14 @@ fn pact_weapon_counts_the_card_now_in_hand() {
         assert_eq!(settle(&mut runner), [top]);
         assert_eq!(runner.state().objects[&top].zone, Zone::Hand);
         assert_eq!(runner.life(P0), 20 - x);
+        let attacker = &runner.state().objects[&knight];
+        assert_eq!(
+            (
+                attacker.power(Reader::Outside),
+                attacker.toughness(Reader::Outside)
+            ),
+            (Some(2 + x), Some(2 + x))
+        );
     }
 }
 

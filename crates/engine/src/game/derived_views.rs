@@ -57,7 +57,7 @@ use crate::types::ability::{
     keyed_target_pin_is_current, AbilityCost, AbilityDefinition, AbilityKind, AbilityProvenance,
     AbilityTag, ActivationRestriction, CharacteristicSetRef, ContinuousModification,
     CounterCostSelection, Duration, Effect, GameRestriction, KeywordAction, ProhibitedActivity,
-    RestrictionPlayerScope, TargetFilter, TargetRef,
+    RestrictionPlayerScope, ScopedMay, ScopedMayAnswer, TargetFilter, TargetRef,
 };
 use crate::types::actions::GameAction;
 use crate::types::attribution::EffectRef;
@@ -881,6 +881,9 @@ pub struct ChoicePresentation {
     pub later_steps: Vec<LaterStep>,
     pub outcomes: Vec<ChoiceOutcomeView>,
     pub default_answer: Option<AutoMayChoice>,
+    /// CR 101.4b: what the players asked before this one have announced ("each player may ...").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prior_answers: Vec<ScopedMayAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1459,6 +1462,7 @@ fn entry_payment_presentation(
         question,
         outcomes: outcomes.into(),
         default_answer,
+        prior_answers: vec![],
     })
 }
 
@@ -1782,6 +1786,7 @@ fn optional_cost_presentation(
         default_answer: choice_default(&question, &outcomes),
         question,
         outcomes: outcomes.into(),
+        prior_answers: vec![],
     })
 }
 
@@ -1948,6 +1953,12 @@ fn choice_presentation(
         later_steps,
         outcomes: outcomes.into(),
         default_answer,
+        prior_answers: frame
+            .and_then(|frame| match &frame.ability.context.scoped_may {
+                Some(ScopedMay::Asking(poll)) => Some(poll.answers.clone()),
+                Some(ScopedMay::Answered(_)) | None => None,
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -3074,6 +3085,10 @@ pub struct DerivedViews {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_library_pile: Option<PrivateLibraryPileDisplay>,
 
+    /// CR 700.3 + CR 608.2c: what the piles of the current prompt are and what happens to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pile_prompt: Option<PilePromptDisplay>,
+
     /// The staged arrangement prompt can order cards entering the graveyard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrangement_destination: Option<Zone>,
@@ -3430,6 +3445,136 @@ pub struct PrivateLibraryPileDisplay {
     pub faces: crate::types::ability::PileFaceAssignment,
     pub face_down_count: usize,
     pub face_up_names: Vec<String>,
+}
+
+/// CR 700.3 + CR 608.2c: what a pile prompt is about, for the words of its question. Whoever
+/// separates the piles or chooses one need not know the card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PilePromptDisplay {
+    pub objects: PiledObjects,
+    /// What happens to the pile that is chosen, and to the other one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<PileFate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<PileFate>,
+}
+
+/// CR 700.3: what lies in the piles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "player")]
+pub enum PiledObjects {
+    Cards,
+    /// Creatures that this player controls.
+    Creatures(PlayerId),
+    /// Permanents that this player controls.
+    Permanents(PlayerId),
+}
+
+/// CR 608.2c: what the instruction does with a whole pile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "player")]
+pub enum PileFate {
+    Sacrificed,
+    Destroyed,
+    /// Into this player's hand.
+    Hand(PlayerId),
+    /// Onto the battlefield under this player's control.
+    Battlefield(PlayerId),
+    Graveyard,
+    LibraryBottom,
+}
+
+impl PileFate {
+    /// `None` for an effect that the page has no words for.
+    fn of(effect: &AbilityDefinition, controller: PlayerId, owner: PlayerId) -> Option<Self> {
+        match &*effect.effect {
+            Effect::Sacrifice { .. } => Some(Self::Sacrificed),
+            Effect::Destroy { .. } => Some(Self::Destroyed),
+            Effect::ChangeZone {
+                destination,
+                enters_under,
+                ..
+            } => match destination {
+                Zone::Hand => Some(Self::Hand(owner)),
+                Zone::Battlefield => Some(Self::Battlefield(if enters_under.is_some() {
+                    controller
+                } else {
+                    owner
+                })),
+                Zone::Graveyard => Some(Self::Graveyard),
+                _ => None,
+            },
+            Effect::PutAtLibraryPosition {
+                position: crate::types::ability::LibraryPosition::Bottom,
+                ..
+            } => Some(Self::LibraryBottom),
+            _ => None,
+        }
+    }
+}
+
+fn pile_prompt_display(state: &GameState, waiting_for: &WaitingFor) -> Option<PilePromptDisplay> {
+    let (source_id, chosen, other, pile_source, piled) = match waiting_for {
+        WaitingFor::SeparatePilesPartition {
+            source_id,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            pile_source,
+            eligible,
+            ..
+        } => (
+            *source_id,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            pile_source,
+            eligible.iter().copied().collect::<Vec<_>>(),
+        ),
+        WaitingFor::SeparatePilesChoice {
+            source_id,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            pile_source,
+            current,
+            ..
+        } => (
+            *source_id,
+            chosen_pile_effect,
+            unchosen_pile_effect,
+            pile_source,
+            current
+                .pile_a
+                .iter()
+                .chain(&current.pile_b)
+                .copied()
+                .collect(),
+        ),
+        _ => return None,
+    };
+    let controller = super::effects::separate_piles::piles_controller(state, source_id)?;
+    let first = piled.iter().find_map(|id| state.objects.get(id));
+    let objects = match (pile_source, first) {
+        (crate::types::ability::PileSource::Battlefield, Some(first)) => {
+            let creatures = piled.iter().all(|id| {
+                state.objects.get(id).is_some_and(|object| {
+                    object.card_types.core_types.contains(&CoreType::Creature)
+                })
+            });
+            if creatures {
+                PiledObjects::Creatures(first.controller)
+            } else {
+                PiledObjects::Permanents(first.controller)
+            }
+        }
+        _ => PiledObjects::Cards,
+    };
+    let owner = first.map_or(controller, |object| object.owner);
+    Some(PilePromptDisplay {
+        objects,
+        chosen: PileFate::of(chosen, controller, owner),
+        other: other
+            .as_deref()
+            .and_then(|effect| PileFate::of(effect, controller, owner)),
+    })
 }
 
 fn private_library_pile_display(
@@ -5067,6 +5212,7 @@ fn derive_views_with_authority(
     views.public_pile_back_catalog_names =
         super::effects::separate_piles::private_library::public_pile_back_catalog_names(state);
     views.private_library_pile = private_library_pile_display(state, &state.waiting_for);
+    views.pile_prompt = pile_prompt_display(authority, &state.waiting_for);
     if let Some(arrangement) = super::zone_pipeline::offered_graveyard_arrangement(authority) {
         views.arrangement_destination = Some(Zone::Graveyard);
         if viewer.is_some_and(|viewer| {
@@ -5802,6 +5948,7 @@ pub fn derive_filtered_views(
         );
     views.private_library_pile =
         private_library_pile_display(authoritative_state, &filtered_state.waiting_for);
+    views.pile_prompt = pile_prompt_display(authoritative_state, &filtered_state.waiting_for);
     if !filtered_state.stack.is_empty() {
         views.stack_display_groups =
             stack_display_groups_revealing(filtered_state, &views.stack_revealed_cards);

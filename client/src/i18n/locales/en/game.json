@@ -3400,7 +3400,8 @@
   },
   "pileOpponent": {
     "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "subtitle": "Choose which opponent separates the cards into piles.",
+    "chooserSubtitle": "Choose which opponent chooses one of the piles."
   },
   "assist": {
     "choose": {
@@ -3842,7 +3843,8 @@
     "yes": "Yes",
     "no": "No",
     "dontAskAgain": "Don't ask again this game",
-    "dontAskAgainForSameCard": "Use this choice for every copy of this card this game"
+    "dontAskAgainForSameCard": "Use this choice for every copy of this card this game",
+    "answersSoFar": "Answers so far"
   },
   "keywordDetail": {
     "protectionOr": " or ",
@@ -3992,6 +3994,29 @@
     "partitionSubtitle": "Separate your creatures into two piles. {{chooser}} will choose one.",
     "partitionSubtitleRemaining_one": "Separate your creatures into two piles. {{chooser}} will choose one. ({{count}} more player after you)",
     "partitionSubtitleRemaining_other": "Separate your creatures into two piles. {{chooser}} will choose one. ({{count}} more players after you)",
+    "partitionCreaturesOf": "Separate {{owner}}'s creatures into two piles. {{chooser}} will choose one.",
+    "partitionPermanentsOf": "Separate {{owner}}'s permanents into two piles. {{chooser}} will choose one.",
+    "partitionYourPermanents": "Separate your permanents into two piles. {{chooser}} will choose one.",
+    "chosenPile": {
+      "Sacrificed": "The chosen pile is sacrificed.",
+      "Destroyed": "The chosen pile is destroyed.",
+      "Graveyard": "The chosen pile goes to the graveyard.",
+      "LibraryBottom": "The chosen pile goes to the bottom of the library.",
+      "Hand": "The chosen pile goes to {{player}}'s hand.",
+      "yourHand": "The chosen pile goes to your hand.",
+      "Battlefield": "The chosen pile goes onto the battlefield under {{player}}'s control.",
+      "yourBattlefield": "The chosen pile goes onto the battlefield under your control."
+    },
+    "otherPile": {
+      "Sacrificed": "The other pile is sacrificed.",
+      "Destroyed": "The other pile is destroyed.",
+      "Graveyard": "The other pile goes to the graveyard.",
+      "LibraryBottom": "The other pile goes to the bottom of the library.",
+      "Hand": "The other pile goes to {{player}}'s hand.",
+      "yourHand": "The other pile goes to your hand.",
+      "Battlefield": "The other pile goes onto the battlefield under {{player}}'s control.",
+      "yourBattlefield": "The other pile goes onto the battlefield under your control."
+    },
     "partitionInstruction": "{{chooser}} chooses one",
     "partitionInstructionRemaining_one": "{{chooser}} chooses one ({{count}} more player after you)",
     "partitionInstructionRemaining_other": "{{chooser}} chooses one ({{count}} more players after you)",

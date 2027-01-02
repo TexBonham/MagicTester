@@ -19,7 +19,8 @@ interface PileOpponentModalContentProps {
 
 /**
  * CR 700.3: When a spell or ability instructs "an opponent" to separate cards
- * into piles, the controller chooses which opponent performs the separation.
+ * into piles or to choose one of the piles, the controller chooses which
+ * opponent does it. The engine names the role in `purpose`.
  */
 export function PileOpponentModalContent({
   waitingFor,
@@ -34,11 +35,10 @@ export function PileOpponentModalContent({
   });
   return (
     <ChoiceModal
-      title={t("pileOpponent.title", "Choose Opponent")}
-      subtitle={t(
-        "pileOpponent.subtitle",
-        "Choose which opponent separates the cards into piles.",
-      )}
+      title={t("pileOpponent.title")}
+      subtitle={waitingFor.data.purpose === "Chooser"
+        ? t("pileOpponent.chooserSubtitle")
+        : t("pileOpponent.subtitle")}
       options={candidates.map((opponent) => ({
         id: String(opponent),
         label: getOpponentDisplayName(opponent),

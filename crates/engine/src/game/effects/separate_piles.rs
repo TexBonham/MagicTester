@@ -561,6 +561,23 @@ fn resolve_exiled_this_way(
     Ok(())
 }
 
+/// CR 608.2c + CR 110.2a: the controller of the spell or ability carries the piles' effects
+/// out, not a player who separated or chose. `ControllerRef::You` on an `enters_under` field
+/// resolves against it.
+pub(crate) fn piles_controller(state: &GameState, source_id: ObjectId) -> Option<PlayerId> {
+    state
+        .resolving_stack_entry
+        .as_ref()
+        .filter(|entry| entry.source_id == source_id)
+        .map(|entry| entry.controller)
+        .or_else(|| {
+            state
+                .objects
+                .get(&source_id)
+                .map(|object| object.controller)
+        })
+}
+
 /// CR 700.3 + CR 101.4 + CR 608.2c: every pile is chosen. The chosen-pile effect happens to
 /// the objects of all chosen piles together, then the unchosen-pile effect to the others.
 /// May leave a prompt of its own in `state.waiting_for`; what is still owed is parked then.
@@ -572,20 +589,7 @@ pub fn apply_decided_piles(
     decided: &crate::im::Vector<DecidedPile>,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    // CR 608.2c + CR 110.2a: the controller of the spell or ability carries the piles'
-    // effects out, not a player who separated or chose. `ControllerRef::You` on an
-    // `enters_under` field resolves against it.
-    let controller = state
-        .resolving_stack_entry
-        .as_ref()
-        .filter(|entry| entry.source_id == source_id)
-        .map(|entry| entry.controller)
-        .or_else(|| {
-            state
-                .objects
-                .get(&source_id)
-                .map(|object| object.controller)
-        })
+    let controller = piles_controller(state, source_id)
         .or_else(|| decided.front().map(|pile| pile.result.subject))
         .ok_or(EffectError::PlayerNotFound)?;
     let side_of = |chosen: bool| -> Vec<ObjectId> {
@@ -606,10 +610,6 @@ pub fn apply_decided_piles(
     let mut chain: Option<ResolvedAbility> = None;
     for (definition, objects) in steps.into_iter().flatten() {
         if objects.is_empty() {
-            continue;
-        }
-        if matches!(&*definition.effect, Effect::Sacrifice { .. }) {
-            sacrifice_piles(state, source_id, controller, objects, events)?;
             continue;
         }
         let mut step = sub_effect_as_resolved(definition, source_id, controller);
@@ -639,36 +639,6 @@ pub fn apply_decided_piles(
         subject: None,
     });
     Ok(())
-}
-
-/// CR 701.21a + CR 101.4: every player sacrifices their permanents of the chosen piles, all of
-/// them at the same time.
-fn sacrifice_piles(
-    state: &mut GameState,
-    source_id: ObjectId,
-    controller: PlayerId,
-    objects: Vec<ObjectId>,
-    events: &mut Vec<GameEvent>,
-) -> Result<(), EffectError> {
-    let mut selections: Vec<(PlayerId, Vec<ObjectId>)> = Vec::new();
-    for id in objects {
-        let Some(player) = state.objects.get(&id).map(|object| object.controller) else {
-            continue;
-        };
-        match selections.iter_mut().find(|(seat, _)| *seat == player) {
-            Some((_, permanents)) => permanents.push(id),
-            None => selections.push((player, vec![id])),
-        }
-    }
-    super::perform_collected_player_scope_sacrifices_with_completion(
-        state,
-        source_id,
-        controller,
-        selections,
-        Default::default(),
-        events,
-    )
-    .map(|_| ())
 }
 
 /// Convert a parsed `AbilityDefinition` into a `ResolvedAbility`.

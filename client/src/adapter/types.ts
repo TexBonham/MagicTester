@@ -2891,6 +2891,13 @@ export interface ChoicePresentation {
   later_steps?: LaterStep[];
   outcomes: ChoiceOutcomeView[];
   default_answer: AutoMayChoice | null;
+  /** CR 101.4b: what the players asked before this one have announced ("each player may ..."). */
+  prior_answers?: PriorMayAnswer[];
+}
+
+export interface PriorMayAnswer {
+  player: PlayerId;
+  choice: AutoMayChoice;
 }
 
 export type DamageKind = "Combat" | "Noncombat";
@@ -3933,6 +3940,7 @@ export type WaitingFor =
   // CR 608.2d + CR 700.3: Controller chooses which opponent separates piles (multiplayer).
   | { type: "SeparatePilesChooseOpponent"; data: {
       player: PlayerId;
+      purpose?: "Separator" | "Chooser";
       candidates: PlayerId[];
       source_id: ObjectId;
     } }
@@ -3954,6 +3962,17 @@ export type WaitingFor =
       current: PileResult;
       source_id: ObjectId;
     } };
+
+// CR 700.3 + CR 608.2c: what a pile prompt is about. `null` or absent: the page has no words for it.
+export interface PilePromptDisplay {
+  objects: { type: "Cards" } | { type: "Creatures" | "Permanents"; player: PlayerId };
+  chosen?: PileFate;
+  other?: PileFate;
+}
+
+export type PileFate =
+  | { type: "Sacrificed" | "Destroyed" | "Graveyard" | "LibraryBottom" }
+  | { type: "Hand" | "Battlefield"; player: PlayerId };
 
 // CR 700.3 + CR 700.3a + CR 700.3d: One subject's completed pile partition.
 export interface PileResult {
@@ -5655,6 +5674,8 @@ export interface DerivedViews {
     face_down_count: number;
     face_up_names: string[];
   };
+  /** CR 700.3 + CR 608.2c: what the piles of the current prompt are and what happens to them. */
+  pile_prompt?: PilePromptDisplay;
   /**
    * CR 702.40a: public, table-wide number of copies the current Storm trigger
    * will create, or a newly cast Storm spell would create. Engine-authored;

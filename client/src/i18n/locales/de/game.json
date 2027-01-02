@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Wähle, wer diese Wahl trifft."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Gegner wählen",
+    "subtitle": "Wähle, welcher Gegner die Karten in Stapel aufteilt.",
+    "chooserSubtitle": "Wähle, welcher Gegner einen der Stapel wählt."
   },
   "assist": {
     "choose": {
@@ -3796,7 +3797,8 @@
     "yes": "Ja",
     "no": "Nein",
     "dontAskAgain": "Dieses Spiel nicht mehr fragen",
-    "dontAskAgainForSameCard": "Diese Entscheidung für jede Kopie dieser Karte in diesem Spiel verwenden"
+    "dontAskAgainForSameCard": "Diese Entscheidung für jede Kopie dieser Karte in diesem Spiel verwenden",
+    "answersSoFar": "Bisherige Antworten"
   },
   "keywordDetail": {
     "protectionOr": " oder ",
@@ -3946,6 +3948,29 @@
     "partitionSubtitle": "Teile deine Kreaturen in zwei Stapel auf. {{chooser}} wird einen wählen.",
     "partitionSubtitleRemaining_one": "Teile deine Kreaturen in zwei Stapel auf. {{chooser}} wird einen wählen. ({{count}} weiterer Spieler nach dir)",
     "partitionSubtitleRemaining_other": "Teile deine Kreaturen in zwei Stapel auf. {{chooser}} wird einen wählen. ({{count}} weitere Spieler nach dir)",
+    "partitionCreaturesOf": "Teile die Kreaturen von {{owner}} in zwei Stapel auf. {{chooser}} wird einen wählen.",
+    "partitionPermanentsOf": "Teile die bleibenden Karten von {{owner}} in zwei Stapel auf. {{chooser}} wird einen wählen.",
+    "partitionYourPermanents": "Teile deine bleibenden Karten in zwei Stapel auf. {{chooser}} wird einen wählen.",
+    "chosenPile": {
+      "Sacrificed": "Der gewählte Stapel wird geopfert.",
+      "Destroyed": "Der gewählte Stapel wird zerstört.",
+      "Graveyard": "Der gewählte Stapel kommt auf den Friedhof.",
+      "LibraryBottom": "Der gewählte Stapel kommt unter die Bibliothek.",
+      "Hand": "Der gewählte Stapel kommt auf die Hand von {{player}}.",
+      "yourHand": "Der gewählte Stapel kommt auf deine Hand.",
+      "Battlefield": "Der gewählte Stapel kommt unter der Kontrolle von {{player}} ins Spiel.",
+      "yourBattlefield": "Der gewählte Stapel kommt unter deiner Kontrolle ins Spiel."
+    },
+    "otherPile": {
+      "Sacrificed": "Der andere Stapel wird geopfert.",
+      "Destroyed": "Der andere Stapel wird zerstört.",
+      "Graveyard": "Der andere Stapel kommt auf den Friedhof.",
+      "LibraryBottom": "Der andere Stapel kommt unter die Bibliothek.",
+      "Hand": "Der andere Stapel kommt auf die Hand von {{player}}.",
+      "yourHand": "Der andere Stapel kommt auf deine Hand.",
+      "Battlefield": "Der andere Stapel kommt unter der Kontrolle von {{player}} ins Spiel.",
+      "yourBattlefield": "Der andere Stapel kommt unter deiner Kontrolle ins Spiel."
+    },
     "partitionInstruction": "{{chooser}} wählt einen",
     "partitionInstructionRemaining_one": "{{chooser}} wählt einen ({{count}} weiterer Spieler nach dir)",
     "partitionInstructionRemaining_other": "{{chooser}} wählt einen ({{count}} weitere Spieler nach dir)",
