@@ -96,8 +96,9 @@ use super::{
     attach_repeat_process_keywords, attach_same_is_true_keywords,
     bind_anaphoric_damage_subject_keep_recipient, collapse_ephemeral_color_choice_mana,
     contains_explicit_tracked_set_pronoun, contains_implicit_tracked_set_pronoun,
-    def_is_bare_private_peek, def_is_damage_dealer, def_is_dig_look, def_is_dig_or_mill,
-    def_is_generic_effect_head, def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
+    copies_the_member_it_is_repeated_for, def_is_bare_private_peek, def_is_damage_dealer,
+    def_is_dig_look, def_is_dig_or_mill, def_is_generic_effect_head,
+    def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
     demote_unbindable_batch_aggregate, draw_object_count_filter, fold_cast_copy_of_card_defs,
     has_explicit_player_target, inject_chosen_color_choice_grant,
     inject_printed_color_choice_filter, instead_override_body_mut, intrinsic_continuation_effect,
@@ -5410,6 +5411,12 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                                 }
                             )
                         {
+                            continue;
+                        }
+                        // CR 608.2c: the copy in "For each creature card exiled this
+                        // way, create a token that's a copy of it" is of the card that
+                        // the repetition is for, which the repetition itself binds.
+                        if copies_the_member_it_is_repeated_for(current) {
                             continue;
                         }
                         // Per-def branch: only a battlefield-recall-shaped leg

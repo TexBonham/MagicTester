@@ -50770,6 +50770,24 @@ fn rewrite_filter_parent_to_exiled_tracked_set(filter: &mut TargetFilter) {
     }
 }
 
+/// CR 608.2c: "For each card exiled this way, create a token that's a copy of that card": a copy
+/// made once for each object that an earlier instruction affected, whose "it" / "that card" is the
+/// one object of the repetition and not all of them.
+fn copies_the_member_it_is_repeated_for(def: &AbilityDefinition) -> bool {
+    matches!(
+        def.repeat_for,
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::TrackedSetSize | QuantityRef::FilteredTrackedSetSize { .. },
+        })
+    ) && matches!(
+        &*def.effect,
+        Effect::CopyTokenOf {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    )
+}
+
 /// `cast_anaphor_is_exiled` says whether the prior clauses of this chain
 /// publish `ThisWayCause::Exiled` members (see
 /// [`publishes_exiled_cause_at_resolution`]). It is consulted by exactly one
