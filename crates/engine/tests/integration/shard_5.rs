@@ -437,6 +437,7 @@ mod the_immortal_sun;
 mod the_kingpin_of_crime_combat_damage;
 mod the_lent_creature_is_goaded;
 mod the_mind_stone_harness_infinity;
+mod the_modes_of_a_trigger_know_that_creature;
 mod the_notary_hobbits;
 mod the_replacing_amount_is_divided;
 mod the_sentry_golden_guardian;

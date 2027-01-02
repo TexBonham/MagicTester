@@ -826,6 +826,13 @@ fn handle_triggered_mode_choice(
     // CR 603.3c + CR 603.3d: the chosen modes declare only the targets chosen
     // for them.
     resolved.start_target_record_recursive();
+    if target_slots.is_empty() {
+        triggers::seed_chosen_modes_parent_targets(
+            state,
+            &mut resolved,
+            trigger.trigger_event.as_ref(),
+        );
+    }
     trigger.ability = Box::new(resolved);
     trigger.target_constraints = target_constraints.clone();
     trigger.modal = None;

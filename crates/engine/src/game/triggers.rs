@@ -16851,6 +16851,26 @@ pub(crate) enum EventContextSeedTiming {
     ResolutionFallback,
 }
 
+/// CR 603.3c + CR 608.2c: a modal trigger goes on the stack before its modes are chosen, so the
+/// permanent that a mode calls "that creature" is bound here, when `ability` holds the chosen modes
+/// and none of them has a target of its own ("Whenever a creature you control enters, choose one —
+/// Untap that creature"). Each mode is an instruction of its own and reads the event for itself.
+pub(crate) fn seed_chosen_modes_parent_targets(
+    state: &GameState,
+    ability: &mut ResolvedAbility,
+    trigger_event: Option<&GameEvent>,
+) {
+    let timing = EventContextSeedTiming::StackPush;
+    seed_event_context_parent_targets(state, ability, trigger_event, timing);
+    let mut next = ability.sub_ability.as_deref_mut();
+    while let Some(node) = next {
+        if super::effects::crosses_modal_boundary(node) {
+            seed_event_context_parent_targets(state, node, trigger_event, timing);
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
 pub(crate) fn seed_event_context_parent_targets(
     state: &GameState,
     ability: &mut ResolvedAbility,
