@@ -889,17 +889,17 @@ fn niv_repetition_slice_reapplies_to_its_end_state() {
         .into_iter()
         .find_map(|command| match command {
             ResolvedRulesCommand::LedgerEdit(edit)
-                if matches!(edit.edit, ResolvedLedgerEdit::TurnTally { .. }) =>
+                if matches!(edit.edit, ResolvedLedgerEdit::DamageDealt { .. }) =>
             {
                 Some(edit)
             }
             _ => None,
         })
-        .expect("the second repetition records a turn tally");
+        .expect("the second repetition records its damage");
     let mut first_start = captures[0].start.clone();
     assert!(matches!(
         engine::game::ledger::apply_resolved_ledger_edit(&mut first_start, &stale),
-        Err(engine::types::resolved_commands::ResolvedLedgerEditReplayInvariantError::TurnTallyMismatch { .. })
+        Err(engine::types::resolved_commands::ResolvedLedgerEditReplayInvariantError::AppendLengthMismatch { .. })
     ));
 }
 

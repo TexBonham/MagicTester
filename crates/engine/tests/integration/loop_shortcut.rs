@@ -7456,7 +7456,7 @@ fn sprout_take_history_work_is_flat_per_cycle() {
             TakeHistoryVector::SpentMana,
             TakeHistoryVector::BattlefieldEntries,
         ],
-        &[TakeHistoryMap::AbilityResolutions],
+        &[],
         |n| {
             let mut state = r6a_offer_state();
             engine::game::perf_counters::reset();

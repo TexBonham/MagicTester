@@ -34209,7 +34209,7 @@ fn reset_top_level_resolution_state(state: &mut GameState) {
 /// The per-resolution counters `resolve_ability_chain` keeps for a top-level
 /// chain before its first instruction.
 pub(crate) fn count_top_level_resolution(state: &mut GameState, ability: &ResolvedAbility) {
-    if let Some(key) = crate::game::restrictions::ability_resolution_key(ability) {
+    if let Some(key) = crate::game::restrictions::recorded_resolution_key(ability) {
         crate::game::ledger::record_turn_tally(
             state,
             crate::types::resolved_commands::ResolvedTurnTally::AbilityResolved { key },

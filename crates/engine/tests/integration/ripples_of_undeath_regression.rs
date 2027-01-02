@@ -543,9 +543,13 @@ fn ripples_of_undeath_paid_cost_puts_a_milled_card_into_hand() {
         WaitingFor::Priority { .. }
     ));
     assert_eq!(
-        crate::support::triggered_resolutions(runner.state(), ripples),
-        vec![1],
-        "the staged payment continues the resolution instead of counting a second one"
+        runner.life(P0),
+        17,
+        "the staged payment continues the resolution and isn't taken again"
+    );
+    assert!(
+        crate::support::triggered_resolutions(runner.state(), ripples).is_empty(),
+        "an ability that never asks how often it has resolved leaves no count"
     );
 }
 

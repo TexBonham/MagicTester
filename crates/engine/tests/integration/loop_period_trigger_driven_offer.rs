@@ -754,7 +754,6 @@ fn trigger_driven_take_history_work_is_flat_per_cycle_a() {
             TakeHistoryVector::BattlefieldEntries,
         ],
         &[
-            TakeHistoryMap::AbilityResolutions,
             TakeHistoryMap::TrackedObjectSets,
             TakeHistoryMap::TrackedSetMemberCauses,
         ],
@@ -765,9 +764,7 @@ fn trigger_driven_take_history_work_is_flat_per_cycle_a() {
 /// Board B's take: its per-cycle history work does not grow with its count.
 #[test]
 fn trigger_driven_take_history_work_is_flat_per_cycle_b() {
-    use crate::loop_shortcut::{
-        assert_take_history_work_is_flat, TakeHistoryMap, TakeHistoryVector,
-    };
+    use crate::loop_shortcut::{assert_take_history_work_is_flat, TakeHistoryVector};
 
     assert_take_history_work_is_flat(
         32,
@@ -775,7 +772,7 @@ fn trigger_driven_take_history_work_is_flat_per_cycle_b() {
             TakeHistoryVector::JournalEntries,
             TakeHistoryVector::BattlefieldEntries,
         ],
-        &[TakeHistoryMap::AbilityResolutions],
+        &[],
         |n| metered_take(Board::B, n),
     );
 }
