@@ -2,7 +2,11 @@
 //! sacrifices all permanents in the pile of their choice." You separate, somebody else chooses,
 //! and what the card says happens to the whole pile at once.
 
+use engine::game::derived_views::{
+    derive_filtered_views, PileFate, PilePromptDisplay, PiledObjects,
+};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
@@ -69,6 +73,16 @@ fn choose_pile(runner: &mut GameRunner, chooser: PlayerId, pile: PileSide) {
     runner.act(GameAction::ChoosePile { pile }).unwrap();
 }
 
+/// What the page is told about the piles when `player` is asked.
+fn asked_about(runner: &mut GameRunner, player: PlayerId) -> PilePromptDisplay {
+    assert!(next_question(runner).is_some());
+    let state = runner.state();
+    let filtered = filter_state_for_viewer(state, player);
+    derive_filtered_views(state, &filtered, Some(player))
+        .pile_prompt
+        .expect("a question about piles")
+}
+
 fn zones<const N: usize>(runner: &GameRunner, ids: [ObjectId; N]) -> [Zone; N] {
     ids.map(|id| runner.state().objects[&id].zone)
 }
@@ -113,6 +127,14 @@ fn liliana_s_target_sacrifices_the_pile_of_their_choice() {
             P0,
             &[artist, bear, land, relic],
             &[artist, bear, land],
+        );
+        assert_eq!(
+            asked_about(&mut runner, P1),
+            PilePromptDisplay {
+                objects: PiledObjects::Permanents(P1),
+                chosen: Some(PileFate::Sacrificed),
+                other: None,
+            }
         );
         choose_pile(&mut runner, P1, pile);
 
@@ -170,7 +192,14 @@ fn do_or_die_destroys_the_chosen_pile() {
         .id();
     let mut runner = scenario.build();
     runner.cast(spell).target_player(P1).commit();
+    let piles = PilePromptDisplay {
+        objects: PiledObjects::Creatures(P1),
+        chosen: Some(PileFate::Destroyed),
+        other: None,
+    };
+    assert_eq!(asked_about(&mut runner, P0), piles);
     separate(&mut runner, P0, &[bear, ox, wall], &[ox]);
+    assert_eq!(asked_about(&mut runner, P1), piles);
     choose_pile(&mut runner, P1, PileSide::B);
     assert!(next_question(&mut runner).is_none());
     assert_eq!(
@@ -219,6 +248,14 @@ fn an_opponent_chooses_the_pile_that_goes_to_the_hand() {
             P1
         };
         separate(&mut runner, P0, &top[..5], &top[..2]);
+        assert_eq!(
+            asked_about(&mut runner, chooser),
+            PilePromptDisplay {
+                objects: PiledObjects::Cards,
+                chosen: Some(PileFate::Hand(P0)),
+                other: Some(PileFate::Graveyard),
+            }
+        );
         choose_pile(&mut runner, chooser, PileSide::A);
         assert!(next_question(&mut runner).is_none());
         assert_eq!(zones(&runner, [top[0], top[1]]), [Zone::Hand; 2]);

@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Wybierz, kto dokona tego wyboru."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Wybierz przeciwnika",
+    "subtitle": "Wybierz, który przeciwnik rozdziela karty na stosy.",
+    "chooserSubtitle": "Wybierz, który przeciwnik wybiera jeden ze stosów."
   },
   "assist": {
     "choose": {
@@ -3946,6 +3947,29 @@
     "partitionSubtitle": "Rozdziel swoje stwory na dwa stosy. {{chooser}} wybierze jeden.",
     "partitionSubtitleRemaining_one": "Rozdziel swoje stwory na dwa stosy. {{chooser}} wybierze jeden. ({{count}} gracz więcej po tobie)",
     "partitionSubtitleRemaining_other": "Rozdziel swoje stwory na dwa stosy. {{chooser}} wybierze jeden. ({{count}} graczy więcej po tobie)",
+    "partitionCreaturesOf": "Rozdziel stwory gracza {{owner}} na dwa stosy. {{chooser}} wybierze jeden.",
+    "partitionPermanentsOf": "Rozdziel permanenty gracza {{owner}} na dwa stosy. {{chooser}} wybierze jeden.",
+    "partitionYourPermanents": "Rozdziel swoje permanenty na dwa stosy. {{chooser}} wybierze jeden.",
+    "chosenPile": {
+      "Sacrificed": "Wybrany stos zostaje poświęcony.",
+      "Destroyed": "Wybrany stos zostaje zniszczony.",
+      "Graveyard": "Wybrany stos trafia na cmentarz.",
+      "LibraryBottom": "Wybrany stos trafia na spód biblioteki.",
+      "Hand": "Wybrany stos trafia do ręki gracza {{player}}.",
+      "yourHand": "Wybrany stos trafia do twojej ręki.",
+      "Battlefield": "Wybrany stos trafia na pole bitwy pod kontrolą gracza {{player}}.",
+      "yourBattlefield": "Wybrany stos trafia na pole bitwy pod twoją kontrolą."
+    },
+    "otherPile": {
+      "Sacrificed": "Drugi stos zostaje poświęcony.",
+      "Destroyed": "Drugi stos zostaje zniszczony.",
+      "Graveyard": "Drugi stos trafia na cmentarz.",
+      "LibraryBottom": "Drugi stos trafia na spód biblioteki.",
+      "Hand": "Drugi stos trafia do ręki gracza {{player}}.",
+      "yourHand": "Drugi stos trafia do twojej ręki.",
+      "Battlefield": "Drugi stos trafia na pole bitwy pod kontrolą gracza {{player}}.",
+      "yourBattlefield": "Drugi stos trafia na pole bitwy pod twoją kontrolą."
+    },
     "partitionInstruction": "{{chooser}} wybiera jeden",
     "partitionInstructionRemaining_one": "{{chooser}} wybiera jeden ({{count}} gracz więcej po tobie)",
     "partitionInstructionRemaining_other": "{{chooser}} wybiera jeden ({{count}} graczy więcej po tobie)",

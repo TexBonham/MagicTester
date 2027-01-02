@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Scegli chi effettua questa scelta."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Scegli un avversario",
+    "subtitle": "Scegli quale avversario separa le carte in pile.",
+    "chooserSubtitle": "Scegli quale avversario sceglie una delle pile."
   },
   "assist": {
     "choose": {
@@ -3946,6 +3947,29 @@
     "partitionSubtitle": "Separa le tue creature in due pile. {{chooser}} ne sceglierà una.",
     "partitionSubtitleRemaining_one": "Separa le tue creature in due pile. {{chooser}} ne sceglierà una. ({{count}} altro giocatore dopo di te)",
     "partitionSubtitleRemaining_other": "Separa le tue creature in due pile. {{chooser}} ne sceglierà una. ({{count}} altri giocatori dopo di te)",
+    "partitionCreaturesOf": "Separa le creature di {{owner}} in due pile. {{chooser}} ne sceglierà una.",
+    "partitionPermanentsOf": "Separa i permanenti di {{owner}} in due pile. {{chooser}} ne sceglierà una.",
+    "partitionYourPermanents": "Separa i tuoi permanenti in due pile. {{chooser}} ne sceglierà una.",
+    "chosenPile": {
+      "Sacrificed": "La pila scelta viene sacrificata.",
+      "Destroyed": "La pila scelta viene distrutta.",
+      "Graveyard": "La pila scelta va nel cimitero.",
+      "LibraryBottom": "La pila scelta va in fondo al grimorio.",
+      "Hand": "La pila scelta va in mano a {{player}}.",
+      "yourHand": "La pila scelta va nella tua mano.",
+      "Battlefield": "La pila scelta entra nel campo di battaglia sotto il controllo di {{player}}.",
+      "yourBattlefield": "La pila scelta entra nel campo di battaglia sotto il tuo controllo."
+    },
+    "otherPile": {
+      "Sacrificed": "L'altra pila viene sacrificata.",
+      "Destroyed": "L'altra pila viene distrutta.",
+      "Graveyard": "L'altra pila va nel cimitero.",
+      "LibraryBottom": "L'altra pila va in fondo al grimorio.",
+      "Hand": "L'altra pila va in mano a {{player}}.",
+      "yourHand": "L'altra pila va nella tua mano.",
+      "Battlefield": "L'altra pila entra nel campo di battaglia sotto il controllo di {{player}}.",
+      "yourBattlefield": "L'altra pila entra nel campo di battaglia sotto il tuo controllo."
+    },
     "partitionInstruction": "{{chooser}} ne sceglie una",
     "partitionInstructionRemaining_one": "{{chooser}} ne sceglie una ({{count}} altro giocatore dopo di te)",
     "partitionInstructionRemaining_other": "{{chooser}} ne sceglie una ({{count}} altri giocatori dopo di te)",

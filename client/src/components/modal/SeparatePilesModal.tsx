@@ -18,7 +18,8 @@ import {
   ConfirmButton,
   type ChoiceCardEntry,
 } from "./ChoiceOverlay.tsx";
-import type { GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
+import type { GameObject, ObjectId, PileFate, PlayerId, WaitingFor } from "../../adapter/types.ts";
 
 type SeparatePilesPartition = Extract<WaitingFor, { type: "SeparatePilesPartition" }>;
 type SeparatePilesChoice = Extract<WaitingFor, { type: "SeparatePilesChoice" }>;
@@ -34,6 +35,29 @@ const PILE_TONE_CLASSES = {
 } as const satisfies Record<string, { ring: string; background: string; header: string }>;
 
 type PileTone = keyof typeof PILE_TONE_CLASSES;
+
+/** What the engine says happens to the chosen pile and to the other one, in words. */
+function usePileFates(): string {
+  const { t } = useTranslation("game");
+  const viewer = usePlayerId();
+  const prompt = useGameStore((s) => s.gameState?.derived?.pile_prompt);
+  const seatName = (player: PlayerId) =>
+    getViewName(player) ?? t("separatePiles.chooserName", { number: player + 1 });
+  const sentence = (fate: PileFate | undefined, pile: "chosen" | "other") => {
+    if (!fate) return undefined;
+    switch (fate.type) {
+      case "Hand":
+      case "Battlefield":
+        return fate.player === viewer
+          ? t(`separatePiles.${pile}Pile.your${fate.type}`)
+          : t(`separatePiles.${pile}Pile.${fate.type}`, { player: seatName(fate.player) });
+      default: return t(`separatePiles.${pile}Pile.${fate.type}`);
+    }
+  };
+  return [sentence(prompt?.chosen, "chosen"), sentence(prompt?.other, "other")]
+    .filter((text) => text !== undefined)
+    .join(" ");
+}
 
 function objectImageProps(obj: GameObject) {
   const { name, faceIndex, oracleId, faceName, ownerPrinting } = cardImageLookup(obj);
@@ -69,6 +93,9 @@ export function SeparatePilesPartitionModal({
   const dispatch = useGameDispatch();
   const objects = useGameStore((s) => s.gameState?.objects);
   const pileDisplay = useGameStore((s) => s.gameState?.derived?.private_library_pile);
+  const pilePrompt = useGameStore((s) => s.gameState?.derived?.pile_prompt);
+  const viewer = usePlayerId();
+  const fates = usePileFates();
   const hoverProps = useInspectHoverProps();
   const isCompactHeight = useIsCompactHeight();
   const { isBelowLg, hasSwitched } = useChoiceCardLayout();
@@ -103,11 +130,23 @@ export function SeparatePilesPartitionModal({
   const faceDownFirst = pileDisplay?.faces === "FaceDownFirst";
   const faceDownLabel = t("separatePiles.faceDown");
   const faceUpLabel = t("separatePiles.faceUp");
-  const subtitle = faceDownFirst
-    ? t("separatePiles.partitionLibrarySubtitle", { chooser: chooserName })
-    : remaining > 0
-    ? t("separatePiles.partitionSubtitleRemaining", { chooser: chooserName, count: remaining })
-    : t("separatePiles.partitionSubtitle", { chooser: chooserName });
+  const separated = (() => {
+    const objects = pilePrompt?.objects;
+    if (faceDownFirst || objects?.type === "Cards") {
+      return t("separatePiles.partitionLibrarySubtitle", { chooser: chooserName });
+    }
+    if (objects && objects.player !== viewer) {
+      const owner = getViewName(objects.player) ?? t("separatePiles.chooserName", { number: objects.player + 1 });
+      return t(`separatePiles.partition${objects.type}Of`, { chooser: chooserName, owner });
+    }
+    if (objects?.type === "Permanents") {
+      return t("separatePiles.partitionYourPermanents", { chooser: chooserName });
+    }
+    return remaining > 0
+      ? t("separatePiles.partitionSubtitleRemaining", { chooser: chooserName, count: remaining })
+      : t("separatePiles.partitionSubtitle", { chooser: chooserName });
+  })();
+  const subtitle = [separated, fates].filter(Boolean).join(" ");
 
   if (!objects) return null;
 
@@ -187,9 +226,10 @@ export function SeparatePilesPartitionModal({
   // other card choices do there. The title stays: it names the action, which
   // the chooser half of the line does not.
   if (isCompactHeight) {
-    const instruction = remaining > 0
+    const chooses = remaining > 0
       ? t("separatePiles.partitionInstructionRemaining", { chooser: chooserName, count: remaining })
       : t("separatePiles.partitionInstruction", { chooser: chooserName });
+    const instruction = [chooses, fates].filter(Boolean).join(" · ");
     return (
       <ChoiceOverlay
         title={t("choiceOverlay.titleWithInstruction", {
@@ -250,9 +290,11 @@ export function SeparatePilesChoiceModal({
 
   const subjectName = getViewName(data.current.subject) ?? t("separatePiles.chooserName", { number: data.current.subject + 1 });
   const pendingCount = data.pending.length;
-  const subtitle = pendingCount > 0
+  const question = pendingCount > 0
     ? t("separatePiles.chooseSubtitleRemaining", { subject: subjectName, count: pendingCount })
     : t("separatePiles.chooseSubtitle", { subject: subjectName });
+  const fates = usePileFates();
+  const subtitle = [question, fates].filter(Boolean).join(" ");
 
   // One card of a pile, for both layouts: the desktop pile and the phone's grid.
   const renderPileCard = useCallback(

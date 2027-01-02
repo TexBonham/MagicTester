@@ -3353,8 +3353,9 @@
     "substituteSubtitle": "Elige quién hace esta elección."
   },
   "pileOpponent": {
-    "title": "Choose Opponent",
-    "subtitle": "Choose which opponent separates the cards into piles."
+    "title": "Elegir oponente",
+    "subtitle": "Elige qué oponente separa las cartas en montones.",
+    "chooserSubtitle": "Elige qué oponente elige uno de los montones."
   },
   "assist": {
     "choose": {
@@ -3946,6 +3947,29 @@
     "partitionSubtitle": "Separa tus criaturas en dos montones. {{chooser}} elegirá uno.",
     "partitionSubtitleRemaining_one": "Separa tus criaturas en dos montones. {{chooser}} elegirá uno. ({{count}} jugador más después de ti)",
     "partitionSubtitleRemaining_other": "Separa tus criaturas en dos montones. {{chooser}} elegirá uno. ({{count}} jugadores más después de ti)",
+    "partitionCreaturesOf": "Separa las criaturas de {{owner}} en dos montones. {{chooser}} elegirá uno.",
+    "partitionPermanentsOf": "Separa los permanentes de {{owner}} en dos montones. {{chooser}} elegirá uno.",
+    "partitionYourPermanents": "Separa tus permanentes en dos montones. {{chooser}} elegirá uno.",
+    "chosenPile": {
+      "Sacrificed": "El montón elegido se sacrifica.",
+      "Destroyed": "El montón elegido se destruye.",
+      "Graveyard": "El montón elegido va al cementerio.",
+      "LibraryBottom": "El montón elegido va al fondo de la biblioteca.",
+      "Hand": "El montón elegido va a la mano de {{player}}.",
+      "yourHand": "El montón elegido va a tu mano.",
+      "Battlefield": "El montón elegido entra al campo de batalla bajo el control de {{player}}.",
+      "yourBattlefield": "El montón elegido entra al campo de batalla bajo tu control."
+    },
+    "otherPile": {
+      "Sacrificed": "El otro montón se sacrifica.",
+      "Destroyed": "El otro montón se destruye.",
+      "Graveyard": "El otro montón va al cementerio.",
+      "LibraryBottom": "El otro montón va al fondo de la biblioteca.",
+      "Hand": "El otro montón va a la mano de {{player}}.",
+      "yourHand": "El otro montón va a tu mano.",
+      "Battlefield": "El otro montón entra al campo de batalla bajo el control de {{player}}.",
+      "yourBattlefield": "El otro montón entra al campo de batalla bajo tu control."
+    },
     "partitionInstruction": "{{chooser}} elige uno",
     "partitionInstructionRemaining_one": "{{chooser}} elige uno ({{count}} jugador más después de ti)",
     "partitionInstructionRemaining_other": "{{chooser}} elige uno ({{count}} jugadores más después de ti)",
