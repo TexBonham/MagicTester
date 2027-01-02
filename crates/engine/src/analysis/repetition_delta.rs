@@ -10746,6 +10746,7 @@ impl Template {
             measured,
             [predecessor, live],
             [s0, mover.destination.start],
+            mover.renamed,
         )
         .ok()?;
         for (step, (_, named)) in plan.iter_mut().zip(&side.slots) {
@@ -13757,6 +13758,7 @@ fn rebase(
         [&template.predecessor, &template.footprint],
         [live_predecessor, live_footprint],
         [&template.start, live],
+        None,
     )?;
     advance_values(&mut slice, &ids, &plan, 0)?;
     restore_producer_order(&mut slice);
@@ -13795,6 +13797,8 @@ fn named_slots(slice: &RepetitionSlice, ids: &[ObjectId]) -> Vec<(Slot, Named)> 
 /// cards in `side` and the copy's in `advanced_ids`.
 /// An amount a pushed triggered ability's quantity links moves by that quantity's difference
 /// between the starts; any other amount stays, fixed by the repetition's draws or content.
+/// `renamed` is the member the template is and the one the copy becomes, whose bound values are
+/// written over the copy only later.
 fn subject_plan(
     side: &TemplateSide,
     slices: [&RepetitionSlice; 2],
@@ -13802,6 +13806,7 @@ fn subject_plan(
     measured: [&Footprint; 2],
     live: [&Footprint; 2],
     starts: [&GameState; 2],
+    renamed: Option<(&MemberBinding, &MemberBinding)>,
 ) -> Result<Vec<Planned>, BatchRefusal> {
     const REFUSED: BatchRefusal = BatchRefusal::Unrepresentable;
     let advanced = named_slots(slices[1], advanced_ids);
@@ -13841,6 +13846,11 @@ fn subject_plan(
             .objects
             .get(&id)
             .map(|obj| i128::from(obj.incarnation))
+    };
+    // CR 400.7: the live object's incarnation for `held`, the template object's.
+    let incarnation_moved = |[a, b]: [ObjectId; 2], held: u64| {
+        let moved = i128::from(held) + differ(incarnation(from, a), incarnation(to, b))?;
+        u64::try_from(moved).map_err(|_| REFUSED)
     };
     let mut registers = Vec::new();
     let plan = side
@@ -13885,9 +13895,7 @@ fn subject_plan(
                             // CR 400.7: the live read names the live object's incarnation.
                             let live_held = match (balance, live_balance, *live_held) {
                                 (Balance::Counters(a, _), Balance::Counters(b, _), Some(held)) => {
-                                    let moved = i128::from(held)
-                                        + differ(incarnation(from, *a), incarnation(to, *b))?;
-                                    Some(u64::try_from(moved).map_err(|_| REFUSED)?)
+                                    Some(incarnation_moved([*a, *b], held)?)
                                 }
                                 (_, _, held) => held,
                             };
@@ -13904,14 +13912,22 @@ fn subject_plan(
                                 (
                                     Count::AttackDeclarations(a, held),
                                     Count::AttackDeclarations(b, _),
-                                ) => {
-                                    let moved = i128::from(*held)
-                                        + differ(incarnation(from, *a), incarnation(to, *b))?;
-                                    Count::AttackDeclarations(
-                                        *b,
-                                        u64::try_from(moved).map_err(|_| REFUSED)?,
-                                    )
-                                }
+                                ) => Count::AttackDeclarations(
+                                    *b,
+                                    incarnation_moved([*a, *b], *held)?,
+                                ),
+                                (
+                                    Count::TurnTally(ResolvedTurnTally::AbilityResolved {
+                                        key: AbilityResolutionKey::Triggered(a),
+                                    }),
+                                    Count::TurnTally(ResolvedTurnTally::AbilityResolved {
+                                        key: AbilityResolutionKey::Triggered(b),
+                                    }),
+                                ) => Count::TurnTally(ResolvedTurnTally::AbilityResolved {
+                                    key: AbilityResolutionKey::Triggered(Box::new(
+                                        live_definition([&**a, &**b], renamed, incarnation_moved)?,
+                                    )),
+                                }),
                                 _ => live_count.clone(),
                             };
                             differ(count.read(from), live_count.read(to))?
@@ -13947,6 +13963,40 @@ fn subject_plan(
         return Err(REFUSED);
     }
     Ok(plan)
+}
+
+/// The definition the live frame holds for `references[0]`, the template's: the one `renamed`'s
+/// member binds when the template's member binds it, else `references[1]`, the same reference with
+/// its objects renamed, at the incarnations `moved` gives for each pair of objects (CR 400.7).
+fn live_definition(
+    references: [&TriggerDefinitionRef; 2],
+    renamed: Option<(&MemberBinding, &MemberBinding)>,
+    moved: impl Fn([ObjectId; 2], u64) -> Result<u64, BatchRefusal>,
+) -> Result<TriggerDefinitionRef, BatchRefusal> {
+    let [template, advanced] = references;
+    if let Some((from, to)) = renamed {
+        if let (Some(bound), Some(definition)) = (&from.definition, &to.definition) {
+            if bound == template {
+                return Ok(definition.clone());
+            }
+        }
+    }
+    let mut named = Vec::new();
+    template.for_each_incarnation(&mut |id, _| named.push(id));
+    let mut named = named.into_iter();
+    let mut live = advanced.clone();
+    let mut refused = None;
+    live.for_each_incarnation_mut(&mut |id, incarnation| {
+        let next = named
+            .next()
+            .ok_or(BatchRefusal::Unrepresentable)
+            .and_then(|template| moved([template, id], *incarnation));
+        match next {
+            Ok(next) => *incarnation = next,
+            Err(refusal) => refused = Some(refusal),
+        }
+    });
+    refused.map_or(Ok(live), Err)
 }
 
 /// The nonzero shift of each amount slot of `slices[0]` (by walk index) a pushed triggered
