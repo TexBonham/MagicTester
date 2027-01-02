@@ -1697,8 +1697,9 @@ impl<'a> PlannerServices<'a> {
     /// 1. Forced priority passes (only PassPriority is legal)
     /// 2. Single-action states (only one legal action exists)
     /// 3. Deterministic mechanical choices (scry, surveil, discard-to-hand-size, etc.)
-    ///    resolved via `deterministic_choice`, and a split search's second question
-    ///    via `search_partition_answer`
+    ///    resolved via `deterministic_choice`, a split search's second question
+    ///    via `search_partition_answer`, and what to untap or to copy via
+    ///    `improving_pick_answer`
     ///
     /// Capped at MAX_QUIESCE_STEPS to prevent runaway loops from cascading triggers.
     ///
@@ -1898,6 +1899,9 @@ impl<'a> PlannerServices<'a> {
             )
             .or_else(|| {
                 crate::search::search_partition_answer(cursor.state(), acting_player, &actions)
+            })
+            .or_else(|| {
+                crate::search::improving_pick_answer(cursor.state(), acting_player, &actions)
             }) {
                 match self.quiesce_step(node, &mut cursor, action) {
                     QuiesceStep::Advanced(next) => {
@@ -9150,6 +9154,117 @@ pub(crate) mod tests {
         let actual = services.evaluate_state_quiesced(&prompt);
         println!("prompt {actual}, basic found {expected}");
         assert_close(actual, expected);
+    }
+
+    /// Passes priority, accepts offers and declares no blocks until another question is open.
+    fn until_question(runner: &mut GameRunner) {
+        for _ in 0..16 {
+            let action = match runner.state().waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    GameAction::DecideOptionalEffect { accept: true }
+                }
+                WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                    assignments: vec![],
+                },
+                _ => return,
+            };
+            runner.act(action).expect("the game goes on");
+        }
+        panic!("no question: {:?}", runner.state().waiting_for);
+    }
+
+    /// The position that the look-ahead values for an open prompt of P0.
+    fn settled(prompt: &GameState) -> GameState {
+        let config = settle_config();
+        let policies = PolicyRegistry::default();
+        let mut services = hard_services(&config, &policies);
+        assert_eq!(shared_answer(prompt, &config), None, "the root decides it");
+        let (_, cursor) = services.quiesce_with_policy(None, prompt, QuiescePolicy::OpenPrompts);
+        let settled = cursor.state().clone();
+        assert_at_priority(&settled);
+        settled
+    }
+
+    /// CR 608.2d: "untap up to five lands" is finished before the position is valued: every land
+    /// of the AI, and no opponent's, though any land may be chosen.
+    #[test]
+    fn a_line_untaps_all_own_lands_with_peregrine_drake() {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let theirs = scenario.add_basic_land(P1, ManaColor::Red);
+        let lands = [(); 5].map(|()| scenario.add_basic_land(P0, ManaColor::Blue));
+        let drake = scenario
+            .add_creature_to_hand_from_oracle(
+                P0,
+                "Peregrine Drake",
+                2,
+                3,
+                "Flying\nWhen this creature enters, untap up to five lands.",
+            )
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue],
+                generic: 4,
+            })
+            .id();
+        let mut runner = scenario.build();
+        runner.state_mut().objects.get_mut(&theirs).unwrap().tapped = true;
+        drop(runner.cast(drake).commit());
+        until_question(&mut runner);
+        let prompt = runner.state().clone();
+        let tapped = |state: &GameState, id: ObjectId| state.objects[&id].tapped;
+        assert!(lands.iter().all(|land| tapped(&prompt, *land)));
+        assert!(issued(&prompt).iter().any(|action| matches!(
+            action,
+            GameAction::SelectCards { cards } if cards.contains(&theirs)
+        )));
+
+        let settled = settled(&prompt);
+        assert!(lands.iter().all(|land| !tapped(&settled, *land)));
+        assert!(tapped(&settled, theirs));
+    }
+
+    /// The same with the one enchantment to copy: the costlier of two. Calix, the only
+    /// creature, then gets the counter for the token.
+    #[test]
+    fn a_line_finishes_the_copy_of_calix() {
+        const CALIX: &str = "Constellation \u{2014} Whenever Calix or another enchantment you control enters, put a +1/+1 counter on target creature.\nWhenever Calix or an enchanted creature you control deals combat damage to a player, you may create a token that's a copy of a nonlegendary enchantment you control. Do this only once each turn.";
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for player in [P0, P1] {
+            scenario.with_library_top(player, &["Plains"; 3]);
+        }
+        let calix = scenario
+            .add_creature_from_oracle(P0, "Calix, Guided by Fate", 2, 3, CALIX)
+            .as_legendary()
+            .id();
+        for (name, cost) in [("Small Shrine", 1), ("Great Shrine", 6)] {
+            scenario
+                .add_enchantment_from_oracle(P0, name, "")
+                .with_mana_cost(ManaCost::generic(cost));
+        }
+        let mut runner = scenario.build();
+        runner.advance_to_combat();
+        runner
+            .declare_attackers(&[(calix, AttackTarget::Player(P1))])
+            .expect("attack");
+        until_question(&mut runner);
+        let prompt = runner.state().clone();
+        assert!(matches!(
+            prompt.waiting_for,
+            WaitingFor::ChooseFromZoneChoice { player: P0, .. }
+        ));
+
+        let copies = |state: &GameState, name: &str| {
+            state
+                .battlefield
+                .iter()
+                .filter(|id| state.objects[id].is_token && state.objects[id].name == name)
+                .count()
+        };
+        let settled = settled(&prompt);
+        assert_eq!(copies(&settled, "Great Shrine"), 1);
+        assert_eq!(copies(&settled, "Small Shrine"), 0);
     }
 
     /// The first object `owner` owns by that name, in id order.

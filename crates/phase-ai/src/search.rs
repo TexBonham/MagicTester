@@ -7128,6 +7128,51 @@ pub(crate) fn search_partition_answer(
     best_search_selection(state, player, actions)
 }
 
+/// The look-ahead's answer to "untap up to five lands", "untap a creature you control" and
+/// "create a token that's a copy of …" (CR 608.2d): the issued selection that is worth most,
+/// of equals the one with the most cards, or `None` at any other prompt. Not part of
+/// [`deterministic_choice`], because the root plays each of these answers out.
+pub(crate) fn improving_pick_answer(
+    state: &GameState,
+    player: PlayerId,
+    actions: &[GameAction],
+) -> Option<GameAction> {
+    // "Up to five lands" are anybody's (Peregrine Drake); an opponent's stays tapped.
+    let any_players = matches!(
+        state.waiting_for,
+        WaitingFor::EffectZoneChoice {
+            effect_kind: engine::types::ability::EffectKind::Untap,
+            ..
+        }
+    );
+    if !any_players && played_out_pick(state) != Some(PlayedOutPick::Improves) {
+        return None;
+    }
+    let value = |id: &ObjectId| {
+        let value = intrinsic_value(state, *id);
+        let helps_an_opponent = any_players
+            && state.objects.get(id).is_some_and(|object| {
+                engine::game::players::is_opponent(state, player, object.controller)
+            });
+        if helps_an_opponent {
+            -value
+        } else {
+            value
+        }
+    };
+    // `min_by` keeps the first of equals, in the engine's order.
+    issued_selections(actions)
+        .map(|cards| (cards.iter().map(value).sum::<f64>(), cards))
+        .min_by(|(left_value, left), (right_value, right)| {
+            right_value
+                .total_cmp(left_value)
+                .then_with(|| right.len().cmp(&left.len()))
+        })
+        .map(|(_, cards)| GameAction::SelectCards {
+            cards: cards.clone(),
+        })
+}
+
 /// Select a non-Pact action from scored `(GameAction, f64)` pairs using
 /// softmax. A score vector cannot carry the opaque receipt required to arm a
 /// certified Pact cast, so score-only callers must fall back to the canonical
