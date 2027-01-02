@@ -42578,9 +42578,11 @@ enum MissingParentReferent {
 }
 
 impl MissingParentReferent {
-    /// Whether the missing referent is an "enchanted/equipped X" host. CR 608.2h: an
-    /// instruction that reads such a host as a number or as the source of its damage has
-    /// nothing to read; it must not read the Aura or Equipment itself instead.
+    /// Whether the missing referent is an "enchanted/equipped X" host. An instruction that
+    /// reads such a host as a number or as the source of its damage does nothing here, so
+    /// that it doesn't read the Aura or Equipment itself instead. That is a gap: by CR 608.2h
+    /// it uses the host's last known information (Bind the Monster deals its damage even
+    /// if the creature has left the battlefield).
     fn is_host(self) -> bool {
         match self {
             Self::ForwardResult => false,
