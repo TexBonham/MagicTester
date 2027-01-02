@@ -440,6 +440,7 @@ mod the_mind_stone_harness_infinity;
 mod the_notary_hobbits;
 mod the_replacing_amount_is_divided;
 mod the_sentry_golden_guardian;
+mod the_spent_mana_copies_its_spell;
 mod the_ur_dragon_eminence;
 mod the_who_opponent_guess_resolution;
 mod theorists_sanctum;

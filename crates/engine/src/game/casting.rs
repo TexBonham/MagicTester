@@ -34382,7 +34382,9 @@ fn apply_mana_spell_grants(
             let resolved =
                 super::ability_utils::build_resolved_from_def(ability, unit.source_id, caster);
             // CR 603.2: the event is the cast this mana was spent on, so "that
-            // spell" and "it" in the ability name the spell.
+            // spell" and "it" in the ability name the spell. Costs are paid before the
+            // card moves to the stack (CR 400.7: a new object), so its incarnation isn't
+            // known yet; `triggering_spell_pin` reads it as the trigger is put on the stack.
             let trigger_event = state
                 .objects
                 .get(&spell_id)
@@ -34392,7 +34394,7 @@ fn apply_mana_spell_grants(
                     object_id: spell_id,
                     cast_mana_value: None,
                     cast_mana_spent: None,
-                    cast_incarnation: Some(spell.incarnation),
+                    cast_incarnation: None,
                     linked_exile: Vec::new(),
                 });
             super::triggers::defer_pending_trigger(
