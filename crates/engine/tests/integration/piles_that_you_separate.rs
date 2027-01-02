@@ -19,6 +19,7 @@ const STEAM_AUGURY: &str = "Reveal the top five cards of your library and separa
 const INTRUDE_ON_THE_MIND: &str = "Reveal the top five cards of your library and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. Create a 0/0 colorless Thopter artifact creature token with flying, then put a +1/+1 counter on it for each card put into your graveyard this way.";
 const SPLIT_THE_SPOILS: &str = "Exile up to five target permanent cards from your graveyard and separate them into two piles. An opponent chooses one of those piles. Put that pile into your hand and the other into your graveyard. (Piles can be empty.)";
 const MAKE_AN_EXAMPLE: &str = "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)";
+const SIGARDA: &str = "Flying, hexproof\nSpells and abilities your opponents control can't cause you to sacrifice permanents.";
 const BLOOD_ARTIST: &str =
     "Whenever this creature or another creature dies, target player loses 1 life and you gain 1 life.";
 
@@ -305,4 +306,34 @@ fn every_pile_is_chosen_before_anything_is_sacrificed() {
     choose_pile(&mut runner, P0, PileSide::A);
     assert!(next_question(&mut runner).is_none());
     assert_eq!(zones(&runner, [bear, ox]), [Zone::Graveyard; 2]);
+}
+
+#[test]
+fn a_player_who_cannot_be_made_to_sacrifice_keeps_the_chosen_pile() {
+    let mut scenario = GameScenario::new_n_player(3, 5);
+    scenario.at_phase(Phase::PreCombatMain);
+    let sigarda = scenario
+        .add_creature_from_oracle(P1, "Sigarda, Host of Herons", 5, 5, SIGARDA)
+        .id();
+    let [bear, ox, elk] =
+        [P1, P2, P2].map(|player| scenario.add_creature(player, "Bear", 2, 2).id());
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Make an Example", false, MAKE_AN_EXAMPLE)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).commit();
+    separate(&mut runner, P1, &[sigarda, bear], &[bear]);
+    separate(&mut runner, P2, &[ox, elk], &[ox]);
+    choose_pile(&mut runner, P0, PileSide::A);
+    choose_pile(&mut runner, P0, PileSide::A);
+    assert!(next_question(&mut runner).is_none());
+    assert_eq!(
+        zones(&runner, [sigarda, bear, ox, elk]),
+        [
+            Zone::Battlefield,
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Battlefield
+        ]
+    );
 }

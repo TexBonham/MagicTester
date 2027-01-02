@@ -608,10 +608,6 @@ pub fn apply_decided_piles(
         if objects.is_empty() {
             continue;
         }
-        if matches!(&*definition.effect, Effect::Sacrifice { .. }) {
-            sacrifice_piles(state, source_id, controller, objects, events)?;
-            continue;
-        }
         let mut step = sub_effect_as_resolved(definition, source_id, controller);
         step.set_unpinned_targets(objects.into_iter().map(TargetRef::Object).collect());
         step.sub_link = SubAbilityLink::SequentialSibling;
@@ -639,36 +635,6 @@ pub fn apply_decided_piles(
         subject: None,
     });
     Ok(())
-}
-
-/// CR 701.21a + CR 101.4: every player sacrifices their permanents of the chosen piles, all of
-/// them at the same time.
-fn sacrifice_piles(
-    state: &mut GameState,
-    source_id: ObjectId,
-    controller: PlayerId,
-    objects: Vec<ObjectId>,
-    events: &mut Vec<GameEvent>,
-) -> Result<(), EffectError> {
-    let mut selections: Vec<(PlayerId, Vec<ObjectId>)> = Vec::new();
-    for id in objects {
-        let Some(player) = state.objects.get(&id).map(|object| object.controller) else {
-            continue;
-        };
-        match selections.iter_mut().find(|(seat, _)| *seat == player) {
-            Some((_, permanents)) => permanents.push(id),
-            None => selections.push((player, vec![id])),
-        }
-    }
-    super::perform_collected_player_scope_sacrifices_with_completion(
-        state,
-        source_id,
-        controller,
-        selections,
-        Default::default(),
-        events,
-    )
-    .map(|_| ())
 }
 
 /// Convert a parsed `AbilityDefinition` into a `ResolvedAbility`.
