@@ -1205,6 +1205,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         | FilterProp::TargetCount { .. }
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         // CR 723.3d: the prepare-spell marker (`prepared_copy_source`) is not part
         // of the candidate fingerprint, so two objects differing only by it would
         // share a memo key; memoizing it is unsound.
@@ -1475,6 +1476,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustAttackDefender { .. }
                     | StaticMode::MustAttackAwayFromSource
                     | StaticMode::CanAttackWithDefender
+                    | StaticMode::CanAttackAsThoughHaste
                     | StaticMode::MaxAttackersEachCombat { .. }
                     | StaticMode::CombatAlone { .. }
             ) || crate::game::combat::static_designates_goad(def)

@@ -93,6 +93,9 @@ expression: "&ir"
               }
             }
           ],
+          "ability_tag": {
+            "type": "ClassLevel"
+          },
           "condition": null,
           "optional_targeting": false,
           "optional": false,
@@ -220,6 +223,9 @@ expression: "&ir"
               }
             }
           ],
+          "ability_tag": {
+            "type": "ClassLevel"
+          },
           "condition": null,
           "optional_targeting": false,
           "optional": false,

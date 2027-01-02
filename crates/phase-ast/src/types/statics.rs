@@ -2833,6 +2833,13 @@ pub enum StaticMode {
     /// CR 602.5a activation restriction is lifted, combat attacker validation
     /// (CR 508.1a) is untouched. Canonical card: Tyvar, Jubilant Brawler.
     CanActivateAbilitiesAsThoughHaste,
+    /// CR 302.6 + CR 508.1a + CR 609.4: "can attack as though it had haste" (Instill Energy): the
+    /// affected creature may be declared as an attacker in the turn it came. It has no haste, so
+    /// its `{T}`/`{Q}` abilities still wait. The other half is
+    /// [`Self::CanActivateAbilitiesAsThoughHaste`]. `StaticDefinition::attack_defended` names whom
+    /// it may attack that way (Frenzied Saddlebrute: "your opponents and planeswalkers your
+    /// opponents control"); `None` is anybody.
+    CanAttackAsThoughHaste,
     /// CR 509.1b + CR 609.4 + CR 702.28b: Per-source block permission that lifts
     /// the shadow blocker-side restriction for the affected creature only — it may
     /// block creatures with shadow despite not having shadow itself. Shadow is the
@@ -3082,6 +3089,7 @@ pub enum StaticModeKind {
     AttackOnlyNeighbor,
     IgnoreLandwalkForBlocking,
     CanActivateAbilitiesAsThoughHaste,
+    CanAttackAsThoughHaste,
     CanBlockShadow,
     CanBlockWhileTapped,
     AssignNoCombatDamage,
@@ -3270,6 +3278,7 @@ impl StaticMode {
             StaticMode::CanActivateAbilitiesAsThoughHaste => {
                 StaticModeKind::CanActivateAbilitiesAsThoughHaste
             }
+            StaticMode::CanAttackAsThoughHaste => StaticModeKind::CanAttackAsThoughHaste,
             StaticMode::CanBlockShadow => StaticModeKind::CanBlockShadow,
             StaticMode::CanBlockWhileTapped => StaticModeKind::CanBlockWhileTapped,
             StaticMode::AssignNoCombatDamage => StaticModeKind::AssignNoCombatDamage,
@@ -3309,7 +3318,9 @@ impl StaticMode {
             StaticMode::CantAttack | StaticMode::CantAttackOrBlock => {
                 Some(DefendingPlayerAnchorPolarity::Prohibition)
             }
-            StaticMode::CanAttackWithDefender => Some(DefendingPlayerAnchorPolarity::Permission),
+            StaticMode::CanAttackWithDefender | StaticMode::CanAttackAsThoughHaste => {
+                Some(DefendingPlayerAnchorPolarity::Permission)
+            }
             StaticMode::Indestructible
             | StaticMode::Shroud
             | StaticMode::Hexproof
@@ -3848,6 +3859,7 @@ impl StaticMode {
             | StaticMode::CanAttackWithDefender
             | StaticMode::IgnoreLandwalkForBlocking { .. }
             | StaticMode::CanActivateAbilitiesAsThoughHaste
+            | StaticMode::CanAttackAsThoughHaste
             | StaticMode::CanBlockShadow
             | StaticMode::CanBlockWhileTapped
             | StaticMode::AssignNoCombatDamage
@@ -4386,6 +4398,7 @@ impl fmt::Display for StaticMode {
             StaticMode::CanActivateAbilitiesAsThoughHaste => {
                 write!(f, "CanActivateAbilitiesAsThoughHaste")
             }
+            StaticMode::CanAttackAsThoughHaste => write!(f, "CanAttackAsThoughHaste"),
             StaticMode::CanBlockShadow => write!(f, "CanBlockShadow"),
             StaticMode::CanBlockWhileTapped => write!(f, "CanBlockWhileTapped"),
             StaticMode::AssignNoCombatDamage => write!(f, "AssignNoCombatDamage"),
@@ -4955,6 +4968,7 @@ impl FromStr for StaticMode {
                 StaticMode::IgnoreLandwalkForBlocking { qualifier: None }
             }
             "CanActivateAbilitiesAsThoughHaste" => StaticMode::CanActivateAbilitiesAsThoughHaste,
+            "CanAttackAsThoughHaste" => StaticMode::CanAttackAsThoughHaste,
             "CanBlockShadow" => StaticMode::CanBlockShadow,
             "CanBlockWhileTapped" => StaticMode::CanBlockWhileTapped,
             s if s.starts_with("StepEndUnspentMana(") => StaticMode::Other(s.to_string()),
@@ -5894,6 +5908,7 @@ mod tests {
             StaticMode::Deathtouch,
             StaticMode::Lifelink,
             // Tier 2: rule-mod statics
+            StaticMode::CanAttackAsThoughHaste,
             StaticMode::CanBlockWhileTapped,
             StaticMode::CantTap,
             StaticMode::CantUntap,

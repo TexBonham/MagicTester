@@ -754,6 +754,11 @@ fn hexproof_from_blocks_source(
         // What targets is on the stack: a spell is its own source there, an
         // ability's source is elsewhere.
         HexproofFilter::Abilities => source.zone != engine::types::zones::Zone::Stack,
+        // "Each of its colors": the creature that gets it brings the colors.
+        HexproofFilter::EachColor(_) => protected
+            .color
+            .iter()
+            .any(|color| source.color.contains(color)),
     }
 }
 

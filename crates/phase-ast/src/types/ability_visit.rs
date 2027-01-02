@@ -712,7 +712,7 @@ where
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -1453,9 +1453,12 @@ fn effect(e: &$($mut_)? Effect, v: &mut impl FnMut(Symbol<'_>)) {
         | Effect::Fight { target, .. }
         | Effect::SetTapState { target, .. }
         | Effect::Attach { attachment: target, .. } => filter(target, v),
-        Effect::DealDamage { amount, target, .. } => {
+        Effect::DealDamage { amount, target, damage_source, .. } => {
             quantity(amount, v);
             filter(target, v);
+            if let Some(crate::types::ability::DamageSource::GrantingObject { bound }) = damage_source {
+                v(Symbol::Filter(bound));
+            }
         }
         Effect::GainLife { amount, .. } => quantity(amount, v),
         Effect::ReduceNextSpellCost { amount, spell_filter } => {
@@ -1503,6 +1506,7 @@ fn ability_cost(cost: &$($mut_)? AbilityCost, v: &mut impl FnMut(Symbol<'_>)) {
         | AbilityCost::RemoveCounter { target: Some(f), .. }
         | AbilityCost::ReturnToHand { filter: Some(f), .. }
         | AbilityCost::Reveal { filter: Some(f), .. }
+        | AbilityCost::Unattach { attachment: f }
         | AbilityCost::TapCreatures { filter: f, .. } => filter(f, v),
         AbilityCost::Blight {
             count: BlightCount::AnnouncedX { maximum },

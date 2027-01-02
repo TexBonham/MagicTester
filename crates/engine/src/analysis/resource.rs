@@ -4180,6 +4180,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::AttackOnlyNeighbor
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage
@@ -9164,6 +9165,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::AttackOnlyNeighbor
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage

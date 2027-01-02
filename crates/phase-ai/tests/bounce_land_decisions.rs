@@ -1011,11 +1011,15 @@ fn unless_payments_remain_payments() {
             assert_eq!(r.state().objects[&m].zone, Hand);
         }
         if land == "Public Thoroughfare" {
-            // Tap payment is independently unsupported by the unless-cost handler.
-            eprintln!("tap payment result {:?}", r.state().objects[&id].zone);
-        } else {
-            assert_eq!(r.state().objects[&id].zone, Battlefield);
+            // CR 118.12a: the cost is tapping an untapped artifact or land.
+            assert!(
+                matches!(&r.state().waiting_for,WaitingFor::PayCost{player:P0,choices,..} if choices==&[m])
+            );
+            assert!(AiDecisionContract::issue(r.state(), P0).contains_action(r.state(), &select(m)));
+            r.act(select(m)).unwrap();
+            assert!(r.state().objects[&m].tapped);
         }
+        assert_eq!(r.state().objects[&id].zone, Battlefield);
         done(&r);
     }
 }

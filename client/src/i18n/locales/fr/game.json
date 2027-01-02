@@ -2792,6 +2792,11 @@
       "subtitle_other": "Exilez {{count}} matériaux pour façonner",
       "subtitleRange": "Exilez de {{min}} à {{count}} matériaux pour façonner"
     },
+    "exiledToGraveyard": {
+      "title": "Mettre une carte exilée dans un cimetière",
+      "subtitle": "Choisissez une carte exilée. Elle va au cimetière de son propriétaire.",
+      "confirm": "Mettre au cimetière"
+    },
     "exilePermanent": {
       "title": "Exilez un permanent",
       "subtitle_one": "Exilez {{count}} permanent que vous contrôlez",

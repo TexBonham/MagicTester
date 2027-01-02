@@ -2838,6 +2838,11 @@
       "subtitle_other": "{{count}}枚の素材を追放して作製",
       "subtitleRange": "{{min}}〜{{count}}枚の素材を追放して作製"
     },
+    "exiledToGraveyard": {
+      "title": "追放されているカードを墓地に置く",
+      "subtitle": "追放されているカードを1枚選んでください。そのカードはオーナーの墓地に置かれます。",
+      "confirm": "墓地に置く"
+    },
     "exilePermanent": {
       "title": "追放領域 パーマネント",
       "subtitle_one": "あなたがコントロールする{{count}}個のパーマネントを追放",

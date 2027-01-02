@@ -36,6 +36,9 @@ expression: "&lowered"
           }
         }
       ],
+      "ability_tag": {
+        "type": "ClassLevel"
+      },
       "condition": null,
       "optional_targeting": false,
       "optional": false,
@@ -73,6 +76,9 @@ expression: "&lowered"
           }
         }
       ],
+      "ability_tag": {
+        "type": "ClassLevel"
+      },
       "condition": null,
       "optional_targeting": false,
       "optional": false,

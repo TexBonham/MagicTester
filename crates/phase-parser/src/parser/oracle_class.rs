@@ -6,9 +6,9 @@ use nom::bytes::complete::tag;
 use nom::Parser;
 
 use crate::types::ability::{
-    AbilityKind, ActivationRestriction, Effect, ReplacementCondition, ReplacementDefinition,
-    StaticCondition, StaticDefinition, TargetFilter, TriggerCondition, TriggerConstraint,
-    TriggerDefinition,
+    AbilityKind, AbilityTag, ActivationRestriction, Effect, ReplacementCondition,
+    ReplacementDefinition, StaticCondition, StaticDefinition, TargetFilter, TriggerCondition,
+    TriggerConstraint, TriggerDefinition,
 };
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::Zone;
@@ -166,6 +166,7 @@ pub(crate) fn parse_class_oracle_text(
                             level: section.level - 1,
                         },
                     ],
+                    ability_tag: Some(AbilityTag::ClassLevel),
                     ..AbilityShellIr::default()
                 },
                 die_results: vec![],

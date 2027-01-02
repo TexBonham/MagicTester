@@ -630,7 +630,8 @@ fn surgical_extraction_released_checkpoint_zero_cards_shuffles_the_owner_in_two_
 /// `exiled` is the opponent-graveyard card P0 picks and the set offered; with
 /// a single opponent-graveyard card (`None`) the engine asks nothing. The
 /// cast-time prompt is a known pre-existing deviation from the printed card,
-/// whose choice is untargeted and made on resolution (CR 115.1, CR 608.2c).
+/// whose choice is untargeted and made on resolution (CR 115.1, CR 608.2c). It
+/// comes after the decision about the cost, because only the paid cost adds it.
 fn cast_deadly_cover_up_with_evidence(
     runner: &mut GameRunner,
     spell: ObjectId,
@@ -646,42 +647,7 @@ fn cast_deadly_cover_up_with_evidence(
             payment_mode: CastPaymentMode::Auto,
         })
         .unwrap();
-    if let Some((choice, offered)) = exiled {
-        // Pre-existing engine behaviour, not the printed rules: Deadly Cover-Up's
-        // untargeted "exile a card from an opponent's graveyard" (CR 115.1, CR 608.2c)
-        // is asked here as a cast-time target, before the collect-evidence decision
-        // (CR 601.2b precedes CR 601.2c). This helper drives whatever the engine asks so
-        // the search/shuffle assertions can run. Update it when that lowering is fixed.
-        let WaitingFor::TargetSelection {
-            player: P0,
-            target_slots,
-            ..
-        } = &runner.state().waiting_for
-        else {
-            panic!(
-                "expected P0 to choose the exiled card: {:?}",
-                runner.state().waiting_for
-            );
-        };
-        let [slot] = target_slots.as_slice() else {
-            panic!("expected one slot: {target_slots:?}")
-        };
-        let legal: BTreeSet<_> = slot
-            .legal_targets
-            .iter()
-            .filter_map(|target| match target {
-                TargetRef::Object(id) => Some(*id),
-                TargetRef::Player(_) => None,
-            })
-            .collect();
-        assert_eq!(legal, offered);
-        runner
-            .act(GameAction::ChooseTarget {
-                target: Some(TargetRef::Object(choice)),
-            })
-            .unwrap();
-    }
-    // CR 601.2b + CR 701.59a: Elect the additional cost and exile six mana value.
+    // CR 601.2b: the optional cost is announced before anything that depends on it.
     assert!(
         matches!(
             runner.state().waiting_for,
@@ -690,23 +656,51 @@ fn cast_deadly_cover_up_with_evidence(
         "{:?}",
         runner.state().waiting_for
     );
-    runner
-        .act(GameAction::DecideOptionalCost { index: 0 })
-        .unwrap();
-    assert!(
-        matches!(
-            &runner.state().waiting_for,
-            WaitingFor::CollectEvidenceChoice { player: P0, minimum_mana_value: 6, cards, .. }
-                if cards.as_slice() == [evidence]
-        ),
-        "{:?}",
-        runner.state().waiting_for
-    );
-    runner
-        .act(GameAction::SelectCards {
-            cards: vec![evidence],
-        })
-        .unwrap();
+    let mut picked = None;
+    while !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { player: P0, .. } => {
+                GameAction::DecideOptionalCost { index: 0 }
+            }
+            WaitingFor::CollectEvidenceChoice {
+                player: P0,
+                minimum_mana_value: 6,
+                cards,
+                ..
+            } => {
+                assert_eq!(cards.as_slice(), [evidence]);
+                GameAction::SelectCards {
+                    cards: vec![evidence],
+                }
+            }
+            WaitingFor::TargetSelection {
+                player: P0,
+                target_slots,
+                ..
+            } => {
+                let [slot] = target_slots.as_slice() else {
+                    panic!("expected one slot: {target_slots:?}")
+                };
+                let legal: BTreeSet<_> = slot
+                    .legal_targets
+                    .iter()
+                    .filter_map(|target| match target {
+                        TargetRef::Object(id) => Some(*id),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                let (choice, offered) = exiled.clone().expect("the only card isn't asked for");
+                assert_eq!(legal, offered);
+                picked = Some(choice);
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(choice)),
+                }
+            }
+            other => panic!("unexpected question: {other:?}"),
+        };
+        runner.act(action).unwrap();
+    }
+    assert_eq!(picked, exiled.map(|(choice, _)| choice));
     assert_eq!(runner.state().objects[&evidence].zone, Zone::Exile);
     assert_eq!(runner.state().objects[&spell].zone, Zone::Stack);
 }

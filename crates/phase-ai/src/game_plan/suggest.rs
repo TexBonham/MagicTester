@@ -22,6 +22,7 @@ use engine::types::zones::Zone;
 
 use super::{GamePlan, PlanRule, Until, Wanted};
 use crate::cast_facts::collect_definitions;
+use crate::features::aristocrats::type_filter_names_creatures;
 use crate::features::landfall::has_extra_land_drop_static;
 use crate::policies::effect_classify::{effect_polarity, EffectPolarity};
 
@@ -345,7 +346,7 @@ fn gives_the_team_power(given: &StaticDefinition) -> bool {
 fn is_the_own_team(filter: &TargetFilter) -> bool {
     matches!(filter, TargetFilter::Typed(typed)
         if typed.controller == Some(ControllerRef::You)
-            && typed.type_filters.contains(&TypeFilter::Creature)
+            && typed.type_filters.iter().any(type_filter_names_creatures)
             && typed.properties.iter().all(|property| matches!(property, FilterProp::Another)))
 }
 

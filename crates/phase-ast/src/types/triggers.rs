@@ -304,6 +304,10 @@ pub enum AttackTargetFilter {
     /// `PlayerOrPlaneswalker`, which excludes battles. Control of the defended
     /// planeswalker/battle is compared per CR 109.4.
     PlayerOrPermanents,
+    /// CR 102.2 + CR 508.1b: "your opponents and planeswalkers your opponents control" (Frenzied
+    /// Saddlebrute): each opponent of the source's controller, and their planeswalkers. The one
+    /// scope that names several players; every other one names the player it protects.
+    OpponentOrPlaneswalker,
     /// CR 508.1a + CR 726.1: "attacks the monarch" — a Player-type attack whose
     /// defending player must currently hold the monarch designation
     /// (`state.monarch`). The monarch is a single dynamic player identity, so

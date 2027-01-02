@@ -4981,6 +4981,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::CanAttackWithDefender
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage

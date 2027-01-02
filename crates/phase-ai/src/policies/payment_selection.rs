@@ -84,7 +84,9 @@ impl PaymentSelectionPolicy {
         let extra_penalty = extra_count as f64 * 0.35;
         let resume_scale = match resume {
             CostResume::Spell { .. } | CostResume::SpellCost { .. } => 1.0,
-            CostResume::Resolution | CostResume::TeamTapPayment { .. } => 1.0,
+            CostResume::Resolution
+            | CostResume::TeamTapPayment { .. }
+            | CostResume::UnlessPayment { .. } => 1.0,
             CostResume::ManaAbility { .. } => 0.8,
             CostResume::TurnFaceUp { .. } => 1.0,
         };
@@ -476,6 +478,9 @@ fn payment_cost(
             }
         },
         PayCostKind::RemoveCounter { .. } => permanent_board_value(state, obj_id, penalties) * 0.5,
+        // The card goes to its owner's graveyard, from where an opponent may use it, or it
+        // is lost to the source's other abilities (Shelob). Give up the least card.
+        PayCostKind::PutExiledIntoGraveyard => 0.1 + cost_card_value(state, obj_id) * 0.2,
         // CR 122.1a: a -1/-1 counter costs the chosen creature what the same Blight
         // would (Lethal Sting). No printed cost that reaches this prompt, where the payer
         // chooses a permanent they control, uses another kind.

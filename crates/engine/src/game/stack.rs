@@ -14,7 +14,7 @@ use crate::types::counter::CounterType;
 use crate::types::events::{GameEvent, StackResolutionOutcome};
 use crate::types::game_state::StackReportDebt;
 use crate::types::game_state::{
-    AutoMayChoice, CastOfferKind, CastingVariant, CyclingOccurrence, DepartedStackSpell, ExileLink,
+    AutoMayChoice, CastOfferKind, CastingVariant, CyclingOccurrence, DepartedStackSpell,
     ExileLinkKind, GameState, MayTriggerAutoChoiceKey, OwedSpellFinalPart,
     PendingCounterPostAction, PendingSpellResolution, StackEntry, StackEntryKind,
     StackPaidSnapshot, TargetSelectionSlot, TriggerSourceContext, WaitingFor,
@@ -3391,7 +3391,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         // CR 702.103e: when a bestowed Aura reverted at the start of resolution,
         // suppress the fizzle check — the spell is no longer an Aura and proceeds
         // to resolve as a creature spell with no remaining target.
-        if !original_targets.is_empty()
+        let validated = if !original_targets.is_empty()
             && !bestow_reverted_at_resolution
             && !mutate_reverted_at_resolution
         {
@@ -3451,12 +3451,16 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
             // CR 608.2b: validation already stamped each node's local illegal
             // positions; the carrier receives the chain-numbered stamp.
             record_illegal_target_slots(state, Some((ability, &validated, &validated_view)));
-            execute_effect(state, &validated, events);
+            Some(validated)
         } else {
             record_illegal_target_slots(state, None);
             clear_illegal_local_target_slots(ability);
-            execute_effect(state, ability, events);
+            None
+        };
+        if is_spell {
+            super::sba::follow_ascend_of_resolving_spell(state, events, entry.id, live_controller);
         }
+        execute_effect(state, validated.as_ref().unwrap_or(ability), events);
     }
 
     // CR 104.1 + CR 109.1 + CR 608.2n + CR 800.4: "A game ends immediately when
@@ -4018,33 +4022,9 @@ fn finish_stack_resolution(
                     // additional_cost_payment_count) is now restored structurally
                     // inside `zone_pipeline::deliver` via `CastLinkSnapshot`,
                     // captured from the values normalized onto the stack object
-                    // before `replace_event`. Only the exile-link push and the
-                    // CR 709.5c room-door unlock remain caller-side here.
+                    // before `replace_event`. Only the CR 709.5c room-door unlock
+                    // remains caller-side here.
                     if spell_in_zone(state, entry.id, Zone::Battlefield) {
-                        if let Some(exiled_id) = ability
-                            .as_ref()
-                            .and_then(|ability| ability.cost_paid_object.as_ref())
-                            .map(|snapshot| snapshot.object_id)
-                            .filter(|exiled_id| {
-                                state
-                                    .objects
-                                    .get(exiled_id)
-                                    .is_some_and(|obj| obj.zone == Zone::Exile)
-                            })
-                        {
-                            if !state.exile_links.iter().any(|link| {
-                                link.source_id == entry.id && link.exiled_id == exiled_id
-                            }) {
-                                state.exile_links.push(ExileLink {
-                                    exiled_id,
-                                    source_id: entry.id,
-                                    kind: ExileLinkKind::UntilSourceLeaves {
-                                        return_zone: Zone::Hand,
-                                    },
-                                    supplier: None,
-                                });
-                            }
-                        }
                         // CR 709.5d: give the entering permanent the
                         // designation for the half that was CAST. The single
                         // authority reads the PRINTED type line, so an
@@ -7884,9 +7864,9 @@ mod tests {
     use crate::game::zones::{self, create_object, move_to_zone};
     use crate::types::ability::{AttachSelection, AttachmentReferent, FilterProp};
     use crate::types::ability::{
-        CastingPermission, ControllerRef, CopyRetargetPermission, CostPaidObjectSnapshot, Effect,
-        ModalChoice, QuantityExpr, ResolvedAbility, TargetFilter, TargetRef,
-        TriggerBaseSetInstanceRef, TriggerDefinitionOccurrenceRef, TypeFilter, TypedFilter,
+        CastingPermission, ControllerRef, CopyRetargetPermission, Effect, ModalChoice,
+        QuantityExpr, ResolvedAbility, TargetFilter, TargetRef, TriggerBaseSetInstanceRef,
+        TriggerDefinitionOccurrenceRef, TypeFilter, TypedFilter,
     };
     use crate::types::card_type::CoreType;
     use crate::types::game_state::{
@@ -9805,80 +9785,6 @@ mod tests {
         assert!(events
             .iter()
             .any(|event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == entry_id)));
-    }
-
-    #[test]
-    fn permanent_spell_resolution_links_exiled_cost_paid_object() {
-        let mut state = setup();
-        let exiled_id = create_object(
-            &mut state,
-            CardId(101),
-            PlayerId(0),
-            "Exiled Elemental".to_string(),
-            Zone::Exile,
-        );
-        let snapshot = {
-            let exiled = state.objects.get(&exiled_id).unwrap();
-            CostPaidObjectSnapshot {
-                resolution_read_zone: None,
-                cost_origin: Default::default(),
-                object_id: exiled_id,
-                lki: exiled.snapshot_for_mana_spent(),
-                incarnation: 0,
-            }
-        };
-        let spell_id = create_object(
-            &mut state,
-            CardId(102),
-            PlayerId(0),
-            "Champion of the Path".to_string(),
-            Zone::Stack,
-        );
-        state
-            .objects
-            .get_mut(&spell_id)
-            .unwrap()
-            .card_types
-            .core_types
-            .push(CoreType::Creature);
-
-        let mut ability = ResolvedAbility::new(
-            Effect::Unimplemented {
-                name: "behold-cost-regression".to_string(),
-                description: None,
-            },
-            vec![],
-            spell_id,
-            PlayerId(0),
-        );
-        ability.set_cost_paid_object_recursive(snapshot);
-
-        state.stack.push_back(StackEntry {
-            id: spell_id,
-            source_id: spell_id,
-            controller: PlayerId(0),
-            kind: StackEntryKind::Spell {
-                card_id: CardId(102),
-                ability: Some(Box::new(ability)),
-                casting_variant: CastingVariant::Normal,
-                actual_mana_spent: 0,
-            },
-        });
-
-        let mut events = Vec::new();
-        resolve_top(&mut state, &mut events);
-
-        assert!(state.battlefield.contains(&spell_id));
-        assert!(state.exile_links.iter().any(|link| {
-            link.exiled_id == exiled_id
-                && link.source_id == spell_id
-                && matches!(
-                    link.kind,
-                    ExileLinkKind::UntilSourceLeaves {
-                        return_zone: Zone::Hand
-                    }
-                )
-        }));
     }
 
     /// CR 110.4b + CR 608.3 + CR 310.4b: Battle spells are permanent spells.

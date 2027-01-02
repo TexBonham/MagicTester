@@ -1164,6 +1164,8 @@ export type PayCostKind =
   // the top or bottom of their library. The `SelectCards` order is the owner's
   // arrangement: the first card ends up nearest the top.
   | { type: "PutIntoLibrary"; zone: ExileCostSourceZone; position: LibraryPosition }
+  // CR 118.3: the one chosen exiled card goes to its owner's graveyard (Shelob).
+  | { type: "PutExiledIntoGraveyard" }
   // CR 118.3 + CR 122.1: `count` counters go on the one chosen permanent (Lethal
   // Sting). `PayCost.count` is the number of permanents, always 1.
   | { type: "PutCounters"; counter_type: CounterType; count: number }
@@ -1242,7 +1244,9 @@ export type CostResume =
       remaining: PlayerId[];
       filter: unknown;
       ability: unknown;
-    };
+    }
+  // CR 118.12a: "sacrifice it unless you tap an untapped permanent you control".
+  | { type: "UnlessPayment"; pending_effect: PendingUnlessEffect; trigger_event?: unknown };
 
 export type ManaColor = "White" | "Blue" | "Black" | "Red" | "Green";
 
@@ -1334,7 +1338,8 @@ export type AbilityTag = {
     | "PowerUp"
     | "Equip"
     | "Augment"
-    | "Modular";
+    | "Modular"
+    | "ClassLevel";
 };
 
 export type ZoneSpendPolarity = "From" | "NotFrom";
@@ -3550,6 +3555,7 @@ export interface PublicZoneChoice {
 export interface PendingUnlessEffect {
   /** CR 702.21a / CR 118.12a: what asks for the payment. Absent on older servers. */
   payment_kind?: "ward" | "unless";
+  source_id?: ObjectId;
 }
 
 export type WaitingFor =

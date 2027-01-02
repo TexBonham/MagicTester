@@ -5234,6 +5234,7 @@ fn pay_cost_intent(kind: &PayCostKind) -> InteractionIntentCode {
         | PayCostKind::ExileAggregate { .. } => InteractionIntentCode::Exile,
         PayCostKind::UnattachFrom { .. }
         | PayCostKind::PutIntoLibrary { .. }
+        | PayCostKind::PutExiledIntoGraveyard
         | PayCostKind::PutCounters { .. } => InteractionIntentCode::Choose,
         PayCostKind::RemoveCounter { .. } => InteractionIntentCode::Pay,
         PayCostKind::TapCreatures { direction, .. } => match direction {
@@ -5484,6 +5485,7 @@ fn selection_projection(
                 | PayCostKind::ReturnToHand
                 | PayCostKind::ExileFromZone { .. }
                 | PayCostKind::PutIntoLibrary { .. }
+                | PayCostKind::PutExiledIntoGraveyard
                 | PayCostKind::PutCounters { .. }
                 | PayCostKind::ExileMaterials { .. }
                 | PayCostKind::ExilePermanent { .. }

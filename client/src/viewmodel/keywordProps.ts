@@ -352,10 +352,15 @@ export function formatKeywordManaCost(cost: ManaCost): string {
   }
 }
 
+/** The tags of a bare ManaCost, none of which an AbilityCost has. */
+const MANA_COST_TYPES = new Set([
+  "NoCost", "Cost", "SelfManaCost", "SelfManaValue", "SelfManaCostReduced",
+]);
+
 /** Keywords whose payload is a bare ManaCost. */
 const MANA_COST_KEYWORDS = new Set([
   "Unearth", "Reconfigure", "Kicker", "Equip", "Ninjutsu", "CommanderNinjutsu",
-  "Prowl", "Megamorph", "Mayhem", "Madness", "Miracle", "Dash",
+  "Prowl", "Megamorph", "Mayhem", "Miracle", "Dash",
   "Harmonize", "Foretell", "Mutate", "Disturb", "Overload",
   "Spectacle", "Surge", "Encore", "Outlast", "Scavenge", "Fortify",
   "Plot", "Offspring", "LevelUp", "Warp", "Sneak", "WebSlinging", "Squad",
@@ -472,6 +477,10 @@ export function getKeywordDetail(kw: Keyword): string | null {
   if (MANA_OR_NON_MANA_COST_KEYWORDS.has(key)) return formatManaOrNonManaCost(val);
   if (ABILITY_COST_KEYWORDS.has(key)) return formatKeywordAbilityCost(val);
   if (key === "Disguise") return formatDisguiseCost(val);
+  // CR 702.35a: a mana cost is written bare, any other madness cost as an AbilityCost.
+  if (key === "Madness") {
+    return MANA_COST_TYPES.has(val.type) ? formatKeywordManaCost(val) : formatKeywordAbilityCost(val);
+  }
   // CR 702.119a: EmergeCost carries the mana cost beside the sacrifice filter.
   if (key === "Emerge") return formatKeywordManaCost(val.mana_cost);
   // Mana component only: Emerge's sacrifice filter and Craft's materials are not

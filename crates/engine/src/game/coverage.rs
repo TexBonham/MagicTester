@@ -1468,6 +1468,13 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::HasXInManaCost => parts.push("with {X} in cost".into()),
             FilterProp::HasAdventure => parts.push("with an Adventure".into()),
             FilterProp::WasKicked => parts.push("kicked".into()),
+            FilterProp::ManaSpentToCast {
+                metric,
+                comparator,
+                count,
+            } => parts.push(format!(
+                "with mana spent to cast ({metric:?}) {comparator:?} {count}"
+            )),
             FilterProp::HasXInActivationCost => parts.push("with {X} in activation cost".into()),
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
@@ -2588,6 +2595,7 @@ fn fmt_damage_source(source: DamageSource) -> String {
         DamageSource::TriggeringSource => "event source".into(),
         DamageSource::EventTarget => "event target".into(),
         DamageSource::Referent { .. } => "earlier object".into(),
+        DamageSource::GrantingObject { .. } => "granting object".into(),
         DamageSource::EachTarget => "each target".into(),
     }
 }
@@ -6065,6 +6073,9 @@ fn fmt_attack_target_filter(filter: &crate::types::triggers::AttackTargetFilter)
         // CR 310.5 + CR 506.2: battles may be attacked, so this scope covers them
         // as well as planeswalkers — unlike `PlayerOrPlaneswalker`.
         ATF::PlayerOrPermanents => "a player or permanents they control".to_string(),
+        ATF::OpponentOrPlaneswalker => {
+            "your opponents and planeswalkers your opponents control".to_string()
+        }
         // CR 726.1: the monarch is a player designation, and no player is the
         // monarch until an effect creates one.
         ATF::Monarch => "the monarch".to_string(),
@@ -11669,6 +11680,10 @@ fn is_static_definition_supported(
             .condition
             .as_ref()
             .is_some_and(StaticCondition::contains_unrecognized)
+        // "As long as ..." with nothing behind it that could be read does nothing.
+        && !(stat.mode == StaticMode::Continuous
+            && stat.condition.is_some()
+            && stat.modifications.is_empty())
         // CR 109.4 (Matt R2-F4, widened by R7-F2): a resolution-scoped
         // `ChosenPlayer` or target-relative endpoint has no answer inside the
         // layer pipeline, so the runtime entry gate refuses the whole tree —
@@ -15574,6 +15589,12 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CanActivateAbilitiesAsThoughHaste => {
                 effective_lower.contains("as though those creatures had haste")
                     || effective_lower.contains("as though that creature had haste")
+            }
+            // CR 508.1a + CR 609.4: "can attack [...] as though it / those creatures had haste".
+            StaticMode::CanAttackAsThoughHaste => {
+                effective_lower.contains("can attack")
+                    && effective_lower.contains("as though")
+                    && effective_lower.contains("had haste")
             }
             // CR 509.1b + CR 609.4 + CR 702.28b: both printed phrasings of the
             // shadow block permission ("as though they didn't have shadow" /
@@ -20288,6 +20309,7 @@ mod tests {
             AttackTargetFilter::Owner,
             AttackTargetFilter::OwnerOrPlaneswalker,
             AttackTargetFilter::PlayerOrPermanents,
+            AttackTargetFilter::OpponentOrPlaneswalker,
             AttackTargetFilter::Monarch,
             AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         ]
@@ -20296,7 +20318,7 @@ mod tests {
         .collect();
         assert_eq!(
             labels.len(),
-            10,
+            11,
             "every AttackTargetFilter variant must map to a distinct label: {labels:?}"
         );
     }
@@ -32028,13 +32050,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
     fn unanswerable_attack_endpoint_nested_not_gate_is_unsupported_static() {
         let trigger_registry = build_trigger_registry();
         let static_registry = build_static_registry();
+        // A condition over no modification says nothing and is no support either.
+        let with_haste = || {
+            StaticDefinition::continuous().modifications(vec![ContinuousModification::AddKeyword {
+                keyword: crate::types::keywords::Keyword::Haste,
+            }])
+        };
 
         for attacker in [
             ControllerRef::ChosenPlayer { index: 0 },
             ControllerRef::TargetPlayer,
             ControllerRef::TargetOpponent,
         ] {
-            let refused = StaticDefinition::continuous().condition(StaticCondition::Not {
+            let refused = with_haste().condition(StaticCondition::Not {
                 condition: Box::new(StaticCondition::PlayerAttackedPlayer {
                     attacker: attacker.clone(),
                     defender: ControllerRef::You,
@@ -32057,7 +32085,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         // proving the gap signal comes from the unanswerable leaf, not from
         // the attack gate or the Not wrapper themselves. `ActivePlayer`
         // reads live game state with no ability context.
-        let supported = StaticDefinition::continuous().condition(StaticCondition::Not {
+        let supported = with_haste().condition(StaticCondition::Not {
             condition: Box::new(StaticCondition::PlayerAttackedPlayer {
                 attacker: ControllerRef::ActivePlayer,
                 defender: ControllerRef::You,

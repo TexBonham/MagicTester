@@ -2669,6 +2669,47 @@ pub struct SpellCastRecord {
     /// pre-cast probes and the recorded cast agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_copy_source: Option<ObjectId>,
+    /// CR 601.2h: what was paid for this spell, so "the first spell you cast each turn
+    /// that mana from a Treasure was spent to cast" can be counted after the spell has
+    /// left the stack. `None` when no mana was spent, and for legacy payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mana_spent: Option<Box<CastManaPayment>>,
+}
+
+/// CR 106.3 + CR 601.2h: the mana spent to cast one spell.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CastManaPayment {
+    pub amount: u32,
+    pub colors: crate::types::mana::ColoredManaCount,
+    /// One entry per mana.
+    pub sources: Vec<SpentManaSource>,
+}
+
+/// CR 106.3 + CR 608.2h: the source of one mana spent on a cast spell, with the
+/// characteristics it had then, as far as a filter over the cast history reads them. It
+/// names no card, so it is public like the characteristics of the spell itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpentManaSource {
+    pub core_types: Vec<CoreType>,
+    pub supertypes: Vec<Supertype>,
+    pub subtypes: Vec<String>,
+    pub keywords: Vec<Keyword>,
+    pub colors: Vec<ManaColor>,
+    pub mana_value: u32,
+}
+
+impl From<&ManaSpentSourceSnapshot> for SpentManaSource {
+    fn from(snapshot: &ManaSpentSourceSnapshot) -> Self {
+        let ManaSpentSourceSnapshot { source_id: _, lki } = snapshot;
+        Self {
+            core_types: lki.card_types.clone(),
+            supertypes: lki.supertypes.clone(),
+            subtypes: lki.subtypes.clone(),
+            keywords: lki.keywords.clone(),
+            colors: lki.colors.clone(),
+            mana_value: lki.mana_value,
+        }
+    }
 }
 
 /// Snapshot of a land play's cast-capable origin for per-turn history queries.
@@ -2707,6 +2748,7 @@ impl Default for SpellCastRecord {
             spell_object_id: None,
             prepared_copy_source: None,
             linked_exile: Vec::new(),
+            mana_spent: None,
         }
     }
 }
@@ -21201,6 +21243,9 @@ pub enum PayCostKind {
         zone: ExileCostSourceZone,
         position: LibraryPosition,
     },
+    /// CR 118.3: Put the exiled card the payer chooses into its owner's graveyard
+    /// (Shelob, Dread Weaver; Void Attendant).
+    PutExiledIntoGraveyard,
     /// CR 118.3 + CR 122.1: Put `count` `counter_type` counters on the one
     /// permanent the payer chooses (Lethal Sting's "put a -1/-1 counter on a
     /// creature you control"). `WaitingFor::PayCost.count` stays 1, the number of
@@ -21365,6 +21410,13 @@ pub enum CostResume {
         cost_source: crate::types::ability::TurnUpCostSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_cost: Option<Box<AbilityCost>>,
+    },
+    /// CR 118.12a: Resume an unless payment ("sacrifice it unless you tap an untapped permanent you
+    /// control", Command Bridge) after the payer has selected what to tap.
+    UnlessPayment {
+        pending_effect: Box<PendingUnlessEffect>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_event: Option<GameEvent>,
     },
 }
 
@@ -24713,7 +24765,9 @@ pub(crate) fn validate_or_recover_legacy_damage_each_player_source(
                     None => false,
                 },
                 DamageSource::Target => has_object_target,
-                DamageSource::EachTarget | DamageSource::Referent { .. } => {
+                DamageSource::EachTarget
+                | DamageSource::Referent { .. }
+                | DamageSource::GrantingObject { .. } => {
                     return Err(format!(
                         "RESTORE_INCOMPATIBLE_TRIGGER_AUTHORITY: legacy persisted damage trigger cannot carry DamageSource::{expected:?}"
                     ));
@@ -30452,6 +30506,7 @@ fn pay_cost_choice_zones(kind: &PayCostKind) -> &[Zone] {
     match kind {
         // CR 701.9a + CR 701.20a: discarded and revealed cards are in hand.
         PayCostKind::Discard | PayCostKind::Reveal { .. } => &[Zone::Hand],
+        PayCostKind::PutExiledIntoGraveyard => &[Zone::Exile],
         // CR 701.21a + CR 701.26a: sacrificed and tapped permanents (and the
         // returned, exiled and unattached ones, and those counters are removed
         // from or put on) are on the battlefield. Eligibility beyond the zone (an untapped
@@ -36385,6 +36440,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_ref() {
@@ -36590,6 +36646,7 @@ impl WaitingFor {
                 CostResume::ManaAbility { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
@@ -36898,6 +36955,7 @@ impl WaitingFor {
                 | CostResume::SpellCost { .. }
                 | CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. } => None,
             },
             WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_ref() {
@@ -45539,6 +45597,13 @@ fn visit_cost_resume_chains<'a>(
         CostResume::Resolution
         | CostResume::TeamTapPayment { .. }
         | CostResume::TurnFaceUp { .. } => Ok(()),
+        CostResume::UnlessPayment {
+            pending_effect,
+            trigger_event,
+        } => f(
+            pending_effect,
+            SuspendedChainEvent::Bound(trigger_event.as_ref()),
+        ),
     }
 }
 
@@ -90904,6 +90969,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             was_kicked: false,
             spell_object_id: None,
             prepared_copy_source: None,
+            mana_spent: None,
             from_outside_game: false,
         };
         let json = serde_json::to_string(&original).unwrap();

@@ -738,6 +738,13 @@ describe("keyword AbilityCost detail", () => {
     ).toBe("{1}{G}, Pay 3 life");
   });
 
+  it("shows a madness cost with and without another part", () => {
+    expect(getKeywordDetail({ Madness: { type: "Cost", shards: ["Black"], generic: 2 } })).toBe("{2}{B}");
+    expect(getKeywordDetail({ Madness: { type: "Composite", costs: [mana, payLife] } })).toBe(
+      "{1}{G}, Pay 3 life",
+    );
+  });
+
   it("shows no detail when any sub-cost cannot render", () => {
     expect({
       upkeep: getKeywordDetail(upkeep([mana, effectCost])),

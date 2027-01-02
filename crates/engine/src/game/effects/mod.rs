@@ -8275,7 +8275,10 @@ pub(super) fn waits_for_instruction_choice(waiting_for: &WaitingFor) -> bool {
             ..
         }
         | WaitingFor::PayCost {
-            resume: CostResume::Resolution | CostResume::TeamTapPayment { .. },
+            resume:
+                CostResume::Resolution
+                | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. },
             ..
         }
         | WaitingFor::PairChoice { .. }
@@ -14523,7 +14526,7 @@ fn ability_cost_reads_filter_population(
             | AbilityCost::CollectEvidence { .. }
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
             | AbilityCost::Blight { .. }
@@ -14754,7 +14757,8 @@ fn protection_target_reads_filter_population(
         // These color sets (CR 702.16i) carry no TargetFilter operand and do not read LastCreated.
         | ProtectionTarget::EachColor(
             ProtectionColorSet::OutsideCommanderColorIdentity
-            | ProtectionColorSet::AmongPermanentsYouControl,
+            | ProtectionColorSet::AmongPermanentsYouControl
+            | ProtectionColorSet::OwnColors,
         ) => false,
     }
 }
@@ -15502,6 +15506,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CanAttackWithDefender
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage
@@ -25898,11 +25903,10 @@ fn optional_instruction_is_infeasible(
             // unprobed.
             let resolves_play_now = mode.is_play() && driver.is_during_resolution();
             if matches!(mode, CardPlayMode::Cast) || resolves_play_now {
-                // CR 608.2d: an untargeted free graveyard pick with nothing
+                // CR 608.2d: an untargeted free pick from a graveyard or the command zone with nothing
                 // castable is impossible whatever follows it, so an "If you do"
                 // rider (Jarsyl, Dark Age Scion) does not run on a no-op.
-                if let Some(true) = cast_from_zone::graveyard_pick_eligible_is_empty(state, ability)
-                {
+                if let Some(true) = cast_from_zone::public_pick_eligible_is_empty(state, ability) {
                     return true;
                 }
                 // CR 406.6 + CR 607.2a + CR 608.2d (issue #10325): "the exiled card" with
@@ -42384,7 +42388,7 @@ fn unless_cost_is_unpayable(cost: &AbilityCost) -> bool {
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -43723,26 +43727,10 @@ fn evaluate_condition_for_reader(
             // trigger path (the legacy kicker/Gift/Buyback/Casualty/Replicate class).
             crate::types::ability::ObjectScope::Source
             | crate::types::ability::ObjectScope::Anaphoric
-            | crate::types::ability::ObjectScope::Demonstrative => {
-                if let Some(origin) = origin {
-                    let count = origin_ordinal.map_or_else(
-                        || ability.context.instance_payment_count(*origin),
-                        |ordinal| {
-                            ability
-                                .context
-                                .instance_payment_count_for_ordinal(*origin, ordinal)
-                        },
-                    );
-                    count >= (*min_count).max(1)
-                } else {
-                    ability.context.additional_cost_paid_matches(
-                        *source,
-                        *variant,
-                        kicker_cost.as_ref(),
-                        *min_count,
-                    )
-                }
-            }
+            | crate::types::ability::ObjectScope::Demonstrative => ability
+                .context
+                .own_additional_cost_paid(condition)
+                .unwrap_or(false),
             // CR 115.1 + CR 608.2c + CR 702.33d: Target-relative payments — "counter
             // target spell if it was kicked" (Ertai's Trickery): "it" anaphors to the
             // first object target (the countered spell), so we read that object's

@@ -7750,7 +7750,7 @@ fn reflexive_optional_cost_payable_by_resolution_prompt(cost: &AbilityCost) -> b
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -9166,8 +9166,8 @@ pub(crate) fn attack_intervening_if_anaphor_is_attacked_player(def: &TriggerDefi
 ///
 /// `Planeswalker` and `Battle` name no player noun at all — the correct anaphor
 /// for a battle would be "its protector" (CR 310.9d), a different reference.
-/// `Owner`, `OwnerOrPlaneswalker` and `PlayerOrPermanents` are attack-RESTRICTION
-/// scopes with no arm in `attack_target_type_matches`, so a trigger carrying one
+/// `Owner`, `OwnerOrPlaneswalker`, `PlayerOrPermanents` and `OpponentOrPlaneswalker` are
+/// attack-RULE scopes with no arm in `attack_target_type_matches`, so a trigger carrying one
 /// never fires at all. Exhaustive — a future attack scope must decide here.
 fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
     match def.attack_target_filter.as_ref() {
@@ -9181,6 +9181,7 @@ fn attack_clause_names_attacked_player(def: &TriggerDefinition) -> bool {
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker
             | AttackTargetFilter::PlayerAttackedBySourceThisTurn,
         )
         | None => false,
@@ -17521,7 +17522,8 @@ fn trigger_condition_objects(
             | AttackTargetFilter::PlayerOrPlaneswalker
             | AttackTargetFilter::Battle
             | AttackTargetFilter::OwnerOrPlaneswalker
-            | AttackTargetFilter::PlayerOrPermanents,
+            | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker,
         ) => false,
     };
     // CR 109.1: an object noun ("a creature", "a Vehicle", "a spell", "a
@@ -27513,6 +27515,18 @@ pub(crate) fn parse_post_spell_modifier(modifier: &str) -> Option<TargetFilter> 
         return Some(TargetFilter::HasChosenName);
     }
     if let Ok((_, prop)) = all_consuming(parse_source_linked_spell_property).parse(modifier) {
+        return Some(TargetFilter::Typed(
+            TypedFilter::default().properties(vec![prop]),
+        ));
+    }
+
+    // CR 601.2h: "that mana from a Treasure was spent to cast" (Rain of Riches).
+    if let Ok((_, prop)) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("that "),
+        super::oracle_nom::quantity::parse_mana_spent_to_cast_property,
+    ))
+    .parse(modifier)
+    {
         return Some(TargetFilter::Typed(
             TypedFilter::default().properties(vec![prop]),
         ));

@@ -3540,6 +3540,7 @@ fn fallback_with_deadline(
             resume:
                 CostResume::Resolution
                 | CostResume::TeamTapPayment { .. }
+                | CostResume::UnlessPayment { .. }
                 | CostResume::TurnFaceUp { .. },
             ..
         } => issued(|action| matches!(action, GameAction::SelectCards { .. })),

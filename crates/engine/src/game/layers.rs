@@ -6232,6 +6232,9 @@ fn filter_prop_reads_player_state(
         | FilterProp::DistinctFrom { reference: f }
         | FilterProp::TargetsOnly { filter: f }
         | FilterProp::Targets { filter: f } => target_filter_reads_player_state(f, dimension),
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_some_and(|f| target_filter_reads_player_state(f, dimension)),
         // CR 701.3a: the filter-matched host axis nests its own `TargetFilter`,
         // so a life-reading host predicate is routed the same way.
         FilterProp::AttachedTo {
@@ -7332,6 +7335,16 @@ fn live_characteristic_reads(
                 global =
                     global.union(CharacteristicKinds::COLOR.union(CharacteristicKinds::CONTROLLER));
             }
+            // CR 613.1e + CR 613.1f: "each of its colors" reads the recipient's own.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    Keyword::Protection(ProtectionTarget::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    ))
+                    | Keyword::HexproofFrom(crate::types::keywords::HexproofFilter::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    )),
+            } => global = global.union(CharacteristicKinds::COLOR),
             _ => {}
         }
         affected = affected.union(target_filter_characteristic_reads(&e.affected_filter));
@@ -12396,6 +12409,7 @@ impl<'a> FilterTypeLineReads<'a> {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -14382,6 +14396,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CanAttackWithDefender
         | StaticMode::IgnoreLandwalkForBlocking { .. }
         | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanAttackAsThoughHaste
         | StaticMode::CanBlockShadow
         | StaticMode::CanBlockWhileTapped
         | StaticMode::AssignNoCombatDamage
@@ -16136,6 +16151,25 @@ fn apply_continuous_effect_filtered(
                         0,
                     );
                 }
+                // CR 702.11d + CR 702.16i: "hexproof from each of its colors" (Tam, Mindful
+                // First-Year) is one ability per color that the recipient has by now.
+                crate::types::keywords::Keyword::HexproofFrom(
+                    crate::types::keywords::HexproofFilter::EachColor(
+                        crate::types::keywords::ProtectionColorSet::OwnColors,
+                    ),
+                ) => {
+                    for (output_index, color) in obj.color.clone().into_iter().enumerate() {
+                        grant_keyword_instance(
+                            obj,
+                            crate::types::keywords::Keyword::HexproofFrom(
+                                crate::types::keywords::HexproofFilter::Color(color),
+                            ),
+                            effect,
+                            keyword_source,
+                            output_index,
+                        );
+                    }
+                }
                 // CR 702.16 + CR 702.16i: a granted protection quality resolves
                 // (via `keywords::resolve_granted_protection`, pre-read above)
                 // into zero or more concrete qualities — the chosen color / card
@@ -16144,7 +16178,24 @@ fn apply_continuous_effect_filtered(
                 // is self-contained on the recipient and `source_matches_*`
                 // enforces CR 702.16b/d/e/f. An unresolved quality grants nothing.
                 crate::types::keywords::Keyword::Protection(granted) => {
-                    record_protection_start_grant(obj, effect, granted, &granted_protection);
+                    let from_own_colors: Vec<_>;
+                    let granted_protection = if matches!(
+                        granted,
+                        crate::types::keywords::ProtectionTarget::EachColor(
+                            crate::types::keywords::ProtectionColorSet::OwnColors
+                        )
+                    ) {
+                        from_own_colors = obj
+                            .color
+                            .iter()
+                            .copied()
+                            .map(crate::types::keywords::ProtectionTarget::Color)
+                            .collect();
+                        &from_own_colors
+                    } else {
+                        &granted_protection
+                    };
+                    record_protection_start_grant(obj, effect, granted, granted_protection);
                     for (keyword_output_index, quality) in granted_protection.iter().enumerate() {
                         grant_protection_instance(
                             obj,

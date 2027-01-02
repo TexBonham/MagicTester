@@ -648,6 +648,9 @@ fn check_start_your_engines(
     }
 }
 
+/// CR 702.131a + CR 702.131b: "ten or more permanents".
+const CITY_BLESSING_PERMANENTS: usize = 10;
+
 /// CR 702.131b: Ascend on a permanent means "Any time you control ten or more
 /// permanents and you don't have the city's blessing, you get the city's blessing
 /// for the rest of the game." CR 702.131d: Continuous effects are reapplied after
@@ -666,15 +669,49 @@ fn check_city_blessing(
         .filter(|pid| !state.city_blessing.contains(pid))
         .filter(|pid| {
             let status = designation_status(statuses, *pid);
-            status.ascend && status.permanents >= 10
+            status.ascend && status.permanents >= CITY_BLESSING_PERMANENTS
         })
         .collect();
 
     for player_id in players_to_bless {
-        state.city_blessing.insert(player_id);
-        crate::game::layers::mark_layers_full(state);
-        events.push(GameEvent::CityBlessingGained { player_id });
+        bless(state, events, player_id);
         *any_performed = true;
+    }
+}
+
+/// CR 702.131a + CR 702.131d: the player gets the city's blessing for the rest of the game.
+fn bless(state: &mut GameState, events: &mut Vec<GameEvent>, player_id: PlayerId) {
+    state.city_blessing.insert(player_id);
+    crate::game::layers::mark_layers_full(state);
+    events.push(GameEvent::CityBlessingGained { player_id });
+}
+
+/// CR 702.131a: ascend on an instant or sorcery is a spell ability, "if you control ten or more
+/// permanents, you get the city's blessing for the rest of the game". Every such card has it as
+/// its first line, so it is followed before the other instructions (CR 608.2c).
+pub(crate) fn follow_ascend_of_resolving_spell(
+    state: &mut GameState,
+    events: &mut Vec<GameEvent>,
+    spell: ObjectId,
+    controller: PlayerId,
+) {
+    use crate::types::keywords::Keyword;
+    let ascends = state.objects.get(&spell).is_some_and(|object| {
+        object.has_keyword(&Keyword::Ascend)
+            && object
+                .card_types
+                .core_types
+                .iter()
+                .any(|core_type| matches!(core_type, CoreType::Instant | CoreType::Sorcery))
+    });
+    if !ascends || state.city_blessing.contains(&controller) {
+        return;
+    }
+    let battlefield = state.battlefield_phased_in_ids();
+    let statuses = designation_statuses(state, &battlefield);
+    if designation_status(&statuses, controller).permanents >= CITY_BLESSING_PERMANENTS {
+        bless(state, events, controller);
+        crate::game::layers::flush_layers(state);
     }
 }
 

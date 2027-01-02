@@ -693,19 +693,6 @@ const CLASS_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
         &["Creature"],
         &["Goblin"],
     ),
-];
-
-const HEARTSEEKER: &str = "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: \
-Destroy target creature.\"\nEquip {5} ({5}: Attach to target creature you control. Equip only as a \
-sorcery.)";
-const TIBALT_COSMIC_IMPOSTOR: &str = "As Tibalt enters, you get an emblem with \"You may play \
-cards exiled with Tibalt, Cosmic Impostor, and you may spend mana as though it were mana of any \
-color to cast those spells.\"\n[+2]: Exile the top card of each player's library.\n[\u{2212}3]: \
-Exile target artifact or creature.\n[\u{2212}8]: Exile all graveyards. Add {R}{R}{R}.";
-
-/// Exported faces whose quoted granted body names the card where the masker refuses it, so
-/// that name would read the host.
-const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
     (
         BLAZING_TORCH,
         "Blazing Torch",
@@ -713,12 +700,6 @@ const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
         &["Equipment"],
     ),
     (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
-    (
-        MEANDERED_TOWERSHELL,
-        "Meandered Towershell",
-        &["Enchantment"],
-        &["Aura"],
-    ),
     (NINJAS_KUNAI, "Ninja's Kunai", &["Artifact"], &["Equipment"]),
     (
         RAZOR_BOOMERANG,
@@ -732,6 +713,30 @@ const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
         &["Artifact"],
         &["Equipment"],
     ),
+];
+
+const HEARTSEEKER: &str = "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: \
+Destroy target creature.\"\nEquip {5} ({5}: Attach to target creature you control. Equip only as a \
+sorcery.)";
+const SHURIKEN: &str =
+    "Equipped creature has \"{T}, Unattach Shuriken: Shuriken deals 2 damage to \
+target creature. That creature's controller gains control of Shuriken unless it was unattached \
+from a Ninja.\"\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+const TIBALT_COSMIC_IMPOSTOR: &str = "As Tibalt enters, you get an emblem with \"You may play \
+cards exiled with Tibalt, Cosmic Impostor, and you may spend mana as though it were mana of any \
+color to cast those spells.\"\n[+2]: Exile the top card of each player's library.\n[\u{2212}3]: \
+Exile target artifact or creature.\n[\u{2212}8]: Exile all graveyards. Add {R}{R}{R}.";
+
+/// Exported faces whose quoted granted body names the card where the masker refuses it, so
+/// that name would read the host.
+const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
+    (
+        MEANDERED_TOWERSHELL,
+        "Meandered Towershell",
+        &["Enchantment"],
+        &["Aura"],
+    ),
+    (SHURIKEN, "Shuriken", &["Artifact"], &["Equipment"]),
 ];
 
 /// CR 201.5a: no raw U+E0004 may survive into ANY string reachable from
@@ -7087,22 +7092,29 @@ mod toggo_rock {
         assert_resolved(out.final_waiting_for(), state.stack.is_empty());
     }
 
-    /// CR 201.5a: "Unattach Rock" is a position the granter masker refuses, so the name
-    /// would read the host; the token clause does not lower (honest red).
+    /// CR 201.5a: "gains control of Rock" (Shuriken's sentence) is a position the granter
+    /// masker refuses, so the name would read the host; the token clause does not lower
+    /// (honest red).
     #[test]
     fn token_body_refused_granter_name_does_not_lower() {
-        let refused = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
+        let refused = TOGGO.replace(
+            "This creature deals 2 damage to any target",
+            "Target opponent gains control of Rock",
+        );
+        assert_ne!(refused, TOGGO, "reach-guard: the fixture replaced the body");
         let parsed = parse_creator(&refused, "Foo Smith");
         assert!(!trigger_lowers_token(&parsed), "{parsed:#?}");
         let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
         assert!(json.contains("\"type\":\"Unimplemented\""), "{json}");
 
-        // Paired positive: the same frame with "Sacrifice Rock" lowers with the granter.
-        let accepted = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Sacrifice Rock");
-        let parsed = parse_creator(&accepted, "Foo Smith");
-        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
-        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
-        assert!(json.contains("\"type\":\"GrantingObject"), "{json}");
+        // Paired positive: the same frame with a cost that names Rock lowers with the granter.
+        for cost in ["{T}, Sacrifice Rock", "{T}, Unattach Rock"] {
+            let accepted = TOGGO.replace("{1}, {T}, Sacrifice Rock", cost);
+            let parsed = parse_creator(&accepted, "Foo Smith");
+            assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
+            let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+            assert!(json.contains("\"type\":\"GrantingObject"), "{json}");
+        }
     }
 
     /// CR 201.5a: a creator-name reference inside the token's grant to another object would

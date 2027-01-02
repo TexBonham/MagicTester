@@ -1103,9 +1103,11 @@ pub(crate) enum ImperativeFamilyAst {
     Assimilate {
         operand: AssimilateOperand,
     },
-    /// CR 509.1c: Block this turn/combat if able.
+    /// CR 509.1c: Block this turn/combat if able. `attacker_target` is the target that names the
+    /// attacker in the same sentence ("blocks target creature").
     ForceBlock {
         attacker: Option<ForceBlockAttackerRef>,
+        attacker_target: Option<TargetFilter>,
         duration: Duration,
     },
     /// CR 508.1d + CR 506.3: Attack a required DEFENDER this turn/combat if

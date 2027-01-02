@@ -274,7 +274,7 @@ pub(crate) fn refuse_legacy_graveyard_cost_choice(
     Ok(())
 }
 
-fn find_eligible_tap_creatures_targets(
+pub(super) fn find_eligible_tap_creatures_targets(
     state: &GameState,
     player: PlayerId,
     ability: &ResolvedAbility,
@@ -804,6 +804,42 @@ impl PaymentFailure {
 }
 
 /// Build a [`PaymentOutcome::Failed`] from a reason string.
+/// CR 701.3d + CR 201.5a: the Equipment that `player` unattaches to pay for an ability of `source`:
+/// `source` itself, or the Equipment that granted the ability to `source` and is attached to it. It
+/// doesn't matter who controls that one (rulings on Heartseeker).
+pub(super) fn equipment_to_unattach(
+    state: &GameState,
+    player: PlayerId,
+    source: ObjectId,
+    granting_object: Option<ObjectIncarnationRef>,
+    attachment: &TargetFilter,
+) -> Option<ObjectId> {
+    let equipment = match attachment {
+        TargetFilter::GrantingObject { bound } => state
+            .objects
+            .get(
+                &bound
+                    .or(granting_object)
+                    .filter(|it| it.is_current(state))?
+                    .object_id,
+            )
+            .filter(|object| {
+                object.attached_to == Some(super::game_object::AttachTarget::Object(source))
+            }),
+        _ => state
+            .objects
+            .get(&source)
+            .filter(|object| object.controller == player && object.attached_to.is_some()),
+    }?;
+    (equipment.zone == Zone::Battlefield
+        && equipment
+            .card_types
+            .subtypes
+            .iter()
+            .any(|subtype| subtype == "Equipment"))
+    .then_some(equipment.id)
+}
+
 fn payment_failed(reason: impl Into<String>) -> PaymentOutcome {
     PaymentOutcome::Failed {
         reason: PaymentFailure::new(reason),
@@ -2701,7 +2737,8 @@ fn pay_ability_cost_inner(
         // `AbilityCost::is_self_library_position_cost`), the chosen-cards arm (shape:
         // `AbilityCost::chosen_cards_to_library_cost`, whose cards are chosen at a
         // prompt before this payer runs), the chosen-permanent counter arm (shape:
-        // `AbilityCost::counters_on_chosen_permanent_cost`, prompted likewise) and
+        // `AbilityCost::counters_on_chosen_permanent_cost`, prompted likewise), the
+        // exiled-card arm (shape: `AbilityCost::exiled_card_to_graveyard_cost`) and
         // the `SetTapState` arm are
         // activation-only shapes outside `supports_effect_cost_payment`.
         // A replacement on the resulting event can still require a player
@@ -2967,6 +3004,21 @@ fn pay_ability_cost_inner(
                         ));
                     }
                 }
+                // CR 118.3: the payer chooses this card through the
+                // `PayCostKind::PutExiledIntoGraveyard` prompt, whose handler moves it
+                // and removes this leg; the same division of work as above.
+                Effect::ChangeZone { .. } if cost.exiled_card_to_graveyard_cost().is_some() => {
+                    if !matches!(scope, PaymentScope::Activation { .. }) {
+                        return Ok(payment_failed(
+                            "costs that put an exiled card into a graveyard are not payable at resolution",
+                        ));
+                    }
+                    if !dry_run {
+                        return Ok(payment_failed(
+                            "an exiled card to put into a graveyard was not chosen",
+                        ));
+                    }
+                }
                 // CR 118.3 + CR 122.1: the payer chooses this permanent through the
                 // `PayCostKind::PutCounters` prompt, whose handler puts the counters
                 // on it and removes this leg. As with the library cost above, a dry
@@ -3114,27 +3166,15 @@ fn pay_ability_cost_inner(
         // CR 701.3d: Explicit unattach cost. Legality is pre-gated by
         // `AbilityCost::is_payable`; payment clears both sides of the
         // attachment graph and keeps the Equipment on the battlefield.
-        AbilityCost::Unattach => {
-            let obj = state.objects.get(&source_id).ok_or_else(|| {
-                EngineError::InvalidAction("Source object not found for unattach cost".to_string())
-            })?;
-            if obj.zone != Zone::Battlefield
-                || obj.controller != player
-                || !obj
-                    .card_types
-                    .subtypes
-                    .iter()
-                    .any(|subtype| subtype == "Equipment")
-            {
-                return Ok(payment_failed(
-                    "Cannot unattach: source is not a controlled battlefield Equipment",
-                ));
-            }
-            if obj.attached_to.is_none() {
-                return Ok(payment_failed("Cannot unattach: source is not attached"));
-            }
-            if let Some(old_target) = super::effects::attach::unattach(state, source_id) {
-                events.push(GameEvent::unattached(state, source_id, old_target));
+        AbilityCost::Unattach { attachment } => {
+            let granter = scope.granting_object(state, source_id);
+            let Some(equipment) =
+                equipment_to_unattach(state, player, source_id, granter, attachment)
+            else {
+                return Ok(payment_failed("Cannot unattach: no attached Equipment"));
+            };
+            if let Some(old_target) = super::effects::attach::unattach(state, equipment) {
+                events.push(GameEvent::unattached(state, equipment, old_target));
             }
         }
         // CR 606.4: Loyalty abilities use loyalty counter adjustment as their cost.
@@ -4348,7 +4388,7 @@ pub(crate) fn cost_asks_for_mana(cost: &AbilityCost) -> bool {
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -4408,7 +4448,7 @@ pub(crate) fn single_choice_payment(cost: &AbilityCost) -> Option<SingleChoicePa
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -4628,7 +4668,7 @@ pub(crate) fn resolution_cost_includes_impossible_event(
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -4956,7 +4996,7 @@ fn can_pay_resolution(
         AbilityCost::Discard { .. }
         | AbilityCost::Tap
         | AbilityCost::Untap
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         // CR 701.3d: an unattach-from cost is an activation cost, not a
         // resolution-time cost; refuse here like the unit `Unattach`.
         | AbilityCost::UnattachFrom { .. }
@@ -5560,7 +5600,7 @@ mod tests {
                 filter: None,
                 from_zone: None,
             },
-            AbilityCost::Unattach => AbilityCost::Unattach,
+            AbilityCost::Unattach { .. } => AbilityCost::unattach_self(),
             AbilityCost::UnattachFrom { .. } => AbilityCost::UnattachFrom {
                 filter: TargetFilter::Any,
                 count: 1,
@@ -5688,7 +5728,7 @@ mod tests {
                 filter: None,
                 from_zone: None,
             },
-            AbilityCost::Unattach,
+            AbilityCost::unattach_self(),
             AbilityCost::UnattachFrom {
                 filter: TargetFilter::Any,
                 count: 1,

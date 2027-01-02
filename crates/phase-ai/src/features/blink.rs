@@ -33,13 +33,14 @@
 //! unaffected.
 
 use engine::game::DeckEntry;
-use engine::types::ability::{ControllerRef, Effect, TargetFilter, TriggerDefinition, TypeFilter};
+use engine::types::ability::{ControllerRef, Effect, TargetFilter, TriggerDefinition};
 use engine::types::card::CardFace;
 use engine::types::card_type::CoreType;
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use crate::ability_chain::collect_chain_effects;
+use crate::features::aristocrats::type_filter_names_creatures;
 use crate::features::commitment;
 
 /// Commitment floor below which `BlinkPayoffPolicy` opts out. Matches the
@@ -262,17 +263,9 @@ fn etb_filter_is_self_or_friendly_creature(filter: &TargetFilter) -> bool {
 fn filter_contains_creature(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::SelfRef => true,
-        TargetFilter::Typed(typed) => typed.type_filters.iter().any(type_filter_is_creature),
+        TargetFilter::Typed(typed) => typed.type_filters.iter().any(type_filter_names_creatures),
         TargetFilter::Or { filters } => filters.iter().any(filter_contains_creature),
         TargetFilter::And { filters } => filters.iter().any(filter_contains_creature),
-        _ => false,
-    }
-}
-
-fn type_filter_is_creature(tf: &TypeFilter) -> bool {
-    match tf {
-        TypeFilter::Creature => true,
-        TypeFilter::AnyOf(inner) => inner.iter().any(type_filter_is_creature),
         _ => false,
     }
 }

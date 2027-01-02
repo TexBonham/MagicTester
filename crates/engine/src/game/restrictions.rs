@@ -569,6 +569,18 @@ pub(crate) fn spell_cast_record_for(
         // live candidate seam projects the linked copy while it still waits in
         // exile, and that object can only be cast as a prepare spell.
         prepared_copy_source: obj.prepared_copy_source,
+        // CR 601.2h: the payment, once it is made.
+        mana_spent: (obj.mana_spent_to_cast_amount > 0).then(|| {
+            Box::new(crate::types::game_state::CastManaPayment {
+                amount: obj.mana_spent_to_cast_amount,
+                colors: obj.colors_spent_to_cast.clone(),
+                sources: obj
+                    .mana_spent_source_snapshots
+                    .iter()
+                    .map(Into::into)
+                    .collect(),
+            })
+        }),
     }
 }
 
@@ -3519,6 +3531,15 @@ pub(crate) fn attack_target_matches_defended_scope(
         (AttackTargetFilter::PlayerOrPermanents, AttackTarget::Battle(b_id)) => {
             permanent_controller(*b_id) == Some(source_controller)
         }
+        // CR 102.2 + CR 109.4: an opponent of the source's controller, or a planeswalker that one
+        // controls.
+        (AttackTargetFilter::OpponentOrPlaneswalker, AttackTarget::Player(p)) => {
+            super::players::is_opponent(state, source_controller, *p)
+        }
+        (AttackTargetFilter::OpponentOrPlaneswalker, AttackTarget::Planeswalker(pw_id)) => {
+            permanent_controller(*pw_id)
+                .is_some_and(|p| super::players::is_opponent(state, source_controller, p))
+        }
         // CR 508.1c + CR 508.6: "a player it has already attacked this turn" —
         // match only a PLAYER the source has already attacked this turn, read from
         // `creature_attacked_defenders_this_turn` (the single per-creature attack
@@ -5184,6 +5205,7 @@ mod tests {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             }]),
         );
 
@@ -5225,6 +5247,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5244,6 +5267,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
                 crate::types::game_state::SpellCastRecord {
                     linked_exile: Vec::new(),
@@ -5263,6 +5287,7 @@ mod tests {
                     spell_object_id: None,
                     from_outside_game: false,
                     prepared_copy_source: None,
+                    mana_spent: None,
                 },
             ]),
         );

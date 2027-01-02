@@ -3860,6 +3860,7 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -7989,6 +7990,25 @@ pub(crate) fn parse_mana_source_filter(input: &str) -> OracleResult<'_, TargetFi
     }
     let (rest, _) = opt(alt((tag(" sources"), tag(" source")))).parse(rest)?;
     Ok((rest, source_filter))
+}
+
+/// CR 106.3 + CR 601.2h: "mana from a Treasure was spent to cast", as a quality of the
+/// spells a sentence is about (Rain of Riches, Shadow the Hedgehog). A pronoun for the
+/// spell after it is left to the caller.
+pub(crate) fn parse_mana_spent_to_cast_property(input: &str) -> OracleResult<'_, FilterProp> {
+    map(
+        delimited(
+            tag("mana from "),
+            parse_mana_source_filter,
+            tag(" was spent to cast"),
+        ),
+        |source_filter| FilterProp::ManaSpentToCast {
+            metric: CastManaSpentMetric::FromSource { source_filter },
+            comparator: Comparator::GE,
+            count: 1,
+        },
+    )
+    .parse(input)
 }
 
 /// CR 107.4h: The snow mana symbol `{S}`. Matched case-insensitively because

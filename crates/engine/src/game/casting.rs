@@ -1476,6 +1476,7 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::SameName
@@ -7822,6 +7823,27 @@ pub(crate) fn elected_exile_permission_source(
     }
 }
 
+/// CR 601.2a + CR 601.2b: the static that lends its exile zone to a cast with a cost of its own
+/// (face down; free through Dracogenesis). That cast uses the permission up like a paid one. A
+/// card with a permission of its own is taken to be cast through that.
+pub(super) fn exile_rider_permission_authority(
+    state: &GameState,
+    player: PlayerId,
+    exiled_id: ObjectId,
+) -> Option<CastingVariant> {
+    let object = state.objects.get(&exiled_id)?;
+    if !object.casting_permissions.is_empty() {
+        return None;
+    }
+    exile_cast_permission_source_matching(
+        state,
+        player,
+        exiled_id,
+        static_source_is_normal_cost_authority,
+    )
+    .map(|(source, frequency, _)| CastingVariant::ExilePermission { source, frequency })
+}
+
 fn graveyard_permission_sources(
     state: &GameState,
     player: PlayerId,
@@ -9680,52 +9702,28 @@ fn cast_free_origin_admits_object(
 /// a graveyard for its mana cost, whoever owns it. "You may cast Dragon spells without paying
 /// their mana costs" (Dracogenesis) names no zone, so it can stand in for that cost there, too.
 /// It can't where the permission is an alternative cost itself (flashback, another "without
-/// paying", life instead of mana): only one can be applied. A cost with {X} is left as it is,
-/// because no choice is offered there and X would have to be 0.
+/// paying", life instead of mana): only one can be applied. That is the question every method
+/// with a cost of its own asks (`CastingVariant::is_independent_alternative_cost_rider`).
 fn castable_there_for_its_mana_cost(
     state: &GameState,
     player: PlayerId,
     obj: &crate::game::game_object::GameObject,
 ) -> bool {
-    use crate::types::statics::{CastCostMode, CastExtraCost, ExileCastCost};
-    if casting_costs::cost_has_x(&obj.mana_cost) {
-        return false;
-    }
-    let replaces_mana = |extra: &Option<CastExtraCost>| {
-        matches!(
-            extra,
-            Some(CastExtraCost {
-                mode: CastCostMode::Alternative,
-                ..
-            })
-        )
+    let free = CastingVariant::HandPermission {
+        source: obj.id,
+        frequency: CastFrequency::Unlimited,
     };
     let by_a_grant_on_the_card = || {
-        play_from_exile_permission_source(
-            state,
-            obj,
-            player,
-            state.turn_number,
-            Some(CardPlayMode::Cast),
-        )
-        .is_some()
+        play_from_exile_object_in_cast_path(obj)
+            && has_exile_cast_permission(state, obj, player, state.turn_number, Some(free))
     };
     match obj.zone {
-        Zone::Exile => {
-            by_a_grant_on_the_card()
-                || exile_cast_permission_source_full(state, player, obj.id, None).is_some_and(
-                    |source| {
-                        source.cost == ExileCastCost::PayNormalCost
-                            && !replaces_mana(source.extra_cost)
-                    },
-                )
-        }
+        Zone::Exile => by_a_grant_on_the_card(),
         Zone::Library => top_of_library_grant_for_object(state, player, obj.id, CardPlayMode::Cast)
             .is_some_and(|grant| grant.alt_cost.is_none()),
         Zone::Graveyard => {
             by_a_grant_on_the_card()
-                || graveyard_permission_source(state, player, obj.id)
-                    .is_some_and(|source| !replaces_mana(source.extra_cost))
+                || !graveyard_authority_announcements(state, player, obj.id, Some(free)).is_empty()
         }
         _ => false,
     }
@@ -11747,14 +11745,33 @@ fn casting_candidates(
         // makes that choice and shows the alternative's non-mana cost. The
         // printed option then stands for both, and castability judges it by
         // either route (`graveyard_permission_option_folds_rider`).
-        let printed: Vec<_> = graveyard_authority_announcements(state, player, object_id, None)
+        let mut printed: Vec<_> = graveyard_authority_announcements(state, player, object_id, None)
             .into_iter()
             .map(|authority| CastingCandidate::announced(authority.variant, authority.announcement))
             .collect();
         let riders = graveyard_rider_candidates(state, player, object_id, obj);
+        // CR 118.9 + CR 601.2b: the free cast of a static that names no zone (Dracogenesis),
+        // under each permission that lends it the graveyard.
+        let free: Vec<_> = unlimited_hand_cast_free_source(state, player, obj)
+            .map(|source| CastingVariant::HandPermission {
+                source,
+                frequency: CastFrequency::Unlimited,
+            })
+            .into_iter()
+            .flat_map(|free| {
+                graveyard_authority_announcements(state, player, object_id, Some(free))
+                    .into_iter()
+                    .map(move |authority| CastingCandidate::announced(free, authority.announcement))
+            })
+            .collect();
+        // CR 118.6: a mana cost that a card doesn't have is no way to pay beside the free cast.
+        if !free.is_empty() && matches!(obj.mana_cost, ManaCost::NoCost) {
+            printed.clear();
+        }
         let fold_rider = match (printed.as_slice(), riders.as_slice()) {
             ([printed], [rider]) => {
                 candidates.is_empty()
+                    && free.is_empty()
                     && object_grants.is_empty()
                     && printed
                         .announcement
@@ -11774,6 +11791,7 @@ fn casting_candidates(
         if !fold_rider {
             announced_permission_options.extend(riders);
         }
+        announced_permission_options.extend(free);
     }
 
     if obj.zone == Zone::Library {
@@ -12097,6 +12115,31 @@ fn casting_candidates(
                 && (candidates.len() >= 2 || candidates.contains(&CastingVariant::Warp))
             {
                 candidates.insert(0, CastingVariant::Normal);
+            }
+        }
+    } else if obj.zone != Zone::Graveyard {
+        // CR 118.9 + CR 601.2b: a static that names no zone (Dracogenesis) offers its free cast
+        // beside the paid one from exile, the top of a library and the command zone, too. The
+        // graveyard's options name their permission and are listed above.
+        if let Some(source) = unlimited_hand_cast_free_source(state, player, obj) {
+            let pays_the_mana_cost = |variant: CastingVariant| {
+                matches!(
+                    variant,
+                    CastingVariant::Normal | CastingVariant::ExilePermission { .. }
+                )
+            };
+            let paid_is_listed = candidates.iter().copied().any(pays_the_mana_cost)
+                || announced_permission_options
+                    .iter()
+                    .chain(&object_grants)
+                    .any(|candidate| pays_the_mana_cost(candidate.variant));
+            candidates.push(CastingVariant::HandPermission {
+                source,
+                frequency: CastFrequency::Unlimited,
+            });
+            // CR 118.6: a mana cost that the card doesn't have can't be paid.
+            if !paid_is_listed && !matches!(obj.mana_cost, ManaCost::NoCost) {
+                candidates.push(CastingVariant::Normal);
             }
         }
     }
@@ -17828,6 +17871,7 @@ impl<'a> SpellCostView<'a> {
                 | FilterProp::HasXInManaCost
                 | FilterProp::HasXInActivationCost
                 | FilterProp::WasKicked
+                | FilterProp::ManaSpentToCast { .. }
                 | FilterProp::HasManaAbility
                 | FilterProp::HasNoAbilities
                 | FilterProp::Named { .. }
@@ -25880,11 +25924,20 @@ pub(super) fn cast_target_route(
         }
     };
     let dependent = requires_additional_cost_declaration_before_targets(ability);
-    let kicker = state
+    let printed_cost = state
         .objects
         .get(&object_id)
-        .is_some_and(|o| matches!(o.additional_cost, Some(AdditionalCost::Kicker { .. })));
-    if (dependent && kicker)
+        .and_then(|object| object.additional_cost.as_ref());
+    let kicker = matches!(printed_cost, Some(AdditionalCost::Kicker { .. }));
+    // A printed "you may" cost that belongs to no keyword (behold a creature) isn't queued.
+    let optional = matches!(
+        printed_cost,
+        Some(AdditionalCost::Optional {
+            repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
+            ..
+        })
+    );
+    if (dependent && (kicker || optional))
         || ((dependent || ability_chain_has_gift_delivery(ability))
             && !casting_costs::build_effective_additional_cost_queue(state, player, object_id)
                 .is_empty())
@@ -26685,11 +26738,16 @@ pub(crate) fn additional_cost_paid_declaration_target_constraints(
 
 /// CR 601.2b + CR 601.2c + CR 702.33d: whether the targets depend on an
 /// additional cost, so that cost is announced first: a paid "instead" override
-/// with its own declaration, or a target count that reads the kick count.
+/// with its own declaration, a further target that only the paid cost adds
+/// ("If this spell was kicked, it deals 2 damage to another target creature"),
+/// or a target count that reads the kick count.
 pub(crate) fn requires_additional_cost_declaration_before_targets(
     ability: &ResolvedAbility,
 ) -> bool {
-    additional_cost_paid_declaration(ability).is_some() || target_count_reads_kicker(ability)
+    additional_cost_paid_declaration(ability).is_some()
+        || std::iter::successors(Some(ability), |node| node.sub_ability.as_deref())
+            .any(super::ability_utils::waits_for_a_cost)
+        || target_count_reads_kicker(ability)
 }
 
 /// CR 601.2c: whether a stack-timed target count reads how often the spell was
@@ -34105,6 +34163,9 @@ fn activation_mana_color_constraint(
             .chosen_color()
             .map(ActivationManaColorConstraint::Only)
             .unwrap_or(ActivationManaColorConstraint::Impossible),
+        Some(ActivationManaPaymentRestriction::OnlyColorForX(color)) => {
+            ActivationManaColorConstraint::Only(color)
+        }
     }
 }
 
@@ -35370,7 +35431,8 @@ fn alternative_keyword_kind(tag: AbilityTag) -> Option<KeywordKind> {
         | AbilityTag::Backup
         | AbilityTag::PowerUp
         | AbilityTag::Augment
-        | AbilityTag::Modular => None,
+        | AbilityTag::Modular
+        | AbilityTag::ClassLevel => None,
     }
 }
 
@@ -35482,7 +35544,7 @@ fn substitute_defined_activation_x(
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -37055,11 +37117,12 @@ pub(super) fn announced_x_mana_is_payable(
 
 /// CR 107.3a + CR 107.3d + CR 118.3: an `{X}` whose `floor` is above 0 ("X can't be 0.")
 /// is affordable only if the cost at that floor is, so `cost` is judged with X set
-/// to it, in the mana and in every other leg that reads X. `None` when the cost has no
-/// `{X}` mana leg or its X may be 0.
+/// to it, in the mana and in every other leg that reads X. "Remove one or more counters"
+/// (Ooze Flux) is such an X, too. `None` when the cost has neither or its X may be 0.
 fn activation_cost_at_x_floor(cost: &AbilityCost, floor: u32) -> Option<AbilityCost> {
-    casting_costs::extract_x_mana_cost(cost)?;
-    (floor > 0).then(|| activation_cost_at_x(cost, floor))
+    let reads_x = casting_costs::extract_x_mana_cost(cost).is_some()
+        || casting_costs::cost_removes_x_counters(cost);
+    (reads_x && floor > 0).then(|| activation_cost_at_x(cost, floor))
 }
 
 /// `cost` with the announced X in its mana and in every other leg that reads X.
@@ -40832,9 +40895,10 @@ fn activation_cost_announces_x(ability: &ResolvedAbility, cost: &AbilityCost) ->
         || casting_costs::cost_needs_activation_x_announcement(ability, cost)
 }
 
-/// CR 601.2c: how far to look for an X that gives a legal target: one more than the
-/// greatest mana value, power or toughness a target can have ("mana value less than X").
-/// A target that doesn't ask for one of these ("X target creatures") has a small X, too.
+/// CR 601.2c: how far to look for an X that gives a legal target: one more than the greatest
+/// mana value, power or toughness a target can have ("mana value less than X"). A target that
+/// doesn't ask for one of these exactly ("X target creatures", "power X or less") has a small X,
+/// too.
 fn greatest_x_a_target_asks_for(state: &GameState, floor: u32) -> u32 {
     state
         .objects
@@ -46051,6 +46115,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -47224,7 +47289,7 @@ fn ability_cost_has_positive_mana_leg(cost: &AbilityCost) -> bool {
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert

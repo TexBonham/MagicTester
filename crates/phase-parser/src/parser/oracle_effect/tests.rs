@@ -34821,22 +34821,36 @@ fn force_block_targeted() {
     );
 }
 
+/// CR 601.2c: "target creature blocks target creature" (Hunt Down) announces the blocker, then the
+/// attacker, and asks for a block of that attacker.
 #[test]
-fn force_block_with_named_target_preserves_generic_requirement() {
-    // Hunt Down — retain the pre-existing generic grammar when the target
-    // creature is named between the block verb and duration.
-    let e = parse_effect("Target creature blocks target creature this turn if able.");
+fn force_block_with_a_second_target_names_the_attacker() {
+    let chain = parse_effect_chain(
+        "Target creature blocks target creature this turn if able.",
+        AbilityKind::Spell,
+    );
     assert!(
         matches!(
-            e,
+            &*chain.effect,
             Effect::ForceBlock {
                 target: TargetFilter::Typed(_),
-                attacker: None,
+                attacker: Some(
+                    crate::types::ability::ForceBlockAttackerRef::DeclaredTarget { index: 1 }
+                ),
                 duration: Duration::UntilEndOfTurn,
             }
         ),
-        "Expected generic ForceBlock with turn duration, got {:?}",
-        e
+        "{chain:?}"
+    );
+    let attacker = chain.sub_ability.expect("the attacker is a target, too");
+    assert!(
+        matches!(
+            &*attacker.effect,
+            Effect::TargetOnly {
+                target: TargetFilter::Typed(_)
+            }
+        ),
+        "{attacker:?}"
     );
 }
 
@@ -89477,6 +89491,9 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         }
         FilterProp::TargetsOnly { filter } => filter_has_chosen_color(filter),
         FilterProp::Targets { filter } => filter_has_chosen_color(filter),
+        FilterProp::ManaSpentToCast { metric, .. } => {
+            metric.source_filter().is_some_and(filter_has_chosen_color)
+        }
         // CR 701.3a: the filter-matched host axis boxes a whole `TargetFilter`,
         // so a stamped prop can sit inside it.
         FilterProp::AttachedTo {

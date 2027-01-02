@@ -10,9 +10,9 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     ActivationRestriction, AggregateFunction, AttackedYouScope, AttackerBlockStatus,
-    BlockPairDirection, CardTypeSetSource, CommanderOwnership, Comparator, ControllerRef,
-    CountScope, DamageKindFilter, Designation, Duration, Effect, FilterProp, ObjectProperty,
-    ObjectScope, Parity, ParitySource, PlayerFilter, PlayerRelation, PlayerScope,
+    BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, CommanderOwnership, Comparator,
+    ControllerRef, CountScope, DamageKindFilter, Designation, Duration, Effect, FilterProp,
+    ObjectProperty, ObjectScope, Parity, ParitySource, PlayerFilter, PlayerRelation, PlayerScope,
     ProtectionDoesNotRemove, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
     SharedQualityRelation, SubtypeExclusion, TargetFilter, TypeFilter, TypedFilter, ZoneRef,
 };
@@ -23014,27 +23014,41 @@ fn static_enchanted_creature_dynamic_where_x() {
     );
 }
 
+/// CR 302.6 + CR 508.1a: a permission to attack, no haste.
 #[test]
-fn static_enchanted_creature_can_attack_as_though_haste() {
-    // Non-standard keyword: "enchanted creature can attack as though it had haste"
-    // CR 702.10: Haste-equivalent for aura-granted attack permission.
-    let def = parse_static_line("Enchanted creature can attack as though it had haste.")
-        .expect("should parse 'can attack as though it had haste'");
-    assert_eq!(def.mode, StaticMode::Continuous);
-    assert_eq!(
-        def.affected,
-        Some(TargetFilter::Typed(
-            TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]),
-        ))
-    );
-    assert!(
-        def.modifications
-            .contains(&ContinuousModification::AddKeyword {
-                keyword: Keyword::Haste,
-            }),
-        "Expected AddKeyword(Haste), got {:?}",
-        def.modifications
-    );
+fn can_attack_as_though_haste_is_its_own_mode() {
+    let enchanted = TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]);
+    let opponents = crate::types::triggers::AttackTargetFilter::OpponentOrPlaneswalker;
+    for (line, affected, defended, conditional) in [
+        (
+            "Enchanted creature can attack as though it had haste.",
+            TargetFilter::Typed(enchanted),
+            None,
+            false,
+        ),
+        (
+            "All creatures can attack your opponents and planeswalkers your opponents control as though those creatures had haste.",
+            TargetFilter::Typed(TypedFilter::creature()),
+            Some(opponents),
+            false,
+        ),
+        (
+            "This creature can attack as though it had haste unless it entered this turn.",
+            TargetFilter::SelfRef,
+            None,
+            true,
+        ),
+    ] {
+        let def = parse_static_line(line).expect(line);
+        assert_eq!(def.mode, StaticMode::CanAttackAsThoughHaste, "{line}");
+        assert_eq!(def.affected, Some(affected), "{line}");
+        assert_eq!(def.attack_defended, defended, "{line}");
+        assert!(def.modifications.is_empty(), "{line}");
+        let condition = conditional.then(|| StaticCondition::Not {
+            condition: Box::new(StaticCondition::SourceEnteredThisTurn),
+        });
+        assert_eq!(def.condition, condition, "{line}");
+    }
 }
 
 #[test]
@@ -31618,8 +31632,59 @@ fn static_tardis_bay_reads_the_mana_value_after_the_timing_phrase() {
     assert_eq!(counted.properties, [mana_value]);
 }
 
-/// The cast history holds neither the source of a spell's mana nor its targets, so
-/// these printed lines are unparsed. Yume's second sentence has no reader.
+/// CR 601.2h + CR 611.3a: Rain of Riches. The mana that paid for a spell limits both the
+/// spell that gains cascade and the spells that the ordinal counts. Shadow the Hedgehog
+/// says it behind the keyword.
+#[test]
+fn static_spells_are_told_apart_by_the_mana_spent_to_cast_them() {
+    let spent = |subtype_or_type: TypedFilter| FilterProp::ManaSpentToCast {
+        metric: CastManaSpentMetric::FromSource {
+            source_filter: TargetFilter::Typed(subtype_or_type),
+        },
+        comparator: Comparator::GE,
+        count: 1,
+    };
+    let rain = parse_static_line(
+        "The first spell you cast each turn that mana from a Treasure was spent to cast has cascade.",
+    )
+    .unwrap();
+    let from_a_treasure = spent(TypedFilter::default().subtype("Treasure".to_string()));
+    let Some(TargetFilter::Typed(affected)) = &rain.affected else {
+        panic!("expected Typed affected, got {:?}", rain.affected);
+    };
+    assert_eq!(affected.controller, Some(ControllerRef::You));
+    assert_eq!(affected.properties, std::slice::from_ref(&from_a_treasure));
+    let counted = assert_first_spell_gate(
+        rain.condition.as_ref().expect("expected first-spell gate"),
+        false,
+    );
+    let TargetFilter::Typed(counted) = counted else {
+        panic!("expected Typed counted filter, got {counted:?}");
+    };
+    assert_eq!(counted.properties, [from_a_treasure]);
+
+    let shadow = parse_static_line(
+        "Each spell you cast has split second if mana from an artifact was spent to cast it.",
+    )
+    .unwrap();
+    assert_eq!(
+        shadow.mode,
+        StaticMode::CastWithKeyword {
+            keyword: Keyword::SplitSecond,
+        }
+    );
+    let Some(TargetFilter::Typed(affected)) = &shadow.affected else {
+        panic!("expected Typed affected, got {:?}", shadow.affected);
+    };
+    assert_eq!(
+        affected.properties,
+        [spent(TypedFilter::new(TypeFilter::Artifact))]
+    );
+    assert!(shadow.condition.is_none(), "{:?}", shadow.condition);
+}
+
+/// The cast history doesn't hold a spell's targets, so Head of the Class's line is
+/// unparsed. Yume's second sentence has no reader.
 #[test]
 fn unreadable_first_spell_lines_are_visible_gaps() {
     let parse = |name: &str, types: &[&str], text: &str| {
@@ -31643,17 +31708,6 @@ fn unreadable_first_spell_lines_are_visible_gaps() {
             parsed.abilities
         );
     };
-
-    let rain = parse(
-        "Rain of Riches",
-        &["Enchantment"],
-        "When this enchantment enters, create two Treasure tokens.\nThe first spell you cast each turn that mana from a Treasure was spent to cast has cascade.",
-    );
-    assert_gap(
-        &rain,
-        "The first spell you cast each turn that mana from a Treasure was spent to cast has cascade",
-    );
-    assert_eq!(rain.triggers.len(), 1, "{:?}", rain.triggers);
 
     let class = parse(
         "Head of the Class",
@@ -31706,6 +31760,7 @@ fn nth_qualified_spell_reader_reads_the_whole_subject() {
         "the first spell you cast with mana value 3 or less each turn",
         "the first spell you cast each turn with mana value 3 or less",
         "the first spell you cast from exile each turn with mana value 3 or less",
+        "the first spell you cast each turn that mana from a treasure was spent to cast",
         "the first non-lemur creature spell with flying you cast during each of your turns",
         "the first spell each opponent casts each turn",
     ] {
@@ -31725,7 +31780,6 @@ fn nth_qualified_spell_reader_reads_the_whole_subject() {
         [
             "the first creature spell of the chosen type you cast each turn",
             "the first spell of the chosen color you cast each turn",
-            "the first spell you cast each turn that mana from a treasure was spent to cast",
             "the first spell you cast during each of your turns that targets a creature",
             "the first spell you cast this game",
             "the first spell you cast",

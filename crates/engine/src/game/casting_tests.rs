@@ -5256,6 +5256,7 @@ fn record_one_spell_cast_this_turn(state: &mut GameState, player: PlayerId) {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         }]),
     );
 }
@@ -13432,6 +13433,7 @@ fn self_cost_reduction_applies_from_graveyard() {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             },
             crate::types::SpellCastRecord {
                 linked_exile: Vec::new(),
@@ -13451,6 +13453,7 @@ fn self_cost_reduction_applies_from_graveyard() {
                 spell_object_id: None,
                 from_outside_game: false,
                 prepared_copy_source: None,
+                mana_spent: None,
             },
         ]),
     );
@@ -32692,6 +32695,7 @@ fn first_qualified_spell_reducer_only_applies_to_first_matching_spell() {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         }]),
     );
 
@@ -32816,6 +32820,7 @@ fn first_x_spell_reducer_uses_x_filter_dynamic_counter_count_and_first_gate() {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         }]),
     );
 
@@ -32899,6 +32904,7 @@ fn opponent_first_noncreature_tax_uses_caster_history() {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         }]),
     );
 
@@ -40370,7 +40376,7 @@ mod unattach_cost {
     fn pays_by_detaching_source_equipment() {
         let mut state = setup_game_at_main_phase();
         let (equipment, creature) = attached_equipment(&mut state);
-        let cost = AbilityCost::Unattach;
+        let cost = AbilityCost::unattach_self();
 
         assert!(cost.is_payable_for_spell(&state, PlayerId(0), equipment));
         pay_ability_cost_for_activation(
@@ -40396,7 +40402,7 @@ mod unattach_cost {
         crate::game::effects::attach::unattach(&mut state, equipment);
 
         assert!(
-            !AbilityCost::Unattach.is_payable_for_spell(&state, PlayerId(0), equipment),
+            !AbilityCost::unattach_self().is_payable_for_spell(&state, PlayerId(0), equipment),
             "unattach cost requires an attached source permanent"
         );
     }
@@ -40416,7 +40422,7 @@ mod unattach_cost {
         assert!(state.objects[&equipment].attached_to.is_some());
         assert!(state.objects[&creature].attachments.contains(&equipment));
         assert!(
-            !AbilityCost::Unattach.is_payable_for_spell(&state, PlayerId(0), equipment),
+            !AbilityCost::unattach_self().is_payable_for_spell(&state, PlayerId(0), equipment),
             "unattach cost is Equipment-only"
         );
     }
@@ -55537,6 +55543,7 @@ fn convoke_query_before_record_unaffected_by_snapshot() {
             spell_object_id: None,
             from_outside_game: false,
             prepared_copy_source: None,
+            mana_spent: None,
         }]
         .into(),
     );

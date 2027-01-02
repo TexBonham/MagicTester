@@ -28246,6 +28246,7 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
         AttackTargetFilter::Owner,
         AttackTargetFilter::OwnerOrPlaneswalker,
         AttackTargetFilter::PlayerOrPermanents,
+        AttackTargetFilter::OpponentOrPlaneswalker,
         AttackTargetFilter::Monarch,
         AttackTargetFilter::PlayerAttackedBySourceThisTurn,
     ];
@@ -28259,6 +28260,7 @@ fn attack_anaphor_rebind_gate_covers_only_player_yielding_attack_scopes() {
             | AttackTargetFilter::Owner
             | AttackTargetFilter::OwnerOrPlaneswalker
             | AttackTargetFilter::PlayerOrPermanents
+            | AttackTargetFilter::OpponentOrPlaneswalker
             | AttackTargetFilter::PlayerAttackedBySourceThisTurn => false,
         };
         assert_eq!(
@@ -41633,8 +41635,8 @@ fn unreadable_any_number_reveal_filter_is_an_unimplemented_gap() {
 #[test]
 fn ir_facade_demotes_a_refused_granter_name() {
     let mut ir = parse_oracle_ir(
-        "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: Destroy target creature.\"\nEquip {5}",
-        "Heartseeker",
+        "Equipped creature has \"{T}, Unattach Shuriken: Shuriken deals 2 damage to target creature. That creature's controller gains control of Shuriken unless it was unattached from a Ninja.\"\nEquip {2}",
+        "Shuriken",
         &[],
         &["Artifact".to_string()],
         &["Equipment".to_string()],

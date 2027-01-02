@@ -5181,6 +5181,11 @@ pub enum ForceBlockAttackerRef {
     Source,
     /// "blocks that Wolf if able" from a narrowed attack trigger event.
     EventSource,
+    /// CR 601.2c + CR 608.2c: a target that the spell or ability announced, by its place among
+    /// them: the creature that an earlier sentence targeted ("Up to one other target creature
+    /// blocks it", Monstrous Step) or the second one of "target creature blocks target creature"
+    /// (Hunt Down).
+    DeclaredTarget { index: usize },
 }
 
 // ---------------------------------------------------------------------------
@@ -8999,6 +9004,16 @@ pub enum FilterProp {
     /// (Vine Gecko). Live evaluation reads `pending_cast` / `GameObject.kickers_paid`;
     /// turn-history evaluation reads `SpellCastRecord.was_kicked`.
     WasKicked,
+    /// CR 106.3 + CR 601.2h: Matches spells by the mana spent to cast them. Used for
+    /// "that mana from a Treasure was spent to cast" (Rain of Riches) and "if mana from
+    /// an artifact was spent to cast it" (Shadow the Hedgehog). Live evaluation reads
+    /// the spell's payment; turn-history evaluation reads the payment its
+    /// `SpellCastRecord` kept.
+    ManaSpentToCast {
+        metric: CastManaSpentMetric,
+        comparator: Comparator,
+        count: u32,
+    },
     /// CR 605.1: Matches objects that have at least one ability classified as a
     /// mana ability by the engine's authoritative mana-ability classifier.
     /// Used for library filters such as "artifact card with a mana ability".
@@ -9242,6 +9257,7 @@ impl FilterProp {
             | FilterProp::HasXInManaCost
             | FilterProp::HasXInActivationCost
             | FilterProp::WasKicked
+            | FilterProp::ManaSpentToCast { .. }
             | FilterProp::HasManaAbility
             | FilterProp::HasNoAbilities
             | FilterProp::Named { .. }
@@ -10555,6 +10571,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -10705,6 +10722,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         FilterProp::SharesQuality { reference, .. } => reference.as_deref().is_some_and(recurse),
         // CR 115.9b/9c: the stack entry's target-side filters.
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => recurse(filter),
+        FilterProp::ManaSpentToCast { metric, .. } => metric.source_filter().is_some_and(recurse),
         // CR 608.2c: prop-level combinators.
         FilterProp::Not { prop } => filter_prop_contains(prop, leaf),
         FilterProp::AnyOf { props } => props.iter().any(|p| filter_prop_contains(p, leaf)),
@@ -11019,6 +11037,9 @@ pub fn filter_prop_grammar_any(
             FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
                 filter_grammar_any(filter, visit)
             }
+            FilterProp::ManaSpentToCast { metric, .. } => metric
+                .source_filter()
+                .is_some_and(|inner| filter_grammar_any(inner, visit)),
             // The filter-matched host is part of the filter grammar: its inner
             // filter can itself name a target, event subject or typed quality.
             FilterProp::AttachedTo {
@@ -11664,6 +11685,19 @@ pub fn rewrite_filter_prop<C>(
                     slot_context,
                 )
             })
+        }
+        FilterProp::ManaSpentToCast { metric, .. } => {
+            if let Some(filter) = metric.source_filter_mut() {
+                rewrite_filter_props(
+                    filter,
+                    rewrite_node,
+                    rewrite,
+                    post_property,
+                    complete,
+                    object_information_available,
+                    slot_context,
+                );
+            }
         }
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
             rewrite_filter_props(
@@ -12474,6 +12508,11 @@ fn spell_history_prop_is_evaluable(prop: &FilterProp) -> bool {
             matches!(owner, None | Some(ControllerRef::You))
         }
         FilterProp::Cmc { value, .. } => matches!(value, QuantityExpr::Fixed { .. }),
+        // The record keeps the characteristics each source of the mana had, the same
+        // facts as it keeps of a spell.
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_none_or(spell_history_filter_is_evaluable),
         FilterProp::ManaValueParity { parity } => matches!(parity, ParitySource::Fixed(_)),
         FilterProp::AnyOf { props } => props.iter().all(spell_history_prop_is_evaluable),
         FilterProp::Not { prop } => spell_history_prop_is_evaluable(prop),
@@ -14527,6 +14566,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         FilterProp::Targets { filter } | FilterProp::TargetsOnly { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
+        FilterProp::ManaSpentToCast { metric, .. } => metric
+            .source_filter()
+            .is_some_and(|filter| target_filter_has_unsupported_selected_ref(filter, true)),
         FilterProp::DifferentNameFrom { filter } => {
             target_filter_has_unsupported_selected_ref(filter, true)
         }
@@ -15489,6 +15531,23 @@ pub enum CastManaSpentMetric {
     OfColor { color: ManaType },
     /// Amount of mana whose source matched the filter at payment time.
     FromSource { source_filter: TargetFilter },
+}
+
+impl CastManaSpentMetric {
+    /// The filter for the sources of the mana, when the metric names one.
+    pub fn source_filter(&self) -> Option<&TargetFilter> {
+        match self {
+            Self::FromSource { source_filter } => Some(source_filter),
+            Self::Total | Self::DistinctColors | Self::OfColor { .. } => None,
+        }
+    }
+
+    pub fn source_filter_mut(&mut self) -> Option<&mut TargetFilter> {
+        match self {
+            Self::FromSource { source_filter } => Some(source_filter),
+            Self::Total | Self::DistinctColors | Self::OfColor { .. } => None,
+        }
+    }
 }
 
 /// CR 612.2 + CR 107.4: How a mana-spent condition's color was written. A
@@ -22692,8 +22751,18 @@ pub enum AbilityCost {
         from_zone: Option<Zone>,
     },
     /// CR 701.3d: Unattach this Equipment from the object it is equipping.
-    /// Used by activated costs such as Sunforger's "Unattach this Equipment".
-    Unattach,
+    /// Used by activated costs such as Sunforger's "Unattach this Equipment"
+    /// ([`Self::unattach_self`]). CR 201.5a: in an ability that an Equipment grants
+    /// ("Equipped creature has "{T}, Unattach Heartseeker: …""), `attachment` is the
+    /// granter, [`TargetFilter::GrantingObject`]; it comes off the creature that has
+    /// the ability.
+    Unattach {
+        #[serde(
+            default = "default_target_filter_self_ref",
+            skip_serializing_if = "target_filter_is_self_ref"
+        )]
+        attachment: TargetFilter,
+    },
     /// CR 701.3d + CR 608.2k: Unattach `count` attachments matching `filter`
     /// from the source host as a cost; the detached object stays on the
     /// battlefield and becomes this ability's cost-referent (Captain America's
@@ -22837,6 +22906,13 @@ fn default_say_repetitions() -> u32 {
 }
 
 impl AbilityCost {
+    /// CR 701.3d: "Unattach this Equipment."
+    pub fn unattach_self() -> Self {
+        Self::Unattach {
+            attachment: TargetFilter::SelfRef,
+        }
+    }
+
     /// Un-card (no CR entry): a spoken payment said once, at the payer's pace.
     pub fn say_phrase(phrase: impl Into<String>) -> Self {
         Self::SayPhrase {
@@ -22899,7 +22975,7 @@ pub fn is_direct_resolution_optional_payment_branch(cost: &AbilityCost) -> bool 
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -22989,7 +23065,7 @@ pub fn supported_at_resolution(cost: &AbilityCost) -> bool {
         | AbilityCost::RemoveCounter { .. }
         | AbilityCost::ReturnToHand { .. }
         | AbilityCost::Mill { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         // CR 701.3d: an unattach-from cost is paid at activation via the
         // interactive `PayCost { UnattachFrom }` detour, never at resolution.
         | AbilityCost::UnattachFrom { .. }
@@ -23116,7 +23192,7 @@ macro_rules! define_ability_cost_quantity_walk {
             | AbilityCost::TapCreatures { .. }
             | AbilityCost::RemoveCounter { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23171,7 +23247,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23356,7 +23432,7 @@ impl AbilityCost {
             | AbilityCost::TapCreatures { .. }
             | AbilityCost::Exert
             // CR 701.3d: unattaching leaves the object on the battlefield.
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             // Battlefield -> graveyard.
             | AbilityCost::Sacrifice(_)
@@ -23426,7 +23502,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23454,7 +23530,8 @@ impl AbilityCost {
     /// they are.** CR 118.6 is about *objects with no mana cost* — a property of
     /// the card. `Unimplemented`, an unexpanded `PerCounter`, and an `EffectCost`
     /// shape outside `supports_effect_cost_payment`,
-    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost`,
+    /// `exiled_card_to_graveyard_cost` and
     /// `counters_on_chosen_permanent_cost` are limits of **this engine's payment
     /// authority**, which CR 118.6 says nothing about. What IS borrowed
     /// from CR 118.6 is only the *distinction it names* — never-payable versus a
@@ -23469,7 +23546,8 @@ impl AbilityCost {
     /// payment path; this is a second such site and the `EffectCost` fallback in
     /// `costs.rs` a third. Widening it without revisiting all three silently
     /// changes what this read-out claims.
-    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost`,
+    /// `exiled_card_to_graveyard_cost` and
     /// `counters_on_chosen_permanent_cost` are each read by both this arm and the
     /// `costs.rs` payment arm, so the two cannot disagree on those shapes.
     pub fn payability_verdict_is_resource_based(&self) -> bool {
@@ -23478,7 +23556,8 @@ impl AbilityCost {
             // `supports_effect_cost_payment` admits (PutCounter{SelfRef} /
             // Mana{Fixed} / Draw by a context-ref player) and for the
             // library shapes `is_self_library_position_cost` and
-            // `chosen_cards_to_library_cost` and the chosen-permanent counter shape
+            // `chosen_cards_to_library_cost`, the exiled-card shape
+            // `exiled_card_to_graveyard_cost` and the chosen-permanent counter shape
             // `counters_on_chosen_permanent_cost` admit; a shape that reaches the
             // payment-path fallback is refused on every board.
             // `supports_cumulative_upkeep_payment`
@@ -23492,6 +23571,7 @@ impl AbilityCost {
                 self.supports_effect_cost_payment()
                     || self.is_self_library_position_cost()
                     || self.chosen_cards_to_library_cost().is_some()
+                    || self.exiled_card_to_graveyard_cost().is_some()
                     || self.counters_on_chosen_permanent_cost().is_some()
             }
             // CR 702.24a: cumulative upkeep is "put an age counter on this
@@ -23562,7 +23642,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -23767,6 +23847,28 @@ impl AbilityCost {
         })
     }
 
+    /// CR 118.1: single recognizer for the effect cost whose payer chooses one exiled
+    /// card and puts it into its owner's graveyard: a card exiled with the source
+    /// (Shelob, Dread Weaver; Void Maw) or one that an opponent owns (Void Attendant).
+    /// Returns the filter for that card. Like
+    /// [`Self::chosen_cards_to_library_cost`] it stays outside
+    /// `supports_effect_cost_payment`, because it needs a payer choice.
+    pub fn exiled_card_to_graveyard_cost(&self) -> Option<&TargetFilter> {
+        let AbilityCost::EffectCost { effect } = self else {
+            return None;
+        };
+        match effect.as_ref() {
+            Effect::ChangeZone {
+                origin: Some(Zone::Exile),
+                destination: Zone::Graveyard,
+                target,
+                up_to: false,
+                ..
+            } => Some(target),
+            _ => None,
+        }
+    }
+
     /// CR 118.1 + CR 122.1: single recognizer for the effect cost whose payer
     /// chooses one permanent they control and puts counters on it. It stays
     /// outside `supports_effect_cost_payment`, the resolution and
@@ -23880,7 +23982,7 @@ impl AbilityCost {
             AbilityCost::PayEnergy { .. } => vec![CostCategory::PaysEnergy],
             AbilityCost::PaySpeed { .. } => vec![CostCategory::PaysSpeed],
             AbilityCost::ReturnToHand { .. } => vec![CostCategory::ReturnsToHand],
-            AbilityCost::Unattach => vec![CostCategory::Unattaches],
+            AbilityCost::Unattach { .. } => vec![CostCategory::Unattaches],
             AbilityCost::UnattachFrom { .. } => vec![CostCategory::Unattaches],
             AbilityCost::Mill { .. } => vec![CostCategory::Mills],
             AbilityCost::Exert => vec![CostCategory::Exerts],
@@ -23974,7 +24076,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -24060,7 +24162,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -24113,7 +24215,7 @@ impl AbilityCost {
             | AbilityCost::PayEnergy { .. }
             | AbilityCost::PaySpeed { .. }
             | AbilityCost::ReturnToHand { .. }
-            | AbilityCost::Unattach
+            | AbilityCost::Unattach { .. }
             | AbilityCost::UnattachFrom { .. }
             | AbilityCost::Mill { .. }
             | AbilityCost::Exert
@@ -24839,6 +24941,13 @@ pub enum DamageSource {
     /// when the instruction's reflexive trigger is created.
     Referent {
         object: Option<ObjectIncarnationRef>,
+    },
+    /// CR 201.5a + CR 120.1: the object that granted the ability ("Equipped creature has
+    /// "{T}, Sacrifice Blazing Torch: Blazing Torch deals 2 damage to any target""). `bound` is
+    /// stamped as [`TargetFilter::GrantingObject`]'s is.
+    GrantingObject {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bound: Option<ObjectIncarnationRef>,
     },
     /// CR 120.1 + CR 601.2c: Every leading object target is an independent
     /// damage source; each deals damage to the shared recipient (the final
@@ -33576,6 +33685,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -33833,6 +33943,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::HasXInManaCost
         | FilterProp::HasXInActivationCost
         | FilterProp::WasKicked
+        | FilterProp::ManaSpentToCast { .. }
         | FilterProp::HasManaAbility
         | FilterProp::HasNoAbilities
         | FilterProp::Named { .. }
@@ -42173,6 +42284,9 @@ pub enum AbilityTag {
     Augment,
     /// CR 702.43a: This ability originated from a Modular keyword definition — stamped only on the dies-transfer triggered ability, never on the "enters with N +1/+1 counters" static half.
     Modular,
+    /// CR 717.2a: "[Cost]: Level N" of a Class. No keyword, but mana can be restricted to it
+    /// ("to gain a Class level", Sorcerer Class).
+    ClassLevel,
 }
 
 impl AbilityTag {
@@ -42192,6 +42306,7 @@ impl AbilityTag {
             AbilityTag::Equip => "equip",
             AbilityTag::Augment => "augment",
             AbilityTag::Modular => "modular",
+            AbilityTag::ClassLevel => "class level",
         }
     }
 
@@ -42209,6 +42324,7 @@ impl AbilityTag {
             "equip" => Some(AbilityTag::Equip),
             "augment" => Some(AbilityTag::Augment),
             "modular" => Some(AbilityTag::Modular),
+            "class level" => Some(AbilityTag::ClassLevel),
             _ => None,
         }
     }
@@ -42283,6 +42399,11 @@ pub enum ActivationManaPaymentRestriction {
     /// "Spend only mana of the chosen color to activate this ability." The
     /// source's live chosen color is resolved at payment time.
     OnlySourceChosenColor,
+    /// CR 601.2b + CR 602.2b: "Spend only black mana on X" on an ability whose mana cost is
+    /// `{X}` and nothing else (Crypt Rats), so that the color holds for the whole payment. The
+    /// parser leaves the sentence unread behind any other cost. The spell's form is
+    /// [`CastingRestriction::SpendOnlyOnX`].
+    OnlyColorForX(ManaColor),
 }
 
 /// Structured spell-casting restrictions parsed from Oracle text.
@@ -58262,7 +58383,7 @@ mod tests {
                 TypedFilter::new(TypeFilter::Artifact).into(),
                 1,
             )),
-            AbilityCost::Unattach,
+            AbilityCost::unattach_self(),
         ];
         let json = serde_json::to_string(&costs).unwrap();
         let deserialized: Vec<AbilityCost> = serde_json::from_str(&json).unwrap();
@@ -60174,7 +60295,7 @@ mod tests {
                 ),
                 (
                     "unattach",
-                    AbilityCost::Unattach,
+                    AbilityCost::unattach_self(),
                     vec![CostCategory::Unattaches],
                 ),
                 (

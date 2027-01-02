@@ -35,7 +35,7 @@ use crate::types::card::DraftEffect;
 use crate::types::card_type::CoreType;
 use crate::types::format::{DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
 use crate::types::keywords::{EscapeCost, FlashbackCost, Keyword, KeywordKind};
-use crate::types::mana::{ManaCost, ManaSpellGrant};
+use crate::types::mana::{ManaCost, ManaCostShard, ManaSpellGrant};
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::replacements::ReplacementEvent;
@@ -58,7 +58,7 @@ use super::oracle_attraction::parse_attraction_visit_triggers;
 use super::oracle_casting::{
     additional_cost_line_text, extract_spend_only_on_x_prefix, is_cast_this_spell_only_line,
     parse_additional_cost_copy_trigger, parse_additional_cost_line, parse_casting_restriction_line,
-    parse_conditional_self_payment, parse_spell_casting_option_line,
+    parse_conditional_self_payment, parse_spell_casting_option_line, parse_spend_only_on_x_clause,
     split_additional_cost_trailing_spell_reduction, split_additional_cost_when_you_do,
 };
 use super::oracle_class::parse_class_oracle_text;
@@ -6293,7 +6293,7 @@ fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool 
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -10671,7 +10671,7 @@ fn find_mandatory_cost<'a, T>(
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert
@@ -10793,6 +10793,30 @@ fn activation_zone_from_self_effect(def: &AbilityDefinition) -> Option<Zone> {
     activation_zone
 }
 
+/// CR 113.6m: "Put this card from your graveyard on top of your library" (Champion of Stray Souls,
+/// Bookwurm). `Effect::PutAtLibraryPosition` keeps no origin, so the zone is read from the words.
+fn zone_named_for_self_put_into_library(
+    def: &AbilityDefinition,
+    effect_text: &str,
+) -> Option<Zone> {
+    let Effect::PutAtLibraryPosition {
+        target: TargetFilter::SelfRef,
+        ..
+    } = *def.effect
+    else {
+        return None;
+    };
+    let lower = effect_text.to_lowercase();
+    let (_, zone, _) = scan_preceded(&lower, |i| {
+        preceded(
+            (alt((tag("this card"), tag("~"))), tag(" from your ")),
+            super::oracle_nom::filter::parse_zone_word,
+        )
+        .parse(i)
+    })?;
+    (zone != Zone::Battlefield).then_some(zone)
+}
+
 /// CR 608.2k: Source zone of a non-self `AbilityCost::Exile` component
 /// ("Exile a nonland card from your hand"), if present. Effect-side companion
 /// to `activation_zone_from_self_cost`: returns `None` for a self-ref exile
@@ -10820,9 +10844,6 @@ fn parse_activated_ability_ir(
     current_ability_index: Option<PrintedAbilityIndex>,
     ctx: &mut ParseContext,
 ) -> (AbilityIr, String) {
-    let (effect_text, activation_mana_payment_restriction) =
-        strip_activated_mana_payment_restriction(effect_text);
-    let (effect_text, constraints) = strip_activated_constraints(effect_text);
     // CR 207.2c / CR 207.2d: drop a leading ability-/flavor-word label so the cost
     // after the em-dash parses (covers 5–6-word Universes-Beyond flavor names that
     // exceed the 4-word ability-word cap, e.g. "The Most Important Punch in History
@@ -10831,6 +10852,9 @@ fn parse_activated_ability_ir(
     let cost_text = strip_activated_cost_label(cost_text).unwrap_or(cost_text);
     let normalized_cost_text = normalize_self_refs_for_static(cost_text, card_name);
     let cost = parse_activation_cost(&normalized_cost_text);
+    let (effect_text, activation_mana_payment_restriction) =
+        strip_activated_mana_payment_restriction(effect_text, &cost);
+    let (effect_text, constraints) = strip_activated_constraints(effect_text);
 
     // CR 608.2k: expose this ability's exile-cost source zone so the effect
     // parser can disambiguate "the exiled card" as a cost-paid-object
@@ -10902,7 +10926,10 @@ fn parse_activated_ability_ir(
     // unpayable rather than merely suboptimal. Reversing this precedence
     // regresses that card.
     let cost_activation_zone = activation_zone_from_self_cost(&cost);
-    let effect_activation_zone = activation_zone_from_self_effect(&lowered_for_activation_zone);
+    let effect_activation_zone = activation_zone_from_self_effect(&lowered_for_activation_zone)
+        .or_else(|| {
+            zone_named_for_self_put_into_library(&lowered_for_activation_zone, &effect_text)
+        });
     ir.shell.activation_zone = lowered_for_activation_zone.activation_zone.or({
         match (cost_activation_zone, effect_activation_zone) {
             // A self-sacrifice is paid from the battlefield, but Battlefield is
@@ -10919,6 +10946,11 @@ fn parse_activated_ability_ir(
         ir.shell.activation_restrictions = constraints.restrictions;
     }
     ir.shell.activation_mana_payment_restriction = activation_mana_payment_restriction;
+    // CR 601.2b: "remove one or more counters" announces an X of one at least (Ooze Flux). "X" and
+    // "any number of" may be 0.
+    if scan_contains(&normalized_cost_text.to_lowercase(), "remove one or more ") {
+        ir.shell.min_x_value = ir.shell.min_x_value.max(1);
+    }
     ir.shell.activator_filter = constraints.activator_filter.or_else(|| {
         constraints
             .any_player_may_activate
@@ -10935,10 +10967,15 @@ fn parse_activated_ability_ir(
 /// color to activate this ability." from an activated ability's effect body.
 /// This is intentionally an all-consuming nom grammar: other possessives,
 /// colors, subjects, or trailing words stay in the effect text and therefore
-/// remain an explicit residual parse gap rather than weakening a cost rule.
-fn strip_activated_mana_payment_restriction(
-    text: &str,
-) -> (&str, Option<ActivationManaPaymentRestriction>) {
+/// remain an explicit residual parse gap rather than weakening a cost rule. The same holds for
+/// "Spend only black mana on X" ([`strip_color_for_x_rider`]).
+fn strip_activated_mana_payment_restriction<'a>(
+    text: &'a str,
+    cost: &AbilityCost,
+) -> (&'a str, Option<ActivationManaPaymentRestriction>) {
+    if let Some((rest, restriction)) = strip_color_for_x_rider(text, cost) {
+        return (rest, Some(restriction));
+    }
     const SUFFIX: &str = ". spend only mana of the chosen color to activate this ability";
     let lower = text.to_lowercase();
     let parsed = nom_on_lower(text, &lower, |input| {
@@ -10955,6 +10992,51 @@ fn strip_activated_mana_payment_restriction(
         ),
         None => (text, None),
     }
+}
+
+/// CR 601.2b + CR 602.2b: strip the last sentence "Spend only [color] mana on X." from the text of
+/// an activated ability or of one of its modes. Read only where `{X}` is the whole mana cost: then
+/// the color holds for all the mana paid.
+pub(crate) fn strip_color_for_x_rider<'a>(
+    text: &'a str,
+    cost: &AbilityCost,
+) -> Option<(&'a str, ActivationManaPaymentRestriction)> {
+    if !mana_cost_is_only_x(cost) {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let (prefix, restriction, rest) = scan_preceded(&lower, parse_spend_only_on_x_clause)?;
+    let CastingRestriction::SpendOnlyOnX { colors } = restriction else {
+        return None;
+    };
+    let [color] = colors[..] else {
+        return None;
+    };
+    let kept = text.get(..prefix.len())?.trim_end();
+    rest.trim()
+        .is_empty()
+        .then_some((kept, ActivationManaPaymentRestriction::OnlyColorForX(color)))
+}
+
+/// Whether the mana that this cost asks for is `{X}` (or `{X}{X}`) and nothing else.
+fn mana_cost_is_only_x(cost: &AbilityCost) -> bool {
+    fn mana_parts(cost: &AbilityCost) -> Vec<&ManaCost> {
+        match cost {
+            AbilityCost::Mana { cost } => vec![cost],
+            AbilityCost::Composite { costs } => costs.iter().flat_map(mana_parts).collect(),
+            _ => vec![],
+        }
+    }
+    let parts = mana_parts(cost);
+    !parts.is_empty()
+        && parts.iter().all(|part| match part {
+            ManaCost::Cost { shards, generic } => {
+                *generic == 0
+                    && !shards.is_empty()
+                    && shards.iter().all(|shard| *shard == ManaCostShard::X)
+            }
+            _ => false,
+        })
 }
 
 /// Parse Oracle text into structured ability definitions.
@@ -12876,9 +12958,11 @@ fn latched_caster_count(node: &DefinitionNode<'_>) -> usize {
 fn granter_reference_count(tree: &serde_json::Value) -> usize {
     match tree {
         serde_json::Value::Object(map) => {
+            // `DamageSource::GrantingObject` is a key, not a tag.
             usize::from(
                 map.get("type")
-                    .is_some_and(|tag| tag == "GrantingObject" || tag == "GrantingObjectCaster"),
+                    .is_some_and(|tag| tag == "GrantingObject" || tag == "GrantingObjectCaster")
+                    || map.contains_key("GrantingObject"),
             ) + map.values().map(granter_reference_count).sum::<usize>()
         }
         serde_json::Value::Array(items) => items.iter().map(granter_reference_count).sum(),
@@ -12979,7 +13063,7 @@ fn demote_lifetimes_in_cost(cost: &mut AbilityCost) {
         | AbilityCost::PayEnergy { .. }
         | AbilityCost::PaySpeed { .. }
         | AbilityCost::ReturnToHand { .. }
-        | AbilityCost::Unattach
+        | AbilityCost::Unattach { .. }
         | AbilityCost::UnattachFrom { .. }
         | AbilityCost::Mill { .. }
         | AbilityCost::Exert

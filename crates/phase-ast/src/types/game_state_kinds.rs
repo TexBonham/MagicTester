@@ -645,6 +645,10 @@ impl CastingVariant {
             | CastingVariant::Warp
             | CastingVariant::Sneak { .. }
             | CastingVariant::WebSlinging { .. }
+            // CR 118.9 + CR 601.2b: "you may cast Dragon spells without paying their mana costs"
+            // (Dracogenesis) names no zone. From exile, a library or a graveyard it is applied to
+            // a cast that something else permits, so that has to be a normal-cost route.
+            | CastingVariant::HandPermission { .. }
             // CR 601.2b + CR 702.37c / CR 702.168b: the fixed face-down {3}.
             | CastingVariant::FaceDown => true,
             CastingVariant::Normal
@@ -672,7 +676,6 @@ impl CastingVariant {
             | CastingVariant::Mayhem
             | CastingVariant::Disturb
             | CastingVariant::GraveyardPermission { .. }
-            | CastingVariant::HandPermission { .. }
             | CastingVariant::ExilePermission { .. } => false,
         }
     }

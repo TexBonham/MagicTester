@@ -34,7 +34,7 @@ use engine::types::ability::{
     TypeFilter, TypedFilter,
 };
 use engine::types::card::CardFace;
-use engine::types::card_type::CoreType;
+use engine::types::card_type::{noncreature_subtype_set, CoreType};
 use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
@@ -239,13 +239,16 @@ fn typed_filter_is_creature_you_control(typed: &TypedFilter) -> bool {
     if matches!(typed.controller, Some(ControllerRef::Opponent)) {
         return false;
     }
-    typed.type_filters.iter().any(type_filter_is_creature)
+    typed.type_filters.iter().any(type_filter_names_creatures)
 }
 
-fn type_filter_is_creature(tf: &TypeFilter) -> bool {
+/// CR 205.3m: whether a type word names creatures: the card type, or a creature type alone ("other
+/// Goblins you control get +1/+1"), which also covers a kindred permanent of that type.
+pub(crate) fn type_filter_names_creatures(tf: &TypeFilter) -> bool {
     match tf {
         TypeFilter::Creature => true,
-        TypeFilter::AnyOf(inner) => inner.iter().any(type_filter_is_creature),
+        TypeFilter::Subtype(subtype) => noncreature_subtype_set(subtype).is_none(),
+        TypeFilter::AnyOf(inner) => inner.iter().any(type_filter_names_creatures),
         _ => false,
     }
 }
@@ -318,7 +321,7 @@ pub(crate) fn typed_filter_is_creature_you_control_or_any(typed: &TypedFilter) -
     }) {
         return false;
     }
-    typed.type_filters.iter().any(type_filter_is_creature)
+    typed.type_filters.iter().any(type_filter_names_creatures)
 }
 
 /// True if this face produces creature tokens or returns creatures from graveyard.
@@ -379,7 +382,7 @@ fn is_creature_fodder_effect(e: &&Effect) -> bool {
 
 fn filter_references_creature(filter: &TargetFilter) -> bool {
     match filter {
-        TargetFilter::Typed(typed) => typed.type_filters.iter().any(type_filter_is_creature),
+        TargetFilter::Typed(typed) => typed.type_filters.iter().any(type_filter_names_creatures),
         TargetFilter::Or { filters } | TargetFilter::And { filters } => {
             filters.iter().any(filter_references_creature)
         }
@@ -893,7 +896,7 @@ mod tests {
         assert!(feast_filter
             .type_filters
             .iter()
-            .any(type_filter_is_creature));
+            .any(type_filter_names_creatures));
         assert!(!is_creature_dies_trigger(&grim_feast));
 
         let mortuary = parsed_zone_change_trigger(

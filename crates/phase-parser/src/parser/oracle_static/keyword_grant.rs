@@ -7,6 +7,7 @@ use super::support::*;
 use crate::types::ability::{AggregateFunction, ObjectProperty, PropertyAggregate};
 use nom::character::complete::alphanumeric1;
 use nom::combinator::{map_opt, not, peek};
+use nom::sequence::separated_pair;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -335,6 +336,21 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
     ))
     .parse(keyword_str)
     .map_or(keyword_str, |(_, keyword)| keyword);
+    // CR 601.2h: "... has split second if mana from an artifact was spent to cast it"
+    // (Shadow the Hedgehog): the condition is about each spell, so it narrows which
+    // spells have the keyword.
+    let (keyword_str, mana_spent) = all_consuming(separated_pair(
+        take_until::<_, _, VE<'_>>(" if "),
+        tag(" if "),
+        terminated(
+            nom_quantity::parse_mana_spent_to_cast_property,
+            alt((tag(" it"), tag(" that spell"))),
+        ),
+    ))
+    .parse(keyword_str)
+    .map_or((keyword_str, None), |(_, (keyword, spent))| {
+        (keyword, Some(spent))
+    });
 
     // Parse the keyword — must be a valid keyword. A trailing "where X is …"
     // clause binds an earlier variable-X mana-value qualifier on the subject.
@@ -354,6 +370,8 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
     // patterns below would grant the keyword to every spell.
     match parse_nth_qualified_spell_filter(subject) {
         NthQualifiedSpell::NotApplicable => {}
+        // No card counts spells and names their mana outside the counted subject.
+        _ if mana_spent.is_some() => return None,
         spell @ (NthQualifiedSpell::Supported { .. } | NthQualifiedSpell::UnsupportedQualifier) => {
             return nth_qualified_spell_grant(
                 spell,
@@ -415,6 +433,17 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
                 Some(FilterProp::Cmc { comparator, value })
             },
         );
+        // CR 601.2h: "Spells you cast that mana from a Treasure was spent to cast".
+        let mana_spent = mana_spent.or_else(|| {
+            let (rest, prop) = preceded(
+                tag::<_, _, VE<'_>>("that "),
+                nom_quantity::parse_mana_spent_to_cast_property,
+            )
+            .parse(cursor)
+            .ok()?;
+            cursor = rest.trim_start();
+            Some(prop)
+        });
         // CR 105.2: trailing "that's one or more colors"/"that's exactly N colors" relative clause → ColorCount.
         let color_props = if let Some((props, consumed)) =
             crate::parser::oracle_target::parse_that_clause_suffix(cursor, None)
@@ -472,6 +501,7 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
         };
         let mut extra_props = supertype_props;
         extra_props.extend(color_props);
+        extra_props.extend(mana_spent);
         // CR-correct affected scope: `apply_spell_keyword_subject_constraints`
         // recurses into `TargetFilter::Or` so compound type prefixes ("instant
         // and sorcery spells you cast have affinity for creatures") preserve
@@ -491,6 +521,10 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
             def = def.condition(condition);
         }
         return Some(def);
+    }
+    // The subjects below are cards or every player's spells: none reads its mana.
+    if mana_spent.is_some() {
+        return None;
     }
 
     // Pattern 2: "Creature cards you own that aren't on the battlefield have flash" (Teferi,

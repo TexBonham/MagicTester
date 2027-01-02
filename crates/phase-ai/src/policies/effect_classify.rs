@@ -2685,7 +2685,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::BlockRestriction { .. }
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
-        | StaticMode::CanAttackWithDefender => true,
+        | StaticMode::CanAttackWithDefender
+        | StaticMode::CanAttackAsThoughHaste => true,
         // Exhaustive: classify each new StaticMode explicitly here to decide
         // whether it rides a trick.
         StaticMode::Continuous
@@ -2849,6 +2850,7 @@ fn static_mode_is_bound_to_combat(mode: &StaticMode) -> bool {
             | StaticMode::MustBeBlocked { .. }
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::CanAttackWithDefender
+            | StaticMode::CanAttackAsThoughHaste
     )
 }
 

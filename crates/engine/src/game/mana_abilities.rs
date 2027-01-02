@@ -3529,6 +3529,12 @@ pub(super) fn advance_mana_ability_activation(
         &pending.chosen_counter_counts,
         pending.chosen_x,
     ) {
+        // CR 601.2b: "remove one or more counters" (Rasputin, the Oneiromancer) removes one at least.
+        let min = if next_chosen_counter_leaf_is_literal_x(state, &pending) {
+            min.max(ability_def.min_x_value)
+        } else {
+            min
+        };
         if min > max {
             return Err(EngineError::ActionNotAllowed(
                 "Not enough counters to pay the announced X for every cost clause".to_string(),
@@ -7135,7 +7141,8 @@ fn mill_for_mana_cost(
 /// An `EffectCost` that puts chosen cards into the library is excluded too: it
 /// needs the payer's choice, and CR 605.1a likewise disqualifies its ability.
 ///
-/// So is one that puts counters on a permanent the payer chooses.
+/// So is one that puts counters on a permanent, or an exiled card into a graveyard, that
+/// the payer chooses.
 ///
 /// The self put-counter `EffectCost` stays admitted because Wall of Roots pays
 /// through it, but it does not yet meet that contract: a CR 616.1 replacement
@@ -7146,6 +7153,7 @@ fn is_self_contained_mana_subcost(cost: &AbilityCost) -> bool {
             !matches!(effect.as_ref(), Effect::Draw { .. })
                 && cost.chosen_cards_to_library_cost().is_none()
                 && cost.counters_on_chosen_permanent_cost().is_none()
+                && cost.exiled_card_to_graveyard_cost().is_none()
         }
         AbilityCost::Untap
         | AbilityCost::Exert
