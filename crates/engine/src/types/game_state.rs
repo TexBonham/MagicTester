@@ -832,16 +832,23 @@ mod departed_activation_tally_map {
 }
 
 /// Serde module for an `AbilityResolutionKey -> u32` map: an `Indexed` key
-/// encodes as `"{source}_{index}"` and an `Activated` key as its usage-key
-/// encoding, which always carries `#`.
+/// encodes as `"{source}_{index}"`, a `Triggered` key as its definition reference
+/// behind `TRIGGERED_PREFIX`, and an `Activated` key as its usage-key encoding,
+/// which always carries `#` and starts with a number.
 mod ability_resolution_key_map {
     use super::{ability_usage_key_map, AbilityResolutionKey, ObjectId};
     use serde::{de, ser::SerializeMap, Deserializer, Serializer};
     use std::fmt;
 
+    const TRIGGERED_PREFIX: &str = "triggered:";
+
     pub(super) fn encode_key(key: &AbilityResolutionKey) -> String {
         match key {
             AbilityResolutionKey::Activated(key) => ability_usage_key_map::encode_key(key),
+            AbilityResolutionKey::Triggered(reference) => format!(
+                "{TRIGGERED_PREFIX}{}",
+                serde_json::to_string(reference).expect("a definition reference serializes")
+            ),
             AbilityResolutionKey::Indexed {
                 source,
                 ability_index,
@@ -850,6 +857,11 @@ mod ability_resolution_key_map {
     }
 
     fn decode_key(raw: &str) -> Result<AbilityResolutionKey, String> {
+        if let Some(reference) = raw.strip_prefix(TRIGGERED_PREFIX) {
+            return serde_json::from_str(reference)
+                .map(|reference| AbilityResolutionKey::Triggered(Box::new(reference)))
+                .map_err(|error| format!("invalid ability resolution key: {raw}: {error}"));
+        }
         if raw.contains('#') {
             return ability_usage_key_map::decode_key(raw)
                 .map(|key| AbilityResolutionKey::Activated(Box::new(key)));
@@ -2520,11 +2532,14 @@ pub struct AbilityUsageKey {
 
 /// CR 113.2c + CR 707.10b: the instance a "the Nth time this ability has
 /// resolved this turn" count is kept for — an activated ability by the usage
-/// key bound at its announcement (CR 602.2a), any other ability by its source
+/// key bound at its announcement (CR 602.2a), a triggered ability by the exact
+/// definition that triggered (CR 400.7: a permanent that left and came back, or
+/// turned its other face up, has other ones), any other ability by its source
 /// and stamped slot.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AbilityResolutionKey {
     Activated(Box<AbilityUsageKey>),
+    Triggered(Box<TriggerDefinitionRef>),
     Indexed {
         source: ObjectId,
         ability_index: usize,
@@ -3706,6 +3721,10 @@ pub struct ZoneChangeCombatStatus {
     /// CR 400.7: exact permanent recipient at capture; never rebound on reads.
     #[serde(default)]
     pub attack_target_identity: Option<ObjectIncarnationRef>,
+    /// CR 701.15b + CR 603.10a: whether the object was goaded, in or out of combat. A
+    /// source that goads by a static ability may leave in the same event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goaded: bool,
 }
 
 /// CR 508.1a: Snapshot of a creature's public characteristics when it was
@@ -68176,6 +68195,8 @@ mod tests {
         resolution_values.insert(slot(1), 11);
         resolution_values.insert(slot(2), 12);
         resolution_values.insert(activated.clone(), 13);
+        let triggered = AbilityResolutionKey::Triggered(Box::new(printed_trigger_ref(3)));
+        resolution_values.insert(triggered.clone(), 14);
         let native: Vec<_> = resolution_values.keys().cloned().collect();
         let mut sorted = native.clone();
         sorted.sort();
@@ -68192,9 +68213,14 @@ mod tests {
             values: resolution_values.clone(),
         })
         .expect("resolution-key fixture should serialize");
+        let triggered_bytes =
+            serde_json::to_string(&ability_resolution_key_map::encode_key(&triggered))
+                .expect("definition reference encodes");
         assert_eq!(
             resolution_bytes,
-            format!(r#"{{"values":{{{activated_bytes}:13,"7_0":10,"7_1":11,"7_2":12}}}}"#)
+            format!(
+                r#"{{"values":{{{activated_bytes}:13,{triggered_bytes}:14,"7_0":10,"7_1":11,"7_2":12}}}}"#
+            )
         );
         let encoded_map = &resolution_bytes[r#"{"values":"#.len()..resolution_bytes.len() - 1];
         let resolution_round_trip: HashMap<AbilityResolutionKey, u32> =
@@ -68206,7 +68232,12 @@ mod tests {
             resolution_round_trip,
             resolution_values.into_iter().collect::<HashMap<_, _>>()
         );
-        for malformed in [r#"{"7":1}"#, r#"{"x_0":1}"#, r#"{"7#-#2#fp##":1}"#] {
+        for malformed in [
+            r#"{"7":1}"#,
+            r#"{"x_0":1}"#,
+            r#"{"7#-#2#fp##":1}"#,
+            r#"{"triggered:7":1}"#,
+        ] {
             assert!(
                 ability_resolution_key_map::deserialize::<_, HashMap<AbilityResolutionKey, u32>>(
                     &mut serde_json::Deserializer::from_str(malformed),

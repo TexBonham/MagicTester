@@ -12,8 +12,8 @@ use crate::types::ability::{
 };
 use crate::types::counter::CounterType;
 use crate::types::events::{
-    flip_result, BoundActivationCost, ExertOrigin, GameEvent, LifeChangePosition, PlayerActionKind,
-    TriggeredAbilityOrigin,
+    flip_result, BoundActivationCost, CounteredObjectKind, ExertOrigin, GameEvent,
+    LifeChangePosition, PlayerActionKind, TriggeredAbilityOrigin,
 };
 use crate::types::game_state::{DamageRecord, GameState, TriggerSourceContext};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
@@ -3832,8 +3832,14 @@ pub(super) fn match_countered(
         object_id,
         countered_by,
         countered_by_controller,
+        countered,
     } = event
     {
+        // CR 701.6a: every countered trigger is about a spell; a countered ability is none.
+        match countered {
+            CounteredObjectKind::Spell => {}
+            CounteredObjectKind::Ability => return false,
+        }
         // CR 701.6: Check the countered object against valid_card (type/name filter).
         if !valid_card_matches(trigger, state, *object_id, source_context) {
             return false;
@@ -4255,24 +4261,28 @@ pub(super) fn match_life_lost(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::LifeChanged {
-        player_id,
-        amount,
-        position,
-        ..
-    } = event
-    {
-        if *amount >= 0 || !life_occurrence_matches(trigger, *position) {
-            return false;
-        }
-        // CR 119.3: optional per-event magnitude constraint ("loses exactly N life").
-        if !life_amount_matches(trigger, *amount) {
-            return false;
-        }
-        valid_player_matches(trigger, state, *player_id, source_context)
-    } else {
-        false
-    }
+    // CR 119.3: optional per-event magnitude constraint ("loses exactly N life").
+    matches!(
+        event,
+        GameEvent::LifeChanged {
+            amount, position, ..
+        } if life_occurrence_matches(trigger, *position) && life_amount_matches(trigger, *amount)
+    ) && life_loss_filters_match(event, trigger, source_context, state)
+}
+
+/// CR 119.3: who loses life, without how much and whether it is the first loss of the turn. Those
+/// two are asked of the whole loss of a combat damage step (`life_loss_occurrences`).
+pub(super) fn life_loss_filters_match(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    matches!(
+        event,
+        GameEvent::LifeChanged { player_id, amount, .. }
+            if *amount < 0 && valid_player_matches(trigger, state, *player_id, source_context)
+    )
 }
 
 /// CR 119.3: Match life changed events (gain or loss). Fires when `amount != 0`.
@@ -4923,8 +4933,14 @@ pub(super) fn match_milled(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::Milled { object_id, .. } = event {
-        valid_card_matches(trigger, state, *object_id, source_context)
+    if let GameEvent::Milled {
+        player_id,
+        object_id,
+        ..
+    } = event
+    {
+        valid_player_matches(trigger, state, *player_id, source_context)
+            && valid_card_matches(trigger, state, *object_id, source_context)
     } else {
         false
     }
@@ -8868,6 +8884,7 @@ mod tests {
             object_id: countered_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(0),
+            countered: Default::default(),
         };
 
         assert!(match_countered(
@@ -8911,6 +8928,7 @@ mod tests {
             object_id: countered_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(1),
+            countered: Default::default(),
         };
 
         assert!(!match_countered(
@@ -8970,6 +8988,7 @@ mod tests {
             object_id: own_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(1),
+            countered: Default::default(),
         };
         assert!(
             match_countered(
@@ -8986,6 +9005,7 @@ mod tests {
             object_id: opponent_spell,
             countered_by: countering_source,
             countered_by_controller: PlayerId(0),
+            countered: Default::default(),
         };
         assert!(
             !match_countered(

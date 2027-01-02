@@ -11,7 +11,7 @@ use crate::types::ability::{
     CounterSourceRider, Duration, Effect, EffectError, EffectKind, ResolvedAbility,
     SpellStackToGraveyardReplacement, StaticDefinition, TargetFilter, TargetRef,
 };
-use crate::types::events::{GameEvent, Targeter};
+use crate::types::events::{CounteredObjectKind, GameEvent, Targeter};
 use crate::types::game_state::{
     BatchCompletion, CastingVariant, CounterPopulation, CounterSpellDelivery, GameState,
     StackEntry, StackEntryKind,
@@ -417,6 +417,10 @@ fn drive_counters(
             object_id: target.entry,
             countered_by: ability.source_id,
             countered_by_controller: ability.controller,
+            countered: match target.spell {
+                Some(_) => CounteredObjectKind::Spell,
+                None => CounteredObjectKind::Ability,
+            },
         });
         if let Some(spell) = target.spell {
             if spell.cause.is_some() {

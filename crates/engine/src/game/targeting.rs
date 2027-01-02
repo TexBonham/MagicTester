@@ -4188,11 +4188,18 @@ pub(crate) fn blocked_attacker_from_event(
     // firing carries an unambiguous (attacker, blocker) pair. The trigger source
     // is the attacker (the blocked creature), so "that creature"/"the other
     // creature" is the blocker — returned directly, with no orientation inference.
+    // Where the source is the blocker ("whenever a creature blocks or becomes blocked by
+    // this creature": Mirror Shield), the other creature is the attacker.
     if let crate::types::events::GameEvent::AttackerBecameBlockedByFilteredBlocker {
-        blocker, ..
+        attacker,
+        blocker,
     } = event
     {
-        return Some(*blocker);
+        return Some(if *blocker == source_id {
+            *attacker
+        } else {
+            *blocker
+        });
     }
     // CR 509.3c: an attacker-side "becomes blocked" firing carries only the
     // attacker (the blocked creature); "that creature" resolves to that attacker.
@@ -4210,6 +4217,14 @@ pub(crate) fn blocked_attacker_from_event(
         .filter_map(|(blocker, attacker)| (*blocker == source_id).then_some(*attacker));
     if let Some(first) = blocked.next() {
         return blocked.all(|attacker| attacker == first).then_some(first);
+    }
+    // CR 509.1 + CR 608.2c: "whenever a creature blocks this creature, that creature …"
+    // (Extraction Integrant): the source is the attacker of the one pair, so the other
+    // creature is its blocker.
+    if let [(blocker, attacker)] = assignments.as_slice() {
+        if *attacker == source_id {
+            return Some(*blocker);
+        }
     }
     // CR 509.1 + CR 608.2c: a saved game may hold a bare `BecomesBlocked` firing
     // in this older shape (current firings are `AttackerBecameBlocked`, above).

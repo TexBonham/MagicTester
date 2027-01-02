@@ -48,8 +48,8 @@ use super::oracle_nom::condition::{
     parse_elided_subject_state_condition, parse_havent,
 };
 use super::oracle_nom::condition::{
-    parse_current_phase_condition, parse_it_copula, parse_source_counters_exist,
-    parse_source_has_counters,
+    parse_creatures_with_total_power_or_greater, parse_current_phase_condition, parse_it_copula,
+    parse_source_counters_exist, parse_source_has_counters,
 };
 use super::oracle_nom::condition::{
     parse_inner_condition, parse_spell_history_filter, parse_there_are_battlefield_count_clause,
@@ -58,9 +58,8 @@ use super::oracle_nom::condition::{
 use super::oracle_nom::duration::parse_self_reference_subject;
 use super::oracle_nom::error::{oracle_err, OracleResult};
 use super::oracle_nom::filter::{
-    parse_card_type_count_property, parse_color_property, parse_cost_slot,
-    parse_enters_origin_zone, parse_property_filter, parse_with_property,
-    parse_x_in_cost_predicate, CostSlot,
+    parse_card_type_count_property, parse_color_property, parse_cost_slot, parse_enters_origin,
+    parse_property_filter, parse_with_property, parse_x_in_cost_predicate, CostSlot,
 };
 use super::oracle_nom::primitives::{
     self as nom_primitives, scan_contains, scan_preceded, scan_split_at_phrase,
@@ -142,9 +141,8 @@ use std::str::FromStr;
 /// Returns true if `filter` references the trigger source itself — directly
 /// (`TargetFilter::SelfRef`) or transitively inside an `Or`/`And`/`Not`
 /// composition (e.g. "this creature or another creature", "a creature other
-/// than ~"). Used to decide whether a trigger needs its `trigger_zones`
-/// extended to non-battlefield zones so that LTB / similar triggers can fire
-/// after the source object has moved.
+/// than ~"). Whether a trigger watches nothing but its source, and so works from
+/// the zone the source moved to, is [`filter_requires_self`].
 fn filter_references_self(filter: &TargetFilter) -> bool {
     match filter {
         TargetFilter::SelfRef => true,
@@ -1642,9 +1640,11 @@ fn attacker_filter_constrains(filter: &TargetFilter) -> bool {
     }
 }
 
-/// CR 301.5a + CR 303.4b: the attacker rider is an EVENT filter, so its
-/// attachment adjectives name attachment PRESENCE on the attacker, not a
-/// relation to this ability's own source. `parse_type_phrase_folding` emits the
+/// CR 301.5a + CR 303.4b: the subject of a trigger ("whenever an enchanted
+/// creature dies", the attacker rider "with one or more equipped creatures") is
+/// an EVENT filter, so its attachment adjectives name attachment PRESENCE on the
+/// object, not a relation to this ability's own source (the attached creature
+/// itself, "enchanted creature", is `AttachedTo`). `parse_type_phrase_folding` emits the
 /// source-relative `EquippedBy` / `EnchantedBy` (correct for a static "equipped
 /// creature gets +1/+1", CR 301.5f), and the engine reads those against the
 /// ability's source — so an unattached Equipment carrying this trigger (Akiri,
@@ -1652,7 +1652,7 @@ fn attacker_filter_constrains(filter: &TargetFilter) -> bool {
 /// reject every attacker. Rewrite each attachment adjective to the
 /// source-independent `HasAttachment` builder over the same kinds, via the
 /// shared attachment-presence building block.
-fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
+fn event_filter_source_independent(filter: TargetFilter) -> TargetFilter {
     match filter {
         TargetFilter::Typed(mut typed) => {
             typed.properties = typed
@@ -1674,7 +1674,7 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
         TargetFilter::Or { filters } => TargetFilter::Or {
             filters: filters
                 .into_iter()
-                .map(attack_rider_source_independent)
+                .map(event_filter_source_independent)
                 .collect(),
         },
         // Other shapes do not reach this rider (see
@@ -1712,7 +1712,7 @@ fn attack_rider_source_independent(filter: TargetFilter) -> TargetFilter {
 fn parse_you_attack_attacker_quantifier(input: &str) -> OracleResult<'_, TargetFilter> {
     let (rest, _) = tag("one or more ").parse(input)?;
     let (filter, rest) = parse_type_phrase_folding(rest);
-    let filter = attack_rider_source_independent(filter);
+    let filter = event_filter_source_independent(filter);
     if !attacker_filter_constrains(&filter) {
         return Err(oracle_err(input));
     }
@@ -2710,7 +2710,7 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // body shape the override sentence is printed on; every other body keeps the
     // sentence in its text (strict failure).
     let mut illegal_targets_disposition = IllegalTargetsDisposition::default();
-    let body = if !effect_for_parse.is_empty() {
+    let mut body = if !effect_for_parse.is_empty() {
         if let Some((cost, connector, reflexive_effect_text)) =
             split_reflexive_optional_payment(&effect_for_parse)
         {
@@ -2988,6 +2988,20 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     } else {
         None
     };
+    let if_condition = match &mut body {
+        Some(TriggerBody::EffectChain(ir)) if if_condition.is_none() && !leading_guard_refused => {
+            lift_intervening_if(
+                ir,
+                &effect_for_parse,
+                &InterveningIfReferent {
+                    subject: &trigger_subject,
+                    mode: &condition,
+                    zone_change: trigger_head_dies_zone_change(&cond_lower),
+                },
+            )
+        }
+        _ => if_condition,
+    };
     // Transfer diagnostics from the per-trigger effect context to the outer ctx.
     ctx.diagnostics.append(&mut effect_ctx.diagnostics);
     // Re-emit the condition's diagnostics after the body's, as before the
@@ -3186,33 +3200,25 @@ fn battlefield_to_graveyard_pair(def: &TriggerDefinition) -> Option<(Zone, Zone)
     matches_pair.then_some((origin, destination))
 }
 
-/// CR 603.10a + CR 704.5n: whether this trigger reads the attachment relation of
-/// an object that has already left the battlefield ("equipped/enchanted creature
-/// dies"). The CR 704.5m/n SBAs detach those permanents before the look-back, and
-/// the departure path does not yet queue such triggers — so the clause is
-/// reported as an engine gap instead of a silent no-op.
-fn trigger_depends_on_departure_attachment_relation(def: &TriggerDefinition) -> bool {
+/// CR 603.10a + CR 704.5n: whether the body of a leaves-the-battlefield trigger
+/// moves what was attached to the object that left ("attach all Equipment attached
+/// to that creature to Rhuk"). Whether and how much was attached is kept in the
+/// record of the departure; but the filter that names the attachments themselves
+/// reads the battlefield, where they are attached to nothing any more — so the
+/// clause is reported as an engine gap instead of a silent no-op.
+fn departure_body_moves_attachments(def: &TriggerDefinition, body: &AbilityDefinition) -> bool {
     matches!(def.mode, TriggerMode::ChangesZone)
         && def.origin == Some(Zone::Battlefield)
-        && def
-            .valid_card
-            .as_ref()
-            .is_some_and(filter_uses_departure_attachment_prop)
-}
-
-fn filter_uses_departure_attachment_prop(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
-            FilterProp::EquippedBy | FilterProp::EnchantedBy => true,
-            FilterProp::AttachedTo { .. } | FilterProp::Not { .. } => false,
-            _ => false,
-        }),
-        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
-            filters.iter().any(filter_uses_departure_attachment_prop)
-        }
-        TargetFilter::Not { filter } => filter_uses_departure_attachment_prop(filter),
-        _ => false,
-    }
+        && matches!(
+            body.effect.as_ref(),
+            Effect::Attach { attachment: TargetFilter::Typed(typed), .. }
+                if typed.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::AttachedTo {
+                        to: AttachmentReferent::Host { filter },
+                    } if **filter == TargetFilter::TriggeringSource
+                ))
+        )
 }
 
 /// CR 611.2c: whether a counter-removal trigger's body installs a static mode
@@ -3847,13 +3853,17 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     if let Some(ability) = execute.as_deref_mut() {
         ability.illegal_targets_disposition = modifiers.illegal_targets_disposition;
     }
-    // CR 603.10a: a leaves-the-battlefield trigger whose subject filter needs the
-    // departure attachment relation ("whenever an equipped/enchanted creature
-    // dies") is not supported end to end — the record captures the relation, but
-    // the death trigger does not queue it, so the instruction would silently do
-    // nothing. Mark the clause with the generic unsupported effect (never a
-    // card-name special case) so coverage reports the honest gap.
-    if trigger_depends_on_departure_attachment_relation(&def) {
+    // CR 301.5a + CR 303.4b: "whenever an enchanted creature dies" asks for any Aura on
+    // it, also while the source itself is attached to something (Kestia, bestowed).
+    def.valid_card = def.valid_card.map(event_filter_source_independent);
+    def.valid_source = def.valid_source.map(event_filter_source_independent);
+    def.valid_target = def.valid_target.map(event_filter_source_independent);
+    // Marked with the generic unsupported effect (never a card-name special case) so
+    // coverage reports the honest gap.
+    if execute
+        .as_deref()
+        .is_some_and(|body| departure_body_moves_attachments(&def, body))
+    {
         execute = Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::unimplemented(
@@ -4348,7 +4358,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     ) && def.valid_target.is_some()
     {
         if let Some(execute) = def.execute.as_deref_mut() {
-            rebind_grants_to_other_creature_of_block(execute);
+            rebind_to_other_creature_of_block(execute);
         }
     }
 
@@ -5482,24 +5492,36 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
     }
 }
 
-/// CR 608.2c: points the grants of a block trigger that name "that creature" at the parent anaphor,
-/// which the engine reads as the other creature of the block (`blocked_attacker_from_event`), as
-/// every other instruction there does ("tap that creature", "destroy that creature").
-fn rebind_grants_to_other_creature_of_block(ability: &mut AbilityDefinition) {
+/// CR 608.2c: points what a block trigger does to "that creature" (a grant, damage, +N/+N, now or
+/// at the end of combat) at the parent anaphor, which the engine reads as the other creature of the
+/// block (`blocked_attacker_from_event`), as every other instruction there does ("tap that
+/// creature", "destroy that creature").
+fn rebind_to_other_creature_of_block(ability: &mut AbilityDefinition) {
     let mut node = Some(ability);
     while let Some(link) = node {
-        if let Effect::GenericEffect {
-            target: Some(target @ TargetFilter::TriggeringSource),
-            static_abilities,
-            ..
-        } = link.effect.as_mut()
-        {
-            if static_abilities
+        match link.effect.as_mut() {
+            Effect::GenericEffect {
+                target: Some(target @ TargetFilter::TriggeringSource),
+                static_abilities,
+                ..
+            } if static_abilities
                 .iter()
-                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget))
+                .all(|granted| granted.affected == Some(TargetFilter::ParentTarget)) =>
             {
                 *target = TargetFilter::ParentTarget;
             }
+            Effect::DealDamage {
+                target: target @ TargetFilter::TriggeringSource,
+                ..
+            }
+            | Effect::Pump {
+                target: target @ TargetFilter::TriggeringSource,
+                ..
+            } => *target = TargetFilter::ParentTarget,
+            Effect::CreateDelayedTrigger { effect, .. } => {
+                rebind_to_other_creature_of_block(effect);
+            }
+            _ => {}
         }
         node = link.sub_ability.as_deref_mut();
     }
@@ -6499,6 +6521,7 @@ fn share_split_limit(results: &mut [TriggerIr]) {
             .constraint
             .as_ref()
             .is_some_and(constraint_counts_per_definition)
+            || body_counts_its_resolutions(ir)
     });
     if !shares_limit {
         return;
@@ -6506,6 +6529,26 @@ fn share_split_limit(results: &mut [TriggerIr]) {
     for (i, ir) in results.iter_mut().enumerate() {
         ir.partial_def.limit_leader_offset = NonZeroUsize::new(i);
     }
+}
+
+/// CR 113.2c: whether the body asks how often "this ability has resolved this turn" (Victor,
+/// Valgavoth's Seneschal). The halves of the ability count together, under the leading one.
+fn body_counts_its_resolutions(ir: &TriggerIr) -> bool {
+    fn counts(condition: &AbilityCondition) -> bool {
+        match condition {
+            AbilityCondition::AbilityUseCountThisTurn { .. } => true,
+            AbilityCondition::Not { condition } => counts(condition),
+            AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+                conditions.iter().any(counts)
+            }
+            _ => false,
+        }
+    }
+    matches!(
+        &ir.body,
+        Some(TriggerBody::EffectChain(chain))
+            if chain.clauses.iter().any(|clause| clause.condition.as_ref().is_some_and(counts))
+    )
 }
 
 /// Whether `constraint` keeps a per-trigger-definition ledger. The four
@@ -10207,6 +10250,159 @@ fn fail_closed_on_dropped_intervening_if(
         ctx.actor.clone(),
         ctx.in_trigger,
     )
+}
+
+/// What a trigger's event says about "it" / "that creature" in the "if" behind it.
+struct InterveningIfReferent<'a> {
+    subject: &'a TargetFilter,
+    mode: &'a TriggerMode,
+    /// The move of a dies head.
+    zone_change: Option<(Zone, Zone)>,
+}
+
+/// CR 603.4: the "if" right behind the trigger's event that only the effect parser reads (March of
+/// the Canonized, Impending Disaster, Kyoshi Warrior Exemplars). It stands on the chain's first
+/// clause; here it moves to the trigger, so that the ability doesn't trigger while it is false, and
+/// is asked again as the ability resolves. It stays where it is when it has no fire-time reading,
+/// or when an "otherwise" follows it (CR 608.2c).
+fn lift_intervening_if(
+    ir: &mut EffectChainIr,
+    effect_text: &str,
+    referent: &InterveningIfReferent<'_>,
+) -> Option<TriggerCondition> {
+    let effect_text = effect_text.trim_start();
+    let lower = effect_text.to_lowercase();
+    parse_if_keyword(&lower).ok()?;
+    split_leading_conditional(effect_text)?;
+    if scan_preceded(&lower, parse_otherwise_branch_connector).is_some() {
+        return None;
+    }
+    let printed = ir
+        .clauses
+        .first()?
+        .condition
+        .clone()
+        .filter(|condition| !condition_reads_prior_instruction(condition))?;
+    let lifted = intervening_if_of_effect_condition(&printed, referent)?;
+    // The other instructions of the sentence carry a copy of it. Asked there it would see what
+    // the first one did ("put a soul counter on this enchantment, then create ...").
+    for clause in ir
+        .clauses
+        .iter_mut()
+        .take_while(|clause| clause.condition.as_ref() == Some(&printed))
+    {
+        clause.condition = None;
+    }
+    Some(lifted)
+}
+
+/// CR 603.4 + CR 608.2k: the fire-time reading of a condition that the effect parser read behind a
+/// trigger's event; `None` for one that only a resolution can answer.
+fn intervening_if_of_effect_condition(
+    condition: &AbilityCondition,
+    referent: &InterveningIfReferent<'_>,
+) -> Option<TriggerCondition> {
+    let all = |conditions: &[AbilityCondition]| {
+        conditions
+            .iter()
+            .map(|condition| intervening_if_of_effect_condition(condition, referent))
+            .collect::<Option<Vec<_>>>()
+    };
+    let is_self = *referent.subject == TargetFilter::SelfRef;
+    match condition {
+        AbilityCondition::And { conditions } => Some(TriggerCondition::And {
+            conditions: all(conditions)?,
+        }),
+        AbilityCondition::Or { conditions } => Some(TriggerCondition::Or {
+            conditions: all(conditions)?,
+        }),
+        AbilityCondition::Not { condition } => Some(TriggerCondition::Not {
+            condition: Box::new(intervening_if_of_effect_condition(condition, referent)?),
+        }),
+        AbilityCondition::SourceMatchesFilter { filter } => {
+            Some(TriggerCondition::SourceMatchesFilter {
+                filter: filter.clone(),
+            })
+        }
+        // "it" / "that creature": the source of a self trigger, or the creature that died.
+        AbilityCondition::TargetMatchesFilter {
+            filter,
+            subject_slot: None,
+            subject: ObjectScope::Target | ObjectScope::EventSource,
+            ..
+        } => {
+            if let Some((origin, destination)) = referent.zone_change {
+                Some(TriggerCondition::ZoneChangeObjectMatchesFilter {
+                    origin: Some(origin),
+                    destination,
+                    filter: filter.clone(),
+                })
+            } else {
+                is_self.then(|| TriggerCondition::SourceMatchesFilter {
+                    filter: filter.clone(),
+                })
+            }
+        }
+        AbilityCondition::AdditionalCostPaid {
+            subject: ObjectScope::Source,
+            source,
+            origin,
+            origin_ordinal,
+            variant,
+            kicker_cost: None,
+            min_count,
+        } => Some(TriggerCondition::AdditionalCostPaid {
+            source: *source,
+            origin: *origin,
+            origin_ordinal: *origin_ordinal,
+            variant: *variant,
+            kicker_cost: None,
+            min_count: *min_count,
+        }),
+        AbilityCondition::QuantityCheck { lhs, rhs, .. }
+            if [lhs, rhs].into_iter().any(reads_a_referenced_object) =>
+        {
+            // "Whenever you cast a spell, if its mana value is ...": the spell.
+            if *referent.mode != TriggerMode::SpellCast || is_self {
+                return None;
+            }
+            let mut condition = condition.clone();
+            if let AbilityCondition::QuantityCheck { lhs, rhs, .. } = &mut condition {
+                for side in [lhs, rhs] {
+                    for scope in REFERENCED_OBJECT_SCOPES {
+                        crate::parser::oracle_effect::rebind_object_scope(
+                            side,
+                            scope,
+                            ObjectScope::EventSource,
+                        );
+                    }
+                }
+            }
+            fire_time_reading(&condition)
+        }
+        other => fire_time_reading(other),
+    }
+}
+
+/// The scopes in which the effect parser leaves "its" / "that creature's" behind a trigger's event.
+const REFERENCED_OBJECT_SCOPES: [ObjectScope; 4] = [
+    ObjectScope::Recipient,
+    ObjectScope::Target,
+    ObjectScope::Anaphoric,
+    ObjectScope::Demonstrative,
+];
+
+fn reads_a_referenced_object(quantity: &QuantityExpr) -> bool {
+    REFERENCED_OBJECT_SCOPES
+        .into_iter()
+        .any(|scope| crate::types::ability::quantity_expr_contains_scope(quantity, scope))
+}
+
+/// A condition on the game's state, which reads the same at both times.
+fn fire_time_reading(condition: &AbilityCondition) -> Option<TriggerCondition> {
+    crate::parser::oracle_effect::conditions::ability_condition_to_static_condition(condition)
+        .as_ref()
+        .and_then(static_condition_to_trigger_condition)
 }
 
 /// CR 603.4: a triggered modal's header split leaves a trailing intervening-if
@@ -19591,8 +19787,17 @@ fn try_parse_event(
                     }
                 }
             }
-            if let Ok((_, origin)) = parse_enters_origin_zone(scan) {
+            if let Ok((_, (origin, owner))) = parse_enters_origin(scan) {
                 def.origin = Some(origin);
+                // CR 400.3: only its owner's cards are in a graveyard, a hand or a library, so
+                // "from your graveyard" asks for a card that you own, whoever controls it now
+                // (ruling of Flayer of the Hatebound). Left as it is for ~ alone.
+                if let Some(owner) = owner.filter(|_| *subject != TargetFilter::SelfRef) {
+                    def.valid_card = def
+                        .valid_card
+                        .take()
+                        .map(|card| with_owner_scope(card, owner));
+                }
                 break;
             }
             scan = scan.find(' ').map_or("", |i| scan[i + 1..].trim_start());
@@ -20235,7 +20440,7 @@ fn try_parse_event(
             // a creature you control leaves the battlefield") live on a permanent that
             // is still on the battlefield, so `trigger_zones` stays empty (battlefield
             // default).
-            if filter_references_self(subject) {
+            if filter_requires_self(subject) {
                 def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
             }
             return Some((TriggerMode::LeavesBattlefield, def));
@@ -20264,7 +20469,7 @@ fn try_parse_event(
             // after its source has left, so the ability must stay live in the
             // zones the source can reach. Non-self triggers (e.g. Murktide) live
             // on a battlefield permanent and keep the battlefield default.
-            if filter_references_self(subject) {
+            if filter_requires_self(subject) {
                 def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
             }
             def.zone_change_clauses = vec![clause];
@@ -20399,7 +20604,7 @@ fn try_parse_event(
         // and is collected by the CR 603.10a leaves-the-battlefield look-back
         // scan; the extra zones are inert for it because `match_exiled` checks
         // the origin. Mirrors `try_parse_put_into_exile_from`.
-        if filter_references_self(subject) {
+        if filter_requires_self(subject) {
             def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
         }
         return Some((TriggerMode::Exiled, def));
@@ -20474,6 +20679,13 @@ fn try_parse_event(
             let mut def = make_base();
             def.mode = TriggerMode::Milled;
             def.valid_card = Some(card_filter);
+            // CR 603.2c: "a player mills one or more ..." is one event for each player.
+            if tag::<_, _, OracleError<'_>>("one or more ")
+                .parse(after_mills)
+                .is_ok()
+            {
+                def.valid_target = Some(subject.clone());
+            }
             return Some((TriggerMode::Milled, def));
         }
     }
@@ -21055,6 +21267,15 @@ fn try_parse_event(
         }))
     }
     fn parse_becomes_blocked_by_filter(input: &str) -> Option<TargetFilter> {
+        // CR 509.3d: "becomes blocked by this creature" (Mirror Shield).
+        if let Ok((rest, ())) = preceded(
+            tag::<_, _, OracleError<'_>>(" by "),
+            parse_self_reference_subject,
+        )
+        .parse(input)
+        {
+            return rest.trim().is_empty().then_some(TargetFilter::SelfRef);
+        }
         let (type_phrase, _) = alt((tag::<_, _, OracleError<'_>>(" by a "), tag(" by an ")))
             .parse(input)
             .ok()?;
@@ -21085,6 +21306,12 @@ fn try_parse_event(
     /// CR 509.3b: "blocks a <filter>" carries a target-side (attacker) qualifier —
     /// mirrors `parse_becomes_blocked_by_filter`'s blocker-side qualifier exactly.
     fn parse_blocks_a_filter(input: &str) -> Option<TargetFilter> {
+        // CR 509.3b: "blocks this creature" (Extraction Integrant).
+        if let Ok((rest, ())) =
+            preceded(space1::<_, OracleError<'_>>, parse_self_reference_subject).parse(input)
+        {
+            return rest.trim().is_empty().then_some(TargetFilter::SelfRef);
+        }
         let (type_phrase, _) = alt((tag::<_, _, OracleError<'_>>(" a "), tag(" an ")))
             .parse(input)
             .ok()?;
@@ -21426,7 +21653,7 @@ fn try_parse_event(
                 def.mode = TriggerMode::Unattach;
                 def.valid_card = Some(subject.clone());
                 def.valid_target = host_filter;
-                if filter_references_self(subject) {
+                if filter_requires_self(subject) {
                     def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
                 }
             }
@@ -23741,6 +23968,25 @@ fn try_parse_attack_with_n_creatures(lower: &str) -> Option<(TriggerMode, Trigge
         .parse(after_target)
         .ok()?;
 
+    // CR 508.1a + CR 603.2c: "with creatures with total power N or greater" sums the
+    // declared batch instead of counting it (Ugin's Mastery, Desert Were-Worm). Like the
+    // count below it is a head fact, read once as the attackers are declared.
+    if let Ok(("", total)) = parse_creatures_with_total_power_or_greater(after_with) {
+        if attacks_you || matches!(actor, ControllerRef::TriggeringPlayer) {
+            return None;
+        }
+        let mut def = make_base();
+        def.mode = TriggerMode::YouAttack;
+        def.batched = true;
+        def.valid_target = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(actor),
+        ));
+        def.condition = Some(TriggerCondition::EventTime {
+            condition: Box::new(static_condition_to_trigger_condition(&total)?),
+        });
+        return Some((TriggerMode::YouAttack, def));
+    }
+
     // CR 508.1 + CR 603.2c: a leading "exactly " flags an EQ attacker-count
     // constraint (Love on the Battlefield's "attack with exactly two creatures").
     // Optional; when absent, the trailing quantifier axis below decides.
@@ -24066,7 +24312,7 @@ fn try_parse_one_or_more_leave_graveyard(lower: &str) -> Option<(TriggerMode, Tr
         // trigger keeps make_base()'s battlefield-only default. CR 113.6k + CR 603.10a:
         // when the source card is itself the object leaving its own graveyard, the trigger
         // condition cannot trigger from the battlefield and needs graveyard/exile zones.
-        if filter_references_self(&scoped) {
+        if filter_requires_self(&scoped) {
             def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
         }
         def.valid_card = Some(scoped);
@@ -28994,7 +29240,7 @@ fn try_parse_put_into_hand_from(
     // The trigger source is in graveyard (or library) at resolution time, so the
     // ability must be able to fire from beyond the battlefield. Matches the
     // self-referential LTB pattern above.
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
     Some((TriggerMode::ChangesZone, def))
@@ -29034,7 +29280,7 @@ fn try_parse_returned_to_hand(
     def.valid_card = Some(valid_card);
     // Self-referential bounce triggers (e.g. "when ~ is returned to your hand")
     // must fire from hand because the source has already moved.
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Hand];
     }
     Some((TriggerMode::ChangesZone, def))
@@ -29126,7 +29372,7 @@ fn try_parse_put_into_exile_from(
     if let Some(clauses) = split_subject_zone_change_clauses(subject, Zone::Exile, printed_origin) {
         def.zone_change_clauses = clauses;
     }
-    if filter_references_self(subject) {
+    if filter_requires_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
     Some((TriggerMode::ChangesZone, def))
@@ -29311,16 +29557,6 @@ fn try_parse_discard_trigger(
     .parse(lower)
     .ok()?;
 
-    fn discard_actor_filter(controller_ref: Option<ControllerRef>) -> Option<TargetFilter> {
-        match controller_ref {
-            Some(ControllerRef::You) => Some(TargetFilter::Controller),
-            Some(ControllerRef::Opponent) => Some(TargetFilter::Typed(
-                TypedFilter::default().controller(ControllerRef::Opponent),
-            )),
-            _ => None,
-        }
-    }
-
     fn discard_card_filter(after_verb: &str) -> Option<TargetFilter> {
         fn discard_filter_tail_is_complete(rest: &str) -> bool {
             let rest = rest.trim().trim_end_matches('.').trim();
@@ -29408,24 +29644,41 @@ fn try_parse_discard_trigger(
 
     // Determine subject and find "discards"/"discard" verb using nom alt().
     // "one or more players discard " is the plural-subject spelling of the
-    // same any-player actor as "a player discards "/"each player discards "
-    // (all three carry no controller restriction — `discard_actor_filter`
-    // maps every one of them to `None`), so it lives on this axis rather
-    // than a separate branch.
-    fn parse_discard_subject(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    // any-player actor of "a player discards "/"each player discards ": none of
+    // the three carries a controller restriction, but only the singular ones name
+    // a player whose cards are an event of their own.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DiscardActor {
+        You,
+        AnOpponent,
+        AnyPlayer,
+        OneOrMorePlayers,
+    }
+    fn parse_discard_subject(input: &str) -> OracleResult<'_, DiscardActor> {
         alt((
-            value(Some(ControllerRef::You), tag("you discard ")),
-            value(Some(ControllerRef::Opponent), tag("an opponent discards ")),
-            value(None, tag("a player discards ")),
-            value(None, tag("each player discards ")),
-            value(None, tag("one or more players discard ")),
+            value(DiscardActor::You, tag("you discard ")),
+            value(DiscardActor::AnOpponent, tag("an opponent discards ")),
+            value(
+                DiscardActor::AnyPlayer,
+                alt((tag("a player discards "), tag("each player discards "))),
+            ),
+            value(
+                DiscardActor::OneOrMorePlayers,
+                tag("one or more players discard "),
+            ),
         ))
         .parse(input)
     }
-    let (after_verb, controller_ref) = parse_discard_subject.parse(event).ok()?;
+    let (after_verb, actor) = parse_discard_subject.parse(event).ok()?;
 
     let mut def = make_base();
-    def.valid_target = discard_actor_filter(controller_ref);
+    def.valid_target = match actor {
+        DiscardActor::You => Some(TargetFilter::Controller),
+        DiscardActor::AnOpponent => Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::Opponent),
+        )),
+        DiscardActor::AnyPlayer | DiscardActor::OneOrMorePlayers => None,
+    };
 
     if is_discarded_self_reference(after_verb) {
         def.mode = TriggerMode::Discarded;
@@ -29457,6 +29710,12 @@ fn try_parse_discard_trigger(
         // an always-true Typed(Card) filter) keeps the parsed shape minimal.
         if !is_plain_card_filter(&card_filter) {
             def.valid_card = Some(card_filter);
+        }
+        // CR 603.2c: "a player discards one or more cards" is one event for each
+        // player (Tinybones, Pocket Nuisance), "one or more players discard" is one
+        // for all of them (Hostile Investigator).
+        if actor == DiscardActor::AnyPlayer {
+            def.valid_target = Some(TargetFilter::Player);
         }
         def.batched = true;
     } else {

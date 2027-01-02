@@ -2114,8 +2114,10 @@ fn matching_batched_trigger_events(
 /// choice") are separate events, even when one collection pass scans them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SimultaneousOccurrenceKey {
-    /// Not a sacrifice: the whole batch stays one occurrence.
+    /// Neither of the others: the whole batch stays one occurrence.
     Batch,
+    /// What this player did, for a trigger about a single player's discard or mill.
+    Player(PlayerId),
     /// A sacrifice event, named by the least `ObjectId` of the permanents that
     /// left the battlefield together in it.
     Sacrifice(ObjectId),
@@ -2126,11 +2128,22 @@ enum SimultaneousOccurrenceKey {
 /// `co_departed` group, the authority stamped by every simultaneous-departure
 /// producer (`zones::mark_simultaneous_departures`); a lone sacrifice is its
 /// own event.
+///
+/// CR 603.2c: "whenever a player discards one or more cards" sees one event for
+/// each player who discards (Tinybones, Pocket Nuisance), so such a trigger names
+/// the player (`valid_target`); "one or more players" names none.
 fn simultaneous_occurrence_key(
+    trig_def: &TriggerDefinition,
     event_batch: &[GameEvent],
     index: usize,
     member: &GameEvent,
 ) -> SimultaneousOccurrenceKey {
+    if let GameEvent::Discarded { player_id, .. } | GameEvent::Milled { player_id, .. } = member {
+        return match trig_def.valid_target {
+            Some(_) => SimultaneousOccurrenceKey::Player(*player_id),
+            None => SimultaneousOccurrenceKey::Batch,
+        };
+    }
     let GameEvent::PermanentSacrificed { object_id, .. } = member else {
         return SimultaneousOccurrenceKey::Batch;
     };
@@ -2155,16 +2168,17 @@ fn simultaneous_occurrence_key(
 }
 
 /// CR 603.2c + CR 608.2c: split a batched trigger's members into one firing per
-/// sacrifice event, preserving first-seen order. Members that are not
-/// sacrifices stay in one group, so every other batched class keeps its
-/// whole-batch grouping. No empty group is produced.
-fn split_members_at_simultaneous_sacrifices(
+/// sacrifice event, and per player for a trigger about one player's discard or
+/// mill, preserving first-seen order. Other members stay in one group, so every
+/// other batched class keeps its whole-batch grouping. No empty group is produced.
+fn split_members_at_occurrences(
+    trig_def: &TriggerDefinition,
     event_batch: &[GameEvent],
     members: Vec<(usize, GameEvent)>,
 ) -> Vec<Vec<(usize, GameEvent)>> {
     let mut groups: Vec<(SimultaneousOccurrenceKey, Vec<(usize, GameEvent)>)> = Vec::new();
     for (index, member) in members {
-        let key = simultaneous_occurrence_key(event_batch, index, &member);
+        let key = simultaneous_occurrence_key(trig_def, event_batch, index, &member);
         match groups.iter_mut().find(|(group_key, _)| *group_key == key) {
             Some((_, events)) => events.push((index, member)),
             None => groups.push((key, vec![(index, member)])),
@@ -2663,8 +2677,37 @@ fn matching_damage_received_groups<K: Eq + std::hash::Hash>(
     groups
 }
 
+/// CR 603.2c + CR 608.2f: whether a permanent's ability counts how often a source deals damage
+/// outside combat (Blaze Commando), so that the clauses of one "deals ... and ..." have to be
+/// carried out as the one instruction they are.
+pub(crate) fn damage_instructions_are_counted(state: &GameState) -> bool {
+    super::functioning_abilities::battlefield_active_triggers(state).any(|(_, active)| {
+        damage_dealt_fires_per_source(active.definition)
+            && active.definition.damage_kind != crate::types::ability::DamageKindFilter::CombatOnly
+    })
+}
+
+/// CR 608.2c: the report that closes one damage instruction of a resolution, behind its hits.
+fn closes_damage_instruction(event: &GameEvent) -> bool {
+    use crate::types::ability::EffectKind;
+    matches!(
+        event,
+        GameEvent::EffectResolved {
+            kind: EffectKind::DealDamage
+                | EffectKind::DamageAll
+                | EffectKind::DamageEachPlayer
+                | EffectKind::EachDealsDamageEqualToPower
+                | EffectKind::EachSourceDealsDamage
+                | EffectKind::Fight,
+            ..
+        }
+    )
+}
+
 /// CR 603.2c + CR 510.2: the simultaneous damage of each source (by incarnation, CR 400.7) that
-/// `trig_def` admits, as one group. Combat damage to a player reaches a trigger that watches
+/// `trig_def` admits, as one group; outside combat for each instruction of its own. Ruling
+/// (Blaze Commando): "the number of times the word 'deals' appears in its instructions".
+/// Combat damage to a player reaches a trigger that watches
 /// another object only through the step's `CombatDamageDealtToPlayer` record, so that record is
 /// read source by source here.
 #[allow(clippy::too_many_arguments)] // The shared per-candidate filter chain needs each input.
@@ -2678,9 +2721,17 @@ fn matching_damage_dealt_groups(
     active_suppress_triggers: &[ActiveSuppressTriggerStatic],
     conditions: FiringConditions<'_>,
 ) -> Vec<Vec<(usize, GameEvent)>> {
-    type SourceHits = ((ObjectId, Option<u64>), Vec<(usize, GameEvent)>);
+    type SourceHits = (
+        (ObjectId, Option<u64>, Option<usize>),
+        Vec<(usize, GameEvent)>,
+    );
     let mut groups: Vec<SourceHits> = Vec::new();
+    let mut instruction = 0;
     for (index, candidate) in event_batch.iter().enumerate() {
+        if closes_damage_instruction(candidate) {
+            instruction += 1;
+            continue;
+        }
         if !candidate_passes_batched_filters(
             state,
             candidate,
@@ -2708,12 +2759,17 @@ fn matching_damage_dealt_groups(
             let GameEvent::DamageDealt {
                 source_id,
                 source_incarnation,
+                is_combat,
                 ..
             } = &hit
             else {
                 continue;
             };
-            let key = (*source_id, *source_incarnation);
+            let key = (
+                *source_id,
+                *source_incarnation,
+                (!is_combat).then_some(instruction),
+            );
             match groups.iter_mut().find(|(existing, _)| *existing == key) {
                 Some((_, members)) => members.push((index, hit)),
                 None => groups.push((key, vec![(index, hit)])),
@@ -2721,6 +2777,80 @@ fn matching_damage_dealt_groups(
         }
     }
     groups.into_iter().map(|(_, members)| members).collect()
+}
+
+/// CR 510.2 + CR 120.3a: whether a life loss trigger reads what a player loses in one combat damage
+/// step as one loss. Ruling (Ob Nixilis, Captive Kingpin): "if three 1/1 creatures deal combat
+/// damage to an opponent, that player loses 3 life". A gain stays one event per source.
+fn life_loss_reads_whole_combat_step(trig_def: &TriggerDefinition) -> bool {
+    matches!(
+        trig_def.mode,
+        TriggerMode::LifeLost | TriggerMode::LifeLostAll
+    )
+}
+
+/// CR 510.2 + CR 120.3a: whether the life loss at `index` is the result of combat damage. A loss
+/// that damage causes names its source, and the hit is reported after it (`DamageResultSource`).
+fn is_combat_damage_loss(event_batch: &[GameEvent], index: usize) -> bool {
+    let Some(GameEvent::LifeChanged {
+        player_id: loser,
+        damage_source: crate::types::events::DamageResultSource(Some(source)),
+        ..
+    }) = event_batch.get(index)
+    else {
+        return false;
+    };
+    event_batch[index + 1..]
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DamageDealt {
+                source_id,
+                target: TargetRef::Player(hit),
+                is_combat,
+                ..
+            } if source_id == source && hit == loser => Some(*is_combat),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// CR 510.2 + CR 603.2c: the life losses of the batch, each with the raw indices it came from: what
+/// one player loses in the combat damage step is one loss with the whole amount, every other loss
+/// stands for itself.
+fn life_loss_occurrences(event_batch: &[GameEvent]) -> Vec<(Vec<usize>, GameEvent)> {
+    let mut losses: Vec<(Vec<usize>, GameEvent)> = Vec::new();
+    let mut combat_loss_of: HashMap<PlayerId, usize> = HashMap::new();
+    for (index, event) in event_batch.iter().enumerate() {
+        let GameEvent::LifeChanged {
+            player_id,
+            amount: lost,
+            new_total: total,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if *lost >= 0 {
+            continue;
+        }
+        if is_combat_damage_loss(event_batch, index) {
+            if let Some(at) = combat_loss_of.get(player_id) {
+                let (members, whole) = &mut losses[*at];
+                members.push(index);
+                if let GameEvent::LifeChanged {
+                    amount, new_total, ..
+                } = whole
+                {
+                    *amount = amount.saturating_add(*lost).max(-i32::MAX);
+                    *new_total = *total;
+                }
+                continue;
+            }
+            combat_loss_of.insert(*player_id, losses.len());
+        }
+        losses.push((vec![index], event.clone()));
+    }
+    losses
 }
 
 fn received_damage_total(members: &[(usize, GameEvent)]) -> u32 {
@@ -2791,6 +2921,7 @@ fn fires_once_per_batch(trig_def: &TriggerDefinition) -> bool {
         || damage_received_fires_per_recipient(trig_def)
         || damage_dealt_fires_per_source(trig_def)
         || counter_removal_threshold_fires_once_per_recipient(trig_def)
+        || life_loss_reads_whole_combat_step(trig_def)
 }
 
 /// The engine's bound on what one change of counters triggers, not a rule: a permanent can hold
@@ -3271,7 +3402,9 @@ fn trigger_firing_groups(
     // by construction — each firing's singleton declaration (below) is the
     // context the check needs.
     let grouped = groups_simultaneous_occurrences(trig_def);
-    let conditions_checked_per_member = grouped || damage_conditions_checked_per_member(trig_def);
+    let conditions_checked_per_member = grouped
+        || damage_conditions_checked_per_member(trig_def)
+        || life_loss_reads_whole_combat_step(trig_def);
     if !conditions_checked_per_member
         && !is_player_led_attackers_declared(trig_def)
         && !matches!(
@@ -3402,6 +3535,41 @@ fn trigger_firing_groups(
             FiringGroup::with_damage_total(state, members, total)
         })
         .collect()
+    } else if life_loss_reads_whole_combat_step(trig_def) {
+        // CR 510.2 + CR 603.2c: "that much life" and "exactly 1 life" read the whole loss. A
+        // singular subject triggers once for each loss, "one or more opponents" once for all.
+        let firing = |(raw, loss): (Vec<usize>, GameEvent)| FiringGroup {
+            raw,
+            ..FiringGroup::single(state, None, loss)
+        };
+        let losses = life_loss_occurrences(event_batch)
+            .into_iter()
+            .filter(|(_, loss)| {
+                candidate_passes_batched_filters(
+                    state,
+                    loss,
+                    trig_def,
+                    source_context,
+                    controller,
+                    matcher,
+                    active_suppress_triggers,
+                    conditions,
+                )
+            })
+            .map(firing);
+        if grouped {
+            losses
+                .reduce(|mut all, loss| {
+                    all.raw.extend(loss.raw);
+                    all.events.extend(loss.events);
+                    all.causes.extend(loss.causes);
+                    all
+                })
+                .into_iter()
+                .collect()
+        } else {
+            losses.collect()
+        }
     } else if damage_fires_per_player_recipient(trig_def)
         || damage_fires_per_source_controller(trig_def)
     {
@@ -3438,10 +3606,7 @@ fn trigger_firing_groups(
             conditions,
             ability,
         );
-        indexed_groups(split_members_at_simultaneous_sacrifices(
-            event_batch,
-            members,
-        ))
+        indexed_groups(split_members_at_occurrences(trig_def, event_batch, members))
     } else if let Some((phase, players)) = step_players {
         players
             .into_iter()
@@ -5285,6 +5450,15 @@ fn collect_matching_triggers_inner(
                     &match_context,
                     state,
                 )
+            } else if life_loss_reads_whole_combat_step(trig_def) {
+                // CR 510.2: a loss that isn't "exactly 1" alone can't gate the sum, nor can one
+                // that is; `trigger_firing_groups` asks the whole loss.
+                super::trigger_matchers::life_loss_filters_match(
+                    event,
+                    trig_def,
+                    &match_context,
+                    state,
+                )
             } else if trig_def.play_origin_qualifier.is_some()
                 && trig_def.mode == TriggerMode::PlayCard
             {
@@ -5910,8 +6084,14 @@ fn observes_from_immediately_after(trigger: &TriggerDefinition, event: &GameEven
 /// only in the graveyard (CR 113.6m) and is an enters half, checked after the event, when the card
 /// is on the battlefield. Being complementary, the two views never collect one definition twice.
 ///
-/// Every other event-subject visit (a battlefield departure, a sacrifice) is the CR 603.10a
-/// look-back view itself and is unchanged.
+/// CR 603.6c + CR 603.10 + CR 113.6: a permanent that leaves the battlefield observes its own
+/// departure through the halves that look back, and through a "put into a graveyard from anywhere"
+/// half only when that half functions where the card went (Worldspine Wurm). A half that watches
+/// from the battlefield is checked after the event, when its source is no longer there: Sefris of
+/// the Hidden Ways doesn't see its own card arrive in the graveyard.
+///
+/// Every other event-subject visit (a sacrifice, another look-back mode of a departure) is the CR
+/// 603.10a look-back view itself.
 fn event_subject_observes(trigger: &TriggerDefinition, event: &GameEvent) -> bool {
     match event {
         GameEvent::ZoneChanged {
@@ -5921,6 +6101,18 @@ fn event_subject_observes(trigger: &TriggerDefinition, event: &GameEvent) -> boo
         } => {
             from.is_some_and(|origin| trigger_definition_functions_in_zone(trigger, origin))
                 && !observes_from_immediately_after(trigger, event)
+        }
+        GameEvent::ZoneChanged {
+            from: Some(Zone::Battlefield),
+            to,
+            ..
+        } if matches!(
+            trigger.mode,
+            TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll
+        ) =>
+        {
+            trigger_observation_time(trigger, event) == TriggerObservationTime::ImmediatelyBefore
+                || trigger_definition_functions_in_zone(trigger, *to)
         }
         _ => true,
     }
@@ -24452,6 +24644,8 @@ fn delayed_whenever_event_firings(
                 source_context,
                 state,
             )
+        } else if life_loss_reads_whole_combat_step(trigger) {
+            super::trigger_matchers::life_loss_filters_match(event, trigger, source_context, state)
         } else {
             matcher(event, trigger, source_context, state)
         };

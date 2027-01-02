@@ -15754,6 +15754,14 @@ fn zone_change_record_matches_property(
         // a preparation after triggering but before departure suppresses the
         // ability at resolution.
         FilterProp::Prepared => record.was_prepared,
+        // CR 701.15b: goaded as of the zone change (Baeloth Barrityl, Entertainer).
+        FilterProp::Goaded => record.combat_status.goaded,
+        // CR 903.3: the designation belongs to the card, whatever zone it is in now (Sauron,
+        // Lord of the Rings).
+        FilterProp::IsCommander => state
+            .objects
+            .get(&record.object_id)
+            .is_some_and(|object| object.is_commander),
         // CR 702.171b + CR 508.1m: saddled is no longer snapshotted onto
         // zone-change records — the "attacks while saddled" attack gate is a
         // declaration-time subject match folded into the trigger's `valid_card`
@@ -15777,9 +15785,6 @@ fn zone_change_record_matches_property(
         // ZoneChangeRecord first.
         | FilterProp::PrepareSpell
         | FilterProp::Renowned
-        // CR 701.15b/c: goad is not snapshotted onto the zone-change record
-        // (unlike Suspected's `record.is_suspected`). Fail closed.
-        | FilterProp::Goaded
         | FilterProp::DifferentNameFrom { .. }
         // CR 109.1: identity-exclusion is a live-battlefield predicate; a
         // zone-change snapshot cannot represent it. Fail closed.
@@ -15813,13 +15818,8 @@ fn zone_change_record_matches_property(
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
-        // CR 903.3d + CR 903.3: Commander designation is preserved across zones,
-        // but zone-change records do not carry it. Fail closed — zone-change
-        // triggers that need to filter by commander status will require record
-        // plumbing (no current consumer).
-        | FilterProp::IsCommander
-        // CR 205.3m: the zone-change record path carries no commander identity;
-        // fail closed, as `IsCommander` does.
+        // CR 205.3m: the comparison with the commander's own types isn't made on this
+        // path; fail closed.
         | FilterProp::SharesCreatureTypeWithCommander
         // CR 607 (by analogy): the controller's per-player anchor label is a
         // live-game read; a zone-change snapshot does not carry it. Fail closed.
@@ -31516,6 +31516,7 @@ mod tests {
                 defending_player: Some(PlayerId(0)),
                 attack_target: None,
                 attack_target_identity: None,
+                goaded: false,
             },
             ..ZoneChangeRecord::test_minimal(ObjectId(42), Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -31531,6 +31532,7 @@ mod tests {
                 defending_player: None,
                 attack_target: None,
                 attack_target_identity: None,
+                goaded: false,
             },
             ..ZoneChangeRecord::test_minimal(ObjectId(43), Some(Zone::Battlefield), Zone::Graveyard)
         };
@@ -31610,6 +31612,7 @@ mod tests {
                 defending_player: Some(PlayerId(0)),
                 attack_target: None,
                 attack_target_identity: None,
+                goaded: false,
             },
             ..ZoneChangeRecord::test_minimal(ObjectId(44), Some(Zone::Battlefield), Zone::Graveyard)
         };

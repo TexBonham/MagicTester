@@ -3444,6 +3444,7 @@ impl AdvanceOperands for ResolvedTurnTally {
         match self {
             Self::AbilityResolved { key } => match key {
                 AbilityResolutionKey::Activated(key) => key.operands(f),
+                AbilityResolutionKey::Triggered(reference) => reference.operands(f),
                 AbilityResolutionKey::Indexed {
                     source,
                     ability_index: _,
@@ -4211,6 +4212,7 @@ impl AdvanceOperands for ZoneChangeCombatStatus {
             defending_player: _,
             attack_target,
             attack_target_identity,
+            goaded: _,
         } = self;
         attack_target.operands(f);
         attack_target_identity.operands(f);
@@ -7258,6 +7260,7 @@ impl AdvanceOperands for GameEvent {
                 object_id,
                 countered_by,
                 countered_by_controller: _,
+                countered: _,
             } => {
                 object_id.operands(f);
                 countered_by.operands(f);

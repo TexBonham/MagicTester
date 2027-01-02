@@ -16,9 +16,7 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
-use engine::types::game_state::{
-    AbilityResolutionKey, CastPaymentMode, StackEntryKind, WaitingFor,
-};
+use engine::types::game_state::{CastPaymentMode, StackEntryKind, WaitingFor};
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -545,15 +543,8 @@ fn ripples_of_undeath_paid_cost_puts_a_milled_card_into_hand() {
         WaitingFor::Priority { .. }
     ));
     assert_eq!(
-        runner
-            .state()
-            .ability_resolutions_this_turn
-            .get(&AbilityResolutionKey::Indexed {
-                source: ripples,
-                ability_index: 0,
-            })
-            .copied(),
-        Some(1),
+        crate::support::triggered_resolutions(runner.state(), ripples),
+        vec![1],
         "the staged payment continues the resolution instead of counting a second one"
     );
 }

@@ -35473,6 +35473,10 @@ fn resolve_chain_body(
         .map(|condition| evaluate_condition(condition, state, ability));
     let settled_gate = (table_gate == Some(true)).then(|| settled_table_gate(ability));
     let ability = settled_gate.as_deref().unwrap_or(ability);
+    let without_override = (ability.player_scope.is_some() && table_gate != Some(false))
+        .then(|| without_declined_fan_out_override(ability))
+        .flatten();
+    let ability = without_override.as_ref().unwrap_or(ability);
 
     // CR 608.2: player_scope iteration — when an ability has player_scope set,
     // execute the scoped instruction once per matching player. Runtime keeps
@@ -40679,6 +40683,14 @@ fn resolve_chain_body(
                                 effect_context_object.as_ref(),
                                 state,
                             );
+                            // CR 608.2c + CR 608.2d: a gated "you may" whose gate is
+                            // false was neither offered nor done, so the "if you do"
+                            // after it mustn't read the yes to an earlier offer as its
+                            // own ("you may look at the top card … If it shares a
+                            // creature type …, you may reveal it. If you do, …").
+                            if sub.optional {
+                                sibling_resolved.context.optional_effect_performed = false;
+                            }
                             if sibling_resolved
                                 .condition
                                 .as_ref()
@@ -42049,6 +42061,36 @@ pub(super) fn is_plain_instruction(ability: &ResolvedAbility) -> bool {
         && !ability.forward_result
         && ability.modal_instruction_ordinal.is_none()
         && ability.reads_chosen_group.is_none()
+}
+
+/// CR 109.5: the player that "you" names: the controller of the ability, also while a leg of
+/// a fan-out acts as another seat.
+fn printed_you(ability: &ResolvedAbility) -> PlayerId {
+    ability.original_controller.unwrap_or(ability.controller)
+}
+
+/// CR 608.2c: `ability` without an "instead" clause that replaces the whole fan-out by another
+/// one ("each opponent loses 3 life … If you're the monarch, instead each opponent loses 6
+/// life …") and replaced nothing. The swap was decided once, before the seats are walked;
+/// left in the chain, the clause would follow as an instruction of its own and be asked once
+/// more for each seat. What is printed behind it stays.
+fn without_declined_fan_out_override(ability: &ResolvedAbility) -> Option<ResolvedAbility> {
+    if matches!(ability.effect, Effect::Clash) {
+        return None;
+    }
+    let sub = ability
+        .sub_ability
+        .as_deref()
+        .filter(|sub| is_instead_override(sub) && sub.player_scope.is_some())?;
+    let rest = match instead_declined_continuation(sub) {
+        Some(InsteadDeclined::Else(node) | InsteadDeclined::Tail(node)) => {
+            Some(Box::new(node.clone()))
+        }
+        None => None,
+    };
+    let mut kept = ability.clone();
+    kept.sub_ability = rest;
+    Some(kept)
 }
 
 /// CR 608.2c: whether `sub`, an "instead" override, replaces `ability`'s effect.
@@ -44192,7 +44234,7 @@ fn evaluate_condition_for_reader(
             .objects
             .get(&ability.source_id)
             .is_some_and(|obj| obj.colors_spent_to_cast.get(color.color()) >= *minimum),
-        AbilityCondition::HasMaxSpeed => has_max_speed(state, ability.controller),
+        AbilityCondition::HasMaxSpeed => has_max_speed(state, printed_you(ability)),
         // CR 103.1: True when the scoped player took the first turn of the
         // game. The parser only emits `ControllerRef::You` (Radiant Smite,
         // Cindercone Smite, Sylvan Smite — "if you weren't the starting
@@ -44212,7 +44254,9 @@ fn evaluate_condition_for_reader(
         AbilityCondition::SpellCastWithVariantThisTurn { variant } => {
             crate::game::restrictions::spell_cast_with_variant_this_turn(state, variant)
         }
-        AbilityCondition::IsMonarch => eval_is_monarch(state, ability.controller),
+        // CR 109.5: "if you're the monarch" asks for the ability's controller, also in the leg of
+        // another seat ("each opponent loses … If you're the monarch, instead …").
+        AbilityCondition::IsMonarch => eval_is_monarch(state, printed_you(ability)),
         // CR 903.3d: "If an effect refers to controlling a commander, it refers to
         // a permanent on the battlefield that is a commander." CR 903.3 + CR 109.5
         // narrow the Lieutenant reading ("your commander") to a commander the
@@ -44244,11 +44288,11 @@ fn evaluate_condition_for_reader(
             crate::game::dungeon::has_completed_dungeon(state, ability.controller, specific)
         }
         // CR 727.3: The initiative is a player designation that effects can identify.
-        AbilityCondition::IsInitiative => eval_is_initiative(state, ability.controller),
+        AbilityCondition::IsInitiative => eval_is_initiative(state, printed_you(ability)),
         // CR 702.131c: The city's blessing is a player designation that effects
         // can identify.
-        AbilityCondition::HasCityBlessing => eval_has_city_blessing(state, ability.controller),
-        AbilityCondition::HasEnduringStory => eval_has_enduring_story(state, ability.controller),
+        AbilityCondition::HasCityBlessing => eval_has_city_blessing(state, printed_you(ability)),
+        AbilityCondition::HasEnduringStory => eval_has_enduring_story(state, printed_you(ability)),
         // CR 701.9a + CR 608.2c + CR 400.7: Recruit reads the captured
         // hand-time characteristics of the card discarded by its direct parent;
         // a redirect and any destination-zone incarnation are irrelevant.

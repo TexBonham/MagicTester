@@ -70,8 +70,8 @@ fn drive_to_offer(mut state: GameState, answers: &[PlayerId], min_answers: usize
     play_to_offer(state, answers, min_answers, false)
 }
 
-/// `drive_to_offer` without S's decline: every Child of Night attacks P1, who blocks each with
-/// one of its Walls of Stone iff `blocked`, and simultaneous triggers keep their offered order.
+/// `drive_to_offer` without S's decline: every Child of Night or Healer's Hawk attacks P1, who
+/// blocks each with one of its Walls of Stone iff `blocked`, and simultaneous triggers keep their offered order.
 fn play_to_offer(
     mut state: GameState,
     answers: &[PlayerId],
@@ -95,7 +95,9 @@ fn play_to_offer(
                     .battlefield
                     .iter()
                     .copied()
-                    .filter(|id| state.objects[id].name == "Child of Night")
+                    .filter(|id| {
+                        ["Child of Night", "Healer's Hawk"].contains(&&*state.objects[id].name)
+                    })
                     .map(|id| (id, AttackTarget::Player(P1)))
                     .collect();
                 apply(
@@ -817,9 +819,23 @@ fn a_responder_shortening_the_eliminating_order_stops_at_its_iteration() {
 /// The drain with `lifelinkers` copies of Child of Night, each with a Wall of Stone of P1's to
 /// block it; the opponents start at 9/6/3 and each repetition moves 2.
 fn combat_board(lifelinkers: usize) -> GameState {
+    lifelink_board(("Child of Night", 2, "Lifelink"), lifelinkers, 9)
+}
+
+/// The same drain with two Healer's Hawks that nobody blocks. P1 loses 2 at once, one event for
+/// Exquisite Blood, and P0 gains 1 twice.
+fn two_hawks() -> GameState {
+    lifelink_board(("Healer's Hawk", 1, "Flying\nLifelink"), 2, 7)
+}
+
+fn lifelink_board(
+    (name, power, text): (&str, i32, &str),
+    lifelinkers: usize,
+    p1_life: i32,
+) -> GameState {
     let mut scenario = GameScenario::new_n_player(4, 7);
     scenario.at_phase(Phase::PreCombatMain);
-    for (seat, life) in [(P0, 20), (P1, 9), (P2, 6), (P3, 3)] {
+    for (seat, life) in [(P0, 20), (P1, p1_life), (P2, 6), (P3, 3)] {
         scenario.with_life(seat, life);
     }
     scenario.add_enchantment_from_oracle(
@@ -835,7 +851,7 @@ fn combat_board(lifelinkers: usize) -> GameState {
         "Whenever you gain life, target opponent loses that much life.",
     );
     for _ in 0..lifelinkers {
-        scenario.add_creature_from_oracle(P0, "Child of Night", 2, 1, "Lifelink");
+        scenario.add_creature_from_oracle(P0, name, power, 1, text);
         scenario.add_creature_from_oracle(P1, "Wall of Stone", 0, 8, "Defender");
     }
     let mut runner = scenario.build();
@@ -912,7 +928,7 @@ fn a_single_latched_trigger_on_top_leads() {
 /// 7 = 2 hits on P1, 3 on P2, 2 on P3.
 #[test]
 fn latched_triggers_buried_under_the_chain_do_not_lead() {
-    let state = play_to_offer(combat_board(2), &[P3, P1, P1], 0, false);
+    let state = play_to_offer(two_hawks(), &[P3, P1, P1], 0, false);
     assert_eq!(opponents_life(&state), [3, 6, 3]);
     assert_eq!(latched(&state), vec![P3, P1]);
     let top = state.stack.back().expect("the chain is on the stack");
@@ -954,10 +970,10 @@ fn latched_triggers_buried_under_the_chain_do_not_lead() {
 fn a_draft_states_its_own_recipient_beside_the_suggested_statement() {
     use crate::period_confirm_rows::{life_entry, Draft};
 
-    let buried = play_to_offer(combat_board(2), &[P3, P1, P1], 0, false);
+    let buried = play_to_offer(two_hawks(), &[P3, P1, P1], 0, false);
     let lead = play_to_offer(combat_board(1), &[P1, P1], 0, true);
     for (label, offer, drain, before, after) in [
-        ("buried", &buried, P2, [26, 3, 6, 3], [28, 3, 4, 3]),
+        ("buried", &buried, P2, [24, 3, 6, 3], [26, 3, 4, 3]),
         ("lead", &lead, P1, [24, 7, 6, 3], [26, 5, 6, 3]),
     ] {
         let mut probe = offer.clone();

@@ -1361,8 +1361,9 @@ const SCYTHECAT_CUB_TEXT: &str = "Trample\nLandfall — Whenever a land you cont
 resolved this turn, double the number of +1/+1 counters on that creature instead.";
 
 /// CR 602.2a + CR 602.5c: an activated ability's resolution count is keyed by
-/// its announced usage key, so no viewer projection carries it; a triggered
-/// ability's slot-keyed count stays.
+/// its announced usage key, a triggered ability's by the definition that
+/// triggered. Both can name what a viewer mustn't know, so no viewer projection
+/// carries them.
 #[test]
 fn projection_keeps_only_slot_keyed_resolution_counts() {
     use engine::types::game_state::AbilityResolutionKey;
@@ -1409,15 +1410,11 @@ fn projection_keeps_only_slot_keyed_resolution_counts() {
             .map(|(key, count)| (key.clone(), *count))
             .collect()
     };
-    let slot = AbilityResolutionKey::Indexed {
-        source: cub,
-        ability_index: 0,
-    };
     let authoritative = entries(&runner.state().ability_resolutions_this_turn);
     assert_eq!(
-        authoritative.get(&slot),
-        Some(&1),
-        "reach: the landfall trigger counted under its slot"
+        crate::support::triggered_resolutions(runner.state(), cub),
+        vec![1],
+        "reach: the landfall trigger counted under its definition"
     );
     assert_eq!(
         authoritative
@@ -1437,8 +1434,8 @@ fn projection_keeps_only_slot_keyed_resolution_counts() {
         let filtered = filter_state_for_viewer(runner.state(), viewer);
         assert_eq!(
             entries(&filtered.ability_resolutions_this_turn),
-            HashMap::from([(slot.clone(), 1)]),
-            "{viewer:?} sees exactly the slot-keyed count"
+            HashMap::new(),
+            "{viewer:?} sees neither the usage key nor the trigger definition"
         );
     }
 

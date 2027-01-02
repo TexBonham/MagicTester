@@ -13551,15 +13551,45 @@ fn parse_as_self_enters_frame(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
-/// CR 614.1c: does this (self-reference-normalized, lowercase) line open with the
-/// "As ~ enters[ the battlefield], " frame? The single recognizer the one-shot
-/// arm and both of its `oracle.rs` routing sites share.
-pub(crate) fn is_as_self_enters_frame(lower: &str) -> bool {
-    parse_as_self_enters_frame(lower).is_ok()
+/// CR 614.1c: the same frame behind the instruction: "it becomes day as ~ enters[ the
+/// battlefield]." (The Celestus). It closes the line.
+fn parse_trailing_as_self_enters_frame(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        all_consuming((
+            tag("as ~ enters"),
+            opt(tag(" the battlefield")),
+            opt(tag(".")),
+        )),
+    )
+    .parse(input)
 }
 
-/// CR 614.1c + CR 603.6d: "As [this permanent] enters, <instruction>" is a
-/// replacement effect whose instruction happens as part of the event that puts
+/// CR 614.1c: the instruction that this (self-reference-normalized) line has happen as part of the
+/// permanent's own entry, with the frame before or behind it. The single recognizer the one-shot
+/// arm and both of its `oracle.rs` routing sites share.
+fn as_self_enters_instruction<'a>(normalized: &'a str, lower: &str) -> Option<&'a str> {
+    let instruction = match nom_on_lower(normalized, lower, parse_as_self_enters_frame) {
+        Some(((), body)) => body,
+        None => {
+            let (before, (), _) =
+                nom_primitives::scan_preceded(lower, parse_trailing_as_self_enters_frame)?;
+            &normalized[..before.len()]
+        }
+    };
+    // Punctuation cleanup on the pre-tokenized body (drop the sentence terminator).
+    let instruction = instruction.trim().trim_end_matches('.').trim();
+    (!instruction.is_empty()).then_some(instruction)
+}
+
+/// CR 614.1c: whether this (self-reference-normalized, lowercase) line is about the permanent's own
+/// entry in the "as ~ enters" frame.
+pub(crate) fn is_as_self_enters_frame(lower: &str) -> bool {
+    as_self_enters_instruction(lower, lower).is_some()
+}
+
+/// CR 614.1c + CR 603.6d: "As [this permanent] enters, <instruction>" (or "<instruction> as [this
+/// permanent] enters") is a replacement effect whose instruction happens as part of the event that puts
 /// the permanent onto the battlefield (the post-replacement drain, before SBAs,
 /// triggers or priority). CR 614.12: the permanent's own replacement applies to
 /// its own entry. Scoped by `as_enters_one_shot_is_admissible`.
@@ -13579,12 +13609,7 @@ pub(crate) fn parse_as_enters_one_shot_replacement_with_provenance(
     let text = strip_reminder_text(text);
     let normalized = replace_self_refs(&text, card_name);
     let lower = normalized.to_lowercase();
-    let ((), body) = nom_on_lower(&normalized, &lower, parse_as_self_enters_frame)?;
-    // Punctuation cleanup on the pre-tokenized body (drop the sentence terminator).
-    let body = body.trim().trim_end_matches('.').trim();
-    if body.is_empty() {
-        return None;
-    }
+    let body = as_self_enters_instruction(&normalized, &lower)?;
     let execute =
         super::oracle_effect::parse_effect_chain_with_provenance(body, AbilityKind::Spell);
     if !as_enters_one_shot_is_admissible(&execute.value) {
@@ -13603,8 +13628,9 @@ pub(crate) fn parse_as_enters_one_shot_replacement_with_provenance(
 /// CR 614.1c + CR 603.6d: the instruction happens as part of the entry event,
 /// but the engine runs it in the post-entry drain, after the entrant is on the
 /// battlefield. Only kinds whose outcome cannot depend on that are admitted:
-/// life change for "you" (CR 119.3, CR 109.5) and "you get an emblem" with
-/// static abilities (CR 114.2). A population effect (it would include the
+/// life change for "you" (CR 119.3, CR 109.5), "you get an emblem" with
+/// static abilities (CR 114.2) and "it becomes day / night" (CR 732.1), which may
+/// ask first whether it is neither. A population effect (it would include the
 /// entrant), a pending-entry modifier (applied after the entry it modifies) and
 /// any instruction or quantity that refers to an object are declined.
 ///
@@ -13612,13 +13638,13 @@ pub(crate) fn parse_as_enters_one_shot_replacement_with_provenance(
 /// choice arms. No choice-bearing kind is admitted.
 ///
 /// Allowlist: a kind is admitted only with a runtime test under the drain
-/// (`CreateEmblem`, `LoseLife`, `GainLife`). Unimplemented, conditional,
-/// optional and non-admitted bodies decline so coverage stays honest.
+/// (`CreateEmblem`, `LoseLife`, `GainLife`, `SetDayNight`). Unimplemented,
+/// otherwise conditional, optional and non-admitted bodies decline so coverage stays honest.
 fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
     // Node leg: walk `execute` and its `sub_ability` chain.
     let mut node = Some(execute);
     while let Some(def) = node {
-        if !is_mandatory_unconditional_node(def) {
+        if !is_mandatory_node(def) || !entry_independent_condition(def.condition.as_ref()) {
             return false;
         }
         node = def.sub_ability.as_deref();
@@ -13638,8 +13664,18 @@ fn as_enters_one_shot_is_admissible(execute: &AbilityDefinition) -> bool {
 /// payment, else branch, player scope, repetition, modes or unlowered guard.
 /// Reads this node only; callers decide how to treat its `sub_ability` chain.
 fn is_mandatory_unconditional_node(def: &AbilityDefinition) -> bool {
-    def.condition.is_none()
-        && !def.optional
+    def.condition.is_none() && is_mandatory_node(def)
+}
+
+/// CR 732.1: no condition, or one whose answer the entrant can't change: the game has a
+/// designation or it doesn't.
+fn entry_independent_condition(condition: Option<&AbilityCondition>) -> bool {
+    matches!(condition, None | Some(AbilityCondition::DayNightIsNeither))
+}
+
+/// [`is_mandatory_unconditional_node`] without the question about a condition.
+fn is_mandatory_node(def: &AbilityDefinition) -> bool {
+    !def.optional
         && def.optional_player.is_none()
         && def.optional_for.is_none()
         && def.unless_pay.is_none()
@@ -13671,6 +13707,8 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
         // CR 114.2: "you get an emblem" — statics only; an emblem trigger could
         // observe the entry it is created during.
         Effect::CreateEmblem { triggers, .. } => triggers.is_empty(),
+        // CR 732.1: a designation of the game.
+        Effect::SetDayNight { .. } => true,
         _ => false,
     }
 }

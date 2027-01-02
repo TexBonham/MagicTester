@@ -13,6 +13,7 @@ use engine::types::zones::Zone;
 
 const OUBLIETTE: &str = "When this enchantment enters, target creature phases out until this enchantment leaves the battlefield. Tap that creature as it phases in this way. (Auras and Equipment phase out with it. While permanents are phased out, they're treated as though they don't exist.)";
 const THE_MOMENT: &str = "At the beginning of your upkeep, put a time counter on The Moment.\n{2}, {T}: Untap target creature you control. It phases out until The Moment leaves the battlefield.\n{3}, {T}: Destroy each nonland permanent with mana value less than or equal to the number of time counters on The Moment. Then sacrifice The Moment. Activate only as a sorcery.";
+const SLIP_OUT_THE_BACK: &str = "Put a +1/+1 counter on target creature. It phases out.";
 const DISENCHANT: &str = "Destroy target artifact or enchantment.";
 
 fn board() -> GameScenario {
@@ -29,6 +30,29 @@ fn disenchant(scenario: &mut GameScenario) -> ObjectId {
         .add_spell_to_hand_from_oracle(P0, "Disenchant", true, DISENCHANT)
         .with_mana_cost(ManaCost::generic(0))
         .id()
+}
+
+fn slip_out(scenario: &mut GameScenario) -> ObjectId {
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Slip Out the Back", true, SLIP_OUT_THE_BACK)
+        .with_mana_cost(ManaCost::generic(0))
+        .id()
+}
+
+/// Nothing holds the creature: phased out by another card, it comes back in the next untap step of
+/// its controller, that many turns from now.
+fn slips_out_and_comes_back(runner: &mut GameRunner, creature: ObjectId, turns: usize) {
+    let hand = &runner.state().players[0].hand;
+    let slip = *hand
+        .iter()
+        .find(|id| runner.state().objects[*id].name == "Slip Out the Back")
+        .expect("in P0's hand");
+    runner.cast(slip).target_object(creature).resolve();
+    assert!(gone_and_tapped(runner, creature).0);
+    for _ in 0..turns {
+        next_turn(runner);
+    }
+    assert!(!gone_and_tapped(runner, creature).0, "it phases in again");
 }
 
 /// The creature is out of the game for now, and whether it is tapped.
@@ -64,6 +88,7 @@ fn oubliette_on_a_creature(respond: bool) -> (GameRunner, ObjectId, ObjectId, Ob
         .with_mana_cost(ManaCost::generic(0))
         .id();
     let disenchant = disenchant(&mut scenario);
+    slip_out(&mut scenario);
     let mut runner = scenario.build();
     runner.cast(oubliette).commit();
     runner.pass_both_players();
@@ -81,8 +106,7 @@ fn oubliette_on_a_creature(respond: bool) -> (GameRunner, ObjectId, ObjectId, Ob
 fn oubliette_destroyed_in_response_takes_nothing_away() {
     let (mut runner, giant, _, _) = oubliette_on_a_creature(true);
     assert_eq!(gone_and_tapped(&runner, giant), (false, false));
-    next_turn(&mut runner);
-    assert_eq!(gone_and_tapped(&runner, giant), (false, false));
+    slips_out_and_comes_back(&mut runner, giant, 1);
 }
 
 #[test]
@@ -101,6 +125,7 @@ fn the_moment_on_a_tapped_creature(respond: bool) -> (GameRunner, ObjectId, Obje
         .add_artifact_from_oracle(P0, "The Moment", THE_MOMENT)
         .id();
     let disenchant = disenchant(&mut scenario);
+    slip_out(&mut scenario);
     scenario.with_mana_pool(
         P0,
         vec![ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]); 2],
@@ -136,8 +161,9 @@ fn the_moment_on_a_tapped_creature(respond: bool) -> (GameRunner, ObjectId, Obje
 /// Ruling: "the target creature will be untapped, but won't phase out."
 #[test]
 fn the_moment_destroyed_in_response_only_untaps() {
-    let (runner, bears, _, _) = the_moment_on_a_tapped_creature(true);
+    let (mut runner, bears, _, _) = the_moment_on_a_tapped_creature(true);
     assert_eq!(gone_and_tapped(&runner, bears), (false, false));
+    slips_out_and_comes_back(&mut runner, bears, 2);
 }
 
 #[test]

@@ -1370,16 +1370,40 @@ pub fn ability_usage_key(
 }
 
 /// CR 602.2a + CR 113.2c: the key a resolution of `ability` is counted under:
-/// its announced usage key when it carries one, else its source and stamped slot;
-/// an ability with no slot is not counted.
+/// its announced usage key when it carries one, the definition that triggered for
+/// a triggered ability, else its source and stamped slot; an ability with no slot
+/// is not counted.
 pub fn ability_resolution_key(ability: &ResolvedAbility) -> Option<AbilityResolutionKey> {
     let ability_index = ability.ability_index?;
-    Some(match ability.announced_usage_key.clone() {
-        Some(key) => AbilityResolutionKey::Activated(key),
+    if let Some(key) = ability.announced_usage_key.clone() {
+        return Some(AbilityResolutionKey::Activated(key));
+    }
+    Some(match triggered_resolution_ref(ability) {
+        Some(reference) => AbilityResolutionKey::Triggered(Box::new(reference)),
         None => AbilityResolutionKey::Indexed {
             source: ability.source_id,
             ability_index,
         },
+    })
+}
+
+/// CR 113.2c + CR 400.7: the definition a triggered ability's resolutions are counted under. The
+/// halves of one printed ability ("whenever A and whenever B") count together, under the leading
+/// one, as their "once each turn" limits do.
+pub(crate) fn triggered_resolution_ref(
+    ability: &ResolvedAbility,
+) -> Option<crate::types::ability::TriggerDefinitionRef> {
+    let reference = ability.trigger_definition_ref.as_ref()?;
+    let definition = ability.trigger_source.as_ref().and_then(|source| {
+        source
+            .trigger_entries
+            .iter()
+            .find(|entry| entry.occurrence == reference.occurrence)
+            .map(|entry| entry.definition())
+    });
+    Some(match definition {
+        Some(definition) => reference.limit_ledger_ref(definition).into_owned(),
+        None => reference.clone(),
     })
 }
 

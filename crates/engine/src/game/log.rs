@@ -9,7 +9,8 @@ use crate::types::ability::{AbilityTag, EffectKind, KeywordAction, TargetRef};
 use crate::types::card::TokenImageRef;
 use crate::types::contest::{ContestKind, ContestOutcome, ContestResult};
 use crate::types::events::{
-    ConjuredCardAudience, ConjuredCardName, GameEvent, PlayerActionKind, StackResolutionOutcome,
+    ConjuredCardAudience, ConjuredCardName, CounteredObjectKind, GameEvent, PlayerActionKind,
+    StackResolutionOutcome,
 };
 use crate::types::game_state::{
     FaceState, GameState, StackEntryKind, StackObjectClass, StackReportDebt, ZoneChangeRecord,
@@ -1842,10 +1843,14 @@ fn format_segments_inner(
         GameEvent::SpellCountered {
             object_id,
             countered_by,
+            countered,
             ..
         } => vec![
             card_seg(state, *countered_by),
-            text(" counters "),
+            text(match countered {
+                CounteredObjectKind::Spell => " counters ",
+                CounteredObjectKind::Ability => " counters an ability of ",
+            }),
             card_seg(state, *object_id),
         ],
 
@@ -3306,6 +3311,7 @@ mod tests {
             object_id: ObjectId(7),
             countered_by: ObjectId(8),
             countered_by_controller: PlayerId(1),
+            countered: Default::default(),
         };
         let prevented = GameEvent::DamagePrevented {
             damage_batch_id: Default::default(),
@@ -3775,6 +3781,7 @@ mod tests {
                 object_id: entry,
                 countered_by,
                 countered_by_controller: PlayerId(1),
+                countered: Default::default(),
             },
         ];
         let entries = resolve_log_entries(&events, &before, &after);

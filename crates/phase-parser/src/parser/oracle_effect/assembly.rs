@@ -726,6 +726,9 @@ fn relocate_clause_defs_into_delayed_payload(
         def.kind = continuation_kind;
         append_to_deepest_sub_ability(effect, Some(Box::new(def)));
     }
+    // CR 400.7j + CR 608.2c: what follows a return in the payload names the object that
+    // came back, a new one; the return hands it on as it does outside a payload.
+    rewire_result_anchored_subchain(effect);
 
     // Name the parent explicitly: `settle` would infer `order.last()`, which is
     // not necessarily the delayed-trigger wrapper after later clauses emitted.
