@@ -11802,11 +11802,13 @@ fn collect_pending_triggers_with_collection(
                     *cast_obj_id,
                     dynamically_granted_conspire_instances.1,
                 );
-                // CR 702.78a: surface the paid additional cost on the copy ability's
-                // OWN context so the embedded `additional_cost_paid_any` condition
-                // (re-evaluated at resolution against this copy, not the source
-                // spell) passes. Omitting this fizzles every granted-Conspire copy.
-                conspire_ability.context.additional_cost_paid = true;
+                // CR 702.78a: surface the paid conspire cost on the copy ability's
+                // OWN context so the embedded condition (re-evaluated at resolution
+                // against this copy, not the source spell) passes. Omitting this
+                // fizzles every granted-Conspire copy.
+                conspire_ability
+                    .context
+                    .record_additional_cost_payment(AdditionalCostOrigin::Conspire, 1);
                 if let Some(source_context) = &cast_source_context {
                     conspire_ability.set_trigger_source_recursive(source_context.clone());
                 }

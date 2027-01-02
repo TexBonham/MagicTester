@@ -3121,29 +3121,18 @@ impl SpellContext {
         }
     }
 
-    /// CR 702.33e + CR 702.33g: whether a cost an "instead" instruction can
-    /// name was paid. Casualty, offspring, squad, replicate and conspire link
-    /// only to their own keyword's ability.
+    /// CR 702.33e + CR 702.33g: whether a cost that an instruction of the spell
+    /// ("… instead", "if this spell's additional cost was paid") can mean was paid
+    /// ([`AdditionalCostOrigin::links_only_to_its_keyword`]).
     pub fn replacing_cost_paid(&self) -> bool {
         self.additional_cost_paid
             && (!self.kickers_paid.is_empty()
                 // A record with no per-instance payments can't be narrowed.
                 || self.additional_cost_payments.is_empty()
-                || self.additional_cost_payments.iter().any(|payment| {
-                    match payment.origin {
-                        AdditionalCostOrigin::Casualty
-                        | AdditionalCostOrigin::Offspring
-                        | AdditionalCostOrigin::Squad
-                        | AdditionalCostOrigin::Replicate
-                        | AdditionalCostOrigin::Conspire => false,
-                        AdditionalCostOrigin::Kicker
-                        | AdditionalCostOrigin::Bargain
-                        | AdditionalCostOrigin::Teamwork
-                        | AdditionalCostOrigin::Gift
-                        | AdditionalCostOrigin::Printed
-                        | AdditionalCostOrigin::Other => true,
-                    }
-                }))
+                || self
+                    .additional_cost_payments
+                    .iter()
+                    .any(|payment| !payment.origin.links_only_to_its_keyword()))
     }
 
     fn record_instance_payment(&mut self, payment: AdditionalCostInstancePayment) {
@@ -3226,12 +3215,13 @@ impl SpellContext {
                 } else {
                     self.additional_cost_payments
                         .iter()
+                        .filter(|payment| !payment.origin.links_only_to_its_keyword())
                         .map(|payment| payment.count)
                         .sum()
                 };
                 additional_cost_payment_count_matches(
                     source,
-                    self.additional_cost_paid || non_kicker_count > 0,
+                    self.replacing_cost_paid() || non_kicker_count > 0,
                     self.kickers_paid.len(),
                     non_kicker_count,
                     min_count,

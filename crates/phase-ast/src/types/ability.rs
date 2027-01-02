@@ -24319,6 +24319,23 @@ impl AdditionalCostOrigin {
     pub fn is_other(value: &Self) -> bool {
         matches!(value, AdditionalCostOrigin::Other)
     }
+
+    /// CR 702.33e + CR 702.33g: whether only the ability of its own keyword reads this cost.
+    /// "If this spell's additional cost was paid" and "if evidence was collected" don't mean
+    /// a casualty or a conspire that another card lends the spell.
+    pub fn links_only_to_its_keyword(self) -> bool {
+        match self {
+            Self::Casualty | Self::Offspring | Self::Squad | Self::Replicate | Self::Conspire => {
+                true
+            }
+            Self::Kicker
+            | Self::Bargain
+            | Self::Teamwork
+            | Self::Gift
+            | Self::Printed
+            | Self::Other => false,
+        }
+    }
 }
 
 /// Which fact to read from an additional-cost payment record.

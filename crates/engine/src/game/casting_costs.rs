@@ -17372,6 +17372,7 @@ pub(super) fn begin_target_dependent_additional_cost_declaration(
         .objects
         .get(&object_id)
         .and_then(|obj| obj.additional_cost.clone());
+    let queue = build_effective_additional_cost_queue(state, player, object_id);
     match additional {
         // CR 601.2b + CR 702.33a: the kicker is declared before targets, after
         // any keyword queue. The decision (and any repeated payment) is tracked
@@ -17395,8 +17396,7 @@ pub(super) fn begin_target_dependent_additional_cost_declaration(
                 pending.deferred_target_selection,
                 pending.keyword_queue_before_targets,
             ) = super::casting::CastTargetRoute::Kicker.keyword_declaration_flags();
-            pending.additional_cost_queue =
-                build_effective_additional_cost_queue(state, player, object_id);
+            pending.additional_cost_queue = queue;
             pending.additional_cost_flow = Some(AdditionalCost::Kicker {
                 costs,
                 repeatability,
@@ -17419,13 +17419,14 @@ pub(super) fn begin_target_dependent_additional_cost_declaration(
         // it would be silently dropped. Their `obj.additional_cost` equals the
         // queue instance, so the post-target authority dedupes it too.
         // CR 601.2b + CR 601.2c: a printed "you may" cost of no keyword (behold a creature) on
-        // which a further target depends. It isn't queued, so it is offered as a flow.
+        // which a further target depends. It isn't queued, so it is offered as a flow, behind
+        // the costs that other cards lend the spell (Silverquill's casualty).
         Some(
             optional @ AdditionalCost::Optional {
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
                 ..
             },
-        ) if build_effective_additional_cost_queue(state, player, object_id).is_empty() => {
+        ) if queue.iter().all(|instance| instance.cost != optional) => {
             begin_optional_cost_before_targets(
                 state,
                 player,
@@ -17434,6 +17435,7 @@ pub(super) fn begin_target_dependent_additional_cost_declaration(
                 ability,
                 cost,
                 base_cost,
+                queue,
                 optional,
                 SpellCostSource::Other,
                 casting_variant,
@@ -17518,7 +17520,8 @@ pub(super) fn begin_keyword_queue_before_targets(
 
 /// CR 601.2b: Present an optional additional cost (e.g. Casualty) to the player
 /// BEFORE target selection. Creates a PendingCast with deferred_target_selection = true
-/// so targets are chosen after the cost decision and any required sacrifice.
+/// so targets are chosen after the cost decision and any required sacrifice. The costs in
+/// `queue` are asked about first.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn begin_optional_cost_before_targets(
     state: &mut GameState,
@@ -17528,6 +17531,7 @@ pub(super) fn begin_optional_cost_before_targets(
     ability: ResolvedAbility,
     cost: ManaCost,
     base_cost: Option<ManaCost>,
+    queue: Vec<AdditionalCostInstance>,
     optional_cost: AdditionalCost,
     cost_source: SpellCostSource,
     casting_variant: CastingVariant,
@@ -17551,6 +17555,7 @@ pub(super) fn begin_optional_cost_before_targets(
     pending.linked_exile = linked_exile;
     pending.payment_mode = payment_mode;
     pending.deferred_target_selection = true;
+    pending.additional_cost_queue = queue;
     pending.additional_cost_flow = Some(optional_cost);
     pending.additional_cost_source = cost_source;
     finish_pending_cost_or_cast(state, player, pending, events)

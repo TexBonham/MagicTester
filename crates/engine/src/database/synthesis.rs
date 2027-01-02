@@ -3370,7 +3370,9 @@ pub fn conspire_copy_ability_definition() -> AbilityDefinition {
             starting_loyalty_from_casualty_sacrifice: false,
         },
     )
-    .condition(AbilityCondition::additional_cost_paid_any())
+    .condition(AbilityCondition::additional_cost_paid_origin(
+        AdditionalCostOrigin::Conspire,
+    ))
 }
 
 /// CR 702.78a: Idempotency-shape predicate for the Conspire copy-on-cast

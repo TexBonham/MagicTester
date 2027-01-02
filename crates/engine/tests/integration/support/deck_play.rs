@@ -272,6 +272,12 @@ impl Answers {
                 offered = choices.to_vec();
                 self.cards(&offered, *count)
             }
+            WaitingFor::CollectEvidenceChoice { cards, .. } => {
+                offered = cards.to_vec();
+                self.cards(&offered, offered.len())
+            }
+            // A copy keeps its targets.
+            WaitingFor::CopyRetarget { .. } => GameAction::KeepAllCopyTargets,
             // Cards going to the bottom "in any order": as offered.
             WaitingFor::DigBottomOrder { cards, .. } => {
                 offered = cards.to_vec();
