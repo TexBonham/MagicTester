@@ -2891,6 +2891,13 @@ export interface ChoicePresentation {
   later_steps?: LaterStep[];
   outcomes: ChoiceOutcomeView[];
   default_answer: AutoMayChoice | null;
+  /** CR 101.4b: what the players asked before this one have announced ("each player may ..."). */
+  prior_answers?: PriorMayAnswer[];
+}
+
+export interface PriorMayAnswer {
+  player: PlayerId;
+  choice: AutoMayChoice;
 }
 
 export type DamageKind = "Combat" | "Noncombat";

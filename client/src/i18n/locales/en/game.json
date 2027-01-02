@@ -3843,7 +3843,8 @@
     "yes": "Yes",
     "no": "No",
     "dontAskAgain": "Don't ask again this game",
-    "dontAskAgainForSameCard": "Use this choice for every copy of this card this game"
+    "dontAskAgainForSameCard": "Use this choice for every copy of this card this game",
+    "answersSoFar": "Answers so far"
   },
   "keywordDetail": {
     "protectionOr": " or ",

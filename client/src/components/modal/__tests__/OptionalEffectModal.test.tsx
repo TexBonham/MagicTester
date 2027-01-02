@@ -544,6 +544,32 @@ describe("choice presentation", () => {
       { answer: { type: "Accept" }, label: { type: "ShuffleLibrary", library: you }, remembered_label: null, tone: "discards" },
     ],
   };
+  it("shows the answers of the players asked before", () => {
+    const presentation: ChoicePresentation = {
+      source: null,
+      trigger_events: [],
+      question: { type: "Generic", description: "You may draw a card." },
+      outcomes: [],
+      default_answer: null,
+      prior_answers: [
+        { player: 1, choice: { type: "Accept" } },
+        { player: 2, choice: { type: "Decline" } },
+      ],
+    };
+    const { rerender } = render(
+      <OptionalEffectModalContent waitingFor={optionalWaitingFor()} presentation={presentation} dispatch={vi.fn()} />,
+    );
+    expect(screen.getByText(/^Answers so far/)).toHaveTextContent("Answers so far: Seat 2 — Yes · Seat 3 — No");
+    rerender(
+      <OptionalEffectModalContent
+        waitingFor={optionalWaitingFor()}
+        presentation={{ ...presentation, prior_answers: undefined }}
+        dispatch={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/^Answers so far/)).toBeNull();
+  });
+
   it("marks only the supplied English clause and keeps safe focus", () => {
     const rules_text = { before: "Look {U}. ", highlighted: "You may shuffle.", after: "\nDraw a card." };
     const prompt = (highlighted: string) => <OptionalEffectModalContent

@@ -57,7 +57,7 @@ use crate::types::ability::{
     keyed_target_pin_is_current, AbilityCost, AbilityDefinition, AbilityKind, AbilityProvenance,
     AbilityTag, ActivationRestriction, CharacteristicSetRef, ContinuousModification,
     CounterCostSelection, Duration, Effect, GameRestriction, KeywordAction, ProhibitedActivity,
-    RestrictionPlayerScope, TargetFilter, TargetRef,
+    RestrictionPlayerScope, ScopedMay, ScopedMayAnswer, TargetFilter, TargetRef,
 };
 use crate::types::actions::GameAction;
 use crate::types::attribution::EffectRef;
@@ -881,6 +881,9 @@ pub struct ChoicePresentation {
     pub later_steps: Vec<LaterStep>,
     pub outcomes: Vec<ChoiceOutcomeView>,
     pub default_answer: Option<AutoMayChoice>,
+    /// CR 101.4b: what the players asked before this one have announced ("each player may ...").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prior_answers: Vec<ScopedMayAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1459,6 +1462,7 @@ fn entry_payment_presentation(
         question,
         outcomes: outcomes.into(),
         default_answer,
+        prior_answers: vec![],
     })
 }
 
@@ -1782,6 +1786,7 @@ fn optional_cost_presentation(
         default_answer: choice_default(&question, &outcomes),
         question,
         outcomes: outcomes.into(),
+        prior_answers: vec![],
     })
 }
 
@@ -1948,6 +1953,12 @@ fn choice_presentation(
         later_steps,
         outcomes: outcomes.into(),
         default_answer,
+        prior_answers: frame
+            .and_then(|frame| match &frame.ability.context.scoped_may {
+                Some(ScopedMay::Asking(poll)) => Some(poll.answers.clone()),
+                Some(ScopedMay::Answered(_)) | None => None,
+            })
+            .unwrap_or_default(),
     })
 }
 

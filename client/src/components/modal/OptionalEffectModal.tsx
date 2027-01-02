@@ -333,6 +333,22 @@ function OptionalEffectPrompt({
   const description = rawDescription?.split("~").map((part, index) => (
     <span key={index}>{index > 0 && <bdi>{descriptionSourceName}</bdi>}<RichLabel text={part} size="xs" /></span>
   ));
+  // CR 101.4b: who is asked later knows the answers of the players before.
+  const priorAnswers = presentation?.prior_answers;
+  const subtitle = priorAnswers?.length ? (
+    <>
+      {description}
+      <span className="mt-1 block font-medium text-slate-200">
+        {t("optionalEffect.answersSoFar")}:{" "}
+        {priorAnswers.map(({ player, choice }, index) => (
+          <span key={index}>
+            {index > 0 && " · "}
+            <bdi>{seat(player)}</bdi> — {choice.type === "Accept" ? t("optionalEffect.yes") : t("optionalEffect.no")}
+          </span>
+        ))}
+      </span>
+    </>
+  ) : description;
   const canRemember =
     waitingFor.type === "OptionalEffectChoice" && waitingFor.data.may_trigger_key != null;
   const sameCardAvailable =
@@ -367,7 +383,7 @@ function OptionalEffectPrompt({
       }}
       defaultOptionId={presentation?.default_answer?.type}
       trapFocus={presentation?.default_answer != null}
-      subtitle={description}
+      subtitle={subtitle}
       previewContent={presentation?.rules_text && <RulesPreview name={sourceName} text={presentation.rules_text} />}
       previewCardName={question?.type === "MoveCard" ? question.card.name : previewObj?.name}
       previewObjectId={question?.type === "MoveCard" ? question.card.object_id : previewObj?.id}

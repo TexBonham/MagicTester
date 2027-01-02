@@ -3797,7 +3797,8 @@
     "yes": "Ja",
     "no": "Nein",
     "dontAskAgain": "Dieses Spiel nicht mehr fragen",
-    "dontAskAgainForSameCard": "Diese Entscheidung für jede Kopie dieser Karte in diesem Spiel verwenden"
+    "dontAskAgainForSameCard": "Diese Entscheidung für jede Kopie dieser Karte in diesem Spiel verwenden",
+    "answersSoFar": "Bisherige Antworten"
   },
   "keywordDetail": {
     "protectionOr": " oder ",

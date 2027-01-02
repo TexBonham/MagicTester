@@ -3503,7 +3503,8 @@
     "no": "否",
     "sourceFallback": "效果",
     "title": "{{name}} —— 可选效果",
-    "yes": "是"
+    "yes": "是",
+    "answersSoFar": "目前的回答"
   },
   "outsideGame": {
     "fromBoosterPack": "来自 {{setCode}} 补充包",

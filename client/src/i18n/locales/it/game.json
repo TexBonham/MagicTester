@@ -3797,7 +3797,8 @@
     "yes": "Sì",
     "no": "No",
     "dontAskAgain": "Non chiedere di nuovo in questa partita",
-    "dontAskAgainForSameCard": "Usa questa scelta per ogni copia di questa carta in questa partita"
+    "dontAskAgainForSameCard": "Usa questa scelta per ogni copia di questa carta in questa partita",
+    "answersSoFar": "Risposte finora"
   },
   "keywordDetail": {
     "protectionOr": " o ",
