@@ -2509,3 +2509,41 @@ fn pox_takes_a_third_of_everything_from_every_player() {
         [(13, 0, 2, 2), (6, 2, 0, 2), (13, 0, 2, 0)]
     );
 }
+
+// ---- TRIAL, never committed for good ----
+
+#[test]
+fn trial_howler_counts_the_discard() {
+    let mut scenario = main_phase(2);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    printed(
+        &mut scenario,
+        P0,
+        "Captain Howler, Sea Scourge",
+        Zone::Battlefield,
+    );
+    instant(&mut scenario, P0, "Fodder", MURDER);
+    let rummage = instant(&mut scenario, P0, "Rummage", "Discard a card.");
+    let mut runner = scenario.build();
+    runner.cast(rummage).target_object(bear).resolve();
+    assert_eq!(power_toughness(&runner, bear), (4, 2));
+}
+
+#[test]
+fn trial_surrak_draws_for_a_creature_spell() {
+    let mut scenario = main_phase(2);
+    fund(&mut scenario, P0);
+    scenario.add_creature_from_oracle(P0, "Surrak, Elusive Hunter", 4, 3, "This spell can't be countered.\nTrample\nWhenever a creature you control or a creature spell you control becomes the target of a spell or ability an opponent controls, draw a card.");
+    let bear = scenario
+        .add_creature_to_hand_from_oracle(P0, "Bear", 2, 2, "")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let counter = instant(&mut scenario, P1, "Counter", "Counter target spell.");
+    let mut runner = scenario.build();
+    runner.cast(bear).commit();
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    runner.cast(counter).target_object(bear).resolve();
+    settle(&mut runner, no_prompt);
+    assert_eq!(zone(&runner, bear), Zone::Graveyard, "reach");
+    assert_eq!(runner.state().players[0].hand.len(), 1, "no card drawn");
+}
