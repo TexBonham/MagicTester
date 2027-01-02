@@ -17,6 +17,7 @@ pub mod support;
 mod a_bare_type_names_permanents;
 mod a_mode_after_a_search_keeps_its_target;
 mod a_new_color_replaces_the_others;
+mod an_aura_that_allows_no_other_aura;
 mod an_opponent_of_your_choice_gains_control;
 mod anzrag_must_be_blocked;
 mod black_market_first_main_mana;
