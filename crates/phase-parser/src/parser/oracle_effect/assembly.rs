@@ -6074,6 +6074,13 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             &before[index - 1].effect,
             &mut after[0].effect,
         );
+        // CR 608.2c: an override for a paid extra cost stands behind what it replaces.
+        if after[0].condition == Some(AbilityCondition::AdditionalCostPaidInstead) {
+            super::lower::pump_the_group_of_the_replaced_instruction(
+                &mut after[0].effect,
+                &before[index - 1].effect,
+            );
+        }
     }
 
     // Chain: last has no sub_ability, each earlier one chains to next.
@@ -6888,10 +6895,11 @@ fn rebind_condition_instead_damage_anaphor(
     false
 }
 
-/// CR 111.1 + CR 608.2c: an override body's "those tokens" / counter-target
-/// anaphors name the instruction it replaces.
+/// CR 111.1 + CR 608.2c: an override body's "those tokens", "those creatures" and
+/// counter-target anaphors name the instruction it replaces.
 fn bind_instead_body_to_antecedent(body: &mut AbilityDefinition, antecedent: &AbilityDefinition) {
     rewrite_those_tokens_from_antecedent(&mut body.effect, &antecedent.effect);
+    super::lower::pump_the_group_of_the_replaced_instruction(&mut body.effect, &antecedent.effect);
     if rewrite_counter_instead_target_from_antecedent(&mut body.effect, &antecedent.effect) {
         body.target_choice_timing = antecedent.target_choice_timing;
     }
